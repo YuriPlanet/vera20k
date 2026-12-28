@@ -36,6 +36,35 @@ use anyhow::Context;
 pub use start::begin_external_lan_go;
 pub(super) use start::request_campaign_start;
 
+#[derive(Debug, PartialEq, Eq)]
+enum AiDraft {
+    Command,
+    PathHelp,
+    Unavailable,
+}
+
+/// Classify private input before either room can send chat. A pasted absolute
+/// path can reach the ordinary chat length limit before its extension.
+fn local_ai_draft(text: &str, lan: bool) -> Option<AiDraft> {
+    let word = text.split_whitespace().next()?;
+    let command = word.eq_ignore_ascii_case("/ai");
+    let path = text.trim().trim_matches('"');
+    let absolute = word.trim_start_matches('"').strip_prefix('/').is_some_and(|tail| tail.contains('/'))
+        || path.starts_with(r"\\")
+        || path.as_bytes().get(1) == Some(&b':') && matches!(path.as_bytes().get(2), Some(b'/' | b'\\'));
+    let wasm = path.to_ascii_lowercase().ends_with(".wasm") && path.contains(['/', '\\']);
+    if !command && !absolute && !wasm {
+        return None;
+    }
+    Some(if !lan {
+        AiDraft::Unavailable
+    } else if word == "/ai" {
+        AiDraft::Command
+    } else {
+        AiDraft::PathHelp
+    })
+}
+
 /// Plain-data transition requested by [`apply_action`] for `online_driver::setup`
 /// (`Layer::Entry`) to perform.
 #[must_use = "a setup action outcome runs only when online_driver::setup applies it"]
@@ -72,6 +101,7 @@ fn held_while_starting(phase: StartPhase, action: &SetupAction, kick: bool) -> b
         | SetupAction::Trackbar { .. }
         | SetupAction::Join { .. }
         | SetupAction::DropRow { .. }
+        | SetupAction::LanAutomation(_)
         | SetupAction::Lobby => phase.in_progress(),
         _ => false,
     }
@@ -240,7 +270,23 @@ pub fn apply_action(
     // VERA's `/hc` is a command to the room, never chat.
     let action = match action {
         SetupAction::Chat(text) => {
-            match super::seat_credits::parse(&String::from_utf16_lossy(&text)) {
+            let typed = String::from_utf16_lossy(&text);
+            let lan = !dialog.wol() && session_mode == SessionMode::Lan
+                && protocol.as_ref().is_some_and(|p| !p.locked && !p.external);
+            if let Some(draft) = local_ai_draft(&typed, lan) {
+                let notice = match draft {
+                    AiDraft::Command => lan_service.as_mut()
+                        .ok_or_else(|| anyhow::anyhow!("No LAN service"))
+                        .and_then(|service| service.automation_command(session, &typed))
+                        .unwrap_or_else(|error| format!("{} {error}", crate::i18n::tr("VERA:LanAiRefused"))),
+                    AiDraft::PathHelp => crate::i18n::tr("VERA:LanAiPathHelp"),
+                    AiDraft::Unavailable => crate::i18n::tr("VERA:LanAiRefused"),
+                };
+                super::room_notice(renderer, route, multiplayer_setup, wol, dialogs, shell_layout,
+                    session, session_mode, &notice);
+                return SetupActionOutcome::None;
+            }
+            match super::seat_credits::parse(&typed) {
                 Some(command) => {
                     seat_credits(
                         renderer,
@@ -264,6 +310,35 @@ pub fn apply_action(
         action => action,
     };
     let result = match action {
+        SetupAction::LanAutomation(control) => {
+            let reply=(||->anyhow::Result<String>{
+                anyhow::ensure!(session_mode==SessionMode::Lan && !dialog.wol()
+                    && protocol.as_ref().is_some_and(|p|!p.locked && !p.external),"LAN automation review unavailable");
+                let service=lan_service.as_mut().ok_or_else(||anyhow::anyhow!("No LAN service"))?;
+                match control {
+                    LAN_AI_FILE=>{
+                        let edit=dialogs.control(dialog.page().dialog,CHAT)
+                            .ok_or_else(||anyhow::anyhow!("No local path field"))?;
+                        let draft=dialogs.gui().edit_state(edit).unwrap_or_default();
+                        let typed = String::from_utf16_lossy(&draft.units);
+                        let mut words = typed.split_whitespace();
+                        if words.next() != Some("/ai") || words.next() != Some("file") || words.next().is_none() {
+                            return Ok(crate::i18n::tr("VERA:LanAiPathHelp"));
+                        }
+                        let notice = service.automation_command(session, &typed)?;
+                        let _ = dialogs.gui_mut().set_edit_state(edit, &Default::default());
+                        Ok(notice)
+                    }
+                    LAN_AI_REVIEW=>Ok(service.automation_review_text(session)),
+                    LAN_AI_ACCEPT=>{service.accept_automation_review(session)?;Ok(service.automation_review_text(session))},
+                    LAN_AI_OFF=>{service.clear_automation_review(session)?;Ok(service.automation_review_text(session))},
+                    _=>anyhow::bail!("Unknown automation control"),
+                }
+            })();
+            let notice=reply.unwrap_or_else(|error|format!("{}: {error}",crate::i18n::tr("VERA:LanAiRefused")));
+            super::room_notice(renderer,route,multiplayer_setup,wol,dialogs,shell_layout,session,session_mode,&notice);
+            Ok(())
+        }
         SetupAction::Start => start::request_start(
             game_config,
             renderer,
@@ -734,6 +809,10 @@ fn toggle(
         crate::ui::multiplayer_setup::UNIT_REBALANCE => {
             let rules = &mut options.host_rules;
             rules.unit_rebalance = !rules.unit_rebalance;
+        }
+        crate::ui::multiplayer_setup::DROPSHIP_LOADOUT => {
+            let rules = &mut options.host_rules;
+            rules.dropship_loadout = !rules.dropship_loadout;
         }
         VERA_PATHFINDING => {
             let rules = &mut options.host_rules;
@@ -1701,6 +1780,7 @@ pub fn prepare_commit_start(
     // VERA's LAN room comes back after the match; the original one does not.
     use crate::app::match_runtime::session::NetworkRoomReturn;
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
+    let dropships = session.hosts_network_dropships();
     let room_return = if !dialog.modern || super::external(protocol.as_ref()) {
         NetworkRoomReturn::Lobby
     } else if dialog.wol() {
@@ -1708,12 +1788,13 @@ pub fn prepare_commit_start(
             NetworkRoomReturn::Lobby
         } else {
             NetworkRoomReturn::Wol {
+                dropships,
                 cooperative: None,
                 campaign: None,
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost
+        NetworkRoomReturn::LanHost { dropships }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {
@@ -1913,6 +1994,23 @@ pub fn commit_map_selection(
 #[cfg(all(test, tests_app_online))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_wasm_drafts_stay_out_of_room_chat() {
+        for draft in ["/ai off", " /ai file folder/Guest.wasm"] {
+            assert_eq!(local_ai_draft(draft, true), Some(AiDraft::Command));
+            assert_eq!(local_ai_draft(draft, false), Some(AiDraft::Unavailable));
+        }
+        for draft in ["/AI file guest.wasm", r#""C:\Bots\Training Guest.WASM""#,
+            "/games/bots/Guest.wasm", "/games/bots/long truncation", r"C:\Bots\truncated"] {
+            assert_eq!(local_ai_draft(draft, true), Some(AiDraft::PathHelp));
+            assert_eq!(local_ai_draft(draft, false), Some(AiDraft::Unavailable));
+        }
+        for chat in ["ready", "I use Guest.wasm", "/air support", "east/west", "/hc 10/20"] {
+            assert_eq!(local_ai_draft(chat, true), None, "{chat}");
+            assert_eq!(local_ai_draft(chat, false), None, "{chat}");
+        }
+    }
 
     fn watching_host(full: bool) -> (MatchSession, Option<NetworkSetupProtocol>) {
         use crate::app::match_runtime::session::NetworkReturnContext;

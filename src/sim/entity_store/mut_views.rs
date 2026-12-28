@@ -482,7 +482,7 @@ impl EntityStore {
         infantry: bool,
     ) -> bool {
         let aircraft = self.get(stable_id).is_some_and(|entity| {
-            entity.category() == crate::map::entities::EntityCategory::Aircraft
+            entity.category().is_aircraft()
         });
         (infantry || aircraft) && (game_state as u8) != 0
     }

@@ -229,8 +229,8 @@ impl Simulation {
         // `0x414DB6` is outside those UnitClass hooks and keeps the general
         // animation.
         let wake_type = entity.type_ref();
-        let wake_is_unit = entity.category() == EntityCategory::Unit;
-        let sink_speed = if entity.category() == EntityCategory::Unit && rules.phobos() {
+        let wake_is_unit = entity.category().is_unit();
+        let sink_speed = if entity.category().is_unit() && rules.phobos() {
             self.object_type(entity.type_ref(), rules)
                 .and_then(|object| object.sink_speed())
                 .unwrap_or(rules.general.sink_speed)

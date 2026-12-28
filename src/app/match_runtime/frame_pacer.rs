@@ -4,6 +4,7 @@
 //! whether one outer event-loop iteration may admit a gameplay frame, while the
 //! scenario elapsed clock supplies the score screen's match duration.
 
+use super::redraw_gate::PICTURE_INTERVAL;
 use crate::net::live_commands::{NetworkRecoveryStatus, SUSTAIN_PERCENT, SequencedTiming};
 use crate::util::time::{Duration, Instant};
 
@@ -162,6 +163,11 @@ pub struct LocalFramePacer {
     /// The same without the draw's wait for a free picture: what a draw
     /// costs this thread.
     draw_work: Option<Duration>,
+    /// The refresh rate of the screen the window is on, in millihertz, and
+    /// when it was asked for ([`Self::follow_screen`]).
+    screen: Option<(Instant, Option<u32>)>,
+    /// Whether draws wait for that screen.
+    vsync: bool,
     frames_since_present: u32,
     render_deferred: bool,
     total_render_deferrals: u64,
@@ -260,6 +266,8 @@ pub struct OnlinePacingStatus {
     pub max_underrun_wait_micros: u64,
     /// Non-overlapping observed stalls from the first blocked decision until receipt.
     pub blocked_micros: u64,
+    /// The next frame is overdue and has not arrived.
+    pub frame_late: bool,
     pub catching_up: bool,
 }
 
@@ -883,6 +891,8 @@ impl LocalFramePacer {
             last_presented: None,
             draw_cost: None,
             draw_work: None,
+            screen: None,
+            vsync: false,
             frames_since_present: 0,
             render_deferred: false,
             total_render_deferrals: 0,
@@ -1004,6 +1014,44 @@ impl LocalFramePacer {
                 }
                 _ => Self::admits_canonical_frame(next_frame, frontier),
             }
+    }
+
+    /// Whether an online frame admitted now has another to run before the next
+    /// picture: another pass follows it
+    /// ([`Self::another_online_pass_follows`]), or the next frame is overdue
+    /// already and the picture may still stand once this one has ticked
+    /// ([`Self::overdue_render_standing`]).
+    ///
+    /// A frame lent to the simulation thread ends the service, and a draw
+    /// goes beside it. With VSync that draw waits for the screen, so a player
+    /// who lent every overdue frame would run one a refresh: never enough to
+    /// catch up at the screen's own rate or above it.
+    pub fn another_online_frame_first(
+        &self,
+        now: Instant,
+        next_frame: u32,
+        frontier: u32,
+        inputs: Option<OnlinePacingInputs>,
+    ) -> bool {
+        self.another_online_pass_follows(now, next_frame, frontier, inputs)
+            || self
+                .service_pass
+                .zip(inputs)
+                .is_some_and(|((_, finished, _), inputs)| {
+                    self.picture_may_stand(
+                        now + self.expected_frame_cost(),
+                        self.frames_since_present
+                            .saturating_add(finished as u32)
+                            .saturating_add(1),
+                        self.overdue_render_standing(),
+                    ) && self.online_frame_due(
+                        now,
+                        next_frame,
+                        frontier,
+                        inputs.timing,
+                        inputs.recovery.is_some(),
+                    )
+                })
     }
 
     /// Whether the catch-up budget stays open after a frame admitted now.
@@ -1175,6 +1223,7 @@ impl LocalFramePacer {
             underrun_wait_micros: online.underrun_wait.as_micros() as u64,
             max_underrun_wait_micros: online.max_underrun_wait.as_micros() as u64,
             blocked_micros: online.blocked.as_micros() as u64,
+            frame_late: online.blocked_since.is_some(),
             catching_up: online.catching_up,
         })
     }
@@ -1214,14 +1263,23 @@ impl LocalFramePacer {
         self.render_deferred = completed_frames > 0
             && last_frame_completed
             && next_canonical.is_some_and(|(frame, frontier)| frame > 0 && frame <= frontier)
-            && self.last_presented.is_some_and(|last| {
-                now.saturating_duration_since(last) < self.online_render_standing()
-            })
-            && self.frames_since_present < MAX_TICKS_BETWEEN_PRESENTS;
+            && self.picture_may_stand(
+                now,
+                self.frames_since_present,
+                self.online_render_standing(),
+            );
         if self.render_deferred {
             self.total_render_deferrals = self.total_render_deferrals.saturating_add(1);
         }
         self.render_deferred
+    }
+
+    /// Whether the presented picture, which may stand for `standing`, still
+    /// may at `at`, `frames` ticks after it.
+    fn picture_may_stand(&self, at: Instant, frames: u32, standing: Duration) -> bool {
+        self.last_presented
+            .is_some_and(|last| at.saturating_duration_since(last) < standing)
+            && frames < MAX_TICKS_BETWEEN_PRESENTS
     }
 
     /// How long a continuation may leave the picture standing, at least
@@ -1235,6 +1293,57 @@ impl LocalFramePacer {
                 cost * SUSTAIN_PERCENT / (100 - SUSTAIN_PERCENT)
             })
             .max(MIN_RENDER_STANDING)
+    }
+
+    /// How long overdue frames that tick on this thread may leave the picture
+    /// standing before one is lent and a draw goes beside it. A screen with
+    /// VSync takes one picture a refresh, and a game that draws as many waits
+    /// for it at every draw, for longer than the frame beside the draw runs.
+    /// Within two refreshes the draws find it ready, and the match keeps
+    /// showing while it catches up. The frame beside the draw and one after
+    /// it may take longer, up to [`Self::online_render_standing`]: on a fast
+    /// screen a frame can outlast two refreshes, and would never tick here.
+    /// A draw that works for long gets the share of the time
+    /// [`Self::online_render_standing`] leaves it.
+    fn overdue_render_standing(&self) -> Duration {
+        let screen = match (self.vsync, self.screen_millihertz()) {
+            (false, _) => PICTURE_INTERVAL,
+            (true, Some(rate)) => Duration::from_nanos(2_000_000_000_000 / u64::from(rate)),
+            (true, None) => MIN_RENDER_STANDING,
+        };
+        let beside = self.lent_frame_cost.unwrap_or_default();
+        let two_frames = beside + self.inline_frame_cost.unwrap_or(beside);
+        (self.draw_work() * SUSTAIN_PERCENT / (100 - SUSTAIN_PERCENT))
+            .max(screen)
+            .max(two_frames.min(self.online_render_standing()))
+            .max(PICTURE_INTERVAL)
+    }
+
+    /// Note whether draws wait for the screen the window is on, and once a
+    /// second its refresh rate: the window can move to another screen.
+    /// `millihertz` answers `None` when the system does not say, as for a
+    /// hidden window, and Windows may answer 1 Hz for a screen's default
+    /// rate; the rate known before stays.
+    pub fn follow_screen(
+        &mut self,
+        now: Instant,
+        vsync: bool,
+        millihertz: impl FnOnce() -> Option<u32>,
+    ) {
+        self.vsync = vsync;
+        if self
+            .screen
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < Duration::from_secs(1))
+        {
+            return;
+        }
+        let rate = millihertz().filter(|rate| (20_000..=1_000_000).contains(rate));
+        self.screen = Some((now, rate.or(self.screen_millihertz())));
+    }
+
+    /// The refresh rate [`Self::follow_screen`] last read, in millihertz.
+    pub fn screen_millihertz(&self) -> Option<u32> {
+        self.screen.and_then(|(_, rate)| rate)
     }
 
     /// Frames a service completed without a draw judging them, such as the
@@ -1256,7 +1365,10 @@ impl LocalFramePacer {
     /// `battlefield_draw` is when a battlefield draw started; its time to
     /// this present feeds the smoothed draw cost (a quarter of each sample),
     /// and that time less `screen_wait`, the draw's wait for a free picture
-    /// (`GpuContext::acquire_frame`), the smoothed draw work.
+    /// (`GpuContext::acquire_frame`), the smoothed draw work. One draw counts
+    /// as twice the recent one or `MIN_RENDER_STANDING` at most: a stall says
+    /// nothing about the next draws, and would let the picture stand for as
+    /// long again while the match catches up.
     pub fn record_presented(
         &mut self,
         now: Instant,
@@ -1267,8 +1379,12 @@ impl LocalFramePacer {
         if let Some(started) = battlefield_draw {
             let cost = now.saturating_duration_since(started);
             let work = cost.saturating_sub(screen_wait);
-            self.draw_cost = Some(self.draw_cost.map_or(cost, |old| (old * 3 + cost) / 4));
-            self.draw_work = Some(self.draw_work.map_or(work, |old| (old * 3 + work) / 4));
+            let smoothed = |recent: Option<Duration>, sample: Duration| {
+                let sample = sample.min((recent.unwrap_or_default() * 2).max(MIN_RENDER_STANDING));
+                recent.map_or(sample, |recent| (recent * 3 + sample) / 4)
+            };
+            self.draw_cost = Some(smoothed(self.draw_cost, cost));
+            self.draw_work = Some(smoothed(self.draw_work, work));
         }
         self.frames_since_present = 0;
         self.render_deferred = false;
@@ -2885,6 +3001,123 @@ mod tests {
         assert_eq!(pacer.last_frame_start(start + 120), Some(start + 100));
         pacer.reset_for_immediate_frame();
         assert_eq!(pacer.last_frame_start(start + 140), None);
+    }
+
+    /// An overdue online frame runs before the next picture only while the
+    /// one on the screen may stand: until the next draw finds the screen
+    /// ready, or longer where draws themselves take long.
+    #[test]
+    fn another_online_frame_comes_first_while_the_picture_may_stand() {
+        let ms = Duration::from_millis;
+        let start = Instant::now() + ms(1_000);
+        let inputs = Some(OnlinePacingInputs {
+            timing: SequencedTiming {
+                frame: 60,
+                received_at: start,
+                frames_per_second: 60,
+                clock_epoch: 0,
+                turn_frames: 4,
+            },
+            recovery: None,
+            frame_received_at: None,
+        });
+        // The service's own catch-up budget is spent well before 14 ms.
+        let screen = |vsync, millihertz, drew, waited| {
+            let mut pacer = LocalFramePacer::new();
+            pacer.follow_screen(start, vsync, || millihertz);
+            pacer.record_presented(start, Some(start - ms(drew)), ms(waited));
+            pacer.begin_service_pass(start, 0, false);
+            pacer
+        };
+        let serving = || screen(true, Some(60_000), 0, 0);
+        let first = |pacer: &LocalFramePacer, after, frame| {
+            pacer.another_online_frame_first(start + ms(after), frame, 60, inputs)
+        };
+        assert!(!serving().another_online_pass_follows(start + ms(14), 57, 60, inputs));
+        assert!(!first(&serving(), 20, 59), "not due for another 13 ms");
+        for (pacer, stands, screen) in [
+            (serving(), 34, "60 Hz"),
+            (screen(true, Some(144_000), 0, 0), 16, "144 Hz"),
+            (screen(true, Some(30_000), 0, 0), 67, "30 Hz"),
+            (screen(true, None, 0, 0), 50, "unknown rate"),
+            (screen(false, Some(30_000), 0, 0), 16, "no VSync"),
+            (screen(false, None, 10, 0), 40, "draws work for 10 ms"),
+            (screen(true, Some(144_000), 14, 10), 16, "and wait for 10"),
+        ] {
+            assert!(first(&pacer, stands - 1, 57), "{screen}");
+            assert!(!first(&pacer, stands, 57), "{screen}");
+        }
+
+        let mut slow = serving();
+        slow.record_frame_cost(ms(10), false);
+        assert!(first(&slow, 23, 57));
+        assert!(!first(&slow, 24, 57), "too long once this one has ticked");
+
+        // A frame that outlasts two refreshes still follows the lent one.
+        let mut fast = screen(true, Some(144_000), 0, 0);
+        fast.record_frame_cost(ms(17), true);
+        fast.record_frame_cost(ms(18), false);
+        assert!(first(&fast, 17, 57));
+        assert!(!first(&fast, 18, 57), "longer than two frames");
+        fast.record_frame_cost(ms(400), true);
+        assert!(first(&fast, 31, 57));
+        assert!(!first(&fast, 32, 57), "a stalled frame allows 50 ms");
+
+        let mut far = serving();
+        far.count_frames_without_present(MAX_TICKS_BETWEEN_PRESENTS - 2);
+        assert!(first(&far, 20, 57));
+        far.count_frames_without_present(1);
+        assert!(!first(&far, 20, 57), "too many ticks since the picture");
+
+        let mut unshown = LocalFramePacer::new();
+        unshown.begin_service_pass(start, 0, false);
+        assert!(!first(&unshown, 14, 57), "no battlefield picture yet");
+        let mut ended = serving();
+        ended.end_service();
+        assert!(!first(&ended, 14, 57), "outside a service");
+    }
+
+    /// One stalled draw, a match's first one too, does not let the picture
+    /// stand for seconds; draws that stay slow do lengthen it.
+    #[test]
+    fn a_stalled_draw_hardly_lengthens_the_time_a_picture_may_stand() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut standing_after = |draws, ms| {
+            for _ in 0..draws {
+                let took = Duration::from_millis(ms);
+                pacer.record_presented(start + took, Some(start), Duration::ZERO);
+            }
+            let standing = pacer.online_render_standing();
+            assert_eq!(pacer.overdue_render_standing(), standing);
+            standing.as_millis()
+        };
+        assert_eq!(standing_after(1, 1_000), 200);
+        assert_eq!(standing_after(40, 16), 64);
+        assert_eq!(standing_after(1, 1_000), 98);
+        assert_eq!(standing_after(40, 16), 64);
+        assert!(standing_after(20, 200) > 700);
+    }
+
+    /// The window can move to another screen, and a hidden one has none.
+    #[test]
+    fn the_screens_rate_is_read_once_a_second_and_kept_while_unknown() {
+        let start = Instant::now();
+        let mut pacer = LocalFramePacer::new();
+        let mut follow = |ms, rate| {
+            let mut asked = false;
+            pacer.follow_screen(start + Duration::from_millis(ms), true, || {
+                asked = true;
+                rate
+            });
+            (asked, pacer.screen_millihertz())
+        };
+        assert_eq!(follow(0, None), (true, None));
+        assert_eq!(follow(999, Some(60_000)), (false, None));
+        assert_eq!(follow(1_000, Some(59_940)), (true, Some(59_940)));
+        assert_eq!(follow(2_000, None), (true, Some(59_940)));
+        assert_eq!(follow(3_000, Some(1_000)), (true, Some(59_940)));
+        assert_eq!(follow(4_000, Some(144_000)), (true, Some(144_000)));
     }
 
     #[test]

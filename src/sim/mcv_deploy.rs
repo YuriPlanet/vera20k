@@ -379,7 +379,7 @@ pub(crate) fn guard_queues_unload(
 }
 
 pub(crate) fn is_mcv(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|obj| {
@@ -765,7 +765,7 @@ pub(crate) fn transfer_mind_control_on_deploy(
             let building = substrate
                 .entities
                 .get(to)
-                .is_some_and(|target| target.category() == EntityCategory::Structure);
+                .is_some_and(|target| target.category().is_structure());
             substrate.set_anim_z_adjust(
                 anim,
                 if building {

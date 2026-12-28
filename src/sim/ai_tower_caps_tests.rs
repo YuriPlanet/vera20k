@@ -139,6 +139,7 @@ Strength=100
 Cost=500
 TechLevel=1
 [CARRIER]
+Primary=LaunchWeapon
 Naval=yes
 Strength=800
 Cost=2000
@@ -704,9 +705,12 @@ fn an_asw_aircraft_and_its_ship_do_not_threaten_land(){
 
 #[test]
 fn a_second_launcher_needs_more_interceptors_even_when_damaged() {
-    for (flag, expected) in [("yes",4), ("no",0)] {
-        let mut b = base_with_rules(&RULES.replace("DRED", "SEA_LAUNCHER")
-            .replace("MissileSpawn=yes", &format!("MissileSpawn={flag}")));
+    for (flag, expected) in [("yes", 4), ("no", 0)] {
+        let mut b = base_with_rules(
+            &RULES
+                .replace("DRED", "SEA_LAUNCHER")
+                .replace("MissileSpawn=yes", &format!("MissileSpawn={flag}")),
+        );
         for id in 1..=2 {
             b.remember(id, "SEA_LAUNCHER", (25, 6), 40);
         }
@@ -714,8 +718,11 @@ fn a_second_launcher_needs_more_interceptors_even_when_damaged() {
         let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
         let air = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
         assert_eq!(air.salvo, expected);
-        let towers = Towers { air, ..Default::default() };
-        assert_eq!(towers.anti_air_cap(), expected+1);
+        let towers = Towers {
+            air,
+            ..Default::default()
+        };
+        assert_eq!(towers.anti_air_cap(), expected + 1);
     }
 }
 
@@ -726,5 +733,135 @@ fn no_salvo_from_a_ship_that_lost_its_launcher() {
     let memory = &b.sim.houses()[&b.owner].vera_commander().unwrap().memory;
     let own = own_buildings(b.sim.entities(), b.sim.interner(), &b.rules, b.owner);
     let air = air_threat_of(true, memory, b.sim.interner(), &b.rules, &own);
-    assert_eq!((air.salvo,air.value), (0,0));
+    assert_eq!((air.salvo, air.value), (0, 0));
+}
+
+#[test]
+fn missiles_only_increase_cover_where_they_can_reach() {
+    let mut b = base_with_rules(&RULES.replace("Range=25", "Range=4"));
+    b.spawn("POWR", (40, 6));
+    for cell in [(6, 11), (10, 11), (37, 10), (42, 10)] {
+        b.spawn("FLAK", cell);
+    }
+    b.remember(1, "DRED", (5, 6), 40);
+    b.remember(2, "DRED", (40, 6), 40);
+    let separate = b.towers(0);
+    assert_eq!(separate.air.salvo, 4);
+    assert!(separate.air.covered);
+    assert!(!separate.anti_air_room());
+    b.remember(3, "DRED", (4, 6), 40);
+    let together = b.towers(0);
+    assert_eq!(together.anti_air_cap(), 6);
+    assert!(together.anti_air_room());
+    assert!(b.allows("FLAK", 0));
+    let guard = b
+        .sim
+        .spawn_object("FLAK", "Russians", 9, 2, 0, &b.rules)
+        .unwrap();
+    assert!(!b.towers(0).anti_air_room());
+    b.sim
+        .entity_mut_for_test(guard)
+        .unwrap()
+        .set_building_online_for_test(false);
+    assert!(b.towers(0).anti_air_room());
+}
+
+#[test]
+fn launcher_warning_handles_long_ranges_and_excludes_lost_contacts() {
+    let mut b = base_with_rules(&RULES.replace("Range=25", "Range=50000"));
+    b.remember(1, "DRED", (50016, 6), 300);
+    assert_eq!(b.towers(0).air.salvo, 2);
+    b.remember(1, "DRED", (50017, 6), 300);
+    assert_eq!(b.towers(0).air.salvo, 0);
+    b.remember(1, "DRED", (u16::MAX, u16::MAX), 300);
+    assert_eq!(b.towers(0).air.salvo, 0);
+    b.remember(1, "DRED", (20, 6), 0);
+    assert_eq!(b.towers(0).air, AirThreat::default());
+    b.remember(1, "DRED", (20, 6), 1);
+    b.sim
+        .vera_commander_mut(b.owner)
+        .unwrap()
+        .memory
+        .objects
+        .get_mut(&1)
+        .unwrap()
+        .lost = true;
+    assert_eq!(b.towers(0).air, AirThreat::default());
+}
+
+#[test]
+fn working_carriers_and_missile_launchers_have_different_payloads() {
+    let mut b = base();
+    b.remember(1, "CARRIER", (20, 6), 800);
+    let carrier = b.towers(0);
+    assert_eq!(carrier.air.value, 2000);
+    assert_eq!(carrier.air.salvo, 0);
+    let secondary = RULES.replace(
+        "[DRED]\nPrimary=LaunchWeapon",
+        "[DRED]\nLandTargeting=2\nPrimary=Gun\nSecondary=LaunchWeapon",
+    );
+    assert!(secondary.contains("Secondary=LaunchWeapon"));
+    let mut b = base_with_rules(&secondary);
+    b.remember(1, "DRED", (20, 6), 800);
+    assert_eq!(b.towers(0).air.salvo, 2);
+    for ini in [
+        RULES.replace("[DRED]", "[DRED]\nLandTargeting=2"),
+        RULES.replace("[DRED]", "[DRED]\nLandTargeting=1"),
+        RULES.replace("Spawner=yes", "Spawner=yes\nNeverUse=yes"),
+        RULES.replace("Range=25", "Range=0"),
+        RULES
+            .replace("Spawns=DMISL", "Spawns=TOY")
+            .replace("[TOY]", "[TOY]\nMissileSpawn=yes"),
+    ] {
+        let mut b = base_with_rules(&ini);
+        b.remember(1, "DRED", (20, 6), 800);
+        assert_eq!(b.towers(0).air, AirThreat::default());
+    }
+}
+
+#[test]
+fn a_salvo_cannot_spend_unavailable_power() {
+    let mut b = base();
+    b.remember(1, "DRED", (12, 6), 800);
+    let mut grid = crate::sim::power_system::PowerState::default();
+    let ok = |grid: &crate::sim::power_system::PowerState| {
+        let mut towers = b.towers(0);
+        assert_eq!(towers.air.salvo, 2);
+        towers.limit_to_grid(grid, 0);
+        towers.allows(&b.rules, b.ty("FLAK"))
+    };
+    grid.set_total_output_for_test(50);
+    assert!(ok(&grid));
+    grid.set_total_drain_for_test(1);
+    assert!(!ok(&grid));
+    grid.set_total_output_for_test(200);
+    grid.set_has_drained_power_source_for_test(true);
+    assert!(!ok(&grid));
+    grid.set_has_drained_power_source_for_test(false);
+    grid.start_blackout(0, 90);
+    assert!(!ok(&grid));
+}
+
+#[test]
+fn missile_armor_matters_for_existing_cover_and_new_guns() {
+    let ini = RULES
+        .replace("[DMISL]", "[DMISL]\nArmor=special_2")
+        .replace("[FlakGun]", "[FlakGun]\nMinimumRange=2");
+    for (verses, covered) in [("100%", true), ("0%", false), ("1%", false)] {
+        let mut b = base_with_rules(&ini.replace(
+            "100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+            &format!("100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,{verses}"),
+        ));
+        b.spawn("FLAK", (5, 10));
+        b.spawn("FLAK", (10, 10));
+        b.remember(1, "DRED", (15, 6), 130);
+        let t = b.towers(0);
+        assert_eq!(t.air.salvo, 2);
+        assert_eq!(t.air.covered, covered, "{verses}");
+        assert_eq!(
+            t.air.can_intercept(&b.rules, b.ty("FLAK")),
+            covered,
+            "{verses}"
+        );
+    }
 }

@@ -654,7 +654,7 @@ fn crit_admits(
     if !cell_eligible(land, crit.affects_target(), None, false) {
         return false;
     }
-    let is_strange_building = target.category() == EntityCategory::Structure
+    let is_strange_building = target.category().is_structure()
         && target_object.is_some_and(|object| object.is_1x1_with_undeploy());
     techno_eligible(
         target.category(),
@@ -900,7 +900,7 @@ pub(crate) fn current_firepower_multiplier(
     if !rules.phobos() {
         return multiplier;
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         if let Some(object) = object
             && object.can_be_occupied
             && object.can_occupy_fire

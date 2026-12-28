@@ -1045,7 +1045,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return Status::Gone;
         };
-        let drawn = entity.category() == crate::map::entities::EntityCategory::Structure
+        let drawn = entity.category().is_structure()
             && crate::sim::world::entity_object_type(&self.interner, entity, rules)
                 .is_some_and(|object| object.weapons_factory || object.gate);
         if drawn {

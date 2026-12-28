@@ -12,7 +12,6 @@
 mod grid;
 use super::tactics::friendly_infantry_in_3x3;
 use super::*;
-use crate::map::entities::EntityCategory;
 use crate::rules::superweapon_type::SuperWeaponKind;
 
 /// Minimum vehicle cluster worth before launching Iron Curtain or Chronosphere.
@@ -323,7 +322,7 @@ fn try_chronosphere(
                     && distance_sq(u.cell, view.base_center) <= 32 * 32
             }).collect();
             if !grid::gather(sim,view,profiles,state,orders,&waiting,true)
-                && let Some((_,ids,_))=find_friendly_chrono_cluster(view,profiles,&waiting,sim.interner().get("SREF"))
+                && let Some((_,ids,_))=find_friendly_chrono_cluster(view, profiles, &waiting, true)
                 && ids.len()==9 {
                 for &id in &ids {
                     if view.unit(id).is_some_and(|u| u.mission == Some(MissionType::Move)) {
@@ -383,7 +382,7 @@ fn try_chronosphere(
     {
         return grid::assembling(main, state, orders);
     }
-    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, if tuning.next_gen { sim.interner().get("SREF") } else { None }) else {
+    let Some((src, squad_ids, value)) = find_friendly_chrono_cluster(view, profiles, main, tuning.next_gen) else {
         return remove_enemy(orders, log);
     };
     let offsets: Vec<_> = squad_ids
@@ -479,7 +478,7 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
     for ally in view
         .allies
         .iter()
-        .filter(|u| u.category != EntityCategory::Structure)
+        .filter(|u| !u.category.is_structure())
     {
         cells.entry(ally.cell).or_default().2 = true;
     }
@@ -581,7 +580,7 @@ fn find_friendly_chrono_cluster(
     view: &View,
     profiles: &Profiles,
     main: &[&Own],
-    preferred: Option<InternedId>,
+    prefer_strikers: bool,
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
     let vehicles: Vec<&Own> = main
         .iter()
@@ -605,7 +604,7 @@ fn find_friendly_chrono_cluster(
         // Never warp allied units, non-combat/excluded own units (Harvester,
         // MCV, Transport, scout, etc.), or enemy vehicles along with our squad.
         let bystander_inside = view.allies.iter().any(|a| {
-            a.category != EntityCategory::Structure
+            !a.category.is_structure()
                 && (i32::from(a.cell.0) - cx).abs() <= 1
                 && (i32::from(a.cell.1) - cy).abs() <= 1
         }) || view.own.iter().any(|u| {
@@ -621,24 +620,26 @@ fn find_friendly_chrono_cluster(
         if bystander_inside {
             continue;
         }
-        let mut prisms = 0;
+        let mut strikers = 0;
         let mut ids = Vec::new();
         let mut value: i64 = 0;
         for &u in &vehicles {
             if (i32::from(u.cell.0) - cx).abs() <= 1 && (i32::from(u.cell.1) - cy).abs() <= 1 {
-                prisms += usize::from(Some(u.type_id) == preferred);
                 ids.push(u.id);
-                value += i64::from(profiles.get(u.type_id).map_or(0, |p| p.cost));
+                if let Some(profile) = profiles.get(u.type_id) {
+                    strikers += usize::from(prefer_strikers && profile.chrono_striker);
+                    value += i64::from(profile.cost);
+                }
             }
         }
         ids.sort_unstable();
         if ids.len() >= MIN_CHRONO_DROP_UNITS
             && value >= MIN_CLUSTER_VALUE
             && best.as_ref().is_none_or(|&(p, v, c, cell, _)| {
-                (prisms, value, ids.len(), std::cmp::Reverse(center)) > (p, v, c, std::cmp::Reverse(cell))
+                (strikers, value, ids.len(), std::cmp::Reverse(center)) > (p, v, c, std::cmp::Reverse(cell))
             })
         {
-            best = Some((prisms, value, ids.len(), center, ids));
+            best = Some((strikers, value, ids.len(), center, ids));
         }
     }
     best.map(|(_, v, _, cell, ids)| (cell, ids, v))
@@ -685,7 +686,7 @@ impl LandingObstacles {
             }
         }
         for unit in &view.allies {
-            if unit.category == EntityCategory::Structure {
+            if unit.category.is_structure() {
                 buildings.insert((unit.cell, unit.type_id));
             } else {
                 cells.insert(unit.cell);
@@ -902,7 +903,7 @@ pub(super) fn find_friendly_chrono_cluster_for_test(
     profiles: &Profiles,
     main: &[&Own],
 ) -> Option<((u16, u16), Vec<u64>, i64)> {
-    find_friendly_chrono_cluster(view, profiles, main, None)
+    find_friendly_chrono_cluster(view, profiles, main, false)
 }
 
 #[cfg(all(test, tests_sim_commander))]

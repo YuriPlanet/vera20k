@@ -219,7 +219,7 @@ pub(crate) fn fired(
         let follow = selected
             .weapon
             .phobos_bolt_follow_flh
-            .unwrap_or(source.category() == crate::map::entities::EntityCategory::Unit);
+            .unwrap_or(source.category().is_unit());
         (follow
             && source_status.is_object_alive()
             && substrate
@@ -240,7 +240,7 @@ pub(crate) fn fired(
         // taken by an unowned bolt and its later bolts never follow; here the
         // slot stays free. Trigger: a Limbo Unit firing an IsElectricBolt
         // weapon; no retail case is known.
-        (source.category() == crate::map::entities::EntityCategory::Unit
+        (source.category().is_unit()
             && source_status.is_object_alive()
             && !source_status.in_limbo())
         .then_some(ElectricBoltOwner {

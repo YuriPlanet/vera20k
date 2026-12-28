@@ -502,6 +502,39 @@ fn next_gen_leaves_legacy_commander_orders_unchanged() {
 }
 
 #[test]
+fn a_wounded_tank_can_finish_a_tower_before_a_routine_recall() {
+    let mut f = Field::new();
+    let id = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
+    for (hp, tower_hp, x, age, mode, finish) in [
+        (200, 80, 14, 60, Mode::Advance, true),
+        (299, 80, 14, 60, Mode::Advance, false),
+        (200, 500, 14, 60, Mode::Advance, false),
+        (200, 80, 18, 60, Mode::Advance, false),
+        (110, 80, 14, 60, Mode::Advance, false),
+        (200, 80, 14, 120, Mode::Advance, false),
+        (200, 80, 14, 30, Mode::Advance, false),
+        (200, 80, 14, 150, Mode::Advance, false),
+        (200, 80, 14, 60, Mode::Retreat, false),
+    ] {
+        let active = if age == 30 { 55 } else { 50 };
+        f.sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+            .set_for_test(Some(crate::sim::combat::TargetKind::Entity(active)));
+        let tank = Own { hp, mission: Some(MissionType::Attack), ..f.tank(id) };
+        let mut view = huts_view(1000, vec![tank], vec![]);
+        view.seen.push(f.enemy(50, "TOWER", (x, 10), tower_hp));
+        let mut state = ArmyState { mode, ..Default::default() };
+        state.orders.insert(id, LastOrder { kind: ATTACK, target: 50, frame: 1000 - age });
+        let mut orders = Orders::new(view.owner, 1, 1000);
+        let resting = recovery::pull_back(&f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders);
+        if finish {
+            assert!(resting.contains(&id), "a committed finisher cannot cover a second alarm");
+        }
+        orders.attack_move(&mut state, &[&view.own[0]], (3, 3));
+        assert_eq!(state.orders[&id].kind == ATTACK, finish, "hp {hp}, target {tower_hp}, age {age}, x {x}");
+    }
+}
+
+#[test]
 fn next_gen_seizes_a_quick_factory_kill_without_redirecting_the_army() {
     let f = Field::new();
     let mut shielded = f.enemy(15, "FACTORY", (11, 10), 1);
@@ -727,4 +760,327 @@ fn mixed_home_guard_and_short_local_relief() {
         &mut Vec::new(),
     );
     assert!(quiet.into_groups().is_empty());
+}
+
+#[test]
+fn two_fronts_stage_separately_before_either_attacks() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.guard = false;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+    ];
+    let memory = f.memory(&v.seen);
+    let mut state = ArmyState::default();
+    let run = |v: &View, s: &mut ArmyState| {
+        let mut orders = Orders::new(v.owner, u64::from(v.frame), v.frame);
+        fronts::direct(
+            &f.sim,
+            v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            s,
+            &mut orders,
+            &mut v.army().collect(),
+            false,
+        );
+    };
+    run(&v, &mut state);
+    assert_eq!(state.fronts.len(), 2);
+    let plans = state.fronts.clone();
+    assert!(v.army().all(|u| out_with_attack(&state, u.id)));
+    for p in &plans {
+        assert!(p.units.iter().all(|id| {
+            state
+                .orders
+                .get(id)
+                .is_some_and(|o| o.kind == MOVE && decode_cell_key(o.target) == p.stage)
+        }));
+    }
+    assert!(plans[0].units.iter().all(|id| !plans[1].units.contains(id)));
+    let mut recalled = state.clone();
+    recalled.rally = (10, 30);
+    let mut alarm = huts_view(v.frame + 30, v.own.clone(), Vec::new());
+    alarm.base_center = v.base_center;
+    alarm.seen = v.seen.clone();
+    for u in &mut alarm.own {
+        u.cell = (11, 30);
+        u.mission = Some(MissionType::Move);
+    }
+    let mut defense = Orders::new(v.owner, 1830, 1830);
+    // Unit 1 is already defending. Unit 2 has a higher priority order.
+    let mut defenders: Vec<_> = alarm.army().filter(|u| u.id != 1).collect();
+    defense.hold(2);
+    fronts::direct(
+        &f.sim,
+        &alarm,
+        &memory,
+        &f.profiles,
+        &f.tuning,
+        &mut recalled,
+        &mut defense,
+        &mut defenders,
+        true,
+    );
+    assert!(recalled.fronts.is_empty());
+    assert!(defenders.is_empty());
+    assert!(alarm.army().all(|u| !out_with_attack(&recalled, u.id)));
+    assert_eq!(recalled.front_retry, alarm.frame + 900);
+    let returning: Vec<_> = defense
+        .groups()
+        .iter()
+        .flatten()
+        .map(|env| match env.payload {
+            Command::Move {
+                entity_id,
+                target_rx: 10,
+                target_ry: 30,
+            } => entity_id,
+            _ => panic!("expected a move back to the rally point"),
+        })
+        .collect();
+    assert_eq!(returning, (3..=24).collect::<Vec<_>>());
+    assert!(returning.iter().all(|&id| defense.held(id)));
+
+    let mut interrupted = state.clone();
+    let partial = f.memory(&v.seen[..1]);
+    let mut commands = Orders::new(v.owner, 2000, 2000);
+    let mut members: Vec<_> = v.army().collect();
+    fronts::direct(
+        &f.sim,
+        &v,
+        &partial,
+        &f.profiles,
+        &f.tuning,
+        &mut interrupted,
+        &mut commands,
+        &mut members,
+        false,
+    );
+    assert!(interrupted.fronts.is_empty() && members.is_empty());
+    assert_eq!(interrupted.front_retry, v.frame + 900);
+    assert_ne!(plans[0].target, plans[1].target);
+    assert_ne!(plans[0].stage, plans[1].stage);
+    for (i, p) in plans.iter().enumerate() {
+        for u in &mut v.own {
+            if p.units.contains(&u.id) {
+                u.cell = p.stage;
+            }
+        }
+        v.frame += 30;
+        run(&v, &mut state);
+        assert_eq!(state.fronts.len(), 2);
+        assert!(state.fronts.iter().all(|a| a.launch.is_some() == (i == 1)));
+    }
+    assert!(state.orders.values().all(|o| o.kind == ATTACK_MOVE));
+}
+
+#[test]
+fn two_fronts_respect_recovery_and_keep_the_full_home_guard() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.guard = true;
+    f.tuning.home_guard_percent = 25;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+    ];
+    let memory = f.memory(&v.seen);
+    let mut state = ArmyState {
+        retreat_frame: v.frame - RETREAT_COOLDOWN + 1,
+        ..Default::default()
+    };
+    let mut remaining: Vec<_> = v.army().collect();
+    let run = |s: &mut ArmyState, pool: &mut Vec<&Own>| {
+        let mut orders = Orders::new(v.owner, 1, v.frame);
+        fronts::direct(
+            &f.sim,
+            &v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            s,
+            &mut orders,
+            pool,
+            false,
+        );
+    };
+    run(&mut state, &mut remaining);
+    assert!(state.fronts.is_empty());
+    assert_eq!(remaining.len(), 24);
+
+    state.retreat_frame -= 1;
+    run(&mut state, &mut remaining);
+    assert_eq!(state.fronts.len(), 2);
+    assert_eq!(remaining.len(), 6);
+    assert!(remaining.iter().all(|u| !out_with_attack(&state, u.id)));
+    assert_eq!(v.army().filter(|u| out_with_attack(&state, u.id)).count(), 18);
+    let reserved = keep_guard(&v, &f.profiles, &f.tuning, &state, &remaining);
+    assert!(remaining.iter().all(|u| reserved.contains(&u.id)));
+}
+
+#[test]
+fn two_fronts_count_grouped_defenders_before_assembly_and_launch() {
+    let mut f = Field::new();
+    f.tuning.min_attack_value = 4000;
+    f.tuning.attack_percent = 130;
+    f.tuning.guard = false;
+    let mut v = huts_view(1800, (1..=24).map(|id| f.tank(id)).collect(), vec![]);
+    v.base_center = (10, 30);
+    v.seen = vec![
+        f.enemy(100, "FACTORY", (50, 20), 1000),
+        f.enemy(101, "REF", (50, 45), 1000),
+        f.enemy(102, "TANK", (49, 45), 300),
+    ];
+    v.enemies = vec![f.key("Russians")];
+    let memory = f.memory(&v.seen);
+    let run = |v: &View, state: &mut ArmyState| {
+        let mut orders = Orders::new(v.owner, u64::from(v.frame), v.frame);
+        fronts::direct(
+            &f.sim,
+            v,
+            &memory,
+            &f.profiles,
+            &f.tuning,
+            state,
+            &mut orders,
+            &mut v.army().collect(),
+            false,
+        );
+    };
+    let mut staging = ArmyState::default();
+    run(&v, &mut staging);
+    assert_eq!(staging.fronts.len(), 2);
+    for i in 0..30 {
+        let cell = (48 + i % 6, 39 + i / 6);
+        v.add_grouped_contact(f.enemy(200 + u64::from(i), "TANK", cell, 300));
+    }
+    let mut fresh = ArmyState::default();
+    run(&v, &mut fresh);
+    assert!(
+        fresh.fronts.is_empty(),
+        "a formation must count at its actual strength"
+    );
+    v.frame += 30;
+    run(&v, &mut staging);
+    assert!(
+        staging.fronts.is_empty(),
+        "a reinforced target cancels assembly"
+    );
+}
+
+#[test]
+fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::house_state::HouseDifficulty;
+
+    let mut field = Field::new();
+    let owner = field.key("Americans");
+    let house = field.sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_is_human_for_test(false);
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, &field.rules, 0, 0);
+
+    let target = (50, 20);
+    // Four slower infantry can change the pace of a thirteen-unit march.
+    let infantry = (1..=4).map(|id| Own {
+        type_id: field.key("RIFLE"),
+        kind: Kind::Infantry,
+        hp: 100,
+        ..engineer_at(id, (10, 10))
+    });
+    let force = infantry.chain((5..=13).map(|id| field.tank(id))).collect();
+    let mut view = huts_view(1800, force, vec![]);
+    view.owner = owner;
+    view.map_size = (64, 64);
+    view.enemies = vec![field.key("Russians")];
+    view.seen = vec![field.enemy(100, "FACTORY", target, 1000)];
+    let memory = field.memory(&view.seen);
+    let report = |field: &Field, posture, routes, sector, guard| {
+        let tuning = BrainTuning {
+            team_command: true,
+            guard,
+            home_guard_percent: 33,
+            routes,
+            ..field.tuning.clone()
+        };
+        let brief = TeamBrief {
+            posture,
+            role: TeamRole::Spearhead,
+            since: view.frame,
+            sector: Some(sector),
+            defend_ally: None,
+            defend_cell: (0, 0),
+            defend_need: 0,
+            combined_value: 14400,
+            attackers: 2,
+            launch_delay: 60,
+            partner_advancing: false,
+            relaxed: false,
+        };
+        think_keeping(
+            &field.sim,
+            &field.rules,
+            &view,
+            &memory,
+            &field.profiles,
+            &tuning,
+            &mut ArmyState::default(),
+            &mut Orders::new(owner, u64::from(view.frame), view.frame),
+            &[],
+            &mut Dice::new(1),
+            &mut reach::Memo::default(),
+            &mut Dangers::default(),
+            Some(brief),
+            &mut Vec::new(),
+        )
+        .1
+        .unwrap()
+    };
+
+    assert_eq!(
+        report(&field, TeamPosture::Stage, false, target, true).approach_time,
+        None
+    );
+    let staged = report(&field, TeamPosture::Stage, true, target, true);
+    assert!(
+        staged
+            .approach_time
+            .is_some_and(|(goal, frames)| goal == target && frames > 0)
+    );
+    // The infantry stay behind when guarding. The remaining tanks
+    // reach the same sector sooner than the full column would.
+    let all = report(&field, TeamPosture::Stage, true, target, false);
+    // Guard selection can move the rally point. Price each actual route
+    // independently on this undefended field.
+    let grid = Dangers::new(&view, &memory, &field.profiles, &[]);
+    let tank = field.tank(5);
+    for (column, speed) in [(all, 5), (staged, 7)] {
+        let path = army_way(
+            &field.sim,
+            &field.profiles,
+            &grid,
+            &[&tank],
+            column.rally,
+            target,
+        )
+        .unwrap();
+        let frames = approach_frames(column.rally, target, &path.turns, speed);
+        assert_eq!(column.approach_time, Some((target, frames)));
+    }
+    field.sim.vera_commander_mut(owner).unwrap().team.report = Some(staged);
+    assert_eq!(
+        report(&field, TeamPosture::Assault, false, target, true).approach_time,
+        staged.approach_time
+    );
+    assert_eq!(
+        report(&field, TeamPosture::Assault, false, (20, 50), true).approach_time,
+        None
+    );
 }

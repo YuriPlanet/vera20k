@@ -75,28 +75,3 @@ fn transition_whole_map(
     );
     *fog = world.fog;
 }
-
-/// Materialize active SpySat house latches by marking every synthetic-grid cell
-/// **revealed** for those owners. Production world code routes the same write
-/// through the native allocated-cell iterator instead. Call after normal vision.
-///
-/// gamemd's whole-map reveal sets only the explored bit on every cell. It does
-/// not create a "currently in sight" state — with `FogOfWar=no` no such per-cell
-/// state exists at all — so the uplink lifts the shroud and nothing more. It
-/// must not mark cells *visible* here: that layer is VERA-internal, and the
-/// uplink never puts a cell in sight.
-///
-/// Writing it repeatedly is idempotent. The persisted per-house aggregate latch
-/// decides activation and last-provider loss; this helper only materializes the
-/// active owners and never infers a transition from an absent list entry.
-///
-/// Takes the owner names whose persisted SpySat latch is active.
-pub fn apply_spy_sat(
-    fog: &mut FogState,
-    spy_sat_owners: &[InternedId],
-    _interner: &crate::sim::intern::StringInterner,
-) {
-    for &owner_id in spy_sat_owners {
-        fog.reveal_all_for_owner(owner_id);
-    }
-}

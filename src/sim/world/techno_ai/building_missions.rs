@@ -102,7 +102,6 @@
 
 use super::ObjectAiCtx;
 use super::target_scan::{can_fire_at, fire_error_at, select_weapon, weapon_at_index};
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ammo::TechnoAmmo;
 use crate::sim::building_art::requested_damage_state;
@@ -2927,7 +2926,7 @@ pub fn range_drop(
         && entities
             .get_with_status(target_id)
             .is_some_and(|(target, target_status)| {
-                target.category() == EntityCategory::Aircraft
+                target.category().is_aircraft()
                     && !crate::sim::movement::air_movement::is_low_flying(
                         target,
                         target_status,
@@ -2987,7 +2986,7 @@ pub fn building_admits_target(
     let Some(entity) = entities.get(id) else {
         return true;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return true;
     }
     if entities

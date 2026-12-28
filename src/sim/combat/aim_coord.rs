@@ -1,7 +1,6 @@
 //! Read-only target aim shared by FireAt and selected attack-line drawing.
 
 use super::TargetKind;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -77,7 +76,7 @@ pub fn led_target_coordinate(
     let Some((target_slot, target)) = entities.get_in_hot_slot(target_id) else {
         return target_coord;
     };
-    if target.category() != EntityCategory::Unit || motion_query::is_moving(target) != Some(true) {
+    if !target.category().is_unit() || motion_query::is_moving(target) != Some(true) {
         return target_coord;
     }
 

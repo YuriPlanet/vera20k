@@ -504,3 +504,90 @@ fn two_lost_strikes_lately_stop_new_jets() {
     assert!(!jets(true, &two));
     assert!(jets(false, &two));
 }
+
+fn missile_rules() -> String {
+    RULES
+        .replace("[CARRIER]", "[CARRIER]\nNaval=yes\nPrimary=Launch")
+        .replace("SpawnsNumber=3", "SpawnsNumber=2")
+        .replace("[HORNET]", "[HORNET]\nMissileSpawn=yes")
+        .replace(
+            "[Cannon]",
+            "[Launch]\nRange=25\nSpawner=yes\nProjectile=Cannon\n[Cannon]",
+        )
+}
+
+#[test]
+fn a_wounded_launcher_still_needs_a_working_interceptor_and_power() {
+    let ini = missile_rules();
+    let mut base = base_with_rules(&ini);
+    let ship = base
+        .sim
+        .spawn_object("CARRIER", "Americans", 18, 8, 0, &base.rules)
+        .unwrap();
+    base.sim
+        .entities_mut_for_test()
+        .health_mut_for_test(ship)
+        .unwrap()
+        .set_for_test(1);
+    // Already more expensive than the damaged ship, but too far away.
+    base.sim
+        .spawn_object("NAFLAK", "Russians", 22, 16, 0, &base.rules)
+        .unwrap();
+    let choose = |base: &mut Base, power, next_gen| {
+        let mut grid = crate::sim::power_system::PowerState::default();
+        grid.set_total_output_for_test(power);
+        base.sim
+            .power_states_mut_for_test()
+            .insert(base.owner, grid);
+        let mut state = CommanderState::default();
+        base.think(
+            &BrainTuning {
+                next_gen,
+                tower_caps: true,
+                ..tuning(true, false)
+            },
+            &mut state,
+        );
+        state.wanted_building
+    };
+    let gun = Some(base.index("NAFLAK"));
+    assert_eq!(choose(&mut base, 50, true), gun);
+    assert_ne!(choose(&mut base, 49, true), gun);
+    assert_ne!(choose(&mut base, 50, false), gun);
+    for option in ["CanPassiveAquire=no", "CanBeOccupied=yes"] {
+        let mut alt = base_with_rules(&ini.replace("[NAFLAK]", &format!("[NAFLAK]\n{option}")));
+        alt.sim
+            .spawn_object("CARRIER", "Americans", 18, 8, 0, &alt.rules)
+            .unwrap();
+        let other = Some(alt.index("NASAM"));
+        assert_eq!(choose(&mut alt, 50, true), other, "{option}");
+    }
+}
+
+#[test]
+fn naval_missiles_need_a_warhead_that_can_acquire_them() {
+    let ini = missile_rules().replace("MissileSpawn=yes", "MissileSpawn=yes\nArmor=special_2")
+        .replace("[FlakWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+            "[FlakWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%")
+        .replace("Primary=FlakGun\nTechLevel=1\n[PILL]",
+            "Primary=SAM\nTechLevel=1\n[SAM]\nDamage=60\nRange=9\nProjectile=FlakProj\nWarhead=AP\n[PILL]");
+    let mut base = base_with_rules(&ini);
+    base.sim
+        .spawn_object("CARRIER", "Americans", 18, 8, 0, &base.rules)
+        .unwrap();
+    let mut grid = crate::sim::power_system::PowerState::default();
+    grid.set_total_output_for_test(50);
+    base.sim
+        .power_states_mut_for_test()
+        .insert(base.owner, grid);
+    let mut state = CommanderState::default();
+    base.think(
+        &BrainTuning {
+            next_gen: true,
+            tower_caps: true,
+            ..tuning(true, false)
+        },
+        &mut state,
+    );
+    assert_eq!(state.wanted_building, Some(base.index("NASAM")));
+}

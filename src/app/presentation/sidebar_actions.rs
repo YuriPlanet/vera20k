@@ -28,7 +28,6 @@ use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
-use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarTab;
@@ -1198,7 +1197,7 @@ pub fn sidebar_cameo_press(
                         owner_id,
                         held,
                         sim.interner().resolve(held_type).to_string(),
-                        sim.entities().get(held)?.category() == EntityCategory::Structure,
+                        sim.entities().get(held)?.category().is_structure(),
                         builder,
                     ))
                 });

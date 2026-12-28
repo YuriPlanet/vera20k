@@ -1563,7 +1563,7 @@ pub(crate) fn unit_tunnel_arm(
     let Some(actor) = entities.get(id) else {
         return;
     };
-    if actor.category() != crate::map::entities::EntityCategory::Unit
+    if !actor.category().is_unit()
         || !tunnel_runtime(&*entities, id).is_some_and(|runtime| !runtime.is_moving())
         || tunnel_height(&*entities, resolved_terrain, id) != 0
     {

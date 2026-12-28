@@ -212,7 +212,7 @@ impl FootSearchEntry<'_> {
                 // occupant by its slot, and filter on the category and
                 // owner columns.
                 let (slot, e) = self.entities.get_with_slot_hint(m.slot, m.entity_id)?;
-                if self.entities.category_at(slot) != EntityCategory::Unit {
+                if !self.entities.category_at(slot).is_unit() {
                     return None;
                 }
                 let other = self.entities.owner_at(slot);
@@ -302,7 +302,7 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                             return None;
                         }
                         let peer = self.entities.get(member.entity_id)?;
-                        if peer.owner() != owner || peer.category() != EntityCategory::Unit {
+                        if peer.owner() != owner || !peer.category().is_unit() {
                             return None;
                         }
                         let target = match peer.navigation.nav_com() {
@@ -1305,7 +1305,7 @@ impl Simulation {
             .entities
             .get(request.entity_id)
             .ok_or("retired Find_Path follower initiator")?;
-        if actor.category() != EntityCategory::Unit
+        if !actor.category().is_unit()
             || actor.navigation.path_replay().first_direction().is_none()
             || actor.is_unit_follower()
         {
@@ -1339,7 +1339,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(id)
-                .filter(|peer| peer.category() == EntityCategory::Unit)
+                .filter(|peer| peer.category().is_unit())
                 .ok_or("Find_Path follower reference names a missing Unit")?;
             probe = peer.unit_follower();
         }
@@ -1547,7 +1547,7 @@ pub(super) fn foot_core_search(
             None
         },
         corridor_vehicle: (rules.general.astar_corridor
-            && actor.category() == EntityCategory::Unit
+            && actor.category().is_unit()
             && object
                 .is_some_and(|ty| matches!(ty.speed_type, SpeedType::Track | SpeedType::Wheel)))
         .then_some((id, actor.owner())),
@@ -1563,7 +1563,7 @@ pub(super) fn foot_core_search(
             level: ground_pose::position_world_coord(&actor.position).z
                 / crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS,
         }),
-        passive_unit: actor.category() == EntityCategory::Unit
+        passive_unit: actor.category().is_unit()
             && object.is_some_and(|object| object.passive),
         keep_searching,
         friends: (alliances, interner),
@@ -1613,7 +1613,7 @@ pub(super) fn foot_core_search(
                             && p.entity_id != id
                             && entities.get(p.entity_id).is_some_and(|e| {
                                 e.owner() == actor.owner()
-                                    && e.category() == EntityCategory::Unit
+                                    && e.category().is_unit()
                                     && e.navigation.nav_com().is_none()
                                     && entities
                                         .mission(p.entity_id)
@@ -2149,7 +2149,7 @@ pub(crate) fn find_path_redirect(
             // arrive. Retain the requested slot during a long approach.
             // Admission and final short-distance stops still apply.
             if rules.general.astar_corridor
-                && actor.category() == EntityCategory::Unit
+                && actor.category().is_unit()
                 && super::path_batch::corridor_move(entities, actor)
                 && actor.unit_follower().is_none()
                 && !entities.on_bridge(actor.stable_id())
@@ -2167,7 +2167,7 @@ pub(crate) fn find_path_redirect(
                                 && p.entity_id != id
                                 && entities.get(p.entity_id).is_some_and(|e| {
                                     e.owner() == actor.owner()
-                                        && e.category() == EntityCategory::Unit
+                                        && e.category().is_unit()
                                 })
                         })
                     })

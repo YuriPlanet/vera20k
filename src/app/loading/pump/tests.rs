@@ -1387,3 +1387,13 @@ fn campaign_modernization_wait_holds_the_uninstalled_world() {
     assert!(screen.campaign_touch(&contact(4, TouchPhase::Cancelled)));
     assert!(!screen.campaign_touch(&contact(4, TouchPhase::Started)));
 }
+
+#[test]
+fn a_campaign_plays_without_the_skirmish_boxes_and_keeps_the_players_own() {
+    let mut own = crate::rules::personal_rules::PersonalRules::default();
+    own.set_dropship_loadout(true);
+    own.set_unit_rebalance(true);
+    let played = campaign_personal_rules(&own);
+    assert!(!played.dropship_loadout() && !played.unit_rebalance());
+    assert!(own.dropship_loadout());
+}

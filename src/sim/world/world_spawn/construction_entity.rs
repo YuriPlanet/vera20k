@@ -59,7 +59,7 @@ impl GameEntity {
     /// `+0x388`, and `barrel_facing.is_some()` means "has a turret" to its
     /// readers, so every other object keeps none.
     pub fn type_has_secondary_facing(object: &ObjectType, category: EntityCategory) -> bool {
-        (object.has_turret && category != EntityCategory::Structure)
-            || category == EntityCategory::Aircraft
+        (object.has_turret && !category.is_structure())
+            || category.is_aircraft()
     }
 }

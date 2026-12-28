@@ -7,6 +7,29 @@
       "seconds": 12.25,
       "skipped_draws": 17
     },
+    "experience": {
+      "blocked_ms": 90,
+      "frame_gap_max_ms": 1450,
+      "frame_gaps_100": 9,
+      "frame_gaps_250": 2,
+      "frame_intervals": 45000,
+      "peak_units": 640,
+      "speed": {
+        "behind_draw_ms": 2125,
+        "behind_ms": 9500,
+        "behind_network_ms": 40,
+        "behind_screen_ms": 6000,
+        "behind_tick_ms": 3250,
+        "refresh_hz": 59.94,
+        "slowed_fps_mean": 24.0,
+        "slowed_fps_min": 19,
+        "vsync": true
+      },
+      "tick_gap_max_ms": 1400,
+      "tick_gaps_1000": 1,
+      "tick_gaps_250": 5,
+      "tick_intervals": 22400
+    },
     "game_speed": 30,
     "network": {
       "command_round_trip_ms": {

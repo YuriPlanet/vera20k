@@ -34,8 +34,10 @@ Treasury after an Airforce Command HQ and a Skywarden at your War Factory
 after a Battle Lab. Choose No mod to return to the original rules.
 The first launch installs Mods/VERA20kExtended once. It keeps any earlier
 Trade Center installation and leaves your current mod selection alone.
-To restore a deleted copy, choose Open Mods Folder, quit the game, show
-hidden files and remove .VERA20kExtended.installed. Start the game again.
+To restore a deleted copy or replace an older one, choose Open Mods Folder,
+quit the game and show hidden files. Rename or delete VERA20kExtended if it
+is still there, delete .VERA20kExtended.installed and start the game again.
+A renamed copy still opens the saves made with it.
 
 SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain

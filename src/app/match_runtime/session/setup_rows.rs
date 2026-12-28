@@ -714,6 +714,26 @@ impl MatchSession {
         // readiness and sends A0. Do not optimistically clear every peer here.
         Ok(())
     }
+
+    /// VERA: this player hosts the room and ticked its Dropships.
+    pub fn hosts_network_dropships(&self) -> bool {
+        self.host
+            && self
+                .network_setup()
+                .is_some_and(|launch| launch.options.host_rules.dropship_loadout)
+    }
+
+    /// VERA: the host's room is back after a match played with Dropships, which
+    /// every new room opens without (`HostRules::from_own`). Call it before the
+    /// setup publishes its first options. Without a hosted setup, which could
+    /// not open, it does nothing.
+    pub fn keep_network_dropships(&mut self) {
+        if self.host
+            && let Ok(launch) = self.editable_network_setup()
+        {
+            launch.options.host_rules.dropship_loadout = true;
+        }
+    }
 }
 
 impl MatchSession {
