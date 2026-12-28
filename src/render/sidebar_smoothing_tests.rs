@@ -72,11 +72,13 @@ fn scales_past_xbr_add_blocks() {
 }
 
 #[test]
-fn missing_hd_pictures_keep_the_four_tenths_fallback() {
+fn stock_art_uses_the_four_tenths_xbr_blend() {
     // Each pixel of the copy moves 40% of the way from its own block's colour
     // toward xBR's.
     let rgba = image(3, 3, |x, y| if x == y { RED } else { BLUE });
-    let copy = hd_fallback(&rgba, 3, 3, 2);
+    let copy = SmoothSource::new(rgba.clone(), [3, 3], vec![[0, 0, 3, 3]])
+        .upscale(2, false)
+        .unwrap();
     let full = xbr::scale(&rgba, 3, 3, 2);
     let mut blended = 0;
     for y in 0..6 {
@@ -109,7 +111,7 @@ fn native_detail_stays_local_and_does_not_sharpen_against_clear_pixels() {
 }
 
 #[test]
-fn frame_and_cameo_blends_differ_but_preserve_every_source_alpha() {
+fn frame_and_cameo_art_share_the_blend_and_preserve_every_source_alpha() {
     let src = image(5, 4, |x, y| match (x, y) {
         (0, _) => [0; 4],
         (2, 2) => [100, 100, 100, 128],
@@ -123,9 +125,7 @@ fn frame_and_cameo_blends_differ_but_preserve_every_source_alpha() {
             .with_cameo_names(vec![false; 20])
             .upscale(scale, false)
             .unwrap();
-        if scale > 1 {
-            assert_ne!(frame, cameo);
-        }
+        assert_eq!(frame, cameo, "at scale {scale}");
         let f = scale as usize;
         for y in 0..4 * f {
             for x in 0..5 * f {

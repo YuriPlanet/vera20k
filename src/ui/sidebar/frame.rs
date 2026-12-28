@@ -218,26 +218,23 @@ impl SidebarFrame {
         }
     }
 
-    /// Stock art is prepared once per whole scale. Use the combined sidebar
-    /// size and interface zoom, independent of the battlefield camera. At
-    /// 150% a 3x copy shrinks by exactly two in both directions. At other
-    /// fractional steps use the next whole size, up to xBR's 4x limit.
+    /// At 150% draw the original pieces directly at their displayed size.
+    /// Other fractional sizes use the next whole scale, up to xBR's 4x limit.
+    /// Sidebar size and interface zoom combine independently of the camera.
     pub fn with_balanced_draw_scale(self, texture_limit: u32) -> Self {
         let scale = u64::from(self.percent) * u64::from(self.zoom_percent);
-        let wanted = if scale == 15_000 {
-            3
-        } else {
-            scale.div_ceil(10_000).min(4) as u32
-        };
-        // A wide window can fit the GPU while its supersampled strip would
-        // not. Reduce both surfaces together without moving their controls.
+        // Both surfaces must fit. A 1.5x surface rounds half pixels up.
         let (cw, ch) = self.surface_size();
         let (bw, bh) = self.bar_surface_size();
-        let fits = texture_limit / cw.max(ch).max(bw).max(bh).max(1);
-        Self {
-            draw_scale: wanted.min(fits).max(1) as f32,
-            ..self
-        }
+        let longest = cw.max(ch).max(bw).max(bh).max(1);
+        let draw_scale =
+            if scale == 15_000 && u64::from(longest) * 3 <= u64::from(texture_limit) * 2 {
+                1.5
+            } else {
+                let wanted = scale.div_ceil(10_000).min(4) as u32;
+                wanted.min(texture_limit / longest).max(1) as f32
+            };
+        Self { draw_scale, ..self }
     }
 
     /// The native size, Normal: what captures and native comparisons use.
@@ -801,22 +798,22 @@ mod tests {
     #[test]
     fn balanced_art_uses_the_combined_scale_without_moving_the_controls() {
         for (size, zoom, scale) in [
-            (100, 100, 1),
-            (100, 150, 3),
-            (150, 100, 3),
-            (150, 150, 3),
-            (100, 200, 2),
-            (200, 100, 2),
-            (200, 150, 3),
-            (150, 200, 3),
-            (100, 250, 3),
-            (150, 250, 4),
-            (200, 200, 4),
-            (200, 250, 4),
+            (100, 100, 1.0),
+            (100, 150, 1.5),
+            (150, 100, 1.5),
+            (150, 150, 3.0),
+            (100, 200, 2.0),
+            (200, 100, 2.0),
+            (200, 150, 3.0),
+            (150, 200, 3.0),
+            (100, 250, 3.0),
+            (150, 250, 4.0),
+            (200, 200, 4.0),
+            (200, 250, 4.0),
         ] {
             let ordinary = SidebarFrame::new(1920, 1080, size).in_window(zoom, true);
             let art = ordinary.with_balanced_draw_scale(8192);
-            assert_eq!(art.draw_scale(), scale as f32, "size {size} zoom {zoom}");
+            assert_eq!(art.draw_scale(), scale, "size {size} zoom {zoom}");
             assert_eq!(art.column(), ordinary.column());
             assert_eq!(art.strip(), ordinary.strip());
             assert_eq!(art.tactical_rect(), ordinary.tactical_rect());
@@ -831,14 +828,27 @@ mod tests {
 
     #[test]
     fn balanced_art_limits_both_the_column_and_the_bottom_strip() {
-        let wide = SidebarFrame::new(5120, 2160, 150).in_window(100, true);
+        let wide = SidebarFrame::new(5120, 2160, 150).in_window(150, true);
         let art = wide.with_balanced_draw_scale(8192);
         assert_eq!(art.draw_scale(), 2.0);
         assert!(art.bar_draw_size().0 <= 8192);
-        let tall = SidebarFrame::new(1080, 2560, 150).in_window(100, true);
+        let tall = SidebarFrame::new(1080, 2560, 150).in_window(150, true);
         let art = tall.with_balanced_draw_scale(4096);
         assert_eq!(art.draw_scale(), 2.0);
         assert!(art.surface_draw_size().1 <= 4096);
+    }
+
+    #[test]
+    fn large_stock_art_fits_half_pixels_at_the_texture_limit() {
+        let large = SidebarFrame::new(1080, 2560, 150).in_window(100, true);
+        let height = large.surface_draw_size().1;
+        assert_eq!(height, 2561);
+        let exact = large.with_balanced_draw_scale(height);
+        assert_eq!(exact.draw_scale(), 1.5);
+        assert!(exact.draws_window_pixels());
+        let limited = large.with_balanced_draw_scale(height - 1);
+        assert_eq!(limited.draw_scale(), 1.0);
+        assert!(limited.surface_draw_size().1 < height);
     }
 
     /// The HD pack still draws Normal at 2x and Large at 3x.

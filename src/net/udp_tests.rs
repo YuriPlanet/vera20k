@@ -235,8 +235,90 @@ fn explicit_ipv6_bind_accepts_unicast_discovery_targets() {
     )
     .unwrap();
     let target = SocketAddr::from((Ipv6Addr::LOCALHOST, DEFAULT_LAN_PORT));
-    transport.set_broadcast_targets(&[target]).unwrap();
+    let broadcast = SocketAddr::from((Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT));
+    transport.set_broadcast_targets(&[broadcast, target]).unwrap();
+    assert_eq!(transport.lock().broadcast_targets, [target]);
     transport.set_broadcast_targets(&[]).unwrap();
+}
+
+#[test]
+fn only_an_ephemeral_pair_retries_a_companion_port_collision() {
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let mut collisions = 0;
+    let pair = SocketSet::bind_with(wildcard, "test", |address| {
+        if address.is_ipv6() {
+            collisions += 1;
+            if collisions == 1 {
+                return Err(io::ErrorKind::AddrInUse.into());
+            }
+        }
+        bind_udp_socket(address)
+    })
+    .unwrap();
+    assert!(collisions >= 2);
+    assert_ne!(pair.local_addr().unwrap().port(), 0);
+
+    for (port, limit) in [(1234, 1), (0, 8)] {
+        let mut attempts = 0;
+        let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+        let error = SocketSet::bind_with(address, "test", |candidate| {
+            if candidate.is_ipv4() {
+                // Reserve a local port for the first socket without claiming
+                // the game's real LAN port from another process.
+                return Ok(raw_peer());
+            }
+            attempts += 1;
+            assert!(attempts <= limit);
+            Err(io::ErrorKind::AddrInUse.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(attempts, limit);
+    }
+}
+
+#[test]
+fn unavailable_requested_family_falls_back_only_for_wildcards() {
+    let unavailable = |address: SocketAddr| {
+        if address.is_ipv6() {
+            Err(io::ErrorKind::AddrNotAvailable.into())
+        } else {
+            bind_udp_socket(address)
+        }
+    };
+    let wildcard = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
+    let sockets = SocketSet::bind_with(wildcard, "test", unavailable).unwrap();
+    assert!(sockets.local_addr().unwrap().is_ipv4());
+    let explicit = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    assert_eq!(
+        SocketSet::bind_with(explicit, "test", unavailable)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AddrNotAvailable
+    );
+}
+
+#[test]
+fn an_idle_companion_leaves_the_whole_receive_budget_to_ipv4() {
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let wire = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: wildcard,
+            alternate: wildcard,
+        },
+        connections(),
+    )
+    .unwrap();
+    let sender = raw_peer();
+    let target = (Ipv4Addr::LOCALHOST, wire.primary_addr().unwrap().port());
+    for i in 0..5 {
+        sender
+            .send_to(&datagram(&global_frame(&[i])), target)
+            .unwrap();
+    }
+    test_support::settle_loopback();
+    assert_eq!(wire.lock().service(1, 4).received_datagrams, 4);
+    assert_eq!(wire.lock().service(2, 4).received_datagrams, 1);
 }
 
 #[test]

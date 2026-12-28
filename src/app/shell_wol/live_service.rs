@@ -358,9 +358,11 @@ pub struct LiveService {
     revision: u64,
     room: RoomAgreement,
     start_preparation: Option<StartPreparation>,
-    /// The local reason was already shown. The ordered lobby stream will echo
-    /// the cancellation before announcing another match.
-    locally_refused_start: bool,
+    /// The start this game refused or failed for itself and asked the lobby to
+    /// end. The local reason was already shown. Unless its match had begun by
+    /// then, the ordered lobby stream will echo the cancellation before
+    /// announcing another match.
+    given_up_start: Option<String>,
     player_id: String,
     member_ids: BTreeMap<String, String>,
     pending: Option<PendingStart>,
@@ -704,6 +706,8 @@ pub struct PendingStart {
     pub(crate) relay_reported: bool,
     pub(crate) probes_started: bool,
     pub(crate) latencies_reported: bool,
+    /// The lobby confirmed the timing, so for it the match has begun.
+    pub(crate) began: bool,
     /// A returning player: the match started without this process, so its
     /// barriers are over and these are the timing it agreed.
     pub(crate) resume_pings: Option<Vec<i32>>,

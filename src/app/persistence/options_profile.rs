@@ -242,9 +242,8 @@ pub struct RetailOptionsProfile {
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
-    /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
-    /// pixels, the radar draws at that multiple too (`render::radar::hd`).
-    /// Off by default; presentation only.
+    /// `[VERA] HdRadar=` draws enlarged radar terrain on a finer grid
+    /// independent of the stock artwork filter. Off by default.
     hd_radar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by

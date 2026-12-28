@@ -305,16 +305,16 @@ theirs too (`bridge` and `bridge_shadow` in `manifest.tsv`).
 ## HD sidebar
 
 The sidebar and bottom command bar use the original artwork automatically.
-At native size the game adds a little local contrast. At larger sizes it
-blends xBR with bicubic scaling, favouring smoother outlines on the frame
-and more texture in the build icons. The original lettering stays intact.
-HD Radar has its own setting.
+Sidebar size and game zoom together determine the displayed size. At 100%
+the game adds a little local contrast. At 150% it draws the original
+art directly, without filtering. At 200% and above the frame, buttons and
+build icons blend 60% of the original pixel colour with 40% of the xBR
+result. The original lettering stays intact. HD Radar has its own setting
+and keeps its 3x terrain grid at 150% without filtering the bars.
 
-Sidebar size and game zoom together determine how large the bars appear.
-At 150% the game renders them at 3x and halves the result. Other fractional
-sizes use the next whole scale, up to 4x or the GPU's texture limit. The
-game caches the filtered art until its scale or the active pack changes.
-Zooming the battlefield with the mouse wheel leaves the bars alone.
+Other fractional sizes use the next whole scale, up to 4x or the GPU's
+texture limit. The game caches the filtered art until its scale or the active
+pack changes. Zooming the battlefield with the mouse wheel leaves the bars alone.
 
 With HD art on, a matching picture in the pack's `sidebar` folder replaces
 the filtered piece. Each `<hash>.png` is 4x the original size. The game

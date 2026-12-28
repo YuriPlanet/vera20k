@@ -802,6 +802,81 @@ fn two_player_room(context: super::NetworkReturnContext, teams: Option<u8>) -> M
     room
 }
 
+/// What a start draws for the Random picks goes with it when it fails, for
+/// each seat still in the room. A pick made since the draw stays.
+#[test]
+fn a_failed_start_gives_the_random_picks_back() {
+    use super::{NetworkReturnContext, NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::LaunchStartPosition::{Auto, Position};
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SkirmishLaunchMode};
+
+    let mut room = two_player_room(NetworkReturnContext::Wol, None);
+    let mode = room.network_setup().unwrap().mode.clone();
+    room.select_network_map(mode, "FOUR.MAP".into(), 4).unwrap();
+    room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+        .unwrap();
+    let mut watcher = room.network_setup().unwrap().humans[1].clone();
+    watcher.name = "Watcher".into();
+    watcher.raw_slot_index = Some(29);
+    watcher.set_observer(true);
+    room.add_network_participant(watcher).unwrap();
+    for human in &mut room.editable_network_setup().unwrap().humans {
+        human.slot.country_random = true;
+        human.slot.color_random = true;
+        human.slot.start_position = Auto;
+    }
+    let picked = room.network_setup().unwrap().clone();
+    assert!(picked.opponents[0].country_random && picked.opponents[0].color_random);
+    assert!(!room.undo_wol_start(), "no start drew anything");
+
+    // As the host's Start does: starts by team first, then the draw.
+    let start = |room: &mut MatchSession| {
+        room.set_network_seat_picks(&[1, 2].map(|row| (row, SeatPick::Start(Position(row)))))
+            .unwrap();
+        let mut rng = crate::sim::rng::SimRng::new(11);
+        let setup = room.network_setup().unwrap();
+        let drawn = setup.resolve_shell_random_assignments(&mut rng);
+        room.accept_network_assignments(drawn).unwrap();
+        room.keep_start_draw(picked.clone());
+        let launch = room.network_setup().unwrap();
+        let mut slots = launch.humans.iter().map(|human| human.slot.clone());
+        assert!(!slots.any(|slot| slot.country_random || slot.color_random));
+        assert!(!launch.opponents[0].country_random && !launch.opponents[0].color_random);
+    };
+    start(&mut room);
+    assert!(room.undo_wol_start());
+    assert_eq!(room.network_setup(), Some(&picked));
+    assert!(!room.undo_wol_start(), "it is undone once");
+
+    // While the countdown ran the guest picked a country and the watcher left.
+    start(&mut room);
+    let mut choices = room.network_row_choices(1).unwrap();
+    choices.country = if choices.country == LaunchCountry::France {
+        LaunchCountry::Korea
+    } else {
+        LaunchCountry::France
+    };
+    let country = choices.country;
+    room.accept_network_peer_choices(1, choices, false, None)
+        .unwrap();
+    room.remove_network_participant(2).unwrap();
+    assert!(room.undo_wol_start());
+    let launch = room.network_setup().unwrap();
+    let guest = &launch.humans[1].slot;
+    assert_eq!((guest.country, guest.country_random), (country, false));
+    assert!(guest.color_random);
+    assert_eq!(guest.start_position, Auto);
+    assert_eq!(launch.humans[0], picked.humans[0]);
+    assert_eq!(launch.opponents, picked.opponents);
+
+    // A start of another mode is not the one that drew.
+    start(&mut room);
+    room.editable_network_setup().unwrap().mode = SkirmishLaunchMode::stock(2).unwrap();
+    let launch = room.network_setup().cloned();
+    assert!(!room.undo_wol_start());
+    assert_eq!(room.network_setup(), launch.as_ref());
+}
+
 #[test]
 fn rotating_spectators_keep_one_vacancy_without_moving_the_survivor() {
     use super::NetworkReturnContext;

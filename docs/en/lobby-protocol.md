@@ -371,7 +371,8 @@ A start that times out connecting also says who held it up: every game's
 `start_rejected` then carries `phrases`, one `StartNotConnected` holding
 `{names:{and:[name]},count}`, the players whose games never sent `relay_ready`, so every
 game names the same players after its own line. A game that already gave up on the start
-adds the names to the line it keeps for its next chat. One that times out in the latency
+shows the names as a line of their own in the room's chat, or adds them to the line it
+keeps for its next chat if it left the room. One that times out in the latency
 check names no one: a game sends `latency_ready` only once it timed every peer, so one
 broken link stops every report. Released games read only `message`.
 
