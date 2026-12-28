@@ -61,6 +61,20 @@ impl PathFinishingContext for Finishing<'_> {
                 .map_or(0, |cell| i32::from(cell.signed_level())),
         }
     }
+    fn deck_at_height(&self, cell: Cell, height: i32) -> Option<i32> {
+        if let Some(spans) = self.context.resolved_terrain?.bridge_spans() {
+            let (x, y) = self.coord(cell);
+            let p = (x as u16, y as u16);
+            if !spans.column(p).is_empty() {
+                return Some(if spans.at_level(p, height as i16).is_some() {
+                    height
+                } else {
+                    self.ground_level(cell)
+                });
+            }
+        }
+        self.fixed_deck_level(cell)
+    }
     fn fixed_deck_level(&self, cell: Cell) -> Option<i32> {
         let Cell::Native(cell) = cell else {
             return None;

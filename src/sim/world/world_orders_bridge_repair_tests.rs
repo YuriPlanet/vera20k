@@ -155,6 +155,65 @@ fn elevated_bridge_impact_and_raw_reservations_are_separate_by_level() {
     assert!(restored.endpoint_records().last().unwrap().active);
 }
 
+#[test]
+fn elevated_bridge_engineer_crosses_under_a_higher_span_without_switching_decks() {
+    use super::bridge_orchestrator::repair_frame;
+    use crate::map::bridge_spans::BridgeSpans;
+    let (mut sim, rules, registry, _) = super::bridge_orchestrator::ready_repair_fixture(None);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,16,16,20,8",
+    );
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 15, 8), (16, 21, 8)] {
+        t.cell_mut_for_test(x, y).unwrap().level = z;
+    }
+    t.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let id = sim
+        .spawn_object("ENGINEER", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: id,
+            target_rx: 20,
+            target_ry: 18
+        },
+        Some(&rules)
+    ));
+    let mut crossed = false;
+    for _ in 0..400 {
+        repair_frame(&mut sim, &rules, &registry);
+        let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let p = entity.position;
+        if (13..=19).contains(&p.rx()) {
+            assert!(status.on_bridge(), "{p:?}");
+            assert_eq!(p.z(), 4, "{p:?}");
+            assert_eq!(p.exact_z_leptons(), Some(416), "{p:?}");
+            crossed |= p.rx() == 16;
+        }
+        if (p.rx(), p.ry()) == (20, 18) {
+            assert!(!status.on_bridge());
+            assert!(crossed);
+            return;
+        }
+    }
+    panic!(
+        "engineer did not finish crossing: {:?}",
+        sim.substrate.entities.get(id).unwrap().position
+    );
+}
+
 fn build_ordinary_c4_sim(
     overlay: crate::rules::overlay_types::OverlayId,
 ) -> (
