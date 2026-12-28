@@ -85,11 +85,29 @@ impl IceRules {
         self.variable_strength = general.read_bool("VeraIceRisk", false);
     }
 
-    pub fn strength_pattern(&self, seed: u64) -> Option<IceStrength> {
+    pub fn strength_pattern(&self, seed: u32) -> Option<IceStrength> {
         self.variable_strength.then_some(IceStrength {
-            seed: seed as u32 ^ (seed >> 32) as u32,
+            seed,
             staged_regrowth: self.thin_ice_frames > 0,
         })
+    }
+
+    pub fn is_icebreaker(&self, ship: &ObjectType) -> bool {
+        self.ship_channels
+            && ship.naval
+            && ship.locomotor == LocomotorKind::Ship
+            && ship.speed_type == SpeedType::FloatBeach
+            && ship.movement_zone == MovementZone::Amphibious
+    }
+
+    /// Icebreaking is a movement ability. The shipyard must still find
+    /// water for the hull and treat it like any other ship it can produce.
+    pub fn naval_production_speed(&self, ship: &ObjectType) -> SpeedType {
+        if self.is_icebreaker(ship) {
+            SpeedType::Float
+        } else {
+            ship.speed_type
+        }
     }
 
     /// Large ships need connectivity across water and solid ice. Use a

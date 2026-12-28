@@ -318,7 +318,7 @@ pub(super) fn build_world_instances(
                     .rules
                     .general
                     .ice
-                    .strength_pattern(rt.view().simulation().session().seed())
+                    .strength_pattern(rt.view().simulation().session().ice_layout_seed())
             }),
         )
     } else {

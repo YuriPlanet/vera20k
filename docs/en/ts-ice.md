@@ -83,10 +83,12 @@ Weight=5
 ```
 
 On each qualifying vehicle arrival, every two units of weight add one
-percentage point to the chance of breaking through. A weak patch or an
-existing crack doubles it. Freshly refrozen blue ice quadruples it. The
+percentage point to the chance of breaking through. Weak patches stay in
+the same places across saves. A weak patch or an existing crack doubles
+the risk. Freshly refrozen blue ice quadruples it. The
 multipliers do not stack. At or above `IceBreakingWeight`, the ice breaks
-on entry. A parked tank gets no additional rolls.
+on entry. At a bank, only the occupied cell opens if the full break would
+reach land. A parked tank gets no additional rolls.
 
 | Vehicle | Normal | Weak or cracked | Thin |
 | --- | ---: | ---: | ---: |

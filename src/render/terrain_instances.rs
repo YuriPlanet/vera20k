@@ -167,6 +167,15 @@ fn ice_surface(
                     return DrawState::default();
                 }
                 water |= bit;
+            } else if bit == 16
+                && !matches!(
+                    LandType::from_index(other.base_land_type),
+                    Some(LandType::Clear | LandType::Beach)
+                )
+            {
+                // Roads and rock still bound the ice on neighbouring
+                // diamonds, but the snow must not obscure their own art.
+                return DrawState::default();
             }
         }
     }
@@ -648,6 +657,38 @@ mod tests {
             grid(Vec::new()).visible_cells(0., 0., 100., 100.).count(),
             0
         );
+    }
+
+    #[test]
+    fn only_snow_and_shore_receive_dry_side_ice_blending() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::rules::terrain_rules::LandType;
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 100,
+            shore: 200,
+        };
+        for (land, blend) in [
+            (LandType::Clear, true),
+            (LandType::Beach, true),
+            (LandType::Road, false),
+            (LandType::Railroad, false),
+            (LandType::Rock, false),
+        ] {
+            let live = test_grid(9, 9, |x, y| {
+                let mut c = test_flat_cell(x, y);
+                if x == 4 {
+                    c.base_land_type = land.as_index();
+                    c.land_type = c.base_land_type;
+                } else {
+                    c.final_tile_index = tiles.ice[0];
+                }
+                c
+            });
+            let draws = |x| ice_surface(&live, tiles, &cell(x, 4, 0), None, [0; 3]).remap_row != 0;
+            assert_eq!(draws(4), blend, "{land:?}");
+            assert!(draws(3) && draws(5));
+        }
     }
 
     #[test]

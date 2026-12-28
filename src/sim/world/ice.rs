@@ -14,7 +14,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::DynamicTerrainCells;
 use crate::map::resolved_terrain::IceTiles;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::{LocomotorKind, MovementZone, SpeedType};
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
@@ -27,7 +27,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::occupancy::{CellObjectMember, OccupancyGrid};
+use crate::sim::occupancy::{CellObjectMember, VEHICLE_OCCUPATION_BIT};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -36,6 +36,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
@@ -460,7 +461,6 @@ fn crack_ice(
             run,
             cell,
             breaker,
-            false,
             rules,
         );
     }
@@ -539,7 +539,6 @@ fn break_ice(
     run: &mut IceRun,
     cell: (u16, u16),
     breaker: Option<u64>,
-    allow_single_cell: bool,
     rules: &RuleSet,
 ) -> bool {
     let row = match breaker {
@@ -569,9 +568,9 @@ fn break_ice(
         run.tiles
             .breakable(ice_tile(map.resolved_terrain.as_ref(), coord))
     }) {
-        // A successful risk roll beside a bank opens just the occupied
-        // ice cell if the full footprint would extend onto dry land.
-        if !allow_single_cell
+        // Both a successful roll and a guaranteed break can open the
+        // occupied cell at a bank. Legacy maps need the full footprint.
+        if !run.individual_recovery
             || !run
                 .tiles
                 .is_smoothed_family(ice_tile(map.resolved_terrain.as_ref(), origin))
@@ -612,10 +611,7 @@ impl Simulation {
         let Some(ty) = self.object_type(ship.type_ref(), rules) else {
             return;
         };
-        if !ty.naval
-            || ty.locomotor != LocomotorKind::Ship
-            || ty.speed_type != SpeedType::FloatBeach
-            || ty.movement_zone != MovementZone::Amphibious
+        if !rules.general.ice.is_icebreaker(ty)
             || !status.is_object_alive()
             || status.on_bridge()
         {
@@ -908,8 +904,7 @@ pub fn tick_ice_growth(
 /// broke stays listed for good (RESIDUAL in docs/en/ts-ice.md).
 pub fn solidify_ice(
     playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
-    occupancy: &OccupancyGrid,
+    substrate: &ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,
     rng: &mut SimRng,
@@ -943,11 +938,14 @@ pub fn solidify_ice(
             }
             let tile = ice_tile(resolved_terrain.as_ref(), coord);
             if tiles.is_edge_piece(tile) {
-                if !occupancy.is_empty_on_layer(
-                    coord.0 as u16,
-                    coord.1 as u16,
-                    MovementLayer::Ground,
-                ) {
+                // A moving ship reserves its next cell before its hull
+                // enters the ground list. A bridge crossing uses the deck.
+                let (x, y) = (coord.0 as u16, coord.1 as u16);
+                if !substrate
+                    .occupancy
+                    .is_empty_on_layer(x, y, MovementLayer::Ground)
+                    || substrate.raw_cell_occupation.ground_bits(x, y) & VEHICLE_OCCUPATION_BIT != 0
+                {
                     ice_cracks[index].frame = now.wrapping_add(90);
                     continue;
                 }
@@ -996,7 +994,7 @@ pub fn solidify_ice(
     }
     publish_ice_run(
         playfield_bounds,
-        entities,
+        &substrate.entities,
         interner,
         navigation,
         zone_grid_slot,
@@ -1105,7 +1103,7 @@ pub(crate) fn unit_arrival_ice_start(
     // A fresh roll belongs to a vehicle arrival, never to a frame or a
     // render. A surviving second crossing must not call crack_ice again:
     // in the original rules that would unconditionally break the cell.
-    let collapse = if !overweight && let Some(pattern) = ice.strength_pattern(session.seed()) {
+    let collapse = if !overweight && let Some(pattern) = ice.strength_pattern(session.ice_layout_seed()) {
         if entities.on_bridge(id)
             || !matches!(
                 object.movement_zone,
@@ -1155,7 +1153,6 @@ pub(crate) fn unit_arrival_ice_start(
             &mut run,
             cell,
             Some(id),
-            !overweight,
             rules,
         )
     } else {

@@ -92,6 +92,84 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     sim.unit_arrival_ice(id, rules, None, &mut FrameEffects::default());
 }
 
+fn set_patch(sim: &mut Simulation, rules: &RuleSet, weak: bool) {
+    for width in 12..512 {
+        sim.test_parts_mut().session.set_map_width_for_test(width);
+        let seed = sim.session().ice_layout_seed();
+        if rules
+            .general
+            .ice
+            .strength_pattern(seed)
+            .unwrap()
+            .is_weak(5, 5)
+            == weak
+        {
+            return;
+        }
+    }
+    panic!("no suitable ice patch");
+}
+
+#[test]
+fn the_breaking_weight_opens_only_the_occupied_ice_at_a_bank_on_risk_maps() {
+    for variable in [false, true] {
+        let mut rules = rules();
+        rules.general.ice.variable_strength = variable;
+        let mut sim = snow(true);
+        let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+        terrain.set_ice_tile((5, 4), TILES.shore, true);
+        place(&mut sim, 1, "HEAVY", (5, 5));
+        arrive(&mut sim, &rules, 1);
+        assert_eq!(sim.entities().get(1).unwrap().sinking().is_ice(), variable);
+        assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), variable);
+        assert_eq!(tile(&sim, (5, 4)).0, TILES.shore);
+        assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
+    }
+}
+
+#[test]
+fn weak_patches_survive_a_cold_or_live_player_load_with_a_different_seed() {
+    use crate::sim::rng::MainRng;
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::SnapshotProcessState;
+
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    sim.test_parts_mut()
+        .session
+        .set_map_name_for_test("ICE.MAP".to_owned());
+    sim.test_parts_mut().session.set_seed_for_test(93);
+    set_patch(&mut sim, &rules, true);
+    let layout = sim.session().ice_layout_seed();
+    let bytes = GameSnapshot::save_validated(&sim, 17, 18, "ice", 0);
+    let live = Simulation::with_seed(23);
+    let cold = MainRng::new(79);
+    for (process, seed) in [
+        (SnapshotProcessState::Cold(&cold), 0),
+        (SnapshotProcessState::Live(&live), 23),
+    ] {
+        let mut loaded = GameSnapshot::load_validated(&bytes, 17, 18, "ICE.MAP")
+            .unwrap()
+            .sim;
+        // Player loads bind the map separately from the saved simulation.
+        *loaded.resolved_terrain_mut_for_test() = sim.resolved_terrain().cloned();
+        loaded.retain_player_load_process_for_test(process);
+        loaded.restore_after_snapshot_load().unwrap();
+        assert_eq!(loaded.session().seed(), seed);
+        if seed == 0 {
+            loaded.initialize_random_number_system(31);
+        }
+        assert_eq!(loaded.session().ice_layout_seed(), layout);
+        place(&mut loaded, 1, "MTNK", (5, 5));
+        // A 1.5% draw only sinks the Grizzly on a weak patch.
+        let draw = 3 * crate::util::fixed_math::SimFixed::ONE.to_bits() as u32;
+        *loaded.test_parts_mut().scenario_rng =
+            crate::sim::rng::SimRng::with_next_draws_for_test(&[draw]);
+        arrive(&mut loaded, &rules, 1);
+        assert!(loaded.entities().get(1).unwrap().sinking().is_ice());
+    }
+}
+
 #[test]
 fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice() {
     use crate::sim::rng::SimRng;
@@ -106,12 +184,6 @@ fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice(
     let cell = (5, 5);
     let roll_range = 200 * SimFixed::ONE.to_bits() as u32;
     for (weak, cracked) in [(false, false), (true, false), (false, true), (true, true)] {
-        let seed = (0..1000)
-            .find(|&seed| {
-                let pattern = rules.general.ice.strength_pattern(seed).unwrap();
-                pattern.is_weak(cell.0, cell.1) == weak
-            })
-            .unwrap();
         for (kind, normal_percent) in [
             ("MTNK", 1.0),
             ("HTNK", 2.0),
@@ -126,7 +198,7 @@ fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice(
             let limit = (f64::from(roll_range) * percent / 100.0) as u32;
             for (draw, sinks) in [(limit - 1, true), (limit, false)] {
                 let mut sim = snow(true);
-                sim.test_parts_mut().session.set_seed_for_test(seed);
+                set_patch(&mut sim, &rules, weak);
                 if cracked {
                     let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
                     terrain.set_ice_tile((5, 5), TILES.ice[0] + 16, true);
@@ -177,6 +249,13 @@ fn heavy_ships_cut_slowly_and_a_channel_only_refreezes_after_the_ship_leaves() {
         ("CARRIER", true),
     ] {
         let speed = rules.object(kind).unwrap().speed_type;
+        assert_eq!(
+            rules
+                .general
+                .ice
+                .naval_production_speed(rules.object(kind).unwrap()),
+            SpeedType::Float
+        );
         let cost = |land| {
             rules
                 .terrain_rules
@@ -329,20 +408,35 @@ fn a_parked_ship_defers_both_phases_without_shortening_the_thin_stage() {
 }
 
 #[test]
+fn only_ground_reservations_hold_a_channel_open_before_a_ship_arrives() {
+    use crate::sim::occupancy::VEHICLE_OCCUPATION_BIT;
+
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    cut_crossing(&mut sim, &rules);
+    let raw = sim.test_parts_mut().substrate.raw_cell_occupation;
+    raw.mark_ground(5, 5, VEHICLE_OCCUPATION_BIT);
+    recover_at(&mut sim, &rules, 1260);
+    assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
+    let raw = sim.test_parts_mut().substrate.raw_cell_occupation;
+    raw.clear_ground(5, 5, VEHICLE_OCCUPATION_BIT);
+    raw.mark_deck(5, 5, VEHICLE_OCCUPATION_BIT);
+    recover_at(&mut sim, &rules, 1351);
+    assert_eq!(tile(&sim, (5, 5)).0, TILES.thin_ice_tile());
+}
+
+#[test]
 fn new_ice_checks_weight_once_without_stacking_weak_terrain_or_resetting_on_survival() {
     use crate::sim::rng::SimRng;
     use crate::util::fixed_math::SimFixed;
 
     let rules = staged_ice();
     for weak in [false, true] {
-        let seed = (0..1000)
-            .find(|&s| rules.general.ice.strength_pattern(s).unwrap().is_weak(5, 5) == weak)
-            .unwrap();
         for (kind, percent) in [("MTNK", 4), ("HTNK", 8), ("APOC", 10)] {
             let limit = (200 * SimFixed::ONE.to_bits() as u32) / 100 * percent;
             for (draw, falls) in [(limit - 1, true), (limit, false)] {
                 let mut sim = snow(true);
-                sim.test_parts_mut().session.set_seed_for_test(seed);
+                set_patch(&mut sim, &rules, weak);
                 cut_crossing(&mut sim, &rules);
                 recover_at(&mut sim, &rules, 1260);
                 place(&mut sim, 2, kind, (5, 5));
@@ -401,6 +495,13 @@ fn a_map_using_floatbeach_keeps_its_own_ships_and_costs() {
     .unwrap();
     assert!(!rules.general.ice.ship_channels);
     assert_eq!(rules.object("DEST").unwrap().speed_type, SpeedType::Float);
+    assert_eq!(
+        rules
+            .general
+            .ice
+            .naval_production_speed(rules.object("LANDER").unwrap()),
+        SpeedType::FloatBeach
+    );
     assert_eq!(
         rules
             .terrain_rules
