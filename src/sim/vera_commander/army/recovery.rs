@@ -149,7 +149,10 @@ pub(super) fn pull_back(
         {
             continue;
         }
-        let (command, kind, target) = if u.hp < p.hp {
+        // An unsuccessful Enter must not renew this link forever. Clear
+        // the approach and let the shared line make a fresh assignment.
+        let failed = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id);
+        let (command, kind, target) = if u.hp < p.hp && !failed {
             (Command::clicked_mission(u.id, MissionType::Enter, crate::sim::combat::TargetKind::Entity(id)), ENTER, id)
         } else {
             let reach = reach_of(sim, profiles, u);
@@ -781,6 +784,13 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         assert_eq!(q.orders.get(&tank).map(|o| o.kind), expected);
         let commands = out.into_groups();
         assert_eq!(commands.len(), usize::from(expected.is_some()));
+        if expected == Some(ENTER) {
+            let mut later = stalled;
+            later.frame += 180;
+            let mut retry = Orders::new(later.owner, u64::from(later.frame), later.frame);
+            pull_back(&sim, &rules, &later, &profiles, &mut q, &mut retry);
+            assert_eq!(q.orders[&tank].kind, MOVE);
+        }
         if expected == Some(MOVE) {
             assert!(sim.apply_command("Russians", &commands[0][0].payload, Some(&rules)));
             assert!(!sim.entities().get(depot).unwrap().seldom.radio_contacts.contains(tank));
