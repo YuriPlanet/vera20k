@@ -122,8 +122,8 @@ fn span_art(
 }
 
 /// Build the high-bridge bodies for the cell body sweep (RE doc §3.3, Step 5
-/// pass 1). Reads the live CellClass identity and state byte post-tick from
-/// `live_grid`; without one no body draws.
+/// pass 1). Native bridge bodies use the live CellClass identity and state
+/// byte in `live_grid`. Explicit spans carry their own section state.
 ///
 /// Takes only the fields the body builder actually needs from `MatchState`
 /// so the function is exercisable in unit tests with a pure-data mock atlas

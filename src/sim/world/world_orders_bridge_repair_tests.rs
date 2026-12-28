@@ -267,6 +267,26 @@ fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
         (16, 16),
     ));
     assert!(sim.rebuild_dynamic_navigation(&rules));
+    // Park a tank on the upper row first. The lower mover must be able
+    // to enter that very same cell, including its reservation.
+    let upper = sim
+        .spawn_object("MTNK", "Americans", 16, 13, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: upper,
+            target_rx: 16,
+            target_ry: 18
+        },
+        Some(&rules)
+    ));
+    for _ in 0..250 {
+        repair_frame(&mut sim, &rules, &registry);
+    }
+    let parked = sim.substrate.entities.get(upper).unwrap().position;
+    assert_eq!((parked.rx(), parked.ry(), parked.z()), (16, 18, 8));
+    assert!(sim.substrate.entities.on_bridge(upper));
     let id = sim
         .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
         .unwrap();
@@ -289,6 +309,7 @@ fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
             assert_eq!(p.z(), 4, "{p:?}");
         }
         if p.rx() == 16 && !crossed {
+            assert_eq!(p.ry(), parked.ry());
             let hit = BridgeDamageEvent {
                 rx: 16,
                 ry: p.ry(),
@@ -298,6 +319,8 @@ fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
                 impact_z_leptons: 832,
             };
             assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+            assert!(sim.substrate.entities.get(upper).unwrap().is_falling_down());
+            assert!(!sim.substrate.entities.on_bridge(upper));
             assert!(!sim.substrate.entities.get(id).unwrap().is_falling_down());
             assert!(sim.substrate.entities.on_bridge(id));
             crossed = true;

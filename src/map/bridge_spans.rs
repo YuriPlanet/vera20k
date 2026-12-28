@@ -176,6 +176,36 @@ impl BridgeSpans {
         })
     }
 
+    /// Ground contacts reachable along this deck, without walking through a
+    /// missing row or borrowing another span's structural flags at a crossing.
+    pub fn banks(&self, deck: Deck) -> impl Iterator<Item = Point> + '_ {
+        let section = deck.section;
+        let span = self.state.spans[&section.span];
+        let nearer_end = section.ordinal > span.last() / 2;
+        [nearer_end, !nearer_end]
+            .into_iter()
+            .filter_map(move |far| {
+                let edge = if far { span.last() } else { 0 };
+                self.connected(section, edge).then(|| span.approach(far))
+            })
+    }
+
+    pub fn connected(&self, section: Section, ordinal: u16) -> bool {
+        let start = Section {
+            ordinal: section.ordinal.min(ordinal),
+            ..section
+        };
+        let end = Section {
+            ordinal: section.ordinal.max(ordinal),
+            ..section
+        };
+        !self
+            .state
+            .changes
+            .range(start..=end)
+            .any(|(_, state)| *state == Condition::Missing)
+    }
+
     pub fn level_at_z(&self, p: Point, z: i32) -> Option<i16> {
         self.decks(p)
             .find(|d| i32::from(d.level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS == z)
@@ -573,6 +603,41 @@ Size=0,0,32,32
                 TacticalInverseResult::Cell { rx: 32., ry: 32. },
                 "deck {z}"
             );
+        }
+    }
+
+    #[test]
+    fn authored_bridge_map_loads_with_level_banks_and_bound_repair_huts() {
+        use crate::map::{map_file::MapFile, resolved_terrain::ResolvedTerrainGrid};
+        let map = MapFile::from_bytes(crate::test_fixture::bytes(
+            "tests/maps/multilevel-high-bridges.map",
+        ))
+        .unwrap();
+        assert!(map.overlays.is_empty());
+        let grid = ResolvedTerrainGrid::build(&map, None, None, None, None, false, 0);
+        let spans = grid.bridge_spans().unwrap();
+        assert_eq!(spans.spans().count(), 2);
+        assert_eq!(spans.column((32, 32)).len(), 2);
+        assert_eq!(spans.decks((32, 32)).next().unwrap().level, 8);
+        assert!(spans.broken(SpanId(12)));
+        assert!(!spans.broken(SpanId(27)));
+        let left = spans.at_level((31, 32), 4).unwrap();
+        let right = spans.at_level((33, 32), 4).unwrap();
+        assert_eq!(spans.banks(left).collect::<Vec<_>>(), [(20, 32)]);
+        assert_eq!(spans.banks(right).collect::<Vec<_>>(), [(44, 32)]);
+        assert!(!spans.connected(left.section, right.section.ordinal));
+        assert_eq!(spans.banks(spans.at_level((32, 32), 8).unwrap()).count(), 2);
+        for (id, span) in spans.spans() {
+            for far in [false, true] {
+                let (x, y) = span.approach(far);
+                assert_eq!(grid.cell(x, y).unwrap().level, span.level as u8);
+                assert!(map.entities.iter().any(|e| {
+                    let p = (e.cell_x, e.cell_y);
+                    e.type_id == "CABHUT"
+                        && spans.hut(p) == Some(Hut { span: id, far })
+                        && grid.cell(p.0, p.1).unwrap().level == span.level as u8
+                }));
+            }
         }
     }
 
