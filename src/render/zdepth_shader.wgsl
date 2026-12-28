@@ -53,7 +53,11 @@ struct Instance {
     @location(5) tint_alpha: vec4f,
     // `SpriteInstance::affine`: the quad's 2x2 shape about its top left.
     @location(6) affine: vec4f,
+    @location(7) ice_mask: u32,
+    @location(8) water_uv: u32,
+    @location(9) snow: vec4f,
     @location(11) z_adjust: f32,
+    @location(13) snow_uv: vec2f,
     @location(14) palette_light: vec4u,
 };
 
@@ -66,6 +70,10 @@ struct VertexOutput {
     @location(4) @interpolate(flat) uv_origin: vec2f,
     @location(5) @interpolate(flat) uv_size: vec2f,
     @location(6) @interpolate(flat) world_rect: vec4f,
+    @location(7) @interpolate(flat) ice_mask: u32,
+    @location(8) @interpolate(flat) ice_origin: vec2f,
+    @location(9) @interpolate(flat) snow: vec4f,
+    @location(10) @interpolate(flat) ice_uvs: vec4f,
     @location(11) @interpolate(flat) palette_light: vec4u,
 };
 
@@ -106,6 +114,12 @@ fn vs_main(
     output.uv_origin = instance.uv_origin;
     output.uv_size = instance.uv_size;
     output.world_rect = vec4f(origin_rel, corner_rel - origin_rel);
+    output.ice_mask = instance.ice_mask;
+    output.ice_origin = instance.position;
+    output.snow = instance.snow;
+    let water_uv = select(vec2f(-1.0), unpack2x16unorm(instance.water_uv - 1u),
+        instance.water_uv != 0u);
+    output.ice_uvs = vec4f(instance.snow_uv, water_uv);
     output.palette_light = instance.palette_light;
     return output;
 }
@@ -258,6 +272,11 @@ fn fs_main(input: VertexOutput) -> FragOutput {
         discard;
     }
     // GROUND_OVER
+    if (input.ice_mask != 0u) {
+        let pixel = floor(local_world) + vec2f(0.5);
+        color = vec4f(frozen_lake(color.rgb, input.ice_mask, input.snow,
+            input.ice_origin, pixel, input.ice_uvs), color.a);
+    }
 
     // R8 depth atlas: byte 0..255 stored as 0..1, at the same level-0 texel.
     let z_byte: f32 = round(textureLoad(t_zdepth, depth_texel, 0).r * 255.0);

@@ -782,7 +782,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &mut self.sound_events,
                     &mut self.map,
-                    self.session.binary_frame(),
+                    &self.session,
                     id,
                     rules,
                 )

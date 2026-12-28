@@ -1952,6 +1952,17 @@ impl TrackStep {
         let new_cell = ((target.x / 256) as u16, (target.y / 256) as u16);
         self.new_pos.put_location(target);
         if new_cell != old_cell {
+            // Cutting ice changes terrain, occupancy and the navigation grid.
+            // Let the ordered track visit own just these ship crossings.
+            if self.family == TrackFamily::Ship
+                && view.entry.rules.general.ice.ship_channels
+                && view
+                    .entry
+                    .terrain
+                    .is_some_and(|terrain| terrain.ship_step_touches_ice(old_cell, new_cell))
+            {
+                return None;
+            }
             if !may_cross
                 || self.crossing.is_some()
                 || !can_pure_cross_cell(

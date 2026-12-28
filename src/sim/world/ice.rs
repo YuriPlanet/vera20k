@@ -14,7 +14,7 @@ use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::DynamicTerrainCells;
 use crate::map::resolved_terrain::IceTiles;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::rules::locomotor_type::MovementZone;
+use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::warhead_type::WarheadType;
@@ -27,7 +27,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::movement::locomotor::MovementLayer;
-use crate::sim::occupancy::CellObjectMember;
+use crate::sim::occupancy::{CellObjectMember, VEHICLE_OCCUPATION_BIT};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
@@ -36,20 +36,24 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::FrameChannel;
+use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::cell_content::cell_has_bridge_head;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::sim_map_services::map_size_diamond;
 use crate::sim::world::sim_navigation_rebuild::{NavigationRequests, publish_recalculated_cells};
 use crate::sim::world::sinking::begin_ice_sinking;
+use crate::util::fixed_math::SimFixed;
 
-/// A cracked cell waiting to freeze over: an entry of Firestorm 2.0
+/// A crack, an opening, or its new ice waiting for the next transition.
+/// The saved terrain tile identifies the phase. There is only one timer
+/// per recovering cell when variable strength is enabled.
+/// An entry of Firestorm 2.0
 /// MapClass+0x14C, appended by Crack_Ice (0x52073d..0x52079a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CrackedIce {
     cell: (i16, i16),
-    /// The crack's frame plus `IceSolidifyFrameTime=`; Solidify waits until
-    /// the native frame has passed it.
+    /// Last frame in the current phase. Solidify waits until it has passed.
     frame: i32,
 }
 
@@ -152,7 +156,6 @@ pub(crate) struct ExplosionIce {
 }
 
 impl ExplosionIce {
-    /// Whether the chain broke the ice cell.
     pub(crate) fn broke(&self) -> bool {
         self.broke
     }
@@ -162,6 +165,8 @@ impl ExplosionIce {
 /// its publication.
 struct IceRun {
     tiles: IceTiles,
+    individual_recovery: bool,
+    thin_tile: Option<i32>,
     /// MapClass+0xDC, the coordinates Recalc_Ice recalculates. Update_Ice,
     /// Smooth and Edge move each one they touch to its end. Every caller
     /// that runs Recalc_Ice clears it first, so it never outlives a run.
@@ -175,9 +180,13 @@ struct IceRun {
 }
 
 impl IceRun {
-    fn new(tiles: IceTiles) -> Self {
+    fn new(tiles: IceTiles, rules: &RuleSet) -> Self {
+        let ice = &rules.general.ice;
         Self {
             tiles,
+            individual_recovery: ice.variable_strength,
+            thin_tile: (ice.variable_strength && ice.thin_ice_frames > 0)
+                .then(|| tiles.thin_ice_tile()),
             dirty: Vec::new(),
             changed: Vec::new(),
             recalced: Vec::new(),
@@ -286,7 +295,8 @@ fn smooth_ice(
 ) {
     let tiles = run.tiles;
     let tile = ice_tile(resolved_terrain.as_ref(), coord);
-    if !tiles.smooth_eligible(tile) {
+    // Neighbour changes must not harden new ice ahead of its deadline.
+    if Some(tile) == run.thin_tile || !tiles.smooth_eligible(tile) {
         return;
     }
     let mask = [((0, -1), 1), ((1, 0), 2), ((0, 1), 4), ((-1, 0), 8)]
@@ -295,6 +305,13 @@ fn smooth_ice(
             tiles.smooth_open(ice_tile(resolved_terrain.as_ref(), offset(coord, step)))
         })
         .fold(0, |mask, (_, bit)| mask | bit);
+    // A lone solid cell has four open sides. Base + 1 + 15 aliases
+    // cracked ice, which would leave it permanently weak with no timer.
+    let mask = if run.individual_recovery && mask == 15 {
+        0
+    } else {
+        mask
+    };
     if tiles.smooth_settled(tile, mask) {
         return;
     }
@@ -366,7 +383,8 @@ fn update_ice(
     let tiles = run.tiles;
     let mut tile = ice_tile(resolved_terrain.as_ref(), coord);
     run.touch(coord);
-    if tiles.is_base(tile)
+    if !run.individual_recovery
+        && tiles.is_base(tile)
         && [0, 2, 4, 6].into_iter().any(|dir| {
             tiles.is_shore(ice_tile(
                 resolved_terrain.as_ref(),
@@ -433,7 +451,7 @@ fn crack_ice(
     let tiles = run.tiles;
     let coord = (cell.0 as i16, cell.1 as i16);
     let tile = ice_tile(map.resolved_terrain.as_ref(), coord);
-    if tiles.is_cracked(tile) {
+    if tiles.is_cracked(tile) || Some(tile) == run.thin_tile {
         return break_ice(
             entities,
             call_follow_ups,
@@ -443,6 +461,7 @@ fn crack_ice(
             run,
             cell,
             breaker,
+            rules,
         );
     }
     if !tiles.is_crackable(tile) {
@@ -464,6 +483,43 @@ fn crack_ice(
     false
 }
 
+/// Start the recovery delay when the cell opens. Never convert a permanent
+/// water cell to ice or inherit the deadline of an earlier hairline crack.
+fn open_ice_cell(
+    map: &mut WorldMap,
+    rng: &mut SimRng,
+    run: &mut IceRun,
+    coord: (i16, i16),
+    binary_frame: u32,
+    rules: &RuleSet,
+) {
+    let ice = &rules.general.ice;
+    if ice.variable_strength
+        && run
+            .tiles
+            .is_smoothed_family(ice_tile(map.resolved_terrain.as_ref(), coord))
+    {
+        map.ice_cracks.retain(|entry| entry.cell != coord);
+        let can_grow = map
+            .resolved_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.cell(coord.0 as u16, coord.1 as u16))
+            .is_some_and(|cell| cell.legacy_ice_byte != 0);
+        if can_grow && ice.growth_rate.is_finite() && ice.growth_rate > 0.0 {
+            let total = crate::rules::ruleset::native_minutes_to_frames(ice.growth_rate).max(1);
+            let delay = total - ice.thin_ice_frames.min(total);
+            map.ice_cracks.push(CrackedIce {
+                cell: coord,
+                frame: (binary_frame as i32).wrapping_add(delay),
+            });
+        }
+    }
+    let draw = random_ice_set(rng, run.tiles);
+    stamp_ice(&mut map.resolved_terrain, run, coord, draw + 0x12);
+    update_ice(rng, &mut map.resolved_terrain, run, coord);
+    recalc_ice_at(&mut map.resolved_terrain, run, coord);
+}
+
 /// Break_Ice 0x520870: the 2x2 footprint from the hit cell, stepping
 /// along the breaker's facing eighth (table 0x8058e0; an explosion's
 /// footprint is the hit cell four times), breaks when all four cells
@@ -483,6 +539,7 @@ fn break_ice(
     run: &mut IceRun,
     cell: (u16, u16),
     breaker: Option<u64>,
+    rules: &RuleSet,
 ) -> bool {
     let row = match breaker {
         Some(id) => {
@@ -502,7 +559,7 @@ fn break_ice(
     };
     let (dx, dy) = BREAK_STEP[row];
     let origin = (cell.0 as i16, cell.1 as i16);
-    let footprint: Vec<(i16, i16)> = (0..2i16)
+    let mut footprint: Vec<(i16, i16)> = (0..2i16)
         .flat_map(|i| {
             (0..2i16).map(move |j| offset(origin, (i.wrapping_mul(dx), j.wrapping_mul(dy))))
         })
@@ -511,13 +568,19 @@ fn break_ice(
         run.tiles
             .breakable(ice_tile(map.resolved_terrain.as_ref(), coord))
     }) {
-        return false;
+        // Both a successful roll and a guaranteed break can open the
+        // occupied cell at a bank. Legacy maps need the full footprint.
+        if !run.individual_recovery
+            || !run
+                .tiles
+                .is_smoothed_family(ice_tile(map.resolved_terrain.as_ref(), origin))
+        {
+            return false;
+        }
+        footprint.truncate(1);
     }
     for &coord in &footprint {
-        let draw = random_ice_set(&mut *rng, run.tiles);
-        stamp_ice(&mut map.resolved_terrain, run, coord, draw + 0x12);
-        update_ice(&mut *rng, &mut map.resolved_terrain, run, coord);
-        recalc_ice_at(&mut map.resolved_terrain, run, coord);
+        open_ice_cell(map, rng, run, coord, binary_frame, rules);
     }
     for &coord in &footprint {
         call_follow_ups.push(crate::sim::world::CallFollowUp::SinkIce { cell: coord });
@@ -526,6 +589,92 @@ fn break_ice(
 }
 
 impl Simulation {
+    /// Cut a single connected lane as the hull crosses each cell, even on
+    /// bends that do not receive a full arrival callback.
+    pub fn cut_ship_channel(
+        &mut self,
+        id: u64,
+        previous: (u16, u16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.general.ice.ship_channels {
+            return;
+        }
+        let Some(tiles) = ice_tiles(self.map.resolved_terrain.as_ref()) else {
+            return;
+        };
+        let Some((ship, status)) = self.substrate.entities.get_with_status(id) else {
+            return;
+        };
+        let Some(ty) = self.object_type(ship.type_ref(), rules) else {
+            return;
+        };
+        if !rules.general.ice.is_icebreaker(ty)
+            || !status.is_object_alive()
+            || status.on_bridge()
+        {
+            return;
+        }
+        let centre = (ship.position.rx() as i16, ship.position.ry() as i16);
+        let from = (previous.0 as i16, previous.1 as i16);
+        if centre == from {
+            return;
+        }
+        let tile_at = |cell| ice_tile(self.map.resolved_terrain.as_ref(), cell);
+        let entered = tile_at(centre);
+        let cut_centre = tiles.is_smoothed_family(entered);
+        if !cut_centre && !tiles.edge_eligible(entered) {
+            return;
+        }
+        // Keep the water joined along shared sides. A diagonal needs just
+        // one elbow, including when the bow reaches an existing pool. Reuse
+        // open water first, then prefer unoccupied ice in stable map order.
+        let elbow = if centre.0.abs_diff(from.0) == 1 && centre.1.abs_diff(from.1) == 1 {
+            let corners = [(from.0, centre.1), (centre.0, from.1)];
+            if corners
+                .iter()
+                .any(|&cell| tiles.edge_eligible(tile_at(cell)))
+            {
+                None
+            } else {
+                corners
+                    .into_iter()
+                    .filter(|&cell| tiles.is_smoothed_family(tile_at(cell)))
+                    .min_by_key(|&(x, y)| {
+                        let empty = self.substrate.occupancy.is_empty_on_layer(
+                            x as u16,
+                            y as u16,
+                            MovementLayer::Ground,
+                        );
+                        (!empty, x, y)
+                    })
+            }
+        } else {
+            None
+        };
+        if !cut_centre && elbow.is_none() {
+            return;
+        }
+        let mut run = IceRun::new(tiles, rules);
+        for cell in elbow.into_iter().chain(cut_centre.then_some(centre)) {
+            open_ice_cell(
+                &mut self.map,
+                &mut self.scenario_rng,
+                &mut run,
+                cell,
+                self.session.binary_frame(),
+                rules,
+            );
+            self.substrate
+                .call_follow_ups
+                .push(crate::sim::world::CallFollowUp::SinkIce { cell });
+        }
+        self.apply_call_follow_ups(rules, effects);
+        self.finish_explosion_ice(ExplosionIce { run, broke: true }, rules, registry);
+    }
+
     /// Break_Ice's occupant pass (0x520b16..0x520cf3) over one cell's
     /// ground objects: infantry and aircraft spring their Tag's events 48
     /// then 29 while alive and are deleted with no kill; another Foot sinks
@@ -568,9 +717,13 @@ impl Simulation {
                 continue;
             }
             let category = entity.category();
-            let zone = self
-                .object_type(entity.type_ref(), rules)
-                .map(|object| object.movement_zone);
+            let object = self.object_type(entity.type_ref(), rules);
+            if rules.general.ice.variable_strength
+                && object.is_some_and(|ty| ty.naval && ty.locomotor == LocomotorKind::Ship)
+            {
+                continue;
+            }
+            let zone = object.map(|ty| ty.movement_zone);
             let centre = position_world_coord(&entity.position);
             let mut context = UninitContext::new(rules).with_effects(effects);
             match category {
@@ -702,13 +855,16 @@ pub fn tick_ice_growth(
         return;
     };
     let rate = rules.general.ice.growth_rate;
-    if rate == 0.0
+    // With individual deadlines, solidify_ice handles holes as well as
+    // cracks. The map-wide pass would close newly cut lanes too early.
+    if rules.general.ice.variable_strength
+        || rate == 0.0
         || rate.is_nan()
         || !session.poll_ice_growth(crate::rules::ruleset::native_minutes_to_frames(rate))
     {
         return;
     }
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     if grow_ice(
         playfield_bounds,
         playfield_size_height,
@@ -748,7 +904,7 @@ pub fn tick_ice_growth(
 /// broke stays listed for good (RESIDUAL in docs/en/ts-ice.md).
 pub fn solidify_ice(
     playfield_bounds: Option<PlayfieldBounds>,
-    entities: &EntityStore,
+    substrate: &ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,
     rng: &mut SimRng,
@@ -772,9 +928,48 @@ pub fn solidify_ice(
         return;
     }
     let now = session.binary_frame() as i32;
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
+    let mut closed_channel = false;
     for index in (0..ice_cracks.len()).rev() {
         let CrackedIce { cell: coord, frame } = ice_cracks[index];
+        if rules.general.ice.variable_strength {
+            if now.wrapping_sub(frame) <= 0 {
+                continue;
+            }
+            let tile = ice_tile(resolved_terrain.as_ref(), coord);
+            if tiles.is_edge_piece(tile) {
+                // A moving ship reserves its next cell before its hull
+                // enters the ground list. A bridge crossing uses the deck.
+                let (x, y) = (coord.0 as u16, coord.1 as u16);
+                if !substrate
+                    .occupancy
+                    .is_empty_on_layer(x, y, MovementLayer::Ground)
+                    || substrate.raw_cell_occupation.ground_bits(x, y) & VEHICLE_OCCUPATION_BIT != 0
+                {
+                    ice_cracks[index].frame = now.wrapping_add(90);
+                    continue;
+                }
+                closed_channel = true;
+                if let Some(thin) = run.thin_tile {
+                    // The water is now traversable ice, but still fragile.
+                    // A ship that kept this cell open delays both stages.
+                    stamp_ice(resolved_terrain, &mut run, coord, thin);
+                    update_ice(rng, resolved_terrain, &mut run, coord);
+                    ice_cracks[index].frame =
+                        now.wrapping_add(rules.general.ice.thin_ice_frames - 1);
+                    continue;
+                }
+            } else if !tiles.is_cracked(tile) && Some(tile) != run.thin_tile {
+                ice_cracks.swap_remove(index);
+                continue;
+            }
+            // Each cell keeps its own deadline, even beside an older fracture.
+            let draw = random_ice_set(rng, tiles);
+            stamp_ice(resolved_terrain, &mut run, coord, draw);
+            update_ice(rng, resolved_terrain, &mut run, coord);
+            ice_cracks.swap_remove(index);
+            continue;
+        }
         if frame >= now || !tiles.solidifies(ice_tile(resolved_terrain.as_ref(), coord)) {
             continue;
         }
@@ -794,9 +989,12 @@ pub fn solidify_ice(
         }
         ice_cracks.remove(index);
     }
+    if closed_channel {
+        recalc_ice(resolved_terrain, &mut run);
+    }
     publish_ice_run(
         playfield_bounds,
-        entities,
+        &substrate.entities,
         interner,
         navigation,
         zone_grid_slot,
@@ -846,7 +1044,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &mut self.sound_events,
             &mut self.map,
-            self.session.binary_frame(),
+            &self.session,
             id,
             rules,
         ) else {
@@ -877,25 +1075,75 @@ pub(crate) fn unit_arrival_ice_start(
     rng: &mut SimRng,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     map: &mut WorldMap,
-    binary_frame: u32,
+    session: &ScenarioSession,
     id: u64,
     rules: &RuleSet,
 ) -> Option<ExplosionIce> {
     let tiles = ice_tiles(map.resolved_terrain.as_ref())?;
     let entity = entities.get(id)?;
-    let weight = interner
-        .object_type(entity.type_ref(), rules)
-        .map(|object| object.weight)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let weight = object.weight;
     let cell = (entity.position.rx(), entity.position.ry());
-    if !tiles.is_smoothed_family(ice_tile(
+    let tile = ice_tile(
         map.resolved_terrain.as_ref(),
         (cell.0 as i16, cell.1 as i16),
-    )) {
+    );
+    if !tiles.is_smoothed_family(tile) {
         return None;
     }
     let ice = &rules.general.ice;
-    let mut run = IceRun::new(tiles);
-    let broke = if weight >= ice.breaking_weight {
+    if ice.variable_strength && object.naval && object.locomotor == LocomotorKind::Ship {
+        // Ships cut the actual cells swept through on a turn, before arrival.
+        return None;
+    }
+    let overweight = weight >= ice.breaking_weight;
+    if !overweight && weight < ice.cracking_weight {
+        return None;
+    }
+    // A fresh roll belongs to a vehicle arrival, never to a frame or a
+    // render. A surviving second crossing must not call crack_ice again:
+    // in the original rules that would unconditionally break the cell.
+    let collapse = if !overweight && let Some(pattern) = ice.strength_pattern(session.ice_layout_seed()) {
+        if entities.on_bridge(id)
+            || !matches!(
+                object.movement_zone,
+                MovementZone::Normal
+                    | MovementZone::Crusher
+                    | MovementZone::Destroyer
+                    | MovementZone::CrusherAll
+            )
+        {
+            return None;
+        }
+        let cracked = tiles.is_cracked(tile);
+        let thin = pattern.staged_regrowth && tile == tiles.thin_ice_tile();
+        let weak = cracked || pattern.is_weak(cell.0, cell.1);
+        // Each two units of Weight add 1% per arrival. Newly frozen
+        // ice carries twice the risk of ordinary weak or cracked ice.
+        // Roll in the same fixed-point units to preserve fractional weights.
+        const ROLL_RANGE: u32 = 200 * SimFixed::ONE.to_bits() as u32;
+        let load = weight.to_bits().max(0) as u32;
+        let multiplier = if thin {
+            4
+        } else if weak {
+            2
+        } else {
+            1
+        };
+        let threshold = load.saturating_mul(multiplier);
+        if rng.next_range_u32(ROLL_RANGE) < threshold {
+            true
+        } else if weak && !cracked && !thin {
+            false
+        } else {
+            return None;
+        }
+    } else {
+        overweight
+    };
+    let binary_frame = session.binary_frame();
+    let mut run = IceRun::new(tiles, rules);
+    let broke = if collapse {
         break_ice(
             entities,
             call_follow_ups,
@@ -905,8 +1153,9 @@ pub(crate) fn unit_arrival_ice_start(
             &mut run,
             cell,
             Some(id),
+            rules,
         )
-    } else if weight >= ice.cracking_weight {
+    } else {
         crack_ice(
             entities,
             call_follow_ups,
@@ -919,8 +1168,6 @@ pub(crate) fn unit_arrival_ice_start(
             cell,
             Some(id),
         )
-    } else {
-        return None;
     };
     Some(ExplosionIce { run, broke })
 }
@@ -967,7 +1214,7 @@ pub(crate) fn explosion_ice(
             return None;
         }
     }
-    let mut run = IceRun::new(tiles);
+    let mut run = IceRun::new(tiles, rules);
     let broke = crack_ice(
         entities,
         call_follow_ups,
@@ -1110,4 +1357,3 @@ fn publish_ice_run(
         }
     }
 }
-

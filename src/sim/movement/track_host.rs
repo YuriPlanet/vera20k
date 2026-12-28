@@ -1124,6 +1124,9 @@ impl Simulation {
         if crossing && self.foot_mark_put(id, rules, registry) {
             observe(self, id, TrackWorldEvent::MarkPut);
         }
+        if crossing && rules.general.ice.ship_channels && paid != Some(TrackFamily::Drive) {
+            self.cut_ship_channel(id, old, rules, registry, effects);
+        }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before
             // SetHeight/track continuation. Type+D2B is TiltsWhenCrushes;
