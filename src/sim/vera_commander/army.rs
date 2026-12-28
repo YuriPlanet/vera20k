@@ -75,6 +75,7 @@ mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
 mod barrage;
+mod bombing;
 pub(crate) mod rewards;
 mod staging;
 pub(crate) mod insertion;
@@ -1516,6 +1517,9 @@ pub(crate) fn think_keeping(
             _ => {}
         }
     }
+    if tuning.next_gen && tuning.multi_tactics && !tuning.turtle {
+        bombing::screen(sim, view, profiles, state, orders, &mut naval);
+    }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);
 
     let enemy_buildings: Vec<(u64, (u16, u16), InternedId)> = memory
@@ -2496,10 +2500,10 @@ pub(crate) fn think_keeping(
         && state.mode != Mode::Retreat
     {
         main.extend(bombers.iter().copied());
-        barrage::coordinate(sim, rules, view, profiles, state, orders, &mut main, &mut naval, &strike, enemy_home);
+        barrage::coordinate(sim, rules, view, profiles, dangers, state, orders, &mut main, &mut naval, &strike, enemy_home);
         main.retain(|u| !barrage::heavy_bomber(u, profiles));
     } else if !bombers.is_empty() {
-        barrage::coordinate(sim, rules, view, profiles, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
+        barrage::coordinate(sim, rules, view, profiles, dangers, state, orders, &mut bombers, &mut Vec::new(), &strike, enemy_home);
     } else {
         state.barrage = None;
     }

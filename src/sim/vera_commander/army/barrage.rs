@@ -18,7 +18,7 @@ fn bomb_drop(p: &Profile) -> bool {
         && p.ground_range <= 3 && p.rate_vs_buildings() > 0
 }
 
-fn needed(aa: i64) -> usize {
+pub(super) fn needed(aa: i64) -> usize {
     if aa < 700 {
         1
     } else {
@@ -364,6 +364,7 @@ pub(super) fn coordinate(
     rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
+    dangers: Option<&Dangers>,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     main: &mut Vec<&Own>,
@@ -374,6 +375,7 @@ pub(super) fn coordinate(
     let frame = view.frame;
     state.sortie_progress.retain(|&id,v| view.contact(id).is_some()
         && (frame < v.2 || frame.saturating_sub(v.1) <= 1800));
+    bombing::observe(view, state);
     let failed = state.sortie_progress.values().any(|v| v.2 > frame);
     // Keep released bombers on their building until it falls or stops
     // being a legal target, even after the joint wave has expired.
@@ -381,12 +383,12 @@ pub(super) fn coordinate(
         if !heavy_bomber(u, profiles) || orders.held(u.id) {
             return true;
         }
-        let Some(target) = state
-            .orders
-            .get(&u.id)
-            .filter(|o| matches!(o.kind, ATTACK | PASSING_SHOT | RESUMING_RUN))
-            .and_then(|o| view.contact(o.target))
-            .filter(|e| e.kind.building() && !e.invulnerable)
+        let Some(target) = state.bomb_runs.get(&u.id).map(|r|r.building)
+            .or_else(|| state.orders.get(&u.id)
+                .filter(|o| matches!(o.kind, ATTACK | PASSING_SHOT | RESUMING_RUN))
+                .map(|o|o.target))
+            .and_then(|id| view.contact(id))
+            .filter(|e| bombing::legal(profiles, u, e))
         else {
             return true;
         };
@@ -394,10 +396,11 @@ pub(super) fn coordinate(
         // Attack. Give the engine time to accept it before retrying.
         let same_target = sim.entities().attack_target_of(u.id)
             == Some(crate::sim::combat::TargetKind::Entity(target.id));
-        if state.orders[&u.id].kind == ATTACK && lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
+        if state.orders.get(&u.id).is_some_and(|o| o.kind == ATTACK &&
+            lost_bomb_run(u.mission, same_target, frame.saturating_sub(o.frame))) {
             state.orders.remove(&u.id);
         }
-        run(sim, rules, view, profiles, state, orders, u, target);
+        run(sim, rules, view, profiles, dangers, state, orders, u, target);
         orders.hold(u.id);
         false
     });
@@ -418,14 +421,12 @@ pub(super) fn coordinate(
     // a nearby building even when no safe staging lane is left.
     main.retain(|&u| {
         if !bomber(u) || orders.held(u.id) {return true;}
-        let Some(gun) = profiles.get(u.type_id) else {return true};
-        let nearby = view.seen.iter().filter(|e| e.kind.building() && !e.invulnerable
-            && distance_sq(e.cell,u.cell)<=14*14
-            && profiles.get(e.type_id).is_some_and(|p| !p.is_wall && !p.is_insignificant
-                && !p.capturable_tech && gun.rate_vs(p)>0))
-            .max_by_key(|e| (building_worth(profiles,e.type_id),std::cmp::Reverse(distance_sq(e.cell,u.cell))));
+        let nearby = view.seen.iter().any(|e| distance_sq(e.cell,u.cell)<=14*14
+            && bombing::legal(profiles, u, e)).then(|| {
+            bombing::choose(sim, view, profiles, dangers, state, u, None, Some(14), None)
+        }).flatten();
         if let Some(e) = nearby {
-            run(sim, rules, view, profiles, state, orders, u, e);
+            run(sim, rules, view, profiles, dangers, state, orders, u, e);
             orders.hold(u.id);
             return false;
         }
@@ -442,7 +443,16 @@ pub(super) fn coordinate(
     });
     let retry = wing > 0 && (waiting || (state.barrage_retry > 0
         && frame >= state.barrage_retry && state.barrage.is_none()));
-    let screens: Vec<_> = view.contacts().filter(|_| retry || failed).filter_map(|e| {
+    let air_goal = units.iter().find(|u| bomber(u)).and_then(|u| {
+        if !retry && let Some(plan) = &state.barrage
+            && let Some(e) = view.contact(plan.target)
+            && bombing::legal(profiles, u, e)
+            && !state.sortie_progress.get(&e.id).is_some_and(|q|q.2 > frame) {
+            return Some(e.id);
+        }
+        bombing::choose(sim,view,profiles,dangers,state,u,None,None,retry.then_some(wing)).map(|e|e.id)
+    });
+    let screens: Vec<_> = view.contacts().filter(|_| failed).filter_map(|e| {
         let gun = profiles.get(e.type_id)?;
         gun.hits_air().then(|| (e.cell, (gun.air_range.clamp(1, 64) + 6).pow(2), gun.value(e.hp)))
     }).collect();
@@ -464,12 +474,6 @@ pub(super) fn coordinate(
                 })
         })
         .max_by_key(|e| {
-            let feasible = retry && needed(screens.iter()
-                .filter(|(c, r, _)| distance_sq(*c, e.cell) <= *r)
-                .map(|(_, _, v)| *v).sum()) <= wing
-                && profiles.get(e.type_id).is_some_and(|target| units.iter().any(|u| {
-                    bomber(u) && profiles.get(u.type_id).is_some_and(|g| g.rate_vs(target) > 0)
-                }));
             let alternative = if failed && units.iter().any(|u| !bomber(u)
                 && distance_sq(u.cell,e.cell)<=32*32 && profiles.get(u.type_id)
                     .zip(profiles.get(e.type_id)).is_some_and(|(g,t)|g.rate_vs(t)>0)) {
@@ -477,7 +481,7 @@ pub(super) fn coordinate(
                 else { u8::from(profiles.get(e.type_id).is_some_and(|p|p.hits_air())) }
             } else { 0 };
             (
-                feasible,
+                air_goal == Some(e.id),
                 alternative,
                 state.barrage.as_ref().is_some_and(|b| b.target == e.id),
                 state.mode == Mode::Advance && distance_sq(e.cell, state.target_cell) <= 16 * 16,
@@ -516,7 +520,7 @@ pub(super) fn coordinate(
                 .zip(profiles.get(target.type_id))
                 .is_some_and(|(g, t)| g.rate_vs(t) > 0)
             {
-                run(sim, rules, view, profiles, state, orders, u, target);
+                run(sim, rules, view, profiles, dangers, state, orders, u, target);
                 orders.hold(u.id);
             }
         }
@@ -524,7 +528,7 @@ pub(super) fn coordinate(
         state.barrage = None;
         return;
     }
-    if frame < state.barrage_retry || failed && !profiles.get(target.type_id).is_some_and(|p|p.hits_air()) {
+    if frame < state.barrage_retry || (failed && wing == 0 && !profiles.get(target.type_id).is_some_and(|p|p.hits_air())) {
         split_fire(sim,rules,view,profiles,state,orders,&units,target,true);
         main.retain(|u|!orders.held(u.id));
         naval.retain(|u|!orders.held(u.id));
@@ -583,7 +587,10 @@ pub(super) fn coordinate(
             // No route can avoid all air defenses. Regroup on our side
             // rather than leaving a ready wing in perpetual guard mode.
             let fallback = toward(u.cell, goal, 10);
-            let pos = if clear(view,profiles,fallback,true) { fallback } else { u.cell };
+            let pos = if clear(view,profiles,fallback,true) && view.contacts().all(|e|
+                profiles.get(e.type_id).is_none_or(|p|!p.hits_air() ||
+                    distance_to_way_sq(e.cell,u.cell,fallback)>(p.air_range.clamp(1,64)+1).pow(2)))
+                { fallback } else { u.cell };
             plan.sites.insert(u.id,pos);
             positions.push((*u,pos));
             continue;
@@ -601,6 +608,7 @@ pub(super) fn coordinate(
     let bombers = positions.iter().filter(|(u, _)| bomber(u)).count();
     let guns = positions.len() - bombers;
     if positions.is_empty() {
+        state.barrage = Some(plan);
         return;
     }
     let push = state.mode == Mode::Advance && distance_sq(state.target_cell, goal) <= 16 * 16;
@@ -669,7 +677,7 @@ pub(super) fn coordinate(
             if !fly && (plan.fired != Some(frame) || !ready(sim, u.id) || distance_sq(u.cell, pos) > 4) {
                 continue;
             }
-            run(sim, rules, view, profiles, state, orders, u, target);
+            run(sim, rules, view, profiles, dangers, state, orders, u, target);
         } else {
             if !fly && !clear(view, profiles, u.cell, fly) {
                 continue;
@@ -787,13 +795,14 @@ const PASSING_SHOT: u8 = 34;
 
 /// Keep the building as the mission even when taking a passing shot.
 #[allow(clippy::too_many_arguments)]
-fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dangers: Option<&Dangers>,
     state: &mut ArmyState, orders: &mut Orders<'_>, u: &Own, goal: &Seen) {
     if !heavy_bomber(u, profiles) {
         orders.attack(state, &[u], goal);
         return;
     }
     let Some(gun) = profiles.get(u.type_id) else { return };
+    let (goal, turn) = bombing::navigate(sim, view, profiles, dangers, state, u, goal);
     let radius = gun.ground_range.clamp(1, 3);
     let actual = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id());
     let in_range = |at| distance_sq(u.cell, at) <= radius * radius;
@@ -851,6 +860,15 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
             orders.fire_at_cell(state, &[u], e.cell);
         }
         state.orders.insert(u.id, LastOrder{kind:PASSING_SHOT, target:goal.id, frame:view.frame});
+    } else if !in_range(goal.cell) && let Some(at) = turn {
+        if at==u.cell {
+            if actual.is_some() || matches!(u.mission,Some(MissionType::Move | MissionType::Attack)) {
+                orders.push([Command::Stop{entity_id:u.id}]);
+                state.orders.remove(&u.id);
+            }
+        } else {
+            orders.move_to_exact(state, u, at);
+        }
     } else if in_range(goal.cell) && !safe(goal.cell) {
         if sim.entities().attack_target_of(u.id).is_some() || u.mission == Some(MissionType::Attack) {
             orders.push([Command::Stop {entity_id:u.id}]);
@@ -896,18 +914,18 @@ fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
         view.seen=vec![Seen{id:21,kind:Kind::Vehicle,type_id:key(name),cell:u.cell,..goal.clone()}];
         let mut orders=Orders::new(view.owner,0,view.frame);
         let mut state=ArmyState::default();
-        run(&sim,r,&view,&ps,&mut state,&mut orders,&u,&goal);
+        run(&sim,r,&view,&ps,None,&mut state,&mut orders,&u,&goal);
         assert_eq!(state.orders[&u.id].target,goal.id);
         assert_eq!(orders.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})),shot);
 
         if shot {
             view.frame += 30;
             let mut next=Orders::new(view.owner,0,view.frame);
-            run(&sim,r,&view,&ps,&mut state,&mut next,&u,&goal);
+            run(&sim,r,&view,&ps,None,&mut state,&mut next,&u,&goal);
             assert!(next.groups().iter().flatten().any(|c|matches!(c.payload, Command::Attack{target_id:20,..})));
             let mut retry=Orders::new(view.owner,0,view.frame+30);
             view.frame += 30;
-            run(&sim,r,&view,&ps,&mut state,&mut retry,&u,&goal);
+            run(&sim,r,&view,&ps,None,&mut state,&mut retry,&u,&goal);
             assert!(retry.groups().is_empty());
             assert!(!next.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})));
         }

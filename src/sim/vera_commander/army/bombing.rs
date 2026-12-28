@@ -1,0 +1,584 @@
+//! Evaluate the whole bomb run. A cheap target at the end of a long
+//! approach through hostile fire can cost more than it is worth.
+use super::*;
+use crate::sim::commander_state::BombRun;
+use std::cmp::Reverse;
+
+type Cell = (u16, u16);
+
+pub(super) fn legal(profiles: &Profiles, u: &Own, e: &Seen) -> bool {
+    e.kind.building()
+        && e.hp > 0
+        && !e.invulnerable
+        && profiles
+            .get(e.type_id)
+            .zip(profiles.get(u.type_id))
+            .is_some_and(|(p, g)| {
+                !p.is_wall && !p.is_insignificant && !p.capturable_tech && g.rate_vs(p) > 0
+            })
+}
+
+pub(super) fn observe(view: &View, state: &mut ArmyState) {
+    state.bomb_runs.retain(|id, r| {
+        let Some(e) = view.contact(r.building) else {
+            return false;
+        };
+        if view.unit(*id).is_none() {
+            // A dead bomber cannot report a failed sortie. A surviving
+            // partner can still finish its run against the same target.
+            if e.hp >= r.target_hp {
+                state
+                    .sortie_progress
+                    .insert(e.id, (e.hp, view.frame, view.frame.saturating_add(1200)));
+            }
+            return false;
+        }
+        !e.invulnerable && e.kind.building()
+    });
+}
+
+fn benefit(p: &Profile, hp: i32, redundant: bool) -> i64 {
+    let cost = i64::from(p.cost.max(100));
+    let worth = if p.construction_yard {
+        p.building_worth
+    } else if p.is_tech_building {
+        p.building_worth.max(cost * 3)
+    } else if p.power > 0 {
+        p.building_worth + i64::from(p.power).min(cost) * 2
+    } else if redundant {
+        p.building_worth * 2 / 3
+    } else {
+        p.building_worth
+    };
+    // Finishing an already damaged site takes fewer passes.
+    worth + worth * i64::from(p.hp.saturating_sub(hp).max(0)) / i64::from(p.hp.max(1))
+}
+
+fn flight(
+    sim: &Simulation,
+    danger: Option<&Dangers>,
+    fire: &[i64],
+    u: &Own,
+    gun: &Profile,
+    to: Cell,
+) -> Option<Way> {
+    let Some(grid) = danger else {
+        return Some(Way {
+            turns: vec![to],
+            ..Way::default()
+        });
+    };
+    let frames = 256 * i64::from(route::TILE) / i64::from(gun.speed.max(1));
+    route::find_paced(
+        sim,
+        grid,
+        fire,
+        i64::from(u.hp.max(1)),
+        None,
+        frames,
+        u.cell,
+        to,
+        &[],
+    )
+}
+
+// Price the actual route for a bounded shortlist and always include the
+// current objective. It takes a material gain to divert a released bomber.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn choose<'a>(
+    sim: &Simulation,
+    view: &'a View,
+    profiles: &Profiles,
+    danger: Option<&Dangers>,
+    state: &ArmyState,
+    u: &Own,
+    current: Option<u64>,
+    near: Option<i32>,
+    ready_wing: Option<usize>,
+) -> Option<&'a Seen> {
+    let gun = profiles.get(u.type_id)?;
+    let fire = danger.map(|d| d.fire_at(profiles, gun)).unwrap_or_default();
+    let mut yards = std::collections::BTreeMap::new();
+    for e in &view.seen {
+        if profiles.get(e.type_id).is_some_and(|p| p.naval_factory) {
+            *yards.entry(e.owner).or_insert(0) += 1;
+        }
+    }
+    // Apply the release check before trimming the shortlist. A base with
+    // many expensive defended buildings must not hide an exposed target.
+    let screens: Vec<_> = view
+        .contacts()
+        .filter(|_| ready_wing.is_some())
+        .filter_map(|a| {
+            let p = profiles.get(a.type_id)?;
+            p.hits_air().then_some((a.cell, p, p.value(a.hp)))
+        })
+        .collect();
+    let mut choices = Vec::new();
+    for e in &view.seen {
+        let d = distance_sq(u.cell, e.cell);
+        if !legal(profiles, u, e)
+            || near.is_some_and(|r| d > r * r)
+            || (Some(e.id) != current
+                && state
+                    .sortie_progress
+                    .get(&e.id)
+                    .is_some_and(|q| q.2 > view.frame))
+        {
+            continue;
+        }
+        let p = profiles.get(e.type_id)?;
+        let value = benefit(
+            p,
+            e.hp,
+            p.naval_factory && yards.get(&e.owner).copied().unwrap_or(0) > 1,
+        );
+        let value = if Some(e.id) == current {
+            value * 5 / 4
+        } else {
+            value
+        };
+        let blocked = ready_wing.is_some_and(|count| {
+            barrage::needed(
+                screens
+                    .iter()
+                    .filter(|(at, p, _)| barrage::covering(e.cell, *at, p))
+                    .map(|(_, _, v)| *v)
+                    .sum(),
+            ) > count
+        });
+        let value = if blocked { value / 6 } else { value };
+        choices.push((value * 1000 / (20 + i64::from(isqrt(d))), e, value));
+    }
+    choices.sort_by_key(|(score, e, _)| (Some(e.id) != current, Reverse(*score), e.id));
+    let mut best = None;
+    for (bound, e, value) in choices.into_iter().take(16) {
+        if best.as_ref().is_some_and(|(score, _, _)| *score > bound) {
+            continue;
+        }
+        let Some(path) = flight(sim, danger, &fire, u, gun, e.cell) else {
+            continue;
+        };
+        let mut cells = 0i64;
+        let mut last = u.cell;
+        for at in path.turns {
+            cells += i64::from(isqrt(distance_sq(last, at)));
+            last = at;
+        }
+        let risk = path.lost.clamp(0, 5000);
+        let score = value * 1000 / (20 + cells) * 1000 / (1000 + 3 * risk);
+        if best
+            .as_ref()
+            .is_none_or(|(s, d, _)| (score, Reverse(cells)) > (*s, Reverse(*d)))
+        {
+            best = Some((score, cells, e));
+        }
+    }
+    best.map(|(_, _, e)| e)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn navigate<'a>(
+    sim: &Simulation,
+    view: &'a View,
+    profiles: &Profiles,
+    danger: Option<&Dangers>,
+    state: &mut ArmyState,
+    u: &Own,
+    mut goal: &'a Seen,
+) -> (&'a Seen, Option<Cell>) {
+    let Some(p) = profiles.get(u.type_id) else {
+        return (goal, None);
+    };
+    let arrival = distance_sq(u.cell, goal.cell) <= p.ground_range.clamp(1, 3).pow(2);
+    let prior = state.bomb_runs.get(&u.id).filter(|r| r.building == goal.id);
+    let review = prior.is_some_and(|r| view.frame.saturating_sub(r.checked) >= 180);
+    if prior.is_none() || (review && !arrival) {
+        let fire = danger.map(|d| d.fire_at(profiles, p)).unwrap_or_default();
+        let mut path = flight(sim, danger, &fire, u, p, goal.cell);
+        if review
+            && path.as_ref().is_none_or(|w| w.lost > 250)
+            && let Some(better) = choose(
+                sim,
+                view,
+                profiles,
+                danger,
+                state,
+                u,
+                Some(goal.id),
+                None,
+                None,
+            )
+            && better.id != goal.id
+        {
+            goal = better;
+            path = flight(sim, danger, &fire, u, p, goal.cell);
+        }
+        // A missing route is not permission to fly straight across the map.
+        let turns = path.map(|w| w.turns).unwrap_or_else(|| vec![u.cell]);
+        state.bomb_runs.insert(
+            u.id,
+            BombRun {
+                building: goal.id,
+                turns,
+                checked: view.frame,
+                target_hp: goal.hp,
+            },
+        );
+    }
+    let r = state.bomb_runs.get_mut(&u.id).unwrap();
+    while r.turns.len() > 1
+        && r.turns
+            .first()
+            .is_some_and(|&at| distance_sq(u.cell, at) <= 4)
+    {
+        r.turns.remove(0);
+    }
+    (
+        goal,
+        r.turns
+            .first()
+            .copied()
+            .filter(|&at| at != goal.cell && !arrival),
+    )
+}
+
+// Nearby uncommitted ships can clear a mobile AA screen. Do not divert
+// shore bombardment, a ship already fighting, or another sea's fleet.
+pub(super) fn screen(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    naval: &mut Vec<&Own>,
+) {
+    for (&id, r) in &state.bomb_runs {
+        if view.frame.saturating_sub(r.checked) > 240 {
+            continue;
+        }
+        let Some(u) = view.unit(id) else { continue };
+        let Some(bomber) = profiles.get(u.type_id) else {
+            continue;
+        };
+        let Some(goal) = view.contact(r.building) else {
+            continue;
+        };
+        let at = r.turns.first().copied().unwrap_or(goal.cell);
+        let Some(enemy) = view
+            .contacts()
+            .filter(|e| {
+                e.kind == Kind::Naval
+                    && !e.invulnerable
+                    && distance_sq(u.cell, e.cell) <= 36 * 36
+                    && profiles.get(e.type_id).is_some_and(|p| {
+                        p.hits_air()
+                            && p.rate_vs(bomber) > 0
+                            && distance_to_way_sq(e.cell, u.cell, at)
+                                <= (p.air_range.clamp(1, 64) + 3).pow(2)
+                    })
+            })
+            .min_by_key(|e| (distance_sq(e.cell, u.cell), e.id))
+        else {
+            continue;
+        };
+        let Some(target) = profiles.get(enemy.type_id) else {
+            continue;
+        };
+        let mut ships: Vec<_> = naval
+            .iter()
+            .copied()
+            .filter(|s| {
+                let Some(g) = profiles.get(s.type_id) else {
+                    return false;
+                };
+                let reach = g.ground_range.clamp(1, 64);
+                if orders.held(s.id)
+                    || s.docked
+                    || s.hp <= g.hp / 2
+                    || g.speed <= 0
+                    || !g.hits_ships
+                    || g.rate_vs(target) <= 0
+                    || reach >= crate::sim::ai_tower_caps::SIEGE_RANGE
+                    || distance_sq(s.cell, enemy.cell) > 24 * 24
+                {
+                    return false;
+                }
+                if sim
+                    .entities()
+                    .attack_target_of(s.id)
+                    .and_then(|t| t.object_id())
+                    .is_some_and(|other| other != enemy.id && view.contact(other).is_some())
+                {
+                    return false;
+                }
+                let end = toward(enemy.cell, s.cell, reach - 1);
+                !view.seen.iter().any(|e| {
+                    e.kind.building()
+                        && profiles.get(e.type_id).is_some_and(|p| {
+                            p.rate_vs(g) > 0
+                                && distance_to_way_sq(e.cell, s.cell, end)
+                                    <= (p.ground_range.clamp(1, 64) + 1).pow(2)
+                        })
+                }) && counterbattery::same_sea(sim, s.cell, enemy.cell)
+            })
+            .collect();
+        ships.sort_by_key(|s| (distance_sq(s.cell, enemy.cell), s.id));
+        if ships.is_empty() {
+            continue;
+        }
+        let defenders = &ships[..ships.len().min(2)];
+        orders.attack(state, defenders, enemy);
+        for s in defenders {
+            orders.hold(s.id);
+        }
+        naval.retain(|s| !orders.held(s.id));
+        break;
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests {
+    use super::super::tests::{engineer_at, huts_view};
+    use super::*;
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+
+    #[test]
+    fn compare_a_near_duplicate_yard_with_the_island_economy() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        let mut sim = rival_arena_with_size(r, 7, 192);
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let key = |s| sim.interner().get(s).unwrap();
+        let u = Own {
+            kind: Kind::Air,
+            type_id: key("ZEP"),
+            hp: 2000,
+            ..engineer_at(9999, (111, 65))
+        };
+        let mut view = huts_view(1000, vec![u.clone()], vec![]);
+        let site = |name, id, cell| Seen {
+            id,
+            type_id: key(name),
+            kind: Kind::Building,
+            owner: key("Americans"),
+            hp: ps.get(key(name)).unwrap().hp,
+            cell,
+            cargo: vec![],
+            invulnerable: false,
+            on_bridge: false,
+        };
+        let s = ArmyState::default();
+        let pick = |v: &View| {
+            choose(&sim, v, &ps, None, &s, &u, None, None, Some(1))
+                .unwrap()
+                .id
+        };
+        let mut equivalent = r.object("NAYARD").unwrap().clone();
+        equivalent.id = "SECOND_HARBOR".into();
+        let harbor = Profile::of(&equivalent, r);
+        assert!(harbor.naval_factory);
+        assert!(benefit(&harbor, harbor.hp, true) < benefit(&harbor, harbor.hp, false));
+        equivalent.naval = false;
+        assert!(!Profile::of(&equivalent, r).naval_factory);
+        let far = site("NAYARD", 8858, (156, 92));
+        let near = site("NAYARD", 17405, (128, 76));
+        view.seen = vec![far.clone(), near.clone()];
+        assert_eq!(pick(&view), near.id);
+        for name in ["NACNST", "NAWEAP", "NAREFN", "NATECH", "NANRCT"] {
+            view.seen.push(site(name, 20000, (132, 88)));
+            assert_eq!(pick(&view), 20000, "{name}");
+            view.seen.pop();
+        }
+        let yard = site("NACNST", 982, (133, 98));
+        view.seen.push(yard.clone());
+        assert_eq!(pick(&view), yard.id);
+        view.seen.push(Seen {
+            kind: Kind::Defense,
+            ..site("NAFLAK", 500, (134, 99))
+        });
+        view.seen.push(Seen {
+            kind: Kind::Defense,
+            ..site("NAFLAK", 501, (137, 97))
+        });
+        assert_eq!(pick(&view), near.id);
+        let mut state = ArmyState::default();
+        state.bomb_runs.insert(
+            99999,
+            BombRun {
+                building: near.id,
+                target_hp: near.hp,
+                ..Default::default()
+            },
+        );
+        observe(&view, &mut state);
+        assert!(state.sortie_progress[&near.id].2 > view.frame);
+        assert!(state.bomb_runs.is_empty());
+    }
+
+    #[test]
+    fn detour_around_fixed_aa_and_finish_a_building_in_range() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        let mut sim = rival_arena_with_size(r, 7, 96);
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let key = |s| sim.interner().get(s).unwrap();
+        let mut u = Own {
+            kind: Kind::Air,
+            type_id: key("ZEP"),
+            hp: 2000,
+            ..engineer_at(9999, (18, 46))
+        };
+        let mut view = huts_view(1000, vec![u.clone()], vec![]);
+        view.map_size = (96, 96);
+        let goal = Seen {
+            id: 20,
+            type_id: key("GACNST"),
+            kind: Kind::Building,
+            owner: key("Americans"),
+            hp: 1000,
+            cell: (78, 46),
+            cargo: vec![],
+            invulnerable: false,
+            on_bridge: false,
+        };
+        let tower = Seen {
+            id: 21,
+            kind: Kind::Defense,
+            type_id: key("NAFLAK"),
+            cell: (46, 46),
+            ..goal.clone()
+        };
+        view.seen = vec![goal.clone(), tower.clone()];
+        let mut memory = Memory::default();
+        view.remember(&mut memory);
+        let grid = Dangers::new(&view, &memory, &ps, &[]);
+        let mut s = ArmyState::default();
+        let (e, next) = navigate(&sim, &view, &ps, Some(&grid), &mut s, &u, &goal);
+        assert_eq!(e.id, goal.id);
+        assert!(next.is_some());
+        let mut last = u.cell;
+        for at in s.bomb_runs[&u.id].turns.iter().copied() {
+            assert!(
+                distance_to_way_sq(tower.cell, last, at)
+                    > ps.get(tower.type_id).unwrap().air_range.pow(2)
+            );
+            last = at;
+        }
+        // New coverage over the old objective can change the plan while
+        // still en route. A bomber already in range should finish the job.
+        let alternate = Seen {
+            id: 22,
+            cell: (20, 36),
+            ..goal.clone()
+        };
+        view.seen.push(alternate.clone());
+        view.seen.push(Seen {
+            id: 23,
+            cell: goal.cell,
+            ..tower.clone()
+        });
+        view.remember(&mut memory);
+        let grid = Dangers::new(&view, &memory, &ps, &[]);
+        let mut en_route = s.clone();
+        view.frame += 180;
+        let (e, _) = navigate(&sim, &view, &ps, Some(&grid), &mut en_route, &u, &goal);
+        assert_eq!(e.id, alternate.id);
+        u.cell = goal.cell;
+        view.frame += 200;
+        let (e, next) = navigate(&sim, &view, &ps, Some(&grid), &mut s, &u, &goal);
+        assert_eq!((e.id, next), (goal.id, None));
+    }
+
+    #[test]
+    fn screen_an_aa_ship_only_with_a_capable_ship_on_the_same_sea() {
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        let mut sim = rival_arena_with_size(r, 7, 64);
+        flood(
+            &mut sim,
+            r,
+            64,
+            (0..64).flat_map(|y| (0..64).filter(|&x| x != 32 && x != 33).map(move |x| (x, y))),
+        );
+        sim.intern_rule_type_ids(r);
+        sim.resolve_type_handles(r);
+        let ps = Profiles::new(sim.interner(), r);
+        let key = |s| sim.interner().get(s).unwrap();
+        let u = Own {
+            kind: Kind::Air,
+            type_id: key("ZEP"),
+            hp: 2000,
+            ..engineer_at(9999, (20, 28))
+        };
+        let patrol = Own {
+            kind: Kind::Naval,
+            type_id: key("SUB"),
+            hp: 600,
+            ..engineer_at(11, (22, 25))
+        };
+        let isolated = Own {
+            id: 12,
+            cell: (35, 26),
+            ..patrol.clone()
+        };
+        let mut view = huts_view(
+            1000,
+            vec![patrol.clone(), isolated.clone(), u.clone()],
+            vec![],
+        );
+        let goal = Seen {
+            id: 20,
+            type_id: key("GACNST"),
+            kind: Kind::Building,
+            owner: key("Americans"),
+            hp: 1000,
+            cell: (42, 28),
+            cargo: vec![],
+            invulnerable: false,
+            on_bridge: false,
+        };
+        for (name, expected) in [("HYD", true), ("AEGIS", true), ("DRED", false)] {
+            view.seen = vec![
+                goal.clone(),
+                Seen {
+                    id: 21,
+                    kind: Kind::Naval,
+                    type_id: key(name),
+                    cell: (29, 28),
+                    ..goal.clone()
+                },
+            ];
+            let mut s = ArmyState::default();
+            s.bomb_runs.insert(
+                u.id,
+                BombRun {
+                    building: goal.id,
+                    checked: view.frame,
+                    ..Default::default()
+                },
+            );
+            let mut orders = Orders::new(view.owner, 0, view.frame);
+            screen(
+                &sim,
+                &view,
+                &ps,
+                &mut s,
+                &mut orders,
+                &mut vec![&patrol, &isolated],
+            );
+            assert_eq!(orders.held(patrol.id), expected, "{name}");
+            assert!(!orders.held(isolated.id));
+        }
+    }
+}

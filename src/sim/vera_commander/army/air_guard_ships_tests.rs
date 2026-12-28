@@ -589,6 +589,7 @@ fn barrage_waits_for_the_other_approach_and_launches_together() {
             &a.sim, &a.rules,
             v,
             &a.profiles,
+            None,
             s,
             &mut orders,
             &mut group,

@@ -308,6 +308,15 @@ impl std::hash::Hash for Strategy {
     }
 }
 
+/// A flight leg can issue Move without losing the building to attack.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BombRun {
+    pub building: u64,
+    pub turns: Vec<(u16, u16)>,
+    pub checked: u32,
+    pub target_hp: i32,
+}
+
 /// A bomber and launcher approach to a defended building.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Barrage {
@@ -417,6 +426,8 @@ pub struct ArmyState {
     /// when to try again after intercepted sorties.
     #[serde(default)]
     pub sortie_progress: BTreeMap<u64, (i32, u32, u32)>,
+    #[serde(default)]
+    pub bomb_runs: BTreeMap<u64, BombRun>,
     pub orders: BTreeMap<u64, LastOrder>,
     pub factories_rally: (u16, u16),
     /// Transports on their way.
