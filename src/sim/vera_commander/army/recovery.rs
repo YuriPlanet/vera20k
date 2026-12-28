@@ -1,5 +1,5 @@
-//! Withdraw before a vehicle loses its last escape window. During a lull
-//! let even minor damage compete for the house's available repair slots.
+//! Withdraw before a vehicle loses its last escape window. Even at home,
+//! do not start routine repairs until a vehicle has lost over a fifth of its HP.
 use super::*;
 
 // An expired order may be reassessed, but a damaged ship must still
@@ -29,9 +29,10 @@ fn sortie_order(order: &LastOrder, frame: u32) -> bool {
 }
 
 // Losing a target can leave an attacking ship in Move or AreaGuard for
-// one think. Reserve routine top-ups for a lull or a return to port.
+// one think. A nearby port does not end a live sortie. An idle ship
+// returning through home waters can still request service after a lull.
 fn on_sortie(home: bool, recent_attack: bool, nearby_fight: bool, moving: bool) -> bool {
-    nearby_fight || (!home && (recent_attack || moving))
+    nearby_fight || recent_attack || (!home && moving)
 }
 
 fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -> bool {
@@ -903,7 +904,8 @@ fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
     let rest = |home, frame| !on_sortie(home, sortie_order(&station, frame), false, false);
     assert!(!needs_service(950, 1200, 0, rest(false, 150), true));
     assert!(needs_service(400, 1200, 0, rest(false, 150), true));
-    assert!(needs_service(950, 1200, 0, rest(true, 150), true));
+    assert!(!needs_service(950, 1200, 0, rest(true, 150), true));
+    assert!(needs_service(950, 1200, 0, rest(true, 391), true));
     assert!(needs_service(950, 1200, 0, rest(false, 391), true));
 }
 
@@ -929,7 +931,7 @@ fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
         assert!(!needs_service(479,600,0,!busy,true));
         assert!(needs_service(300,600,0,!busy,true));
     }
-    assert!(needs_service(479,600,0,!on_sortie(true,true,false,false),true));
+    assert!(!needs_service(479,600,0,!on_sortie(true,true,false,false),true));
     assert!(needs_service(479,600,0,!on_sortie(false,false,false,false),true));
 }
 
