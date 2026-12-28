@@ -1554,9 +1554,6 @@ pub fn startup_dialog_button_rects(
     DialogLayout::new(width, height).button_rects(font, labels)
 }
 
-/// Draw the startup recovery dialog into `view`/`depth` at `width` x `height`
-/// and return the maximum scroll offset for the message body.
-#[allow(clippy::too_many_arguments)]
 /// Paint the dialog's body backdrop as an opaque sRGB RGBA image: the warm
 /// base, the two radial washes and the faint gold grid from the approved 03
 /// HTML preview. The sprite pipeline blends translucent shapes in linear light,
@@ -1619,6 +1616,8 @@ pub fn startup_dialog_background(width: u32, height: u32) -> Vec<u8> {
     rgba
 }
 
+/// Draw the startup recovery dialog into `view`/`depth` at `width` x `height`
+/// and return the maximum scroll offset for the message body.
 #[allow(clippy::too_many_arguments)]
 pub fn render_startup_dialog(
     renderer: &RendererState,

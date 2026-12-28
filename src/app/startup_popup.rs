@@ -5,9 +5,9 @@
 //! status card inside the game window, a desktop launcher opens this smaller
 //! window, hides the game window, and draws the message through the same GPU
 //! device and sprite pipeline into its own swapchain. The dialog keeps the
-//! existing recovery actions (Import/Quit, Retry/Open Folder/Quit), wraps long
-//! error chains and scrolls them, and redraws itself on hover, resize and
-//! keyboard input.
+//! existing recovery actions (Import/Quit, Retry/Change Game Folder/Quit),
+//! wraps long error chains and scrolls them, and redraws itself on hover,
+//! resize and keyboard input.
 //!
 //! Android and the browser keep the in-window status card (they have no second
 //! native window; Android's import flow owns its own touch UI). If a desktop

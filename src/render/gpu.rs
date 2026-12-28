@@ -271,6 +271,7 @@ pub struct GpuContext {
     device: wgpu::Device,
     /// The selected adapter, kept so a second window (the startup recovery
     /// dialog) can configure a swapchain on the same device.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     adapter: wgpu::Adapter,
     /// The command queue — used to submit render commands to the GPU.
     queue: super::frame_handoff::HandoffQueue,
@@ -409,6 +410,7 @@ impl GpuContext {
             instance,
             window: None,
             device,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             adapter,
             queue,
             config,
@@ -771,6 +773,7 @@ impl GpuContext {
             instance,
             window: Some(window),
             device,
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             adapter,
             queue,
             config,

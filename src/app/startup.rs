@@ -324,6 +324,7 @@ impl Startup {
 
 /// Validate `game` as a Yuri's Revenge folder and save it as the launch's
 /// `[Paths] GameDir` in `settings_dir`.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn save_chosen_game_folder(
     settings_dir: &std::path::Path,
     game: &std::path::Path,
@@ -345,7 +346,9 @@ fn deferred_shell_ready(movie_playing: bool, shows_splash: bool, splash_hold_arm
 
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
-    use super::{deferred_shell_ready, save_chosen_game_folder};
+    use super::deferred_shell_ready;
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    use super::save_chosen_game_folder;
 
     #[test]
     fn deferred_shell_waits_for_the_logo_and_an_armed_splash() {
@@ -355,6 +358,7 @@ mod tests {
         assert!(deferred_shell_ready(false, false, false));
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     #[test]
     fn choosing_a_game_folder_requires_the_masters_and_updates_veraini() {
         let root = std::env::temp_dir().join(format!("vera20k-choose-game-{}", std::process::id()));
