@@ -10,6 +10,8 @@
 //!   passable 3x3 landing zone (never hitting friendly infantry).
 
 mod grid;
+mod forecast;
+pub(super) use forecast::prepare;
 mod relocation;
 use relocation::{removal, sea_transfer};
 use super::tactics::friendly_infantry_in_3x3;
@@ -325,7 +327,7 @@ fn try_chronosphere(
     else {
         state.pair_wait[1] = None;
         if tuning.next_gen && !enemy_buildings.is_empty()
-            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=900)
+            && sphere_eta(sim,rules,view.owner).is_some_and(|eta| eta<=1800)
             && state.mode != Mode::Retreat
         {
             let waiting: Vec<_> = main.iter().copied().filter(|u| {
@@ -369,20 +371,19 @@ fn try_chronosphere(
         }
         Vec::new()
     };
-    // A ready defensive cast or a large immediate kill should not wait
-    // behind factory production, squad assembly or an allied curtain.
-    if !tuning.next_gen && target.is_some() || tuning.next_gen && (state.mode == Mode::Retreat
-        || target.is_some_and(|((src, value, _), _, _)| {
-            value >= 2 * MIN_CLUSTER_VALUE || distance_sq(src, view.base_center) <= 16 * 16
-        }))
-    {
+    // Do not project the positions of mobile enemy units through a
+    // recharge. A current threat to the base can interrupt assembly.
+    let kill = target.map_or(0, |((_, value, _), _, _)| value);
+    let emergency = target.is_some_and(|((src, _, _), _, _)| distance_sq(src, view.base_center) <= 16 * 16);
+    if (!tuning.next_gen && target.is_some()) || tuning.next_gen && (state.mode == Mode::Retreat || emergency) {
         return remove_enemy(orders, log);
     }
     let available: Vec<_> = main.iter().copied()
         .filter(|u| !orders.held(u.id) && !out_with_attack(state, u.id))
         .collect();
     let main = if tuning.next_gen { &available[..] } else { main };
-    if tuning.next_gen && !enemy_buildings.is_empty()
+    let estimate = state.warp_plan.map_or(0, |p| p.net);
+    if tuning.next_gen && !enemy_buildings.is_empty() && (kill == 0 || estimate > kill)
         && grid::gather(sim, view, profiles, state, orders, main, true)
     {
         return grid::assembling(main, state, orders);
@@ -415,7 +416,12 @@ fn try_chronosphere(
             )
         })
         .collect();
-    let Some((target_id, target_cell, landing)) = find_chrono_landing(
+    let payload: Vec<_> = squad_ids.iter().filter_map(|&id| profiles.get(view.unit(id)?.type_id)).collect();
+    let replacement = squad_ids.iter().filter_map(|&id| {
+        let ty = sim.interner().object_type(view.unit(id)?.type_id, rules)?;
+        Some(i64::from(crate::sim::world::cost_of(sim.interner(), sim.houses(), view.owner, ty, rules).max(1)))
+    }).sum::<i64>();
+    let Some((target_id, target_cell, landing, net)) = find_chrono_landing(
         sim,
         rules,
         view,
@@ -424,11 +430,16 @@ fn try_chronosphere(
         tuning,
         state,
         enemy_buildings,
-        value,
+        if tuning.next_gen { replacement } else { value },
         &offsets,
+        &payload,
+        false,
     ) else {
         return remove_enemy(orders, log);
     };
+    if tuning.next_gen && !forecast::prefer_raid(net, kill) {
+        return remove_enemy(orders, log);
+    }
 
     if squad_ids.len() >= 2
         && !view.contacts().any(|e| {
@@ -851,12 +862,14 @@ fn find_chrono_landing(
     enemy_buildings: &[(u64, (u16, u16), InternedId)],
     squad_value: i64,
     offsets: &[(i32, i32)],
-) -> Option<(u64, (u16, u16), (u16, u16))> {
-    let mut best: Option<(i64, u64, (u16, u16), (u16, u16))> = None;
+    payload: &[&Profile],
+    forecast: bool,
+) -> Option<(u64, (u16, u16), (u16, u16), i64)> {
+    let mut best: Option<(i64, u64, (u16, u16), (u16, u16), i64)> = None;
     let obstacles = LandingObstacles::read(sim, rules, view, memory, tuning.next_gen && !rules.ares());
     // Only occupied source offsets crush an enemy. An uncovered
     // vehicle in a gap would block the allied curtain after landing.
-    let pair = tuning.next_gen && offsets.len() >= 2
+    let pair = tuning.next_gen && !forecast && offsets.len() >= 2
         && crate::sim::commander_bridge::strike_partners(sim, rules, view.owner)
             .into_iter().any(|owner| {
                 find_ready_super(sim, rules, owner, SuperWeaponKind::IronCurtain).is_some()
@@ -898,7 +911,7 @@ fn find_chrono_landing(
         } else {
             squad_value * 75 / 100
         };
-        if local_def.value > max_def {
+        if !tuning.next_gen && local_def.value > max_def {
             continue;
         }
         // Look for a clear 3x3 land patch 4..=7 cells away.
@@ -924,7 +937,7 @@ fn find_chrono_landing(
                     let cand = (x as u16, y as u16);
                     let score = if tuning.next_gen {
                         let blocked = !blockers.is_empty() && exposed_gap(cand, offsets, &blockers);
-                        landing_score(&contacts, profiles, cand, offsets)
+                        landing_score(&contacts, profiles, cand, if forecast { &[] } else { offsets })
                             - if blocked { squad_value } else { 0 }
                             - i64::from((dx * dx + dy * dy).saturating_sub(49)) * 4
                     } else {
@@ -943,12 +956,16 @@ fn find_chrono_landing(
         let Some(landing) = landing else {
             continue;
         };
-        let score = destination_score(priority, local_def.value, quality);
-        if best.is_none_or(|(s, other_id, _, _)| score > s || (score == s && id < other_id)) {
-            best = Some((score, id, cell, landing));
+        let net = if tuning.next_gen {
+            forecast::net_value(profiles, payload, enemy_buildings, &contacts, landing,
+                offsets, squad_value, forecast, !rules.ares())
+        } else { 0 };
+        let score = destination_score(priority, local_def.value, quality) + net;
+        if best.is_none_or(|(s, other_id, ..)| score > s || (score == s && id < other_id)) {
+            best = Some((score, id, cell, landing, net));
         }
     }
-    best.map(|(_, id, cell, landing)| (id, cell, landing))
+    best.map(|(_, id, cell, landing, net)| (id, cell, landing, net))
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1037,6 +1054,13 @@ fn warp_values_only_enemies_under_actual_tank_offsets() {
             invulnerable: false,
         });
     }
+    let live = |offsets: &[(i32, i32)], forecast| forecast::net_value(
+        &profiles, &[], &[], &view.contacts().collect::<Vec<_>>(),
+        (20,20), offsets, 0, forecast, true,
+    );
+    assert_eq!(live(&[(0,0)], true), 0);
+    assert_eq!(live(&[(0,0)], false), 900);
+    assert_eq!(live(&[(0,0), (1,0)], false), 1100);
     let allowed = |view: &View| {
         let obstacles = LandingObstacles::read(&sim, &rules, view, &Memory::default(), true);
         is_clear_land_3x3(&sim, &rules, view, &obstacles, (20, 20))

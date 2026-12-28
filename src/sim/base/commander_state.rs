@@ -369,6 +369,17 @@ impl ArmyState {
     }
 }
 
+/// Production forecast only. Both endpoints are selected from the live
+/// battlefield when the sphere is ready.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WarpPlan {
+    pub eta: i32,
+    pub review: u32,
+    pub striker: Option<InternedId>,
+    pub cover: Option<InternedId>,
+    pub net: i64,
+}
+
 /// The army's state between thinks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArmyState {
@@ -398,6 +409,8 @@ pub struct ArmyState {
     pub insertion_retry: u32,
     /// Whether its land units reach the enemy base, and when it last looked.
     pub land_reach: Option<bool>,
+    #[serde(default)]
+    pub warp_plan: Option<WarpPlan>,
     pub naval_reach: Option<bool>,
     pub reach_frame: u32,
     pub reach_cell: (u16, u16),

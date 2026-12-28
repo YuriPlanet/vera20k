@@ -128,6 +128,8 @@ pub(crate) struct Situation {
     pub island_load: i32,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
+    pub ferry_room: i32,
+    pub warp_plan: Option<crate::sim::commander_state::WarpPlan>,
     /// It has neither a construction yard nor a vehicle that deploys into one.
     pub wants_mcv: bool,
     /// Seats free in the army's carriers that infantry fires from
@@ -877,20 +879,19 @@ pub(crate) fn plan_with_roster(
     let mut notes = Vec::new();
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
-    let artillery = |id| profiles.get(id).is_some_and(|p| p.chrono_striker);
-    let cover = |id| profiles.get(id).is_some_and(|p| p.kind == Kind::Vehicle
-        && p.direct_fire && !p.organic && !p.naval && !p.flies && p.speed>0 && p.hits_land && p.disguise_when_still);
-    let guns = view.army().filter(|u|artillery(u.type_id)).count();
-    let guards = view.army().filter(|u|!artillery(u.type_id) && cover(u.type_id)).count();
-    let reinforcement = |id| if cover(id) && !artillery(id) && guns>=4 && guards<2 {10}
-        else if artillery(id) {8} else {0};
-    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+    let warp = situation.warp_plan.filter(|p| p.net > 0).unwrap_or_default();
+    let local = |u: &&super::view::Own| !u.docked && !u.deployed
+        && super::model::distance_sq(u.cell, view.base_center) <= 36 * 36;
+    let guns = view.army().filter(local).filter(|u| profiles.get(u.type_id).is_some_and(|p| p.chrono_striker)).count();
+    let guards = view.army().filter(local).filter(|u| Some(u.type_id) == warp.cover).count();
+    let wanted = if guns >= 4 && guards < 2 && warp.cover.is_some() { warp.cover } else { warp.striker };
+    let reinforcement = |id| if Some(id) == wanted { 8 } else { 0 };
+    let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle && wanted.is_some()
         && !situation.income_inactive && !situation.wants_mcv && !situation.save_for_mcv
         && (!needs_cover || money.saturating_sub(situation.building_reserve)>=12000)
         && !situation.incoming_siege && !land_raid(view,profiles)
         && situation.approach != Approach::LastStand
         && sim.session().game_options().super_weapons
-        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 4200)
         && guns+guards.min(2)<9;
     let mut drop_order = None;
     let infantry_share = infantry_value * 100 / army.value.max(1);
@@ -1123,6 +1124,14 @@ pub(crate) fn plan_with_roster(
             }
             // Warships only where water reaches the enemy.
             if profile.kind == Kind::Naval && !situation.naval_reach && !(Some(type_id) == raider) {
+                continue;
+            }
+            // A shipyard alone is not a landing plan. Require actual spare
+            // lift for stranded siege vehicles outside the reserved payload.
+            if tuning.next_gen && !situation.land_reach && profile.chrono_striker
+                && !crosses_water(profile) && !(prep && reinforcement(type_id) > 0)
+                && (!situation.ferry || situation.ferry_full || situation.ferry_room < profile.size.max(1))
+            {
                 continue;
             }
             // Land units only where they reach the enemy or transports carry
@@ -1702,8 +1711,8 @@ pub(crate) fn plan_with_roster(
         }
     }
     if drop_order.is_some() && plan.unit.first()==drop_order.as_ref()
-        && naval_target.is_none() && (!situation.naval_reach
-            || view.army().filter(|u|u.kind==Kind::Naval && !u.docked).take(6).count()>=6)
+        && (!situation.naval_reach || view.army().filter(|u| u.kind==Kind::Naval && !u.docked)
+            .take(9).count() >= if naval_target.is_some() { 9 } else { 6 })
     {
         plan.naval_first = false;
     }

@@ -2156,7 +2156,8 @@ fn strike_value_target(
     {
         return None;
     }
-    let enemy = sim.houses.get(&owner)?.enemy_house()?;
+    // The stock picker nominates one opponent. A better impact can be
+    // available against any active opponent in a free-for-all.
     let (damage, wh) = if capture {
         (
             rules.general.dominator_damage,
@@ -2183,7 +2184,9 @@ fn strike_value_target(
             || sim
                 .house_alliances
                 .is_allied(&sim.interner, owner, u.owner());
-        if !friendly && u.owner() != enemy {
+        if !friendly && sim.houses.get(&u.owner())
+            .is_none_or(|h| h.multiplay_passive() || h.is_defeated())
+        {
             continue;
         }
         let Some(ty) = sim.interner.object_type(u.type_ref(), rules) else {

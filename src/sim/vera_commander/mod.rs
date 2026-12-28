@@ -1604,6 +1604,8 @@ fn think_with_cache(
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
         ferry: ferry || need_lift || flank_lift,
+        ferry_room: capacity.saturating_sub(waiting),
+        warp_plan: state.army.warp_plan,
         island_load: i32::from(need_lift),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.

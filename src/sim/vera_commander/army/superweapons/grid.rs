@@ -91,32 +91,43 @@ pub(super) fn gather(
                 .any(|u| inside(u.cell, cell) && !tanks.iter().any(|t| t.id == u.id))
     };
     let prior = previous.map(|o| decode_cell_key(o.target));
-    let center = prior.filter(|&c| !warp || (!blocked(c) && !danger(c))).or_else(|| {
-        tanks
-            .iter()
-            .take(32)
-            .map(|u| u.cell)
-            .filter(|&c| !blocked(c))
-            .max_by_key(|&c| {
-                (
-                    !danger(c),
-                    !warp || square(c).all(|cell| {
-                        !orders.blocks_ground_cell(cell, false)
-                            && !danger(cell)
-                            && tanks.iter().any(|u| inside(u.cell, c)
-                                && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0)))
-                    }),
-                    tanks
-                        .iter()
-                        .filter(|u| distance_sq(c, u.cell) <= 8 * 8)
-                        .count()
-                        .min(9),
-                    warp && tanks
-                        .iter()
-                        .any(|u| u.cell == c && artillery(u.type_id)),
-                    std::cmp::Reverse(c),
-                )
-            })
+    // A tank parked next to a factory rarely has nine open cells around
+    // it. If every occupied center is obstructed, try a nearby empty square.
+    let fits = |c| {
+        !blocked(c) && square(c).count() == 9 && square(c).all(|cell| {
+            !orders.blocks_ground_cell(cell, false) && !danger(cell)
+        }) && tanks.iter().take(9).any(|u| {
+            reach_of(sim, profiles, u).is_some_and(|r| square(c).all(|cell| reaches(sim,r,cell,0)))
+        })
+    };
+    let rank = |&c: &Cell| {
+        (
+            !danger(c),
+            warp.then(|| tanks.iter().filter(|u| inside(u.cell, c)).count()),
+            tanks.iter().filter(|u| distance_sq(c,u.cell)<=8*8).count().min(9),
+            warp && tanks.iter().any(|u| u.cell==c && artillery(u.type_id)),
+            std::cmp::Reverse(c),
+        )
+    };
+    let center = prior.filter(|&c| !warp || fits(c)).or_else(|| {
+        let occupied = tanks.iter().take(32).map(|u| u.cell);
+        if warp {
+            if let Some(c) = occupied.clone().filter(|&c| fits(c)).max_by_key(rank) {
+                return Some(c);
+            }
+            for ring in 1i16..=6 {
+                let nearby = tanks.iter().take(9).flat_map(|u| {
+                    (-ring..=ring).flat_map(move |dx| (-ring..=ring).filter_map(move |dy| {
+                        if dx.abs().max(dy.abs()) != ring { return None; }
+                        Some((u.cell.0.checked_add_signed(dx)?, u.cell.1.checked_add_signed(dy)?))
+                    }))
+                });
+                if let Some(c) = nearby.filter(|&c| fits(c)).max_by_key(rank) {
+                    return Some(c);
+                }
+            }
+        }
+        occupied.filter(|&c| !blocked(c)).max_by_key(rank)
     });
     let Some(center) = center else { return false };
     let hot = danger(center);
@@ -387,6 +398,21 @@ fn spread_armor_fills_the_square_and_releases_stalled_assemblies() {
     let main = view.army().collect::<Vec<_>>();
     let choice = find_friendly_chrono_cluster(&view, &profiles, &main, true).unwrap();
     assert_eq!((choice.0, choice.1.len()), ((25, 25), 9));
+    // A bystander next to every possible tank anchor forces a clear
+    // empty center. The bystanders themselves must never be moved.
+    let mut crowded = huts_view(2000, view.own.clone(), vec![]);
+    for (i,u) in crowded.own.iter_mut().enumerate() {
+        u.cell=(20+i as u16,25);
+    }
+    for x in 20..29 {
+        crowded.own.push(engineer_at(100 + u64::from(x), (x,26)));
+    }
+    let mut fresh = ArmyState::default();
+    let mut orders = Orders::new(crowded.owner,2000,2000);
+    assert!(gather(&sim,&crowded,&profiles,&mut fresh,&mut orders,
+        &crowded.army().collect::<Vec<_>>(),true));
+    assert_eq!(fresh.orders.len(),9);
+    assert!(fresh.orders.iter().all(|(&id,order)| id<100 && decode_cell_key(order.target).1<25));
     view.own.retain(|u| u.cell != (25, 25));
     let ring = view.army().collect::<Vec<_>>();
     let choice = find_friendly_chrono_cluster(&view, &profiles, &ring, true).unwrap();

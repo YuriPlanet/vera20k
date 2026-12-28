@@ -79,7 +79,7 @@ mod staging;
 pub(crate) mod insertion;
 pub(crate) mod captured_sites;
 pub(super) mod superweapons;
-pub(crate) use superweapons::sphere_eta;
+
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
 pub(crate) use bridges::{blew, hut_given_up};
@@ -1529,6 +1529,11 @@ pub(crate) fn think_keeping(
         })
         .map(|(&id, object)| (id, object.cell, object.type_id))
         .collect();
+    // Reserve only idle, local vehicles. A live defense, repair, boarding
+    // order or an existing expedition takes precedence over a future raid.
+    let payload = superweapons::prepare(sim, rules, view, memory, profiles, tuning, state,
+        orders, &enemy_buildings, &walkers);
+    walkers.retain(|u| !payload.iter().any(|t| t.id == u.id));
     let enemy_home = enemy_buildings
         .iter()
         .min_by_key(|(_, cell, _)| distance_sq(*cell, view.base_center))
@@ -2442,6 +2447,7 @@ pub(crate) fn think_keeping(
 
     // Multi-tactic coordination: superweapons (Iron Curtain / Chronosphere),
     // Floating Disc power drains, two-prong flank wings, Spies, and C4 ops.
+    main.extend(payload.iter().copied());
     let chrono_taken = superweapons::manage_superweapons(
         sim,
         rules,
@@ -2456,6 +2462,7 @@ pub(crate) fn think_keeping(
         &enemy_buildings,
         log,
     );
+    main.retain(|u| !payload.iter().any(|t| t.id == u.id));
     if !chrono_taken.is_empty() {
         naval.retain(|ship| !chrono_taken.contains(&ship.id));
         main.retain(|unit| !chrono_taken.contains(&unit.id));
