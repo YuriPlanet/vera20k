@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod island_ore;
+pub(crate) mod evacuation;
 mod transports;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
@@ -47,6 +48,7 @@ pub(crate) mod counterbattery;
 use strikes::{hold_drones, hunt_with_drones, lead_navy, note_strike_losses, strike_air};
 mod bridges;
 mod claims;
+pub(crate) mod pickups;
 mod cooperation;
 mod formation;
 mod fronts;
@@ -2272,6 +2274,28 @@ pub(crate) fn think_keeping(
     let air_guard = post_air_guard(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
+
+    // Reserve an empty collector before assigning new ferry trips. Existing
+    // trips, island expansion and home defense always keep their units.
+    if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
+        let collectors = pickups::dispatch_collectors(
+            sim, view, profiles, state, orders,
+            walkers.iter().chain(&transports).chain(&naval).copied()
+                .filter(|u| !defenders.iter().any(|d| d.id == u.id))
+                .filter(|u| !air_guard.contains(&u.id))
+                .chain(view.own.iter().filter(|u| {
+                    pickets.contains(&u.id) || (u.kind == Kind::Harvester
+                        && !resting.contains(&u.id)
+                        && sim.miner(u.id).is_some_and(|m| m.cargo().is_empty())
+                        && sim.entities().get(u.id).is_some_and(|e| e.parasite().eater().is_none()))
+                })),
+            &pickups::live(sim, rules),
+            !alarms.is_empty(),
+        );
+        naval.retain(|ship| !collectors.contains(&ship.id));
+        transports.retain(|ship| !collectors.contains(&ship.id));
+        defenders.extend(walkers.iter().copied().filter(|u| collectors.contains(&u.id)));
+    }
 
     // Terror drones go after enemy vehicles.
     let drones: Vec<&Own> = walkers
