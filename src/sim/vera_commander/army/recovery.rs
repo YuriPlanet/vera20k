@@ -888,7 +888,11 @@ pub(super) fn pull_back(
                 && (u.cell == at || u.mission == Some(MissionType::Move)
                     || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < REVIEW_FRAMES));
             if !leaving {
-                if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
+                if failed_pad == Some(b.id) {
+                    // Another patient may have taken the original exit.
+                    // Changing the waiting cell is still the same exit leg.
+                    orders.move_to_exact(state, u, at);
+                } else if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
                     orders.withdraw(state,u,at);
                 } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove | MissionType::Attack)) {
                     orders.push([Command::Stop { entity_id: u.id }]);
@@ -1158,6 +1162,17 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         pull_back(&sim, &rules, &here, &profiles, &mut q, &mut waiting);
         assert!(waiting.into_groups().is_empty());
         assert_eq!(q.repair_queue[&id].1, 1200);
+        let mut displaced = q.clone();
+        let old = (at.0 + 15, at.1);
+        displaced.repair_queue.get_mut(&id).unwrap().2 = old;
+        displaced.orders.get_mut(&id).unwrap().target = cell_key(old);
+        here.own[1].cell = old;
+        pull_back(&sim, &rules, &here, &profiles, &mut displaced,
+            &mut Orders::new(here.owner, 1320, 1320));
+        assert_ne!(displaced.repair_queue[&id].2, old);
+        assert_eq!(displaced.orders[&id].kind, MOVE);
+        assert_eq!(displaced.orders[&id].target, cell_key(displaced.repair_queue[&id].2));
+        here.own[1].cell = closest_exit;
         if index == 2 {
             let mut alt = obj(101, "FIX", Kind::Vehicle, closest_exit.0 + 1);
             alt.hp = 200;
