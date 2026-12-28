@@ -63,7 +63,7 @@ pub(super) struct DrawPassData<'a> {
     /// Per smudge, the terrain tiles drawn before it.
     pub smudge_cuts: &'a [u32],
     pub bridge_shadows: &'a [SpriteInstance],
-    pub bridge_shadow_z: &'a [RenderZPolicy],
+    pub projected_bridge_shadow_count: u32,
     pub object_layers: &'a [super::draw_plan_lowering::ObjectLayerPass; 5],
     pub fogged_objects: &'a super::draw_plan_lowering::ObjectLayerPass,
     pub building_status_text:
@@ -776,7 +776,7 @@ pub(super) fn dispatch_draw_passes<S>(
             &renderer.batch_renderer,
             pool.get("overlay_bridge_body_shadow"),
             data.bridge_shadows,
-            data.bridge_shadow_z,
+            data.projected_bridge_shadow_count,
             match_state
                 .match_presentation
                 .atlases()
@@ -2331,15 +2331,15 @@ pub(crate) fn draw_bridge_shadows(
     batch: &BatchRenderer,
     buffer: Option<(&wgpu::Buffer, u32)>,
     instances: &[SpriteInstance],
-    policies: &[RenderZPolicy],
+    projected_count: u32,
     texture: Option<&BatchTexture>,
 ) -> crate::render::terrain_draw::TerrainBatchStats {
     let (Some((buffer, count)), Some(texture)) = (buffer, texture) else {
         return Default::default();
     };
     assert_eq!(count as usize, instances.len());
-    assert!(policies.is_empty() || policies.len() == instances.len());
-    terrain.draw_span(
+    let native_count = count - projected_count;
+    let mut stats = terrain.draw_span(
         encoder,
         color,
         depth,
@@ -2347,19 +2347,30 @@ pub(crate) fn draw_bridge_shadows(
         |_| Some(texture),
         buffer,
         instances,
-        (0..count).map(
+        (0..native_count).map(
             |index| crate::render::terrain_draw::DestinationEditCommand {
                 index,
                 piece: crate::render::terrain_draw::TerrainPiece::Shadow,
-                render_z: policies
-                    .get(index as usize)
-                    .copied()
-                    .unwrap_or(RenderZPolicy::ReadWrite),
+                render_z: RenderZPolicy::ReadWrite,
                 atlas_slot: 0,
             },
         ),
         tactical,
-    )
+    );
+    if projected_count != 0 {
+        stats.accumulate(terrain.draw_projected_bridge_shadows(
+            encoder,
+            color,
+            depth,
+            batch,
+            texture,
+            buffer,
+            instances,
+            native_count..count,
+            tactical,
+        ));
+    }
+    stats
 }
 
 #[cfg(all(test, tests_app_presentation_render))]
