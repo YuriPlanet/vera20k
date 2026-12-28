@@ -843,6 +843,26 @@ fn working_carriers_and_missile_launchers_have_different_payloads() {
 }
 
 #[test]
+fn covered_missiles_do_not_hide_a_bomber_wave_or_staffed_power() {
+    let mut b = base();
+    b.spawn("FLAK", (5, 10));
+    b.spawn("FLAK", (10, 10));
+    b.remember(1, "DRED", (15, 6), 130);
+    assert!(b.towers(0).air.covered);
+    b.remember(2, "ZEP", (21, 6), 2000);
+    b.remember(3, "ZEP", (22, 6), 2000);
+    let mut towers = b.towers(0);
+    assert!(!towers.air.covered);
+    assert!(towers.air.uncovered_missiles.is_empty());
+    towers.spare_power = -100;
+    let mut grid = crate::sim::power_system::PowerState::default();
+    grid.set_total_output_for_test(50);
+    assert!(towers.allows_request(&b.rules, b.ty("FLAK"), Some(&grid), 0));
+    grid.set_total_drain_for_test(1);
+    assert!(!towers.allows_request(&b.rules, b.ty("FLAK"), Some(&grid), 0));
+}
+
+#[test]
 fn a_salvo_cannot_spend_unavailable_power() {
     let mut b = base();
     b.remember(1, "DRED", (12, 6), 800);

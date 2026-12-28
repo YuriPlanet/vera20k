@@ -899,16 +899,17 @@ pub(super) fn screen_air(
             })
             .collect();
         let ward = protect.iter().copied().filter(|u| u.id != ship.id && !escorts.contains(&u.id)
-            && (!p.hits_ground() || !air.is_empty() || profiles.get(u.type_id)
-                .is_some_and(|hull| hull.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE))
             && super::counterbattery::same_sea(sim, ship.cell, u.cell))
-            .min_by_key(|u| {
+            .filter_map(|u| {
                 let hull = profiles.get(u.type_id).unwrap();
                 let exposed = air.iter().any(|(e, plane)| distance_sq(u.cell, e.cell) <= 20 * 20
                     && p.rate_vs(plane) > 0 && plane.rate_vs(hull) > 0);
                 let capital = hull.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE;
-                (!exposed, !capital, distance_sq(ship.cell, u.cell), u.id)
-            });
+                (!p.hits_ground() || exposed || capital)
+                    .then_some(((!exposed, !capital, distance_sq(ship.cell, u.cell), u.id), u))
+            })
+            .min_by_key(|&(key, _)| key)
+            .map(|(_, u)| u);
         if contacts.is_empty() && p.hits_ground() && ward.is_none() {
             return true;
         }

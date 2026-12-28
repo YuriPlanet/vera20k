@@ -91,6 +91,16 @@ pub(super) fn assemble(
                 orders.hold(s.id);
                 continue;
             }
+            // A released sortie no longer has a wait timestamp. Leave its
+            // orders in force until it finishes or a real opponent appears.
+            // A factory exit or repair return has no such combat order.
+            if matches!(s.mission, Some(MissionType::Move | MissionType::AttackMove | MissionType::Attack))
+                && state.orders.get(&s.id).is_some_and(|o| matches!(o.kind, MOVE | ATTACK_MOVE | ATTACK))
+                && !opposition.iter().any(|e| profiles.get(e.type_id)
+                    .is_some_and(|target| counterbattery::hunter(gun, target)))
+            {
+                continue;
+            }
             // A live bombardment or a permitted landing interception has
             // already been claimed by the planners that run before us.
             fresh.push(s);
@@ -356,5 +366,27 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
             );
         }
         assert_eq!(fleet.len(), expected, "frame {frame}");
+    }
+
+    view.owner = sim.interner().get("Russians").unwrap();
+    sim.houses_mut_for_test().get_mut(&view.owner).unwrap()
+        .economy_mut_for_test().set_credits_for_test(10_000);
+    let opponents = std::mem::take(&mut view.seen);
+    state.orders.clear();
+    for (frame, expected) in [(3100, 0), (4450, 2), (4480, 2), (4510, 0)] {
+        view.frame = frame;
+        if frame == 4510 {
+            view.seen = opponents.clone();
+        }
+        let mut orders = Orders::new(view.owner, 0, frame);
+        let mut fleet: Vec<_> = ships.iter().take(2).collect();
+        assemble(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut fleet);
+        assert_eq!(fleet.len(), expected, "funded sortie at {frame}");
+        if frame == 4450 {
+            for (ship, kind) in ships.iter_mut().zip([MOVE, ATTACK_MOVE]) {
+                ship.mission = Some(MissionType::Move);
+                state.orders.insert(ship.id, LastOrder { kind, target: cell_key((53, 57)), frame });
+            }
+        }
     }
 }

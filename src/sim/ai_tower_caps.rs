@@ -856,7 +856,7 @@ fn air_threat_of(
             continue;
         };
         any = true;
-        if incoming.shots == 0 {
+        if incoming.shots == 0 || count > 0 {
             let needed = (AIR_COVER + count.saturating_sub(1)).min(AIR_MOST);
             covered &= defenses
                 .iter()
@@ -1138,6 +1138,16 @@ impl Towers {
         power: Option<&crate::sim::power_system::PowerState>,
         frame: u32,
     ) -> bool {
+        // A staffed plant can generate more than its type's base output.
+        // The planning and placement checks both have the actual grid.
+        if !self.power_for(ty) && self.air.value > 0 && self.anti_air_room()
+            && matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
+            && let Some(grid) = power
+        {
+            return Self::live_power(grid, frame) >= -i64::from(ty.power)
+                && (self.anti_air < self.ordinary_air_cap()
+                    || (!self.air.uncovered_missiles.is_empty() && self.air.can_intercept(rules, ty)));
+        }
         self.allows(rules, ty)
             || (matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
                 && self.anti_air_room()
