@@ -20,7 +20,6 @@ impl Attachments {
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
         gattling: Sparse::EMPTY,
-        low_bridge_tube_state: None,
         temporal: Sparse::EMPTY,
         kratos_aircraft_attitude: None,
     };
@@ -232,23 +231,6 @@ impl GameEntity {
     pub fn set_gattling(&mut self, state: GattlingState) {
         if self.has_attachments() || state != *GattlingState::sparse_default() {
             self.attachments_mut().gattling.set_value(state);
-        }
-    }
-
-    /// The retained tunnel state, while the object is in a tunnel.
-    #[inline]
-    pub fn low_bridge_tube_state(&self) -> Option<&LowBridgeTubeMovementState> {
-        self.attachments
-            .as_deref()?
-            .low_bridge_tube_state
-            .as_deref()
-    }
-
-    /// Enter or leave a tunnel. Leaving one without attachments allocates
-    /// nothing.
-    pub fn set_low_bridge_tube_state(&mut self, state: Option<LowBridgeTubeMovementState>) {
-        if state.is_some() || self.has_attachments() {
-            self.attachments_mut().low_bridge_tube_state = state.map(Box::new);
         }
     }
 

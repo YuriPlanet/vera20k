@@ -43,7 +43,7 @@ impl Shader {
         use super::tactical_shader::{sprite_source, world_source};
         match self {
             Self::Batch => sprite_source(include_str!("batch_shader.wgsl")),
-            Self::Terrain => world_source(include_str!("zdepth_shader.wgsl")),
+            Self::Terrain => world_source(super::batch::ZDEPTH_SHADER),
             Self::SpriteRead | Self::SpriteWrite => {
                 sprite_source(include_str!("zsprite_shader.wgsl"))
             }

@@ -708,8 +708,8 @@ impl AoECollector {
             .occupancy
             .filter(|_| layer_context.terrain.is_some());
         if native_occupancy.is_some() {
-            // Native enters the entire airborne query only when the exact impact
-            // coordinate is strictly above GetGroundHeight at that same XY. Keep
+            // Native enters the entire airborne query only when the impact Z is
+            // strictly above GetGroundHeight at the impact cell's centre. Keep
             // this gate outside bucket materialization: equality observes no air
             // vector at all.
             if let Some(air_impact) = layer_context.air_impact
@@ -1230,9 +1230,16 @@ fn impact_is_above_ground(
     rules: &RuleSet,
 ) -> bool {
     let cells = NativeCellQuery::canonical(terrain);
+    // `0x00489377..0x004893B5` samples the impact cell's centre; only the
+    // object list choice (`0x0048956D`) samples the exact impact point.
+    let center = AoEAirImpact {
+        sub_x: CELL_CENTER_LEPTON,
+        sub_y: CELL_CENTER_LEPTON,
+        ..impact
+    };
     let Ok(floor) = crate::sim::movement::ground_pose::query_ground_height(
         &cells,
-        impact.world_point(impact_rx, impact_ry),
+        center.world_point(impact_rx, impact_ry),
     ) else {
         return false;
     };

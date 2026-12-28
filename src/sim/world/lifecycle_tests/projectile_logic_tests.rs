@@ -197,6 +197,90 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
     }
 }
 
+/// A guided missile climbs out from under the end of a bridge toward a wall on
+/// the high bank. The deck it has left behind must not stop it.
+#[test]
+fn guided_missile_leaving_a_bridge_reaches_its_target_on_the_high_bank() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::runtime::SimRuntime;
+
+    let ini = IniFile::from_str(
+        "[Warheads]\n0=WALLWH\n[OverlayTypes]\n0=GAWALL\n\
+         [WALLWH]\nWall=yes\nCellSpread=0\nPercentAtMax=1\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [GAWALL]\nWall=yes\nStrength=1\n",
+    );
+    let art = IniFile::from_str("[GAWALL]\nDamageLevels=4\n");
+    let mut sim = Simulation::new();
+    install_common_raw_terrain(&mut sim, 16, 16, 2, Some((5, 5)));
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    // The deck is level with the bank, four levels above the river bed.
+    terrain
+        .cell_mut_for_test(5, 5)
+        .unwrap()
+        .bridge_facts
+        .fixed_deck_level = Some(6);
+    for (x, y) in (6..16).flat_map(|x| (0..16).map(move |y| (x, y))) {
+        terrain.cell_mut_for_test(x, y).unwrap().level = 6;
+    }
+    let mut overlays = crate::sim::overlay_grid::OverlayGrid::new(16, 16);
+    overlays.place_overlay(6, 5, 0, 0);
+    overlays.place_overlay(9, 5, 0, 0);
+    let _ = overlays.take_dirty_cells();
+    sim.map.overlay_grid = Some(overlays);
+
+    let origin = ProjectileCoord::new(6 * 256 - 20, 5 * 256 + 128, 610);
+    let mut shot = gsi_05_04_guided_projectile(
+        crate::sim::combat::RAD_NO_ATTACKER,
+        ProjectileTarget::Cell { rx: 9, ry: 5 },
+        ProjectileCoord::new(9 * 256 + 128, 5 * 256 + 128, 624),
+    );
+    shot.origin = origin;
+    shot.speed_leptons_per_frame = 50;
+    shot.velocity = ProjectileVelocity::new(40, 0, 30);
+    shot.ranged_fuse = true;
+    let guidance = shot.guidance.as_mut().unwrap();
+    guidance.max_speed = 50;
+    guidance.acceleration = 0;
+    guidance.course_locked = false;
+    shot.payload = ProjectilePayload::new(1, sim.interner.intern("WALLWH"), None, false);
+    let id = sim.substrate.allocate_stable_id();
+    admit_projectile(
+        &mut sim.substrate,
+        &mut sim.lifecycle_outputs,
+        &mut sim.lifecycle_test_events,
+        &mut sim.projectiles,
+        sim.map.resolved_terrain.as_ref(),
+        &sim.map.shared_cell_dummy,
+        sim.session.binary_frame(),
+        id,
+        shot,
+    );
+    let mut runtime = SimRuntime::from_simulation(sim);
+    runtime.resources_mut().rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    for _ in 0..60 {
+        if runtime.simulation.projectiles.get(id).is_none() {
+            break;
+        }
+        let _ = runtime
+            .advance_frame(
+                &[],
+                16,
+                super::TickLane::Ordinary,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("fixture frame must complete");
+    }
+    assert!(runtime.simulation.projectiles.get(id).is_none());
+    let overlays = runtime.simulation.map.overlay_grid.as_ref().unwrap();
+    assert_eq!(
+        [6, 9].map(|x| overlays.cell(x, 5).overlay_data),
+        [0, 0x10],
+        "the wall at the bridge end is intact and the target wall is hit"
+    );
+}
+
 #[test]
 fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     let mut sim = Simulation::new();

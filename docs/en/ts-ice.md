@@ -57,6 +57,60 @@ Retail YR sets both weight thresholds to 50.0. Ice Lake sets the thresholds
 to 2 and 4 and gives `MTNK`, `HTNK` and `APOC` weights 2, 4 and 5.
 [Ice Lake map](../../src/map/bundled/vera-ice-lake.map)
 
+### Variable strength and gradual refreezing
+
+To add weak patches and ship channels to a snow map, keep the ice switches
+above and merge these settings into the map's existing sections. Leaving out
+`VeraIceRisk` keeps the original weight thresholds and growth passes.
+
+```ini
+[General]
+VeraIceRisk=yes
+IceCrackingWeight=2
+IceBreakingWeight=6
+
+[AudioVisual]
+IceGrowthRate=2.0825
+IceSolidifyFrameTime=832
+VeraThinIceFrames=625
+
+[MTNK]
+Weight=2
+[HTNK]
+Weight=4
+[APOC]
+Weight=5
+```
+
+On each qualifying vehicle arrival, every two units of weight add one
+percentage point to the chance of breaking through. Weak patches stay in
+the same places across saves. A weak patch or an existing crack doubles
+the risk. Freshly refrozen blue ice quadruples it. The
+multipliers do not stack. At or above `IceBreakingWeight`, the ice breaks
+on entry. At a bank, only the occupied cell opens if the full break would
+reach land. A parked tank gets no additional rolls.
+
+| Vehicle | Normal | Weak or cracked | Thin |
+| --- | ---: | ---: | ---: |
+| Grizzly | 1% | 2% | 4% |
+| Rhino | 2% | 4% | 8% |
+| Apocalypse | 2.5% | 5% | 10% |
+
+At offline `GameSpeed=3`, the example gives each new opening about 60 seconds
+of water followed by 30 seconds of fragile ice. Cracks heal in about 40 seconds.
+The timers advance in simulation frames, so changing the game speed changes
+the real time. `VeraThinIceFrames` uses the final part of `IceGrowthRate`.
+Omit it for a direct return to solid ice. With the thin stage enabled, reserve
+tile 4225 for the simulation. Paint solid ice with 4224 instead.
+
+A naval unit using the ship locomotor, `SpeedType=Float`, `MovementZone=Water`
+and weight 3 or more can cut a connected, one-cell lane at 40% speed on ice.
+Smaller ships can follow the open water. The ice waits for the cell to clear.
+Breaking through again restarts that cell's recovery. Only new breaks on
+cells marked for growth start timers. If any unit type already uses
+`SpeedType=FloatBeach`, VERA leaves those movement rules intact and skips
+icebreaker routing.
+
 ### Paint the tiles in an editor
 
 The installer ships `vera_ice.mix` and `vera_ice_tiles.ini` together. On Windows,

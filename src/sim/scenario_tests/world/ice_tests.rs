@@ -92,6 +92,470 @@ fn arrive(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     sim.unit_arrival_ice(id, rules, None, &mut FrameEffects::default());
 }
 
+fn set_patch(sim: &mut Simulation, rules: &RuleSet, weak: bool) {
+    for width in 12..512 {
+        sim.test_parts_mut().session.set_map_width_for_test(width);
+        let seed = sim.session().ice_layout_seed();
+        if rules
+            .general
+            .ice
+            .strength_pattern(seed)
+            .unwrap()
+            .is_weak(5, 5)
+            == weak
+        {
+            return;
+        }
+    }
+    panic!("no suitable ice patch");
+}
+
+#[test]
+fn the_breaking_weight_opens_only_the_occupied_ice_at_a_bank_on_risk_maps() {
+    for variable in [false, true] {
+        let mut rules = rules();
+        rules.general.ice.variable_strength = variable;
+        let mut sim = snow(true);
+        let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+        terrain.set_ice_tile((5, 4), TILES.shore, true);
+        place(&mut sim, 1, "HEAVY", (5, 5));
+        arrive(&mut sim, &rules, 1);
+        assert_eq!(sim.entities().get(1).unwrap().sinking().is_ice(), variable);
+        assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), variable);
+        assert_eq!(tile(&sim, (5, 4)).0, TILES.shore);
+        assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
+    }
+}
+
+#[test]
+fn weak_patches_survive_a_cold_or_live_player_load_with_a_different_seed() {
+    use crate::sim::rng::MainRng;
+    use crate::sim::snapshot::GameSnapshot;
+    use crate::sim::world::SnapshotProcessState;
+
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    sim.test_parts_mut()
+        .session
+        .set_map_name_for_test("ICE.MAP".to_owned());
+    sim.test_parts_mut().session.set_seed_for_test(93);
+    set_patch(&mut sim, &rules, true);
+    let layout = sim.session().ice_layout_seed();
+    let bytes = GameSnapshot::save_validated(&sim, 17, 18, "ice", 0);
+    let live = Simulation::with_seed(23);
+    let cold = MainRng::new(79);
+    for (process, seed) in [
+        (SnapshotProcessState::Cold(&cold), 0),
+        (SnapshotProcessState::Live(&live), 23),
+    ] {
+        let mut loaded = GameSnapshot::load_validated(&bytes, 17, 18, "ICE.MAP")
+            .unwrap()
+            .sim;
+        // Player loads bind the map separately from the saved simulation.
+        *loaded.resolved_terrain_mut_for_test() = sim.resolved_terrain().cloned();
+        loaded.retain_player_load_process_for_test(process);
+        loaded.restore_after_snapshot_load().unwrap();
+        assert_eq!(loaded.session().seed(), seed);
+        if seed == 0 {
+            loaded.initialize_random_number_system(31);
+        }
+        assert_eq!(loaded.session().ice_layout_seed(), layout);
+        place(&mut loaded, 1, "MTNK", (5, 5));
+        // A 1.5% draw only sinks the Grizzly on a weak patch.
+        let draw = 3 * crate::util::fixed_math::SimFixed::ONE.to_bits() as u32;
+        *loaded.test_parts_mut().scenario_rng =
+            crate::sim::rng::SimRng::with_next_draws_for_test(&[draw]);
+        arrive(&mut loaded, &rules, 1);
+        assert!(loaded.entities().get(1).unwrap().sinking().is_ice());
+    }
+}
+
+#[test]
+fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice() {
+    use crate::sim::rng::SimRng;
+    use crate::util::fixed_math::SimFixed;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nVeraIceRisk=yes\nIceCrackingWeight=2\nIceBreakingWeight=6\n\
+         [VehicleTypes]\n0=MTNK\n1=HTNK\n2=APOC\n3=CUSTOM\n\
+         [MTNK]\nWeight=2\n[HTNK]\nWeight=4\n[APOC]\nWeight=5\n[CUSTOM]\nWeight=3.5\n",
+    ))
+    .unwrap();
+    let cell = (5, 5);
+    let roll_range = 200 * SimFixed::ONE.to_bits() as u32;
+    for (weak, cracked) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (kind, normal_percent) in [
+            ("MTNK", 1.0),
+            ("HTNK", 2.0),
+            ("APOC", 2.5),
+            ("CUSTOM", 1.75),
+        ] {
+            let percent = if weak || cracked {
+                2.0 * normal_percent
+            } else {
+                normal_percent
+            };
+            let limit = (f64::from(roll_range) * percent / 100.0) as u32;
+            for (draw, sinks) in [(limit - 1, true), (limit, false)] {
+                let mut sim = snow(true);
+                set_patch(&mut sim, &rules, weak);
+                if cracked {
+                    let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+                    terrain.set_ice_tile((5, 5), TILES.ice[0] + 16, true);
+                    terrain.recalc_ice_cell((5, 5));
+                }
+                place(&mut sim, 1, kind, cell);
+                // The upper bound must be rejected, then the boundary draw decides.
+                *sim.test_parts_mut().scenario_rng =
+                    SimRng::with_next_draws_for_test(&[roll_range, draw]);
+                arrive(&mut sim, &rules, 1);
+                let unit = sim.entities().get(1).unwrap();
+                assert_eq!(
+                    unit.sinking().is_ice(),
+                    sinks,
+                    "{kind} {weak} {cracked} {draw}"
+                );
+                assert_eq!(tile(&sim, cell).1 == LandType::Water.as_index(), sinks);
+                assert_eq!(
+                    TILES.is_cracked(tile(&sim, cell).0),
+                    !sinks && (weak || cracked)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn heavy_ships_cut_slowly_and_a_channel_only_refreezes_after_the_ship_leaves() {
+    use crate::rules::locomotor_type::SpeedType;
+    use crate::util::fixed_math::SimFixed;
+
+    let mut ini = String::from(
+        "[General]\nVeraIceRisk=yes\n[AudioVisual]\nIceGrowthRate=4\n\
+         [Ice]\nFloat=0%\n[Water]\nFloat=100%\n[Beach]\nFloat=0%\nFloatBeach=100%\n\
+         [VehicleTypes]\n0=DEST\n1=HYD\n2=DLPH\n3=CARRIER\n",
+    );
+    for (kind, weight) in [("DEST", 3), ("HYD", 2), ("DLPH", 1), ("CARRIER", 5)] {
+        ini.push_str(&format!(
+            "[{kind}]\nWeight={weight}\nNaval=yes\nStrength=100\nSpeedType=Float\n\
+             MovementZone=Water\nLocomotor={{2BEA74E1-7CCA-11d3-BE14-00104B62A16C}}\n"
+        ));
+    }
+    let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+    for (kind, cuts) in [
+        ("DEST", true),
+        ("HYD", false),
+        ("DLPH", false),
+        ("CARRIER", true),
+    ] {
+        let speed = rules.object(kind).unwrap().speed_type;
+        assert_eq!(
+            rules
+                .general
+                .ice
+                .naval_production_speed(rules.object(kind).unwrap()),
+            SpeedType::Float
+        );
+        let cost = |land| {
+            rules
+                .terrain_rules
+                .row(land)
+                .speed_costs
+                .speed_multiplier_for(speed)
+        };
+        assert_eq!(cost(LandType::Water), SimFixed::ONE);
+        assert_eq!(cost(LandType::Beach), SimFixed::ZERO);
+        assert_eq!(speed == SpeedType::Float, !cuts);
+        let ice_speed = cost(LandType::Ice);
+        assert_eq!(
+            ice_speed,
+            if cuts {
+                SimFixed::from_num(0.4)
+            } else {
+                SimFixed::ZERO
+            }
+        );
+
+        let mut sim = snow(true);
+        let grid = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+        grid.cell_mut_for_test(5, 5).unwrap().legacy_ice_byte = 1;
+        place(&mut sim, 1, kind, (5, 5));
+        sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+        assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
+        assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
+        arrive(&mut sim, &rules, 1);
+        assert!(!sim.entities().get(1).unwrap().sinking().is_active());
+        assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), cuts);
+        assert_eq!(tile(&sim, (5, 4)).1, LandType::Ice.as_index());
+        if !cuts {
+            assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+            continue;
+        }
+        assert_eq!(
+            sim.map_for_test().ice_cracks_for_test(),
+            [CrackedIce::new_for_test((5, 5), 3610)]
+        );
+        sim.tick_ice_growth_for_test(&rules);
+        sim.test_parts_mut().session.set_binary_frame_for_test(3611);
+        sim.solidify_ice_for_test(&rules);
+        assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
+        sim.test_parts_mut().substrate.occupancy.remove(5, 5, 1);
+        sim.test_parts_mut().session.set_binary_frame_for_test(3702);
+        sim.solidify_ice_for_test(&rules);
+        assert_eq!(tile(&sim, (5, 5)).1, LandType::Ice.as_index());
+        assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+
+        // A bend crosses cells that never get a full arrival callback.
+        // One elbow keeps a diagonal connected without widening it.
+        let mut bend = snow(true);
+        place(&mut bend, 1, kind, (6, 5));
+        bend.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+        for cell in [(6, 5), (5, 5)] {
+            assert_eq!(tile(&bend, cell).1, LandType::Water.as_index());
+        }
+        assert_eq!(tile(&bend, (6, 6)).1, LandType::Ice.as_index());
+        assert_eq!(tile(&bend, (7, 4)).1, LandType::Ice.as_index());
+    }
+}
+
+fn icebreaker_rules(timing: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\nVeraIceRisk=yes\nIceCrackingWeight=2\nIceBreakingWeight=6\n\
+         [AudioVisual]\nIceSolidifyFrameTime=832\n{timing}\n\
+         [VehicleTypes]\n0=DEST\n1=MTNK\n2=HTNK\n3=APOC\n\
+         [DEST]\nWeight=3\nNaval=yes\nStrength=100\nSpeedType=Float\n\
+         MovementZone=Water\nLocomotor={{2BEA74E1-7CCA-11d3-BE14-00104B62A16C}}\n\
+         [MTNK]\nWeight=2\n[HTNK]\nWeight=4\n[APOC]\nWeight=5\n"
+    )))
+    .unwrap()
+}
+
+fn staged_ice() -> RuleSet {
+    icebreaker_rules("IceGrowthRate=2.0825\nVeraThinIceFrames=625")
+}
+
+fn recover_at(sim: &mut Simulation, rules: &RuleSet, frame: u32) {
+    sim.test_parts_mut()
+        .session
+        .set_binary_frame_for_test(frame);
+    sim.solidify_ice_for_test(rules);
+}
+
+fn cut_crossing(sim: &mut Simulation, rules: &RuleSet) {
+    let grid = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+    grid.cell_mut_for_test(5, 5).unwrap().legacy_ice_byte = 1;
+    place(sim, 1, "DEST", (5, 5));
+    sim.cut_ship_channel(1, (5, 6), rules, None, &mut FrameEffects::default());
+    sim.test_parts_mut().substrate.occupancy.remove(5, 5, 1);
+}
+
+#[test]
+fn new_ice_uses_the_last_part_of_the_opening_timer_and_restarts_if_broken() {
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    cut_crossing(&mut sim, &rules);
+    let cell = (5, 5);
+    recover_at(&mut sim, &rules, 1259);
+    assert_eq!(tile(&sim, cell).1, LandType::Water.as_index());
+    recover_at(&mut sim, &rules, 1260);
+    assert_eq!(
+        tile(&sim, cell),
+        (TILES.thin_ice_tile(), LandType::Ice.as_index())
+    );
+    recover_at(&mut sim, &rules, 1884);
+    assert_eq!(tile(&sim, cell).0, TILES.thin_ice_tile());
+
+    // The ship returns just before the tile would have hardened.
+    sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+    assert_eq!(sim.map_for_test().ice_cracks_for_test().len(), 1);
+    for frame in [1885, 3133] {
+        recover_at(&mut sim, &rules, frame);
+        assert_eq!(tile(&sim, cell).1, LandType::Water.as_index());
+    }
+    for frame in [3134, 3758] {
+        recover_at(&mut sim, &rules, frame);
+        assert_eq!(tile(&sim, cell).0, TILES.thin_ice_tile());
+    }
+    recover_at(&mut sim, &rules, 3759);
+    assert!(TILES.is_base(tile(&sim, cell).0));
+    assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+}
+
+#[test]
+fn a_parked_ship_defers_both_phases_without_shortening_the_thin_stage() {
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    let cell = (5, 5);
+    sim.test_parts_mut()
+        .map
+        .resolved_terrain
+        .as_mut()
+        .unwrap()
+        .cell_mut_for_test(5, 5)
+        .unwrap()
+        .legacy_ice_byte = 1;
+    place(&mut sim, 1, "DEST", cell);
+    sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+    recover_at(&mut sim, &rules, 1260);
+    assert_eq!(tile(&sim, cell).1, LandType::Water.as_index());
+    sim.test_parts_mut().substrate.occupancy.remove(5, 5, 1);
+    recover_at(&mut sim, &rules, 1351);
+    assert_eq!(tile(&sim, cell).0, TILES.thin_ice_tile());
+    recover_at(&mut sim, &rules, 1975);
+    assert_eq!(tile(&sim, cell).0, TILES.thin_ice_tile());
+    recover_at(&mut sim, &rules, 1976);
+    assert!(TILES.is_base(tile(&sim, cell).0));
+}
+
+#[test]
+fn only_ground_reservations_hold_a_channel_open_before_a_ship_arrives() {
+    use crate::sim::occupancy::VEHICLE_OCCUPATION_BIT;
+
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    cut_crossing(&mut sim, &rules);
+    let raw = sim.test_parts_mut().substrate.raw_cell_occupation;
+    raw.mark_ground(5, 5, VEHICLE_OCCUPATION_BIT);
+    recover_at(&mut sim, &rules, 1260);
+    assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
+    let raw = sim.test_parts_mut().substrate.raw_cell_occupation;
+    raw.clear_ground(5, 5, VEHICLE_OCCUPATION_BIT);
+    raw.mark_deck(5, 5, VEHICLE_OCCUPATION_BIT);
+    recover_at(&mut sim, &rules, 1351);
+    assert_eq!(tile(&sim, (5, 5)).0, TILES.thin_ice_tile());
+}
+
+#[test]
+fn new_ice_checks_weight_once_without_stacking_weak_terrain_or_resetting_on_survival() {
+    use crate::sim::rng::SimRng;
+    use crate::util::fixed_math::SimFixed;
+
+    let rules = staged_ice();
+    for weak in [false, true] {
+        for (kind, percent) in [("MTNK", 4), ("HTNK", 8), ("APOC", 10)] {
+            let limit = (200 * SimFixed::ONE.to_bits() as u32) / 100 * percent;
+            for (draw, falls) in [(limit - 1, true), (limit, false)] {
+                let mut sim = snow(true);
+                set_patch(&mut sim, &rules, weak);
+                cut_crossing(&mut sim, &rules);
+                recover_at(&mut sim, &rules, 1260);
+                place(&mut sim, 2, kind, (5, 5));
+                *sim.test_parts_mut().scenario_rng = SimRng::with_next_draws_for_test(&[draw]);
+                arrive(&mut sim, &rules, 2);
+                assert_eq!(
+                    sim.entities().get(2).unwrap().sinking().is_ice(),
+                    falls,
+                    "{kind} weak={weak} draw={draw}"
+                );
+                assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), falls);
+                if !falls {
+                    assert_eq!(tile(&sim, (5, 5)).0, TILES.thin_ice_tile());
+                    recover_at(&mut sim, &rules, 1885);
+                    assert!(TILES.is_base(tile(&sim, (5, 5)).0));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_diagonal_ship_step_into_water_still_cuts_one_connecting_tile() {
+    let rules = staged_ice();
+    let mut sim = snow(true);
+    let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+    for pos in [(4, 4), (5, 5)] {
+        terrain.set_ice_tile(pos, TILES.ice[0] + 63, true);
+        terrain.recalc_ice_cell(pos);
+    }
+    assert!(terrain.ship_step_touches_ice((4, 4), (5, 5)));
+    place(&mut sim, 1, "DEST", (5, 5));
+    place(&mut sim, 2, "MTNK", (4, 5));
+    sim.cut_ship_channel(1, (4, 4), &rules, None, &mut FrameEffects::default());
+    assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
+    assert_eq!(tile(&sim, (5, 4)).1, LandType::Water.as_index());
+    assert!(!sim.entities().get(2).unwrap().sinking().is_ice());
+    // Repeating the turn uses the existing channel.
+    sim.cut_ship_channel(1, (4, 4), &rules, None, &mut FrameEffects::default());
+    assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
+    assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+}
+
+#[test]
+fn a_map_using_floatbeach_keeps_its_own_ships_and_costs() {
+    use crate::rules::locomotor_type::SpeedType;
+    use crate::util::fixed_math::SimFixed;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nVeraIceRisk=yes\n[Beach]\nFloat=0%\nFloatBeach=75%\n\
+         [VehicleTypes]\n0=DEST\n1=LANDER\n\
+         [DEST]\nWeight=3\nNaval=yes\nSpeedType=Float\nMovementZone=Water\n\
+         Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n\
+         [LANDER]\nWeight=1\nNaval=yes\nSpeedType=FloatBeach\nMovementZone=Amphibious\n\
+         Locomotor={2BEA74E1-7CCA-11d3-BE14-00104B62A16C}\n",
+    ))
+    .unwrap();
+    assert!(!rules.general.ice.ship_channels);
+    assert_eq!(rules.object("DEST").unwrap().speed_type, SpeedType::Float);
+    assert_eq!(
+        rules
+            .general
+            .ice
+            .naval_production_speed(rules.object("LANDER").unwrap()),
+        SpeedType::FloatBeach
+    );
+    assert_eq!(
+        rules
+            .terrain_rules
+            .row(LandType::Beach)
+            .speed_costs
+            .speed_multiplier_for(SpeedType::FloatBeach),
+        SimFixed::from_num(0.75)
+    );
+    let mut sim = snow(true);
+    place(&mut sim, 1, "LANDER", (5, 5));
+    sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+    assert!(TILES.is_base(tile(&sim, (5, 5)).0));
+}
+
+#[test]
+fn an_isolated_or_shoreline_tile_can_fully_harden_again() {
+    let rules = staged_ice();
+    for shore in [false, true] {
+        let mut sim = snow(true);
+        let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
+        for p in [(4, 5), (5, 4), (6, 5), (5, 6)] {
+            let id = if shore && p == (4, 5) {
+                TILES.shore
+            } else {
+                TILES.ice[0] + 63
+            };
+            terrain.set_ice_tile(p, id, true);
+        }
+        cut_crossing(&mut sim, &rules);
+        recover_at(&mut sim, &rules, 1260);
+        assert_eq!(tile(&sim, (5, 5)).0, TILES.thin_ice_tile());
+        recover_at(&mut sim, &rules, 1885);
+        let (id, land) = tile(&sim, (5, 5));
+        assert!(TILES.is_crackable(id) && id != TILES.thin_ice_tile());
+        assert_eq!(land, LandType::Ice.as_index());
+        assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+    }
+}
+
+#[test]
+fn staged_recovery_bounds_the_thin_duration_and_leaves_permanent_water_open() {
+    for (rate, frames, expected) in [(0, 20, 0), (1, -1, 0), (1, 999, 900)] {
+        let rules = icebreaker_rules(&format!("IceGrowthRate={rate}\nVeraThinIceFrames={frames}"));
+        assert_eq!(rules.general.ice.thin_ice_frames, expected);
+    }
+    let mut sim = snow(true);
+    let rules = staged_ice();
+    place(&mut sim, 1, "DEST", (5, 5));
+    sim.cut_ship_channel(1, (5, 6), &rules, None, &mut FrameEffects::default());
+    recover_at(&mut sim, &rules, 4000);
+    assert_eq!(tile(&sim, (5, 5)).1, LandType::Water.as_index());
+    assert!(sim.map_for_test().ice_cracks_for_test().is_empty());
+}
+
 #[test]
 fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     let rules = rules();

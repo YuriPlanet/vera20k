@@ -46,6 +46,41 @@ IceBreakingWeight=4.0
 
 例如沿湖面涂图块 4096、宽度至少两格，并为重型载具留一条干燥路线。在 World-Altering Editor 里选 **Edit → Toggle IceGrowth**，刷出允许重新结冰的格子；永久水域用 **Clear IceGrowth**。每条 `IsoMapPack5` 格子记录的最后一个字节保存该标志（1 或 0）。新生成的裂纹还有自己的凝固计时器。地图规则可以设置 `IceGrowthRate=`、`IceSolidifyFrameTime=` 以及每辆载具的 `Weight=`。原版 YR 把两个重量阈值都设为 50.0；冰湖把阈值设为 2 与 4，并给 `MTNK`、`HTNK`、`APOC` 分别设权重 2、4、5。[冰湖地图](../../src/map/bundled/vera-ice-lake.map)
 
+### 冰层强度和分阶段结冰
+
+要在雪地地图中加入薄弱区和舰船破冰，保留上面的冰面开关，将下列设置合并到地图中对应的小节。省略 `VeraIceRisk` 时，仍使用原有的重量阈值和全图结冰机制。
+
+```ini
+[General]
+VeraIceRisk=yes
+IceCrackingWeight=2
+IceBreakingWeight=6
+
+[AudioVisual]
+IceGrowthRate=2.0825
+IceSolidifyFrameTime=832
+VeraThinIceFrames=625
+
+[MTNK]
+Weight=2
+[HTNK]
+Weight=4
+[APOC]
+Weight=5
+```
+
+达到开裂重量的车辆每驶入一格冰面，都会判定一次是否压穿冰层。每两点重量增加一个百分点的概率。读档后薄弱区的位置保持不变。薄弱区或已有裂纹的冰面概率翻倍，刚刚冻上的蓝色薄冰为正常冰面的四倍。这些倍率不叠加。达到 `IceBreakingWeight` 时直接压穿。在岸边，如果破冰范围会延伸到陆地上，则只压穿车辆所在的一格。车辆停在原地不会反复判定。
+
+| 车辆 | 正常冰面 | 薄弱区或裂冰 | 新结薄冰 |
+| --- | ---: | ---: | ---: |
+| 灰熊 | 1% | 2% | 4% |
+| 犀牛 | 2% | 4% | 8% |
+| 天启 | 2.5% | 5% | 10% |
+
+离线游戏使用 `GameSpeed=3` 时，按此设置，每格新破开的水面约 60 秒后结成薄冰，再过 30 秒冻实。普通裂纹约 40 秒后愈合。计时以模拟帧为单位，实际时长随游戏速度变化。`VeraThinIceFrames` 占用 `IceGrowthRate` 的最后一段时间。省略时，水面直接恢复成坚冰。启用薄冰阶段后，请将图块 4225 留给游戏使用，绘制坚冰可用 4224。
+
+使用舰船运动方式、`SpeedType=Float`、`MovementZone=Water` 且重量至少为 3 的海军单位能以 40% 的速度破冰，开出一格宽的连续航道。小型舰艇可以沿水面跟进。被占用的格子要等船离开才能结冰，冰层再次破裂则重新计时。只有标记为可结冰的格子在游戏中破裂时才会启动计时。若已有单位类型使用 `SpeedType=FloatBeach`，VERA 会保留其移动规则，并关闭舰船破冰功能。
+
 ### 在编辑器里绘制图块
 
 安装程序会同时提供 `vera_ice.mix` 与 `vera_ice_tiles.ini`。Windows 上打开 `vera20k.exe` 旁边的 `Terrain` 文件夹；macOS 与 Linux 上先启动一次游戏，再打开 VERA20k 设置文件夹里 `VERA.INI` 旁边的 `Terrain`。默认路径在 macOS 是 `~/Library/Application Support/VERA20k/Terrain`，Linux 是 `~/.local/share/VERA20k/Terrain`。这些随发布提供的文件由 VERA 维护，请在你自己的编辑器或 mod 文件夹里做改动。

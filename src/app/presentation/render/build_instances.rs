@@ -313,6 +313,13 @@ pub(super) fn build_world_instances(
             terrain_buffer,
             smooth_lighting,
             has_z_data_fn,
+            match_state.sim_runtime.presentation().and_then(|rt| {
+                rt.resources
+                    .rules
+                    .general
+                    .ice
+                    .strength_pattern(rt.view().simulation().session().ice_layout_seed())
+            }),
         )
     } else {
         Default::default()

@@ -1347,38 +1347,39 @@ for the rest of the run; unticking Remember password drops it too.
 
 ## The mod library
 
-The service may keep a mod library: mods its operator adds, each kept once as a ZIP under its
-SHA-256. Both reads are public, need no session and also answer HEAD, or 503
-`service_unavailable` when the library's storage fails. A service without a library does not
-have these paths.
+The public library holds operator-reviewed mods, bots and co-pilots. Each file
+is stored once by SHA-256. Reads need no session, support HEAD, and return 503
+`service_unavailable` when storage fails. A service without a library omits these routes.
 
-`GET /v1/mods/catalog` returns `{mods:[…]}`, one entry for each mod:
+`GET /v1/mods/catalog` returns an object with a `mods` array.
 
 | Field | Meaning |
 |---|---|
-| `id` | Names the mod from one version to the next |
-| `name`, `version` | `Name=` and `Version=` of its `mod.ini` |
-| `author`, `about`, `terms`, `needs` | The same file's other lines, where it has them. `needs` is the oldest VERA20k that plays the mod |
-| `extensions` | The extensions its `mod.ini` turns on, where it does |
-| `file_name` | The ZIP's name. Without `.zip` it names the mod's folder in the player's `Mods` |
-| `sha256`, `byte_length` | The ZIP's checksum, in lower-case hex, and its length |
-| `installed_length` | The length of the files in it |
-| `previous` | The SHA-256 of the version before, where there was one |
-| `updated_at` | When it was published, in Unix seconds |
+| `id` | Stable package identity across versions |
+| `kind` | `mod` (also the default when absent), `bot` or `copilot` |
+| `name`, `version` | Display name and version |
+| `author`, `about`, `terms`, `needs` | Optional details. `needs` gives the oldest compatible VERA20K version |
+| `extensions` | Extensions the mod requests, if any |
+| `file_name` | A mod ZIP or one versioned `.wasm` file |
+| `sha256`, `byte_length` | Lowercase SHA-256 and length of the exact download |
+| `installed_length` | Total extracted bytes for a ZIP, or the download length for a module |
+| `previous` | SHA-256 of the preceding version, if any |
+| `updated_at` | Publication time in Unix seconds |
 
-The answer carries an `ETag` and is 304 for a matching `If-None-Match`, weak or not. A game
-leaves out an entry it cannot use, so later kinds can be added.
+The catalog carries an `ETag` and answers 304 for a matching `If-None-Match`, weak
+or strong. Clients ignore entries they cannot use, including unknown kinds.
+Older games recognize only `.zip` filenames, so they skip standalone modules.
 
-`GET /v1/mods/files/<sha256>` downloads the ZIP. `Range: bytes=<from>-` returns the rest of it
-from that byte on (206 with `Content-Range`, or 416 at its end or later); any other range
-returns the whole file. What a SHA-256 names never changes.
+`GET /v1/mods/files/<sha256>` returns the immutable file. `Range: bytes=<from>-`
+continues from that byte (206 with `Content-Range`, or 416 past the last byte).
+Any other range returns the whole file.
 
-The game reads the catalog each time the player opens
-[Get Mods](modding.md#downloading-mods-in-game-get-mods) and keeps the last one beside its
-settings. A download that breaks off continues from the byte it reached. After four tries in a
-row that bring nothing it stops, and pressing Download again continues it. The game installs a
-mod only when its length and SHA-256 match the catalog, through the same checks as a ZIP the
-player imports.
+[Get Mods](modding.md#downloading-mods-in-game-get-mods) refreshes the cached
+catalog on opening. The client checks the length and SHA-256 before installing.
+Mods follow the Add Mod ZIP checks. Bots and co-pilots use separate directories
+beside `Mods`, with a maximum of 8 MiB per file. Each module is named
+`<name> <version>.wasm`. A new version installs alongside existing files without
+selecting a bot, changing automation permissions or switching the active mod.
 
 ## Survival leaderboard
 

@@ -64,7 +64,8 @@ pub const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
 pub const PROMPT_TEXT: u16 = 0x7E46;
 /// Multi-Mod Mode: non-blocking top banner warning when 2+ enabled mods ship
 /// conflicting full-conversion rulesets. Hidden (empty text) otherwise.
-pub const WARNING_TEXT: u16 = 0x7E48;
+// Get Mods shares this layout and uses 0x7E48 for Download.
+pub const WARNING_TEXT: u16 = 0x7E4A;
 
 /// Android: New Mod's and Rename Mod's name dialog, a page dialog rather than
 /// a message box so the edit keeps its text and focus across frames. Hidden

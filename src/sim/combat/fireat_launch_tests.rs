@@ -504,7 +504,10 @@ struct Duel {
 
 impl Duel {
     fn new() -> Option<Self> {
-        let rules = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()?;
+        crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art().map(Self::with_rules)
+    }
+
+    fn with_rules(rules: RuleSet) -> Self {
         let mut sim = Simulation::new();
         for (name, side, human) in [("Americans", 0, true), ("Russians", 1, true)] {
             let id = sim.interner.intern(name);
@@ -519,12 +522,12 @@ impl Duel {
         // interned by later spawns, including destination preflight inputs.
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
-        Some(Self {
+        Self {
             sim,
             rules,
             grid,
             before: std::collections::BTreeSet::new(),
-        })
+        }
     }
 
     fn spawn(&mut self, kind: &str, owner: &str, rx: u16, ry: u16, facing: u8) -> u64 {
@@ -667,6 +670,110 @@ fn a_moving_rhino_is_led() {
         "no shell was launched at the moving Rhino ({moving_frames} moving frames); {}; {}",
         duel.actor_state(grizzly),
         duel.actor_state(rhino),
+    );
+}
+
+/// The first shell fired at an airship crossing the gun's front, and the
+/// airship's path up to the shot: `(lead, airship location at the shot,
+/// frame)`. The lead is how far ahead of the airship, along its course, the
+/// shell's launch heading crosses that course.
+fn shot_at_a_crossing_airship(veteran: bool) -> (f64, ProjectileCoord, u32) {
+    // JumpjetSpeed=, not Speed=, moves the airship: rank does not change its
+    // flight. The shell is unguided and visible, unlike any retail anti-air
+    // projectile, so its heading shows the whole lead.
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [General]\nVeteranSpeed=1.2\n\
+         [VehicleTypes]\n0=AAGUN\n1=BLIMP\n\
+         [Warheads]\n0=WH\n[WH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Projectiles]\n0=SHELL\n[SHELL]\nAA=yes\nAG=yes\n\
+         [Flak]\nDamage=1\nROF=500\nRange=12\nSpeed=40\nProjectile=SHELL\nWarhead=WH\n\
+         [AAGUN]\nStrength=500\nArmor=none\nSpeed=6\nTurret=yes\nROT=20\nPrimary=Flak\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [BLIMP]\nStrength=2000\nArmor=none\nSpeed=15\nROT=20\nMovementZone=Fly\n\
+         SpeedType=Winged\nBalloonHover=yes\nVeteranAbilities=FASTER\n\
+         Locomotor={92612C46-F71F-11D1-AC9F-006008055BB5}\n\
+         JumpjetSpeed=16\nJumpjetClimb=20\nJumpjetHeight=500\nJumpjetAccel=8\n\
+         JumpjetTurnRate=20\nJumpjetNoWobbles=yes\n",
+    ))
+    .expect("rules");
+    let mut duel = Duel::with_rules(rules);
+    let gun = duel.spawn("AAGUN", "Americans", 12, 16, 64);
+    let airship = duel.spawn("BLIMP", "Russians", 17, 6, 128);
+    if veteran {
+        let airship = duel.sim.substrate.entities.get_mut(airship).unwrap();
+        airship.veterancy.set_veteran();
+    }
+    duel.order(
+        "Russians",
+        Command::Move {
+            entity_id: airship,
+            target_rx: 17,
+            target_ry: 28,
+        },
+    );
+    // The airship is up and at full speed before the gun is told to fire.
+    for _ in 0..70 {
+        duel.tick();
+    }
+    duel.order(
+        "Americans",
+        Command::Attack {
+            attacker_id: gun,
+            target_id: airship,
+        },
+    );
+    for frame in 0..60 {
+        duel.tick();
+        let Some(shell) = duel.launched_by(gun) else {
+            continue;
+        };
+        let actor = duel.sim.substrate.entities.get(airship).unwrap();
+        assert_eq!(
+            crate::sim::movement::motion_query::is_moving(actor),
+            Some(true),
+            "{}",
+            duel.actor_state(airship)
+        );
+        assert_eq!(
+            actor.foot_speed.applied_fraction(),
+            crate::util::fixed_math::SIM_ONE
+        );
+        let target = duel.location(airship);
+        let origin = shell.launch_origin();
+        let [vx, vy, _] = shell
+            .velocity()
+            .native()
+            .map(|bits| f64::from_bits(bits.bits()));
+        let lead =
+            f64::from(origin.y) + vy / vx * f64::from(target.x - origin.x) - f64::from(target.y);
+        return (lead, target, frame);
+    }
+    panic!(
+        "the gun never fired; {}; {}",
+        duel.actor_state(gun),
+        duel.actor_state(airship)
+    );
+}
+
+/// A shot at a promoted airship is aimed `VeteranSpeed` times as far ahead as
+/// one at a rookie on the same course: the lead asks the target's
+/// GetCurrentSpeed (`0x0070BD4C`), which counts FASTER for a Jumpjet too.
+#[test]
+fn a_veteran_airship_is_led_by_its_promoted_speed() {
+    let (rookie, rookie_at, rookie_frame) = shot_at_a_crossing_airship(false);
+    let (veteran, veteran_at, veteran_frame) = shot_at_a_crossing_airship(true);
+    assert_eq!(
+        (veteran_at, veteran_frame),
+        (rookie_at, rookie_frame),
+        "rank does not change a Jumpjet's own flight"
+    );
+    assert!(rookie > 100.0, "the rookie is led by {rookie:.1} leptons");
+    // Type speed 38, promoted ftol(38 * 1.2) = 45.
+    let ratio = veteran / rookie;
+    assert!(
+        (ratio - 45.0 / 38.0).abs() < 0.03,
+        "veteran lead {veteran:.1}, rookie lead {rookie:.1}, ratio {ratio:.3}"
     );
 }
 
