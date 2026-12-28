@@ -445,6 +445,14 @@ impl MatchState {
         self.control.debug_pause() || self.paused_excluding_debug_pause()
     }
 
+    /// Whether anything but an open menu pauses the match. An online match
+    /// runs on behind a menu.
+    pub(crate) fn paused_besides_menus(&self) -> bool {
+        self.control.debug_pause()
+            || self.local_pause_with_menu(false)
+            || self.multiplayer_paused()
+    }
+
     pub(crate) fn local_paused(&self) -> bool {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
@@ -455,10 +463,7 @@ impl MatchState {
     /// Sidebar clocks and every other reader still see the menu's pause.
     pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
         if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
-            let paused = self.control.debug_pause()
-                || self.local_pause_with_menu(false)
-                || self.multiplayer_paused();
-            (paused, false)
+            (self.paused_besides_menus(), false)
         } else {
             (self.paused(), self.menus.is_open())
         }
@@ -1195,7 +1200,7 @@ impl MatchState {
 
     /// Ask, with the world home, every kept question a draw answers beside a
     /// lent tick (`sim_host::home_answer`): cursor targets/feedback, ferry and
-    /// guard-zone clicks, planning hover, and tactical tooltip. Reuse the
+    /// guard-zone clicks, and tactical tooltip. Reuse the
     /// cursor's selection order for the unit panel in this same frame.
     #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
     pub(crate) fn answer_kept_questions(
@@ -1222,16 +1227,6 @@ impl MatchState {
         );
         crate::app::input::ferry::armed_click_accepted(&self.input, &self.sim_runtime);
         crate::app::input::guard_zone::armed_click_accepted(&self.input, &self.sim_runtime);
-        crate::app::input::planning_mode::hover_node(
-            platform,
-            renderer,
-            frontend.chrome.screen(),
-            &self.input,
-            &self.sim_runtime,
-            self.match_presentation.sidebar_layout_spec(),
-            rules,
-            settings,
-        );
         crate::app::input::tooltips::answer_kept_tactical_tip(
             platform,
             config,

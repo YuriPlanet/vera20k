@@ -26,7 +26,7 @@ use crate::util::time::{Duration, Instant};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
     Arc,
@@ -58,6 +58,10 @@ pub use sign_in::{
 };
 
 pub const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// The lobby starts this window when it issues the match. A launched game
+/// may still need to open its map and initialize the engine before connecting.
+pub(crate) const RELAY_ADMISSION_TIMEOUT: Duration = Duration::from_secs(60);
+/// Peer measurements and ordinary command timeouts keep their shorter window.
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
 /// The most `ended_ago` VERA20K Online's lobby accepts in a `finish`, a day.
@@ -354,9 +358,11 @@ pub struct LiveService {
     revision: u64,
     room: RoomAgreement,
     start_preparation: Option<StartPreparation>,
-    /// The local reason was already shown. The ordered lobby stream will echo
-    /// the cancellation before announcing another match.
-    locally_refused_start: bool,
+    /// The start this game refused or failed for itself and asked the lobby to
+    /// end. The local reason was already shown. Unless its match had begun by
+    /// then, the ordered lobby stream will echo the cancellation before
+    /// announcing another match.
+    given_up_start: Option<String>,
     player_id: String,
     member_ids: BTreeMap<String, String>,
     pending: Option<PendingStart>,
@@ -398,8 +404,8 @@ pub struct LiveService {
     /// The lobby match's network report (`network_quality`), kept as its
     /// transport returned, for its `finish`.
     network_quality: Option<Value>,
-    /// Each admission barrier's client deadline; `[Relay] AdmissionTimeout`
-    /// for a spawned match.
+    /// Time to connect to the relay. A spawned match can override it with
+    /// `[Relay] AdmissionTimeout`. Peer timing has its own deadline.
     relay_timeout: Duration,
     /// The sign-in (`auth_attempt`) that already showed its lobby-upgrade notice.
     outdated_notice: Option<u64>,
@@ -453,7 +459,7 @@ pub struct WatchStart {
     pub host_name: String,
     pub users: Vec<(String, u32)>,
     pub seed: u32,
-    pub address: SocketAddrV4,
+    pub address: SocketAddr,
     pub grant: DecodedRelayGrant,
     /// The timing every player's game agreed (`timing_confirmed`).
     pub pings: Vec<i32>,
@@ -700,6 +706,8 @@ pub struct PendingStart {
     pub(crate) relay_reported: bool,
     pub(crate) probes_started: bool,
     pub(crate) latencies_reported: bool,
+    /// The lobby confirmed the timing, so for it the match has begun.
+    pub(crate) began: bool,
     /// A returning player: the match started without this process, so its
     /// barriers are over and these are the timing it agreed.
     pub(crate) resume_pings: Option<Vec<i32>>,

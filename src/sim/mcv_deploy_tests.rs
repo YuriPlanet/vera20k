@@ -218,7 +218,7 @@ fn deploy_carries_the_curtain_only_when_kept_on_deploy_allows_it() {
                 .substrate
                 .entities
                 .values_with_status()
-                .find(|(e, status)| !status.is_dying() && e.category() == EntityCategory::Structure)
+                .find(|(e, status)| !status.is_dying() && e.category().is_structure())
                 .map(|(e, _)| e.stable_id());
             if yard.is_some() {
                 break;
@@ -357,7 +357,7 @@ fn a_deployed_yard_completes_its_buildup_after_the_conversion_frame() {
             .substrate
             .entities
             .iter_with_hot()
-            .find(|(_, e, hot)| !hot.status().is_dying() && e.category() == EntityCategory::Structure)
+            .find(|(_, e, hot)| !hot.status().is_dying() && e.category().is_structure())
             .map(|(_, e, hot)| (e, hot.mission()));
         if let Some((yard, yard_mission)) = yard {
             converted.get_or_insert(frame);

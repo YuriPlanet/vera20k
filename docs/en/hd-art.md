@@ -6,9 +6,9 @@ map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
-([Ground materials](#ground-materials)). gamemd has nothing like it. It
-is off by default; off, or without a pack, the game draws the original
-picture, byte for byte.
+([Ground materials](#ground-materials)). The pack is off by default.
+Without an active pack the game uses the original art, including the
+[automatic sidebar filtering](#hd-sidebar).
 
 It only touches the battlefield and the sidebar. Health bars, timers,
 messages, tooltips, menus and the cursor keep their original pictures.
@@ -65,8 +65,8 @@ On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
 VERA category: HD art) flips the same setting at once and saves it; the zoom
 stays where it is. The mouse wheel's view distances go to 150% and 200%; a
 match starts at 100%, as without HD art, and the HD art shows there too.
-Voxels keep making their HD pictures once HD art has been on in a run, so
-turning it on again shows them at once.
+Zooming above 100% also sharpens voxel vehicles and their shadows without
+an HD art pack.
 
 ## Settings
 
@@ -122,20 +122,21 @@ pictures on screen at once.
 
 ## HD voxels
 
-Every voxel picture the unit atlas rasterizes (vehicle bodies, turrets and
-barrels, aircraft, building voxel turrets) also gets an index picture at
-twice the resolution (`vxl_raster::VxlHd`): the same native stores, in the
-same order, each covering two by two pixels at the half pixel its 8.8
-cursor reached. A model has more voxels than its native picture has pixels
-(a Grizzly hull is 59 voxels long on about 45 pixels), so the zoomed picture
-shows detail the native one rounds away. The HD pages are bound beside the
-1x ones (`BatchRenderer::bind_unit_atlas_hd`), and the voxel draw reads the
-HD index while the camera zooms in, the 1x one where the HD one has none;
-palette, house ramp and light are the voxel draw's own. Posed pictures
-(crashing, rocking or tilted bodies, pitched rockets, voxel debris:
-`render::unit_pose_cache`) are rasterized on the CPU while the camera zooms
-in (its `HdSwitches::poses`), so they get their HD picture too; at 100% or
-below they stay on the GPU raster. Voxel shadows stay native.
+Above 100% zoom, voxel vehicles use a double-resolution image for both
+colour and the outer edge. The renderer keeps the half-pixel positions
+of the original model. Vehicle shadows use the same spacing. The hull,
+turret and barrel mask the shadow at each sample so the shadow can reach
+the tracks without darkening them. Native lighting, team colours and
+depth still apply. At 100% and below the game uses the original image.
+
+The unit atlas keeps the HD indices until the first close view. Both
+stable and animated images use GPU textures that grow by rows. Each HD
+sample takes one byte. Native-only images use separate bindings so that a
+zero on an HD page always means a transparent pixel. After upload the
+CPU keeps four coverage bits per native pixel, packed two pixels per
+byte, to mask shadows again. Stable poses drawn before zooming in get
+the same detail as later ones. A page too wide for the device uses its
+native image.
 
 ## Voxel pictures
 
@@ -303,14 +304,23 @@ theirs too (`bridge` and `bridge_shadow` in `manifest.tsv`).
 
 ## HD sidebar
 
-With HD art on and the smooth sidebar (`[VERA] SmoothSidebar=`) drawing
-at 2x, 3x or 4x, each cameo and sidebar frame piece the pack's `sidebar`
-folder has a picture for draws from it instead of the xBR copy
-(`render::sidebar_smoothing`): `<hash>.png`, 4x the piece, the hash being
-`hd_art::frame_hash` of its size and RGBA, resampled to the draw scale. The
-names baked into the cameos stay sharp blocks, as before. The copy is made
-again when the sidebar's scale changes or HD art is turned on or off. Large (150%) draws its surfaces at 3x while the HD sidebar is on and
-shows them at half in the frame (`SidebarFrame::with_whole_draw_scale`), so
-it takes the HD pictures as well; XL draws at 2x as before.
+The sidebar and bottom command bar use the original artwork automatically.
+Sidebar size and game zoom together determine the displayed size. At 100%
+the game adds a little local contrast. At 150% it draws the original
+art directly, without filtering. At 200% and above the frame, buttons and
+build icons blend 60% of the original pixel colour with 40% of the xBR
+result. The original lettering stays intact. HD Radar has its own setting
+and keeps its 3x terrain grid at 150% without filtering the bars.
+
+Other fractional sizes use the next whole scale, up to 4x or the GPU's
+texture limit. The game caches the filtered art until its scale or the active
+pack changes. Zooming the battlefield with the mouse wheel leaves the bars alone.
+
+With HD art on, a matching picture in the pack's `sidebar` folder replaces
+the filtered piece. Each `<hash>.png` is 4x the original size. The game
+resamples it to the draw scale. The hash comes from `hd_art::frame_hash` of
+the original size and RGBA. Missing pictures keep the pack's 40% xBR fallback.
+At 100% game zoom, the pack draws Normal at 2x and Large at 3x, then halves
+them. Extra Large draws at 2x and shows the pixels directly.
 `VERA20K_HD_DUMP_SIDEBAR=<folder>` writes each piece the pack lacks as
 `<hash>.rgba` for an offline upscaler.

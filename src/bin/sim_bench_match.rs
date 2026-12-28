@@ -750,7 +750,7 @@ impl MatchScenario {
                         .simulation
                         .entities()
                         .get(id)
-                        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+                        .is_some_and(|entity| entity.category().is_aircraft());
                     if aircraft {
                         house.aircraft.push(id);
                     }
@@ -797,7 +797,7 @@ impl MatchScenario {
             let (aircraft, marching): (Vec<_>, Vec<_>) = army.into_iter().partition(|&(id, _)| {
                 entities
                     .get(id)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Aircraft)
+                    .is_some_and(|entity| entity.category().is_aircraft())
             });
             house.aircraft.extend(aircraft.iter().map(|&(id, _)| id));
             let marching: Vec<_> = marching
@@ -1091,13 +1091,13 @@ impl MatchScenario {
                         entity.owner() == id
                             && hot.is_alive()
                             && !hot.status().in_limbo()
-                            && entity.category() != EntityCategory::Structure
+                            && !entity.category().is_structure()
                             && sim.miner_of(entity).is_none()
                             && Some(entity.type_ref()) != slave
                             && !house.known.contains(&entity.stable_id())
                             && selectable(entity.type_ref())
                     })
-                    .map(|(sid, entity, _)| (sid, entity.category() == EntityCategory::Aircraft))
+                    .map(|(sid, entity, _)| (sid, entity.category().is_aircraft()))
                     .collect();
                 if !fresh.is_empty() {
                     self.reinforcements += fresh.len();

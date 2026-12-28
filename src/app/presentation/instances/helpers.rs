@@ -21,6 +21,7 @@ use crate::app::presentation::frame::ObjectRecord;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::presentation::world::PresentationMatch;
 use crate::app::renderer_state::RendererState;
+#[cfg(test)]
 use crate::map::entities::EntityCategory;
 use crate::map::terrain;
 use crate::render::batch::DepthAxis;
@@ -136,7 +137,7 @@ impl ObserverHouse {
             }),
             invisible: object.is_some_and(|obj| {
                 obj.invisible
-                    || (entity.category() == EntityCategory::Structure && obj.invisible_in_game)
+                    || (entity.category().is_structure() && obj.invisible_in_game)
             }),
             is_campaign: !sim.session().game_mode_nonzero(),
             owner_is_current_player: self.player,
@@ -150,7 +151,7 @@ impl ObserverHouse {
                             .detects_disguise_for_house(observer, cell.0 as u16, cell.1 as u16)
                     }),
             drawn_voxel: None,
-            double_thick_building: entity.category() == EntityCategory::Structure
+            double_thick_building: entity.category().is_structure()
                 && object.is_some_and(|obj| {
                     rules
                         .art()
@@ -189,7 +190,7 @@ pub(super) fn unit_draw_type_ref(
 ) -> InternedId {
     let original = entity.type_ref();
     let Some(rules) = rules else { return original };
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && interner
             .object_type(original, rules)
             .is_some_and(|object| object.harvester)
@@ -249,11 +250,11 @@ pub(crate) fn tactical_entity_admission(
     // 0x0073CF6B), with no shroud test either: its FogOfWar test,
     // MapClass::IsFogged 0x005865E0, always answers no. The shroud only masks
     // the pixels, so screen selection takes what the draw takes.
-    if (entity.category() == EntityCategory::Structure && !entity.lifecycle.object_alive())
+    if (entity.category().is_structure() && !entity.lifecycle.object_alive())
         // Tactical6D9985..6D9996 skips the live building while its frozen
         // FoggedObjectClass is drawn by the separate4D1890 base pass.
         || (purpose != TacticalEntityPurpose::ScreenSelection
-            && entity.category() == EntityCategory::Structure
+            && entity.category().is_structure()
             && !ignore_visibility
             && local_owner_id
                 .is_some_and(|viewer| fog.is_object_fogged(viewer, entity.stable_id())))
@@ -276,7 +277,7 @@ pub(crate) fn tactical_entity_admission(
         // DrawIt also skips AddSelectable for an infantry still falling by
         // DropPod locomotor (0x0051913B..0x0051928C); VERA lists it.
         || (purpose == TacticalEntityPurpose::ScreenSelection
-            && entity.category() == EntityCategory::Unit
+            && entity.category().is_unit()
             && entity.unit_deploying())
     {
         return None;
@@ -412,7 +413,7 @@ fn compose_tactical_screen_entity_encounter_order(
         .chain(unregistered)
         .filter(|entity| {
             let admitted =
-                if bulk_register_live_buildings && entity.category() == EntityCategory::Structure {
+                if bulk_register_live_buildings && entity.category().is_structure() {
                     entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo()
                 } else {
                     tactical_entity_admission(
@@ -1499,11 +1500,21 @@ mod tests {
             Some(ResolvedTerrainGrid::from_cells(16, 16, terrain.collect()));
         let mut fog = FogState::new(16, 16);
         fog.mark_visible_for_owner(viewer, 6, 6);
-        crate::sim::vision::apply_gap_generators(
+        crate::sim::vision::publish_gap_generator_event(
             &mut fog,
             sim.house_alliances(),
-            &[(enemy, 6, 6, 10)],
+            viewer,
+            crate::sim::vision::GapGeneratorSource {
+                stable_id: 0,
+                owner: enemy,
+                rx: 6,
+                ry: 6,
+                radius: 10,
+            },
+            true,
+            false,
             sim.interner(),
+            &Default::default(),
         );
         fog.mark_visible_for_owner(viewer, 6, 6);
         *sim.fog_mut_for_test() = fog;
@@ -1760,7 +1771,7 @@ pub(crate) fn drop_pod_air_image<'a>(
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     interner: &crate::sim::intern::StringInterner,
 ) -> Option<Option<&'a str>> {
-    if entity.category() != crate::map::entities::EntityCategory::Infantry
+    if !entity.category().is_infantry()
         || !entity.place.on_drop_pod
         || entity.place.flight_height <= 0
     {

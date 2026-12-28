@@ -502,6 +502,66 @@ fn map_metadata_has_independent_verification_gate_and_transferred_filename_autho
     assert!(session.network_map_metadata().is_none());
 }
 
+/// Dropships opens off in every new room; the room its host gets back after
+/// the match keeps it, and nobody else's does.
+#[test]
+fn a_room_back_after_a_match_keeps_its_hosts_dropships() {
+    use super::NetworkReturnContext::{LanLobby, Wol};
+    use super::NetworkRoomReturn;
+
+    for context in [LanLobby, Wol] {
+        for (host, ticked) in [(true, true), (true, false), (false, true)] {
+            let mut launch = network_fixture();
+            launch.local_player_index = usize::from(!host);
+            let new_room = launch.clone();
+            launch.options.host_rules.dropship_loadout = ticked;
+            let mut session = MatchSession::default();
+            session.enter_network(context);
+            session
+                .accept_network_setup(launch, host, None, true)
+                .unwrap();
+            let dropships = session.hosts_network_dropships();
+            assert_eq!(dropships, host && ticked);
+            session.prepare_network_timing(2, || 0).unwrap();
+            session.freeze_network_start(73, None).unwrap();
+            session.set_network_room_return(match context {
+                LanLobby => NetworkRoomReturn::LanHost { dropships },
+                Wol => NetworkRoomReturn::Wol {
+                    dropships,
+                    cooperative: None,
+                    campaign: None,
+                },
+            });
+            session.return_to_network_lobby();
+            let room_return = session.take_network_room_return();
+            assert_eq!(room_return.dropships(), host && ticked);
+
+            // A room that could not open has no setup to change.
+            session.keep_network_dropships();
+            assert!(session.network_setup().is_none());
+
+            session
+                .accept_network_setup(new_room, host, None, true)
+                .unwrap();
+            assert!(!session.hosts_network_dropships());
+            if room_return.dropships() {
+                session.keep_network_dropships();
+            }
+            assert_eq!(session.hosts_network_dropships(), host && ticked);
+        }
+    }
+
+    // A guest's options stay the host's to change.
+    let mut guest = MatchSession::default();
+    guest.enter_network(LanLobby);
+    guest
+        .accept_network_setup(network_fixture(), false, None, true)
+        .unwrap();
+    guest.keep_network_dropships();
+    let options = &guest.network_setup().unwrap().options;
+    assert!(!options.host_rules.dropship_loadout);
+}
+
 #[test]
 fn host_packet_preserves_admission_and_rejects_source_identity_changes_atomically() {
     let mut session = MatchSession::default();
@@ -740,6 +800,81 @@ fn two_player_room(context: super::NetworkReturnContext, teams: Option<u8>) -> M
     room.set_network_seat_picks(&[0, 1].map(|row| (row, super::SeatPick::Start(Position(row)))))
         .unwrap();
     room
+}
+
+/// What a start draws for the Random picks goes with it when it fails, for
+/// each seat still in the room. A pick made since the draw stays.
+#[test]
+fn a_failed_start_gives_the_random_picks_back() {
+    use super::{NetworkReturnContext, NetworkRowKind, SeatPick};
+    use crate::skirmish_launch::LaunchStartPosition::{Auto, Position};
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry, SkirmishLaunchMode};
+
+    let mut room = two_player_room(NetworkReturnContext::Wol, None);
+    let mode = room.network_setup().unwrap().mode.clone();
+    room.select_network_map(mode, "FOUR.MAP".into(), 4).unwrap();
+    room.choose_network_row_kind(2, NetworkRowKind::Ai(AiDifficulty::Normal))
+        .unwrap();
+    let mut watcher = room.network_setup().unwrap().humans[1].clone();
+    watcher.name = "Watcher".into();
+    watcher.raw_slot_index = Some(29);
+    watcher.set_observer(true);
+    room.add_network_participant(watcher).unwrap();
+    for human in &mut room.editable_network_setup().unwrap().humans {
+        human.slot.country_random = true;
+        human.slot.color_random = true;
+        human.slot.start_position = Auto;
+    }
+    let picked = room.network_setup().unwrap().clone();
+    assert!(picked.opponents[0].country_random && picked.opponents[0].color_random);
+    assert!(!room.undo_wol_start(), "no start drew anything");
+
+    // As the host's Start does: starts by team first, then the draw.
+    let start = |room: &mut MatchSession| {
+        room.set_network_seat_picks(&[1, 2].map(|row| (row, SeatPick::Start(Position(row)))))
+            .unwrap();
+        let mut rng = crate::sim::rng::SimRng::new(11);
+        let setup = room.network_setup().unwrap();
+        let drawn = setup.resolve_shell_random_assignments(&mut rng);
+        room.accept_network_assignments(drawn).unwrap();
+        room.keep_start_draw(picked.clone());
+        let launch = room.network_setup().unwrap();
+        let mut slots = launch.humans.iter().map(|human| human.slot.clone());
+        assert!(!slots.any(|slot| slot.country_random || slot.color_random));
+        assert!(!launch.opponents[0].country_random && !launch.opponents[0].color_random);
+    };
+    start(&mut room);
+    assert!(room.undo_wol_start());
+    assert_eq!(room.network_setup(), Some(&picked));
+    assert!(!room.undo_wol_start(), "it is undone once");
+
+    // While the countdown ran the guest picked a country and the watcher left.
+    start(&mut room);
+    let mut choices = room.network_row_choices(1).unwrap();
+    choices.country = if choices.country == LaunchCountry::France {
+        LaunchCountry::Korea
+    } else {
+        LaunchCountry::France
+    };
+    let country = choices.country;
+    room.accept_network_peer_choices(1, choices, false, None)
+        .unwrap();
+    room.remove_network_participant(2).unwrap();
+    assert!(room.undo_wol_start());
+    let launch = room.network_setup().unwrap();
+    let guest = &launch.humans[1].slot;
+    assert_eq!((guest.country, guest.country_random), (country, false));
+    assert!(guest.color_random);
+    assert_eq!(guest.start_position, Auto);
+    assert_eq!(launch.humans[0], picked.humans[0]);
+    assert_eq!(launch.opponents, picked.opponents);
+
+    // A start of another mode is not the one that drew.
+    start(&mut room);
+    room.editable_network_setup().unwrap().mode = SkirmishLaunchMode::stock(2).unwrap();
+    let launch = room.network_setup().cloned();
+    assert!(!room.undo_wol_start());
+    assert_eq!(room.network_setup(), launch.as_ref());
 }
 
 #[test]

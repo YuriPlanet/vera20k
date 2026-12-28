@@ -1119,7 +1119,8 @@ impl LiveLanCapture {
                             crate::app::lan_service::LanService::open(build_version)?
                         }
                         LiveLanTransport::Explicit { bind, peer } => {
-                            let alternate = std::net::SocketAddrV4::new(*bind.ip(), bind.port() + 2);
+                            let mut alternate = bind;
+                            alternate.set_port(bind.port() + 2);
                             crate::app::lan_service::LanService::open_on(
                                 UdpBindConfig {
                                     primary: bind,

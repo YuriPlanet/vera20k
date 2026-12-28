@@ -224,8 +224,7 @@ fn convenience_info_lines_admitted(
     viewer_allied: bool,
     category: crate::map::entities::EntityCategory,
 ) -> bool {
-    use crate::map::entities::EntityCategory;
-    convenience_help && viewer_allied && category != EntityCategory::Structure
+    convenience_help && viewer_allied && !category.is_structure()
 }
 
 /// Build all game-world sprite instances: terrain tiles, map overlays, bridges,
@@ -732,7 +731,7 @@ pub(super) fn build_world_instances(
     {
         let full_visibility = match_state.sandbox_full_visibility();
         let shows = |object: &crate::app::presentation::frame::ObjectRecord| {
-            object.category() != crate::map::entities::EntityCategory::Structure
+            !object.category().is_structure()
                 && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                     sim,
                     object,
@@ -943,7 +942,7 @@ pub(super) fn build_world_instances(
                 // gain over it (`[VERA] UpgradeSymbols=`).
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 if settings.upgrade_symbols()
-                    && entity.category() != crate::map::entities::EntityCategory::Structure
+                    && !entity.category().is_structure()
                     && entity.details().upgrades != [0; crate::sim::crates::UPGRADE_KINDS]
                     && crate::app::presentation::ui_overlays::upgrade_symbols_admitted(
                         sim,
@@ -1468,22 +1467,21 @@ pub(super) fn prepare_minimap(
         );
     }
 
-    // VERA's HD radar draws at the sidebar's whole scale while it is on; a
-    // fractional surface has none (a 1.5x radar has no whole pixel grid).
+    use crate::app::presentation::sidebar_surface;
+
+    let capture = platform.capture.choices();
     let hd_scale = settings
-        .draws_hd_radar(platform.capture.choices())
+        .draws_hd_radar(capture)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
                 screen,
                 match_state.match_presentation.sidebar_layout_spec(),
             )
-            .draw_scale()
         })
-        .filter(|scale| scale.fract() == 0.0)
-        .map(|scale| scale as u32);
+        .and_then(|frame| sidebar_surface::hd_radar_scale(frame, capture));
     if let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() {
         minimap.set_hd_scale(
             renderer.gpu.device(),
@@ -1705,7 +1703,9 @@ pub(super) fn build_ui_instances(
         }
     };
     let build_area_line = build_area_lines::build(
-        match_state.as_view(),
+        match_state.input,
+        match_state.sim_runtime,
+        match_state.match_presentation,
         active_rules,
         settings.effective_build_perimeter(),
         view,

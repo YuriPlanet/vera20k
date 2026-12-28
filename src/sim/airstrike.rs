@@ -6,7 +6,6 @@
 //! These control-flow bodies draw no RNG. Aircraft construction/placement and
 //! tint stepping use their shared owners. The manager has no per-frame AI.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -200,10 +199,10 @@ impl Simulation {
         // every Techno and starts its timer. VERA keeps the Techno+294 link as
         // the Structure designation and stores the Phobos marker separately,
         // so a non-building target never looks like an aircraft link.
-        if !rules.phobos() && e.category() != EntityCategory::Structure {
+        if !rules.phobos() && !e.category().is_structure() {
             return;
         }
-        if e.category() == EntityCategory::Structure {
+        if e.category().is_structure() {
             e.seldom.airstrike.attach_link(owner);
         }
         if rules.phobos() {
@@ -261,7 +260,7 @@ fn airstrike_reset_target(
     if let Some(old_id) = old_target
         && let Some(old) = substrate.entities.get_mut(old_id)
     {
-        if old.category() == EntityCategory::Structure {
+        if old.category().is_structure() {
             old.seldom.airstrike.detach_link();
         }
         old.seldom.airstrike.clear_marker();
@@ -411,7 +410,7 @@ pub(crate) fn airstrike_clear_target(
     if let Some(target) = target.filter(|&id| {
         rules.phobos()
             || substrate.entities.get(id).is_some_and(|e| {
-                e.category() == EntityCategory::Structure && e.airstrike_owner() == Some(owner)
+                e.category().is_structure() && e.airstrike_owner() == Some(owner)
             })
     }) {
         // Native registry order equals manager construction order. Each
@@ -433,7 +432,7 @@ pub(crate) fn airstrike_clear_target(
             // A Structure's Techno+294 marker moves to the last manager that
             // still targets it. Phobos' single `AirstrikeTargetingMe` pointer
             // moves the same way on `Stop_ResetForTarget`.
-            if e.category() == EntityCategory::Structure {
+            if e.category().is_structure() {
                 e.seldom.airstrike.move_link(replacement);
             }
             e.seldom
@@ -581,7 +580,7 @@ pub(crate) fn airstrike_pointer_expired(
     // strike aircraft.
     let target_expired = (m.target() == Some(expired)
         || substrate.entities.get(expired).is_some_and(|e| {
-            e.category() == EntityCategory::Structure && e.seldom.airstrike.link() == Some(owner)
+            e.category().is_structure() && e.seldom.airstrike.link() == Some(owner)
         }))
         && substrate
             .entities
@@ -667,7 +666,7 @@ pub(crate) fn airstrike_pointer_expired(
         && substrate
             .entities
             .get(expired)
-            .is_some_and(|e| e.category() != EntityCategory::Structure)
+            .is_some_and(|e| !e.category().is_structure())
     {
         Simulation::airstrike_remove_aircraft(session, &mut *substrate, owner, expired);
     }
@@ -751,7 +750,7 @@ pub fn airstrike_designation_coordinates(
     }
     let (target, target_status) =
         entities.get_with_status(source.seldom.airstrike.manager().as_ref()?.target()?)?;
-    if !rules.phobos() && target.category() != EntityCategory::Structure {
+    if !rules.phobos() && !target.category().is_structure() {
         return None;
     }
     let obj = interner.object_type(source.type_ref(), rules)?;
@@ -827,7 +826,7 @@ impl Simulation {
 pub(crate) fn airstrike_target_owner(entities: &EntityStore, target: u64) -> Option<u64> {
     entities.get(target).and_then(|e| {
         e.airstrike_marker().or_else(|| {
-            (e.category() == EntityCategory::Structure)
+            (e.category().is_structure())
                 .then_some(e.airstrike_owner())
                 .flatten()
         })
@@ -903,7 +902,7 @@ impl crate::sim::world::ObjectSubstrate {
     pub(crate) fn airstrike_tint_active(&self, target: u64) -> bool {
         self.entities
             .get(target)
-            .filter(|e| e.category() == EntityCategory::Structure)
+            .filter(|e| e.category().is_structure())
             .is_some_and(|e| {
                 e.airstrike_marker()
                     .or_else(|| e.airstrike_owner())

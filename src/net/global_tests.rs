@@ -16,12 +16,12 @@ fn bytes(value: &Value) -> Vec<u8> {
         .collect()
 }
 
-fn endpoint(value: &Value) -> SocketAddrV4 {
+fn endpoint(value: &Value) -> SocketAddr {
     let raw = bytes(value);
-    SocketAddrV4::new(
+    SocketAddr::from((
         Ipv4Addr::new(raw[4], raw[5], raw[6], raw[7]),
         u16::from_le_bytes([raw[0], raw[1]]),
-    )
+    ))
 }
 
 fn timing() -> RetryTiming {
@@ -46,8 +46,8 @@ fn channel(send_capacity: usize, receive_capacity: usize) -> GlobalChannel {
 
 #[test]
 fn online_ack_requires_its_sent_destination_and_exposes_one_actual_response_sample() {
-    let target = SocketAddrV4::new(Ipv4Addr::new(127, 77, 0, 30), 1234);
-    let wrong = SocketAddrV4::new(Ipv4Addr::new(127, 77, 0, 2), 1234);
+    let target = SocketAddr::from((Ipv4Addr::new(127, 77, 0, 30), 1234));
+    let wrong = SocketAddr::from((Ipv4Addr::new(127, 77, 0, 2), 1234));
     let mut sender = channel(8, 8);
     sender.require_authenticated_acknowledgments();
     let sequence = sender.next_send_sequence();
@@ -150,7 +150,7 @@ fn assert_state(actual: &GlobalChannel, expected: &Value) {
 
 fn receive(
     channel: &mut GlobalChannel,
-    source: SocketAddrV4,
+    source: SocketAddr,
     port_override: u16,
     frame: &[u8],
     expected: &Value,
@@ -370,8 +370,8 @@ fn broadcast_downgrades_requested_reliability_like_original() {
 
 #[test]
 fn a_reliable_batch_is_delivered_once_every_recipient_acks_its_own_sequence() {
-    let first = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 1), 1234);
-    let second = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 1234);
+    let first = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), 1234));
+    let second = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 2), 1234));
     let mut sender = channel(8, 8);
     assert!(sender.send(
         b"chat",

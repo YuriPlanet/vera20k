@@ -25,7 +25,6 @@ use crate::sim::bomb::BombList;
 use crate::sim::combat::world_receiver::{radiation_reaches_building, radiation_reaches_foot};
 use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::ext_modules::ExtModules;
-use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::MissionId;
 use crate::sim::mission::authority::rate_epilogue;
@@ -581,10 +580,10 @@ pub(super) fn try_commit_pure_sleeper(
     if !unit_voice_visit_interest.is_empty() && unit_voice_visit_interest.contains(&stable_id) {
         return false;
     }
-    if (radiation_changed || building_placed) && category == EntityCategory::Infantry {
+    if (radiation_changed || building_placed) && category.is_infantry() {
         return false;
     }
-    if radiation_changed && phobos_rules && category == EntityCategory::Structure {
+    if radiation_changed && phobos_rules && category.is_structure() {
         return false;
     }
     let Some(actual_slot) = entities.resolve_slot(Some(slot), stable_id) else {
@@ -593,7 +592,7 @@ pub(super) fn try_commit_pure_sleeper(
     if entities.sleeps_until_at(actual_slot) != Some((expected_wake_at, expected_note)) {
         return false;
     }
-    if category == EntityCategory::Structure
+    if category.is_structure()
         && power_note(power_states, binary_frame, entities.owner_at(actual_slot)) != expected_note
     {
         return false;
@@ -777,13 +776,14 @@ impl FootVisit {
             {
                 crate::sim::animation::tick_unit_firing_counter(counter);
             }
-            if local_ticks & LOCAL_TICK_ROCKING != 0 {
+            if local_ticks & LOCAL_TICK_ROCKING != 0 && entities.rocking_updates_at(actual_slot) {
                 let body_facing = entities.body_facing_at(actual_slot).current(binary_frame);
-                if let Some(entity) = entities.get_mut_if(stable_id, crate::sim::rocking::updates)
-                    && let Some(object) = interner.object_type(entity.type_ref(), rules)
+                if let Some(object) = entities
+                    .get(stable_id)
+                    .and_then(|entity| interner.object_type(entity.type_ref(), rules))
                 {
-                    let needs_damage = crate::sim::rocking::update(
-                        entity,
+                    let needs_damage = entities.update_rocking(
+                        stable_id,
                         object,
                         rules.general.fallback_coefficient,
                         body_facing,
@@ -794,10 +794,10 @@ impl FootVisit {
                     );
                 }
             }
-            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0
-                && let Some(entity) = entities.get_mut_if(stable_id, GameEntity::voxel_recoil_moves)
-            {
-                entity.update_voxel_recoil();
+            if local_ticks & LOCAL_TICK_VOXEL_RECOIL != 0 {
+                // The store update wakes only a moving recoil; absent,
+                // `None` and at-rest rows are left untouched.
+                entities.update_voxel_recoil_if_moving(stable_id);
             }
             if local_ticks & LOCAL_TICK_CHARGE != 0 {
                 super::techno_ai::charge_turret_step(

@@ -3,7 +3,6 @@
 //! deployment Anim. Jumpjet consumes the same landing-for-deploy byte134.
 //! Evidence and executable boundary controls: tools/spatial_oracle/unit_simple_deploy.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -41,7 +40,7 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub fn is_simple_deployer(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {

@@ -652,9 +652,32 @@ pub struct TriggerRuntime {
 /// Draw-free transfer of the outgoing Scenario's local values into a fresh
 /// Scenario. TriggerRuntime remains authoritative; saved restoration does not
 /// use this transfer. ClearScene6851F0 clears globals, but retains these slots.
-#[derive(Debug)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
 pub struct RetainedLocalVariables {
     set: BTreeSet<u32>,
+}
+
+impl TryFrom<Vec<u32>> for RetainedLocalVariables {
+    type Error = &'static str;
+
+    fn try_from(indices: Vec<u32>) -> Result<Self, Self::Error> {
+        if indices.len() > 100
+            || indices.iter().any(|&index| index >= 100)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err("invalid co-op local variable indices");
+        }
+        Ok(Self {
+            set: indices.into_iter().collect(),
+        })
+    }
+}
+
+impl From<RetainedLocalVariables> for Vec<u32> {
+    fn from(locals: RetainedLocalVariables) -> Self {
+        locals.set.into_iter().collect()
+    }
 }
 
 impl PartialEq for TriggerRuntime {

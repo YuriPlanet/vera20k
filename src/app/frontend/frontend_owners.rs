@@ -411,6 +411,7 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
+                | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModFiles(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
@@ -445,6 +446,21 @@ impl ShellMessageBox {
             target_os = "android"
         )))]
         false
+    }
+
+    /// A mod of the library on its way here: how many of its bytes have
+    /// arrived, and of how many.
+    pub fn mod_download(&self) -> Option<(u64, u64)> {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        if let ShellMessageBoxPurpose::ModImport(import) = &self.purpose {
+            return import.download_progress();
+        }
+        None
     }
 
     pub fn menu_settings(
@@ -482,6 +498,7 @@ pub enum ShellMessageBoxPurpose {
     UpdateCheck,
     Notice,
     ModRestart(Option<String>),
+    MultiModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",

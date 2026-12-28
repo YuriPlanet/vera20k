@@ -330,7 +330,7 @@ fn action40_objects(
             category,
             0,
             1,
-            category == EntityCategory::Unit,
+            category.is_unit(),
         );
         let status = hot.status_mut_for_test();
         status.lifecycle_mut_for_test().set_object_alive_for_test(true);

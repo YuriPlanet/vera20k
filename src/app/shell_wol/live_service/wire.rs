@@ -414,7 +414,7 @@ pub struct StartUser {
 // Deliberately no Debug: relay admission is a credential.
 #[derive(Deserialize)]
 pub struct RelayGrant {
-    pub address: std::net::SocketAddrV4,
+    pub address: std::net::SocketAddr,
     pub ticket: String,
     pub packet_key: String,
     pub payload_key: String,
@@ -467,7 +467,7 @@ pub struct WatchedUser {
 // Deliberately no Debug: a watch grant is a credential.
 #[derive(Deserialize)]
 pub struct WatchGrant {
-    pub address: std::net::SocketAddrV4,
+    pub address: std::net::SocketAddr,
     pub ticket: String,
     pub packet_key: String,
     pub payload_key: String,
@@ -839,6 +839,7 @@ mod tests {
         own.set_automation_allowed(true);
         let mut host_rules = HostRules::from_own(&own);
         host_rules.retail_pathfinding = true;
+        host_rules.dropship_loadout = true;
         let options = SkirmishLaunchOptions {
             bans: crate::sim::game_options::RoomBans {
                 yuri: true,

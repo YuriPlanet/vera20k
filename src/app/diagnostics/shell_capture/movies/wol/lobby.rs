@@ -1013,6 +1013,9 @@ impl WolCapture {
                 == [
                     WolServiceRequest::LadderRecords(listed.clone()),
                     WolServiceRequest::HighScores(listed),
+                    WolServiceRequest::RequestLocales {
+                        names: vec!["Hotel".into(), "Echo".into(), "Foxtrot".into()],
+                    },
                     WolServiceRequest::ListChannels { kind: 0, flags: 0 },
                     WolServiceRequest::ListChannels {
                         kind: GAME_CHANNEL,

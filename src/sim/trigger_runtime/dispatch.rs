@@ -660,7 +660,7 @@ impl Simulation {
                 .entities
                 .get_if_object_alive(actor)
                 .is_some_and(|entity| {
-                    entity.category() == crate::map::entities::EntityCategory::Infantry
+                    entity.category().is_infantry()
                         && self
                             .object_type(entity.type_ref(), rules)
                             .is_some_and(|ty| ty.agent)

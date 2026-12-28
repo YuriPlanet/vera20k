@@ -35,6 +35,7 @@ import { getColorLabel } from '../ui/rosterAndLobbyFormat';
 import { openColorPickerMenu } from '../features/colorPicker';
 import { persistConfig } from '../state/persistence';
 import { playText } from '../features/playText';
+import { gameProgramStatus } from '../state/gameProgram';
 import { gameFilesReady } from '../features/preflight';
 
 export interface QuickMatchViewContext {
@@ -428,13 +429,14 @@ export function renderQuickMatch(stage: HTMLElement, ctx: QuickMatchViewContext)
       : L('OFF-SEASON · UNRANKED 1v1', '休赛期 · 非排位 1v1', 'NEBENSAISON · UNGEWERTET 1v1', 'นอกซีซัน · ไม่จัดอันดับ 1v1', 'NGOÀI MÙA GIẢI · ĐẤU THƯỜNG 1v1')
     : t.seasonBadge;
   const inTauri = isTauriRuntime();
+  const gameConfigured = gameProgramStatus(state.engine) === 'ready';
   const installCheckReady = inTauri
-    ? Boolean(state.engine.veraBin && gameFilesReady(state.engine))
+    ? gameConfigured && gameFilesReady(state.engine)
     : true;
   const installCheckText = inTauri
     ? installCheckReady
       ? shortVersionLabel()
-      : state.engine.veraBin
+      : gameConfigured
         ? L('RA2 folder needed', '缺少原版目录', 'RA2-Ordner fehlt', 'ต้องระบุโฟลเดอร์ RA2', 'Thiếu thư mục RA2')
         : L('Engine not configured', '未配置引擎', 'Engine nicht konfiguriert', 'ยังไม่ได้ตั้งค่าเอนจิน', 'Chưa cấu hình engine')
     : state.engine.veraBin

@@ -103,7 +103,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
                 "aircraft" => ("A_BLOCKER", EntityCategory::Aircraft),
                 _ => panic!("unexpected native blocker {kind}"),
             };
-            let infantry = category == EntityCategory::Infantry;
+            let infantry = category.is_infantry();
             let mut blocker = GameEntity::test_default(91, name, "Russians", 11, 10);
             blocker.set_owner_for_test(enemy);
             blocker.set_type_ref_for_test(sim.intern(name));
@@ -119,7 +119,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
                 };
                 walk.set_moving_for_test(moving);
                 blocker.locomotor = Some(locomotor);
-            } else if category == EntityCategory::Unit {
+            } else if category.is_unit() {
                 blocker.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
                 assert!(
                     blocker

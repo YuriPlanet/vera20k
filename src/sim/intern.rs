@@ -64,6 +64,10 @@ pub struct StringInterner {
     /// config handles in the bound rules ([`Self::bind_types`], [`Self::cover_types`]). Never
     /// serialized; a load binds again.
     types: Synced<TypeHandleTable>,
+    /// Derived from registered houses at construction and restore. Combat
+    /// queries have owner IDs but no access to the house registry. A house
+    /// name can differ from the name of its country. Never serialized.
+    passive_houses: Synced<std::collections::BTreeSet<InternedId>>,
     /// [`Self::serial`]; never serialized.
     serial: u64,
 }
@@ -80,6 +84,7 @@ impl StringInterner {
             to_id: Synced::default(),
             to_str: Synced::default(),
             types: Synced::default(),
+            passive_houses: Synced::default(),
             serial: next_interner_serial(),
         }
     }
@@ -90,6 +95,18 @@ impl StringInterner {
     /// ids compares it to know whose ids it holds.
     pub fn serial(&self) -> u64 {
         self.serial
+    }
+
+    pub fn bind_house_passivity(&mut self, owner: InternedId, passive: bool) {
+        if passive {
+            self.passive_houses.insert(owner);
+        } else {
+            self.passive_houses.remove(&owner);
+        }
+    }
+
+    pub fn house_is_passive(&self, owner: InternedId) -> bool {
+        self.passive_houses.contains(&owner)
     }
 
     /// Resolve the strings interned so far to their objects in `rules`, so
@@ -383,6 +400,7 @@ impl Clone for StringInterner {
             to_id: self.to_id.clone(),
             to_str: self.to_str.clone(),
             types: self.types.clone(),
+            passive_houses: self.passive_houses.clone(),
             serial: next_interner_serial(),
         }
     }
@@ -452,11 +470,13 @@ impl StringInterner {
             to_id,
             to_str,
             types,
+            passive_houses,
             serial,
         } = self;
         to_id.sync_into(&mut mirror.to_id);
         to_str.sync_into(&mut mirror.to_str);
         types.sync_into(&mut mirror.types);
+        passive_houses.sync_into(&mut mirror.passive_houses);
         mirror.serial = *serial;
     }
 }

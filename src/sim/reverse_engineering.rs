@@ -24,7 +24,6 @@
 //! No arm draws random numbers, writes a timer or detaches anything; the
 //! Tag events may run trigger actions.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::TechnoTypeReference;
@@ -72,7 +71,7 @@ pub(crate) fn ares_entered_grinder(
         return;
     };
     let victim_owner = entity.owner();
-    let vehicle = entity.category() == EntityCategory::Unit;
+    let vehicle = entity.category().is_unit();
     let Some(victim_type) = interner.object_type(entity.type_ref(), rules) else {
         return;
     };

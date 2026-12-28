@@ -378,6 +378,120 @@ fn exercise(
 }
 
 #[test]
+fn offline_profile_checks_the_saved_digest_before_rebuilding_terrain() {
+    use crate::rules::personal_rules::{MatchCheatProfile, PersonalRules};
+    use crate::rules::process_owner::NativeScenarioRulesPrefix;
+    use crate::sim::snapshot::migration::migrate_named;
+    use crate::sim::snapshot::player_restore::rules_after_loads;
+
+    crate::test_fixture::on_game_stack(|| {
+        let directory = TestDirectory::new("profile-terrain");
+        let mut assets = theater_assets(&directory);
+        let original = migrate_named(fixture("v0.4.0"), "fixture").unwrap();
+        let mut snapshot = GameSnapshot::load_with_resources(&original).unwrap();
+        let view = snapshot.take_local_view().unwrap();
+        let donor = snapshot.take_scenario_resources().unwrap();
+        let sim = snapshot.into_simulation_for_test();
+        let player = sim.session().current_house().unwrap();
+        let seat = sim
+            .houses()
+            .order()
+            .iter()
+            .position(|&id| id == player)
+            .unwrap();
+        let profile = MatchCheatProfile::approve(
+            seat.try_into().unwrap(),
+            sim.interner().resolve(player).to_owned(),
+            2,
+            0,
+            1,
+        )
+        .unwrap();
+        let mut owner = fixture_owner();
+        owner.use_personal_rules(PersonalRules::default().with_match_cheat(profile.clone()));
+        let (mut fresh, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        // A type first discovered in the map gets its occupation list on load.
+        owner
+            .find_or_allocate_map_terrain_type("MAPTREE", &mut fresh)
+            .unwrap()
+            .unwrap();
+        let rules = rules_after_loads(&owner, &fresh, 0, &assets, "TEMPERATE").unwrap();
+        assert!(
+            !rules
+                .terrain_object_type_case_insensitive("MAPTREE")
+                .unwrap()
+                .has_occupy_list()
+        );
+        let hash = rules.simulation_config_hash();
+        let resources = SimResources::new(rules);
+        let saved = SavedScenarioResourcesRef::capture(
+            &resources,
+            owner.saved_scenario_rules().unwrap(),
+            owner.fixed_art().content_hash(),
+            donor.terrain().clone(),
+            donor.map().clone(),
+        );
+        let bytes = GameSnapshot::save_validated_with_presentation(
+            &sim,
+            donor.map().map_hash(),
+            hash,
+            "With map terrain",
+            123,
+            &[],
+            &[],
+            None,
+            None,
+            Some(&view),
+            Some(&saved),
+        )
+        .unwrap();
+        let mut load = |bytes: &[u8]| {
+            assets.prepare_saved_load(|assets| {
+                StagedPlayerSave::load(bytes, SimDrivers::NONE)?.prepare_world(
+                    None,
+                    &MainRng::new(1),
+                    &owner,
+                    &TileVariantSelectorCache::default(),
+                    assets,
+                )
+            })
+        };
+        let mut old = GameSnapshot::load_with_resources(&bytes).unwrap();
+        let convert = |snapshot: &GameSnapshot| {
+            let previous = snapshot
+                .serialize_previous_for_test(0xA26B_8549, &[])
+                .unwrap()
+                .unwrap();
+            migrate_named(previous, "Converted terrain").unwrap()
+        };
+        for input in [bytes, convert(&old)] {
+            let loaded = load(&input).expect("an approved profile survives terrain binding");
+            let rules = &loaded.resources.rules;
+            assert_eq!(rules.match_cheat(), Some(&profile));
+            assert!(
+                rules
+                    .terrain_object_type_case_insensitive("MAPTREE")
+                    .unwrap()
+                    .has_occupy_list()
+            );
+            assert_ne!(rules.simulation_config_hash(), hash);
+        }
+        old.rules_hash ^= 1;
+        assert!(matches!(
+            load(&convert(&old)),
+            Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { found, .. }))
+                if found == old.rules_hash
+        ));
+    });
+}
+
+#[test]
 fn ra2_save_with_unbound_impact_hash_restores_the_current_animation() {
     crate::test_fixture::on_game_stack(|| {
         // The pre-fix RA2 writer used the same empty construction receipt as YR.

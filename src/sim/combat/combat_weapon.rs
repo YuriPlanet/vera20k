@@ -164,6 +164,7 @@ impl TechnoKind {
 /// read from the attacker's `ObjectType` separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttackerFacts {
+    pub owner: InternedId,
     pub kind: TechnoKind,
     pub veterancy: u16,
     /// `TechnoClass+0x138 CurrentWeaponNumber` — the gunner slot. Constructor
@@ -219,6 +220,34 @@ pub enum TargetFlight<'a> {
 }
 
 impl TargetFlight<'_> {
+    fn admits_house(
+        self,
+        flags: crate::rules::phobos_shields::AffectedHouse,
+        owner: InternedId,
+        allied: bool,
+    ) -> bool {
+        use crate::rules::phobos_shields::AffectedHouse;
+        if flags == AffectedHouse::ALL {
+            return true;
+        }
+        match self {
+            Self::Live { entity, interner, .. }
+            | Self::InQuery { entity, interner, .. } => {
+                if entity.owner() == owner {
+                    return flags.contains(AffectedHouse::OWNER);
+                }
+                if flags.contains(AffectedHouse::NEUTRAL)
+                    && interner.house_is_passive(entity.owner())
+                {
+                    return true;
+                }
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Supplied { .. } => {}
+        }
+        flags.contains(if allied { AffectedHouse::ALLIES } else { AffectedHouse::ENEMIES })
+    }
+
     fn high(self) -> bool {
         match self {
             Self::Live {
@@ -892,7 +921,9 @@ pub fn passive_scan_class_bits<'r>(
     get_weapon: impl Fn(i32) -> Option<&'r WeaponType>,
 ) -> u32 {
     let slot_bits = |index| get_weapon(index).map_or(0, |weapon| weapon_class_bits(rules, weapon));
-    if attacker.kind == TechnoKind::Unit && obj.turret_count > 0 && !obj.is_gattling {
+    if obj.uses_multi_weapon(rules.phobos()) {
+        (0..obj.multi_weapon_select_count() as i32).fold(0, |bits, i| bits | slot_bits(i))
+    } else if attacker.kind == TechnoKind::Unit && obj.turret_count > 0 && !obj.is_gattling {
         slot_bits(attacker.current_weapon_number)
     } else {
         let crew_air = attacker.is_occupied_building
@@ -927,7 +958,11 @@ pub fn verses_is_zero(warhead: Option<&WarheadType>, armor: ArmorId) -> bool {
 }
 
 /// Class overrides and base-ladder arms whose answer never reads the target.
-fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -> Option<i32> {
+fn target_independent_weapon_index(
+    phobos: bool,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+) -> Option<i32> {
     match attacker.kind {
         TechnoKind::Infantry if obj.deploy_fire => {
             return Some(if attacker.deploy_fire_active {
@@ -942,8 +977,9 @@ fn target_independent_weapon_index(obj: &ObjectType, attacker: &AttackerFacts) -
         _ => {}
     }
     // A @ 0x006F333B: turreted non-gattling types fire the gunner slot,
-    // unconditionally (`-1` collapses to 0).
-    if obj.turret_count > 0 && !obj.is_gattling {
+    // unconditionally (`-1` collapses to 0), unless Phobos `MultiWeapon=yes`
+    // owns weapon selection.
+    if obj.turret_count > 0 && !obj.is_gattling && !obj.uses_multi_weapon(phobos) {
         return Some(if attacker.current_weapon_number == -1 {
             0
         } else {
@@ -977,8 +1013,11 @@ pub fn fixed_weapon_index_with_slots(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker) {
         return Some(index);
+    }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
     }
     // Arms C/D/E: without both weapons or with a NeverUse secondary,
     // `techno_what_weapon_should_i_use` always returns 0.
@@ -1021,8 +1060,11 @@ pub(super) fn fixed_weapon_index_for_target(
     if attacker.is_occupied_building && attacker_obj.is_battle_bunker() {
         return None;
     }
-    if let Some(index) = target_independent_weapon_index(attacker_obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker) {
         return Some(index);
+    }
+    if attacker_obj.uses_multi_weapon(rules.phobos()) {
+        return None;
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
     let primary = secondary.and_then(|_| {
@@ -1054,10 +1096,166 @@ pub fn what_weapon_should_i_use<'r>(
     {
         return BUNKER_AIR_WEAPON;
     }
-    if let Some(index) = target_independent_weapon_index(obj, attacker) {
+    if let Some(index) = target_independent_weapon_index(rules.phobos(), obj, attacker) {
         return index;
     }
+    if obj.uses_multi_weapon(rules.phobos()) {
+        return select_multi_weapon(rules, obj, attacker, target, get_weapon);
+    }
     techno_what_weapon_should_i_use(rules, obj, attacker, target, get_weapon)
+}
+
+/// Phobos `TechnoExt::PickWeaponIndex` for `MultiWeapon=yes` types: evaluates
+/// slots `0..MultiWeapon.SelectCount`, honoring `MultiWeapon.IsSecondary`,
+/// projectile AA/AG admission, warhead verses, and target-filter gates.
+fn select_multi_weapon<'r>(
+    rules: &'r RuleSet,
+    obj: &ObjectType,
+    attacker: &AttackerFacts,
+    target: Option<&TargetFacts>,
+    mut get_weapon: impl FnMut(i32) -> Option<&'r WeaponType>,
+) -> i32 {
+    let select_count = obj.multi_weapon_select_count();
+    if select_count == 0 {
+        return 0;
+    }
+    let Some(target) = target else {
+        return 0;
+    };
+    if let Some(slot) = attacker.open_transport_weapon {
+        return slot;
+    }
+    if rules.ares()
+        && obj.ammo >= 0
+        && let Some(slot) = obj.techno_combat().ammo().no_ammo_weapon(attacker.ammo)
+    {
+        return slot;
+    }
+
+    let target_high_flying = target.techno().is_some_and(TargetFacts::is_high_flying);
+    let secondary_only = match *target {
+        TargetFacts::Cell {
+            land_type,
+            tile_in_water_set,
+            bridge_flag,
+            ..
+        } => {
+            let on_land = land_type != LandType::Water.as_index() && !tile_in_water_set;
+            (on_land || (bridge_flag && obj.naval)) && obj.land_targeting == 2
+        }
+        TargetFacts::Techno {
+            flight,
+            on_bridge,
+            cell_land_type,
+            ..
+        } => {
+            let on_water = !flight.high()
+                && !on_bridge
+                && (cell_land_type == LandType::Water.as_index()
+                    || cell_land_type == LandType::Beach.as_index());
+            let naval_secondary = on_water && select_naval_targeting_weapon(obj, Some(target)) == 1;
+            (attacker.kind == TechnoKind::Building && attacker.is_overpowered_building)
+                || (attacker.kind == TechnoKind::Aircraft && attacker.aircraft_spawn_collision)
+                || naval_secondary
+                || (!flight.high() && !on_water && obj.land_targeting == 2)
+        }
+        TargetFacts::Terrain => false,
+    };
+
+    let mut first_primary: Option<i32> = None;
+    let mut first_secondary: Option<i32> = None;
+
+    for idx in 0..select_count as i32 {
+        let Some(weapon) = get_weapon(idx) else {
+            continue;
+        };
+        if weapon.never_use {
+            continue;
+        }
+        let is_secondary = obj.multi_weapon_is_secondary(idx);
+        if secondary_only && !is_secondary {
+            continue;
+        }
+        let proj_ok = if target_high_flying {
+            projectile_aa(rules, weapon)
+        } else {
+            rules
+                .weapon_projectile(weapon)
+                .map_or(true, |proj| proj.ag)
+        };
+        if !proj_ok {
+            continue;
+        }
+        if let TargetFacts::Techno {
+            obj: target_obj,
+            kind,
+            flight,
+            is_ally,
+            ..
+        } = target
+        {
+            if let Some(warhead) = rules.weapon_warhead(weapon) {
+                if warhead.airstrike {
+                    if !airstrike_secondary_selected(true, warhead, target_obj, *kind) {
+                        continue;
+                    }
+                } else if warhead.electric_assault {
+                    if !(*kind == TechnoKind::Building && *is_ally && target_obj.overpowerable) {
+                        continue;
+                    }
+                } else if !warhead.mind_control
+                    && !warhead.temporal
+                    && !warhead.ivan_bomb
+                    && verses_is_zero(Some(warhead), target.armor_for(Some(warhead)))
+                {
+                    continue;
+                }
+            }
+            if !weapon.skip_weapon_picking() {
+                let target_kind = match kind {
+                    TechnoKind::Building => crate::rules::phobos_crit::AffectedTarget::BUILDING,
+                    TechnoKind::Infantry => crate::rules::phobos_crit::AffectedTarget::INFANTRY,
+                    TechnoKind::Unit => crate::rules::phobos_crit::AffectedTarget::UNIT,
+                    TechnoKind::Aircraft => crate::rules::phobos_crit::AffectedTarget::AIRCRAFT,
+                };
+                if weapon.weapon_targeting().can_target.bits() & target_kind.bits() == 0 {
+                    continue;
+                }
+                if !flight.admits_house(weapon.can_target_houses(), attacker.owner, *is_ally) {
+                    continue;
+                }
+            }
+        } else if let TargetFacts::Cell {
+            land_type,
+            tile_in_water_set,
+            ..
+        } = *target
+            && !weapon.skip_weapon_picking()
+        {
+            let on_water = land_type == LandType::Water.as_index() || tile_in_water_set;
+            let cell_kind = if on_water {
+                crate::rules::phobos_crit::AffectedTarget::WATER
+            } else {
+                crate::rules::phobos_crit::AffectedTarget::LAND
+            };
+            if weapon.weapon_targeting().can_target.bits() & cell_kind.bits() == 0 {
+                continue;
+            }
+        }
+        if is_secondary {
+            if first_secondary.is_none() {
+                first_secondary = Some(idx);
+            }
+        } else if first_primary.is_none() {
+            first_primary = Some(idx);
+        }
+    }
+
+    if secondary_only {
+        first_secondary.unwrap_or(0)
+    } else {
+        first_primary.or(first_secondary).unwrap_or(0)
+    }
 }
 
 /// Whether the airstrike secondary is selected for a techno target.
@@ -1295,7 +1493,7 @@ pub fn resolve_selected_weapon<'a>(
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> Option<SelectedWeapon<'a>> {
-    if entity.category() != EntityCategory::Structure && !attacker.is_occupied_building {
+    if !entity.category().is_structure() && !attacker.is_occupied_building {
         let index = what_weapon_should_i_use(rules, obj, attacker, target, |index| {
             foot_weapon_type_for_index(entity, obj, index, rules)
         });
@@ -1346,7 +1544,7 @@ pub fn resolve_weapon_index_against<'a>(
     interner: &StringInterner,
     target: Option<TargetKind>,
 ) -> Option<SelectedWeapon<'a>> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         let weapon = foot_weapon_type_for_index(entity, obj, index, rules)?;
         return selected_weapon_from_type(rules, index, weapon);
     }
@@ -1444,6 +1642,7 @@ pub fn attacker_facts_with_effective_mission(
     };
     let has_attachments = entity.has_attachments();
     AttackerFacts {
+        owner: entity.owner(),
         kind,
         veterancy: entity.veterancy.rank(),
         current_weapon_number: entity.current_weapon_number(),
@@ -1506,7 +1705,7 @@ pub fn techno_target_facts<'a>(
         cell_land_type,
         submerged: target.has_attachments() && target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
-        webbable: target.category() == EntityCategory::Infantry
+        webbable: target.category().is_infantry()
             && !target_obj.is_web_immune
             && !target.is_immobilized(
                 frame,
@@ -1735,7 +1934,7 @@ fn select_weapon_index_against_in_query_resolved(
     alliances: Option<&HouseAlliances>,
 ) -> Option<i32> {
     if !(attacker.is_occupied_building && attacker_obj.is_battle_bunker())
-        && let Some(index) = target_independent_weapon_index(attacker_obj, attacker)
+        && let Some(index) = target_independent_weapon_index(rules.phobos(), attacker_obj, attacker)
     {
         return Some(index);
     }
@@ -1946,7 +2145,7 @@ fn bunker_air_weapon<'r>(
 /// building's own Primary/Secondary ([`ObjectType::occupants_fire`]).
 #[inline]
 pub fn is_occupied(entity: &GameEntity, obj: &ObjectType) -> bool {
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && obj.can_be_occupied
         && obj.occupants_fire()
         && entity.has_attachments()
@@ -2127,7 +2326,7 @@ pub fn get_weapon<'r>(
     rules: &'r RuleSet,
     interner: &StringInterner,
 ) -> Option<&'r WeaponType> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     get_weapon_record(entity, obj, index, entities, rules, interner)?.weapon(rules)
@@ -2145,7 +2344,7 @@ pub fn get_weapon_against<'r>(
     interner: &StringInterner,
     target: Option<TargetKind>,
 ) -> Option<&'r WeaponType> {
-    if entity.category() != EntityCategory::Structure && index != BUNKER_AIR_WEAPON {
+    if !entity.category().is_structure() && index != BUNKER_AIR_WEAPON {
         return foot_weapon_type_for_index(entity, obj, index, rules);
     }
     weapon_record_against(entity, obj, index, entities, rules, interner, target)?.weapon(rules)
@@ -2206,7 +2405,7 @@ fn weapon_record_for_armor<'r>(
             .then(|| bunker_air_weapon(entity, entities, rules, interner, armor()))
             .flatten();
     }
-    if entity.category() == EntityCategory::Structure {
+    if entity.category().is_structure() {
         let upgrades = entity.building_upgrades();
         for &kind in upgrades
             .types()
@@ -2255,7 +2454,7 @@ fn weapon_record_for_armor<'r>(
     // his normal gun. Resolve per shooter at the GetFLH 0x006F3B28 read so
     // infantry sharing a type cannot overwrite each other's muzzle position.
     if rules.kratos()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && !obj.fearless
         && let Some(infantry) = entity.infantry
         && (0..=1).contains(&index)
@@ -2273,8 +2472,40 @@ mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
 
+    #[test]
+    fn multi_weapon_house_masks_distinguish_owner_ally_enemy_and_neutral() {
+        use crate::rules::phobos_shields::AffectedHouse as H;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[Countries]\n0=Americans\n1=Neutral\n[Neutral]\nMultiplayPassive=yes\n",
+        )).unwrap();
+        let mut interner = StringInterner::default();
+        let owner = interner.intern("Americans");
+        let passive = interner.intern("Civilians");
+        interner.bind_house_passivity(passive, rules.country_multiplay_passive("Neutral"));
+        let mut unit = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
+        let flight = |entity| TargetFlight::Live {
+            entity,
+            status: Default::default(),
+            terrain: None,
+            rules: &rules,
+            interner: &interner,
+        };
+        unit.set_owner_for_test(owner);
+        let target = flight(&unit);
+        assert!(target.admits_house(H::OWNER, owner, true));
+        assert!(!target.admits_house(H::ALLIES, owner, true));
+        assert!(target.admits_house(H::ALLIES, passive, true));
+        assert!(!target.admits_house(H::OWNER, passive, true));
+        assert!(target.admits_house(H::ENEMIES, passive, false));
+        assert!(!target.admits_house(H::NEUTRAL, passive, false));
+        let mut neutral = GameEntity::test_default(2, "MTNK", "Neutral", 6, 5);
+        neutral.set_owner_for_test(passive);
+        assert!(flight(&neutral).admits_house(H::NEUTRAL, owner, false));
+    }
+
     fn facts(kind: TechnoKind) -> AttackerFacts {
         AttackerFacts {
+            owner: InternedId::from_index(0),
             kind,
             veterancy: 0,
             current_weapon_number: 0,

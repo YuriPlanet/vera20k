@@ -278,14 +278,18 @@ impl Face<'_> {
             Some(Hit::More(_)) => "More orders",
             _ => status,
         };
-        // The title stays put when a short status gives way to a hover hint.
+        // Anchor the title on the left and the hint on the right. Either
+        // can use the other's spare space before a long name has to be cut.
         let end = l.toggle_rect().x - 7.;
-        let title_width = ((end - x - 16.) * 0.60).round();
-        let status_width = (end - x - title_width - 16.).min(self.font.text_width(message) as f32);
+        let title = name.to_uppercase();
+        let available = end - x - 18.;
+        let title_width = self.font.text_width(&title) as f32;
+        let status_width = (self.font.text_width(message) as f32)
+            .min((available - title_width).max((available * 0.4).round()));
         let lamp = end - status_width - 10.;
         self.text(
-            box_at(x, y, title_width, 18.),
-            &name.to_uppercase(),
+            box_at(x, y, available - status_width, 18.),
+            &title,
             YELLOW,
             0.,
         );
@@ -502,6 +506,11 @@ impl Face<'_> {
         self.bezel(box_at(l.inset(), y, w, h), group, None);
         let below = if l.expanded { l.footer() } else { y + h + 9. };
         let hp = format!("{} / {}", group.health, group.strength);
+        let hp = if self.font.text_width(&hp) as f32 > w {
+            format!("{}/{}", group.health, group.strength)
+        } else {
+            hp
+        };
         self.label(
             box_at(l.inset(), below, w, if l.expanded { 21. } else { 15. }),
             &hp,
@@ -563,8 +572,8 @@ impl Face<'_> {
         }
     }
 
-    /// Fit the labels together so narrower windows never squeeze just one
-    /// command. Drawing and pointer routing share each key's rectangle.
+    /// Keep columns, shortcuts and click targets aligned. On a narrow
+    /// drawer only the label that needs the shorter wording changes.
     fn order_row(
         &mut self,
         row: &[Command],
@@ -573,28 +582,22 @@ impl Face<'_> {
         y: f32,
         active: impl Fn(Command) -> bool,
     ) {
-        let layout = self.layout;
-        let key = |i| layout.key_row(left, right, y, i, row.len());
-        let font = self.font;
-        let fit = font
-            .first_fit(|font| {
-                row.iter()
-                    .enumerate()
-                    .all(|(i, command)| font.text_width(command.label()) as f32 + 6. <= key(i).w)
-            })
-            .unwrap_or_else(|tightest| tightest);
-        font.fitted(fit, |_| {
-            for (i, &command) in row.iter().enumerate() {
-                self.soft_key(
-                    key(i),
-                    Hit::Order(command),
-                    self.hover,
-                    command.label(),
-                    active(command),
-                    true,
-                );
-            }
-        });
+        for (i, &command) in row.iter().enumerate() {
+            let key = self.layout.key_row(left, right, y, i, row.len());
+            let label = if self.font.text_width(command.label()) as f32 + 6. <= key.w {
+                command.label()
+            } else {
+                command.short_label()
+            };
+            self.soft_key(
+                key,
+                Hit::Order(command),
+                self.hover,
+                label,
+                active(command),
+                true,
+            );
+        }
     }
 
     fn fuel_building(&mut self, group: &Group, kind: FuelBuilding, dragging: bool) {
@@ -828,7 +831,11 @@ impl Face<'_> {
         }
         let pages = count.div_ceil(slots);
         *page = (*page).min(pages - 1);
-        let y = if l.expanded { l.content_y() } else { 23. };
+        let y = if l.expanded {
+            l.content_y()
+        } else {
+            l.grip_y() + 22.
+        };
         let available = l.footer() - y - 7.;
         if paged {
             for (x, go, label) in [
@@ -917,9 +924,14 @@ impl Face<'_> {
         if let Some((range, count)) = display.returns {
             let y = (l.content_y() + l.order_y()) * 0.5;
             self.fill(left, y - 2., span, 1., RULE);
+            let distance = if range.fract() == 0. {
+                format!("{range}")
+            } else {
+                format!("{range:.1}")
+            };
             self.label(
                 box_at(left, y, span * 0.5, 21.),
-                &format!("Range {range} cells"),
+                &format!("Range {distance} cells"),
                 ICE,
             );
             self.label(
@@ -941,7 +953,7 @@ impl Face<'_> {
         let labels = [
             "Auto",
             "Spin",
-            "Forward",
+            "Air Track",
             "Hold",
             "Scan once",
             &width,
@@ -1011,7 +1023,7 @@ impl Face<'_> {
             let group = &readout.group;
             let status = match self.hover {
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Auto)))) => "Auto track",
-                Some(Hit::Radar(Key::Order(Order::Mode(Mode::Forward)))) => "Follow hull",
+                Some(Hit::Radar(Key::Order(Order::Mode(Mode::AirTrack)))) => "Track aircraft",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Hold)))) => "Drag to aim",
                 Some(Hit::Radar(Key::Order(Order::Mode(Mode::Spin)))) => "Keep turning",
                 Some(Hit::Radar(Key::Order(Order::Scan))) if group.ready > 0 => "One full turn",
@@ -1021,6 +1033,11 @@ impl Face<'_> {
                 Some(Hit::Radar(Key::Level)) => "Auto tilt",
                 Some(Hit::Radar(Key::Raise)) => "Tilt up",
                 Some(Hit::Radar(Key::Lower)) => "Tilt down",
+                _ if group.air && group.count == 1 => match readout.tracker.air_track_count() {
+                    3 => "Air track 3/3",
+                    2 => "Air track 2/3",
+                    _ => "Air track 1/3",
+                },
                 _ if group.air => "Air track",
                 _ => group.status(readout.tracker),
             };
