@@ -412,9 +412,14 @@ pub fn dispatch_sim_sound_events_gated(
                     sub_y,
                     world_z_leptons,
                 );
-                GameSoundEvent::VocAt {
-                    sound_id,
-                    source: Some(SoundSource::new((sx, sy), (rx, ry))),
+                let source = SoundSource::new((sx, sy), (rx, ry));
+                if audible_to.is_some() {
+                    GameSoundEvent::OwnCue { sound_id, source }
+                } else {
+                    GameSoundEvent::VocAt {
+                        sound_id,
+                        source: Some(source),
+                    }
                 }
             }
             SimSoundEvent::TacticalVocAt {
@@ -2162,6 +2167,44 @@ mod tests {
         );
     }
 
+    /// A sound for one player alone, such as the repair wrench's click, reaches
+    /// them as a cue of their own; one for everybody is part of the battle.
+    #[test]
+    fn a_sound_for_one_player_alone_is_their_own_cue() {
+        use crate::sim::house_state::HouseState;
+
+        let rules = dispatch_rules();
+        let mut sim = Simulation::new();
+        let player = sim.intern("Americans");
+        sim.register_house(HouseState::new(player, 0, Some(player), true, 0, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(player));
+        for (audible_to, own) in [(Some([player, player]), true), (None, false)] {
+            let mut output = SoundEventQueue::new();
+            dispatch_sim_sound_events(
+                [SimSoundEvent::VocAt {
+                    sound_id: crate::rules::ruleset::SoundName::Static("Click"),
+                    audible_to,
+                    rx: 3,
+                    ry: 4,
+                    sub_x: SimFixed::from_num(128),
+                    sub_y: SimFixed::from_num(128),
+                    world_z_leptons: 0,
+                }],
+                sim.client_world(),
+                &rules,
+                Some("Americans"),
+                &mut |_| panic!("a click has no radar gate"),
+                &mut output,
+                None,
+            );
+            let events = output.drain();
+            assert_eq!(events.len(), 1);
+            assert_eq!(matches!(events[0], GameSoundEvent::OwnCue { .. }), own);
+            assert_eq!(events[0].source().map(|place| place.cell()), Some((3, 4)));
+        }
+    }
+
     /// `SuperClass::Launch` cases 1, 9 and 11 against the captured
     /// `iron_curtain_launch`, `genetic_launch` and `psychic_launch` lines.
     /// Case 0's branch-dependent order is exercised through the actual order above.
@@ -2520,7 +2563,7 @@ mod tests {
             output
                 .drain()
                 .iter()
-                .any(|e| matches!(e, GameSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == name))
+                .any(|e| e.sound_id(Some(rules.sound_names())) == name)
         };
 
         // Before scenario start, unseated All-view stays silent.

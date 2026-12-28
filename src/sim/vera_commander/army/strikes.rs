@@ -1236,6 +1236,9 @@ pub(super) fn lead_navy(
                 ));
             }
             state.naval_target = Some(id);
+            if tuning.next_gen && tuning.multi_tactics {
+                escorts::advance(sim, view, profiles, state, orders, naval, &BTreeMap::new(), water);
+            }
             let center = centroid(naval).unwrap_or(from);
             if distance_sq(center, water) <= 12 * 12
                 && let Some(contact) = view.contact(id)
