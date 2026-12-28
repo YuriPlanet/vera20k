@@ -730,6 +730,108 @@ fn repair_ordinary_bridge(
     assert!(!crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(scene.sim(), hut_coord));
 }
 
+#[cfg(all(test, tests_scenario))]
+#[test]
+#[ignore = "requires RA2_DIR with installed retail RA2/YR assets"]
+fn crossing_map_repairs_then_parks_a_tank_on_each_deck() {
+    use crate::sim::world::bridge_orchestrator::bridge_hut_can_repair;
+    let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
+    let map = crate::test_fixture::checkout_root().join("tests/maps/multilevel-high-bridges.map");
+    let mut scene = super::driverless::load(&retail, map.to_str().unwrap(), 0).unwrap();
+    // The load template still has the gap on the lower bridge.
+    let pristine = scene.sim().resolved_terrain().unwrap().clone();
+    for point in [(20, 29), (44, 29)] {
+        assert!(bridge_hut_can_repair(scene.sim(), point));
+    }
+    for point in [(35, 20), (35, 44)] {
+        assert!(!bridge_hut_can_repair(scene.sim(), point));
+    }
+    repair_ordinary_bridge(&mut scene, (20, 29), (19, 29), &mut ordinary_repair_orders);
+    assert!(!bridge_hut_can_repair(scene.sim(), (44, 29)));
+    let owner = scene.sim().session().current_house().unwrap();
+    let name = scene.sim().resolve(owner).to_owned();
+    let mut parked = Vec::new();
+    for (x, y, level) in [(32, 20, 8), (20, 32, 4)] {
+        let runtime = &mut scene.runtime;
+        let rules = &runtime.resources.rules;
+        let id = runtime
+            .simulation
+            .spawn_object_with_overlay_registry(
+                "MTNK",
+                &name,
+                x,
+                y,
+                0,
+                rules,
+                rules.overlay_registry(),
+            )
+            .unwrap();
+        let order = Command::MoveToDeck {
+            entity_id: id,
+            target_rx: 32,
+            target_ry: 32,
+            level,
+        };
+        let record = scene
+            .sim()
+            .encode_megamission_record(owner, &order)
+            .unwrap();
+        let pending = CommandEnvelope::new(
+            owner,
+            scene.sim().session().tick() + 1,
+            Command::SynchronizedRecord { record },
+        );
+        scene.runtime.simulation.queue_commands(vec![pending]);
+        let mut resumed = false;
+        for _ in 0..600 {
+            let due = scene.runtime.simulation.take_due_commands();
+            scene
+                .runtime
+                .advance_frame(
+                    &due,
+                    SIM_TICK_MS,
+                    crate::sim::world::TickLane::Ordinary,
+                    &mut crate::sim::world::FrameEffects::default(),
+                )
+                .unwrap();
+            // Reload on the approach while the upper tank is parked.
+            // Rebuilding from the map must retain both the repair and the
+            // lower order, even though the upper deck is the XY default.
+            if level == 4 && !resumed && scene.sim().entities().on_bridge(id) {
+                let bytes = save_scene(&scene, "crossing-approach");
+                scene.runtime.simulation = restored_retail(&scene, &pristine, &bytes);
+                let actor = scene.sim().entities().get(id).unwrap();
+                assert_eq!(
+                    actor.navigation.nav_com().unwrap().deck_level_at((32, 32)),
+                    Some(4)
+                );
+                assert!(!bridge_hut_can_repair(scene.sim(), (20, 29)));
+                resumed = true;
+            }
+            let actor = scene.sim().entities().get(id).unwrap();
+            if (actor.position.rx(), actor.position.ry()) == (32, 32)
+                && actor.navigation.nav_com().is_none()
+            {
+                break;
+            }
+        }
+        assert!(level == 8 || resumed);
+        parked.push((id, level));
+        for &(tank, z) in &parked {
+            let actor = scene.sim().entities().get(tank).unwrap();
+            let p = actor.position;
+            assert_eq!(
+                (p.rx(), p.ry(), i16::from(p.z())),
+                (32, 32, z),
+                "tank {tank} nav {:?}",
+                actor.navigation.nav_com()
+            );
+            assert!(scene.sim().entities().on_bridge(tank));
+            assert!(actor.navigation.nav_com().is_none());
+        }
+    }
+}
+
 fn assert_repaired_ground_row(
     scene: &HeadlessScenario,
     width: std::ops::RangeInclusive<u16>,
