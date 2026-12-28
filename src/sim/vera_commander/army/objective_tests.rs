@@ -1877,3 +1877,39 @@ fn two_escorts_share_one_formation_move() {
         .collect();
     assert_eq!(units, vec![2, 3]);
 }
+
+#[test]
+fn a_long_march_does_not_use_up_the_wait_before_contact() {
+    let f = Field::new();
+    let units = (1..=12).map(|id| Own {
+        cell: if id <= 6 { (20,12) } else { (20,28) }, ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(f.enemy(50,"TOWER",(35,20),500));
+    let mut state = ArmyState { step: (27,20), step_frame: 400, ..Default::default() };
+    let run = |v:&View, state:&mut ArmyState| {
+        let mut orders = Orders::new(v.owner,1,v.frame);
+        staging::regroup(&f.sim,v,&f.profiles,state,&mut orders,&v.army().collect::<Vec<_>>(),(20,20))
+    };
+    assert!(run(&view,&mut state));
+    assert_eq!(state.assembly.unwrap().started, 1000);
+    view.frame += 180;
+    assert!(!run(&view,&mut state));
+    assert!(state.assembly.unwrap().released);
+}
+
+#[test]
+fn an_artillery_column_forms_before_its_own_first_salvo() {
+    let f = Field::new();
+    let units = (1..=12).map(|id| Own {
+        cell: if id <= 6 { (20,12) } else { (20,28) },
+        type_id: if id == 1 { f.key("ARTYTRUCK") } else { f.key("TANK") },
+        ..f.tank(id)
+    }).collect();
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(f.enemy(50,"FACTORY",(42,20),500));
+    let mut state = ArmyState { step: (27,20), step_frame: 400, ..Default::default() };
+    let mut orders = Orders::new(view.owner,1,view.frame);
+    assert!(staging::regroup(&f.sim,&view,&f.profiles,&mut state,&mut orders,
+        &view.army().collect::<Vec<_>>(),(20,20)));
+}
