@@ -273,6 +273,9 @@ enum NetworkPhase {
         join_queue: bool,
         /// A kept WOL co-op room is seating the same partner again.
         cooperative_rematch_seat: bool,
+        /// VERA's online host: what its last start drew for the Random picks
+        /// ([`MatchSession::undo_wol_start`]).
+        start_draw: Option<Box<start::StartDraw>>,
     },
     Frozen {
         startup: Arc<crate::app::match_bootstrap::PreparedNetworkStartup>,
@@ -733,6 +736,7 @@ impl MatchSession {
             people_limit: NETWORK_PLAYER_SLOT_COUNT as u8,
             join_queue: several_observers,
             cooperative_rematch_seat: false,
+            start_draw: None,
             launch,
             admission,
             vacancies: [NetworkVacancy::Open; NETWORK_PLAYER_SLOT_COUNT],
