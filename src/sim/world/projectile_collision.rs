@@ -234,7 +234,7 @@ impl ProjectileCollisionWorld<'_> {
                             distance: self
                                 .target_distance(location, projectile.target())
                                 .expect("represented impact target"),
-                            building_offset: target.category() == EntityCategory::Structure
+                            building_offset: target.category().is_structure()
                                 && object_type
                                     .is_some_and(|kind| kind.target_coord_offset() != [0; 3]),
                         }
@@ -626,7 +626,7 @@ impl ProjectileCollisionWorld<'_> {
         let (location, building) = match target {
             ProjectileTarget::Entity(id) => {
                 let target = self.entities.get(id)?;
-                let building = (target.category() == EntityCategory::Structure)
+                let building = (target.category().is_structure())
                     .then(|| self.interner.object_type(target.type_ref(), self.rules))
                     .flatten()
                     .map(|kind| {
@@ -1173,7 +1173,7 @@ mod tests {
                     coord(target, "coord", [640, 640, 500]),
                     category,
                 );
-                let name = if category == EntityCategory::Structure {
+                let name = if category.is_structure() {
                     "BUILD"
                 } else if target["rocket"].as_bool().unwrap_or(false) {
                     if target["dmisl"].as_bool().unwrap_or(false) {
@@ -1191,7 +1191,7 @@ mod tests {
                     .get_mut_with_status_for_test(2)
                     .unwrap();
                 entity.set_type_ref_for_test(type_ref);
-                if category == EntityCategory::Structure {
+                if category.is_structure() {
                     // Construction stamps the type's ART `Foundation=`.
                     entity
                         .seldom
@@ -1399,7 +1399,7 @@ mod tests {
             .unwrap();
             // Construction stamps the type's foundation on each building.
             for entity in sim.substrate.entities.values_mut() {
-                if entity.category() == EntityCategory::Structure {
+                if entity.category().is_structure() {
                     entity
                         .seldom
                         .type_facts

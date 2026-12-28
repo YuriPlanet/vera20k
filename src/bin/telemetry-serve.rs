@@ -250,7 +250,7 @@ fn stroll(sim: &mut Simulation, tick: u64, targets: &mut HashMap<u64, (f32, f32)
     let walkers: Vec<(u64, f32, f32)> = sim
         .entities()
         .values()
-        .filter(|entity| entity.category() != EntityCategory::Structure)
+        .filter(|entity| !entity.category().is_structure())
         .map(|entity| {
             let position = &entity.position;
             (

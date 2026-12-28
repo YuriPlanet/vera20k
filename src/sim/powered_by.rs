@@ -609,7 +609,7 @@ fn ares_disable_emp_effect2(
         .is_some_and(|object| object.radar || object.spy_sat);
     let mut has_power = ares_is_powered(&substrate.entities, &*interner, &*houses, id, rules)
         && ares_is_operated(&substrate.entities, &*interner, id, rules);
-    if category == EntityCategory::Structure {
+    if category.is_structure() {
         has_power = has_power
             && building_operational_state(
                 &substrate.entities,
@@ -647,7 +647,7 @@ fn ares_disable_emp_effect2(
     if !has_power || !substrate.entities.is_offline(id) {
         return;
     }
-    let focus = (category == EntityCategory::Structure).then(|| {
+    let focus = (category.is_structure()).then(|| {
         substrate
             .entities
             .get(id)

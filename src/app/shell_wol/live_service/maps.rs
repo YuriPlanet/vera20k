@@ -767,6 +767,12 @@ impl Transfers {
         true
     }
 
+    /// Whether the last step ended without a request, so the next can start
+    /// at once.
+    pub fn next_step_ready(&self) -> bool {
+        self.transfer.is_none() && self.next_resource.is_some()
+    }
+
     /// A previous attempt can finish its cache lookup or install after a new
     /// attempt has already started on this connection.
     fn transfer_for_response(&self, generation: u64) -> Option<&Transfer> {
@@ -1039,6 +1045,49 @@ mod tests {
         });
         assert_eq!(session.network_map_status(local), Some(1));
         assert!(!service.local_options_ready(&session, None));
+    }
+
+    #[test]
+    fn rules_held_here_lead_straight_to_the_map_check_a_guest_reports() {
+        use crate::assets::asset_manager::{
+            AssetManager, MediaArchiveMode, test_support::audio_test_install,
+        };
+        let (mut session, pin) = battle_room(false);
+        let fixture = crate::test_fixture::json("tests/fixtures/lobby/official_ruleset.json");
+        let bytes = fixture["pack"].as_str().unwrap().as_bytes();
+        let pack = pin.verify_download(bytes, "MPBattleMD.ini").unwrap();
+        session.accept_room_inis(Arc::new(pack)).unwrap();
+        let install = audio_test_install("rules-then-map");
+        let assets =
+            AssetManager::with_mod(install.path(), None, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        let mut process_assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        process_assets.return_from_loading(assets);
+        let (service, _, _) = super::super::completion_tests::control_service(None);
+        let mut transfers = Transfers::default();
+        transfers.select_map(
+            Key {
+                host: false,
+                rules: session.room_inis().cloned(),
+                room: "room".into(),
+                digest: "a".repeat(64),
+                total: 9,
+                effective_digest: "b".repeat(64),
+                random: None,
+            },
+            false,
+        );
+        assert_eq!(
+            transfers.next_resource.take(),
+            Some(TransferResource::Rules)
+        );
+        transfers
+            .begin_rules_resource(&service, &mut session, None, &process_assets)
+            .unwrap();
+        assert!(transfers.next_step_ready());
+        assert_eq!(transfers.next_resource, Some(TransferResource::Map));
+        // A request to the lobby or the map cache waits for its answer.
+        transfers.transfer = Some(download(TransferResource::Rules));
+        assert!(!transfers.next_step_ready());
     }
 
     #[test]

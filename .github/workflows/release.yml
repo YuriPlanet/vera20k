@@ -1187,10 +1187,10 @@ jobs:
           fi
 
   # The library tests on each platform a dev build ships, from the commit it
-  # builds. No CI runs by itself, so this is where a change first has to pass on
-  # Windows and Linux before it reaches testers. They run beside the builds,
-  # and `publish` needs them. As in the per-platform workflows, there is no
-  # retail game data here: retail-data tests print SKIPPED and pass.
+  # builds. nightly-tests.yml runs the same ones on main once a day; here they
+  # have to pass on the exact commit before it reaches testers. They run beside
+  # the builds, and `publish` needs them. As in the per-platform workflows, there
+  # is no retail game data here: retail-data tests print SKIPPED and pass.
   test:
     # A release republishes a tested dev build's files; only a dev build tests.
     if: inputs.promote == ''

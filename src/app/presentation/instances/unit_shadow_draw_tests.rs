@@ -1,5 +1,6 @@
 use super::super::{RenderZPolicy, SLOPE_TRANSITION_FRAMES, ZGradient, pack_voxel_z_gradient};
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::LocomotorState;
 /// Phobos `HeightShadowScaling=`: a `Fly` aircraft divides by

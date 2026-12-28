@@ -94,7 +94,11 @@
 //! - `Commanded` on each actor of a command the receiver
 //!   (EventClass::Execute 0x004C6CB0) applied, and `OrderRefused` (global)
 //!   for one it refused, player commands and module orders alike, after the
-//!   receiver in the command step (`ext_modules::orders`).
+//!   receiver in the command step (`ext_modules::orders`). The local
+//!   provisional `OrderSucceeded` (1056, global) is the one success receipt
+//!   for a command with no actor subjects (house-wide queue, place, take and
+//!   the like); actor commands never raise it, and only a StandardPlayer
+//!   seat can listen to it: `raises` answers no.
 //!
 //! Polling events (appendix 4.4): `PropertyPoll`, `HousePowerPoll` (the
 //! trigger's house's `PowerOutput` minus `PowerDrain`), `ModifierCountPoll`
@@ -148,7 +152,8 @@ use vera20k_wasm_ext::triggers::{
 };
 use vera20k_wasm_ext::triggers::{
     EVENT_CLOAKED, EVENT_COMMANDED, EVENT_DECLOAKED, EVENT_DEPLOYED, EVENT_EXPERIENCE_GAINED,
-    EVENT_ORDER_REFUSED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED, EVENT_TARGET_CHANGED,
+    EVENT_ORDER_REFUSED, EVENT_ORDER_SUCCEEDED, EVENT_PROJECTILE_INCOMING, EVENT_PROMOTED,
+    EVENT_TARGET_CHANGED,
 };
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
@@ -361,6 +366,7 @@ impl Host<'_, '_> {
             | EVENT_SUPER_WEAPON_LAUNCHED
             | EVENT_HOUSE_POWER_POLL
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
+            EVENT_ORDER_SUCCEEDED if self.is_standard_player() => TriggerScope::Global,
             // A registered module event: object or global as registered.
             EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,

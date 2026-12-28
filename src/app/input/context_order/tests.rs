@@ -24,10 +24,8 @@ fn an_all_berserk_click_follows_the_best_objects_class() {
         let id = sim
             .spawn_object(kind, "Americans", rx, 5, 0, &rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .berserk_mut()
-            .set_active_for_test(berserk);
+        sim.entities_mut_for_test()
+            .set_berserk_for_test(id, crate::sim::combat::BerserkState::for_test(berserk, 0));
         id
     };
     let gi = spawn("GI", 3, true);

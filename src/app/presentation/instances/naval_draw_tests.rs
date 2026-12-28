@@ -137,16 +137,15 @@ fn a_ships_rolled_hull_and_turret_turn_together_and_grapple_snaps() {
     });
     body_facing.snap(0x2000, 0);
     ship.barrel_facing.as_mut().unwrap().snap(0x1000, 0);
-    ship.set_rocking(Some(crate::sim::rocking::RockingState::default()));
-    ship.rocking_if_stored_mut()
-        .unwrap()
-        .set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(-0.5));
-    let current = ObjectRecord::of_test_in_with_hot(
+    let mut rocking = crate::sim::rocking::RockingState::default();
+    rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::from_num(-0.5));
+    let current = ObjectRecord::of_test_in_with_hot_and_rocking(
         &ship,
         body_facing,
         status,
         None,
         crate::rules::ruleset::RuleSet::empty_for_test(),
+        rocking,
     );
     motion.begin_draw(13, Some(0.5), 1.5);
     let mid = VehicleGeometry::read(&current, band, 13, None, None, Some(&motion), || true);

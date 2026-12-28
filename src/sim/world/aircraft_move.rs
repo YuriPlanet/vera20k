@@ -580,7 +580,7 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
             .substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() == crate::map::entities::EntityCategory::Unit)
+            .is_some_and(|entity| entity.category().is_unit())
     }
 
     fn enter_idle_mode(&mut self) {

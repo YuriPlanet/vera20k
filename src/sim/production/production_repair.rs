@@ -131,7 +131,7 @@ pub(crate) fn toggle_repair(
     let Some((entity, health)) = substrate.entities.get_mut_with_health(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return false;
     }
     match control {
@@ -220,7 +220,7 @@ pub(crate) fn engineer_repair(
         return false;
     };
     health.set(strength);
-    let is_structure = entity.category() == EntityCategory::Structure;
+    let is_structure = entity.category().is_structure();
     if let Some(est) = substrate.entities.estimated_health_mut(id) {
         est.reset(strength);
     }
@@ -295,7 +295,7 @@ fn wrench_admits(
     let Some((entity, core)) = entities.get_with_core(id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure || core.health().current() == 0 {
+    if !entity.category().is_structure() || core.health().current() == 0 {
         return false;
     }
     let Some(object) = entity_object_type(interner, entity, rules) else {

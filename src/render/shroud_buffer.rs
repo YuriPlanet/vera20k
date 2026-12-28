@@ -1997,7 +1997,7 @@ fn native_frame_index(frame: i8) -> usize {
 mod tests {
     use super::*;
     use crate::sim::intern;
-    use crate::sim::vision::apply_gap_generators;
+    use crate::sim::vision::{GapGeneratorSource, publish_gap_generator_event};
 
     #[test]
     fn mist_drift_is_continuous_across_both_periods_and_long_sessions() {
@@ -2204,11 +2204,21 @@ mod tests {
         let interner = intern::test_interner();
         let mut fog = fog_16();
         explored_block(&mut fog, victim);
-        apply_gap_generators(
+        publish_gap_generator_event(
             &mut fog,
             &Default::default(),
-            &[(gapper, 6, 6, 2)],
+            victim,
+            GapGeneratorSource {
+                stable_id: 0,
+                owner: gapper,
+                rx: 6,
+                ry: 6,
+                radius: 2,
+            },
+            true,
+            false,
             &interner,
+            &Default::default(),
         );
 
         assert_eq!(

@@ -839,6 +839,7 @@ mod tests {
         own.set_automation_allowed(true);
         let mut host_rules = HostRules::from_own(&own);
         host_rules.retail_pathfinding = true;
+        host_rules.dropship_loadout = true;
         let options = SkirmishLaunchOptions {
             bans: crate::sim::game_options::RoomBans {
                 yuri: true,

@@ -209,6 +209,14 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// Only a fixed land refinery can wait for a new construction yard.
+pub fn stationary_refinery(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.refinery
+        && !ty.naval
+        && ty.undeploys_into.is_none()
+}
+
 /// Whether `building` counts as a refinery in VERA AI rules.
 #[inline]
 pub fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
@@ -263,6 +271,7 @@ pub fn refinery_field_site(
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
+        None,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -278,6 +287,75 @@ pub fn refinery_field_site(
         field_centers,
     )
     .map(|(_, value)| value)
+}
+
+/// Only budget a new field after earlier generator orders have left the queue.
+pub fn gap_order_pending(
+    house: &crate::sim::house_state::HouseState,
+    production: &ProductionState,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let plan = house.ai_production();
+    std::iter::once(plan.building_choice())
+        .chain(plan.queued_buildings().iter().copied())
+        .any(|index| {
+            rules
+                .building_type_at(index)
+                .is_some_and(|ty| ty.gap_generator)
+        })
+        || production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, f)| {
+                f.owner() == owner
+                    && f.category().object_category()
+                        == crate::rules::object_type::ObjectCategory::Building
+                    && f.object()
+                        .map(|o| o.type_id)
+                        .into_iter()
+                        .chain(f.queue().iter().map(|q| q.type_id))
+                        .any(|id| {
+                            interner
+                                .object_type_in_category(
+                                    id,
+                                    crate::rules::object_type::ObjectCategory::Building,
+                                    rules,
+                                )
+                                .is_some_and(|ty| ty.gap_generator)
+                        })
+            })
+}
+
+pub fn gap_budget(
+    grid: &crate::sim::power_system::PowerState,
+    frame: u32,
+    money: i32,
+    cost: i32,
+    power: i32,
+) -> bool {
+    let (out, used) = grid.effective_totals();
+    !grid.has_drained_power_source()
+        && grid.blackout_remaining(frame) <= 0
+        && i64::from(money) - i64::from(cost.max(0)) >= 2500
+        && i64::from(out) - i64::from(used) + i64::from(power) >= 100
+}
+
+impl Simulation {
+    /// Planning and placement use the same search against current terrain.
+    pub fn gap_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+    ) -> Option<(i16, i16)> {
+        crate::sim::ai_base_building::gap_site(
+            &self.open_site_test(rules, owner, ty)?,
+            &self.power_states,
+            &self.ext_modules,
+        )
+    }
 }
 
 /// Pre-collected factory roster for one house, reused across repeated
@@ -306,6 +384,37 @@ impl<'a> PlayerBuildRoster<'a> {
             player_rules,
             roster,
         }
+    }
+
+    /// Can missing buildings alone unlock this product? Check the same
+    /// tech, ownership, room bans, limits and live producer as a new order.
+    pub fn prerequisites_can_unlock(
+        &self,
+        sim: &Simulation,
+        rules: &RuleSet,
+        object: &ObjectType,
+    ) -> bool {
+        use crate::sim::production::{self, CanBuild, RequirementStatus};
+        let (Some(roster), Some(house)) = (self.roster.as_ref(), sim.houses().get(&self.owner)) else {
+            return false;
+        };
+        if production::requirements_met(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.session(),
+            sim.debug_tools(), sim.houses(), rules, self.owner, house, object,
+        ) != RequirementStatus::Complete {
+            return false;
+        }
+        // With the other requirements checked, ask for just the limit
+        // and bans. The commander is still planning the prerequisites.
+        production::can_build(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, object, true, false,
+        ) == CanBuild::Yes && production::find_factory_among(
+            sim.entities(), sim.interner(), sim.type_tech_levels(), sim.production(),
+            sim.session(), sim.debug_tools(), sim.houses(), sim.trigger_runtime(),
+            sim.ext_modules(), rules, self.owner, roster, object, false, true, false,
+        ).is_some()
     }
 
     pub fn can_build(&self, sim: &Simulation, rules: &RuleSet, object: &ObjectType) -> bool {
@@ -626,7 +735,7 @@ impl Simulation {
 /// Whether one of the commander's own structures counts for Short Game.
 pub fn sustains_base(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
     sim.entities().get(id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && entity.tracking_facts().sustains_base(rules.ares_form())
     })
 }
@@ -734,7 +843,7 @@ pub(crate) fn report_enemy_loss(
     let Some((victim, status)) = entities.get_with_status(id) else {
         return;
     };
-    let building = victim.category() == crate::map::entities::EntityCategory::Structure;
+    let building = victim.category().is_structure();
     if status.in_limbo()
         || victim.tracking_facts().dont_score()
         || (building && victim.building_loss_index() == -1)
@@ -1185,9 +1294,4 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
             .is_some_and(|ty| ty.naval)
     })
-}
-
-
-pub fn gap_site_available(sim:&Simulation,rules:&RuleSet,owner:InternedId,ty:&ObjectType)->bool {
-    crate::sim::ai_base_building::gap_site(sim,rules,owner,ty).is_some()
 }

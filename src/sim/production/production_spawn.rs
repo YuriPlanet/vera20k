@@ -322,7 +322,7 @@ pub(crate) fn unit_war_factory_contact(
     rules: &RuleSet,
 ) -> Option<u64> {
     let unit = entities.get(id)?;
-    if unit.category() != crate::map::entities::EntityCategory::Unit {
+    if !unit.category().is_unit() {
         return None;
     }
     unit.seldom.radio_contacts.slot(0).filter(|&contact| {
@@ -343,7 +343,7 @@ pub(crate) fn is_weapons_factory(
     rules: &RuleSet,
 ) -> bool {
     entities.get(id).is_some_and(|building| {
-        building.category() == crate::map::entities::EntityCategory::Structure
+        building.category().is_structure()
             && entity_object_type(interner, building, rules)
                 .is_some_and(|object| object.weapons_factory)
     })

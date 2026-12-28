@@ -1,8 +1,9 @@
 name: Online services
 
 # Run the relay, dedicated launcher and gateway tests. The Windows job
-# exercises the optional launcher's per-profile lock. Relay changes also
-# get relay-compat.yml. The lobby Worker has its own test suite.
+# exercises the optional launcher's per-profile lock and the relay, which
+# private hosts run there. Relay changes also get relay-compat.yml. The lobby
+# Worker has its own test suite.
 on:
   pull_request:
     paths:
@@ -53,6 +54,8 @@ jobs:
           toolchain: stable
       - name: Windows launch profile isolation
         run: cargo test --locked -p vera20k-util --lib -- util::single_instance::tests
+      - name: Relay's own tests on Windows
+        run: cargo test --locked -p vera20k-relay --bins
 
   gateway:
     runs-on: ubuntu-24.04
