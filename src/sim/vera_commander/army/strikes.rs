@@ -600,7 +600,7 @@ pub(super) fn hunt_with_drones(
                     && !entity.parasite().is_infested()
             })
         })
-        .filter(|enemy| !tuning.next_gen || drone_run::eligible(sim,rules,enemy))
+        .filter(|enemy| !tuning.next_gen || drone_run::valid_parasite_victim(sim,rules,enemy))
         .filter(|enemy| profiles.get(enemy.type_id).is_some_and(|p| !p.naval))
         .collect();
     // Every drone and victim it may go after, best first.
@@ -729,7 +729,7 @@ pub(super) fn hunt_with_drones(
                 continue;
             }
             if armed && dangers.is_some() {
-                flank=drone_run::approach(sim,state,unit,prey,their,reach);
+                flank=drone_run::rear_approach(sim,state,unit,prey,their,reach);
             }
         }
         if let Some(dangers) = dangers {

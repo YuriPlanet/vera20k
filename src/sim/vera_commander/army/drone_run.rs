@@ -7,7 +7,7 @@ use vera20k_util::util::direction::delta_from_facing;
 
 type Cell = (u16, u16);
 
-pub(super) fn eligible(sim: &Simulation, rules: &RuleSet, victim: &Seen) -> bool {
+pub(super) fn valid_parasite_victim(sim: &Simulation, rules: &RuleSet, victim: &Seen) -> bool {
     let Some((unit, core)) = sim.entities().get_with_core(victim.id) else {
         return false;
     };
@@ -38,7 +38,7 @@ fn behind(at: Cell, goal: Cell, (dx, dy): (i32, i32)) -> bool {
     dot < 0 && 2 * dot * dot >= (dx * dx + dy * dy) * (x * x + y * y)
 }
 
-fn heading(sim: &Simulation, victim: &Seen) -> Option<(i32, i32)> {
+fn victim_facing(sim: &Simulation, victim: &Seen) -> Option<(i32, i32)> {
     sim.entities()
         .body_facing_byte(victim.id, sim.session().binary_frame())
         .map(delta_from_facing)
@@ -73,7 +73,7 @@ pub(super) fn committed(
     }
     armed
         && d <= DRONE_JUMP_CELLS.pow(2)
-        && (d <= 5 * 5 || heading(sim, v).is_some_and(|dir| behind(u.cell, v.cell, dir)))
+        && (d <= 5 * 5 || victim_facing(sim, v).is_some_and(|dir| behind(u.cell, v.cell, dir)))
 }
 
 fn rear(
@@ -139,7 +139,7 @@ fn rear(
     best.map(|k| k.2)
 }
 
-pub(super) fn approach(
+pub(super) fn rear_approach(
     sim: &Simulation,
     state: &ArmyState,
     u: &Own,
@@ -158,7 +158,7 @@ pub(super) fn approach(
     rear(
         u.cell,
         v.cell,
-        heading(sim, v)?,
+        victim_facing(sim, v)?,
         radius,
         old,
         |at| reach_at(sim, reach.zone(), at) == Some(reach),
@@ -254,7 +254,7 @@ mod tests {
             .lifecycle_mut_for_test()
             .set_in_limbo_for_test(false);
         sim.entities_mut_for_test().insert_pair((entity, hot));
-        assert!(eligible(&sim, rules, &prey));
+        assert!(valid_parasite_victim(&sim, rules, &prey));
         let u = Own {
             type_id: id,
             kind: Kind::Vehicle,
