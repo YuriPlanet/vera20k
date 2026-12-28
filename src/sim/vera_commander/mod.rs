@@ -432,6 +432,7 @@ pub fn run_vera_commanders(
         if forgive {
             job.state.site_retry_frame = frame.saturating_add(SITE_RETRY_FRAMES);
         }
+        sim.record_vehicle_holds(job.owner, &job.state);
         if let Some(saved) = sim.vera_commander_mut(job.owner) {
             use crate::sim::commander_state::Approach;
             let was = saved.army.strategy.approach == Approach::LastStand;
@@ -1171,6 +1172,7 @@ fn think_with_cache(
             profiles,
         ));
     if controls_forces && tuning.next_gen {
+        army::recovery::review(sim, rules, &view, profiles, &mut state.army);
         orders.start_tasks(&mut state.army,&view,log_on);
     } else {
         state.army.tasks.clear();

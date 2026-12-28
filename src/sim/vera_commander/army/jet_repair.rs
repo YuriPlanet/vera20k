@@ -11,8 +11,12 @@ fn deadline(kind: u8) -> u32 {
     if kind == SERVICE { SERVICE_TIMEOUT } else { APPROACH_TIMEOUT }
 }
 
+pub(super) fn is_service_trip(order: &LastOrder) -> bool {
+    matches!(order.kind, APPROACH | SERVICE)
+}
+
 pub(super) fn reserved_bay(order: &LastOrder, frame: u32) -> Option<u64> {
-    (matches!(order.kind, APPROACH | SERVICE)
+    (is_service_trip(order)
         && frame.saturating_sub(order.frame) < deadline(order.kind)).then_some(order.target)
 }
 
@@ -53,6 +57,9 @@ pub(super) fn route(
         .is_some_and(|u| u.kind != Kind::Air || original.contains_key(id)));
     strike.retain(|&jet| {
         let prior = state.repair_queue.remove(&jet.id);
+        if jet.in_team || jet.hp <= 0 {
+            return false;
+        }
         let Some(ty) = sim.interner().object_type(jet.type_id, rules) else {
             return true;
         };
@@ -62,7 +69,7 @@ pub(super) fn route(
             .copied()
             .filter(|o| matches!(o.kind, APPROACH | SERVICE | ENTER));
         let returning = jet.airborne && jet.mission == Some(MissionType::Enter);
-        if last.is_none() && (jet.hp >= ty.strength || !landed(jet, true)) {
+        if last.is_none() && (jet.hp >= ty.strength || prior.is_none() && !landed(jet, true)) {
             return true;
         }
         let facility = |b: &Own| sim.interner().object_type(b.type_id, rules);
@@ -102,6 +109,34 @@ pub(super) fn route(
             }
             return true;
         };
+        if last.is_none_or(|o| o.kind == ENTER && o.target == pad.id)
+            && jet.hp < ty.strength && !landed(jet, contact(pad.id))
+            && let Some(place) = prior.filter(|q| view.unit(q.0).is_some())
+        {
+            // Keep an interrupted wait out of the strike pool. Do not
+            // restart a landing that is already in progress.
+            state.repair_queue.insert(jet.id, place);
+            if !returning && !orders.held(jet.id)
+                && last.is_none_or(|o| view.frame.saturating_sub(o.frame) >= recovery::REVIEW_FRAMES)
+            {
+                state.orders.remove(&jet.id);
+                orders.enter(state, &[jet], pad.id);
+                orders.hold(jet.id);
+            }
+            return false;
+        }
+        // A launch or diversion can fail before the aircraft leaves its pad.
+        // Release the stale claim for this pass and choose a live berth again.
+        if let Some(order) = last
+            && matches!(order.kind, APPROACH | SERVICE)
+            && view.frame.saturating_sub(order.frame) >= recovery::REVIEW_FRAMES
+            && landed(jet, contact(pad.id))
+            && !contact(order.target)
+        {
+            state.orders.remove(&jet.id);
+            claimed.remove(&order.target);
+            last = None;
+        }
         // A waiting jet occupies its pad, not a repair berth. The shipyard
         // and depot share this queue with their surface patients.
         if landed(jet, contact(pad.id)) && jet.hp.saturating_mul(2) <= ty.strength
@@ -117,6 +152,7 @@ pub(super) fn route(
                 (claimed.contains(&b.id) || !available(b), load, near(b))
             });
             if let Some(b) = choice && (claimed.contains(&b.id) || !available(b)) {
+                orders.protect_patient(jet.id);
                 state.orders.remove(&jet.id);
                 state.repair_queue.insert(jet.id, (b.id, prior.map_or(view.frame, |q| q.1), pad.cell));
                 return false;
@@ -234,10 +270,14 @@ pub(super) fn route(
                 && available(bay)
                 && facility(bay).is_some_and(|t| t.unit_repair && !t.helipad)
             {
-                if order.kind == SERVICE && age < SERVICE_TIMEOUT {
+                if order.kind == SERVICE && (age < SERVICE_TIMEOUT || contact(bay.id) && !jet.airborne)
+                    && !(age >= recovery::REVIEW_FRAMES && jet.mission == Some(MissionType::Attack))
+                {
                     return false;
                 }
-                if order.kind == APPROACH && age < APPROACH_TIMEOUT {
+                if order.kind == APPROACH && age < APPROACH_TIMEOUT
+                    && !(age >= recovery::REVIEW_FRAMES && jet.mission == Some(MissionType::Attack))
+                {
                     if returning {
                         send(bay, SERVICE, bay.cell);
                     }
@@ -257,6 +297,16 @@ pub(super) fn route(
         send(bay, APPROACH, staging);
         false
     });
+    // Keep the outbound and return legs protected while the jet is
+    // between entries in the pad queue. No extra clicks are necessary.
+    for &id in original.keys() {
+        if state.repair_queue.contains_key(&id)
+            || state.orders.get(&id).is_some_and(|o| matches!(o.kind, APPROACH | SERVICE | ENTER))
+        {
+            orders.protect_patient(id);
+            orders.reserve(id, Duty::Service);
+        }
+    }
     strike.sort_by_key(|j| original[&j.id]);
 }
 
@@ -317,6 +367,36 @@ mod tests {
             assert_eq!(orders.into_groups().is_empty(), busy);
             assert_eq!(state.orders.get(&jet).map(|o| o.target), (!busy).then_some(bay));
             view.frame += 30;
+        }
+        // An interrupted wait survives the surface pass and cannot
+        // turn into an attack, even after a second think in the air.
+        let mut away = state.clone();
+        away.orders.remove(&jet);
+        away.repair_queue.insert(jet, (bay, 60, (20, 20)));
+        let profiles = Profiles::new(sim.interner(), &rules);
+        view.own[2].airborne = true;
+        view.own[2].mission = Some(MissionType::Attack);
+        for _ in 0..2 {
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            recovery::pull_back(&sim, &rules, &view, &profiles, &mut away, &mut orders);
+            let mut strike = vec![&view.own[2]];
+            route(&sim, &rules, &view, &mut away, &mut orders, &mut strike);
+            assert!(strike.is_empty());
+            assert_eq!(away.repair_queue[&jet].1, 60);
+            assert_eq!(away.orders[&jet].target, pad);
+            view.own[2].mission = Some(MissionType::Enter);
+        }
+        view.own[2].airborne = false;
+        view.own[2].mission = Some(MissionType::Sleep);
+        // A failed takeoff is retried after the review window. A busy
+        // berth does not make the grounded jet available for a sortie.
+        for (age, retried) in [(99, false), (100, true)] {
+            view.frame = 90 + age;
+            let mut strike = vec![&view.own[2]];
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+            assert!(strike.is_empty());
+            assert_eq!(!orders.into_groups().is_empty(), retried);
         }
         // With the facility gone the jet must be released, even if
         // it was badly damaged when it joined the queue.

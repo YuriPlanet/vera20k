@@ -126,6 +126,7 @@ fn orders(sim: &Simulation, rules: &RuleSet) -> Vec<Vec<CommandEnvelope>> {
             // An order issued earlier this frame can still be waiting behind Guard.
             || (mission.queued() != MissionId::NONE && !guard(mission.queued()))
             || entities.attack_target_of(slot.id()).is_some()
+            || sim.houses()[&owner].vera_commander().is_some_and(|brain| brain.holds_vehicle(slot.id()))
             || crate::sim::commander_bridge::in_team(sim, slot.id())
         {
             continue;

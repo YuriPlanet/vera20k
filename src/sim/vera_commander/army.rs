@@ -79,7 +79,7 @@ mod lift;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
-mod recovery;
+pub(super) mod recovery;
 mod shore;
 pub(crate) mod reach;
 pub(crate) mod spy_watch;
@@ -1569,13 +1569,22 @@ pub(crate) fn think_keeping(
         }
     }
     let mut forming = BTreeSet::new();
-    if tuning.next_gen && tuning.fill_carriers && tuning.crew_plan && state.mode != Mode::Retreat {
+    if tuning.next_gen && tuning.fill_carriers && tuning.crew_plan {
         for &unit in &walkers {
             if !can_board(state, unit) || !profiles.get(unit.type_id).is_some_and(fire_team::carrier) {
                 continue;
             }
             if fire_team::waiting(sim, rules, profiles, unit) {
                 forming.insert(unit.id);
+                if !orders.held(unit.id) && orders.reserve(unit.id, Duty::Crew)
+                    && !unit.docked && (unit.mission == Some(MissionType::Attack) || orders.firing(unit.id))
+                {
+                    // The hull may already have a live target when its crew
+                    // first claims it. Stop that attack before boarding.
+                    orders.during(Duty::Crew, |o| o.push([Command::Stop { entity_id: unit.id }]));
+                    state.orders.remove(&unit.id);
+                    orders.hold(unit.id);
+                }
                 state.crew_wait.entry(unit.id).or_insert(view.frame);
             } else {
                 state.crew_wait.remove(&unit.id);
@@ -1605,6 +1614,10 @@ pub(crate) fn think_keeping(
                 true
             }
         });
+    } else if !forming.is_empty() {
+        // No boarding trips during withdrawal. Keep unfinished vehicles
+        // out of the emergency defense pool as well.
+        walkers.retain(|unit| !forming.contains(&unit.id));
     }
     // Prefer a delivered vehicle over a future one. Real danger releases
     // the home reserve, as does suspending or cancelling the factory job.

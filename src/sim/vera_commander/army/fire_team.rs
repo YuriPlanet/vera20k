@@ -634,6 +634,86 @@ mod tests {
     }
 
     #[test]
+    fn defend_only_after_the_last_rider_boards() {
+        use crate::rules::vera_ai::AiProfile;
+        use crate::sim::arena_fixture::{discover, rival_arena_with_size};
+        use crate::sim::house_state::HouseDifficulty;
+        let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+            return;
+        };
+        let r = &retail.rules;
+        for (vera, seats, defend) in [(false, 0, true), (true, 0, false), (true, 4, false), (true, 5, true)] {
+            let mut sim = rival_arena_with_size(r, 7, 96);
+            sim.intern_rule_type_ids(r);
+            sim.resolve_type_handles(r);
+            sim.set_input_delay_ticks(0);
+            sim.session_mut_for_test().game_options_mut_for_test().short_game = false;
+            let car = sim.spawn_object("BFRT", "Russians", 45, 48, 0, r).unwrap();
+            discover(&mut sim, car);
+            let load = |sim: &Simulation| sim.entities().get(car).unwrap().passenger_role().passenger_count();
+            for i in 0..seats {
+                let rider = sim.spawn_object("E1", "Russians", 44, 48, 0, r).unwrap();
+                discover(&mut sim, rider);
+                assert!(sim.apply_command(
+                    "Russians",
+                    &Command::clicked_mission(rider, MissionType::Enter, TargetKind::Entity(car)),
+                    Some(r)
+                ));
+                for _ in 0..250 {
+                    sim.advance_tick(&[], Some(r), None, None, 33);
+                    if load(&sim) > i {
+                        break;
+                    }
+                }
+                assert_eq!(load(&sim), i + 1);
+            }
+            if vera {
+                let owner = sim.interner().get("Russians").unwrap();
+                let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+                h.set_difficulty_for_test(HouseDifficulty::Hard);
+                h.play_ai_profile(AiProfile::Adaptive, r, 0, 0);
+                assert!(h.plays_commander());
+                let army = &mut h.vera_commander_mut().unwrap().army;
+                if seats < 5 {
+                    army.crew_wait.insert(car, 0);
+                    army.tasks.insert(car, crate::sim::commander_state::UnitTask {
+                        duty: Duty::Crew, since: 0, confirmed: 0, resume_wave: None,
+                    });
+                }
+                sim.play_computer_inputs().unwrap();
+            }
+            assert!(sim.apply_command(
+                "Russians",
+                &Command::Guard { entity_id: car, target: Some(TargetKind::Cell(45, 48)) },
+                Some(r)
+            ));
+            let enemy = sim.spawn_object("E2", "Americans", 47, 48, 0, r).unwrap();
+            discover(&mut sim, enemy);
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::Attack { attacker_id: enemy, target_id: car },
+                Some(r)
+            ));
+            let health = |sim: &Simulation, id| sim.entities().core_of(id).map_or(0, |c| c.health().current());
+            let hp = health(&sim, car);
+            let enemy_hp = health(&sim, enemy);
+            let mut engaged = false;
+            for _ in 0..240 {
+                sim.advance_tick(&[], Some(r), None, None, 33);
+                if sim.entities().attack_target_of(car).and_then(|t| t.object_id()) == Some(enemy) {
+                    engaged = true;
+                    break;
+                }
+            }
+            assert_eq!(engaged, defend, "vera={vera}, passengers={seats}");
+            if !defend {
+                assert!(health(&sim, car) < hp, "the incoming attack must connect");
+                assert_eq!(health(&sim, enemy), enemy_hp, "the crew fired before departure");
+            }
+        }
+    }
+
+    #[test]
     fn a_frozen_vehicle_can_be_crushed_on_the_move() {
         use crate::sim::arena_fixture::{discover, rival_arena_with_size};
         let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {

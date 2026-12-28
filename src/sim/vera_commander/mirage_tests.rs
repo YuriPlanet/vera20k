@@ -137,6 +137,15 @@ fn mirage_flash_orders_between_thinks() {
                         .set_binary_frame_for_test(2 * u32::from(rate));
                     assert!(orders(&lan, rules).is_empty());
                 }
+                let mut patient = sim.clone();
+                patient.houses_mut_for_test().get_mut(&owner).unwrap()
+                    .vera_commander_mut().unwrap().army.tasks.insert(a, crate::sim::commander_state::UnitTask {
+                        duty: crate::sim::commander_state::Duty::Service,
+                        since: f, confirmed: f, resume_wave: None,
+                    });
+                let free = orders(&patient, rules);
+                assert_eq!(free[0].len(), 1);
+                assert!(matches!(free[0][0].payload, Command::Attack { attacker_id, .. } if attacker_id == b));
                 let mut busy = sim.clone();
                 busy.queue_order_mission(a, MissionType::Move, rules);
                 let mission = busy.entities().mission(a).unwrap();

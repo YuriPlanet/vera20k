@@ -98,6 +98,19 @@ pub struct AttackerSnapshot {
     pub building_shot: Option<super::BuildingShot>,
 }
 
+// A service or boarding order owns the hull and its firing passengers.
+// A move can still clear an exit, and explicit repair orders still work.
+fn vehicle_on_hold(houses: &Houses, unit: &GameEntity) -> bool {
+    let id = if unit.category().is_unit() || unit.category().is_aircraft() {
+        unit.stable_id()
+    } else if let Some(id) = unit.passenger_role().open_transport_id() {
+        id
+    } else {
+        return false;
+    };
+    houses.get(&unit.owner()).is_some_and(|house| house.holds_vehicle(id))
+}
+
 /// `attacker_id`'s `Greatest_Threat` through its `+0x3C4` override, the one
 /// port every scan asks: `TechnoClass::Retaliate_And_Scan @ 0x00709820`
 /// (vt+0x39C for every class, Aircraft included) and the direct `+0x3C4`
@@ -154,6 +167,9 @@ pub(crate) fn greatest_threat_for_entity(
     let Some(obj) = interner.object_type(entity.type_ref(), rules) else {
         return super::greatest_threat::ThreatScanOutcome::default();
     };
+    if fire_world.is_some_and(|w| vehicle_on_hold(w.houses, entity)) {
+        return super::greatest_threat::ThreatScanOutcome::default();
+    }
     // Dummy target: no current target when acquiring fresh.
     let snapshot = AttackerSnapshot {
         scan_mission: mask,
@@ -316,7 +332,7 @@ pub(crate) fn should_retaliate(
     let house = houses.get(&victim.owner());
     let human = house.is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
     // VERA: a Wasm module's `DisableTargeting` (`ext_state::modifiers`).
-    if victim.module_targeting_disabled() {
+    if victim.module_targeting_disabled() || vehicle_on_hold(houses, victim) {
         return false;
     }
     // `0x007087DD` CanRetaliate; `0x007087EB` a slave (SlaveOwner `+0x2DC`);

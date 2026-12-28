@@ -168,6 +168,16 @@ impl<'a> Orders<'a> {
     /// Reissue the same order if its recipient became idle away from the
     /// destination, or a passive building has distracted it long enough.
     fn repeat(&self, unit: &Own, last: &LastOrder, destination: Option<Cell>) -> bool {
+        // A previous attack can still be running when the withdrawal or
+        // docking click arrives. A last order is not proof of a live trip.
+        if matches!(last.kind, WITHDRAW | ENTER)
+            && self.schedule.as_ref().is_some_and(|s| s.patient(unit.id))
+            && (unit.mission == Some(MissionType::Attack)
+                || last.kind == ENTER && self.frame.saturating_sub(last.frame) >= super::recovery::REVIEW_FRAMES
+                    && !matches!(unit.mission, Some(MissionType::Move | MissionType::Enter)))
+        {
+            return true;
+        }
         const PASSIVE_BREAKOUT_COOLDOWN: u32 = 30;
         if idle(unit, self.commander_control)
             && destination.is_none_or(|cell| distance_sq(cell, unit.cell) > 9)

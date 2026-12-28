@@ -876,6 +876,20 @@ pub struct CommanderState {
 }
 
 impl CommanderState {
+    /// While a crew boards or a patient awaits service, a hit must not
+    /// replace its destination with the attacker. A reserved infantry
+    /// seat alone does not put its passenger on hold.
+    pub fn holds_vehicle(&self, id: u64) -> bool {
+        self.army.tasks.get(&id).is_some_and(|task| {
+            task.duty == Duty::Service
+                || (task.duty == Duty::Crew && self.army.crew_wait.contains_key(&id))
+        })
+    }
+
+    pub fn held_vehicles(&self) -> impl Iterator<Item = u64> + '_ {
+        self.army.tasks.keys().copied().filter(|&id| self.holds_vehicle(id))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn plan_mut_for_test(&mut self) -> &mut Plan {
         &mut self.plan

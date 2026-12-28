@@ -44,7 +44,7 @@ fn station(duty: Duty) -> Option<u8> {
 }
 
 fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
-    if (previous.duty == Crew && next == Defend) || (previous.duty == Guard && next == Rally) {
+    if (previous.duty == Crew && matches!(next, Defend | Objective | Engage)) || (previous.duty == Guard && next == Rally) {
         return false;
     }
     // Let the dodge finish before sending the same unit back into the blast.
@@ -170,9 +170,20 @@ impl Schedule {
                     _ => true,
                 }
         });
+        // A patient at the head of the line already has an approach order
+        // instead of a queue ticket. Do not let an early alarm steal it.
+        let mut queued: BTreeSet<_> = state.repair_queue.keys().copied().collect();
+        for (&id, t) in &active {
+            if t.duty == Service && state.orders.get(&id).is_some_and(|o| {
+                matches!(o.kind, ENTER | WITHDRAW)
+                    || jet_repair::reserved_bay(o, view.frame).is_some()
+            }) {
+                queued.insert(id);
+            }
+        }
         Self {
             active,
-            queued: state.repair_queue.keys().copied().collect(),
+            queued,
             wave: state.wave.iter().chain(&state.relief).copied().collect(),
             launch,
             frame: view.frame,
@@ -197,6 +208,10 @@ impl Schedule {
             (Some(context), _) => context,
             _ => proposed,
         }
+    }
+
+    pub(super) fn patient(&self, id: u64) -> bool {
+        self.queued.contains(&id)
     }
 
     pub(super) fn protect_patient(&mut self, id: u64) {
@@ -241,7 +256,9 @@ impl Schedule {
         self.active.retain(|_, task| task.duty != PowerAssembly || task.confirmed == self.frame);
     }
 
-    pub(super) fn finish(self, state: &mut ArmyState, log: &mut Vec<String>) {
+    pub(super) fn finish(mut self, state: &mut ArmyState, log: &mut Vec<String>) {
+        // Once recovery releases a vehicle an old move no longer holds fire.
+        self.active.retain(|_, t| t.duty != Service || t.confirmed == self.frame);
         state.tasks = self.active;
         if let Some(events) = self.log {
             log.extend(events);

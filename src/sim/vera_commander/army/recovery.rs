@@ -95,6 +95,59 @@ fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize
     (load, current != Some(id), distance, id)
 }
 
+pub(super) const REVIEW_FRAMES: u32 = 100;
+
+/// Check membership before claiming a bay or allowing tactical orders.
+/// The queue timestamp is seniority, never a timeout. Only a broken leg
+/// of the trip is retried. A jet waiting on its pad has no such leg.
+pub(in super::super) fn review(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+) {
+    let hurt = |u: &Own| {
+        !u.in_team && u.hp > 0 && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)
+    };
+    state.repair_queue.retain(|&id, (provider, _, _)| {
+        view.unit(id).is_some_and(hurt) && view.unit(*provider).is_some_and(|b| {
+            if b.kind.building() {
+                sim.interner().object_type(b.type_id, rules).is_some_and(|t| t.unit_repair && !t.helipad)
+                    && sim.entities().get(b.id).is_some_and(|e| e.building_online() && !e.in_construction_bstate())
+            } else {
+                !b.in_team && fighting_profile(profiles, b).is_some_and(|p| p.repairs())
+            }
+        })
+    });
+    state.orders.retain(|&id, last| {
+        let Some(u) = view.unit(id) else { return false };
+        if u.kind == Kind::Air {
+            return !jet_repair::is_service_trip(last) || (!u.in_team && u.hp > 0);
+        }
+        if !matches!(last.kind, ENTER | WITHDRAW)
+            || !state.tasks.get(&id).is_some_and(|t| t.duty == Duty::Service)
+        {
+            return true;
+        }
+        if !hurt(u) {
+            return false;
+        }
+        // The bay assignment is the only proof of a direct trip.
+        // Keep it for pull_back to retry or replace if the bay is lost.
+        if last.kind == ENTER || !state.repair_queue.contains_key(&id)
+            || u.docked || u.deploy_transitioning || view.frame.saturating_sub(last.frame) < REVIEW_FRAMES
+        {
+            return true;
+        }
+        // Preserve actual travel, docking and a patient already at its post.
+        let live = |m| matches!(m, Some(MissionType::Move | MissionType::Enter));
+        live(u.mission)
+            || sim.entities().mission(id).is_some_and(|m| live(m.queued().known()))
+            || distance_sq(u.cell, decode_cell_key(last.target)) <= 4
+    });
+}
+
 pub(super) fn pull_back(
     sim: &Simulation,
     rules: &RuleSet,
@@ -196,12 +249,16 @@ pub(super) fn pull_back(
     // longer than the ground/sea line gets first use of its chosen bay.
     let mut loads = BTreeMap::<u64, usize>::new();
     for (&id, &(bay, since, at)) in &queue {
-        let Some(jet) = view.unit(id).filter(|u| u.kind == Kind::Air && !u.airborne
+        let Some(jet) = view.unit(id).filter(|u| u.kind == Kind::Air && !u.in_team
             && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)) else { continue };
         if !bays.iter().any(|(b, _, _)| b.id == bay) { continue; }
-        *loads.entry(bay).or_default() += 1;
         state.repair_queue.insert(id, (bay, since, at));
-        if !queue.iter().any(|(&other, q)| q.0 == bay && (q.1, other) < (since, jet.id)) {
+        // Keep a displaced jet's seniority without claiming a berth while
+        // it returns to its pad. A later landed jet can go first.
+        if jet.airborne { continue; }
+        *loads.entry(bay).or_default() += 1;
+        if !queue.iter().any(|(&other, q)| q.0 == bay && (q.1, other) < (since, jet.id)
+            && view.unit(other).is_some_and(|u| !u.airborne)) {
             used.insert(bay);
         }
     }
@@ -291,6 +348,7 @@ pub(super) fn pull_back(
         }
         if let Some(&bay) = trips.get(&u.id) {
             orders.protect_patient(u.id);
+            orders.reserve(u.id, Duty::Service);
             if !u.docked && !u.deploy_transitioning {
                 orders.enter(state, &[u], bay);
             }
@@ -299,6 +357,12 @@ pub(super) fn pull_back(
             continue;
         }
         if u.docked || u.deploy_transitioning {
+            if u.docked && sim.entities().get(u.id).is_some_and(|e|
+                bays.iter().any(|(b, _, _)| e.seldom.radio_contacts.contains(b.id)))
+            {
+                orders.protect_patient(u.id);
+                orders.reserve(u.id, Duty::Service);
+            }
             resting.insert(u.id);
             orders.hold(u.id);
             continue;
@@ -374,7 +438,7 @@ pub(super) fn pull_back(
         // withdrawal threshold. A moderately damaged finisher is still busy.
         // A short, favorable exchange can finish before the next recall.
         // Keep the original attack timestamp so this cannot renew itself.
-        if state.mode != Mode::Retreat
+        if !continuing && state.mode != Mode::Retreat
             && u.kind == Kind::Vehicle
             && u.mission == Some(MissionType::Attack)
             && u.hp > p.hp / 3 && i64::from(u.hp) * 100 <= i64::from(p.hp) * 80
@@ -488,6 +552,8 @@ pub(super) fn pull_back(
                     orders.push([Command::Stop { entity_id: m.id }]);
                     state.orders.remove(&m.id);
                 }
+                orders.protect_patient(u.id);
+                orders.reserve(u.id, Duty::Service);
                 for id in [m.id, u.id] {
                     orders.hold(id);
                     resting.insert(id);
@@ -543,6 +609,7 @@ pub(super) fn pull_back(
                 m.id, waiting.map_or(view.frame, |q| q.1), approach.unwrap_or(u.cell),
             ));
             state.repair_queue.insert(u.id, place);
+            orders.protect_patient(u.id);
             *loads.entry(m.id).or_default() += 1;
             if let Some(cell) = approach {
                 meeting_cells.insert(cell);
@@ -599,7 +666,7 @@ pub(super) fn pull_back(
             orders.reserve(u.id, Duty::Service);
             if distance_sq(u.cell,at)>4 || distance_sq(b.cell,u.cell)<25 || incoming>0 {
                 orders.withdraw(state,u,at);
-            } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove)) {
+            } else if matches!(u.mission, Some(MissionType::Move | MissionType::Enter | MissionType::AttackMove | MissionType::Attack)) {
                 orders.push([Command::Stop { entity_id: u.id }]);
                 state.orders.remove(&u.id);
             }
@@ -659,6 +726,8 @@ pub(super) fn pull_back(
                 if let Some((_,_,at)) = best { orders.withdraw(state,u,at); }
             }
         }
+        orders.protect_patient(u.id);
+        orders.reserve(u.id, Duty::Service);
         resting.insert(u.id);
         orders.hold(u.id);
     }
@@ -763,6 +832,31 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    // Review removes interrupted legs, not a valid place in line.
+    for (id, provider) in [(80, depot), (81, yard)] {
+        let mut check = huts_view(90, view.own.clone(), vec![]);
+        let mut line = ArmyState::default();
+        line.tasks.insert(id, crate::sim::commander_state::UnitTask {
+            duty: Duty::Service, since: 90, confirmed: 90, resume_wave: None,
+        });
+        line.repair_queue.insert(id, (provider, 90, (35, 22)));
+        line.orders.insert(id, LastOrder { kind: WITHDRAW, target: cell_key((35,22)), frame: 90 });
+        check.own.iter_mut().find(|u| u.id == id).unwrap().mission = Some(MissionType::Attack);
+        for (frame, live) in [(189, true), (190, false)] {
+            check.frame = frame;
+            review(&sim, &rules, &check, &profiles, &mut line);
+            assert_eq!(line.orders.contains_key(&id), live);
+            assert_eq!(line.repair_queue[&id].1, 90);
+        }
+        line.repair_queue.clear();
+        line.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 90 });
+        review(&sim, &rules, &check, &profiles, &mut line);
+        assert_eq!(line.orders[&id].target, provider);
+        line.repair_queue.insert(id, (provider, 90, (35, 22)));
+        check.own.iter_mut().find(|u| u.id == id).unwrap().hp = 300;
+        review(&sim, &rules, &check, &profiles, &mut line);
+        assert!(!line.repair_queue.contains_key(&id));
+    }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
     // A wounded guard should resume entry. Never disrupt an active repair.
     let tank = sim.spawn_object("TANK", "Russians", 19, 25, 0, &rules).unwrap();
