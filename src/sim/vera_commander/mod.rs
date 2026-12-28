@@ -1486,7 +1486,7 @@ fn think_with_cache(
             })
     }));
     let crate_lift = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0
-        && money >= 2500 && has_yard && !committed_mcv
+        && money >= 2500 && has_yard && !committed_mcv && !early_mcv
         && transports < tuning.ferry_transports.max(1).saturating_add(1)
         && army::pickups::wants_boat(sim, rules, &view, profiles, &state.army);
     let need_lift = island && !have_lift && factories.naval_yards > 0

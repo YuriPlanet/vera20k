@@ -2,6 +2,9 @@
 use super::*;
 type Cell = (u16, u16);
 
+/// Candidates tried per crate and think before it counts as guarded.
+const MOST_REFUSED: u8 = 8;
+
 pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
     let Some(grid) = sim.overlay_grid() else {
         return vec![];
@@ -134,6 +137,9 @@ pub(super) fn dispatch_collectors<'a>(
             || state.drops.iter().any(|d| d.passengers.contains(&u.id))
             || state.wave.contains(&u.id)
             || state.relief.contains(&u.id)
+            // A second front keeps its group together from the moment it forms.
+            || fronts::committed(state, u.id)
+            || state.far_flank.iter().any(|wing| wing.units.contains(&u.id))
             || state.trips.iter().any(|trip| trip.transport == u.id)
             || !matches!(
                 u.kind,
@@ -238,13 +244,19 @@ pub(super) fn dispatch_collectors<'a>(
     runs.sort_unstable_by_key(|r| r.0);
     let mut sent = Vec::new();
     let mut claimed = Vec::new();
+    // Each refused trip scans every contact. When the best few candidates
+    // can't get to a crate safely, leave it for this think.
+    let mut refused: BTreeMap<Cell, u8> = BTreeMap::new();
     let mut long_trips = 0;
     for ((local_distance, _, _, _, _, _, cell), u) in runs {
         // Only long trips need a dispatch limit.
         if local_distance == i32::MAX && long_trips >= 2 {
             break;
         }
-        if sent.contains(&u.id) || claimed.contains(&cell) {
+        if sent.contains(&u.id)
+            || claimed.contains(&cell)
+            || refused.get(&cell).is_some_and(|&n| n >= MOST_REFUSED)
+        {
             continue;
         }
         if view.contacts().any(|e| {
@@ -256,6 +268,7 @@ pub(super) fn dispatch_collectors<'a>(
                 } else { distance_to_way_sq(e.cell, u.cell, cell) }) <= radius * radius
             })
         }) {
+            *refused.entry(cell).or_default() += 1;
             continue;
         }
         if u.kind == Kind::Harvester && u.mission == Some(MissionType::Harvest) {

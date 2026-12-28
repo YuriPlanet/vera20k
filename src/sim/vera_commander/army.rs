@@ -2260,13 +2260,6 @@ pub(crate) fn think_keeping(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
 
-    if !tuning.turtle && tuning.early_expansion_enabled()
-        && let Some(ship) = island_ore::reserve(
-            sim, rules, view, memory, profiles, state, orders, &transports,
-        )
-    {
-        transports.retain(|unit| unit.id != ship);
-    }
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
