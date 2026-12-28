@@ -279,7 +279,20 @@ pub(crate) fn damage_at_waypoint(
             frame_effects: frame_effects.reborrow(),
         };
         for _ in 0..4 {
-            if drivers.apply_damage_to_cell(cell) {
+            // Waypoints carry no height. Stop after breaking the topmost
+            // standing row so repeated hits cannot cascade to the lower span.
+            if let Some(broken) = super::elevated_bridges::hit(
+                drivers.sim,
+                rules,
+                (cell.0 as u16, cell.1 as u16),
+                None,
+                &mut drivers.frame_effects,
+            ) {
+                drivers.collapsed |= broken;
+                if broken {
+                    break;
+                }
+            } else if drivers.apply_damage_to_cell(cell) {
                 break;
             }
         }

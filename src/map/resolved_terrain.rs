@@ -2139,6 +2139,10 @@ impl ResolvedTerrainGrid {
 }
 
 impl crate::map::terrain::TacticalCellLookup for ResolvedTerrainGrid {
+    fn bridge_spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        ResolvedTerrainGrid::bridge_spans(self)
+    }
+
     fn max_cell_level(&self) -> i8 {
         self.level_span().max
     }

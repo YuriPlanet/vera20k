@@ -1831,9 +1831,16 @@ fn full_foot_entry_inner<'a>(
                 None
             };
             if infantry
-                && terrain.bridge_spans().is_none()
                 && corrected_deck.is_none()
                 && height.wrapping_sub(i32::from(target.level(live))) > 4
+                && terrain.bridge_spans().is_none_or(|spans| {
+                    let explicit =
+                        |(x, y): (i16, i16)| !spans.column((x as u16, y as u16)).is_empty();
+                    !explicit(target.coord(live))
+                        && !args
+                            .previous_cell
+                            .is_some_and(|src| explicit(live.coord(src)))
+                })
             {
                 return Ok(0);
             }

@@ -67,6 +67,20 @@ impl Span {
         }
     }
 
+    pub fn lanes(self, ordinal: u16) -> impl Iterator<Item = (BridgeStampSlot, Point)> {
+        BridgeFlagStamp::new(self.anchor(ordinal), self.direction(), true)
+            .slots()
+            .into_iter()
+            .flatten()
+            .filter_map(|(slot, p)| {
+                if matches!(slot, BridgeStampSlot::Forward3 | BridgeStampSlot::ExtraDir6) {
+                    return None;
+                }
+                let (x, y) = p?;
+                Some((slot, (x as u16, y as u16)))
+            })
+    }
+
     pub fn approach(self, far: bool) -> Point {
         let (x, y) = if far { self.end } else { self.start };
         let delta = if far { 1 } else { -1 };
@@ -136,7 +150,10 @@ impl BridgeSpans {
                 || (d.section.ordinal == span.last() && axis(p) == axis(span.approach(true)))
         };
         if let Some(from) = self.at_level(src, height) {
-            if self.deck(dst, from.section.span).is_some() {
+            if self
+                .deck(dst, from.section.span)
+                .is_some_and(|d| d.slot != BridgeStampSlot::Forward2)
+            {
                 return Some(Step::Deck(height));
             }
             return Some(if at_end(from, dst) && ground[1] == height {
@@ -146,6 +163,7 @@ impl BridgeSpans {
             });
         }
         if let Some(to) = self.at_level(dst, height)
+            && to.slot != BridgeStampSlot::Forward2
             && ground[0] == height
             && at_end(to, src)
         {
@@ -264,13 +282,7 @@ impl BridgeSpans {
             }
             for ordinal in 0..=span.last() {
                 let section = Section { span: id, ordinal };
-                let stamp = BridgeFlagStamp::new(span.anchor(ordinal), span.direction(), true);
-                for (slot, coord) in stamp.slots().expect("directions 0 and 6") {
-                    if matches!(slot, BridgeStampSlot::Forward3 | BridgeStampSlot::ExtraDir6) {
-                        continue;
-                    }
-                    let (rx, ry) = coord.expect("structural slot");
-                    let point = (rx as u16, ry as u16);
+                for (slot, point) in span.lanes(ordinal) {
                     if !valid(point) {
                         return Err(format!("off-map bridge lane {point:?}"));
                     }
@@ -326,6 +338,14 @@ impl BridgeSpans {
             let Some((_, dir)) =
                 crate::map::bridge_facts::high_bridge_stamp_for_overlay(entry.overlay_id)
             else {
+                if crate::rules::overlay_types::is_bridge_overlay_index(entry.overlay_id)
+                    && !self.column((entry.rx, entry.ry)).is_empty()
+                {
+                    return Err(format!(
+                        "native low bridge overlaps explicit span at ({},{})",
+                        entry.rx, entry.ry
+                    ));
+                }
                 continue;
             };
             let stamp = BridgeFlagStamp::new((entry.rx, entry.ry), dir, true);
@@ -487,6 +507,11 @@ Size=0,0,32,32
             16
         );
         let p = (32, 32);
+        // The fourth structural lane has no native entry flag.
+        assert_eq!(
+            spans.step((31, 31), (31, 30), 4, [0, 0]),
+            Some(Step::Blocked)
+        );
         let mid = spans.at_level(p, 8).unwrap().section;
         assert_eq!(spans.hut((35, 44)).unwrap().span, mid.span);
         grid.install_bridge_spans(spans);
@@ -510,6 +535,45 @@ Size=0,0,32,32
             restored.bridge_spans().unwrap().state(),
             original.bridge_spans().unwrap().state()
         );
+    }
+
+    #[test]
+    fn visible_bridge_levels_pick_the_same_cell_and_leave_ground_overlays_free() {
+        use crate::map::terrain::{
+            TacticalInverseContext, TacticalInverseResult, iso_to_screen,
+            screen_to_cell_tactical_inverse,
+        };
+        let mut grid = test_grid(64, 64, test_flat_cell);
+        let spans = parse(CROSS).unwrap();
+        let validate = |overlay_id| {
+            spans.validate_map(
+                &[crate::map::overlay::OverlayEntry {
+                    rx: 32,
+                    ry: 32,
+                    overlay_id,
+                    frame: 0,
+                }],
+                &[],
+            )
+        };
+        assert!(validate(102).is_ok());
+        for bridge in [24, 74, 212, 238] {
+            assert!(validate(bridge).is_err());
+        }
+        grid.install_bridge_spans(spans);
+        for z in [4, 8, 12] {
+            let (x, y) = iso_to_screen(32, 32, z);
+            let ctx = TacticalInverseContext {
+                cells: Some(&grid),
+                viewport_offset_x: 0.,
+                viewport_offset_y: 0.,
+            };
+            assert_eq!(
+                screen_to_cell_tactical_inverse(x + 30., y + 15., ctx),
+                TacticalInverseResult::Cell { rx: 32., ry: 32. },
+                "deck {z}"
+            );
+        }
     }
 
     #[test]

@@ -102,6 +102,9 @@ pub struct TacticalBridgeCell {
 pub trait TacticalCellLookup: std::fmt::Debug {
     fn cell_level(&self, rx: u16, ry: u16) -> Option<u8>;
     fn bridge_cell(&self, rx: u16, ry: u16) -> Option<TacticalBridgeCell>;
+    fn bridge_spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        None
+    }
     fn corrected_bridge_base_level(&self, _rx: u16, _ry: u16) -> Option<u8> {
         None
     }
@@ -460,6 +463,18 @@ fn apply_tactical_bridge_inverse(
         return None;
     }
 
+    if let Some(spans) = bridge_cells.bridge_spans()
+        && !spans.column((cell_rx, cell_ry)).is_empty()
+    {
+        // A lower span can be visible beyond the upper deck's footprint.
+        for d in spans.decks((cell_rx, cell_ry)).rev() {
+            let (rx, ry) = screen_to_iso(input_x, input_y + f32::from(d.level) * HEIGHT_STEP);
+            if rounded_lookup_cell(rx, ry) == Some((cell_rx, cell_ry)) {
+                return Some(TacticalInverseResult::Cell { rx, ry });
+            }
+        }
+        return None;
+    }
     let dir2 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_EAST);
     let dir4 = tactical_bridge_neighbor(bridge_cells, cell_rx, cell_ry, DIR_SOUTH);
     let dir0 = bridge

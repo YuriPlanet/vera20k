@@ -58,6 +58,9 @@ pub fn can_repair(
     {
         return spans.broken(hut.span);
     }
+    // The native tolerance scan must not pick an explicit neighbour.
+    let bound = terrain.bridge_spans().map_or(0, |s| s.spans().count());
+    let records = &records[..records.len().saturating_sub(bound)];
     let mut selected = None;
     for dy in -2i16..=2 {
         for dx in -2i16..=2 {

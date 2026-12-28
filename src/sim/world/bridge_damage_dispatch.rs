@@ -156,15 +156,17 @@ impl BridgeDamageDrivers<'_> {
     /// owner: never take/copy the vector into a private activation's drain.
     pub fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
         self.sim.map.pending_bridge_collapses.clear();
-        if let Some(broken) = crate::sim::world::elevated_bridges::hit(
-            self.sim,
-            self.rules,
-            (input.0 as u16, input.1 as u16),
-            None,
-            &mut self.frame_effects,
-        ) {
-            self.collapsed |= broken;
-            return broken;
+        // Native hut scans and recursive damage cannot acquire a span through
+        // its compatibility projection. Only a bound hut or a direct hit can.
+        if self
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .and_then(|t| t.bridge_spans())
+            .is_some_and(|spans| !spans.column((input.0 as u16, input.1 as u16)).is_empty())
+        {
+            return false;
         }
         let cell = self
             .sim

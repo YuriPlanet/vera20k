@@ -1342,6 +1342,16 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Earlier maps have no explicit spans, per-deck occupants or section damage.
+    Writer {
+        layout: 0xA1E9_AC75,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("SavedTerrainTemplate", &["bridge_spans"]),
+            Fields("RawCellOccupationGrid", &["elevated"]),
+            Fields("BridgeRuntimeState", &["span_changes"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -50,14 +50,9 @@ fn apply(
     if rows.is_empty() {
         return false;
     }
-    let points: Vec<_> = spans
-        .cells()
-        .filter(|&p| {
-            spans
-                .column(p)
-                .iter()
-                .any(|d| d.section.span == id && rows.contains(&d.section))
-        })
+    let points: Vec<_> = rows
+        .iter()
+        .flat_map(|row| span.lanes(row.ordinal).map(|(_, point)| point))
         .collect();
     let collapsed = match change {
         Change::Hit(s, force) => terrain.damage_span_section(s, force),

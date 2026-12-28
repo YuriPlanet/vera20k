@@ -30,7 +30,14 @@ impl ResolvedTerrainGrid {
         let Some(spans) = self.bridge_spans.clone() else {
             return;
         };
-        for (x, y) in spans.cells() {
+        self.refresh_span_cells(spans.cells());
+    }
+
+    fn refresh_span_cells(&mut self, points: impl Iterator<Item = Point>) {
+        let Some(spans) = self.bridge_spans.clone() else {
+            return;
+        };
+        for (x, y) in points {
             let Some(index) = self.index(x, y) else {
                 continue;
             };
@@ -92,9 +99,12 @@ impl ResolvedTerrainGrid {
         let Some(spans) = self.bridge_spans.as_mut() else {
             return false;
         };
+        let Some(span) = spans.span(section.span) else {
+            return false;
+        };
         let broken = Arc::make_mut(spans).damage(section, collapse);
         if broken {
-            self.refresh_bridge_spans()
+            self.refresh_span_cells(span.lanes(section.ordinal).map(|(_, p)| p));
         }
         broken
     }
@@ -103,9 +113,14 @@ impl ResolvedTerrainGrid {
         let Some(spans) = self.bridge_spans.as_mut() else {
             return false;
         };
+        let Some(span) = spans.span(id) else {
+            return false;
+        };
         let changed = Arc::make_mut(spans).repair(id);
         if changed {
-            self.refresh_bridge_spans()
+            self.refresh_span_cells(
+                (0..=span.last()).flat_map(|ord| span.lanes(ord).map(|(_, p)| p)),
+            );
         }
         changed
     }

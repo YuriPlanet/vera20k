@@ -79,6 +79,27 @@ fn elevated_bridge_hut_repairs_only_its_bound_span_and_consumes_engineer() {
         (16, 16),
     ));
     assert!(sim.rebuild_dynamic_navigation(&rules));
+    assert!(!bridge_hut_can_repair(&sim, (17, 15)));
+    let before = sim
+        .map
+        .resolved_terrain
+        .as_ref()
+        .unwrap()
+        .bridge_spans()
+        .unwrap()
+        .state()
+        .clone();
+    dispatch_bridge_collapse_from_hut(&mut sim, &rules, (17, 15));
+    assert_eq!(
+        sim.map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .bridge_spans()
+            .unwrap()
+            .state(),
+        &before
+    );
     assert!(bridge_hut_can_repair(&sim, (16, 15)));
     let engineer = ready_engineer(&mut sim, &rules, &registry, hut);
     assert!(repair_frame(&mut sim, &rules, &registry).bridge_state_changed);
@@ -210,6 +231,85 @@ fn elevated_bridge_engineer_crosses_under_a_higher_span_without_switching_decks(
     }
     panic!(
         "engineer did not finish crossing: {:?}",
+        sim.substrate.entities.get(id).unwrap().position
+    );
+}
+
+#[test]
+fn elevated_bridge_driving_and_collapse_preserve_the_other_level() {
+    use super::bridge_orchestrator::{apply_bridge_damage_events, repair_frame};
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::sim::bridge_state::BridgeDamageEvent;
+    use crate::sim::house_state::HouseState;
+    let (mut sim, rules, registry) = super::entry_test_fixture::fixture_with_rules(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let owner = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, None, false, 1000, 10);
+    house.set_player_control_for_test(true);
+    sim.houses.register(house);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8",
+    );
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 13, 8), (16, 22, 8)] {
+        t.cell_mut_for_test(x, y).unwrap().level = z;
+    }
+    t.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let id = sim
+        .spawn_object("MTNK", "Americans", 12, 18, 0, &rules)
+        .unwrap();
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: id,
+            target_rx: 20,
+            target_ry: 18
+        },
+        Some(&rules)
+    ));
+    let mut crossed = false;
+    for _ in 0..500 {
+        repair_frame(&mut sim, &rules, &registry);
+        let (entity, status) = sim.substrate.entities.get_with_status(id).unwrap();
+        let p = entity.position;
+        if (13..=19).contains(&p.rx()) {
+            assert!(status.on_bridge(), "{p:?}");
+            assert_eq!(p.z(), 4, "{p:?}");
+        }
+        if p.rx() == 16 && !crossed {
+            let hit = BridgeDamageEvent {
+                rx: 16,
+                ry: p.ry(),
+                damage: 301,
+                warhead_ref: sim.interner.intern("SA"),
+                is_ion_cannon: true,
+                impact_z_leptons: 832,
+            };
+            assert!(apply_bridge_damage_events(&mut sim, &rules, &[hit]));
+            assert!(!sim.substrate.entities.get(id).unwrap().is_falling_down());
+            assert!(sim.substrate.entities.on_bridge(id));
+            crossed = true;
+        }
+        if (p.rx(), p.ry()) == (20, 18) {
+            assert!(!sim.substrate.entities.on_bridge(id));
+            assert!(crossed);
+            return;
+        }
+    }
+    panic!(
+        "tank did not finish crossing: {:?}",
         sim.substrate.entities.get(id).unwrap().position
     );
 }

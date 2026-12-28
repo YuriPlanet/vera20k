@@ -94,6 +94,33 @@ pub(super) fn cell_overlay_y_offset(
     }
 }
 
+/// An explicit span has its own OverlayData equivalent, even when a different
+/// span owns the topmost anchor or a resource occupies the ground.
+fn span_art(
+    terrain: &ResolvedTerrainGrid,
+    window: CellWindow,
+) -> impl Iterator<Item = (&ResolvedTerrainCell, u16, u8, u8)> {
+    terrain.bridge_spans().into_iter().flat_map(move |spans| {
+        spans
+            .cells()
+            .filter(move |&(x, y)| window.contains(x, y))
+            .flat_map(move |p| {
+                spans.decks(p).filter_map(move |d| {
+                    if d.slot != crate::map::bridge_facts::BridgeStampSlot::Anchor {
+                        return None;
+                    }
+                    let span = spans.span(d.section.span)?;
+                    Some((
+                        terrain.cell(p.0, p.1)?,
+                        span.overlay(),
+                        spans.frame(d.section)?,
+                        (d.level - 4) as u8,
+                    ))
+                })
+            })
+    })
+}
+
 /// Build the high-bridge bodies for the cell body sweep (RE doc §3.3, Step 5
 /// pass 1). Reads the live CellClass identity and state byte post-tick from
 /// `live_grid`; without one no body draws.
@@ -201,7 +228,21 @@ pub(crate) fn build_bridge_body_instances_inner_with_smooth(
             .eq(admitted(CellWindow::Whole).map(|(cell, ..)| (cell.rx, cell.ry))),
         "the bridge body window dropped an admitted cell"
     );
-    for (cell, name, frame, sx, sy, base_level) in admitted(window) {
+    let extra = span_art(terrain, window).filter_map(|(cell, overlay, state, base_level)| {
+        let name = overlay_names.get(&overlay)?;
+        let (rx, ry) = (cell.rx, cell.ry);
+        let frame = compute_bridge_body_shp_frame(state, rx, ry);
+        let (sx, sy) = terrain::iso_to_screen(rx, ry, base_level);
+        let sy = sy
+            + cell_overlay_y_offset(
+                overlay,
+                crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF,
+                state,
+            );
+        in_view(sx, sy, 120., 120., cam_x, cam_y, sw, sh, 120.)
+            .then_some((cell, name, frame, sx, sy, base_level))
+    });
+    for (cell, name, frame, sx, sy, base_level) in admitted(window).chain(extra) {
         let (rx, ry) = (cell.rx, cell.ry);
         let Some(spr) = atlas.body_entry(name, u16::from(frame)) else {
             log::warn!("bridge body atlas miss: name={name} frame={frame} cell=({rx},{ry})");
@@ -354,10 +395,11 @@ pub(crate) fn build_bridge_shadow_instances_inner(
     let anchor = |cell: &ResolvedTerrainCell,
                   overlay: crate::rules::overlay_types::OverlayId,
                   raw_state: u8,
-                  level: u8| {
+                  level: u8,
+                  flags: u32| {
         let (mut sx, mut sy) = terrain::iso_to_screen(cell.rx, cell.ry, level);
-        sy += cell_overlay_y_offset(overlay, cell.bridge_facts.raw_flags, raw_state);
-        if cell.bridge_facts.raw_flags & crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF != 0 {
+        sy += cell_overlay_y_offset(overlay, flags, raw_state);
+        if flags & crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF != 0 {
             if (9..=17).contains(&raw_state) {
                 sx += BRIDGE_SHADOW_EW_DX as f32;
                 sy += BRIDGE_SHADOW_EW_DY as f32;
@@ -380,13 +422,37 @@ pub(crate) fn build_bridge_shadow_instances_inner(
             let level = cell.high_bridge_art_base_level();
             Some((
                 cell,
-                anchor(cell, overlay, live.overlay_data, level),
+                anchor(
+                    cell,
+                    overlay,
+                    live.overlay_data,
+                    level,
+                    cell.bridge_facts.raw_flags,
+                ),
                 sprite,
                 None,
                 level,
             ))
         })
         .collect();
+    cells.extend(
+        span_art(terrain, window).filter_map(|(cell, overlay, state, level)| {
+            let sprite = atlas.shadow_entry(overlay_names.get(&overlay)?, u16::from(state))?;
+            Some((
+                cell,
+                anchor(
+                    cell,
+                    overlay,
+                    state,
+                    level,
+                    crate::map::bridge_facts::BRIDGE_FLAG_ANCHOR_SELF,
+                ),
+                sprite,
+                None,
+                level,
+            ))
+        }),
+    );
     // Wall damage owns its current identity/data in OverlayGrid. The published
     // index supplies iteration anchors, including paid construction and erased
     // tombstones; its cached frame is not live state.
@@ -459,7 +525,20 @@ pub(crate) fn build_bridge_shadow_instances_inner(
         // second name/frame lookup or a per-frame image copy.
         cells.push((
             cell,
-            anchor(cell, overlay, frame, cell.level),
+            anchor(
+                cell,
+                overlay,
+                frame,
+                cell.level,
+                if terrain
+                    .bridge_spans()
+                    .is_some_and(|s| !s.column((cell.rx, cell.ry)).is_empty())
+                {
+                    0
+                } else {
+                    cell.bridge_facts.raw_flags
+                },
+            ),
             sprite,
             proxy,
             cell.level,
@@ -482,17 +561,8 @@ pub(crate) fn build_bridge_shadow_instances_inner(
     // The native shadow sweep descends diagonals (X+Y, 0x006D7023), advancing
     // X within each (0x006D7006/0x006D700F). Neither elevation, atlas frame
     // nor the compatibility depth scalar owns the order in which an overlap
-    // reads the previous color and Z stores. A cell holds one candidate
-    // (high identities leave the entry loop, and the index holds a cell
-    // once), so the keys are unique and culling before this sort keeps the
-    // order.
-    cells.sort_unstable_by_key(|(cell, ..)| cell_sweep_key(cell.rx, cell.ry));
-    debug_assert!(
-        cells.windows(2).all(|pair| {
-            cell_sweep_key(pair[0].0.rx, pair[0].0.ry) < cell_sweep_key(pair[1].0.rx, pair[1].0.ry)
-        }),
-        "two shadow candidates share a cell"
-    );
+    // reads the previous color and Z stores. Break same-cell ties by elevation.
+    cells.sort_by_key(|(cell, _, _, _, level)| (cell_sweep_key(cell.rx, cell.ry), *level as i8));
     for (_, [sx, sy], spr, _, level) in cells {
         let position = [
             sx + TILE_WIDTH / 2.0 + spr.offset_x,
@@ -629,6 +699,84 @@ pub(crate) fn build_bridge_shadow_instances(
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elevated_bridge_bodies_and_shadows_share_an_anchor_without_an_overlay_grid() {
+        use crate::map::bridge_spans::BridgeSpans;
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::rules::ini_parser::IniFile;
+        struct Atlas(OverlaySpriteEntry);
+        impl BridgeAtlasLookup for Atlas {
+            fn body_entry(&self, _: &str, _: u16) -> Option<&OverlaySpriteEntry> {
+                Some(&self.0)
+            }
+            fn shadow_entry(&self, _: &str, _: u16) -> Option<&OverlaySpriteEntry> {
+                Some(&self.0)
+            }
+        }
+        let atlas = Atlas(OverlaySpriteEntry {
+            uv_origin: [0.; 2],
+            uv_size: [1.; 2],
+            pixel_size: [60., 30.],
+            offset_x: 0.,
+            offset_y: 0.,
+            draw_point_offset: [0; 2],
+            extended: false,
+        });
+        let names = BTreeMap::from([(24, "BRIDGE1".to_string()), (238, "BRIDGE4".to_string())]);
+        let mut t = test_grid(32, 32, test_flat_cell);
+        let ini = IniFile::from_str(
+            "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,16,19,16,4\n2=Wood,Y,16,13,16,19,8",
+        );
+        let spans = BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap();
+        let lower = spans.at_level((16, 16), 4).unwrap().section;
+        t.install_bridge_spans(spans);
+        for count in [14, 13] {
+            let mut bodies = vec![];
+            let mut shadows = vec![];
+            build_bridge_body_instances_inner(
+                &t,
+                None,
+                &atlas,
+                &names,
+                &CellLightGrid::new(),
+                0.,
+                5000.,
+                -500.,
+                0.,
+                1000.,
+                1000.,
+                &mut bodies,
+            );
+            build_bridge_shadow_instances_inner(
+                CellWindow::Whole,
+                &t,
+                &atlas,
+                &names,
+                &[],
+                None,
+                None,
+                None,
+                0.,
+                5000.,
+                -500.,
+                0.,
+                1000.,
+                1000.,
+                &mut shadows,
+            );
+            assert_eq!(bodies.len(), count);
+            assert_eq!(shadows.len(), count);
+            let shared: Vec<_> = bodies.iter().filter(|b| b.cell == (16, 16)).collect();
+            assert_eq!(shared.len(), count - 12);
+            if count == 14 {
+                assert!(shared[0].instance.position[1] > shared[1].instance.position[1]);
+                assert!(t.damage_span_section(lower, true));
+            }
+        }
+    }
 
     #[test]
     fn rubble_origin_emits_its_building_shadow_in_the_cell_sweep() {

@@ -17,6 +17,7 @@ use crate::map::tile_variant_selector::TileVariantSelector;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SavedTerrainTemplate {
     land_role: SavedLandRole,
+    bridge_spans: Option<Box<crate::map::bridge_spans::SpanState>>,
     width: u16,
     height: u16,
     cells: Vec<ResolvedTerrainCell>,
@@ -33,13 +34,10 @@ pub struct SavedTerrainTemplate {
 
 /// A baseline-only fixture cannot certify the live Cell+EC value. This wire
 /// field also changes strict save-layout admission for older baseline saves.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum SavedLandRole {
     Baseline,
     LiveEffective,
-    // Appended variants keep both pre-extension wire tags and payloads intact.
-    LayeredBaseline(Box<crate::map::bridge_spans::SpanState>),
-    LayeredLive(Box<crate::map::bridge_spans::SpanState>),
 }
 
 /// Transient user-file restoration input, extracted from the existing saved
@@ -134,11 +132,7 @@ impl SavedTerrainTemplate {
                 cell.land_type = live.land_type;
             }
         }
-        self.land_role = live
-            .bridge_spans()
-            .map_or(SavedLandRole::LiveEffective, |s| {
-                SavedLandRole::LayeredLive(Box::new(s.state().clone()))
-            });
+        self.land_role = SavedLandRole::LiveEffective;
         Ok(())
     }
 
@@ -147,10 +141,7 @@ impl SavedTerrainTemplate {
     /// current overlay identity nor the pristine TMP can recover that value.
     pub fn user_load_land_values(&self) -> Result<SavedCellLandValues, SavedTerrainError> {
         self.validate()?;
-        if !matches!(
-            self.land_role,
-            SavedLandRole::LiveEffective | SavedLandRole::LayeredLive(_)
-        ) {
+        if self.land_role != SavedLandRole::LiveEffective {
             return Err(SavedTerrainError::BaselineOnlyLand);
         }
         let mut cells = Vec::with_capacity(self.cells.len());
@@ -329,9 +320,7 @@ impl SavedTerrainTemplate {
             bridge_recalc_catalog: None,
             allocation_caches: Default::default(),
         };
-        if let SavedLandRole::LayeredBaseline(state) | SavedLandRole::LayeredLive(state) =
-            self.land_role
-        {
+        if let Some(state) = self.bridge_spans {
             let spans = crate::map::bridge_spans::BridgeSpans::build(*state, |(x, y)| {
                 grid.cell(x, y).is_some()
             })
@@ -345,9 +334,8 @@ impl SavedTerrainTemplate {
 impl ResolvedTerrainGrid {
     pub fn capture_saved_template(&self) -> Result<SavedTerrainTemplate, SavedTerrainError> {
         let saved = SavedTerrainTemplate {
-            land_role: self.bridge_spans().map_or(SavedLandRole::Baseline, |s| {
-                SavedLandRole::LayeredBaseline(Box::new(s.state().clone()))
-            }),
+            land_role: SavedLandRole::Baseline,
+            bridge_spans: self.bridge_spans().map(|s| Box::new(s.state().clone())),
             width: self.width,
             height: self.height,
             cells: self.cells.all().to_vec(),

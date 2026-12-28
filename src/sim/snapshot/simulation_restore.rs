@@ -813,6 +813,17 @@ impl Simulation {
             }
         }
 
+        if let Some(bridges) = &self.map.bridge_state
+            && !bridges.restore_spans(
+                self.map
+                    .resolved_terrain
+                    .as_mut()
+                    .expect("validated terrain cache"),
+            )
+        {
+            return Err(SnapshotRestoreError::RealCellBridgeFlagAuthorityMismatch);
+        }
+
         if let Some(saved_land) = saved_land {
             self.map
                 .resolved_terrain
