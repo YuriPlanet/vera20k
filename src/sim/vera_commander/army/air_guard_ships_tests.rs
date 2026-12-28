@@ -740,7 +740,7 @@ fn crate_runs_allow_short_detours_from_a_post_or_an_empty_ore_run() {
     let view = a.view();
     for (kind, mission) in [(Kind::Infantry, MissionType::AreaGuard),
                             (Kind::Harvester, MissionType::Harvest)] {
-        for (x, expected) in [(22, true), (25, false)] {
+        for (x, expected) in [(22, true), (24,true), (25, false)] {
             let mut state = ArmyState::default();
             if kind == Kind::Infantry {
                 state.pickets.push((92, (20, 30)));
@@ -774,4 +774,19 @@ fn remote_crates_prefer_a_teleporter_but_local_units_still_win() {
             &mut ArmyState::default(), &mut orders, [&scout, &runner, &walker].into_iter(), &[cell], false);
         assert_eq!(sent, vec![winner]);
     }
+}
+
+
+#[test]
+fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
+    use crate::rules::mission_data::MissionType;
+    let a = arena();
+    let view = a.view();
+    let mut unit = a.own(92, "TANK", Kind::Vehicle, (20, 30));
+    unit.mission = Some(MissionType::AttackMove);
+    let mut state=ArmyState::default();
+    let mut orders=Orders::new(view.owner,100,100);
+    let sent=crate::sim::vera_commander::army::pickups::dispatch(&a.sim,&view,&a.profiles,
+        &mut state,&mut orders,[&unit].into_iter(),&[(22,30)],true);
+    assert_eq!(sent,vec![92]);
 }

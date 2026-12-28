@@ -2324,7 +2324,10 @@ fn think_with_cache(
         && !matches!(situation.approach, Approach::LastStand | Approach::Defend)
     {
         use crate::sim::ai_unit_choice::UnitChoiceKind;
-        let runner = |p: &model::Profile| p.kind == model::Kind::Infantry && p.teleport_move
+        // An affordable fast scout can start collecting long before
+        // teleport technology or an advanced infantry factory is available.
+        let runner = |p: &model::Profile| p.kind == model::Kind::Infantry
+            && (p.teleport_move || (p.detect_disguise && p.hits_ground && p.speed>=6))
             && p.speed > 0 && !p.flies && !p.spy && !p.c4 && !p.repairs;
         let have = view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(runner)).count();
         if have < 2 && profiles.production_candidates(UnitChoiceKind::Infantry).iter()
@@ -2339,7 +2342,7 @@ fn think_with_cache(
                     let cost = sim.cost_of(owner, ty, rules);
                     (runner(profiles.profile_at(i)) && roster.can_build(sim, rules, ty)
                         && money.saturating_sub(situation.building_reserve) >= cost.saturating_mul(2))
-                        .then_some((cost, index as i32))
+                        .then_some(((!profiles.profile_at(i).teleport_move,cost), index as i32))
                 }).min()
         {
             plan.infantry.retain(|&i| i != index);

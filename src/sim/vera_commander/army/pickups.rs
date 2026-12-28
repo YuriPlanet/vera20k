@@ -77,7 +77,9 @@ pub(crate) fn wants_boat(
             })
             && !(view.frame >= 5400
                 && view.own.iter().any(|u| {
-                    u.kind == Kind::Naval
+                    u.kind == Kind::Naval && !u.docked && !u.in_team
+                        && matches!(u.mission,None|Some(MissionType::Guard|MissionType::Stop|MissionType::AreaGuard))
+                        && distance_sq(u.cell,cell)<=16*16
                         && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
                 }))
     })
@@ -167,21 +169,24 @@ pub(super) fn dispatch<'a>(
             let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
                 && (continuing || matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Move))
                     && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)));
-            let nearby = d <= 4 * 4 || sailing;
+            let nearby = d <= 6 * 6 || sailing;
             let post = state.guard.contains(&u.id)
                 || state.pickets.iter().any(|&(id, _)| id == u.id);
             let miner = u.kind == Kind::Harvester;
             // Keep sentries close to their post and empty miners on the ore field.
-            if (post || miner) && (d > 9 || (local_only && post)) {
+            if (post || miner) && d>16 {
                 continue;
             }
-            if local_only && !nearby {
+            let dedicated = p.teleport_move || p.gunner || p.parasite
+                || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
+                || u.kind==Kind::Transport;
+            if local_only && !nearby && !continuing && !dedicated {
                 continue;
             }
             let routine = state
                 .orders
                 .get(&u.id)
-                .is_none_or(|last| last.kind == ATTACK_MOVE);
+                .is_none_or(|last| last.kind == ATTACK_MOVE || (last.kind==MOVE && d<=16));
             if !matches!(
                 u.mission,
                 None | Some(
@@ -192,7 +197,8 @@ pub(super) fn dispatch<'a>(
                         | MissionType::Stop
                 )
             ) && !sailing && !(miner && u.mission == Some(MissionType::Harvest))
-                && !((continuing || (!post && !miner && nearby && routine)) && u.mission == Some(MissionType::Move))
+                && !((continuing || (!post && !miner && nearby && routine))
+                    && matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove)))
             {
                 continue;
             }
