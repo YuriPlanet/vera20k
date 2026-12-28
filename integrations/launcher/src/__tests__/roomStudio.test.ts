@@ -537,6 +537,54 @@ describe('Host room settings', () => {
       last({ events: [] });
     });
 
+    it.each([
+      'the reply to older settings arrives during its check',
+      'a report on older settings is under way',
+      'someone has just joined, so the room is told nothing',
+    ])('keeps the map the host picks when %s', async (moment) => {
+      const rm = app.state.online.room;
+      const ice = { ...probe, mapFileName: 'ice.map', sourceSha256: 'd'.repeat(64) };
+      let checked!: (map: typeof ice) => void;
+      let found = (_map: { path: string }) => {};
+      mocks.downloadRoomMap.mockImplementation(() => new Promise((resolve) => { found = resolve; }));
+      const reply = moment.startsWith('the reply') ? slowReply() : null;
+      if (reply) void app.publishHostOptions(false);
+      else {
+        rm.localMapProbe = null;
+        event('options', settings(8));
+      }
+      await flushAsync();
+
+      rm.localMapPath = '/maps/ice.map';
+      rm.localMapProbe = null;
+      mocks.probeRoomMap.mockReturnValueOnce(new Promise((resolve) => { checked = resolve; }));
+      const picked = app.publishHostOptions(true);
+      reply?.({ cursor: ++sequence, events: [{ sequence, kind: 'options', payload: settings(8) }] });
+      await flushAsync();
+      if (!moment.startsWith('someone')) found({ path: '/maps/duel.map' });
+      await flushAsync();
+      checked(ice);
+      await picked;
+      found({ path: '/maps/duel.map' });
+      await flushAsync();
+      expect(sentOptions().at(-1).launch.selected_map_file).toBe('ice.map');
+      expect(mocks.uploadRoomMap).toHaveBeenLastCalledWith('/maps/ice.map');
+      expect(rm.localMapPath).toBe('/maps/ice.map');
+      expect(rm.localMapProbe).toBe(ice);
+      mocks.downloadRoomMap.mockReset();
+    });
+
+    it('reports on the map of the room when the host picks it again during a report', async () => {
+      app.state.online.room.localMapProbe = null;
+      mocks.downloadRoomMap.mockReturnValueOnce(new Promise(() => {}));
+      event('options', settings(8));
+      await flushAsync();
+      mocks.probeRoomMap.mockResolvedValueOnce(probe);
+      await app.publishHostOptions(true);
+      await flushAsync();
+      expect(mocks.sendLobbyCommand).toHaveBeenCalledWith('map_status', expect.objectContaining({ revision: 8, status: 1 }));
+    });
+
     it('answers a choice that was taken back with settings the lobby sends out', async () => {
       const rm = app.state.online.room;
       const seeds = () => sentOptions().map(({ seed }) => seed);

@@ -745,6 +745,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     await uploadPendingMap();
   }
 
+  const mapDigestOf = (options: Record<string, unknown>) =>
+    String(((options.map_metadata || {}) as Record<string, unknown>).source_sha256 || '').toLowerCase();
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -758,6 +761,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
     const upload = pendingHostUpload;
     const publication = (rm.unpublished = { sent: false });
+    if (uploadMapIfNeeded) {
+      // The host has picked a map. A report still under way would put the old one back.
+      latestSync++;
+      rm.localSync = null;
+    }
     try {
       const probe = await ensureHostMapProbed(target);
       if (!target.current()) return;
@@ -786,9 +794,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       applyLobbyEvents(res);
       // The lobby sends out only settings that changed. The host still has to
       // report on the ones this publication found there, such as a reopened room's.
+      // A report on settings with another map would put that map back.
       const me = state.online.nickname || state.user.name;
       const checked = rm.localSync ? rm.localSync === 'syncing' || rm.localSync === 'downloading' : rm.mapStatusMap[me] === 1;
-      if (rm.hostOptions === payload && announcedOptions && !checked) {
+      if (!rm.unpublished && rm.hostOptions === payload && announcedOptions && !checked &&
+        mapDigestOf(announcedOptions) === mapDigestOf(payload)) {
         rm.hostOptions = announcedOptions;
         void syncGuestMapAndReady(rm.revision, announcedOptions, true);
       }
@@ -877,7 +887,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     };
     progress('syncing');
     const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const launch = (hostOptions.launch || {}) as Record<string, unknown>;
     const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
     const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
@@ -1147,7 +1157,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (displayName) {
       r.mapId = guessFeaturedMapId(displayName);
     }
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
     const nextOfficialMap =
       Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
