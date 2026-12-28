@@ -413,6 +413,10 @@ pub struct ArmyState {
     pub barrage: Option<Barrage>,
     #[serde(default)]
     pub barrage_retry: u32,
+    /// Per objective, remember health at launch, observation frame and
+    /// when to try again after intercepted sorties.
+    #[serde(default)]
+    pub sortie_progress: BTreeMap<u64, (i32, u32, u32)>,
     pub orders: BTreeMap<u64, LastOrder>,
     pub factories_rally: (u16, u16),
     /// Transports on their way.

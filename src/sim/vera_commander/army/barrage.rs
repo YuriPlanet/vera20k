@@ -45,6 +45,32 @@ fn ready(sim: &Simulation, id: u64) -> bool {
         .is_some_and(|m| complete(m.slots().iter().map(|s| s.state())))
 }
 
+// Observe actual sorties, not orders or time spent sailing to a firing
+// position. Allow for travel and repair. Switch objectives only after a
+// second observation with no net damage, then retry after a bounded pause.
+fn watch(state: &mut ArmyState, id: u64, hp: i32, frame: u32) {
+    let seen = state.sortie_progress.entry(id).or_insert((hp,frame,0));
+    if seen.2 > frame { return; }
+    if hp < seen.0 || seen.2 != 0 || frame.saturating_sub(seen.1) > 1800 {
+        *seen = (hp,frame,0);
+    } else if frame.saturating_sub(seen.1) >= 450 {
+        seen.2 = frame.saturating_add(1200);
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn fire_with_no_progress_yields_to_the_next_objective() {
+    let mut s = ArmyState::default();
+    watch(&mut s, 3,1000,0);
+    watch(&mut s, 3,800,450);
+    assert_eq!(s.sortie_progress[&3].2,0);
+    watch(&mut s, 3,800,900);
+    assert_eq!(s.sortie_progress[&3].2,2100);
+    watch(&mut s, 3,800,2100);
+    assert_eq!(s.sortie_progress[&3].2,0);
+}
+
 // Interrupt continuous shore fire during recovery, never between the
 // launches of a single sortie. A nearby attacker can still force a response.
 pub(super) fn reload(
@@ -106,6 +132,7 @@ pub(super) fn reload(
             SpawnSlotState::KamikazeWait | SpawnSlotState::InFlight | SpawnSlotState::Attacking
         )
     }) {
+        watch(state,e.id,e.hp,view.frame);
         return true;
     }
     if live.is_some() && u.mission == Some(MissionType::Attack) {
@@ -295,6 +322,7 @@ fn split_fire(
         let Some(ty) = sim.interner().object_type(u.type_id,rules) else {continue};
         let Some(gun) = profiles.get(u.type_id) else {continue};
         let shot = view.contacts().filter_map(|e| {
+            if state.sortie_progress.get(&e.id).is_some_and(|q| q.2>view.frame) {return None;}
             if !orders.needs_fire(e) || e.hp <= 0 || distance_sq(u.cell,e.cell)>gun.ground_range.clamp(1,64).pow(2) {
                 return None;
             }
@@ -344,6 +372,9 @@ pub(super) fn coordinate(
     last_base: Option<Cell>,
 ) {
     let frame = view.frame;
+    state.sortie_progress.retain(|&id,v| view.contact(id).is_some()
+        && (frame < v.2 || frame.saturating_sub(v.1) <= 1800));
+    let failed = state.sortie_progress.values().any(|v| v.2 > frame);
     // Keep released bombers on their building until it falls or stops
     // being a legal target, even after the joint wave has expired.
     main.retain(|u| {
@@ -411,7 +442,7 @@ pub(super) fn coordinate(
     });
     let retry = wing > 0 && (waiting || (state.barrage_retry > 0
         && frame >= state.barrage_retry && state.barrage.is_none()));
-    let screens: Vec<_> = view.contacts().filter(|_| retry).filter_map(|e| {
+    let screens: Vec<_> = view.contacts().filter(|_| retry || failed).filter_map(|e| {
         let gun = profiles.get(e.type_id)?;
         gun.hits_air().then(|| (e.cell, (gun.air_range.clamp(1, 64) + 6).pow(2), gun.value(e.hp)))
     }).collect();
@@ -420,6 +451,7 @@ pub(super) fn coordinate(
         .iter()
         .filter(|e| {
             e.kind.building()
+                && !state.sortie_progress.get(&e.id).is_some_and(|q| q.2 > frame)
                 && !e.invulnerable
                 && profiles
                     .get(e.type_id)
@@ -438,8 +470,15 @@ pub(super) fn coordinate(
                 && profiles.get(e.type_id).is_some_and(|target| units.iter().any(|u| {
                     bomber(u) && profiles.get(u.type_id).is_some_and(|g| g.rate_vs(target) > 0)
                 }));
+            let alternative = if failed && units.iter().any(|u| !bomber(u)
+                && distance_sq(u.cell,e.cell)<=32*32 && profiles.get(u.type_id)
+                    .zip(profiles.get(e.type_id)).is_some_and(|(g,t)|g.rate_vs(t)>0)) {
+                if !screens.iter().any(|(at,r,_)| distance_sq(*at,e.cell)<=*r) { 2 }
+                else { u8::from(profiles.get(e.type_id).is_some_and(|p|p.hits_air())) }
+            } else { 0 };
             (
                 feasible,
+                alternative,
                 state.barrage.as_ref().is_some_and(|b| b.target == e.id),
                 state.mode == Mode::Advance && distance_sq(e.cell, state.target_cell) <= 16 * 16,
                 building_worth(profiles, e.type_id),
@@ -485,7 +524,7 @@ pub(super) fn coordinate(
         state.barrage = None;
         return;
     }
-    if frame < state.barrage_retry {
+    if frame < state.barrage_retry || failed && !profiles.get(target.type_id).is_some_and(|p|p.hits_air()) {
         split_fire(sim,rules,view,profiles,state,orders,&units,target,true);
         main.retain(|u|!orders.held(u.id));
         naval.retain(|u|!orders.held(u.id));
@@ -594,7 +633,12 @@ pub(super) fn coordinate(
         .iter()
         .filter(|(u, pos)| bomber(u) && distance_sq(u.cell, *pos) <= 25)
         .count();
-    if plan.fired.is_none()
+    // Ships reloading at a different cadence are absent from positions.
+    // Let a lone ready ship wait for a nearby partner against heavy cover.
+    let waiting_for_partner = guns == 1 && bombers == 0 && age < 450
+        && view.army().any(|u| u.kind == Kind::Naval && !u.docked && launch(u)
+            && !ready(sim,u.id) && distance_sq(u.cell,goal)<=32*32);
+    if plan.fired.is_none() && !waiting_for_partner
         && ((bombers > 0
             && enough
             && wave_ready(staged, bombers, required, age)
