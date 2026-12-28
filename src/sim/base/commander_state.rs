@@ -400,6 +400,9 @@ pub struct ArmyState {
     pub reach_cell: (u16, u16),
     pub strike_target: Option<u64>,
     pub naval_target: Option<u64>,
+    /// Ship to (target, target health, first frame without progress).
+    #[serde(default)]
+    pub torpedo_watch: BTreeMap<u64, (u64, i32, u32)>,
     pub orders: BTreeMap<u64, LastOrder>,
     pub factories_rally: (u16, u16),
     /// Transports on their way.

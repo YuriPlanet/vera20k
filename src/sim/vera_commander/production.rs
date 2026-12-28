@@ -1321,6 +1321,12 @@ pub(crate) fn plan_with_roster(
                 _ => 0,
             };
             entry.0 = entry.0.saturating_mul(100 + bonus) / 100;
+            // Without this adjustment a launcher can still win the ordinary
+            // comparison on building damage even when it has no escort.
+            if tuning.next_gen && kind == UnitChoiceKind::NavalUnit && bombardment(profile)
+                && launchers > 0 && screen < 3 * launchers && entry.0 > 0 {
+                entry.0 = entry.0.saturating_mul(screen.max(1) as i128) / (3 * launchers) as i128;
+            }
             scored.push(entry);
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -1632,6 +1638,18 @@ pub(crate) fn plan_with_roster(
         // Start a small screen before the first salvo. Count threats and
         // available interceptors separately for each connected body of water.
         let mut threats = incoming;
+        // Look for raids on our coast before weighing distant fleets. A
+        // transport with passengers need not be armed to justify a response.
+        if !yards.is_empty() {
+            for e in view.contacts().filter(|e| !e.invulnerable && matches!(e.kind,Kind::Naval | Kind::Transport)) {
+                let Some(p) = profiles.get(e.type_id) else {continue};
+                if !(p.hits_ships || super::army::counterbattery::invasion(sim,e,p))
+                    || threats.iter().any(|a| a.id == e.id) {continue;}
+                if yards.iter().any(|&at| distance_sq(at,e.cell)<=36*36 && same_sea(sim,at,e.cell)) {
+                    threats.push(e);
+                }
+            }
+        }
         let urgent = !threats.is_empty();
         if !urgent && !yards.is_empty() && !land_raid(view, profiles) {
             threats.extend(view.contacts().filter(|e| e.kind == Kind::Naval && !e.invulnerable
@@ -1646,11 +1664,12 @@ pub(crate) fn plan_with_roster(
             checked.push((e.cell,e.type_id));
             let demand = threats.iter().filter(|other| same_sea(sim, other.cell,e.cell)).take(12).count();
             let funded = money.saturating_sub(situation.building_reserve) >= 8000;
-            let needed = if funded { super::army::flotilla::wave_size(demand,true) }
+            let needed = if funded && urgent { coastal_screen(demand,launchers) }
+                else if funded { super::army::flotilla::wave_size(demand,true) }
                 else if urgent { (2*demand).min(8) }
                 else { demand.min(2) };
             let fleet: Vec<_> = view.army().filter(|u| u.kind==Kind::Naval && !u.docked
-                && (!urgent || distance_sq(u.cell,e.cell)<=64*64)
+                && (!urgent || distance_sq(u.cell,e.cell)<=36*36)
                 && same_sea(sim,u.cell,e.cell)).filter_map(|u| profiles.get(u.type_id).filter(|p| u.hp > p.hp/3))
                 .filter(|p| hunter(p,target)).collect();
             let best = profiles.production_candidates(UnitChoiceKind::NavalUnit).iter()
@@ -1916,8 +1935,19 @@ fn prepare_for_grapplers_without_displacing_an_emergency_intercept() {
 }
 
 
-// A contact attacker must cross the full firing arc of a submerged
-// launcher. When available, build ranged submarine hunters first.
+fn coastal_screen(hostiles: usize, launchers: usize) -> usize {
+    (2 * hostiles + launchers).clamp(4, 18)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn escort_demand_grows_with_both_the_raid_and_our_bombardment_fleet() {
+    assert_eq!(coastal_screen(1,0),4);
+    assert_eq!(coastal_screen(4,3),11);
+    assert_eq!(coastal_screen(12,8),18);
+}
+
+// Prefer ranged hunters against submerged launchers.
 pub(super) fn ranged_counter(gun: &Profile, target: &Profile) -> bool {
     target.underwater && target.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
         && gun.hits_submerged && gun.ground_range > 2 && super::army::counterbattery::specialist(gun)

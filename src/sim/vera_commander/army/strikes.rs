@@ -1046,13 +1046,20 @@ fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: boo
 // Check the same tile window as the engine's level projectile collision.
 // The closest navigable water is not necessarily a clear firing lane.
 fn lane(from: (u16, u16), to: (u16, u16), open: impl Fn((u16, u16)) -> bool) -> bool {
+    // A level projectile can clip the shore on either side of a
+    // corner. The thin sonar ray excludes cells touched at a corner.
+    let dx = i64::from(to.0)-i64::from(from.0);
+    let dy = i64::from(to.1)-i64::from(from.1);
     (from.0.min(to.0)..=from.0.max(to.0)).all(|x| {
         (from.1.min(to.1)..=from.1.max(to.1))
-            .all(|y| !sonar::crosses(from, to, (x, y)) || open((x, y)))
+            .all(|y| {
+                let cross=(i64::from(x)-i64::from(from.0))*dy - (i64::from(y)-i64::from(from.1))*dx;
+                (x,y)==from || 2*cross.abs()>dx.abs()+dy.abs() || open((x,y))
+            })
     })
 }
 
-fn selected_weapon<'a>(sim: &Simulation, rules: &'a RuleSet, ship: &Own, enemy: &Seen)
+pub(super) fn selected_weapon<'a>(sim: &Simulation, rules: &'a RuleSet, ship: &Own, enemy: &Seen)
     -> Option<&'a crate::rules::weapon_type::WeaponType> {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let ent = sim.entities().get(ship.id)?;
@@ -1081,6 +1088,28 @@ fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> 
         rules.weapon_projectile(gun).is_some_and(|p| p.level)))
 }
 
+// A moving target can take a torpedo around a headland after launch.
+// Wait two firing cycles plus travel before trying a different bearing.
+fn stalled_shot(last: &mut (u64,i32,u32), target: u64, hp: i32, frame: u32, rof: i32) -> bool {
+    if target != last.0 || hp < last.1 {
+        *last=(target,hp,frame);
+    }
+    let delay = (rof.max(1) as u32).saturating_mul(2).saturating_add(90);
+    if frame.saturating_sub(last.2) < delay {return false;}
+    *last=(target,hp,frame);
+    true
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn change_bearing_only_after_a_sustained_failed_engagement() {
+    let mut last=(42,600,0);
+    assert!(!stalled_shot(&mut last,42,600,180,60));
+    assert!(!stalled_shot(&mut last,42,300,210,60));
+    assert!(stalled_shot(&mut last,42,300,420,60));
+    assert!(!stalled_shot(&mut last,43,300,630,60));
+}
+
 // True when this ship needs a different position before it can fire.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn clear_shot(
@@ -1093,7 +1122,7 @@ pub(super) fn clear_shot(
     ship: &Own,
     enemy: &Seen,
 ) -> bool {
-    if enemy.kind != Kind::Naval || distance_sq(ship.cell, enemy.cell) > 24 * 24 {
+    if !matches!(enemy.kind, Kind::Naval | Kind::Transport) || distance_sq(ship.cell, enemy.cell) > 24 * 24 {
         return false;
     }
     let Some((range,true)) = naval_weapon(sim, rules, ship, enemy) else {
@@ -1108,14 +1137,23 @@ pub(super) fn clear_shot(
         map.cell(x, y)
             .is_some_and(|c| map.tile_is_water_set(c.final_tile_index))
     };
-    if lane(ship.cell, enemy.cell, open) {
+    let firing = ship.mission == Some(MissionType::Attack)
+        && distance_sq(ship.cell,enemy.cell)<=range*range
+        && sim.entities().attack_target_of(ship.id).and_then(|t|t.object_id())==Some(enemy.id);
+    if !firing {state.torpedo_watch.remove(&ship.id);}
+    let stalled = firing && selected_weapon(sim,rules,ship,enemy).is_some_and(|weapon| {
+        let last = state.torpedo_watch.entry(ship.id).or_insert((enemy.id,enemy.hp,view.frame));
+        stalled_shot(last,enemy.id,enemy.hp,view.frame,weapon.rof)
+    });
+    if !stalled && lane(ship.cell, enemy.cell, open) {
         return false;
     }
     let guns = firing_arcs(view, profiles, hull, true);
     let wet = |c| counterbattery::same_sea(sim, ship.cell, c);
     if let Some(dest) = firing_water(ship.cell, enemy.cell, range, |at| {
-        at != enemy.cell
-            && distance_sq(at,ship.cell)<=36
+        at != enemy.cell && at != ship.cell
+            && (!stalled || distance_sq(at,ship.cell)>=5)
+            && distance_sq(at,ship.cell)<=(range+3).min(14).pow(2)
             && open(at)
             && wet(at)
             && lane(at, enemy.cell, open)
@@ -1301,11 +1339,74 @@ fn torpedoes_need_an_open_lane_even_in_one_connected_sea() {
     assert!(!lane((28, 29), (34, 31), open));
     assert!(lane((28, 33), (34, 30), open));
     assert!(!lane((34, 30), (28, 30), open));
+    assert!(!lane((2,2),(6,6),|c|c!=(3,4)));
+    assert!(!lane((6,6),(2,2),|c|c!=(4,3)));
+    assert!(lane((2,2),(6,6),|c|c!=(4,2)));
 }
 
 pub(super) fn shore_blocked(view:&View, profiles:&Profiles, hull:&Profile, from:(u16,u16),to:(u16,u16))->bool {
     let guns=firing_arcs(view,profiles,hull,true);
     !guns.is_empty() && !safe_course(from,to,&guns,|_|true)
+}
+
+// A fleet tests thousands of overlapping rays from the same origin.
+// Mark the shore batteries once. Stopping inside a firing radius is
+// unsafe. An escaping ship may cross it if it gets no closer to the gun.
+struct ShoreFire {
+    width: usize,
+    cells: Vec<u8>,
+}
+
+impl ShoreFire {
+    fn prepare(from: (u16,u16), guns: &[FireArc]) -> Option<Self> {
+        let size = |x: u16,r: i32| usize::from(x) + r.max(0) as usize + 1;
+        let width = guns.iter().map(|&((x,_),r)|size(x,r)).max()?;
+        let height = guns.iter().map(|&((_,y),r)|size(y,r)).max()?;
+        let len = width.checked_mul(height)?;
+        if len > 4_194_304 { return None; }
+        let mut cells=vec![0u8;len];
+        for &(at,r) in guns {
+            let stop = r*r;
+            let cross = distance_sq(at,from).min(stop);
+            let radius = u16::try_from(r).ok()?;
+            for y in at.1.saturating_sub(radius)..=at.1.saturating_add(radius) {
+                let row = usize::from(y)*width;
+                for x in at.0.saturating_sub(radius)..=at.0.saturating_add(radius) {
+                    let d=distance_sq((x,y),at);
+                    if d <= stop {
+                        let entry=&mut cells[row+usize::from(x)];
+                        *entry=(*entry).max(if d < cross {2} else {1});
+                    }
+                }
+            }
+        }
+        Some(Self{width,cells})
+    }
+
+    fn danger(&self, (x,y): (u16,u16)) -> u8 {
+        if usize::from(x)>=self.width { return 0; }
+        self.cells.get(usize::from(y)*self.width+usize::from(x)).copied().unwrap_or(0)
+    }
+
+    fn allows(&self, from: (u16,u16), at: (u16,u16)) -> bool {
+        self.danger(at)==0 && safe_course(from,at,&[],|cell|self.danger(cell)<2)
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn shared_shore_grid_matches_per_ray_fire_checks() {
+    let guns=[((1,2),6),((11,5),7),((14,18),4)];
+    for from in [(1,1),(11,5),(26,23)] {
+        let grid=ShoreFire::prepare(from,&guns).unwrap();
+        for x in 0..30 {
+            for y in 0..30 {
+                let at=(x,y);
+                assert_eq!(grid.allows(from,at), clear_water(at,&guns)
+                    && safe_course(from,at,&guns,|_|true));
+            }
+        }
+    }
 }
 
 fn clear_water(at: (u16, u16), guns: &[FireArc]) -> bool {
@@ -1626,6 +1727,7 @@ pub(super) fn lead_navy(
     let shore: Vec<_> = naval.iter().filter_map(|s| profiles.get(s.type_id))
         .max_by_key(|p|p.ground_range).filter(|_|tuning.next_gen)
         .map(|p| firing_arcs(view,profiles,p,true)).unwrap_or_default();
+    let shore_grid = ShoreFire::prepare(from,&shore);
     for &(id, cell, type_id) in buildings {
         let contact = view.contact(id).is_some();
         if recheck {
@@ -1684,8 +1786,10 @@ pub(super) fn lead_navy(
             approach_reach(recheck, contact, range, sight).and_then(|r| {
                 firing_water(origin, cell, r, |(x, y)| {
                     map.zone_at(x, y, MovementLayer::Ground) == sea.component()
-                        && clear_water((x,y),&shore)
-                        && (shore.is_empty() || safe_course(from,(x,y),&shore,|_|true))
+                        && shore_grid.as_ref().map_or_else(
+                            || shore.is_empty() || (clear_water((x,y),&shore)
+                                && safe_course(from,(x,y),&shore,|_|true)),
+                            |grid| grid.allows(from,(x,y)))
                 })
             })
         } else {

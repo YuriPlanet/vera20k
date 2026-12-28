@@ -1517,6 +1517,8 @@ pub(crate) fn think_keeping(
     // Keep a live bombardment through the fleet and salvo planners.
     // Recovery and immediate evasive orders have already had first choice.
     if tuning.next_gen && !tuning.turtle {
+        state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some()
+            && sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target));
         for ship in &naval {
             if strikes::reposition(sim, rules, view, profiles, state, orders, ship)
                 || counterbattery::firing(sim, rules, view, profiles, ship) {
@@ -1524,6 +1526,7 @@ pub(crate) fn think_keeping(
             }
         }
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
+        counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);
         flotilla::assemble(sim, view, profiles, state, orders, &mut naval);
     }
     let (enemy_units, enemy_defenses) = view.known_enemy(memory, profiles);

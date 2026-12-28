@@ -85,6 +85,14 @@ pub(super) fn firing(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &
     let Some(e) = sim.entities().attack_target_of(ship.id)
         .and_then(|t| t.object_id()).and_then(|id| view.contact(id)) else { return false };
     let Some(target) = profiles.get(e.type_id) else { return false };
+    // Leave covered shore shots to the salvo planner when the wing
+    // has rearmed. A live engine target does not prove shots get through.
+    if e.kind.building() && sim.spawn_manager(ship.id).is_some()
+        && view.contacts().any(|a| profiles.get(a.type_id).is_some_and(|p|
+            p.hits_air() && distance_sq(a.cell,e.cell) <= (p.air_range.clamp(1,64)+6).pow(2)))
+    {
+        return false;
+    }
     // A short-range shore bombardment can be interrupted for a local
     // launcher, but not for one across the map while this gun is firing.
     if gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE {
@@ -490,4 +498,73 @@ fn a_screen_does_not_chase_a_launcher_that_outranges_it() {
     assert!(!unsafe_screen_chase(profile("DEST"),&threat));
     threat.hits_ships=false;
     assert!(!unsafe_screen_chase(screen,&threat));
+}
+
+// A loaded landing craft can lack any gun. Waiting for it to threaten a
+// building by weapon range alone would leave the cargo free to disembark.
+pub(crate) fn invasion(sim: &Simulation, e: &Seen, p: &Profile) -> bool {
+    !e.invulnerable && !p.flies && p.passengers > 0
+        && (p.naval || p.naval_vehicle || e.kind == Kind::Transport)
+        && sim.entities().get(e.id).is_some_and(|u| u.passenger_role().passenger_count() > 0)
+}
+
+pub(super) fn coastal_support(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, naval: &[&Own], ground: &[&Own],
+) {
+    let mut contacts = Vec::new();
+    for e in view.contacts().filter(|e| !e.invulnerable
+        && matches!(e.kind,Kind::Transport | Kind::Naval)) {
+        let Some(p) = profiles.get(e.type_id) else {continue};
+        let loaded = invasion(sim,e,p);
+        if !loaded && !p.hits_ships {continue;}
+        let d = distance_sq(view.base_center,e.cell);
+        if d > 48*48 && !view.own.iter().any(|b| b.kind.building()
+            && distance_sq(b.cell,e.cell)<=24*24) {continue;}
+        contacts.push((!loaded,d,e.id,e,p));
+    }
+    contacts.sort_by_key(|a| (a.0,a.1,a.2));
+    for (empty,_,_,e,p) in contacts {
+        if !empty {
+            let mut ships:Vec<_> = naval.iter().copied().filter(|u| !u.docked && !orders.held(u.id)
+                && distance_sq(u.cell,e.cell)<=40*40 && same_sea(sim,u.cell,e.cell)
+                && profiles.get(u.type_id).is_some_and(|gun| specialist(gun) && hunter(gun,p))
+                && strikes::selected_weapon(sim,rules,u,e).is_some()).collect();
+            ships.sort_by_key(|u| (!state.orders.get(&u.id).is_some_and(|o|
+                o.kind == ATTACK && o.target==e.id),distance_sq(u.cell,e.cell),u.id));
+            for u in ships.into_iter().take(2) {
+                if !strikes::clear_shot(sim,rules,view,profiles,state,orders,u,e) {
+                    orders.attack(state,&[u],e);
+                }
+                orders.hold(u.id);
+            }
+        }
+        // Leave attacks and formations intact. Only send idle reserves
+        // to reachable firing cells, never give a land unit a sea waypoint.
+        let mut brought = 0;
+        for &u in ground {
+            let d=distance_sq(u.cell,e.cell);
+            if u.docked || orders.held(u.id) || d>18*18 || p.underwater
+                || !matches!(u.mission, None | Some(MissionType::Guard | MissionType::AreaGuard))
+                || !profiles.get(u.type_id).is_some_and(|g| g.hits_ships && g.rate_vs(p)>0)
+            {continue;}
+            let Some(w) = strikes::selected_weapon(sim,rules,u,e) else {continue};
+            let range = (w.range_leptons / 256).clamp(0,24);
+            if range == 0 {continue;}
+            if d <= range*range {
+                orders.attack(state,&[u],e);
+            } else if brought<3 && !u.deployed && !state.wave.contains(&u.id)
+                && d <= (range+8).pow(2) && let Some(reach)=reach_of(sim,profiles,u)
+                && let Some(at)=strikes::firing_water(u.cell,e.cell,range,|at|
+                    distance_sq(u.cell,at)<=64 && reaches(sim,reach,at,0)
+                    && !orders.blocks_ground_cell(at,false)
+                    && sim.resolved_terrain().is_some_and(|m|m.cell(at.0,at.1)
+                        .is_some_and(|c| !m.tile_is_water_set(c.final_tile_index))))
+            {
+                orders.move_to_exact(state,u,at);
+                brought+=1;
+            } else {continue;}
+            orders.hold(u.id);
+        }
+    }
 }
