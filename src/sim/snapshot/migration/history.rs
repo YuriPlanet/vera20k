@@ -1342,6 +1342,15 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older commanders start without pending allied drops and preparation for teleportation.
+    Writer {
+        layout: 0xB2B5_22EB,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Fields("ArmyState", &["pair_wait", "warp_plan"]),
+            Fields("TeamReport", &["drop_request"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
