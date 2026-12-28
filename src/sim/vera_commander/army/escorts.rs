@@ -26,10 +26,10 @@ pub(super) fn advance(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     group: &[&Own],
-    firing: &[u64],
+    firing: &BTreeMap<u64, tactics::Siege>,
     goal: (u16, u16),
 ) {
-    let firing: BTreeSet<_> = firing.iter().copied().collect();
+    use tactics::Siege;
     // Guns clearing occupied buildings have first pick of nearby escorts.
     // The other batteries still need a screen that travels with them.
     let mut guns = Vec::new();
@@ -40,19 +40,13 @@ pub(super) fn advance(
         let Some(p) = fighting_profile(profiles, u) else {
             continue;
         };
-        let moving = !firing.contains(&u.id);
-        if moving && (orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p)) {
-            continue;
-        }
-        let pinned = !moving
-            && state
-                .orders
-                .get(&u.id)
-                .filter(|o| o.kind == ATTACK)
-                .and_then(|o| view.contact(o.target))
-                .is_some_and(|e| {
-                    !e.cargo.is_empty() && profiles.get(e.type_id).is_some_and(|p| p.occupy_fire)
-                });
+        let (moving, pinned) = match firing.get(&u.id) {
+            Some(Siege::Blocked) => continue,
+            Some(Siege::ClearingGarrison) => (false, true),
+            Some(Siege::Firing) => (false, false),
+            None if orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p) => continue,
+            None => (true, false),
+        };
         guns.push((u, p, moving, pinned));
     }
     if guns.is_empty() {
@@ -64,7 +58,7 @@ pub(super) fn advance(
     let mut line = 0;
     for &u in group {
         if !matches!(u.kind, Kind::Vehicle | Kind::Naval)
-            || firing.contains(&u.id)
+            || firing.contains_key(&u.id)
             || orders.held(u.id)
             || u.docked
             || u.deployed
@@ -155,6 +149,7 @@ pub(super) fn advance(
         } else {
             reserve -= count;
         }
+        let mut moving_to = BTreeMap::new();
         for (u, p, threat) in ready.into_iter().take(count) {
             // Earlier escorts and the advancing force share this damage budget.
             let shot = threat.and_then(|(enemy, damage)| {
@@ -168,7 +163,8 @@ pub(super) fn advance(
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
             } else if let Some(cell) = station(sim, profiles, u, gun, moving.then_some(goal)) {
-                orders.move_to(state, &[u], cell);
+                moving_to.entry(cell).or_insert_with(Vec::new).push(u);
+                continue;
             } else if state
                 .orders
                 .get(&u.id)
@@ -179,6 +175,14 @@ pub(super) fn advance(
                 state.orders.remove(&u.id);
             }
             orders.hold(u.id);
+        }
+        // A shared move lets the ordinary formation planner spread escorts
+        // instead of having them compete for one destination.
+        for (cell, escorts) in moving_to {
+            orders.move_to(state, &escorts, cell);
+            for escort in escorts {
+                orders.hold(escort.id);
+            }
         }
     }
 }

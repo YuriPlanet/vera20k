@@ -852,24 +852,68 @@ fn record_siege_damage(
     }
 }
 
-/// Orders long-range ground siege units (`siege_range >= 8`, e.g. Prism Tank,
-/// V3, Magnetron, deployed Siege Chopper) to focus enemy defenses, occupied
-/// firing positions or power plants during `Mode::Advance`.
-///
-/// Returns IDs of siege units given an explicit standoff target this think.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Siege {
+    Firing,
+    ClearingGarrison,
+    // The gun cannot clear this position. Do not take away tanks
+    // that could fight the occupants themselves.
+    Blocked,
+}
+
+fn reaches_garrison(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
+    use crate::sim::combat::{
+        self, TargetKind,
+        line_of_fire::{CellBuildings, LineOfFireInputs},
+    };
+    let Some(terrain) = sim.resolved_terrain() else {
+        return false;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+    let target = TargetKind::Entity(target);
+    let los = LineOfFireInputs {
+        overlay_grid: sim.overlay_grid(),
+        overlay_registry: Some(rules.overlay_registry()),
+        alliances: Some(sim.house_alliances()),
+        buildings: Some(CellBuildings::of(sim.occupancy(), sim.entities())),
+    };
+    combat::can_fire_at_target_in_query(
+        sim.entities(),
+        sim.terrain_objects(),
+        los.overlay_grid,
+        sim.session().binary_frame(),
+        rules,
+        sim.interner(),
+        gun,
+        &target,
+        &cells,
+        los.alliances,
+        &los,
+        Some(&target),
+    )
+}
+
+/// Focus defenses and power plants at standoff range. An occupied post
+/// can stop the whole local column, so use the selected weapon's actual
+/// firing range before asking the escorts to wait.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the current group, its observations and orders"
+)]
 pub(super) fn focus_siege_standoff(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     group: &[&Own],
-) -> Vec<u64> {
+) -> BTreeMap<u64, Siege> {
+    let mut assignments = BTreeMap::new();
     if !tuning.multi_tactics {
-        return Vec::new();
+        return assignments;
     }
-    let mut handled = Vec::new();
     for &unit in group {
         let Some(profile) = profiles.get(unit.type_id) else {
             continue;
@@ -877,12 +921,12 @@ pub(super) fn focus_siege_standoff(
         if profile.siege_range < 8
             || unit.deploy_transitioning
             || (profile.flies && !unit.deployed)
-            || (tuning.next_gen && orders.held(unit.id))
+            || (tuning.next_gen && (unit.docked || orders.held(unit.id)))
         {
             continue;
         }
         let reach = profile.siege_range.saturating_add(2).saturating_pow(2);
-        // Prioritize an occupied firing position like any other defense.
+        let mut blocked = false;
         let target = view
             .seen
             .iter()
@@ -892,23 +936,36 @@ pub(super) fn focus_siege_standoff(
                     return None;
                 }
                 let their = profiles.get(enemy.type_id)?;
-                let defense = enemy.kind == Kind::Defense
-                    || (tuning.next_gen && their.occupy_fire && !enemy.cargo.is_empty());
-                ((defense || their.power > 0) && profile.rate_vs(their) > 0)
-                    .then_some(((!defense, distance, enemy.id), enemy))
+                let occupied = tuning.next_gen && their.occupy_fire && !enemy.cargo.is_empty();
+                let defense = enemy.kind == Kind::Defense || occupied;
+                if (!defense && their.power <= 0) || profile.rate_vs(their) <= 0 {
+                    return None;
+                }
+                let task = if occupied {
+                    if !reaches_garrison(sim, rules, unit.id, enemy.id) {
+                        // Outside maximum range the battery is still approaching.
+                        blocked |= distance <= profile.siege_range.saturating_pow(2);
+                        return None;
+                    }
+                    Siege::ClearingGarrison
+                } else {
+                    Siege::Firing
+                };
+                Some(((!defense, distance, enemy.id), enemy, task))
             })
-            .min_by_key(|&(key, _)| key)
-            .map(|(_, enemy)| enemy);
-        if let Some(target) = target {
+            .min_by_key(|&(key, _, _)| key);
+        if let Some((_, target, task)) = target {
             orders.attack(state, &[unit], target);
             if tuning.next_gen {
                 record_siege_damage(sim, profiles, orders, unit, profile, target);
             }
             orders.hold(unit.id);
-            handled.push(unit.id);
+            assignments.insert(unit.id, task);
+        } else if blocked {
+            assignments.insert(unit.id, Siege::Blocked);
         }
     }
-    handled
+    assignments
 }
 
 /// Sends up to 2 Floating Discs (`DrainWeapon=yes`) to drain enemy Power Plants

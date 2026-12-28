@@ -19,7 +19,7 @@ impl Field {
              [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
              [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
-             [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
+             [Arty]\nDamage=90\nROF=100\nRange=12\nMinimumRange=5\nWarhead=AP\nProjectile=SHELL\n\
              [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n5=LAUNCHER\n6=SCREEN\n\
              [LAUNCHER]\nStrength=600\nCost=1500\nSpeed=5\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Arty\n\
              [SCREEN]\nStrength=400\nCost=900\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Gun\n\
@@ -384,7 +384,7 @@ fn escorts_share_fire_with_each_other_and_the_advancing_column() {
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 1, view.frame);
     escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders,
-        &view.army().collect::<Vec<_>>(), &[1], (21, 10));
+        &view.army().collect::<Vec<_>>(), &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!(state.orders[&2].target, 55);
     assert_eq!(state.orders[&3].target, 56);
     assert!(!orders.needs_fire(&view.seen[0]));
@@ -407,7 +407,7 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
         }
         let group: Vec<_> = view.army().collect();
         let mut orders = Orders::new(view.owner, 1, 1000);
-        let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,
+        let firing = tactics::focus_siege_standoff(&f.sim, &f.rules, &view, &f.profiles, &f.tuning,
             &mut state, &mut orders, &group);
         escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing, (21, 10));
         orders.attack_move(&mut state, &group, (21,10));
@@ -422,7 +422,7 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     }
     let group: Vec<_> = view.army().collect();
     let mut orders = Orders::new(view.owner, 2, 1030);
-    escorts::advance(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group,&[1], (21, 10));
+    escorts::advance(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group, &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!((2..11).filter(|&id| orders.held(id)).count(),6);
     // Distant contacts must not change which local attacker gets an escort.
     for id in 100..2100 {
@@ -430,7 +430,7 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     }
     let group: Vec<_> = view.army().collect();
     let mut orders = Orders::new(view.owner, 3, 1060);
-    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &[1], (21, 10));
+    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!(state.orders[&2].target, 56);
     assert_eq!((2..11).filter(|&id| orders.held(id)).count(), 6);
 }
@@ -1088,31 +1088,57 @@ fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
     );
 }
 
+// Use real map positions and weapon selection for the firing check. The
+// commander sees the occupied post in its survey.
+fn occupied_post(f: &mut Field, x: u16) -> (Own, Seen) {
+    let id = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 10, 10, 0, &f.rules)
+        .unwrap();
+    let target = f
+        .sim
+        .spawn_object("POST", "Russians", x, 10, 0, &f.rules)
+        .unwrap();
+    let gun = Own {
+        type_id: f.key("ARTYTRUCK"),
+        ..f.tank(id)
+    };
+    let mut post = f.enemy(target, "POST", (x, 10), 500);
+    post.cargo.push(f.key("RIFLE"));
+    (gun, post)
+}
+
 #[test]
 fn an_occupied_post_keeps_the_column_behind_its_battery() {
-    let f = Field::new();
-    let truck = Own {
-        type_id: f.key("ARTYTRUCK"),
-        ..f.tank(1)
-    };
-    let mut view = huts_view(1000, vec![truck, f.tank(2), f.tank(3), f.tank(4)], vec![]);
-    // The trailing battery comes first in unit order but is out of range.
-    view.own.insert(
-        0,
-        Own {
-            type_id: f.key("ARTYTRUCK"),
-            cell: (5, 10),
-            ..f.tank(0)
-        },
+    let mut f = Field::new();
+    let trailing = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 5, 10, 0, &f.rules)
+        .unwrap();
+    let (truck, post) = occupied_post(&mut f, 21);
+    let (gun, target) = (truck.id, post.id);
+    let mut view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                cell: (5, 10),
+                ..f.tank(trailing)
+            },
+            truck,
+            f.tank(100),
+            f.tank(101),
+            f.tank(102),
+        ],
+        vec![],
     );
-    let mut post = f.enemy(55, "POST", (21, 10), 500);
-    post.cargo.push(f.key("RIFLE"));
     view.seen.push(post);
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 1, 1000);
     let group: Vec<_> = view.army().collect();
     let firing = tactics::focus_siege_standoff(
         &f.sim,
+        &f.rules,
         &view,
         &f.profiles,
         &f.tuning,
@@ -1120,7 +1146,10 @@ fn an_occupied_post_keeps_the_column_behind_its_battery() {
         &mut orders,
         &group,
     );
-    assert_eq!(firing, vec![1]);
+    assert_eq!(
+        firing,
+        BTreeMap::from([(gun, tactics::Siege::ClearingGarrison)])
+    );
     escorts::advance(
         &f.sim,
         &view,
@@ -1132,8 +1161,8 @@ fn an_occupied_post_keeps_the_column_behind_its_battery() {
         (21, 10),
     );
     orders.attack_move(&mut state, &group, (21, 10));
-    assert_eq!(state.orders[&1].target, 55);
-    assert!((2..=4).all(|id| orders.held(id) && !state.orders.contains_key(&id)));
+    assert_eq!(state.orders[&gun].target, target);
+    assert!((100..=102).all(|id| orders.held(id) && !state.orders.contains_key(&id)));
 }
 
 #[test]
@@ -1154,7 +1183,7 @@ fn a_lone_escort_stays_close_before_the_first_shot() {
         &mut state,
         &mut orders,
         &group,
-        &[],
+        &BTreeMap::new(),
         (25, 10),
     );
     orders.attack_move(&mut state, &group, (25, 10));
@@ -1164,32 +1193,34 @@ fn a_lone_escort_stays_close_before_the_first_shot() {
 
 #[test]
 fn a_garrison_keeps_only_the_local_escorts_in_place() {
-    let f = Field::new();
+    let mut f = Field::new();
+    let (truck, post) = occupied_post(&mut f, 21);
+    let gun = truck.id;
+    let other = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 10, 30, 0, &f.rules)
+        .unwrap();
     let units = vec![
-        Own {
-            type_id: f.key("ARTYTRUCK"),
-            ..f.tank(1)
-        },
-        f.tank(2),
+        truck,
         Own {
             type_id: f.key("ARTYTRUCK"),
             cell: (10, 30),
-            ..f.tank(3)
+            ..f.tank(other)
         },
+        f.tank(100),
         Own {
             cell: (5, 30),
-            ..f.tank(4)
+            ..f.tank(101)
         },
     ];
     let mut view = huts_view(1000, units, vec![]);
-    let mut post = f.enemy(55, "POST", (21, 10), 500);
-    post.cargo.push(f.key("RIFLE"));
     view.seen.push(post);
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 1, view.frame);
     let group: Vec<_> = view.army().collect();
     let firing = tactics::focus_siege_standoff(
         &f.sim,
+        &f.rules,
         &view,
         &f.profiles,
         &f.tuning,
@@ -1197,7 +1228,10 @@ fn a_garrison_keeps_only_the_local_escorts_in_place() {
         &mut orders,
         &group,
     );
-    assert_eq!(firing, vec![1]);
+    assert_eq!(
+        firing,
+        BTreeMap::from([(gun, tactics::Siege::ClearingGarrison)])
+    );
     escorts::advance(
         &f.sim,
         &view,
@@ -1209,10 +1243,10 @@ fn a_garrison_keeps_only_the_local_escorts_in_place() {
         (30, 30),
     );
     orders.attack_move(&mut state, &group, (30, 30));
-    assert!(orders.held(2) && !state.orders.contains_key(&2));
-    assert_eq!(state.orders[&3].kind, ATTACK_MOVE);
-    assert_eq!(state.orders[&4].kind, MOVE);
-    assert_eq!(decode_cell_key(state.orders[&4].target), (12, 30));
+    assert!(orders.held(100) && !state.orders.contains_key(&100));
+    assert_eq!(state.orders[&other].kind, ATTACK_MOVE);
+    assert_eq!(state.orders[&101].kind, MOVE);
+    assert_eq!(decode_cell_key(state.orders[&101].target), (12, 30));
 }
 
 #[test]
@@ -1244,7 +1278,7 @@ fn a_moving_battery_stops_a_stale_attack_move_and_skips_a_prior_assignment() {
         &mut state,
         &mut orders,
         &group,
-        &[],
+        &BTreeMap::new(),
         (25, 10),
     );
     assert!(orders.held(2) && !state.orders.contains_key(&2));
@@ -1362,10 +1396,126 @@ fn a_tank_across_a_channel_keeps_its_own_orders() {
         &mut state,
         &mut orders,
         &group,
-        &[],
+        &BTreeMap::new(),
         (30, 45),
     );
     assert!(!orders.held(2));
     assert!(orders.held(3));
     assert_eq!(decode_cell_key(state.orders[&3].target), (30, 27));
+}
+
+#[test]
+fn a_gun_inside_minimum_range_leaves_the_garrison_to_the_tank() {
+    for (x, task) in [
+        (13, tactics::Siege::Blocked),
+        (18, tactics::Siege::ClearingGarrison),
+    ] {
+        let mut f = Field::new();
+        let (truck, post) = occupied_post(&mut f, x);
+        let gun = truck.id;
+        let id = f
+            .sim
+            .spawn_object("TANK", "Americans", 11, 10, 0, &f.rules)
+            .unwrap();
+        let mut view = huts_view(
+            1000,
+            vec![
+                truck,
+                Own {
+                    cell: (11, 10),
+                    ..f.tank(id)
+                },
+            ],
+            vec![],
+        );
+        view.seen.push(post);
+        let group: Vec<_> = view.army().collect();
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let assignments = tactics::focus_siege_standoff(
+            &f.sim,
+            &f.rules,
+            &view,
+            &f.profiles,
+            &f.tuning,
+            &mut state,
+            &mut orders,
+            &group,
+        );
+        assert_eq!(assignments.get(&gun), Some(&task));
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &assignments,
+            (x, 10),
+        );
+        let post = &view.seen[0];
+        if task == tactics::Siege::Blocked {
+            assert!(!orders.held(gun) && !orders.held(id));
+            assert_eq!(orders.remaining_hp(post), 500);
+            orders.attack(&mut state, &[&view.own[1]], post);
+            assert_eq!(state.orders[&id].target, post.id);
+        } else {
+            assert!(orders.held(gun) && orders.held(id));
+            assert!(orders.remaining_hp(post) < 500);
+        }
+    }
+}
+
+#[test]
+fn two_escorts_share_one_formation_move() {
+    let f = Field::new();
+    let view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                ..f.tank(1)
+            },
+            Own {
+                cell: (6, 9),
+                ..f.tank(2)
+            },
+            Own {
+                cell: (6, 11),
+                ..f.tank(3)
+            },
+            Own {
+                cell: (4, 10),
+                ..f.tank(4)
+            },
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (30, 10),
+    );
+    assert!(orders.held(2) && orders.held(3) && !orders.held(4));
+    assert_eq!(orders.groups().len(), 1);
+    let units: Vec<_> = orders.groups()[0]
+        .iter()
+        .map(|env| match env.payload {
+            Command::Move {
+                entity_id,
+                target_rx: 12,
+                target_ry: 10,
+            } => entity_id,
+            _ => panic!("expected one formation move toward the launcher"),
+        })
+        .collect();
+    assert_eq!(units, vec![2, 3]);
 }

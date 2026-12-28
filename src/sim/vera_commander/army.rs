@@ -3702,7 +3702,7 @@ fn advance_with_team(
         ));
     }
     // The artillery can clear a defended position before the escorts move on.
-    let firing = tactics::focus_siege_standoff(sim, view, profiles, tuning, state, orders, &group);
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
     let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
     if tuning.next_gen && tuning.multi_tactics {
         let goal = if close { target_cell } else { state.step };

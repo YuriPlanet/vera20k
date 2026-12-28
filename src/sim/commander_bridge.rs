@@ -289,6 +289,146 @@ pub fn refinery_field_site(
     .map(|(_, value)| value)
 }
 
+/// Ownership includes units aboard transports. A pending order can
+/// precede the first tracked unit, including in a parallel factory.
+pub fn owns_or_ordered(
+    house: &crate::sim::house_state::HouseState,
+    production: &ProductionState,
+    unit: &ObjectType,
+    type_id: InternedId,
+) -> bool {
+    house.tracking().owned_count(unit.category.into(), type_id) > 0
+        || production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, factory)| {
+                factory.owner() == house.name()
+                    && factory.category().object_category() == unit.category
+                    && (factory.object().is_some_and(|u| u.type_id == type_id)
+                        || factory.queue().iter().any(|u| u.type_id == type_id))
+            })
+}
+
+/// Test a recruit's ordinary primary shot against each current contact.
+/// Keep individual immunities and capture capacity with the combat rules.
+pub fn specialist_target_check<'a>(
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    owner: InternedId,
+    unit: &'a ObjectType,
+    weapon: &'a crate::rules::weapon_type::WeaponType,
+) -> Option<impl Fn(u64) -> bool + 'a> {
+    use crate::sim::capture_manager::{
+        CaptureControllerFacts, CaptureVictimFacts, can_capture_facts,
+    };
+    use crate::sim::combat::damage;
+    use crate::sim::ext_modules::modifiers::Immunity;
+    let warhead = rules.weapon_warhead(weapon)?;
+    let controller = if warhead.mind_control {
+        Some(CaptureControllerFacts::new_multi(owner, unit, rules)?)
+    } else {
+        None
+    };
+    let frame = sim.session().binary_frame();
+    let house = sim.houses().get(&owner)?;
+    let shot = damage::attacker::fire_damage(
+        weapon.damage,
+        weapon.is_sonic || weapon.use_fire_particles,
+        &damage::attacker::FireDamageStages {
+            house_firepower: house.firepower_bias(),
+            unit_firepower: crate::util::native_x87::NativeF64Bits::ONE,
+            rank_firepower: None,
+            occupied: None,
+            bunkered: None,
+            open_topped: None,
+            ae_firepower: 1.0,
+        },
+    );
+    Some(move |id| {
+        let Some((target, hot)) = sim.entities().get_with_hot(id) else {
+            return false;
+        };
+        if !hot.status().is_live_on_map(hot.is_alive())
+            || hot.status().is_dying()
+            || hot.status().is_warped_out()
+            || !target.module_targetable()
+        {
+            return false;
+        }
+        let Some(ty) = sim.interner().object_type(target.type_ref(), rules) else {
+            return false;
+        };
+        let interaction = warhead.interaction(ty.armor_id());
+        if !interaction.can_fire()
+            || !interaction.can_passively_acquire()
+            || f64::from_bits(interaction.multiplier().bits()) <= 0.0
+        {
+            return false;
+        }
+        if let Some(manager) = controller {
+            return can_capture_facts(
+                manager,
+                CaptureVictimFacts::of(target, hot.mission(), ty, frame, rules.ares_form()),
+            );
+        }
+        if ty.immune || target.effect_unkillable() || shot <= 0 {
+            return false;
+        }
+        if warhead.radiation || warhead.poison || warhead.psychic_damage {
+            let flags = target.immunity_flags(ty, rules);
+            let immune = |kind: Immunity| flags & (1_i64 << (kind as u32)) != 0;
+            if (warhead.radiation && immune(Immunity::Radiation))
+                || (warhead.poison && immune(Immunity::Poison))
+                || (warhead.psychic_damage && immune(Immunity::Psychic))
+            {
+                return false;
+            }
+        }
+        let divisors = crate::sim::combat::receiver_divisors(
+            target,
+            Some(ty),
+            rules,
+            sim.interner(),
+            sim.houses(),
+            target.phobos_armor_multiplier(),
+        );
+        let mut damage = damage::receive::defence_divides(shot, &divisors);
+        if rules.ares() {
+            if let Some(settings) = warhead.ares_rules()
+                && !settings.can_affect_house(
+                    true,
+                    owner == target.owner(),
+                    sim.house_alliances()
+                        .is_allied(sim.interner(), owner, target.owner()),
+                    warhead.affects_allies,
+                )
+            {
+                return false;
+            }
+            // Only the marksman branch reaches this check. As in combat,
+            // relative infantry damage replaces the packet before Verses.
+            if let Some(relative) = warhead.ares_combat().and_then(|combat| {
+                combat.relative_damage(
+                    Some(crate::rules::ares_warhead::RelativeDamageKind::Infantry),
+                    hot.health().current(),
+                    Some(ty.strength),
+                )
+            }) {
+                damage = relative;
+            }
+        }
+        damage::kernel::apply_warhead_damage(
+            damage,
+            warhead.cell_spread_f64,
+            warhead.percent_at_max_f64,
+            interaction.multiplier(),
+            0,
+            sim.session().no_damage(),
+            rules.combat_damage.max_damage,
+        ) >= ty.strength
+    })
+}
+
 /// Only budget a new field after earlier generator orders have left the queue.
 pub fn gap_order_pending(
     house: &crate::sim::house_state::HouseState,
