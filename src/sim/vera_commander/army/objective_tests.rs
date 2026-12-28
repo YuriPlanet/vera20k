@@ -1351,11 +1351,97 @@ fn a_ship_escorts_the_launcher_only_on_connected_water() {
         assert_eq!(orders.held(2), enabled);
         if enabled {
             assert_eq!(state.orders[&2].kind, MOVE);
-            assert_eq!(decode_cell_key(state.orders[&2].target), (30, 24));
+            assert_eq!(decode_cell_key(state.orders[&2].target), (27, 24));
         } else {
             assert_eq!(state.orders[&2].kind, ATTACK_MOVE);
         }
     }
+}
+
+#[test]
+fn a_ship_escorts_off_the_bow_without_stopping_the_launcher() {
+    use crate::sim::arena_fixture::flood;
+    let mut f = Field::new();
+    flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
+    );
+    for side in [-1i16, 1] {
+        let mut state = ArmyState::default();
+        let mut run = |gun, escort, frame| {
+            let ship = |id, name: &str, cell| Own {
+                type_id: f.key(name),
+                kind: Kind::Naval,
+                cell,
+                ..f.tank(id)
+            };
+            let view = huts_view(
+                frame,
+                vec![ship(1, "LAUNCHER", gun), ship(2, "SCREEN", escort)],
+                vec![],
+            );
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            let group: Vec<_> = view.army().collect();
+            escorts::advance(
+                &f.sim,
+                &view,
+                &f.profiles,
+                &mut state,
+                &mut orders,
+                &group,
+                &BTreeMap::new(),
+                (37, 24),
+            );
+            assert!(orders.held(2) && !orders.held(1));
+            let order = state.orders[&2];
+            assert_eq!(order.kind, MOVE);
+            (decode_cell_key(order.target), orders.groups().len())
+        };
+        let y = 24u16.checked_add_signed(side * 2).unwrap();
+        let (slot, count) = run((24, 24), (20, y), 1000);
+        assert_eq!(count, 1);
+        assert_eq!(slot, (26, 24u16.checked_add_signed(side * 3).unwrap()));
+        assert_eq!(run((25, 24), (24, y), 1015), (slot, 0));
+        assert_eq!(run((27, 24), slot, 1030), (slot, 0));
+        let (next, count) = run((29, 24), slot, 1045);
+        assert_eq!(count, 1);
+        assert_eq!(next.1, slot.1);
+        assert!(next.0 > slot.0);
+    }
+}
+
+#[test]
+fn a_destroyer_follows_astern_in_a_one_cell_channel() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));
+    let ship = |id, name: &str, x| Own {
+        type_id: f.key(name),
+        kind: Kind::Naval,
+        cell: (x, 24),
+        ..f.tank(id)
+    };
+    let view = huts_view(
+        1000,
+        vec![ship(1, "LAUNCHER", 24), ship(2, "SCREEN", 18)],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (36, 24),
+    );
+    assert!(orders.held(2));
+    assert_eq!(decode_cell_key(state.orders[&2].target), (22, 24));
 }
 
 #[test]

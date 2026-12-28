@@ -162,7 +162,18 @@ pub(super) fn advance(
             if let Some((enemy, damage)) = shot {
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
-            } else if let Some(cell) = station(sim, profiles, u, gun, moving.then_some(goal)) {
+            } else if let Some(cell) = station(
+                sim,
+                profiles,
+                u,
+                gun,
+                moving.then_some(goal),
+                state
+                    .orders
+                    .get(&u.id)
+                    .filter(|o| o.kind == MOVE)
+                    .map(|o| decode_cell_key(o.target)),
+            ) {
                 moving_to.entry(cell).or_insert_with(Vec::new).push(u);
                 continue;
             } else if state
@@ -218,6 +229,7 @@ fn station(
     escort: &Own,
     gun: &Own,
     goal: Option<(u16, u16)>,
+    previous: Option<(u16, u16)>,
 ) -> Option<(u16, u16)> {
     let reach = if escort.kind == Kind::Naval {
         reach_at(sim, MovementZone::Water, escort.cell)?
@@ -229,6 +241,18 @@ fn station(
     }
     let near = toward(gun.cell, goal.unwrap_or(escort.cell), 2);
     let map = sim.zone_grid()?.map_for(reach.zone())?;
+    if escort.kind == Kind::Naval
+        && let Some(goal) = goal
+    {
+        return naval_station(
+            map,
+            reach.component(),
+            escort.cell,
+            gun.cell,
+            goal,
+            previous,
+        );
+    }
     let slot = if gun.on_bridge
         && map.zone_at(near.0, near.1, MovementLayer::Bridge) == reach.component()
     {
@@ -237,6 +261,57 @@ fn station(
         reach_cell(sim, reach, near, if goal.is_some() { 2 } else { 1 })?
     };
     (goal.is_none() || distance_sq(escort.cell, slot) > 4).then_some(slot)
+}
+
+/// A faster escort sailing straight ahead of the launcher can block its
+/// route every time it stops. Stay on the ship's own side of the course,
+/// or trail the launcher in a narrow channel.
+fn naval_station(
+    map: &ZoneMap,
+    component: ZoneId,
+    escort: (u16, u16),
+    gun: (u16, u16),
+    goal: (u16, u16),
+    previous: Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    let dx = i32::from(goal.0) - i32::from(gun.0);
+    let dy = i32::from(goal.1) - i32::from(gun.1);
+    let span = dx.abs().max(dy.abs());
+    let water = |(x, y)| map.zone_at(x, y, MovementLayer::Ground) == component;
+    if span <= 2 {
+        if let Some(cell) = previous.filter(|&cell| water(cell) && distance_sq(cell, gun) <= 25) {
+            return Some(cell);
+        }
+        if distance_sq(escort, gun) <= 25 {
+            return None;
+        }
+        return (2..=4)
+            .map(|r| toward(gun, escort, r))
+            .find(|&at| water(at));
+    }
+    let cross = |(x, y): (u16, u16)| {
+        dx * (i32::from(y) - i32::from(gun.1)) - dy * (i32::from(x) - i32::from(gun.0))
+    };
+    let side = if cross(escort) < 0 { -1 } else { 1 };
+    let (x, y) = (i32::from(gun.0), i32::from(gun.1));
+    let slot = [(2, 3), (1, 2), (0, 3), (0, 2), (-2, 0), (-3, 0)]
+        .into_iter()
+        .find_map(|(ahead, across)| {
+            let a = u16::try_from(x + (ahead * dx - side * across * dy) / span).ok()?;
+            let b = u16::try_from(y + (ahead * dy + side * across * dx) / span).ok()?;
+            water((a, b)).then_some((a, b))
+        })?;
+    // Keep the previous destination while it still covers the same flank.
+    // Restarting a move on every one-cell advance costs the escort speed.
+    if let Some(cell) = previous.filter(|&at| {
+        water(at)
+            && distance_sq(at, gun) <= 25
+            && distance_sq(at, slot) <= 9
+            && side * cross(at) >= 2 * span
+    }) {
+        return Some(cell);
+    }
+    (distance_sq(escort, slot) > 1).then_some(slot)
 }
 
 #[cfg(all(test, tests_sim_commander))]
