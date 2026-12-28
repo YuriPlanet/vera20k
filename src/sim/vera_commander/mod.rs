@@ -1080,9 +1080,16 @@ fn think_with_cache(
         }
         return (orders.into_groups(), log);
     }
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
-    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
+    // Reserve conversion recruits before routine recycling and guard
+    // selection. A wounded recruit has the same conversion value.
+    let batch = if plans_strategy && tuning.multi_tactics {
+        army::mutation::manage(sim, rules, &mut view, profiles, &mut state.army, &mut orders, &roster)
+    } else {
+        None
+    };
     // Units that see through disguises guard its buildings against enemy
     // spies, apart from the army (`SpyWatch=`); the strategy above still
     // counts them, and in a last stand every unit fights.
@@ -1100,11 +1107,6 @@ fn think_with_cache(
         )
     } else {
         army::spy_watch::Watch::default()
-    };
-    let batch = if plans_strategy && tuning.multi_tactics {
-        army::mutation::manage(sim, rules, &mut view, profiles, &mut state.army, &mut orders, &roster)
-    } else {
-        None
     };
     army::spy_watch::mark(&mut view, &watch);
     let mut orders = orders
@@ -1958,6 +1960,31 @@ fn think_with_cache(
         anti_air_defense_with_roster(sim, rules, &view, profiles, &roster, Some(&towers))
     };
     // `RebuildBarracks=`: a barracks it lost comes back ahead of the rest.
+    let training_capacity = || {
+        // Only an actual shortage of profitable conversion recruits
+        // warrants spending on another infantry production bonus.
+        let (_, price) = batch?;
+        if !has_yard || situation.income_inactive || situation.save_for_mcv
+            || situation.wants_mcv || tuning.turtle || !tuning.next_gen
+            || matches!(situation.approach, Approach::LastStand | Approach::Defend)
+        {
+            return None;
+        }
+        let index = wanted_from_roster(sim, rules, &view, Some(&roster), &rules.build_barracks_types)?;
+        let ty = rules.building_type_at(index)?;
+        let house = sim.houses().get(&owner)?;
+        if site_failed(house, index) || ty.exclude_from_multiple_factory_bonus()
+            || profiles.get(sim.interner().get(&ty.id)?)?.factory != Some(crate::rules::object_type::FactoryType::InfantryType)
+            || !sim.power_states().get(&owner).is_some_and(|power| {
+                let (output, drain) = power.effective_totals();
+                output.saturating_add(ty.power) > drain
+            }) {
+            return None;
+        }
+        extra_training(factories.barracks, money.saturating_sub(situation.building_reserve),
+            sim.cost_of(owner, ty, rules), price, rules.production.multiple_factory.bits())
+            .then_some(index)
+    };
     let lost_barracks = || {
         if !rebuilds_barracks(tuning, factories.barracks, refineries, first_refineries) {
             return None;
@@ -2034,6 +2061,7 @@ fn think_with_cache(
                     national::expansion(sim,rules,&view,state,profiles,&factories,&roster,
                         situation.hold_jets,wanted_power)
                 })
+                .or_else(training_capacity)
                 .or_else(tech)
                 .or_else(refinery)
         } else {
@@ -2960,4 +2988,23 @@ fn check_grinder_priority(requirement: &str, ares: bool, alternative: bool) {
         rules.object_mut_for_test("MOBILE").unwrap().undeploys_into = None;
         assert!(orders(&rules).contains(&Command::DeployMcv { entity_id: truck }));
     }
+}
+
+
+// Preserve cash for the recruits themselves. Each additional factory
+// costs more relative to the time saved by a multiplicative bonus.
+fn extra_training(count: i32, spare: i32, cost: i32, price: i32, multiplier: u32) -> bool {
+    (1..4).contains(&count) && (1..1.0f32.to_bits()).contains(&multiplier)
+        && spare >= cost.saturating_mul(count).saturating_add(price.saturating_mul(12))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn conversion_capacity_requires_cash_and_a_real_production_bonus() {
+    let fast = 0.8f32.to_bits();
+    assert!(extra_training(1, 3200, 500, 150, fast));
+    assert!(extra_training(3, 4000, 500, 150, fast));
+    assert!(!extra_training(3, 3200, 500, 150, fast));
+    assert!(!extra_training(4, 50000, 500, 150, fast));
+    assert!(!extra_training(1, 50000, 500, 150, 1.0f32.to_bits()));
 }

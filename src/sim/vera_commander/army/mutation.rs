@@ -213,12 +213,34 @@ fn clear(
 fn open_cells<'a>(area:&'a Area, sim:&'a Simulation, avoid:&'a StructureAvoidance<'_>, c:Cell) -> impl Iterator<Item=Cell> + 'a {
     let zone = reach_at(sim, MovementZone::Infantry, c);
     area.cells(c).filter(move |&p| zone.is_some_and(|z| reaches(sim,z,p,0))
-        && !avoid.cell_has_ground_structure(p) && !bridges::deck_at(sim,p))
+        && !avoid.cell_has_ground_structure(p) && !bridges::deck_at(sim,p) && !bridges::low_span(sim,p))
 }
 
 fn pays(price: i32, refund: i32, clone: bool) -> bool {
     price > 0 && price < refund.saturating_mul(if clone { 2 } else { 1 })
 }
+
+// Ordinary movement zones join both banks. A full batch can jam a bridge
+// twice, first on the way to the camp and then on the way to the grinder.
+fn local_bank(sim: &Simulation, home: Cell) -> BTreeSet<Cell> {
+    let mut bank = BTreeSet::new();
+    let Some(start) = zone_cell(sim, MovementZone::Infantry, home) else { return bank };
+    let Some(reach) = reach_at(sim, MovementZone::Infantry, start) else { return bank };
+    let mut todo = vec![start];
+    while let Some(at) = todo.pop() {
+        if at.0.abs_diff(home.0).max(at.1.abs_diff(home.1)) > 28
+            || bank.contains(&at) || bridges::deck_at(sim, at) || bridges::low_span(sim, at)
+            || !reaches(sim, reach, at, 0) {
+            continue;
+        }
+        bank.insert(at);
+        for (dx,dy) in [(0,1),(0,-1),(1,0),(-1,0)] {
+            todo.push((at.0.saturating_add_signed(dx),at.1.saturating_add_signed(dy)));
+        }
+    }
+    bank
+}
+
 
 pub(crate) fn manage(
     sim: &Simulation,
@@ -397,6 +419,10 @@ pub(crate) fn manage(
                     !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, copies(t))
                 })
                 && (bio_reactors::idle_at_home(view, state, u, 32)
+                    || (prior.is_some_and(|c| area.covers(c, u.cell))
+                        && matches!(u.mission, Some(MissionType::Move | MissionType::Guard
+                            | MissionType::AreaGuard | MissionType::Stop))
+                        && !state.boarding.contains_key(&u.id) && !state.wave.contains(&u.id))
                     || old.is_some_and(|(_, o)| {
                         matches!(u.mission, Some(MissionType::Move | MissionType::Guard | MissionType::AreaGuard | MissionType::Stop))
                             && state.orders.get(&u.id).is_some_and(|l| {
@@ -423,6 +449,7 @@ pub(crate) fn manage(
     let valid = |c| usable_site(c) && clear(area, sim, view, &avoid, c, home, &group);
     let center = prior.filter(|&c| usable_site(c))
         .or_else(|| {
+            let bank = local_bank(sim, home);
             (3u16..=24)
                 .flat_map(|r| {
                     (home.0.saturating_sub(r)..=home.0.saturating_add(r)).flat_map(move |x| {
@@ -431,7 +458,7 @@ pub(crate) fn manage(
                         })
                     })
                 })
-                .filter(|&c| valid(c))
+                .filter(|&c| bank.contains(&c) && valid(c))
                 .take(192)
                 // Prefer breathing room when choosing a new site. An
                 // approaching launcher should not move it one cell per think.
@@ -561,7 +588,12 @@ pub(crate) fn manage(
             arrived += 1;
         }
     }
-    let unobstructed = clear(area, sim, view, &avoid, c, home, &group);
+    // Movement and combat assignments can exclude an otherwise identical
+    // recruit. Bystanders immune to the actual blast cannot spoil a cast.
+    let mut safe_occupants = group.clone();
+    safe_occupants.extend(view.own.iter().filter(|u| area.covers(c,u.cell)
+        && profiles.get(u.type_id).is_some_and(|p| !affected(p))).map(|u|u.id));
+    let unobstructed = clear(area, sim, view, &avoid, c, home, &safe_occupants);
     if ready && unobstructed
         && cash_out(
             arrived,
