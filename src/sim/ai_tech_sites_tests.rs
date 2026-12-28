@@ -202,21 +202,7 @@ fn tech_site(
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<(i16, i16)> {
-    super::tech_site(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.map,
-        rules,
-        owner,
-        ty,
-    )
+    super::tech_site(&sim.open_site_test(rules, owner, ty)?)
 }
 
 /// [`super::read_scene`] on the world `sim`.

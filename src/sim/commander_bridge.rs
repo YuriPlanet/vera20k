@@ -289,6 +289,75 @@ pub fn refinery_field_site(
     .map(|(_, value)| value)
 }
 
+/// Only budget a new field after earlier generator orders have left the queue.
+pub fn gap_order_pending(
+    house: &crate::sim::house_state::HouseState,
+    production: &ProductionState,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+) -> bool {
+    let plan = house.ai_production();
+    std::iter::once(plan.building_choice())
+        .chain(plan.queued_buildings().iter().copied())
+        .any(|index| {
+            rules
+                .building_type_at(index)
+                .is_some_and(|ty| ty.gap_generator)
+        })
+        || production
+            .factories()
+            .holders_insertion_ordered()
+            .any(|(_, f)| {
+                f.owner() == owner
+                    && f.category().object_category()
+                        == crate::rules::object_type::ObjectCategory::Building
+                    && f.object()
+                        .map(|o| o.type_id)
+                        .into_iter()
+                        .chain(f.queue().iter().map(|q| q.type_id))
+                        .any(|id| {
+                            interner
+                                .object_type_in_category(
+                                    id,
+                                    crate::rules::object_type::ObjectCategory::Building,
+                                    rules,
+                                )
+                                .is_some_and(|ty| ty.gap_generator)
+                        })
+            })
+}
+
+pub fn gap_budget(
+    grid: &crate::sim::power_system::PowerState,
+    frame: u32,
+    money: i32,
+    cost: i32,
+    power: i32,
+) -> bool {
+    let (out, used) = grid.effective_totals();
+    !grid.has_drained_power_source()
+        && grid.blackout_remaining(frame) <= 0
+        && i64::from(money) - i64::from(cost.max(0)) >= 2500
+        && i64::from(out) - i64::from(used) + i64::from(power) >= 100
+}
+
+impl Simulation {
+    /// Planning and placement use the same search against current terrain.
+    pub fn gap_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+    ) -> Option<(i16, i16)> {
+        crate::sim::ai_base_building::gap_site(
+            &self.open_site_test(rules, owner, ty)?,
+            &self.power_states,
+            &self.ext_modules,
+        )
+    }
+}
+
 /// Pre-collected factory roster for one house, reused across repeated
 /// [`player_can_build_with_roster`] checks within a commander think.
 pub struct PlayerBuildRoster<'a> {

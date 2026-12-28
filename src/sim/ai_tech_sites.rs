@@ -1065,39 +1065,8 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
 /// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
 /// best that `test` admits within `SITE_REACH` of its base's middle; `None`
 /// for any other building or house, or with no such site.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn tech_site(
-    bounds: Option<PlayfieldBounds>,
-    placement_depth: u32,
-    substrate: &ObjectSubstrate,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    alliances: &HouseAlliances,
-    houses: &Houses,
-    map: &WorldMap,
-    rules: &RuleSet,
-    owner: InternedId,
-    ty: &ObjectType,
-) -> Option<(i16, i16)> {
-    let test = OpenSiteTest {
-        bounds,
-        placement_depth,
-        substrate,
-        interner,
-        terrain_objects,
-        session,
-        debug_tools,
-        alliances,
-        houses,
-        map,
-        terrain: map.resolved_terrain.as_ref()?,
-        rules,
-        owner,
-        ty,
-    };
-    let test = &test;
+pub(crate) fn tech_site(test: &OpenSiteTest<'_>) -> Option<(i16, i16)> {
+    let (ty, houses, rules, owner) = (test.ty, test.houses, test.rules, test.owner);
     if !is_tech_building(ty) {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
             && let Some(brain) = houses.get(&owner).and_then(|h| h.vera_commander())
