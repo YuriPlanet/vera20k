@@ -5584,6 +5584,15 @@ fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
     let at=state.landing.unwrap();
     assert!(distance_sq(at,(44,30))>13*13);
     assert!((40..=41).contains(&at.0));
+
+    let mut sailing = f.crossing();
+    sailing.courses.insert(10, crate::sim::commander_state::Course {
+        duty: crate::sim::commander_state::Duty::Transport,
+        goal: (42, 30), turns: vec![(42, 30)], started: 500, progress: 570, remaining: 144,
+    });
+    f.think(&tuning, &mut sailing, &shore);
+    assert_eq!(sailing.trips[0].leg, Leg::Crossing);
+    assert!(distance_sq(sailing.landing.unwrap(), (44, 30)) > 13 * 13);
 }
 
 #[test]
