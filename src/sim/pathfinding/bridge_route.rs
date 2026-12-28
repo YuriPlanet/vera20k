@@ -2,6 +2,7 @@
 //! deck anchors, including when a driver asks again partway across. No
 //! reservation survives a search or a change to the bridge.
 use super::{MovementLayer, PathGrid, ResolvedTerrainGrid, SearchFootEntry};
+use crate::map::bridge_spans::{BridgeSpans, Deck, Section, SpanId};
 
 type Point = (u16, u16);
 
@@ -14,6 +15,7 @@ const LOOK_PAST_RAMP: u16 = 8;
 
 #[derive(Clone, Copy)]
 pub(super) struct Span {
+    authored: Option<SpanId>,
     vertical: bool,
     center: u16,
     low: u16,
@@ -36,6 +38,42 @@ impl Span {
         (self.low..=self.high).contains(&along) && self.center.abs_diff(side) <= 2
     }
 
+    /// The single-height grid projects the highest road at a crossing.
+    /// Derive both the driving axis and the intact run from the actual deck.
+    fn from_deck(
+        spans: &BridgeSpans,
+        deck: Deck,
+        grid: &PathGrid,
+        goal: Point,
+        entry: &(impl SearchFootEntry + ?Sized),
+    ) -> Self {
+        let Section { span: id, ordinal } = deck.section;
+        let road = spans.span(id).expect("indexed bridge span");
+        let standing = |ordinal| spans.standing(Section { span: id, ordinal });
+        let (mut first, mut last) = (ordinal, ordinal);
+        while first > 0 && standing(first - 1) {
+            first -= 1;
+        }
+        while last < road.last() && standing(last + 1) {
+            last += 1;
+        }
+        let (start, center) = if road.along_x() {
+            road.start
+        } else {
+            (road.start.1, road.start.0)
+        };
+        Self {
+            authored: Some(id),
+            vertical: !road.along_x(),
+            center,
+            low: start + first,
+            high: start + last,
+            advance: 0,
+            opposing: false,
+        }
+        .toward(grid, goal, entry, Some(deck.level))
+    }
+
     pub(super) fn inspect<E: SearchFootEntry + ?Sized>(
         grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
@@ -55,6 +93,7 @@ impl Span {
             piece.anchor
         };
         let mut span = Self {
+            authored: None,
             vertical,
             center,
             low: at,
@@ -111,19 +150,34 @@ impl Span {
         let (low, high) = (end(-1), end(1));
         span.low = low;
         span.high = high;
-        let dest = span.project(goal).0;
-        span.advance = if dest > high {
+        Some(span.toward(grid, goal, entry, None))
+    }
+
+    fn toward(
+        mut self,
+        grid: &PathGrid,
+        goal: Point,
+        entry: &(impl SearchFootEntry + ?Sized),
+        level: Option<i16>,
+    ) -> Self {
+        let dest = self.project(goal).0;
+        self.advance = if dest > self.high {
             1
-        } else if dest < low {
+        } else if dest < self.low {
             -1
         } else {
             0
         };
-        span.opposing = span.advance != 0 && span.oncoming(grid, entry);
-        Some(span)
+        self.opposing = self.advance != 0 && self.oncoming(grid, entry, level);
+        self
     }
 
-    fn oncoming<E: SearchFootEntry + ?Sized>(&self, grid: &PathGrid, entry: &E) -> bool {
+    fn oncoming<E: SearchFootEntry + ?Sized>(
+        &self,
+        grid: &PathGrid,
+        entry: &E,
+        level: Option<i16>,
+    ) -> bool {
         let ramp = if self.advance > 0 {
             self.high
         } else {
@@ -149,7 +203,11 @@ impl Span {
                 {
                     continue;
                 }
-                let Some(going) = entry.corridor_peer(p, layer) else {
+                let heading = match (layer, level) {
+                    (MovementLayer::Bridge, Some(z)) => entry.deck_peer(p, z),
+                    _ => entry.corridor_peer(p, layer),
+                };
+                let Some(going) = heading else {
                     continue;
                 };
                 let target = self.project(going).0;
@@ -246,10 +304,23 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         }
     }
 
-    pub(super) fn cost(&mut self, from: Point, to: Point, on: bool, next: bool) -> f32 {
+    pub(super) fn cost(&mut self, from: Point, to: Point, on: bool, next: bool, level: i16) -> f32 {
         let spot = if on { from } else { to };
-        if !self.span.is_some_and(|s| s.contains(spot)) {
-            self.span = Span::inspect(self.grid, self.terrain, spot, self.goal, self.entry);
+        let deck = self
+            .terrain
+            .bridge_spans()
+            .and_then(|spans| spans.at_level(spot, level).map(|d| (spans, d)));
+        let id = deck.map(|(_, d)| d.section.span);
+        if !self
+            .span
+            .is_some_and(|s| s.authored == id && s.contains(spot))
+        {
+            self.span = match deck {
+                Some((spans, deck)) => Some(Span::from_deck(
+                    spans, deck, self.grid, self.goal, self.entry,
+                )),
+                None => Span::inspect(self.grid, self.terrain, spot, self.goal, self.entry),
+            };
         }
         let Some(span) = self.span else {
             return 0.0;

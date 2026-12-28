@@ -199,6 +199,7 @@ impl FootSearchEntry<'_> {
         pos: (u16, u16),
         layer: MovementLayer,
         any_friend: bool,
+        deck_level: Option<i16>,
     ) -> Option<(u16, u16)> {
         use crate::sim::components::NavTargetRef;
         let (id, owner) = self.corridor_vehicle?;
@@ -214,7 +215,9 @@ impl FootSearchEntry<'_> {
                 // occupant by its slot, and filter on the category and
                 // owner columns.
                 let (slot, e) = self.entities.get_with_slot_hint(m.slot, m.entity_id)?;
-                if !self.entities.category_at(slot).is_unit() {
+                if !self.entities.category_at(slot).is_unit()
+                    || deck_level.is_some_and(|level| i16::from(e.position.z()) != level)
+                {
                     return None;
                 }
                 let other = self.entities.owner_at(slot);
@@ -256,11 +259,15 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        self.corridor_heading(pos, layer, false)
+        self.corridor_heading(pos, layer, false, None)
+    }
+
+    fn deck_peer(&self, pos: (u16, u16), level: i16) -> Option<(u16, u16)> {
+        self.corridor_heading(pos, MovementLayer::Bridge, false, Some(level))
     }
 
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        self.corridor_heading(pos, layer, true)
+        self.corridor_heading(pos, layer, true, None)
     }
 
     fn passage(

@@ -1037,6 +1037,86 @@ mod bridge {
         }
     }
 
+    fn stacked_crossings() -> ResolvedTerrainGrid {
+        use crate::map::{
+            bridge_spans::BridgeSpans, map_file::parse_header, resolved_terrain::test_grid,
+        };
+        use crate::rules::ini_parser::IniFile;
+
+        // A ground destination enables lane guidance. Two higher roads cross
+        // the direct route, and ramps on both banks offer a longer way down.
+        let ini = IniFile::from_str(
+            "[Map]\nSize=0,0,24,24\n[VERABridgeSpans]\n\
+             1=Concrete,X,14,24,34,24,4\n2=Concrete,Y,20,15,20,33,8\n3=Wood,Y,27,15,27,33,8",
+        );
+        let mut terrain = test_grid(48, 48, |x, y| {
+            let mut cell = test_flat_cell(x, y);
+            if !(14..=34).contains(&x) {
+                cell.level = y.saturating_sub(20).min(4) as u8;
+            }
+            cell
+        });
+        terrain.install_bridge_spans(
+            BridgeSpans::parse(&ini, &parse_header(&ini).unwrap())
+                .unwrap()
+                .unwrap(),
+        );
+        terrain
+    }
+
+    #[test]
+    fn lane_guidance_follows_the_deck_when_revisiting_the_same_cell() {
+        let terrain = stacked_crossings();
+        let grid = PathGrid::from_resolved_terrain(&terrain);
+        let driver = Traffic(Vec::new());
+        let mut guide = bridge_route::Guide::new(&grid, &terrain, &driver, (37, 37));
+        let crossing = (20, 24);
+        for (level, straight, sideways) in [
+            (4, (21, 24), (20, 25)),
+            (8, (20, 25), (21, 24)),
+            (4, (21, 24), (20, 25)),
+        ] {
+            assert_eq!(guide.cost(crossing, straight, true, true, level), 0.0);
+            assert!(guide.cost(crossing, sideways, true, true, level) > 0.0);
+        }
+    }
+
+    #[test]
+    fn drivers_take_the_lower_bridge_over_a_ground_detour_in_both_directions() {
+        let mut terrain = stacked_crossings();
+        let route = |terrain: &ResolvedTerrainGrid, x, goal| {
+            let grid = PathGrid::from_resolved_terrain(terrain);
+            let driver = Traffic(Vec::new());
+            let mut options = AStarOptions::new(&driver);
+            options.resolved_terrain = Some(terrain);
+            astar_search(&grid, (x, 24), MovementLayer::Ground, (goal, 24), &options).unwrap()
+        };
+        for (x, goal) in [(11, 37), (37, 11)] {
+            let path = route(&terrain, x, goal);
+            assert_eq!(path.len(), 27, "{path:?}");
+            assert!(path.iter().all(|s| s.ry == 24 && s.path_height() == 4));
+            assert!(path[3..24].iter().all(|s| s.layer == MovementLayer::Bridge));
+        }
+        let section = terrain
+            .bridge_spans()
+            .unwrap()
+            .at_level((20, 24), 4)
+            .unwrap()
+            .section;
+        assert!(terrain.damage_span_section(section, true));
+        assert!(
+            route(&terrain, 11, 37)
+                .iter()
+                .all(|s| s.layer == MovementLayer::Ground)
+        );
+        assert!(terrain.repair_span(section.span));
+        assert!(
+            route(&terrain, 11, 37)
+                .iter()
+                .all(|s| s.ry == 24 && s.path_height() == 4)
+        );
+    }
+
     fn crossing(vertical: bool) -> (PathGrid, ResolvedTerrainGrid) {
         crossing_on(vertical, 18, false)
     }
@@ -1249,13 +1329,13 @@ mod bridge {
         let (grid, terrain) = crossing(true);
         let traffic = Traffic(Vec::new());
         let mut guide = bridge_route::Guide::new(&grid, &terrain, &traffic, (9, 15));
-        let straight = guide.cost((9, 8), (9, 9), true, true);
-        let merge = guide.cost((8, 4), (9, 5), false, true);
-        let change = guide.cost((8, 8), (9, 9), true, true);
+        let straight = guide.cost((9, 8), (9, 9), true, true, 4);
+        let merge = guide.cost((8, 4), (9, 5), false, true, 4);
+        let change = guide.cost((8, 8), (9, 9), true, true, 4);
         assert_eq!(straight, 0.0);
         assert!(straight < merge && merge < change);
         assert!(change < CODE2_MULT_ROUTE_AROUND as f32);
-        assert_eq!(guide.cost((9, 12), (10, 13), true, false), merge);
+        assert_eq!(guide.cost((9, 12), (10, 13), true, false, 4), merge);
     }
 
     #[test]
@@ -1271,6 +1351,7 @@ mod bridge {
                         point(next),
                         false,
                         true,
+                        4,
                     )
                 };
                 assert!(score(near) > CODE2_MULT_ROUTE_AROUND as f32);

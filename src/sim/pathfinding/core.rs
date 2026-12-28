@@ -910,6 +910,11 @@ pub trait SearchFootEntry {
         None
     }
 
+    /// On stacked bridges the bridge occupant list covers several decks.
+    fn deck_peer(&self, pos: (u16, u16), _level: i16) -> Option<(u16, u16)> {
+        self.corridor_peer(pos, MovementLayer::Bridge)
+    }
+
     /// Where any friendly driver on this layer is heading, including an
     /// allied player's and one ordered to an object rather than a cell.
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -1025,6 +1030,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         (**self).corridor_peer(pos, layer)
+    }
+    #[inline]
+    fn deck_peer(&self, pos: (u16, u16), level: i16) -> Option<(u16, u16)> {
+        (**self).deck_peer(pos, level)
     }
     #[inline]
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -2080,7 +2089,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                         && (on_bridge || neighbor_use_bridge)
                         && let Some(guide) = &mut bridge_guide
                     {
-                        edge += guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge);
+                        let level = if on_bridge {
+                            current.height
+                        } else {
+                            neighbor_height
+                        };
+                        edge +=
+                            guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge, level);
                     }
                     if let Some(shift) = &shift {
                         edge += shift.cost((nx, ny));
