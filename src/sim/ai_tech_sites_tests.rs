@@ -2042,3 +2042,73 @@ fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
         assert_eq!(index, expected, "{}", ty.id);
     }
 }
+
+#[test]
+fn missile_cover_places_a_legal_tower_on_the_incoming_side_only() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[VehicleTypes]\n0=SHIP\n1=HEAVYSHIP\n[AircraftTypes]\n0=ROCKET\n1=HEAVYROCKET\n\
+         [HEAVYSHIP]\nStrength=800\nNaval=yes\nPrimary=Launch\nSpawns=HEAVYROCKET\nSpawnsNumber=2\n\
+         [HEAVYROCKET]\nStrength=50\nMissileSpawn=yes\nSpawned=yes\nArmor=special_2\n\
+         [Warheads]\n0=INTERCEPT\n[INTERCEPT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%\n\
+         [SHIP]\nStrength=800\nNaval=yes\nCost=2000\nPrimary=Launch\nSpawns=ROCKET\nSpawnsNumber=2\n\
+         [ROCKET]\nStrength=50\nMissileSpawn=yes\nSpawned=yes\n\
+         [Launch]\nSpawner=yes\nRange=50000\nProjectile=Shot\n[Shot]\nAG=yes\n\
+         [BuildingTypes]\n16=INTERCEPTOR\n\
+         [INTERCEPTOR]\nStrength=400\nCost=800\nAntiAirValue=10\nIsBaseDefense=yes\nPrimary=AAWeapon\nOwner=Russians\nTechLevel=1\n\
+         [AAWeapon]\nDamage=50\nRange=50000\nProjectile=AirShot\nWarhead=INTERCEPT\n[AirShot]\nAA=yes\nAG=no\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let tower = rules.object("INTERCEPTOR").unwrap();
+    let site = |sim: &Simulation| tech_site(sim, &rules, owner, tower);
+    let mut ship = Remembered {
+        owner: sim.interner.get("Americans").unwrap(),
+        type_id: sim.interner.get("SHIP").unwrap(),
+        cell: (u16::MAX, u16::MAX),
+        hp: 60,
+        building: false,
+        seen: 0,
+        lost: false,
+        cargo: vec![],
+    };
+    let report = |sim: &mut Simulation, ship: &Remembered| {
+        sim.vera_commander_mut(owner)
+            .unwrap()
+            .memory
+            .objects
+            .insert(8001, ship.clone());
+    };
+    report(&mut sim, &ship);
+    assert_eq!(site(&sim), None);
+    ship.cell = (58, 30);
+    let ordinary = ship.type_id;
+    ship.type_id = sim.interner.get("HEAVYSHIP").unwrap();
+    report(&mut sim, &ship);
+    assert_eq!(
+        site(&sim),
+        None,
+        "this gun cannot intercept the armored payload"
+    );
+    ship.type_id = ordinary;
+    report(&mut sim, &ship);
+    let (x, y) = site(&sim).expect("open site between the yard and incoming missiles");
+    assert!(x > 32, "{x},{y}");
+    assert_eq!(
+        admits(&sim, &rules, owner, tower, (i32::from(x), i32::from(y))),
+        Some((x, y))
+    );
+    ship.lost = true;
+    report(&mut sim, &ship);
+    assert_eq!(site(&sim), None);
+    ship.lost = false;
+    report(&mut sim, &ship);
+    let guards = [10, 15].map(|x| {
+        sim.spawn_object("INTERCEPTOR", "Russians", x, 10, 0, &rules)
+            .unwrap()
+    });
+    assert_eq!(site(&sim), None);
+    sim.entity_mut_for_test(guards[0])
+        .unwrap()
+        .set_building_online_for_test(false);
+    assert!(site(&sim).is_some());
+}
