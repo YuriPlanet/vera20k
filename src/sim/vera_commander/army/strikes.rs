@@ -570,6 +570,7 @@ pub(super) fn hold_drones(
 )]
 pub(super) fn hunt_with_drones(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     memory: &Memory,
     profiles: &Profiles,
@@ -599,11 +600,13 @@ pub(super) fn hunt_with_drones(
                     && !entity.parasite().is_infested()
             })
         })
+        .filter(|enemy| !tuning.next_gen || drone_run::eligible(sim,rules,enemy))
         .filter(|enemy| profiles.get(enemy.type_id).is_some_and(|p| !p.naval))
         .collect();
     // Every drone and victim it may go after, best first.
     let mut pairs: Vec<(i64, u64, u64)> = Vec::new();
     for drone in drones {
+        if tuning.next_gen && (orders.held(drone.id) || drone.docked) {continue;}
         let Some(own) = profiles.get(drone.type_id) else {
             continue;
         };
@@ -631,6 +634,13 @@ pub(super) fn hunt_with_drones(
                 continue;
             };
             if own.rate_vs(their) <= 0 {
+                continue;
+            }
+            let armed = tuning.next_gen && drone_run::armed_miner(their, own);
+            let close = tuning.next_gen && drone_run::committed(sim,state,drone,victim,armed);
+            if close && keeps == Some(victim.id) {
+                // A live pounce should not depend on this turn's search budget.
+                pairs.push((i64::MAX,drone.id,victim.id));
                 continue;
             }
             // The fire it meets: what stands around the victim, the victim
@@ -670,7 +680,13 @@ pub(super) fn hunt_with_drones(
                     .filter_map(|object| Some(profiles.get(object.type_id)?.rate_vs(own)))
                     .sum::<i64>();
             }
-            if fire * DRONE_EXPOSURE_FRAMES / 1000 >= i64::from(drone.hp.max(1)) {
+            // A rear approach avoids the miner's gun until the last leg.
+            // Keep its escorts in the risk check. The route still checks the
+            // miner's own field of fire up to the release point.
+            if armed {
+                fire = fire.saturating_sub(their.rate_vs(own)).max(0);
+            }
+            if !close && fire * DRONE_EXPOSURE_FRAMES / 1000 >= i64::from(drone.hp.max(1)) {
                 continue;
             }
             let worth = i64::from(their.cost)
@@ -691,6 +707,7 @@ pub(super) fn hunt_with_drones(
     // One drone to a victim, best pair first; with ways around the known
     // fire, a drone takes a victim only by a way it lives through.
     let mut sent: Vec<(u64, u64)> = Vec::new();
+    let mut flanks = BTreeMap::new();
     let mut ways: BTreeMap<u64, Way> = BTreeMap::new();
     let mut fire_at: BTreeMap<InternedId, Vec<i64>> = BTreeMap::new();
     let mut searched = 0;
@@ -698,11 +715,24 @@ pub(super) fn hunt_with_drones(
         if sent.iter().any(|&(d, v)| d == drone || v == victim) {
             continue;
         }
-        if let Some(dangers) = dangers
-            && let Some(unit) = drones.iter().find(|unit| unit.id == drone)
-            && let Some(own) = profiles.get(unit.type_id)
-            && let Some(prey) = victims.iter().find(|enemy| enemy.id == victim)
-        {
+        let Some(unit)=drones.iter().find(|unit|unit.id==drone) else {continue};
+        let Some(own)=profiles.get(unit.type_id) else {continue};
+        let Some(prey)=victims.iter().find(|enemy|enemy.id==victim) else {continue};
+        let Some(their)=profiles.get(prey.type_id) else {continue};
+        let reach=reach_of(sim,profiles,unit);
+        let mut flank=None;
+        if tuning.next_gen {
+            if reach.is_some_and(|r| !reaches(sim,r,prey.cell,1)) {continue;}
+            let armed=drone_run::armed_miner(their,own);
+            if drone_run::committed(sim,state,unit,prey,armed) {
+                sent.push((drone,victim));
+                continue;
+            }
+            if armed && dangers.is_some() {
+                flank=drone_run::approach(sim,state,unit,prey,their,reach);
+            }
+        }
+        if let Some(dangers) = dangers {
             if searched >= DRONE_WAYS {
                 continue;
             }
@@ -710,7 +740,7 @@ pub(super) fn hunt_with_drones(
             let fire = fire_at
                 .entry(unit.type_id)
                 .or_insert_with(|| dangers.fire_at(profiles, own));
-            let reach = reach_of(sim, profiles, unit);
+            let avoid=[(prey.cell,their.ground_range.clamp(2,8))];
             match route::find(
                 sim,
                 dangers,
@@ -718,10 +748,11 @@ pub(super) fn hunt_with_drones(
                 i64::from(unit.hp),
                 reach,
                 unit.cell,
-                prey.cell,
-                &[],
+                flank.unwrap_or(prey.cell),
+                if flank.is_some(){&avoid}else{&[]},
             ) {
                 Some(way) if way.lost < 1000 => {
+                    if let Some(at)=flank {flanks.insert(drone,at);}
                     ways.insert(drone, way);
                 }
                 _ => continue,
@@ -757,12 +788,28 @@ pub(super) fn hunt_with_drones(
         // Far from its victim, it goes by the turns of its way; near, it
         // jumps.
         let turn = ways.get(&drone).and_then(|way| {
+            if let Some(&at)=flanks.get(&drone) {
+                // Start the attack while rolling into the last turn.
+                return (distance_sq(unit.cell,at)>3*3).then(||
+                    way.next_from(unit.cell,3).unwrap_or(at));
+            }
             let end = *way.turns.last()?;
             (distance_sq(unit.cell, end) > DRONE_JUMP_CELLS * DRONE_JUMP_CELLS)
                 .then(|| way.next_from(unit.cell, ROUTE_NEAR))
                 .flatten()
                 .filter(|&turn| turn != end)
         });
+        if tuning.next_gen {
+            orders.during(Duty::Engage,|o| {
+                if let Some(at)=turn {
+                    o.move_to_exact(state,unit,at);
+                } else if let Some(prey)=view.contact(victim) {
+                    o.attack(state,&[*unit],prey);
+                }
+            });
+            orders.hold(drone);
+            continue;
+        }
         match turn {
             Some(turn) => orders.move_to(state, &[*unit], turn),
             None => {

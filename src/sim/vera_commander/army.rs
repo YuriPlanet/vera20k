@@ -40,6 +40,7 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+mod drone_run;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
@@ -2385,7 +2386,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| Some(unit.id) != state.scout)
         .collect();
     let hunting = hunt_with_drones(
-        sim, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
+        sim, rules, view, memory, profiles, tuning, dangers, state, orders, &drones, log,
     );
     defenders.extend(
         drones
