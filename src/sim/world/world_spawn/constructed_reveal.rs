@@ -7,7 +7,6 @@
 
 use super::construction::{entity_object_type, structure_start_facing_applies};
 use super::{constructed_upgrade_host, unlimbo_class_entry};
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::building_upgrades::try_install_building_upgrade;
 use crate::sim::entity_store::EntityStore;
@@ -106,7 +105,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
+            .is_some_and(|entity| entity.category().is_infantry());
         let (requested_position, placement) = unlimbo_class_entry(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -196,7 +195,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let Some(ty) = entity_object_type(&self.interner, entity, rules) else {

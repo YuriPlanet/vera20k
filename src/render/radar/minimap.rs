@@ -24,7 +24,6 @@
 //! - Reads the objects from the presentation frame (`app::presentation::frame`) and
 //!   the rest of the world from sim/, but NEVER mutates sim state.
 
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::map::playfield::PlayfieldBounds;
 use crate::map::terrain::TerrainGrid;
@@ -700,7 +699,7 @@ impl MinimapRenderer {
             // The frame's records are in stable-id order.
             let records: Vec<_> = frame.objects().collect();
             for entity in records.into_iter().rev() {
-                if entity.category() != EntityCategory::Structure {
+                if !entity.category().is_structure() {
                     continue;
                 }
                 if !entity.lifecycle().object_alive() || entity.lifecycle().in_limbo() {

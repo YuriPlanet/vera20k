@@ -26,6 +26,19 @@ const RULES: &str = "\
 1=DEST
 2=HYD
 3=TANK
+4=DRED
+[DRED]
+Strength=800
+Naval=yes
+Speed=4
+Cost=2000
+Primary=Siege
+[Siege]
+Damage=100
+ROF=60
+Range=20
+Projectile=Cannon
+Warhead=AP
 [HYD]
 Strength=400
 Cost=600
@@ -523,11 +536,27 @@ fn aa_ships_intercept_and_break_off_under_surface_fire() {
 }
 
 #[test]
+fn ships_relieve_a_screen_and_counter_shore_bombardment(){
+    use crate::sim::vera_commander::view::Seen;
+    let arena=arena();
+    let mut v=arena.view();
+    v.seen.push(Seen{id:70,owner:arena.enemy,type_id:arena.key("DRED"),kind:Kind::Naval,cell:(37,40),
+        hp:800,on_bridge:false,cargo:vec![],invulnerable:false});
+    let tuning=BrainTuning{next_gen:true,..on()};
+    assert!(crate::sim::vera_commander::army::counterbattery::threatens(&v.seen[0],&v,&arena.profiles));
+    for (ty,cell) in [("DRED",(37,40)),("DEST",(45,19))] {
+        v.seen[0].type_id=arena.key(ty);
+        v.seen[0].cell=cell;
+        let commands=arena.think(&v,&Memory::default(),&tuning);
+        assert!(commands.iter().any(|c|matches!(c,Command::Attack{attacker_id:5..=9,target_id:70})),"{commands:?}");
+    }
+}
+#[test]
 fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
     use crate::sim::vera_commander::view::Seen;
     let a = arena();
     let mut view = a.view();
-    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,Some((42,40)));
+    let raid = |v:&View|super::super::coastal_raid(&a.sim,v,&a.profiles,a.profiles.get(a.key("DEST")).unwrap(),Some((42,40)));
     view.seen.push(Seen {id:60,owner:a.enemy,type_id:a.key("POWR"),kind:Kind::Building,
         cell:(65,40),hp:750,on_bridge:false,cargo:vec![],invulnerable:false});
     assert!(raid(&view).is_none());

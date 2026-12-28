@@ -1242,6 +1242,7 @@ mod tests {
             "RetailPathfinding=yes\n",
             "SuperweaponLimits=Test=2\n",
             "AutomationAllowed=yes\n",
+            "DropshipLoadout=yes\n",
         ] {
             let rows = read(settings);
             for (row, base) in rows.iter().zip(&baseline) {

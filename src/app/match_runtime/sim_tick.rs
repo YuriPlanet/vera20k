@@ -610,14 +610,21 @@ pub fn decide_runtime_pass(inputs: RuntimePassInputs) -> RuntimePassDecision {
 /// this thread time: one expected to cost less here than the last lent one
 /// did (`lend_cost`: its copy, drop and any wait) ticks inline. A frame that
 /// another pass of the service follows (`another_pass_follows`) ticks inline
-/// too unless lending it is measured cheaper. A frame that hashes its state
+/// too unless lending it is measured cheaper. An online frame that another
+/// must run after, before the next picture (`online_frame_first`,
+/// [`LocalFramePacer::another_online_frame_first`]), ticks inline even then:
+/// lending it saves this thread the tick but costs the match a draw, and
+/// with VSync a wait for the screen. A frame that hashes its state
 /// for the replay log always goes: it costs far more than the frames around
 /// it, whose cost the estimate follows, and its tick is known before it runs.
+///
+/// [`LocalFramePacer::another_online_frame_first`]: super::frame_pacer::LocalFramePacer::another_online_frame_first
 pub fn frame_ticks_inline(
     must_tick_inline: bool,
     always_lend: bool,
     hashes_state: bool,
     another_pass_follows: bool,
+    online_frame_first: bool,
     lend_cost: Option<std::time::Duration>,
     expected_cost: std::time::Duration,
 ) -> bool {
@@ -625,7 +632,21 @@ pub fn frame_ticks_inline(
     let worth_lending = always_lend || hashes_state || lend_cost.is_none() || lending_is_cheaper;
     must_tick_inline
         || !worth_lending
+        || (online_frame_first && !hashes_state)
         || (another_pass_follows && !(lending_is_cheaper || hashes_state))
+}
+
+/// How many frames a pass of the match service completed, from the world's
+/// tick and frame before and after it: two when it finished the tick lent
+/// before it and ran another here. Zero for a frame still blocked, whose two
+/// counts part.
+pub fn frames_completed(before: (u64, u32), after: (u64, u32)) -> u32 {
+    let frames = after.1.wrapping_sub(before.1);
+    if after.0.wrapping_sub(before.0) == u64::from(frames) {
+        frames
+    } else {
+        0
+    }
 }
 
 /// How often an offline match hashes its state for the replay log: every
@@ -922,10 +943,19 @@ pub fn world_point_to_cell(
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::{
-        ExactStepError, ExactStepReceipt, validate_exact_step_receipt, world_point_to_cell,
+        ExactStepError, ExactStepReceipt, frame_ticks_inline, frames_completed,
+        validate_exact_step_receipt, world_point_to_cell,
     };
+    use crate::app::match_runtime::frame_pacer::{LocalFramePacer, OnlinePacingInputs};
+    use crate::app::match_runtime::redraw_gate::{
+        DrawLimits, NextPass, ProbeVerdict, RedrawGate, screen_picture_interval,
+    };
+    use crate::app::persistence::options_profile::RetailOptionsProfile;
     use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid};
+    use crate::net::live_commands::{SequencedTiming, turn_frames};
+    use crate::util::time::{Duration, Instant};
     use std::collections::BTreeMap;
+    use vera20k_app_leaf::app::spawn_screen::SpawnScreen;
 
     #[test]
     fn only_a_fresh_offline_skirmish_records_its_controllers() {
@@ -987,6 +1017,320 @@ mod tests {
             validate_exact_step_receipt(receipt(11, 22)),
             Err(ExactStepError::FrameDelta { actual: 2 })
         );
+    }
+
+    /// An online player on a simulated clock whose frames take `tick` each.
+    /// The real pacer decides.
+    struct OnlinePlayer {
+        rate: u16,
+        tick: Duration,
+        start: Instant,
+        now: Instant,
+        pacer: LocalFramePacer,
+        /// The next frame to run.
+        frame: u32,
+        /// When the frame on the simulation thread ends.
+        lent: Option<Instant>,
+    }
+
+    impl OnlinePlayer {
+        /// What lending a frame costs the main thread.
+        const LEND: Duration = Duration::from_micros(1200);
+
+        fn span(&self, frames: u32) -> Duration {
+            Duration::from_secs(frames.into()) / self.rate.into()
+        }
+
+        /// The frames the relay has sent, a turn's when its last is due.
+        fn relay(&self) -> (u32, OnlinePacingInputs) {
+            let turn = turn_frames(self.rate);
+            let turns = (self.now - self.start).as_nanos() / self.span(turn).as_nanos();
+            let frame = turns as u32 * turn;
+            let timing = SequencedTiming {
+                frame,
+                received_at: self.start + self.span(frame),
+                frames_per_second: self.rate,
+                clock_epoch: 0,
+                turn_frames: turn,
+            };
+            let inputs = OnlinePacingInputs {
+                timing,
+                recovery: None,
+                frame_received_at: None,
+            };
+            (frame, inputs)
+        }
+
+        fn waiting(&self) -> u32 {
+            (self.relay().0 + 1).saturating_sub(self.frame)
+        }
+
+        /// `App::service_match_runtime`: returns the frames completed.
+        fn service(&mut self) -> u32 {
+            let (started, mut completed, mut passes) = (self.now, 0, 0);
+            while self.lent.is_none_or(|ends| self.now >= ends) {
+                let before = self.frame;
+                if self.lent.take().is_some() {
+                    self.pacer.record_frame_cost(self.tick, true);
+                    self.frame += 1;
+                }
+                self.pacer.begin_service_pass(started, passes, false);
+                let (now, frame, (frontier, inputs)) = (self.now, self.frame, self.relay());
+                if !self
+                    .pacer
+                    .admits_online_frame(now, frame, frontier, Some(inputs), false)
+                {
+                    break;
+                }
+                let inline = frame_ticks_inline(
+                    false,
+                    false,
+                    frame.is_multiple_of(15),
+                    false,
+                    self.pacer
+                        .another_online_frame_first(now, frame + 1, frontier, Some(inputs)),
+                    Some(Self::LEND),
+                    self.pacer.expected_frame_cost(),
+                );
+                if inline {
+                    self.now += self.tick;
+                    self.pacer.record_frame_cost(self.tick, false);
+                    self.frame += 1;
+                } else {
+                    self.now += Self::LEND;
+                    self.lent = Some(self.now + self.tick);
+                }
+                completed += self.frame - before;
+                passes += 1;
+                if !LocalFramePacer::permits_catch_up(passes, self.now - started, false) {
+                    break;
+                }
+            }
+            self.pacer.end_service();
+            completed
+        }
+
+        /// Whether the next frame runs before a draw (`App::render_frame`).
+        fn defers_draw(&mut self, completed: u32) -> bool {
+            let (now, frame, (frontier, inputs)) = (self.now, self.frame, self.relay());
+            let due = self.lent.is_none()
+                && self
+                    .pacer
+                    .online_frame_due(now, frame, frontier, inputs.timing, false);
+            let next = due.then_some((frame, frontier));
+            self.pacer
+                .defer_online_render(now, completed, completed > 0, next)
+        }
+    }
+
+    /// One second of [`play`]: the frames waiting at its end, and the frames
+    /// and pictures in it.
+    #[derive(Debug, Clone, Copy)]
+    struct Second {
+        waiting: u32,
+        frames: u32,
+        pictures: u32,
+    }
+
+    /// Twenty seconds of an [`OnlinePlayer`] in a battle whose picture always
+    /// changes and takes 4 ms to draw. With VSync the screen refreshes `hz`
+    /// times a second, and a view that scrolls is drawn as often; without,
+    /// draws wait for nothing. The first draw after five seconds takes a
+    /// second longer.
+    fn play(rate: u16, tick: Duration, hz: Option<f64>, scrolls: bool) -> Vec<Second> {
+        const DRAW: Duration = Duration::from_millis(4);
+        let profile = RetailOptionsProfile::default();
+        let start = Instant::now();
+        let mut screen = hz.map(|hz| SpawnScreen::refreshing(hz, start).unwrap());
+        let mut gate = RedrawGate::default();
+        let mut pacer = LocalFramePacer::new();
+        pacer.follow_screen(start, screen.is_some(), || {
+            Some(screen.as_ref()?.millihertz())
+        });
+        let mut player = OnlinePlayer {
+            rate,
+            tick,
+            start,
+            now: start,
+            pacer,
+            frame: 1,
+            lent: None,
+        };
+        let mut stall = Some(Duration::from_secs(1));
+        let (mut seconds, mut pictures, mut frame) = (Vec::new(), 0, player.frame);
+        while seconds.len() < 20 {
+            // A frame that ended on the simulation thread wakes the service.
+            if player.lent.is_some_and(|ends| player.now >= ends) {
+                let completed = player.service();
+                player.pacer.count_frames_without_present(completed);
+            }
+            let probe =
+                !player.pacer.render_deferred() && gate.next_pass(player.now) == NextPass::Probe;
+            let completed = if probe && !gate.probe_due(player.now) {
+                0
+            } else {
+                player.service()
+            };
+            if probe && gate.probe_verdict(None, player.now, false) == ProbeVerdict::DrawWaits {
+                let wake = gate.probe_wake(player.now, None);
+                let wake = player.lent.map_or(wake, |ends| ends.min(wake));
+                player.now = player.now.max(wake);
+            } else if !player.defers_draw(completed) {
+                let asked = player.now;
+                let free = screen
+                    .as_mut()
+                    .map_or(asked, |screen| screen.picture_free(asked));
+                player.now = free + DRAW;
+                if asked - start >= Duration::from_secs(5) {
+                    player.now += stall.take().unwrap_or_default();
+                }
+                if let Some(screen) = &mut screen {
+                    screen.present(player.now);
+                }
+                player
+                    .pacer
+                    .record_presented(player.now, Some(asked), free - asked);
+                let picture =
+                    screen_picture_interval(&profile, scrolls, player.pacer.draw_work(), || {
+                        Some(screen.as_ref()?.millihertz())
+                    });
+                let limits = DrawLimits {
+                    picture,
+                    pointer: None,
+                };
+                gate.record_presented(None, asked, limits);
+                pictures += 1;
+            }
+            while player.now - start >= Duration::from_secs(seconds.len() as u64 + 1) {
+                seconds.push(Second {
+                    waiting: player.waiting(),
+                    frames: player.frame - std::mem::replace(&mut frame, player.frame),
+                    pictures: std::mem::take(&mut pictures),
+                });
+            }
+        }
+        seconds
+    }
+
+    /// One frame beside each draw is one a refresh with VSync: a player whose
+    /// match runs as fast as the screen or faster never made up a stall, and
+    /// the relay slowed the match for everyone.
+    #[test]
+    fn an_online_player_catches_up_after_a_stall_and_keeps_showing_the_match() {
+        for (rate, tick) in [
+            (30, 13),
+            (30, 21),
+            (45, 6),
+            (45, 13),
+            (60, 3),
+            (60, 9),
+            (90, 3),
+            (90, 6),
+        ] {
+            for hz in [Some(59.94), Some(60.0), Some(144.0), None] {
+                let seconds = play(rate, Duration::from_millis(tick), hz, false);
+                let case = format!("{rate} FPS, {tick} ms, {hz:?} Hz: {seconds:?}");
+                let on_time = |seconds: &[Second]| {
+                    seconds
+                        .iter()
+                        .all(|second| second.waiting <= turn_frames(rate) + 2)
+                };
+                let shown = |seconds: &[Second], pictures| {
+                    seconds.iter().all(|second| second.pictures >= pictures)
+                };
+                assert!(on_time(&seconds[..5]), "behind before the stall, {case}");
+                // The stall ends with the sixth second. The relay may slow a
+                // match whose player is still behind two seconds later.
+                assert!(seconds[5].waiting >= u32::from(rate), "no stall, {case}");
+                assert!(on_time(&seconds[7..]), "still behind, {case}");
+                assert!(shown(&seconds[6..8], 28), "{case}");
+                assert!(shown(&seconds[8..], 55), "{case}");
+            }
+        }
+    }
+
+    /// A frame can outlast two refreshes of a fast screen, and a view that
+    /// scrolls is drawn at every one. With only one frame beside each draw, a
+    /// player whose frames take 17 ms falls behind a 45 FPS match even without
+    /// a stall.
+    #[test]
+    fn an_online_player_whose_view_scrolls_on_a_fast_screen_catches_up() {
+        for (rate, tick) in [(30, 24), (45, 17), (60, 12), (90, 6)] {
+            let seconds = play(rate, Duration::from_millis(tick), Some(120.0), true);
+            let case = format!("{rate} FPS, {tick} ms: {seconds:?}");
+            let on_time = |second: &Second| second.waiting <= turn_frames(rate) + 2;
+            assert!(seconds[..5].iter().all(on_time), "before the stall, {case}");
+            // The relay slows no match for a player who gains on it.
+            assert!(
+                seconds[6..]
+                    .iter()
+                    .all(|second| on_time(second) || second.frames > u32::from(rate)),
+                "{case}"
+            );
+            assert!(seconds[13..].iter().all(on_time), "still behind, {case}");
+            assert!(
+                seconds[6..].iter().all(|second| second.pictures >= 55),
+                "{case}"
+            );
+        }
+    }
+
+    /// A PC too slow for its match stays behind: it spends its time on the
+    /// frames and still shows them, on any screen.
+    #[test]
+    fn an_online_player_who_stays_behind_keeps_showing_the_match() {
+        for tick in [18, 25, 40] {
+            for hz in [Some(59.94), Some(144.0), None] {
+                let seconds = play(60, Duration::from_millis(tick), hz, false);
+                let case = format!("{tick} ms, {hz:?} Hz: {seconds:?}");
+                for second in &seconds[6..] {
+                    assert!(second.waiting > 8, "{case}");
+                    assert!(second.frames * tick as u32 >= 850, "{case}");
+                    assert!(second.pictures >= 45, "{case}");
+                }
+            }
+        }
+    }
+
+    /// Only the frame a draw goes beside is lent, and a hashing one always.
+    #[test]
+    fn an_overdue_online_frame_ticks_here_even_where_lending_is_cheaper() {
+        let ms = Duration::from_millis;
+        let inline = |hashes, first| {
+            frame_ticks_inline(false, false, hashes, false, first, Some(ms(1)), ms(9))
+        };
+        assert!(!inline(false, false));
+        assert!(inline(false, true));
+        assert!(!inline(true, true));
+        // The first frame of a match is lent to learn what lending costs.
+        assert!(!frame_ticks_inline(
+            false,
+            false,
+            false,
+            false,
+            false,
+            None,
+            ms(9)
+        ));
+        assert!(frame_ticks_inline(
+            false,
+            false,
+            false,
+            false,
+            true,
+            None,
+            ms(9)
+        ));
+    }
+
+    #[test]
+    fn a_pass_counts_the_lent_frame_it_finished_and_the_one_it_ran() {
+        assert_eq!(frames_completed((9, 20), (9, 20)), 0);
+        assert_eq!(frames_completed((9, 20), (10, 21)), 1);
+        assert_eq!(frames_completed((9, u32::MAX), (11, 1)), 2);
+        // A frame blocked on the network leaves the two counts apart.
+        assert_eq!(frames_completed((9, 20), (10, 20)), 0);
+        assert_eq!(frames_completed((9, 20), (9, 21)), 0);
     }
 
     #[test]

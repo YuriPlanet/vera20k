@@ -614,6 +614,7 @@ impl MatchSession {
             None => {
                 network.phase = NetworkPhase::Lobby {
                     room_return: NetworkRoomReturn::Wol {
+                        dropships: room_return.dropships(),
                         cooperative: None,
                         campaign: Some(Box::new(room)),
                     },

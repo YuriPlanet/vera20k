@@ -16,7 +16,8 @@ use winit::keyboard::Key;
 
 use crate::app::cheat_panel::{
     AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme,
-    CheatTab, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
+    CheatTab, CheatToggle, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
+    spawn_label,
 };
 use crate::app::input::chat::SpawnOrder;
 use crate::app::input::state::MatchInputState;
@@ -30,13 +31,12 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::app::types::TargetingMode;
 use crate::i18n::{tr, tr_fill};
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::rules::house_colors::{NO_REMAP, house_text_rgb};
 use crate::rules::superweapon_type::SuperWeaponType;
 use crate::sim::cheats::{
-    CheatFlags, DebugSessionContext, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction,
-    trainer_superweapon_launchable,
+    CheatFlags, DebugSessionContext, DebugToolsError, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET,
+    TrainerAction, trainer_superweapon_launchable,
 };
 use crate::sim::house_state::HouseUiName;
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_placeable_type};
@@ -311,20 +311,8 @@ pub fn service(
     let active_spawn_prompt = input
         .skirmish_spawn()
         .map(|order| {
-            if let Some(target) = order.target_label() {
-                format!(
-                    "CLICK MAP: {}x {} -> {} (Right-click/Esc cancels)",
-                    order.count(),
-                    order.type_id(),
-                    target
-                )
-            } else {
-                format!(
-                    "CLICK MAP: {}x {} (Right-click/Esc cancels)",
-                    order.count(),
-                    order.type_id()
-                )
-            }
+            let action = spawn_label(order.count(), order.type_id(), order.target_label());
+            tr_fill("VERA:CheatPlacementHint", &[("action", &action)])
         })
         .or_else(|| {
             input
@@ -339,7 +327,7 @@ pub fn service(
                 .map(|section| {
                     let label =
                         resolve_superweapon_label_by_id(&rt.resources.rules, strings, section);
-                    format!("CLICK MAP: Fire {label} (Right-click cancels)")
+                    tr_fill("VERA:CheatTargetHint", &[("name", &label)])
                 })
         });
 
@@ -370,7 +358,7 @@ pub fn service(
                 e.owner() == owner
                     && status.is_object_alive()
                     && !status.is_dying()
-                    && e.category() != EntityCategory::Structure
+                    && !e.category().is_structure()
             })
             .count()
     });
@@ -520,8 +508,11 @@ fn build_house_snapshot(
             HouseUiName::Computer => {
                 ai_counter += 1;
                 match country_label.as_deref() {
-                    Some(country) => format!("AI #{ai_counter} ({country})"),
-                    None => format!("AI #{ai_counter}"),
+                    Some(country) => tr_fill(
+                        "VERA:CheatComputerCountry",
+                        &[("number", &ai_counter), ("country", &country)],
+                    ),
+                    None => tr_fill("VERA:CheatComputer", &[("number", &ai_counter)]),
                 }
             }
             HouseUiName::Csf(csf_key) => strings
@@ -534,12 +525,8 @@ fn build_house_snapshot(
                 .unwrap_or_else(|| sim.house_display_name(id).to_owned()),
         };
         let display_name = if is_local {
-            match country_label.as_deref() {
-                Some(country) if !base_label.eq_ignore_ascii_case(country) => {
-                    format!("Me ({country})")
-                }
-                _ => format!("Me ({base_label})"),
-            }
+            let name = country_label.as_deref().unwrap_or(&base_label);
+            tr_fill("VERA:CheatMeNamed", &[("name", &name)])
         } else {
             base_label.clone()
         };
@@ -748,10 +735,7 @@ fn arm_cheat_map_spawn(
         input.clear_targeting_mode();
         input.armed_super_weapon_building_mut().clear();
     }
-    let status = match target_label.as_deref() {
-        Some(label) => format!("Click map: {count}x {resolved} -> {label}"),
-        None => format!("Click map to place {count}x {resolved}"),
-    };
+    let status = spawn_label(count, &resolved, target_label.as_deref());
     if is_building {
         let owner = target_house
             .as_deref()
@@ -811,7 +795,7 @@ fn handle_input_action(
             {
                 input.clear_targeting_mode();
                 input.armed_super_weapon_building_mut().clear();
-                panel.set_status("Superweapon targeting cancelled");
+                panel.set_status(tr("VERA:CheatTargetCancelled"));
             }
         }
         sim_mutating => {
@@ -842,7 +826,7 @@ fn apply_flags(ctx: &mut CheatApplyContext<'_>, mutate: impl FnOnce(&mut CheatFl
     let mut flags = rt.simulation.cheat_flags();
     mutate(&mut flags);
     if let Err(err) = rt.simulation.set_cheat_flags(flags) {
-        ctx.panel.set_status(format!("Denied: {err}"));
+        ctx.panel.set_status(trainer_error(err));
         return;
     }
     rt.simulation.apply_debug_tools(&rt.resources.rules);
@@ -883,7 +867,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                     .home_runtime()
                     .is_none_or(|rt| !rt.simulation.trainer_can_promote_selected())
             {
-                ctx.panel.set_status("No selected units to promote".to_owned());
+                ctx.panel.set_status(tr("VERA:CheatNoSelection"));
                 return;
             }
             close_unmodified_recording(ctx);
@@ -894,16 +878,16 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 Ok(()) => {
                     rt.simulation.apply_debug_tools(&rt.resources.rules);
                     let msg = match trainer_action {
-                        TrainerAction::HealAll => "Healed all friendly units & buildings",
-                        TrainerAction::VeteranAll => "Promoted all friendly units to Elite",
-                        TrainerAction::PromoteSelected => "Promoted selected units to Elite",
-                        TrainerAction::SuperweaponsReady => "Charged all superweapons to Ready",
-                        TrainerAction::RevealMapOnce => "Revealed entire map",
+                        TrainerAction::HealAll => "VERA:CheatHealed",
+                        TrainerAction::VeteranAll => "VERA:CheatPromotedAll",
+                        TrainerAction::PromoteSelected => "VERA:CheatPromotedSelected",
+                        TrainerAction::SuperweaponsReady => "VERA:CheatCharged",
+                        TrainerAction::RevealMapOnce => "VERA:CheatSpySat",
                     };
-                    ctx.panel.set_status(msg);
+                    ctx.panel.set_status(tr(msg));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -914,11 +898,13 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             };
             match rt.simulation.trainer_add_credits(amount) {
                 Ok(balance) => {
-                    ctx.panel
-                        .set_status(format!("Added {amount} credits (total: {balance})"));
+                    ctx.panel.set_status(tr_fill(
+                        "VERA:CheatAdded",
+                        &[("amount", &amount), ("balance", &balance)],
+                    ));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -934,10 +920,11 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         flags.money_target = balance.clamp(0, MAX_MONEY_TARGET);
                         let _ = rt.simulation.set_cheat_flags(flags);
                     }
-                    ctx.panel.set_status(format!("Credits set to {balance}"));
+                    ctx.panel
+                        .set_status(tr_fill("VERA:CheatBalance", &[("balance", &balance)]));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -958,7 +945,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                     Some((sw.id.clone(), display_name, one_time, needs_target))
                 })
             else {
-                ctx.panel.set_status("Superweapon unavailable");
+                ctx.panel.set_status(tr("VERA:CheatSuperUnavailable"));
                 return;
             };
             close_unmodified_recording(ctx);
@@ -972,7 +959,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             ) {
                 Ok(id) => id,
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                     return;
                 }
             };
@@ -1008,7 +995,8 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                     );
                 }
                 ctx.input.arm_super_weapon(section);
-                ctx.panel.set_status(format!("Click map to fire {display_name}"));
+                ctx.panel
+                    .set_status(tr_fill("VERA:CheatAim", &[("name", &display_name)]));
             } else {
                 ctx.input.clear_targeting_mode();
                 if let Some(owner_name) = owner_name.as_deref() {
@@ -1022,7 +1010,8 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         (0, 0),
                     );
                 }
-                ctx.panel.set_status(format!("Launched {display_name}"));
+                ctx.panel
+                    .set_status(tr_fill("VERA:CheatLaunched", &[("name", &display_name)]));
             }
         }
         CheatPanelAction::GrantSuperweapon { sw_id } => {
@@ -1033,7 +1022,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 let sw = trainer_superweapon_launchable(&rt.resources.rules, &sw_id)?;
                 Some((sw.id.clone(), resolve_superweapon_label(sw, ctx.strings)))
             }) else {
-                ctx.panel.set_status("Superweapon unavailable");
+                ctx.panel.set_status(tr("VERA:CheatSuperUnavailable"));
                 return;
             };
             close_unmodified_recording(ctx);
@@ -1046,10 +1035,10 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             {
                 Ok(_) => {
                     ctx.panel
-                        .set_status(format!("Granted {display_name} to sidebar (Ready)"));
+                        .set_status(tr_fill("VERA:CheatGranted", &[("name", &display_name)]));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -1064,7 +1053,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             };
             if !has_grant {
                 ctx.panel
-                    .set_status(format!("{display_name} is not trainer-granted"));
+                    .set_status(tr_fill("VERA:CheatNotGranted", &[("name", &display_name)]));
                 return;
             }
             close_unmodified_recording(ctx);
@@ -1096,19 +1085,19 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         ctx.input.armed_super_weapon_building_mut().clear();
                     }
                     if still_active {
-                        ctx.panel.set_status(format!(
-                            "Kept {display_name} (active from building or mission)"
-                        ));
+                        ctx.panel
+                            .set_status(tr_fill("VERA:CheatKept", &[("name", &display_name)]));
                     } else {
-                        ctx.panel.set_status(format!("Removed {display_name}"));
+                        ctx.panel
+                            .set_status(tr_fill("VERA:CheatRemoved", &[("name", &display_name)]));
                     }
                 }
                 Ok(false) => {
                     ctx.panel
-                        .set_status(format!("{display_name} is not trainer-granted"));
+                        .set_status(tr_fill("VERA:CheatNotGranted", &[("name", &display_name)]));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -1123,7 +1112,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         .any(|id| trainer_superweapon_launchable(&rt.resources.rules, id).is_some())
             });
             if !has_any {
-                ctx.panel.set_status("No superweapons in active rules");
+                ctx.panel.set_status(tr("VERA:CheatNoSupers"));
                 return;
             }
             close_unmodified_recording(ctx);
@@ -1133,10 +1122,10 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             match rt.simulation.trainer_grant_all_superweapons(&rt.resources.rules) {
                 Ok(count) => {
                     ctx.panel
-                        .set_status(format!("Granted {count} superweapons to sidebar (Ready)"));
+                        .set_status(tr_fill("VERA:CheatGrantedCount", &[("count", &count)]));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -1146,8 +1135,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 .runtime()
                 .is_some_and(|rt| rt.simulation.has_any_trainer_granted_superweapon());
             if !has_granted {
-                ctx.panel
-                    .set_status("No trainer-granted superweapons to clear");
+                ctx.panel.set_status(tr("VERA:CheatNothingToClear"));
                 return;
             }
             close_unmodified_recording(ctx);
@@ -1174,10 +1162,10 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         ctx.input.armed_super_weapon_building_mut().clear();
                     }
                     ctx.panel
-                        .set_status(format!("Cleared {count} trainer-granted superweapon(s)"));
+                        .set_status(tr_fill("VERA:CheatClearedCount", &[("count", &count)]));
                 }
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                 }
             }
         }
@@ -1194,14 +1182,17 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             let current = match rt.simulation.trainer_ai_difficulty(&house_key) {
                 Ok(current) => current,
                 Err(err) => {
-                    ctx.panel.set_status(format!("Denied: {err}"));
+                    ctx.panel.set_status(trainer_error(err));
                     return;
                 }
             };
             if current == difficulty {
-                ctx.panel.set_status(format!(
-                    "AI {display_name}: {} already",
-                    ai_difficulty_label(difficulty)
+                ctx.panel.set_status(tr_fill(
+                    "VERA:CheatAlready",
+                    &[
+                        ("name", &display_name),
+                        ("difficulty", &ai_difficulty_label(difficulty)),
+                    ],
                 ));
                 return;
             }
@@ -1216,11 +1207,14 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 difficulty,
                 &rt.resources.rules,
             ) {
-                Ok(_) => ctx.panel.set_status(format!(
-                    "AI {display_name}: {}",
-                    ai_difficulty_label(difficulty)
+                Ok(_) => ctx.panel.set_status(tr_fill(
+                    "VERA:CheatChanged",
+                    &[
+                        ("name", &display_name),
+                        ("difficulty", &ai_difficulty_label(difficulty)),
+                    ],
                 )),
-                Err(err) => ctx.panel.set_status(format!("Denied: {err}")),
+                Err(err) => ctx.panel.set_status(trainer_error(err)),
             }
         }
         CheatPanelAction::ArmMapSpawn {
@@ -1276,7 +1270,15 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         type_id,
                     }),
                     Some(label),
-                ) => format!("Spawned {placed}/{requested} {type_id} for {label}"),
+                ) => tr_fill(
+                    "VERA:CheatSpawnFor",
+                    &[
+                        ("placed", &placed),
+                        ("count", &requested),
+                        ("unit", &type_id),
+                        ("name", &label),
+                    ],
+                ),
                 _ => format_spawn_result(result),
             };
             // An immediate At Base spawn supersedes any armed map placement;
@@ -1302,7 +1304,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             {
                 ctx.input.clear_targeting_mode();
                 ctx.input.armed_super_weapon_building_mut().clear();
-                ctx.panel.set_status("Superweapon targeting cancelled");
+                ctx.panel.set_status(tr("VERA:CheatTargetCancelled"));
             }
         }
         CheatPanelAction::ResetAll => {
@@ -1331,8 +1333,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 ctx.input.clear_targeting_mode();
                 ctx.input.armed_super_weapon_building_mut().clear();
             }
-            ctx.panel
-                .set_status("All cheats and granted superweapons reset");
+            ctx.panel.set_status(tr("VERA:CheatResetDone"));
         }
     }
 }
@@ -1383,46 +1384,33 @@ fn armed_matches_or_pairs_with(
         .is_some_and(|pre_id| sim.interner().resolve(pre_id).eq_ignore_ascii_case(sw_id))
 }
 
+fn trainer_error(err: DebugToolsError) -> String {
+    tr(match err {
+        DebugToolsError::Unavailable => "VERA:CheatDenied",
+        DebugToolsError::NoLocalHouse => "VERA:CheatNoPlayer",
+        DebugToolsError::NotAiHouse => "VERA:CheatNotComputer",
+        DebugToolsError::UnknownHouse => "VERA:CheatUnknownPlayer",
+    })
+}
+
 fn summarize_flags(flags: CheatFlags) -> String {
-    let mut active = Vec::new();
-    if flags.infinite_money {
-        active.push("InfMoney");
-    }
-    if flags.infinite_power {
-        active.push("InfPower");
-    }
-    if flags.instant_build {
-        active.push("InstantBuild");
-    }
-    if flags.build_anywhere {
-        active.push("BuildAnywhere");
-    }
-    if flags.tech_all {
-        active.push("AllTech");
-    }
-    if flags.tech_boost {
-        active.push("MaxTech");
-    }
-    if flags.reveal_map {
-        active.push("Reveal");
-    }
-    if flags.invincible {
-        active.push("Godmode");
-    }
-    if flags.instant_superweapons {
-        active.push("InstantSW");
-    }
+    let mut active = CheatToggle::ALL
+        .into_iter()
+        .chain([CheatToggle::InstantSuperweapons])
+        .filter(|toggle| toggle.is_set(&flags))
+        .map(CheatToggle::label)
+        .collect::<Vec<_>>();
     if flags.infinite_ore {
-        active.push("InfOre");
+        active.push(tr("VERA:CheatOre"));
     }
     if flags.ai_income_pct.is_some() {
-        active.push("AIIncome");
+        active.push(tr("VERA:CheatIncome"));
     }
     if flags.auto_repair {
-        active.push("AutoRepair");
+        active.push(tr("VERA:CheatRepair"));
     }
     if flags.damage_scale > 1 {
-        let mut msg = format!("Damage {}x", flags.damage_scale);
+        let mut msg = tr_fill("VERA:CheatMultiplier", &[("scale", &flags.damage_scale)]);
         if !active.is_empty() {
             msg.push_str(" | ");
             msg.push_str(&active.join(", "));
@@ -1430,9 +1418,9 @@ fn summarize_flags(flags: CheatFlags) -> String {
         return msg;
     }
     if active.is_empty() {
-        "All toggles Off".to_owned()
+        tr("VERA:CheatAllOff")
     } else {
-        format!("Active: {}", active.join(", "))
+        tr_fill("VERA:CheatActive", &[("list", &active.join(", "))])
     }
 }
 

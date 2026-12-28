@@ -3,7 +3,6 @@
 //! clock and presentation-pulse owners. No RNG draws, timer writes or detach calls.
 
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::render::radial_indicator::{RadialIndicatorDraw, radius_pixels};
 use crate::render::surface_line::SurfaceLineViewport;
@@ -101,7 +100,7 @@ pub(crate) fn build(
         if !object.has_radial_indicator() {
             continue;
         }
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             // Ares ObjectClass_DrawRadialIndicator (10049A70, hook 0x0041BE80)
             // fills the empty stock body every other Techno has: a ring for
             // the player's own (0x0050B6F0), in the owner's colour, through
@@ -152,7 +151,7 @@ pub(crate) fn build(
     {
         let center = (i32::from(center_cell.0), i32::from(center_cell.1));
         for entity in frame.objects() {
-            if entity.category() != EntityCategory::Structure || entity.owner() != player {
+            if !entity.category().is_structure() || entity.owner() != player {
                 continue;
             }
             let Some(object) = sim.interner().object_type(entity.type_ref(), rules) else {

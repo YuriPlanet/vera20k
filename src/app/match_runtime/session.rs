@@ -60,16 +60,35 @@ pub enum NetworkReturnContext {
 pub enum NetworkRoomReturn {
     #[default]
     Lobby,
-    LanHost,
+    /// `dropships`: the host ticked Dropships for the match, so its room
+    /// comes back with it ([`MatchSession::keep_network_dropships`]).
+    LanHost { dropships: bool },
     LanGuest {
         host: String,
         game_id: u64,
         until: Option<crate::util::time::Instant>,
     },
     Wol {
+        /// As [`Self::LanHost`]'s; never set for a guest, who opens the room
+        /// from their own settings if they become its host.
+        dropships: bool,
         cooperative: Option<CooperativeResume>,
         campaign: Option<Box<crate::app::match_protocol::campaign_room::CampaignRoom>>,
     },
+}
+
+impl NetworkRoomReturn {
+    /// Whether this player's room comes back with Dropships on.
+    pub fn dropships(&self) -> bool {
+        matches!(
+            self,
+            Self::LanHost { dropships: true }
+                | Self::Wol {
+                    dropships: true,
+                    ..
+                }
+        )
+    }
 }
 
 /// The Cooperative stage selected by BC6's Continue for a kept WOL room.

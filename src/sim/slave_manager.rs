@@ -77,7 +77,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::object_type::ObjectType;
@@ -221,7 +220,7 @@ pub(crate) fn deploy_center(
     foundation: Option<(u16, u16)>,
 ) -> Option<(i16, i16)> {
     let cell = owner_cell(owner);
-    if owner.category() != EntityCategory::Structure {
+    if !owner.category().is_structure() {
         return Some(cell);
     }
     let (width, height) = foundation?;
@@ -837,8 +836,8 @@ impl Simulation {
             return Ok(());
         };
         let owner_mission = owner_hot.mission();
-        let building = owner.category() == EntityCategory::Structure;
-        let unit = owner.category() == EntityCategory::Unit;
+        let building = owner.category().is_structure();
+        let unit = owner.category().is_unit();
         let driving = owner.navigation.nav_com().is_some();
         let deploy_pending = owner.seldom.mcv_deploy_pending.is_pending();
         let unloading = owner_mission.effective().known() == Some(MissionType::Unload);
@@ -1745,12 +1744,12 @@ impl Simulation {
         let Some(owner) = self.substrate.entities.get(master) else {
             return;
         };
-        let building = owner.category() == EntityCategory::Structure;
+        let building = owner.category().is_structure();
         let destination = if building {
             owner
                 .archive_target()
                 .map(crate::sim::components::NavTargetRef::from)
-        } else if owner.category() == EntityCategory::Unit {
+        } else if owner.category().is_unit() {
             owner.navigation.nav_com()
         } else {
             None
@@ -1857,7 +1856,7 @@ fn find_deploy_cell(
     };
     let owner = entities.get(master)?;
     let object = interner.object_type(owner.type_ref(), rules)?;
-    let foundation = if owner.category() == EntityCategory::Structure {
+    let foundation = if owner.category().is_structure() {
         object.foundation.dimensions()
     } else if let Some(into) = object.deploys_into.as_deref().and_then(|n| rules.object(n)) {
         into.foundation.dimensions()
@@ -2644,7 +2643,7 @@ pub(crate) fn slave_deposit(
         && substrate
             .entities
             .get(master)
-            .is_some_and(|owner| owner.category() == EntityCategory::Structure)
+            .is_some_and(|owner| owner.category().is_structure())
     {
         crate::sim::world::building_anim::emit_refinery_smoke(
             substrate,

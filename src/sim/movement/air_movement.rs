@@ -7,7 +7,6 @@
 //! `fly_height`, the target speed in `fly_target_speed`, the whole Process
 //! in `fly_process`.
 
-use crate::map::entities::EntityCategory;
 use crate::sim::components::DriveCoord;
 #[cfg(test)]
 use crate::util::fixed_math::SimFixed;
@@ -45,7 +44,7 @@ pub(crate) fn fly_speed_facts(
         &crate::sim::intern::StringInterner,
     )>,
 ) -> FlySpeedFacts {
-    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let aircraft = entity.category().is_aircraft();
     let object =
         rules_context.and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
     let strafe_or_fighter = aircraft
@@ -285,7 +284,7 @@ pub(crate) fn update_fly_height(
     let object =
         rules_context.and_then(|(rules, interner)| interner.object_type(entity.type_ref(), rules));
     let flight_level = type_flight_level(entity, rules_context);
-    let has_passenger = entity.category() == crate::map::entities::EntityCategory::Aircraft
+    let has_passenger = entity.category().is_aircraft()
         && entity
             .passenger_role()
             .cargo()

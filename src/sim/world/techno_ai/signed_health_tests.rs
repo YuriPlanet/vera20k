@@ -310,13 +310,13 @@ fn building_damage_fire_runs_before_yellow_crossing_selfheal() {
     sim.reveal(id);
     sim.session.set_binary_frame_for_test(900);
     sim.object_ai_stage(Some(&rules));
-    let (building, core) = sim.entities().get_with_core(id).unwrap();
+    let (_, core) = sim.entities().get_with_core(id).unwrap();
     assert_eq!(core.health().current(), 51);
     assert!(
-        building.damage_fires().is_active(),
+        sim.entities().damage_fires(id).is_active(),
         "43FC39 precedes6FA756 INC"
     );
     sim.session.set_binary_frame_for_test(901);
     sim.object_ai_stage(Some(&rules));
-    assert!(!sim.entities().get(id).unwrap().damage_fires().is_active());
+    assert!(!sim.entities().damage_fires(id).is_active());
 }

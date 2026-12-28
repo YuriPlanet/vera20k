@@ -1,7 +1,6 @@
 //! Air locomotor Process visits with cell-list upkeep: the Fly phase
 //! completion and the Fly take-off callback.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::NavTargetRef;
@@ -127,7 +126,7 @@ impl Simulation {
             return false;
         }
         let entity = self.substrate.entities.get(id).unwrap();
-        let non_landable_level = (entity.category() == EntityCategory::Aircraft)
+        let non_landable_level = (entity.category().is_aircraft())
             .then(|| {
                 self.interner
                     .object_type(entity.type_ref(), rules)

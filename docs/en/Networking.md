@@ -1204,9 +1204,10 @@ A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
 Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md),
 [Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
-Allow Automation, and `[VERA] WasmBudget=` (read from `VERA.INI`). The room switches
-open as the host's skirmish Game Options and Options page have them (except Allow
-Automation, which opens off in every hosted room so a host opts in per room), and the
+[Dropships](dropship-loadout.md), Allow Automation, and `[VERA] WasmBudget=` (read from
+`VERA.INI`). The room switches
+open as the host's skirmish Game Options and Options page have them (except Dropships and
+Allow Automation, which open off so a host opts in per room), and the
 host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
@@ -1224,7 +1225,7 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 room's official ruleset ([external launches](spawn.md#online-rooms)). Without one it has no host
 to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
-without the Building Production Queue, which its probe leaves out too, so a player's
+without the Building Production Queue and Dropships, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. Each computer uses the
 [AI selected in its slot](vera-ai.md). The probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
@@ -1292,6 +1293,16 @@ and Allow Automation make online custom rooms unranked and ineligible for surviv
 On refusal from an older lobby, the host drops `automation_allowed` first, then
 `unit_rebalance`, and then `fix_original_bugs`, so a lobby that supports Retail can keep the
 selected pathfinder.
+
+Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out while off). It
+gives two dropships where no mod, mode or map sets its own count, through
+`[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every new hosted room; a room that
+comes back after a match keeps it for the player who hosted that match
+(`MatchSession::keep_network_dropships`). In the game's own rooms, a player who takes over as
+host starts with it off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
+that carry it, and an older LAN guest is refused at the build check. A lobby from before it
+refuses the field; the host's game turns Dropships off before any other option, says so and
+sends its options again.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the

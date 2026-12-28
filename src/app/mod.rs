@@ -160,6 +160,7 @@ pub(crate) mod shell_capture_driver;
 pub(crate) mod shell_cursor_context;
 pub(crate) mod shell_driver;
 pub(crate) use vera20k_app_online::app::shell_lan;
+pub(crate) use vera20k_app_frontend::app::shell_get_mods;
 pub(crate) use vera20k_app_frontend::app::shell_load_saved_game;
 pub(crate) use vera20k_app_frontend::app::shell_main_menu;
 pub(crate) use vera20k_app_frontend::app::shell_maps;

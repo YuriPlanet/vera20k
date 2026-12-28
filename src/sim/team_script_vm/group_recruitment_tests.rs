@@ -4,7 +4,6 @@
 use crate::sim::team_script_vm::passes::TeamRosterVm;
 use std::collections::BTreeSet;
 
-use crate::map::entities::EntityCategory;
 use crate::map::map_file::MapFile;
 use crate::rules::process_owner::NativeScenarioRulesPrefix;
 use crate::rules::rule_policy::RulePolicy;
@@ -60,7 +59,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         .entities
         .iter()
         .filter(|entity| {
-            entity.category == EntityCategory::Infantry
+            entity.category.is_infantry()
                 && entity.trigger_tag.as_deref() == Some("0CBEB7DC")
         })
         .cloned()

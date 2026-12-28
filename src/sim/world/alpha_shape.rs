@@ -333,7 +333,7 @@ fn building_no_alpha_image_on_buildup(
     let Some(entity) = entities.get(object) else {
         return false;
     };
-    entity.category() == EntityCategory::Structure
+    entity.category().is_structure()
         && entity_object_type(interner, entity, rules).is_some_and(|object_type| {
             object_type
                 .no_alpha_image_on_buildup()
@@ -661,7 +661,7 @@ fn alpha_shape_withheld(
     };
     if !rules.ares() {
         return status.in_limbo()
-            || (entity.category() == EntityCategory::Structure
+            || (entity.category().is_structure()
                 && entities
                     .mission(object)
                     .is_some_and(|mission| mission.is_construction())
@@ -690,12 +690,12 @@ fn alpha_shape_withheld(
                 .is_some()
         });
     disguised_as_terrain
-        || (entity.category() == EntityCategory::Structure
+        || (entity.category().is_structure()
             && entities
                 .mission(object)
                 .is_some_and(|mission| mission.is_construction())
             && building_no_alpha_image_on_buildup(entities, interner, object, rules))
-        || (entity.category() == EntityCategory::Structure
+        || (entity.category().is_structure()
             && entities
                 .mission(object)
                 .is_some_and(|mission| mission.effective().raw() != 0x12)
@@ -794,7 +794,7 @@ pub fn alpha_shape_draws<'a>(
             });
             let invisible = object.is_some_and(|object| {
                 object.invisible
-                    || (techno.category() == EntityCategory::Structure && object.invisible_in_game)
+                    || (techno.category().is_structure() && object.invisible_in_game)
             });
             // A forced query's zero answer reads neither of the sensor
             // inputs.

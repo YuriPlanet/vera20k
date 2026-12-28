@@ -23,6 +23,8 @@ mod history;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::util::sync::OnceLock;
+
 use super::PathGrid;
 use super::zone_build;
 use super::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneHierarchy, ZoneLevelGraph};
@@ -84,7 +86,7 @@ pub struct ZoneMap {
     ///
     /// Compatibility projection of native retained node indices and each
     /// MovementZone's zoneIdByNodeIndex row. ZoneGrid owns those retained inputs
-    /// and rebuilds this projection at navigation publication boundaries.
+    /// and projects them when the row is first read after a rebuild.
     zone_ids: Vec<ZoneId>,
     /// Per-cell bridge redirect: for bridge cells, the ground endpoint cell
     /// whose zone ID should be returned for bridge-layer queries.
@@ -274,7 +276,11 @@ impl ZoneMap {
 /// topology and the route-selection hierarchy.
 #[derive(Debug, Clone)]
 pub struct ZoneGrid {
-    maps: BTreeMap<MovementZone, ZoneMap>,
+    /// The raw rows and base cell IDs below are authoritative. Only clients of
+    /// the flat zone map need a per-cell copy for their movement type. A wall
+    /// run can rebuild connectivity several times before anyone reads one.
+    maps: BTreeMap<MovementZone, OnceLock<ZoneMap>>,
+    bridge_redirect: Option<BridgeRedirect>,
     /// The gamemd-style route-selection hierarchy shared by all rows.
     hierarchy: ZoneHierarchy,
     /// Monotonic counter bumped whenever `hierarchy` is replaced or rebuilt.
@@ -362,25 +368,13 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
                     "saved navigation raw rows do not cover base IDs",
                 ));
             }
-            MovementZone::all_ground()
-                .iter()
-                .map(|&movement| {
-                    (
-                        movement,
-                        zone_build::build_zone_map_from_base_topology(
-                            &base,
-                            movement,
-                            retained.width,
-                            retained.height,
-                        ),
-                    )
-                })
-                .collect()
+            Self::empty_maps()
         };
         let native_bridge_source_size = base.native_bridge_source_size;
         let empty = || super::zone_hierarchy::ZoneLevelGraph::new(0);
         Ok(Self {
             maps,
+            bridge_redirect: None,
             hierarchy: ZoneHierarchy::new(empty(), empty(), empty()),
             hierarchy_replaces: 1,
             map_revision: 1,
@@ -442,10 +436,10 @@ impl ZoneGrid {
         }
         self.invalidate_navigation_history();
         self.rebuilt_unchanged = None;
-        self.maps = Self::project_movement_rows(
-            &self.base_topology,
+        self.maps = Self::empty_maps();
+        self.bridge_redirect = zone_build::build_bridge_redirect(
             path,
-            terrain,
+            Some(terrain),
             records,
             self.width,
             self.height,
@@ -615,16 +609,16 @@ impl ZoneGrid {
                 )
             },
         );
-        let maps = Self::project_movement_rows(
-            &base_topology,
+        let bridge_redirect = zone_build::build_bridge_redirect(
             path_grid,
-            terrain,
+            Some(terrain),
             bridge_records,
             self.width,
             self.height,
         );
         ZoneGrid {
-            maps,
+            maps: Self::empty_maps(),
+            bridge_redirect,
             hierarchy,
             hierarchy_replaces: self.hierarchy_replaces.wrapping_add(1),
             map_revision: self.map_revision.wrapping_add(1),
@@ -673,16 +667,16 @@ impl ZoneGrid {
                 height,
             )
         };
-        let maps = Self::project_movement_rows(
-            &base_topology,
+        let bridge_redirect = zone_build::build_bridge_redirect(
             path_grid,
-            terrain,
+            Some(terrain),
             bridge_records,
             width,
             height,
         );
         ZoneGrid {
-            maps,
+            maps: Self::empty_maps(),
+            bridge_redirect,
             hierarchy,
             hierarchy_replaces: 1,
             map_revision: 1,
@@ -697,36 +691,22 @@ impl ZoneGrid {
         }
     }
 
-    /// Project the base topology through every movement row, with the bridge
-    /// redirect on the rows that use bridges.
-    fn project_movement_rows(
-        base: &zone_build::BaseZoneTopology,
-        path_grid: &PathGrid,
-        terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
-        width: u16,
-        height: u16,
-    ) -> BTreeMap<MovementZone, ZoneMap> {
-        // The redirect reads only the terrain and the bridge records, so one
-        // table serves every row that uses bridges. The rows project
-        // independently; `parallel::map` keeps them in row order.
-        let redirect = zone_build::build_bridge_redirect(
-            path_grid,
-            Some(terrain),
-            bridge_records,
-            width,
-            height,
-        );
-        let rows = MovementZone::all_ground();
-        let maps = crate::sim::parallel::map(rows, |&mz| {
-            let mut zone_map =
-                zone_build::build_zone_map_from_base_topology(base, mz, width, height);
-            if mz.can_use_bridges() {
-                zone_map.set_bridge_redirect(redirect.clone());
+    fn empty_maps() -> BTreeMap<MovementZone, OnceLock<ZoneMap>> {
+        MovementZone::all_ground()
+            .iter()
+            .map(|&movement| (movement, OnceLock::new()))
+            .collect()
+    }
+
+    fn set_bridge_redirect(&mut self, redirect: Option<BridgeRedirect>) {
+        for (movement, row) in &mut self.maps {
+            if movement.can_use_bridges()
+                && let Some(map) = row.get_mut()
+            {
+                map.set_bridge_redirect(redirect.clone());
             }
-            zone_map
-        });
-        rows.iter().copied().zip(maps).collect()
+        }
+        self.bridge_redirect = redirect;
     }
 
     pub fn bridge_inputs_match(
@@ -740,7 +720,21 @@ impl ZoneGrid {
     /// Get the zone map for a movement zone.
     #[inline]
     pub fn map_for(&self, mz: MovementZone) -> Option<&ZoneMap> {
-        self.maps.get(&mz)
+        let row = self.maps.get(&mz)?;
+        Some(row.get_or_init(|| {
+            // No worker-pool work inside this initializer. Parallel readers
+            // can request the same row while building a navigation digest.
+            let mut map = zone_build::build_zone_map_from_base_topology(
+                &self.base_topology,
+                mz,
+                self.width,
+                self.height,
+            );
+            if mz.can_use_bridges() {
+                map.set_bridge_redirect(self.bridge_redirect.clone());
+            }
+            map
+        }))
     }
 
     /// Mutable access to one row's zone map (test fixtures only).
@@ -748,7 +742,8 @@ impl ZoneGrid {
     pub fn map_mut(&mut self, mz: MovementZone) -> Option<&mut ZoneMap> {
         self.invalidate_navigation_history();
         self.rebuilt_unchanged = None;
-        self.maps.get_mut(&mz)
+        self.map_for(mz)?;
+        self.maps.get_mut(&mz)?.get_mut()
     }
 
     /// Exact non-bridge `MapClass::GetZoneID` raw-row lookup.
@@ -1028,8 +1023,8 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn maps_for_test(&self) -> &BTreeMap<MovementZone, ZoneMap> {
-        &self.maps
+    pub fn maps_for_test(&self) -> impl Iterator<Item = (&MovementZone, &ZoneMap)> {
+        self.maps.keys().map(|mz| (mz, self.map_for(*mz).unwrap()))
     }
 
     pub fn bridge_records(&self) -> &[crate::sim::sim_geo::BridgeEndpointRecord] {
@@ -1256,7 +1251,19 @@ impl ZoneGrid {
         let Some(&cluster) = self.base_topology.zone_ids.get(cell_index) else {
             return;
         };
-        for &movement_zone in MovementZone::all_ground() {
+        // A complete projection treats an unassigned cell as impassable.
+        // Adoption can instead read an explicit retained label at index zero.
+        // Preserve this exceptional write even on a previously unread row.
+        if cluster == ZONE_INVALID {
+            for &movement in MovementZone::all_ground() {
+                let _ = self.map_for(movement);
+            }
+        }
+        for (movement_zone, projection) in &mut self.maps {
+            let Some(map) = projection.get_mut() else {
+                // An unrequested row will project the adopted ID directly.
+                continue;
+            };
             let row = movement_zone.matrix_row().expect("concrete movement row");
             let raw = self.base_topology.raw_zone_ids_by_row[row]
                 .get(cluster as usize)
@@ -1274,9 +1281,7 @@ impl ZoneGrid {
             } else {
                 ZONE_INVALID
             };
-            if let Some(map) = self.maps.get_mut(&movement_zone) {
-                map.set_ground_zone_at_index(cell_index, projected);
-            }
+            map.set_ground_zone_at_index(cell_index, projected);
         }
     }
 
@@ -1296,14 +1301,36 @@ impl ZoneGrid {
     ) {
         self.invalidate_navigation_history();
         let signed_levels = resolved_terrain.terrain_deformation();
-        if self.rebuilt_unchanged == Some(signed_levels)
-            && self.bridge_records.as_slice() == bridge_records
+        let same_records = self.bridge_records.as_slice() == bridge_records;
+        if self.rebuilt_unchanged != Some(signed_levels) || !same_records {
+            // Preserve all base IDs and row ordering produced by the regular
+            // fill, including between successive segments of the same wall.
+            self.base_topology = zone_build::rebuild_base_zone_topology(
+                std::mem::take(&mut self.base_topology.movement_classes),
+                std::mem::take(&mut self.base_topology.levels),
+                signed_levels,
+                bridge_records,
+                self.width,
+                self.height,
+                self.native_bridge_source_size,
+            );
+            for row in self.maps.values_mut() {
+                row.take();
+            }
+            self.rebuilt_unchanged = Some(signed_levels);
+        }
+
+        // Bridge redirects also depend on live terrain, even when the base
+        // connectivity pass had no work.
+        if !same_records
+            || !zone_build::bridge_redirect_is_current(
+                self.bridge_redirect.as_deref(),
+                resolved_terrain,
+                bridge_records,
+                self.width,
+                self.height,
+            )
         {
-            // Nothing the base pass reads has changed since it last ran, and
-            // nothing has written its products: running it again would give
-            // the same base topology and rows. Only the rows' bridge redirect
-            // also reads the terrain, so it is projected again as
-            // `project_movement_rows` does.
             let redirect = zone_build::build_bridge_redirect(
                 path_grid,
                 Some(resolved_terrain),
@@ -1311,33 +1338,11 @@ impl ZoneGrid {
                 self.width,
                 self.height,
             );
-            for (movement_zone, zone_map) in &mut self.maps {
-                if movement_zone.can_use_bridges() {
-                    zone_map.set_bridge_redirect(redirect.clone());
-                }
-            }
-            return;
+            self.set_bridge_redirect(redirect);
         }
-        let base_topology = zone_build::rebuild_base_zone_topology(
-            self.base_topology.movement_classes.clone(),
-            self.base_topology.levels.clone(),
-            signed_levels,
-            bridge_records,
-            self.width,
-            self.height,
-            self.native_bridge_source_size,
-        );
-        self.maps = Self::project_movement_rows(
-            &base_topology,
-            path_grid,
-            resolved_terrain,
-            bridge_records,
-            self.width,
-            self.height,
-        );
-        self.base_topology = base_topology;
-        self.bridge_records = bridge_records.to_vec();
-        self.rebuilt_unchanged = Some(signed_levels);
+        if !same_records {
+            self.bridge_records = bridge_records.to_vec();
+        }
     }
 
     /// Replace the one shared route-selection hierarchy (test fixtures only).
@@ -1381,7 +1386,7 @@ impl ZoneGrid {
         to: (u16, u16),
         to_layer: MovementLayer,
     ) -> bool {
-        let Some(zone_map) = self.maps.get(&mz) else {
+        let Some(zone_map) = self.map_for(mz) else {
             return true; // No zone data — assume reachable (conservative)
         };
         let za = zone_map.zone_at(from.0, from.1, from_layer);

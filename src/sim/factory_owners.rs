@@ -7,7 +7,6 @@
 //! `tools/rules_oracle/ares_factory_owners.md`. These branches draw no RNG or write timers;
 //! their enclosing constructor/opening/conversion owners retain those effects.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::rules::ruleset::{CountryIdx, RuleSet};
 use crate::sim::entity_store::EntityStore;
@@ -82,7 +81,7 @@ pub(crate) fn grant_factory_plans(
     let Some(building) = entities.get(id) else {
         return;
     };
-    if building.category() != EntityCategory::Structure {
+    if !building.category().is_structure() {
         return;
     }
     let Some(country) = building.original_factory_country() else {
