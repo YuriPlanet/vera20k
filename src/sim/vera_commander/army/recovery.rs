@@ -130,6 +130,46 @@ pub(super) fn pull_back(
             (e.building_online() && !e.in_construction_bstate()).then_some((b, t.naval, e))
         })
         .collect();
+    // A vehicle can stop short of the pad and go on guard while both
+    // radio links still occupy the dock. It may even heal there without
+    // the depot. A normal move breaks that stale contact. Never pull a
+    // tethered patient, a factory exit or an active approach off its path.
+    for u in view.army().filter(|u| u.docked
+        && matches!(u.kind, Kind::Vehicle | Kind::Naval)
+        && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard)))
+    {
+        let Some(actor) = sim.entities().get(u.id) else { continue };
+        let Some(id) = actor.seldom.radio_contacts.slot(0) else { continue };
+        let Some(&(bay, _, facility)) = bays.iter().find(|(b, _, _)| b.id == id) else { continue };
+        let Some(p) = profiles.get(u.type_id) else { continue };
+        if !facility.seldom.radio_contacts.contains(u.id) || orders.held(u.id)
+            || actor.seldom.tether.partner().is_some() || actor.navigation.nav_com().is_some()
+            || u.deploy_transitioning || u.deployed || p.flies || p.speed <= 0
+            || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < 150)
+        {
+            continue;
+        }
+        let (command, kind, target) = if u.hp < p.hp {
+            (Command::clicked_mission(u.id, MissionType::Enter, TargetKind::Entity(id)), ENTER, id)
+        } else {
+            let reach = reach_of(sim, profiles, u);
+            let Some(at) = waiting_cell(bay.cell, u.cell, None, None, |at| {
+                at != u.cell && reach.is_none_or(|r| reaches(sim, r, at, 0))
+                    && !orders.blocks_ground_cell(at, false)
+                    && sim.occupancy().get(at.0, at.1).is_none_or(|occ|
+                        occ.iter_layer(MovementLayer::Ground).next().is_none())
+                    && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|gun|
+                        gun.rate_vs(p) > 0 && distance_sq(at, e.cell) <= (gun.ground_range + 2).saturating_pow(2)))
+            }) else { continue };
+            (Command::Move { entity_id: u.id, target_rx: at.0, target_ry: at.1 }, MOVE, cell_key(at))
+        };
+        if orders.reserve(u.id, Duty::Service) {
+            orders.push([command]);
+            state.orders.insert(u.id, LastOrder { kind, target, frame: view.frame });
+            resting.insert(u.id);
+            orders.hold(u.id);
+        }
+    }
     let mut wounded: Vec<_> = view
         .army()
         .filter_map(|u| {
@@ -720,6 +760,33 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    // A full vehicle on guard kept the depot reserved while aircraft waited.
+    // A wounded guard should resume entry. Never disrupt an active repair.
+    let tank = sim.spawn_object("TANK", "Russians", 19, 25, 0, &rules).unwrap();
+    sim.entities_mut_for_test().get_mut(tank).unwrap().seldom.radio_contacts.insert(depot).unwrap();
+    sim.entities_mut_for_test().get_mut(depot).unwrap().seldom.radio_contacts.insert(tank).unwrap();
+    for (hp, mission, expected) in [
+        (280, MissionType::Guard, Some(ENTER)),
+        (280, MissionType::Sleep, None),
+        (300, MissionType::Move, None),
+        (300, MissionType::AreaGuard, Some(MOVE)),
+    ] {
+        let stalled = huts_view(900, vec![view.own[0].clone(), Own {
+            id: tank, cell: (19,25), hp, mission: Some(mission), docked: true,
+            ..view.own[2].clone()
+        }], vec![]);
+        let mut q = ArmyState::default();
+        let mut out = Orders::new(stalled.owner, 900, 900);
+        pull_back(&sim, &rules, &stalled, &profiles, &mut q, &mut out);
+        assert_eq!(q.orders.get(&tank).map(|o| o.kind), expected);
+        let commands = out.into_groups();
+        assert_eq!(commands.len(), usize::from(expected.is_some()));
+        if expected == Some(MOVE) {
+            assert!(sim.apply_command("Russians", &commands[0][0].payload, Some(&rules)));
+            assert!(!sim.entities().get(depot).unwrap().seldom.radio_contacts.contains(tank));
+            assert!(!sim.entities().get(tank).unwrap().seldom.radio_contacts.contains(depot));
+        }
+    }
     // Two busy depots split their overflow while the ship uses its yard.
     let other = sim.spawn_object("DEPOT", "Russians", 30, 22, 0, &rules).unwrap();
     let mut mixed = huts_view(120, view.own.clone(), vec![]);
