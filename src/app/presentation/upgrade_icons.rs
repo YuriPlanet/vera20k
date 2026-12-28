@@ -105,7 +105,7 @@ fn icon(kind: UpgradeKind) -> &'static Icon {
 }
 
 /// 3x5 digits for a level above one.
-const DIGITS: [[&str; 5]; 10] = [
+pub(super) const DIGITS: [[&str; 5]; 10] = [
     ["###", "#.#", "#.#", "#.#", "###"],
     [".#.", "##.", ".#.", ".#.", "###"],
     ["###", "..#", "###", "#..", "###"],

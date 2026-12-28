@@ -31,6 +31,8 @@ use crate::render::batch::SpriteInstance;
 use crate::render::surface_line::SurfaceStroke;
 use crate::ui::game_screen::GameScreen;
 use crate::util::time::{Duration, Instant};
+#[path = "bridge_picker.rs"]
+mod bridge_picker;
 #[path = "build_area_lines.rs"]
 mod build_area_lines;
 #[path = "ferry_lines.rs"]
@@ -1752,6 +1754,22 @@ pub(super) fn build_ui_instances(
     // strokes and would otherwise cover it. The late tactical line pass draws
     // after objects, alongside the action lines.
     target_line.extend(build_area_line);
+    // A deck under an occupied bridge must still be legible after units draw.
+    if !match_state.paused()
+        && let Some(rt) = match_state.sim_runtime.runtime()
+        && let Some((target, available)) = input.bridge_preview(
+            &rt.simulation,
+            match_state.sandbox_full_visibility(),
+            cursor,
+        )
+    {
+        let pointer = crate::app::input::camera::screen_point_to_world(
+            input,
+            input.cursor_x(),
+            input.cursor_y(),
+        );
+        bridge_picker::draw(&mut target_line, view, pointer, target, available);
+    }
     let [factory_rally_first, factory_rally_second] =
         crate::app::presentation::target_lines::build_factory_rally_line_strokes(
             match_state

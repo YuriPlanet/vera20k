@@ -447,6 +447,18 @@ fn rounded_lookup_cell(rx: f32, ry: f32) -> Option<(u16, u16)> {
     Some((rx.round() as u16, ry.round() as u16))
 }
 
+/// Inverse of a deck's projected diamond, including the same fractional
+/// pixel convention as the tactical inverse. A single pixel may cover
+/// different map cells at different elevations.
+pub fn tactical_cell_at_level(point: (f32, f32), level: i16) -> Option<(u16, u16)> {
+    let (rx, ry) = tactical_iso_at_level(point, level);
+    rounded_lookup_cell(rx, ry)
+}
+
+fn tactical_iso_at_level((x, y): (f32, f32), level: i16) -> (f32, f32) {
+    screen_to_iso(x.floor(), y.floor() + f32::from(level) * HEIGHT_STEP)
+}
+
 /// Resolve the visible authored surface inside a cell already picked by
 /// the tactical inverse. Input is in world pixels after camera and zoom.
 pub fn tactical_deck_hit(
@@ -455,7 +467,7 @@ pub fn tactical_deck_hit(
     (x, y): (f32, f32),
 ) -> Option<(crate::map::bridge_spans::Deck, (f32, f32))> {
     spans.decks(cell).rev().find_map(|deck| {
-        let (rx, ry) = screen_to_iso(x.floor(), y.floor() + f32::from(deck.level) * HEIGHT_STEP);
+        let (rx, ry) = tactical_iso_at_level((x, y), deck.level);
         (rounded_lookup_cell(rx, ry) == Some(cell)).then_some((deck, (rx, ry)))
     })
 }

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub type Point = (u16, u16);
+pub const DECK_LEVELS: std::ops::RangeInclusive<i16> = 4..=127;
 
 /// Map-authored identity, stable across damage, repair and reordering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -295,7 +296,7 @@ impl BridgeSpans {
         for (&id, &span) in &state.spans {
             let ((x, y), (ex, ey)) = (span.start, span.end);
             if !((x == ex && y < ey) || (y == ey && x < ex))
-                || !(4..=127).contains(&span.level)
+                || !DECK_LEVELS.contains(&span.level)
                 || !valid(span.start)
                 || !valid(span.end)
                 || !valid(span.approach(false))
