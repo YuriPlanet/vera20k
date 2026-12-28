@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_rumble_stays_on_its_side_without_leaving_an_ear_empty() {
-        let [_, blast] = past_edge(20, true);
+        let [_, blast] = past_edge(15, true);
         let pan = blast.expect("a carried blast").pan;
         assert!(pan > PAN_CENTRE && pan < PAN_CENTRE * 2, "{pan}");
     }
@@ -387,7 +387,7 @@ mod tests {
     /// original's again. The original would not play one that only carried.
     #[test]
     fn switching_it_off_brings_the_original_back() {
-        for (cells, loudness) in [(5, 1.0), (20, 0.0)] {
+        for (cells, loudness) in [(8, 1.0), (15, 0.0)] {
             let [_, blast] = past_edge(cells, true);
             let distance = blast.and_then(|gain| gain.distance);
             assert!(distance.is_some());

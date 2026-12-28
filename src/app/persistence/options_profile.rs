@@ -896,8 +896,8 @@ impl RetailOptionsProfile {
     }
 
     /// Whether distance and the camera's height shape the battle's sound
-    /// (`[VERA] DistanceSound=`); off, it is the original's. Captures keep the
-    /// original's, which retail comparisons check.
+    /// (`[VERA] DistanceSound=`); off, it is the original's. Captures, among
+    /// them replay videos, keep the original's, which retail comparisons check.
     pub fn plays_distance_sound(&self, capture: Option<&CapturePresentation>) -> bool {
         capture.is_none() && self.distance_sound
     }
