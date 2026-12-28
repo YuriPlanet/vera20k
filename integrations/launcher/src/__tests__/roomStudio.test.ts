@@ -525,20 +525,21 @@ describe('Host room settings', () => {
         expect(joins()).toHaveLength(2);
       });
 
-      const refuseFirstLeave = (meanwhile = () => {}) =>
+      const refuseFirstLeave = (meanwhile = () => {}, reason = 'HTTP 409 match_active') =>
         mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
           if (op === 'join' && joins().length === 1) {
             meanwhile();
-            throw new Error('HTTP 409 match_active');
+            throw new Error(reason);
           }
           return { events: [] };
         });
 
       it.each([
-        ['this game dropped out', 'disconnected'],
-        ['this player quit', 'quit'],
-      ])('offers no dead match when the start ends before the refusal arrives and %s', async (_why, result) => {
-        refuseFirstLeave(cancel);
+        ['this game dropped out', 'disconnected', undefined],
+        ['this player quit', 'quit', undefined],
+        ['the connection failed', 'disconnected', 'Lobby command failed: timed out'],
+      ])('asks again when the start ends before the lobby answers and %s', async (_why, result, reason) => {
+        refuseFirstLeave(cancel, reason);
         await close(result, 75);
         await flushAsync();
         expectLobby();

@@ -1572,12 +1572,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         renderAll();
       })
       .catch((err) => {
-        if (!String(err || '').toLowerCase().includes('match_active')) return;
-        // The start was called off after the lobby refused, so ask again.
+        // The start was called off since the lobby was asked, so ask again.
         if (returning.rejected) {
           returnToLobby();
           return;
         }
+        if (!String(err || '').toLowerCase().includes('match_active')) return;
         if (match) {
           state.online.resumableMatch = match;
           renderAll();
