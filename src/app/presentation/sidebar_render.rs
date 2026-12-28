@@ -1632,7 +1632,7 @@ pub(crate) fn ensure_current_sidebar_chrome(
 }
 
 /// Keep VERA's smooth sidebar (`render::sidebar_smoothing`) at this frame's
-/// draw scale. Native art gets contrast only. Reference captures retain
+/// draw scale. The 1x fallback gets contrast only. Reference captures retain
 /// the original pixels unless they request smoothing or HD art.
 pub(crate) fn prepare_smooth_sidebar(
     platform: &PlatformState,

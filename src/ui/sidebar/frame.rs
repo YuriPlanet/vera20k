@@ -219,15 +219,15 @@ impl SidebarFrame {
     }
 
     /// Stock art is prepared once per whole scale. Use the combined sidebar
-    /// size and interface zoom, independent of the battlefield camera. At
-    /// 150% a 3x copy shrinks by exactly two in both directions. At other
+    /// size and interface zoom, independent of the battlefield camera.
+    /// At 100% and 150%, halve a 2x or 3x surface respectively. At other
     /// fractional steps use the next whole size, up to xBR's 4x limit.
     pub fn with_balanced_draw_scale(self, texture_limit: u32) -> Self {
         let scale = u64::from(self.percent) * u64::from(self.zoom_percent);
-        let wanted = if scale == 15_000 {
-            3
-        } else {
-            scale.div_ceil(10_000).min(4) as u32
+        let wanted = match scale {
+            10_000 => 2,
+            15_000 => 3,
+            _ => scale.div_ceil(10_000).min(4) as u32,
         };
         // A wide window can fit the GPU while its supersampled strip would
         // not. Reduce both surfaces together without moving their controls.
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn balanced_art_uses_the_combined_scale_without_moving_the_controls() {
         for (size, zoom, scale) in [
-            (100, 100, 1),
+            (100, 100, 2),
             (100, 150, 3),
             (150, 100, 3),
             (150, 150, 3),
@@ -831,6 +831,10 @@ mod tests {
 
     #[test]
     fn balanced_art_limits_both_the_column_and_the_bottom_strip() {
+        let normal = SidebarFrame::native(4096, 2160).with_balanced_draw_scale(4096);
+        assert_eq!(normal.draw_scale(), 1.0);
+        assert_eq!(normal.window_copy_scale(), 1.0);
+        assert!(normal.bar_draw_size().0 <= 4096);
         let wide = SidebarFrame::new(5120, 2160, 150).in_window(100, true);
         let art = wide.with_balanced_draw_scale(8192);
         assert_eq!(art.draw_scale(), 2.0);

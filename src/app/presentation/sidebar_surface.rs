@@ -3,8 +3,8 @@
 //!
 //! Both use their native coordinates for layout and hit testing. The
 //! original column is 168 pixels wide and the bottom strip 32 pixels tall.
-//! Stock art follows the combined sidebar size and interface zoom. At 150%
-//! the final copy averages a 3x surface down to the display size.
+//! Stock art follows the combined sidebar size and interface zoom. At 100%
+//! and 150% the final copy averages 2x2 surface pixels per display pixel.
 //!
 //! Drawing into the surfaces also keeps the sidebar's depth there: the frame's
 //! column keeps the cleared depth, so the tooltips and the software cursor
@@ -1200,6 +1200,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn normal_play_halves_the_art_and_keeps_live_text_at_display_size() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        let frame = SidebarFrame::native(800, 600);
+        let play = frame_at_zoom(frame, 100, &settings, None, false, 8192);
+        assert_eq!(play.surface_draw_size(), (336, 1200));
+        assert_eq!(play.bar_draw_size(), (1264, 64));
+        assert_eq!(play.window_copy_scale(), 0.5);
+        let ColumnText::Frame(text) = place_column_text(play, [0.0; 2], None) else {
+            panic!("live text should draw over the downsampled bars");
+        };
+        assert_eq!(text.scale, 1.0);
+        assert_eq!(text.origin, [632.0, 0.0]);
+
+        let reference = CapturePresentation::default();
+        let raw = frame_at_zoom(frame, 100, &settings, Some(&reference), false, 8192);
+        assert_eq!(raw.draw_scale(), 1.0);
+        assert_eq!(raw.tactical_rect(), play.tactical_rect());
+        assert_eq!(raw.column(), play.column());
+        assert_eq!(raw.strip(), play.strip());
+    }
+
     /// Draw live text over the copy when the surface would resample it.
     #[test]
     fn column_text_goes_where_its_pixels_are_shown() {
@@ -1285,8 +1307,8 @@ mod tests {
         }
     }
 
-    /// The two ways to reach 150% average the same 2x2 pixels, all the way
-    /// to the seam where the bar meets the column.
+    /// Both 100% and 150% average four texels right up to the seam where
+    /// the bar meets the column. Both ways to reach 150% must agree.
     #[test]
     #[ignore = "requires a wgpu adapter; executes both production sidebar copies"]
     fn balanced_sidebar_and_zoom_share_the_same_half_size_copy() {
@@ -1318,6 +1340,12 @@ mod tests {
         assert_eq!(pixel(&pixels, 1200, 948, 852), [60, 0, 0, 255]);
         assert_eq!(pixel(&pixels, 1200, 1199, 899), [60, 0, 0, 255]);
         assert!(render(normal) == pixels);
+
+        let native = render(make(800, 600, 100, 100));
+        assert_eq!(pixel(&native, 800, 631, 567), [9, 9, 9, 255]);
+        assert_eq!(pixel(&native, 800, 631, 568), [0, 60, 0, 255]);
+        assert_eq!(pixel(&native, 800, 632, 568), [60, 0, 0, 255]);
+        assert_eq!(pixel(&native, 800, 799, 599), [60, 0, 0, 255]);
     }
 
     /// Zoomed to 300%, the surfaces draw 3x3 window pixels per sidebar

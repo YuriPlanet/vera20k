@@ -1,7 +1,7 @@
-//! Cached sidebar and command bar artwork. At native size add a small
-//! amount of local contrast. When enlarged, blend bicubic interpolation
-//! with xBR before sharpening. Each piece is processed in isolation so
-//! neighbours in the atlas cannot bleed into the result.
+//! Cached sidebar and command bar artwork. Blend bicubic interpolation
+//! with xBR before sharpening. The 1x fallback adds local contrast only.
+//! Each piece is processed in isolation so neighbours in the atlas cannot
+//! bleed into the result.
 //!
 //! Keep the original silhouettes and the letters painted into the cameos.
 //! Live text, masks, clocks and radar are drawn separately.
