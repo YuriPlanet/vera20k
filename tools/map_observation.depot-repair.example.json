@@ -1,5 +1,5 @@
 {
-  "schema_version": "vera20k.map-observation-profile.v2",
+  "schema_version": "vera20k.map-observation-profile.v3",
   "launch": {
     "mode": {
       "class": "Battle",
@@ -138,7 +138,7 @@
   },
   "seed": 305419896,
   "input_delay_ticks": 2,
-  "ticks": 6900,
+  "ticks": 6930,
   "width": 800,
   "height": 600,
   "timeout_seconds": 300,
@@ -148,7 +148,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "DeployMcv": {
-          "entity_id": 1371
+          "entity_id": {
+            "type_id": "SMCV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -157,7 +160,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 1376,
+          "entity_id": {
+            "type_id": "E2",
+            "owner": "VERA-OBSERVER"
+          },
           "target_rx": 34,
           "target_ry": 82
         }
@@ -168,7 +174,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Move": {
-          "entity_id": 1374,
+          "entity_id": {
+            "type_id": "HTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              28,
+              92
+            ]
+          },
           "target_rx": 32,
           "target_ry": 84
         }
@@ -179,7 +192,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 282
+          "type_id": "NAPOWR"
         }
       }
     },
@@ -188,8 +201,22 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Attack": {
-          "attacker_id": 1374,
-          "target_id": 1375
+          "attacker_id": {
+            "type_id": "HTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              32,
+              84
+            ]
+          },
+          "target_id": {
+            "type_id": "HTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              28,
+              84
+            ]
+          }
         }
       }
     },
@@ -198,7 +225,14 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Stop": {
-          "entity_id": 1374
+          "entity_id": {
+            "type_id": "HTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              32,
+              84
+            ]
+          }
         }
       }
     },
@@ -207,7 +241,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 282,
+          "type_id": "NAPOWR",
           "rx": 31,
           "ry": 89
         }
@@ -218,7 +252,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 284
+          "type_id": "NAHAND"
         }
       }
     },
@@ -227,7 +261,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 284,
+          "type_id": "NAHAND",
           "rx": 31,
           "ry": 93
         }
@@ -238,7 +272,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 288
+          "type_id": "NAREFN"
         }
       }
     },
@@ -247,7 +281,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 288,
+          "type_id": "NAREFN",
           "rx": 31,
           "ry": 85
         }
@@ -258,7 +292,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "Stop": {
-          "entity_id": 1754
+          "entity_id": {
+            "type_id": "HARV",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     },
@@ -267,7 +304,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 287
+          "type_id": "NAWEAP"
         }
       }
     },
@@ -276,7 +313,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 287,
+          "type_id": "NAWEAP",
           "rx": 35,
           "ry": 85
         }
@@ -287,7 +324,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "QueueProduction": {
-          "type_id": 299
+          "type_id": "NADEPT"
         }
       }
     },
@@ -296,7 +333,7 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "PlaceReadyBuilding": {
-          "type_id": 299,
+          "type_id": "NADEPT",
           "rx": 35,
           "ry": 91
         }
@@ -307,11 +344,21 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "MegaMission": {
-          "entity_id": 1375,
+          "entity_id": {
+            "type_id": "HTNK",
+            "owner": "VERA-OBSERVER",
+            "cell": [
+              28,
+              84
+            ]
+          },
           "mission": "Enter",
           "target": null,
           "destination": {
-            "Entity": 1811
+            "Entity": {
+              "type_id": "NADEPT",
+              "owner": "VERA-OBSERVER"
+            }
           }
         }
       }
@@ -321,7 +368,10 @@
       "owner": "VERA-OBSERVER",
       "payload": {
         "SellBuilding": {
-          "entity_id": 1536
+          "entity_id": {
+            "type_id": "NAHAND",
+            "owner": "VERA-OBSERVER"
+          }
         }
       }
     }
@@ -333,5 +383,9 @@
     35,
     91
   ],
-  "terrain_cells": []
+  "terrain_cells": [],
+  "cursor_position": [
+    720,
+    556
+  ]
 }
