@@ -914,6 +914,9 @@ fn stage_stack(
         emit_files_section = true;
     }
     if is_ra2_stack {
+        // The stack's `mod.ini` names RA2's archives, so nothing later works
+        // out that these are RA2 mods: name RA2's files as well.
+        emit_files_section = true;
         merged_files.profile = IniProfile::Custom;
         merged_files.rules.get_or_insert_with(|| "rules.ini".to_owned());
         merged_files.art.get_or_insert_with(|| "art.ini".to_owned());
@@ -2136,6 +2139,29 @@ mod tests {
         );
         let both = b"[$Include]\n1=a.ini\n[#include]\n1=b.ini\n";
         assert!(!uses_ares_includes(both));
+    }
+
+    #[test]
+    fn a_red_alert_2_stack_names_red_alert_2s_files() {
+        let mods = tempfile::tempdir().unwrap();
+        write(mods.path(), "One/rules.ini", b"[General]\nA=1\n");
+        write(mods.path(), "Two/art.ini", b"[GI]\nCameo=GIICON\n");
+        let staged = compose_in(
+            mods.path(),
+            &["One".into(), "Two".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        let ini = std::fs::read_to_string(staged.dir.join("mod.ini")).unwrap();
+        for line in [
+            "Rules=rules.ini\n",
+            "Art=art.ini\n",
+            "AI=ai.ini\n",
+            "Modes=mpmodes.ini\n",
+            "MapCatalog=missions.pkt\n",
+        ] {
+            assert!(ini.contains(line), "{line} missing in {ini}");
+        }
     }
 
     #[test]
