@@ -48,6 +48,33 @@ pub(super) fn engage(
             .entities()
             .attack_target_of(ship.id)
             .and_then(|t| t.object_id());
+        // A launcher partway through a volley is not a reinforcement.
+        // Keep a legal shore shot until the victim leaves range or fire
+        // stops making progress. A ship in torpedo range still wins.
+        let aim = current.or_else(|| {
+            state
+                .orders
+                .get(&ship.id)
+                .filter(|o| o.kind == ATTACK && view.frame.saturating_sub(o.frame) <= 90)
+                .map(|o| o.target)
+        });
+        let shore = aim.and_then(|id| view.contact(id)).filter(|e| {
+            matches!(e.kind, Kind::Vehicle | Kind::Infantry | Kind::Harvester)
+                && !e.invulnerable
+                && e.hp > 0
+                && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+                && in_range(sim, rules, ship, e)
+        });
+        let missed = shore.is_some_and(|e| {
+            let Some(w) = strikes::selected_weapon(sim, rules, ship, e) else {
+                return true;
+            };
+            let history = state
+                .torpedo_watch
+                .entry(ship.id)
+                .or_insert((e.id, e.hp, view.frame));
+            strikes::stalled_shot(history, e.id, e.hp, view.frame, w.rof)
+        });
         let best = view
             .contacts()
             .filter_map(|e| {
@@ -55,6 +82,7 @@ pub(super) fn engage(
                 if e.invulnerable
                     || e.hp <= 0
                     || d > gun.ground_range.min(64).pow(2)
+                    || (missed && aim == Some(e.id))
                     || !orders.needs_fire(e)
                 {
                     return None;
@@ -125,6 +153,8 @@ pub(super) fn engage(
                 orders.assign_damage(enemy, hit);
                 orders.attack(state, &[ship], enemy);
             }
+            orders.hold(ship.id);
+        } else if !missed && shore.is_some() {
             orders.hold(ship.id);
         }
     }
@@ -198,11 +228,58 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
     view.seen[0].cell = (33, 46);
     assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));
-    view.seen[0].cell = (54, 46);
-    if !in_range(&sim, rules, &ship, &view.seen[0]) {
-        assert_eq!(target(&view), Some((ATTACK, tank)));
-    }
+    view.seen[0].cell = (53, 53);
+    assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
+    assert_eq!(target(&view), Some((ATTACK, tank)));
     view.seen[0].cell = (33, 46);
     view.seen[1].invulnerable = true;
     assert_eq!(target(&view), None);
+    view.seen[1].invulnerable = false;
+    sim.entities_mut_for_test()
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(tank)));
+    let mut state = ArmyState::default();
+    for (frame, expected) in [(1000, true), (1030, true), (3000, false)] {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, 0, frame);
+        orders.assign_damage(&view.seen[1], 500);
+        engage(
+            &sim,
+            rules,
+            &view,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &[&ship],
+        );
+        assert_eq!(orders.held(ship.id), expected, "at {frame}");
+    }
+    sim.entities_mut_for_test()
+        .attack_target_mut_for_test(id)
+        .unwrap()
+        .set_for_test(None);
+    state.orders.insert(
+        id,
+        LastOrder {
+            kind: ATTACK,
+            target: tank,
+            frame: 3100,
+        },
+    );
+    for (frame, expected) in [(3130, true), (3300, false)] {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, 0, frame);
+        orders.assign_damage(&view.seen[1], 500);
+        engage(
+            &sim,
+            rules,
+            &view,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &[&ship],
+        );
+        assert_eq!(orders.held(ship.id), expected, "lost contact at {frame}");
+    }
 }

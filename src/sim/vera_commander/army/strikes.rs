@@ -1105,7 +1105,7 @@ fn naval_weapon(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen) -> 
 
 // A moving target can take a torpedo around a headland after launch.
 // Wait two firing cycles plus travel before trying a different bearing.
-fn stalled_shot(last: &mut (u64,i32,u32), target: u64, hp: i32, frame: u32, rof: i32) -> bool {
+pub(super) fn stalled_shot(last: &mut (u64,i32,u32), target: u64, hp: i32, frame: u32, rof: i32) -> bool {
     if target != last.0 || hp < last.1 {
         *last=(target,hp,frame);
     }
