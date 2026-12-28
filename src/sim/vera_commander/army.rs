@@ -41,6 +41,7 @@ use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
 mod sorties;
 mod strikes;
+pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
@@ -1650,18 +1651,31 @@ pub(crate) fn think_keeping(
                 .iter()
                 .take(3)
                 .any(|&reach| reaches(sim, reach, home, 5));
-        let yard = view
+        let mut yards = view
             .own
             .iter()
-            .find(|object| {
+            .filter(|object| {
                 profiles
                     .get(object.type_id)
                     .is_some_and(|p| p.naval_factory)
             })
             .map(|object| object.cell);
-        let naval_reach = yard
-            .and_then(|yard| zone_cell(sim, MovementZone::Water, yard))
-            .is_some_and(|from| reachable_near(sim, MovementZone::Water, from, home, 14).is_some());
+        let connects = |yard| zone_cell(sim, MovementZone::Water, yard)
+            .and_then(|from| reach_at(sim, MovementZone::Water, from))
+            .is_some_and(|sea| {
+                reaches(sim, sea, home, 14) || tuning.next_gen
+                    && memory.objects.values().filter(|o| !o.lost).any(|o| {
+                        profiles.get(o.type_id).is_some_and(|p| {
+                            if p.naval {
+                                reaches(sim, sea, o.cell, 2)
+                            } else {
+                                o.building && !p.is_wall && !p.is_insignificant
+                                    && reaches(sim, sea, o.cell, 14)
+                            }
+                        })
+                    })
+            });
+        let naval_reach = if tuning.next_gen { yards.any(connects) } else { yards.next().is_some_and(connects) };
         if state.land_reach != Some(land_reach) || state.naval_reach != Some(naval_reach) {
             log.push(format!(
                 "reach enemy base {:?}: land={} water={}",

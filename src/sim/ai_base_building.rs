@@ -2689,6 +2689,30 @@ fn exit_building_placement(
                     })
             })
         };
+        let vera_site = if player_rules && locked_wall_site.is_none() && vera_site.is_none()
+            && (ty.naval || ty.power > 0 && ty.base_normal && crate::sim::commander_bridge::safe_shore_power(rules,ty))
+            && sim.houses[&owner].ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+        {
+            sim.map.resolved_terrain.as_ref().and_then(|terrain|{
+                let test = OpenSiteTest {
+                    bounds: sim.playfield_bounds(),
+                    placement_depth: sim.object_placement_scope_depth(),
+                    substrate: &sim.substrate,
+                    interner: &sim.interner,
+                    terrain_objects: &sim.terrain_objects,
+                    session: &sim.session,
+                    debug_tools: &sim.debug_tools,
+                    alliances: &sim.house_alliances,
+                    houses: &sim.houses,
+                    map: &sim.map,
+                    terrain, rules, owner, ty,
+                };
+                let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+                shore_yard_site(&test, false, memory).map(|choice| choice.0)
+            })
+        } else {
+            vera_site
+        };
         if let Some(open) = vera_site
             && let Some(index) = node
             && let Some(house) = sim.houses.get_mut(&owner)
@@ -2736,9 +2760,11 @@ fn exit_building_placement(
                 ty,
                 site,
             );
+        let retry_shipyard = ty.naval && player_rules
+            && node.is_some_and(|i| plan_node(&sim.houses, owner, i).retry_count > 0);
         let needs_open_site = locked_wall_site.is_none()
             && vera_site.is_none()
-            && (building_site_invalid || touches_tech_wall);
+            && (building_site_invalid || touches_tech_wall || retry_shipyard);
         let site = if commander && needs_open_site {
             match open_site(
                 sim.playfield_bounds(),
@@ -3039,7 +3065,15 @@ fn open_site(
         provider_bounds,
     );
     let walls = crate::sim::ai_tech_sites::ring_walls(&test);
+    // A legal coastal footprint can still fail at placement. Vary the next
+    // attempt among legal alternatives, falling back if the shore is narrow.
+    let retry = if ty.naval && house.commander_uses_player_rules(session.rule_policy()) {
+        house.base_plan().nodes().iter()
+            .filter(|n| n.type_or_control == ty.base_plan_type_index)
+            .map(|n| n.retry_count).max().unwrap_or(0)
+    } else { 0 };
     let search = |anchor: (u16, u16), max_reach: i32| {
+        let mut alternatives = Vec::new();
         if anchor == (0, 0) {
             return None;
         }
@@ -3055,12 +3089,16 @@ fn open_site(
                     if let Some(site) =
                         test.admits_cached(x, y, center_level, Some(&providers), walls.as_ref())
                     {
-                        return Some(site);
+                        if retry <= 0 { return Some(site); }
+                        alternatives.push(site);
+                        if alternatives.len() == 12 {
+                            return Some(alternatives[retry as usize % 12]);
+                        }
                     }
                 }
             }
         }
-        None
+        (!alternatives.is_empty()).then(|| alternatives[retry as usize % alternatives.len()])
     };
     if let Some(site) = search(center, OPEN_SITE_REACH) {
         return Some(site);
@@ -3110,6 +3148,103 @@ fn open_site(
             .clamp(0, OPEN_SITE_REACH);
         search(anchor, reach)
     })
+}
+
+/// Compare all permitted construction areas, including captured derricks.
+/// Prefer safe sites that open a new sea before expanding an existing one.
+pub(crate) fn shore_yard_site(
+    test: &OpenSiteTest<'_>, capacity: bool,
+    memory: Option<&crate::sim::commander_state::Memory>,
+) -> Option<((i16, i16), bool)> {
+    use crate::rules::locomotor_type::MovementZone;
+    use std::collections::{BTreeSet, BTreeMap};
+    let (owner,ty,rules)=(test.owner,test.ty,test.rules);
+    let house = test.houses.get(&owner)?;
+    let map = test.map.zone_grid.as_ref()?.map_for(MovementZone::Water)?;
+    let zone = |x: i32, y: i32| {
+        let z = map.zone_at(u16::try_from(x).ok()?, u16::try_from(y).ok()?, MovementLayer::Ground);
+        (z != 0).then_some(z)
+    };
+    let mut covered = BTreeSet::new();
+    for (e, status) in test.substrate.entities.values_of_category_with_status(EntityCategory::Structure) {
+        if e.owner() != owner || status.in_limbo() || status.is_dying() { continue; }
+        if let Some(b) = test.interner.object_type(e.type_ref(), rules)
+            && b.naval && b.factory_type() == Some(FactoryType::UnitType)
+        {
+            let (w,h) = crate::sim::ai_base_site::foundation_size(b);
+            if let Some(z) = zone(i32::from(e.position.rx()) + w/2, i32::from(e.position.ry()) + h/2) {
+                covered.insert(z);
+            }
+        }
+    }
+    // Extend along a shore only with a regular utility building, after
+    // the first yard ran out of legal sites. Never expose a reactor.
+    if !ty.naval && (!covered.is_empty() || !house.base_plan().nodes().iter().any(|n|
+        n.retry_count > 0 && rules.building_type_at(n.type_or_control).is_some_and(|b| b.naval)))
+    { return None; }
+    let size = crate::sim::ai_base_site::foundation_size(ty);
+    let boxes = crate::sim::ai_tech_sites::build_area_provider_boxes(test, size);
+    let mut targets = BTreeSet::new();
+    let mut guns = Vec::new();
+    if let Some(memory) = memory {
+        for obj in memory.objects.values().filter(|o| !o.lost) {
+            let Some(b) = test.interner.object_type(obj.type_id, rules) else { continue };
+            let (x,y) = (i32::from(obj.cell.0), i32::from(obj.cell.1));
+            if b.naval || obj.building && !b.wall && !b.insignificant {
+                let r = if b.naval { 2 } else { 14 };
+                for i in -r..=r {
+                    for j in -r..=r {
+                        if i*i+j*j <= r*r && let Some(z) = zone(x+i,y+j) {
+                            targets.insert(z);
+                        }
+                    }
+                }
+            }
+            let range = ground_reach(rules, b);
+            if range > 0 { guns.push((x,y,range.min(64)+2)); }
+        }
+    }
+    let providers = crate::sim::production::BuildAreaProviders::of_in_bounds(
+        &test.substrate.occupancy, &test.substrate.entities, test.interner, test.session,
+        test.debug_tools, test.alliances, test.houses, rules, owner, None);
+    let walls = crate::sim::ai_tech_sites::ring_walls(test);
+    let mut checked = BTreeSet::new();
+    let mut choices = BTreeMap::new();
+    let origin = house.base_origin();
+    for (x0,x1,y0,y1) in boxes {
+        for x in x0.max(1)..=x1.min(i32::from(test.terrain.width())-1) {
+            for y in y0.max(1)..=y1.min(i32::from(test.terrain.height())-1) {
+                if !checked.insert((x,y)) { continue; }
+                let (cx,cy) = (x+size.0/2,y+size.1/2);
+                let sea = zone(cx,cy);
+                if ty.naval != sea.is_some() { continue; }
+                let Some(site) = test.admits_cached(x,y,test.level(cx,cy),Some(&providers),walls.as_ref()) else {continue};
+                let exposed = guns.iter().any(|&(a,b,r)| (cx-a).pow(2)+(cy-b).pow(2)<=r*r);
+                let (z, distance) = if let Some(z) = sea { (z,0) } else {
+                    if exposed {continue;}
+                    let Some((r,z)) = (1i32..=10).find_map(|r|
+                        (-r..=r).find_map(|d| [(r,d),(-r,d),(d,r),(d,-r)].into_iter()
+                            .find_map(|(i,j)| zone(cx+i,cy+j).map(|z| (r,z)))))
+                    else {continue};
+                    (z,r)
+                };
+                // A power plant only bridges the way to a sea worth sailing.
+                if !ty.naval && !targets.contains(&z) { continue; }
+                let useful = targets.contains(&z) && !covered.contains(&z);
+                let home = (cx-i32::from(origin.0)).abs()+(cy-i32::from(origin.1)).abs();
+                let active = ty.naval && targets.contains(&z) && covered.contains(&z);
+                let rank = if useful { 0 } else if active { 1 } else { 2 };
+                choices.insert((exposed,rank,distance,home,site), useful || capacity && active);
+            }
+        }
+    }
+    let first = choices.keys().next()?;
+    let retry = house.base_plan().nodes().iter()
+        .filter(|n| !n.filled && n.type_or_control == ty.base_plan_type_index)
+        .map(|n| n.retry_count.max(0) as usize).max().unwrap_or(0);
+    let peers = choices.iter().take_while(|(k,_)| (k.0,k.1)==(first.0,first.1));
+    let count = peers.clone().count();
+    peers.skip(retry % count).next().map(|(k,&useful)| (k.4,useful && !first.0))
 }
 
 /// The test [`open_site`] puts a site to: the top-left cell (x, y) of `ty`'s

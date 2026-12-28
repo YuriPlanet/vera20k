@@ -858,6 +858,13 @@ pub fn player_can_build(
     .is_some()
 }
 
+/// Whether a legal yard reaches a useful sea without a friendly yard.
+pub fn additional_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<bool> {
+    let test = sim.open_site_test(rules, owner, ty)?;
+    let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+    crate::sim::ai_base_building::shore_yard_site(&test, false, memory).map(|(_, useful)| useful)
+}
+
 /// Where a Construction Yard of `owner` would place a Naval Yard now
 /// (`HouseClass__AI_FindBasePlacement @ 0x005060B0`, naval branch).
 pub fn naval_base_placement(
@@ -1589,6 +1596,24 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
             .is_some_and(|ty| ty.naval)
     })
+}
+
+pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
+    !crate::sim::ai_tech_sites::explodes(ty)
+        && rules
+            .general
+            .building_types
+            .nod_advanced_power
+            .as_deref()
+            .is_none_or(|id| !ty.id.eq_ignore_ascii_case(id))
+}
+
+/// A safe site with reachable targets. Prefer opening another sea.
+pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
+    capacity: bool, memory: &crate::sim::commander_state::Memory) -> Option<bool> {
+    // A running commander job owns the observations until it commits.
+    let test = sim.open_site_test(rules, owner, ty)?;
+    crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory)).map(|(_, useful)| useful)
 }
 
 /// Forecast only missiles that have actually launched. The house target
