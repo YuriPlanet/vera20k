@@ -1504,6 +1504,7 @@ pub(super) fn foot_core_search(
     // returned overlay stays alive through the finishing passes and is
     // discarded on success or failure before FootMark1.
     let mover_peer = super::path_markers::bridge_marker_peer(entities, id, rules, interner);
+    let terrain_object_on = |cell| terrain_objects.id_at(cell).is_some();
     let marker_context = super::path_markers::DeferredBridgeMarker {
         mover_id: id,
         mover: mover_peer.as_ref(),
@@ -1513,7 +1514,7 @@ pub(super) fn foot_core_search(
         terrain: resolved_terrain,
         playfield_bounds,
     }
-    .reading(entities, raw_occupation);
+    .reading(entities, raw_occupation, &terrain_object_on);
     let (actor, actor_status) = entities.get_with_status(id).expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
