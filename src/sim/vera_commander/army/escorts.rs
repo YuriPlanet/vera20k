@@ -41,7 +41,7 @@ pub(super) fn advance(
             continue;
         };
         let (moving, pinned) = match firing.get(&u.id) {
-            Some(Siege::Blocked) => continue,
+            Some(Siege::Unscreened) => continue,
             Some(Siege::ClearingGarrison) => (false, true),
             Some(Siege::Firing) => (false, false),
             None if orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p) => continue,

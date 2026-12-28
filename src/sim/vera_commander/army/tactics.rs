@@ -856,9 +856,9 @@ fn record_siege_damage(
 pub(super) enum Siege {
     Firing,
     ClearingGarrison,
-    // The gun cannot clear this position. Do not take away tanks
-    // that could fight the occupants themselves.
-    Blocked,
+    // Even if the gun fires elsewhere, its escorts need to be free to
+    // fight a nearby garrison that the gun cannot reach.
+    Unscreened,
 }
 
 fn reaches_garrison(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
@@ -938,18 +938,21 @@ pub(super) fn focus_siege_standoff(
                 let their = profiles.get(enemy.type_id)?;
                 let occupied = tuning.next_gen && their.occupy_fire && !enemy.cargo.is_empty();
                 let defense = enemy.kind == Kind::Defense || occupied;
-                if (!defense && their.power <= 0) || profile.rate_vs(their) <= 0 {
+                if !defense && their.power <= 0 {
                     return None;
                 }
+                let effective = profile.rate_vs(their) > 0;
                 let task = if occupied {
-                    if !reaches_garrison(sim, rules, unit.id, enemy.id) {
+                    if !effective || !reaches_garrison(sim, rules, unit.id, enemy.id) {
                         // Outside maximum range the battery is still approaching.
                         blocked |= distance <= profile.siege_range.saturating_pow(2);
                         return None;
                     }
                     Siege::ClearingGarrison
-                } else {
+                } else if effective {
                     Siege::Firing
+                } else {
+                    return None;
                 };
                 Some(((!defense, distance, enemy.id), enemy, task))
             })
@@ -961,8 +964,9 @@ pub(super) fn focus_siege_standoff(
             }
             orders.hold(unit.id);
             assignments.insert(unit.id, task);
-        } else if blocked {
-            assignments.insert(unit.id, Siege::Blocked);
+        }
+        if blocked {
+            assignments.insert(unit.id, Siege::Unscreened);
         }
     }
     assignments

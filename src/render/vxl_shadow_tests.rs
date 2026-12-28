@@ -584,6 +584,28 @@ fn a_missing_section_does_not_erase_the_others() {
 }
 
 #[test]
+fn cropped_shadow_keeps_row_carry_and_rejects_surface_overflow() {
+    let fixture: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/voxel_oracle/shadow_fixtures.json",
+    ))
+    .unwrap();
+    let vxl = VxlFile::from_bytes(&bytes(fixture["vxl"].as_str().unwrap())).unwrap();
+    let mut raster = StencilRaster {
+        limb: 0,
+        origin: [255 * 256, 19 * 256],
+        step_x: [0; 2],
+        step_y: [0; 2],
+        rect: [0, 0, 0, 20, 2, 1],
+    };
+    assert_eq!(
+        render_raster(&vxl, &raster).unwrap().palette_indices,
+        [1, 0]
+    );
+    raster.origin[1] = 255 * 256;
+    assert!(rasterize(&vxl, &raster, true).is_none());
+}
+
+#[test]
 fn hd_shadow_projects_fractional_columns_without_changing_native_coverage() {
     let fixture: Value = serde_json::from_str(crate::test_fixture::text(
         "tools/voxel_oracle/shadow_fixtures.json",

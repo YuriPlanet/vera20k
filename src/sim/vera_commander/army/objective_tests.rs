@@ -23,7 +23,7 @@ impl Field {
              [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n5=LAUNCHER\n6=SCREEN\n\
              [LAUNCHER]\nStrength=600\nCost=1500\nSpeed=5\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Arty\n\
              [SCREEN]\nStrength=400\nCost=900\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Gun\n\
-             [ARTYTRUCK]\nStrength=200\nSpeed=5\nPrimary=Arty\n\
+             [ARTYTRUCK]\nStrength=200\nCost=800\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
              [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
@@ -1407,7 +1407,7 @@ fn a_tank_across_a_channel_keeps_its_own_orders() {
 #[test]
 fn a_gun_inside_minimum_range_leaves_the_garrison_to_the_tank() {
     for (x, task) in [
-        (13, tactics::Siege::Blocked),
+        (13, tactics::Siege::Unscreened),
         (18, tactics::Siege::ClearingGarrison),
     ] {
         let mut f = Field::new();
@@ -1454,14 +1454,56 @@ fn a_gun_inside_minimum_range_leaves_the_garrison_to_the_tank() {
             (x, 10),
         );
         let post = &view.seen[0];
-        if task == tactics::Siege::Blocked {
+        if task == tactics::Siege::Unscreened {
             assert!(!orders.held(gun) && !orders.held(id));
             assert_eq!(orders.remaining_hp(post), 500);
-            orders.attack(&mut state, &[&view.own[1]], post);
-            assert_eq!(state.orders[&id].target, post.id);
+            assert!(!state.orders.contains_key(&gun));
         } else {
             assert!(orders.held(gun) && orders.held(id));
             assert!(orders.remaining_hp(post) < 500);
+        }
+    }
+}
+
+#[test]
+fn a_second_artillery_target_does_not_leave_a_close_garrison_unanswered() {
+    for extra_target in [false, true] {
+        let mut f = Field::new();
+        let (truck, post) = occupied_post(&mut f, 13);
+        let gun = truck.id;
+        let garrison = post.id;
+        let tank = f
+            .sim
+            .spawn_object("TANK", "Americans", 11, 10, 0, &f.rules)
+            .unwrap();
+        let (mut view, mut state) = f.wave(vec![post]);
+        view.own = vec![
+            truck,
+            Own {
+                cell: (11, 10),
+                ..f.tank(tank)
+            },
+        ];
+        state.wave = vec![gun, tank];
+        let plant = extra_target.then(|| {
+            let plant = f
+                .sim
+                .spawn_object("PLANT", "Russians", 18, 10, 0, &f.rules)
+                .unwrap();
+            view.seen.push(f.enemy(plant, "PLANT", (18, 10), 600));
+            plant
+        });
+        let orders = f.decide(&view, &mut state);
+        assert_eq!(state.orders[&tank].target, garrison);
+        assert!(orders.groups().iter().flatten().any(|env| {
+            env.payload
+                == Command::Attack {
+                    attacker_id: tank,
+                    target_id: garrison,
+                }
+        }));
+        if let Some(plant) = plant {
+            assert_eq!(state.orders[&gun].target, plant);
         }
     }
 }
