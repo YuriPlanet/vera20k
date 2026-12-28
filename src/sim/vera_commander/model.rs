@@ -278,10 +278,26 @@ const RIDER_REACH: i32 = 2;
 /// warhead's verses, the warhead, and whether it reaches aircraft and the
 /// ground.
 struct SpawnBlows {
+    volley: i64,
     rate: i64,
     warhead: String,
     aa: bool,
     ag: bool,
+}
+
+/// One fully replenished sortie before interception, using the same
+/// payload and armor modifiers as the sustained damage estimate.
+pub(super) fn sortie_damage(object: &ObjectType, rules: &RuleSet, armor: usize, distance: i32) -> Option<i64> {
+    object.weapon_list.iter().flatten().filter_map(|id| {
+        let w = rules.weapon(id)?;
+        if !w.spawner || w.never_use || (w.range_leptons / 256).clamp(0,64).pow(2) < distance {
+            return None;
+        }
+        let blows = spawn_blows(object,w,rules)?;
+        let factor = *rules.warhead(&blows.warhead)?.verses_f64.get(armor)?;
+        let dealt = (blows.volley as f64 * factor).round() as i64;
+        (blows.ag && dealt > 0).then_some(dealt)
+    }).max()
 }
 
 /// The blows of `object`'s spawns (`Spawns=`, `SpawnsNumber=`) that its
@@ -310,6 +326,7 @@ fn spawn_blows(
         let missile = rules.missile_spawn.params(family);
         let cycle = (i64::from(object.spawn_regen_rate) + MISSILE_FLIGHT_FRAMES).max(launch);
         return Some(SpawnBlows {
+            volley: i64::from(missile.damage.max(0)) * count,
             rate: i64::from(missile.damage.max(0)) * count * 1000 / cycle,
             warhead: missile.warhead.clone(),
             aa: false,
@@ -327,6 +344,7 @@ fn spawn_blows(
         * i64::from(spawn.ammo.max(1));
     let cycle = (i64::from(object.spawn_reload_rate) + SORTIE_FRAMES).max(launch);
     Some(SpawnBlows {
+        volley: blow * count,
         rate: blow * count * 1000 / cycle,
         warhead: weapon.warhead.clone()?,
         aa,

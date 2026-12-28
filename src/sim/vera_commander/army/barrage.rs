@@ -35,12 +35,192 @@ fn clear(view: &View, profiles: &Profiles, cell: Cell, air: bool) -> bool {
     })
 }
 
+fn complete(slots: impl IntoIterator<Item = SpawnSlotState>) -> bool {
+    let mut slots = slots.into_iter().peekable();
+    slots.peek().is_some() && slots.all(|s| s == SpawnSlotState::ReadyDocked)
+}
+
 fn ready(sim: &Simulation, id: u64) -> bool {
-    sim.spawn_manager(id).is_some_and(|m| {
-        m.slots()
+    sim.spawn_manager(id)
+        .is_some_and(|m| complete(m.slots().iter().map(|s| s.state())))
+}
+
+// Interrupt continuous shore fire during recovery, never between the
+// launches of a single sortie. A nearby attacker can still force a response.
+pub(super) fn reload(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    u: &Own,
+) -> bool {
+    if u.docked || orders.held(u.id) {
+        return false;
+    }
+    let Some(manager) = sim.spawn_manager(u.id) else {
+        return false;
+    };
+    if manager.slots().len() < 2 || ready(sim, u.id) {
+        return false;
+    }
+    let Some(hull) = profiles.get(u.type_id) else {
+        return false;
+    };
+    if view.contacts().any(|e| {
+        e.kind == Kind::Naval
+            && profiles.get(e.type_id).is_some_and(|p| {
+                p.rate_vs(hull) > 0
+                    && distance_sq(u.cell, e.cell) <= (p.ground_range.clamp(1, 64) + 1).pow(2)
+            })
+    }) {
+        return false;
+    }
+    let live = sim
+        .entities()
+        .attack_target_of(u.id)
+        .and_then(|t| t.object_id());
+    let target = live.or_else(|| {
+        state
+            .orders
+            .get(&u.id)
+            .filter(|o| o.kind == ATTACK)
+            .map(|o| o.target)
+    });
+    let Some(e) = target
+        .and_then(|id| view.contact(id))
+        .filter(|e| e.kind.building())
+    else {
+        return false;
+    };
+    if !view.contacts().any(|gun| {
+        profiles
+            .get(gun.type_id)
+            .is_some_and(|p| covering(e.cell, gun.cell, p))
+    }) {
+        return false;
+    }
+    if manager.slots().iter().any(|s| {
+        matches!(
+            s.state(),
+            SpawnSlotState::KamikazeWait | SpawnSlotState::InFlight | SpawnSlotState::Attacking
+        )
+    }) {
+        return true;
+    }
+    if live.is_some() && u.mission == Some(MissionType::Attack) {
+        orders.push([Command::Stop { entity_id: u.id }]);
+        state.orders.insert(
+            u.id,
+            LastOrder {
+                kind: ATTACK,
+                target: e.id,
+                frame: view.frame,
+            },
+        );
+    }
+    true
+}
+
+fn salvo_ready(armed: usize, guns: usize, age: u32) -> bool {
+    armed > 0 && (armed == guns || (age >= 600 && armed >= 2 && armed * 4 >= guns * 3))
+}
+
+// Probe a ring inside range. Prefer fewer AA arcs, then separation from
+// the other lanes to limit splash. Never stage inside direct enemy fire.
+fn launch_site(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    u: &Own,
+    goal: Cell,
+    used: &[(&Own, Cell)],
+) -> Option<Cell> {
+    let hull = profiles.get(u.type_id)?;
+    let reach = reach_of(sim, profiles, u)?;
+    let r = hull.ground_range.clamp(5, 32) - 1;
+    let guns: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            let direct = if p.rate_vs(hull) > 0 {
+                p.ground_range.clamp(0, 64)
+            } else {
+                0
+            };
+            let aa = p.air_range.clamp(0, 64);
+            (direct > 0 || aa > 0).then_some((e.cell, direct, aa))
+        })
+        .collect();
+    let mut best = None;
+    for (dx, dy) in [
+        (10, 0),
+        (9, 4),
+        (7, 7),
+        (4, 9),
+        (0, 10),
+        (-4, 9),
+        (-7, 7),
+        (-9, 4),
+        (-10, 0),
+        (-9, -4),
+        (-7, -7),
+        (-4, -9),
+        (0, -10),
+        (4, -9),
+        (7, -7),
+        (9, -4),
+    ] {
+        let Some(x) = goal.0.checked_add_signed((dx * r / 10) as i16) else {
+            continue;
+        };
+        let Some(y) = goal.1.checked_add_signed((dy * r / 10) as i16) else {
+            continue;
+        };
+        let Some(at) = reach_cell(sim, reach, (x, y), 3) else {
+            continue;
+        };
+        if distance_sq(at, goal) > r * r
+            || distance_sq(at, goal) < (r / 2).pow(2)
+            || guns.iter().any(|&(gun, fire, _)| {
+                fire > 0 && distance_to_way_sq(gun, u.cell, at) <= (fire + 1).pow(2)
+            })
+        {
+            continue;
+        }
+        let aa = guns
             .iter()
-            .any(|s| s.state() == SpawnSlotState::ReadyDocked)
-    })
+            .filter(|&&(gun, _, range)| {
+                range > 0 && distance_to_way_sq(gun, at, goal) <= range * range
+            })
+            .count();
+        let crowd = used
+            .iter()
+            .filter(|(_, p)| distance_sq(*p, at) <= (r / 2).max(4).pow(2))
+            .count();
+        // An apparently optimal lane is not an extra launch position
+        // when a teammate already occupies it.
+        if used.iter().any(|(_,p)|distance_sq(*p,at)<=4) {continue;}
+        let key = (aa + crowd, aa, distance_sq(u.cell, at), at);
+        if best.is_none_or(|old| key < old) {
+            best = Some(key);
+        }
+    }
+    best.map(|(_, _, _, at)| at)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_covered_sortie_waits_for_every_slot_and_the_other_launchers() {
+    use SpawnSlotState::*;
+    assert!(!complete([]));
+    assert!(!complete([ReadyDocked, Regenerating, Reloading]));
+    assert!(complete([ReadyDocked; 3]));
+    assert!(complete([ReadyDocked; 5]));
+    assert!(!salvo_ready(2, 5, 200));
+    assert!(!salvo_ready(2, 5, 650));
+    assert!(salvo_ready(4, 5, 650));
+    assert!(salvo_ready(5, 5, 10));
 }
 
 fn staging(
@@ -95,6 +275,57 @@ fn resume_a_bomb_run_after_a_move_erases_the_engine_target() {
     assert!(!lost_bomb_run(Some(MissionType::Attack), true, 300));
     assert!(lost_bomb_run(Some(MissionType::Attack), false, 120));
 }
+
+// Unscreened targets need only enough launchers to cover their remaining
+// health. Against dense AA keep the joint release first. Only a failed
+// approach or a surviving objective opens the short fallback window.
+#[allow(clippy::too_many_arguments)]
+fn split_fire(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>, units: &[&Own], goal: &Seen, fallback: bool,
+) {
+    let guns: Vec<_> = view.contacts().filter_map(|e| {
+        let p = profiles.get(e.type_id)?;
+        p.hits_air().then_some((e.cell,p))
+    }).collect();
+    for &u in units {
+        if orders.held(u.id) || !ready(sim,u.id) || !clear(view,profiles,u.cell,false) {
+            continue;
+        }
+        let Some(ty) = sim.interner().object_type(u.type_id,rules) else {continue};
+        let Some(gun) = profiles.get(u.type_id) else {continue};
+        let shot = view.contacts().filter_map(|e| {
+            if !orders.needs_fire(e) || e.hp <= 0 || distance_sq(u.cell,e.cell)>gun.ground_range.clamp(1,64).pow(2) {
+                return None;
+            }
+            let p = profiles.get(e.type_id)?;
+            if p.is_wall || p.is_insignificant || p.capturable_tech || p.flies || p.underwater || gun.rate_vs(p)<=0 {
+                return None;
+            }
+            let site=e.kind.building();
+            if !site && (!fallback || sim.entities().get(e.id)?.navigation.nav_com().is_some()
+                || state.avoid.iter().any(|&(id,until)| id==e.id && view.frame<until)) {
+                return None;
+            }
+            let d=distance_sq(u.cell,e.cell);
+            let damage=super::super::model::sortie_damage(ty,rules,p.armor,d)?;
+            let cover=guns.iter().filter(|(at,g)| covering(e.cell,*at,g)).map(|(_,g)|i64::from(g.cost.max(0))).sum();
+            if needed(cover)>1 && !(fallback && site && p.hits_air()) {return None;}
+            let hp=orders.remaining_hp(e);
+            Some(((site, fallback && p.hits_air(), hp<i64::from(e.hp), damage>=hp, e.id==goal.id,
+                p.cost, std::cmp::Reverse(d), std::cmp::Reverse(e.id)),e,damage))
+        }).max_by_key(|x|x.0);
+        if let Some((_,e,damage))=shot {
+            orders.attack(state,&[u],e);
+            orders.assign_damage(e,damage);
+            orders.hold(u.id);
+            if !e.kind.building() {
+                state.avoid.push((e.id,view.frame.saturating_add(1200)));
+            }
+        }
+    }
+}
+
 
 #[allow(
     clippy::too_many_arguments,
@@ -238,6 +469,8 @@ pub(super) fn coordinate(
 
     let cover = aa.iter().map(|(e, g)| g.value(e.hp)).sum::<i64>();
     if needed(cover) == 1 {
+        split_fire(sim,rules,view,profiles,state,orders,&units,target,false);
+        naval.retain(|u|!orders.held(u.id));
         for &u in units.iter().filter(|u| bomber(u)) {
             if profiles
                 .get(u.type_id)
@@ -253,6 +486,9 @@ pub(super) fn coordinate(
         return;
     }
     if frame < state.barrage_retry {
+        split_fire(sim,rules,view,profiles,state,orders,&units,target,true);
+        main.retain(|u|!orders.held(u.id));
+        naval.retain(|u|!orders.held(u.id));
         return;
     }
     let mut plan = state
@@ -283,7 +519,7 @@ pub(super) fn coordinate(
             continue;
         }
         let fly = bomber(u);
-        if !fly && distance_sq(u.cell, goal) > 40 * 40 {
+        if !fly && distance_sq(u.cell, goal) > 56 * 56 {
             continue;
         }
         let sign = if positions
@@ -297,7 +533,9 @@ pub(super) fn coordinate(
         } else {
             1
         };
-        let site = plan.sites.get(&u.id).copied().filter(|&at| clear(view,profiles,at,fly)).or_else(|| {
+        let site = plan.sites.get(&u.id).copied().filter(|&at| clear(view,profiles,at,fly)
+            && (fly || !positions.iter().any(|(_,other)|distance_sq(*other,at)<=4))).or_else(|| {
+            if !fly {return launch_site(sim,view,profiles,u,goal,&positions);}
             [sign, -sign, 0]
                 .into_iter()
                 .find_map(|side| staging(sim, view, profiles, u, goal, side, fly))
@@ -323,7 +561,7 @@ pub(super) fn coordinate(
     }
     let bombers = positions.iter().filter(|(u, _)| bomber(u)).count();
     let guns = positions.len() - bombers;
-    if bombers == 0 && guns < 2 && plan.fired.is_none() {
+    if positions.is_empty() {
         return;
     }
     let push = state.mode == Mode::Advance && distance_sq(state.target_cell, goal) <= 16 * 16;
@@ -360,13 +598,14 @@ pub(super) fn coordinate(
         && ((bombers > 0
             && enough
             && wave_ready(staged, bombers, required, age)
-            && (guns < 2 || armed >= 2 || close || jet_support || age >= 450))
-            || (armed >= 2 && (bombers == 0) && (armed == guns || age >= 180)))
+            && (guns == 0 || salvo_ready(armed,guns,age) || age >= 600))
+            || (bombers == 0 && salvo_ready(armed,guns,age)))
     {
         // Leave late arrivals out of the released wave. They must not
         // fly alone through the defenses on a subsequent think either.
         positions.retain(|(u, pos)| {
-            if bomber(u) && distance_sq(u.cell, *pos) > 25 {
+            if (bomber(u) && distance_sq(u.cell, *pos) > 25)
+                || (!bomber(u) && (!ready(sim,u.id) || distance_sq(u.cell,*pos)>4)) {
                 plan.sites.remove(&u.id);
                 false
             } else {
@@ -379,11 +618,11 @@ pub(super) fn coordinate(
     }
     for (u, pos) in positions {
         let fly = bomber(u);
-        if !fly && plan.fired.is_none() && age > 450 && armed < 2 {
+        if !fly && plan.fired.is_none() && age > 900 && armed == 0 {
             continue;
         }
         if plan.fired.is_some() {
-            if !fly && (!ready(sim, u.id) || distance_sq(u.cell, pos) > 4) {
+            if !fly && (plan.fired != Some(frame) || !ready(sim, u.id) || distance_sq(u.cell, pos) > 4) {
                 continue;
             }
             run(sim, rules, view, profiles, state, orders, u, target);

@@ -1493,6 +1493,8 @@ pub(crate) fn think_keeping(
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
+            Kind::Naval if tuning.next_gen && tuning.multi_tactics && !tuning.turtle
+                && barrage::reload(sim,view,profiles,state,orders,unit) => orders.hold(unit.id),
             Kind::Naval => naval.push(unit),
             _ => {}
         }

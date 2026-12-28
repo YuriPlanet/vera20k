@@ -6333,3 +6333,16 @@ fn a_small_raid_delays_expansion_without_prolonging_defense() {
     assert_ne!(state.army.strategy.approach, Approach::Defend);
     assert_eq!(state.army.strategy.last_alarm, 8_200);
 }
+
+#[test]
+fn a_sortie_counts_the_payload_once_per_ready_slot() {
+    for (slots, expected) in [(2,480),(3,720)] {
+        let text = SPAWNER_RULES.replace("DRED","RENAMED")
+            .replace("SpawnsNumber=2",&format!("SpawnsNumber={slots}"));
+        let rules = RuleSet::from_ini(&IniFile::from_str(&text)).unwrap();
+        let ty = rules.object("RENAMED").unwrap();
+        assert_eq!(model::sortie_damage(ty,&rules,5,10*10),Some(expected));
+        assert_eq!(model::sortie_damage(ty,&rules,5,26*26),None);
+        assert_eq!(model::sortie_damage(rules.object("DEST").unwrap(),&rules,5,4),None);
+    }
+}
