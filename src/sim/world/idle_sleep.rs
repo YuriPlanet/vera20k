@@ -519,6 +519,7 @@ pub(super) fn finish_sleep_check(
         panic!("{what}: {name:?} {id} disappeared on frame {frame}");
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
+    let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -526,8 +527,10 @@ pub(super) fn finish_sleep_check(
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
         check.expected_berserk,
+        &before_gattling,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
+    let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -535,6 +538,7 @@ pub(super) fn finish_sleep_check(
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
         store.berserk_at(slot),
+        &after_gattling,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -546,104 +550,6 @@ pub(super) fn finish_sleep_check(
             let differing: Vec<String> = before
                 .as_object()
                 .expect("an entity serializes as an object")
-    let after_damage_fires = substrate.entities.damage_fires(id);
-    let after_rocking = substrate.entities.rocking(id);
-    let after_gattling = *substrate.entities.gattling(id);
-    let saved = |entity: &GameEntity,
-                 hot: crate::sim::entity_store::HotRow,
-                 damage_fires: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
-                 rocking: Option<&crate::sim::rocking::RockingState>,
-                 gattling: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::combat::gattling_state::GattlingState,
-    >| {
-        serde_json::to_vec(&crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity,
-            hot,
-            damage_fires,
-            voxel_recoil,
-            rocking,
-            gattling,
-        ))
-        .expect("an entity serializes")
-    };
-    // The bytes answer most checks; a map in the record may serialize in
-    // another order, so a difference is settled by value.
-    let value = |entity: &GameEntity,
-                 hot: crate::sim::entity_store::HotRow,
-                 damage_fires: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
-    >,
-                 voxel_recoil: Option<&crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>,
-                 rocking: Option<&crate::sim::rocking::RockingState>,
-                 gattling: &crate::util::sparse::Sparse<
-        vera20k_sim_world::sim::combat::gattling_state::GattlingState,
-    >| {
-        serde_json::to_value(crate::sim::game_entity::GameEntityWireRef::from_parts(
-            entity,
-            hot,
-            damage_fires,
-            voxel_recoil,
-            rocking,
-            gattling,
-        ))
-        .expect("an entity serializes")
-    };
-    let same = after.as_ref().is_some_and(|(after, hot, recoil)| {
-        saved(
-            after,
-            *hot,
-            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-            recoil.as_deref(),
-            after_rocking,
-            &crate::util::sparse::Sparse::from_value(after_gattling),
-        ) == saved(
-            &check.expected,
-            check.expected_hot,
-            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-            check.expected_voxel_recoil.as_deref(),
-            check.expected_rocking.as_ref(),
-            &crate::util::sparse::Sparse::from_value(check.expected_gattling),
-        ) || value(
-            after,
-            *hot,
-            &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-            recoil.as_deref(),
-            after_rocking,
-            &crate::util::sparse::Sparse::from_value(after_gattling),
-        ) == value(
-            &check.expected,
-            check.expected_hot,
-            &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-            check.expected_voxel_recoil.as_deref(),
-            check.expected_rocking.as_ref(),
-            &crate::util::sparse::Sparse::from_value(check.expected_gattling),
-        )
-    });
-    if !same {
-        let differing: Vec<String> = match (
-            after.as_ref().map(|(after, hot, recoil)| {
-                value(
-                    after,
-                    *hot,
-                    &crate::util::sparse::Sparse::from_value(*after_damage_fires),
-                    recoil.as_deref(),
-                    after_rocking,
-                    &crate::util::sparse::Sparse::from_value(after_gattling),
-                )
-            }),
-            value(
-                &check.expected,
-                check.expected_hot,
-                &crate::util::sparse::Sparse::from_value(check.expected_damage_fires),
-                check.expected_voxel_recoil.as_deref(),
-                check.expected_rocking.as_ref(),
-                &crate::util::sparse::Sparse::from_value(check.expected_gattling),
-            ),
-        ) {
-            (Some(serde_json::Value::Object(after)), serde_json::Value::Object(before)) => before
                 .iter()
                 .filter(|(key, value)| after.get(*key) != Some(value))
                 .map(|(key, value)| format!("{key}: {value} -> {:?}", after.get(key)))

@@ -2122,8 +2122,6 @@ fn rocking_materialising_writers_and_stored_only_angle() {
 #[test]
 fn berserk_interleaved_calm_active_inactive_nonzero_and_middle_insert() {
     use crate::sim::combat::BerserkState;
-fn gattling_interleaved_stored_and_absent_and_middle_insert() {
-    use crate::sim::combat::gattling_state::GattlingState;
 
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
@@ -2163,38 +2161,6 @@ fn gattling_interleaved_stored_and_absent_and_middle_insert() {
 #[test]
 fn berserk_replace_resets_and_remove_deferred_compaction() {
     use crate::sim::combat::BerserkState;
-    assert_eq!(store.gattling(1), &GattlingState::default());
-    assert!(!store.gattling_is_stored(1));
-    assert_eq!(store.gattling(42), &GattlingState::default());
-    assert!(!store.gattling_is_stored(42));
-
-    store.set_gattling(1, GattlingState::from_fields(2, 50, false));
-    assert!(store.gattling_is_stored(1));
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
-    // Storing the default frees storage.
-    store.set_gattling(5, GattlingState::default());
-    assert!(!store.gattling_is_stored(5));
-
-    // Middle-row insert keeps the column aligned.
-    store.insert(make_entity(3));
-    store.set_gattling(3, GattlingState::from_fields(1, 10, true));
-    assert_eq!(store.slot_ids(), [1, 3, 5]);
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
-    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 10));
-    assert!(store.gattling(3).report_latched());
-    assert_eq!(store.gattling(5), &GattlingState::default());
-    let slot = store.slot_of(3).unwrap();
-    assert_eq!(store.gattling_at(slot), store.gattling(3));
-
-    // A materialising hand-out stores even a default value.
-    store.gattling_mut(5).unwrap().set_stage(1);
-    assert!(store.gattling_is_stored(5));
-    assert_eq!(store.gattling(5).stage(), 1);
-}
-
-#[test]
-fn gattling_replace_resets_and_remove_deferred_compaction() {
-    use crate::sim::combat::gattling_state::GattlingState;
 
     let mut store = EntityStore::new();
     for id in [1, 2, 3, 4] {
@@ -2272,65 +2238,6 @@ fn berserk_round_trip_calm_active_inactive_nonzero_without_attachments() {
     for id in [1, 2, 3] {
         assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
         assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
-    store.set_gattling(2, GattlingState::from_fields(1, 20, false));
-    store.set_gattling(4, GattlingState::from_fields(2, 40, true));
-
-    // Replacement overwrites the column wholesale.
-    store.insert(make_entity(2));
-    assert_eq!(store.gattling(2), &GattlingState::default());
-    assert!(!store.gattling_is_stored(2));
-    assert_eq!((store.gattling(4).stage(), store.gattling(4).value()), (2, 40));
-
-    store.set_defer_compaction(true);
-    assert!(store.remove(4).is_some());
-    assert_eq!(store.gattling(4), &GattlingState::default());
-    assert!(!store.gattling_is_stored(4), "hole reset before compaction");
-    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
-
-    store.set_defer_compaction(false);
-    store.compact();
-    assert_eq!(store.slot_ids(), [1, 2, 3]);
-    assert_eq!(store.gattling(4), &GattlingState::default());
-
-    // Re-inserting a removed id starts from the default, not the hole.
-    store.insert(make_entity(4));
-    assert_eq!(store.gattling(4), &GattlingState::default());
-    assert!(!store.gattling_is_stored(4));
-}
-
-#[test]
-fn gattling_clone_is_independent() {
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let mut store = store_of([1, 2]);
-    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
-    let mut clone = store.clone();
-    clone.set_gattling(1, GattlingState::from_fields(0, 0, false));
-    clone.set_gattling(2, GattlingState::from_fields(1, 10, false));
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
-    assert!(store.gattling(1).report_latched());
-    assert_eq!(clone.gattling(1), &GattlingState::default());
-    assert!(!clone.gattling_is_stored(1));
-    assert_eq!((clone.gattling(2).stage(), clone.gattling(2).value()), (1, 10));
-}
-
-#[test]
-fn gattling_round_trips_stage_and_value_and_clears_latch_without_attachments() {
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let mut store = store_of([1, 2, 3]);
-    store.set_gattling(2, GattlingState::from_fields(1, 321, true));
-    store.set_gattling(3, GattlingState::from_fields(2, 50, false));
-    let bytes = save(&store);
-    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
-    assert_eq!((restored.gattling(2).stage(), restored.gattling(2).value()), (1, 321));
-    assert!(!restored.gattling(2).report_latched(), "serde skip clears the latch");
-    assert!(restored.gattling_is_stored(2));
-    assert_eq!((restored.gattling(3).stage(), restored.gattling(3).value()), (2, 50));
-    assert_eq!(restored.gattling(1), &GattlingState::default());
-    assert!(!restored.gattling_is_stored(1));
-    for id in [1, 2, 3] {
-        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
     }
     assert_eq!(save(&restored), bytes);
 }
@@ -2438,114 +2345,224 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
-fn gattling_set_wakes_on_nondefault_and_stored_mut_and_clears_on_absent_do_not() {
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let mut store = store_of([1, 2]);
-    store.sleep_until(1, 50, 0);
-    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
-    assert!(store.sleeps_until(1).is_none(), "set_gattling wakes");
-    assert!(store.gattling_is_stored(1));
-
-    let mut store = store_of([1, 2]);
-    store.sleep_until(1, 50, 0);
-    let hand_outs = store.hand_outs();
-    assert!(store.gattling_stored_mut(1).is_none());
-    assert!(store.gattling_mut(42).is_none());
-    store.clear_gattling_stage(1);
-    store.clear_gattling_stage_value(1);
-    store.clear_gattling_stage(42);
-    store.clear_gattling_stage_value(42);
-    let _ = store.gattling(1);
-    let _ = store.gattling_is_stored(1);
-    assert_eq!(store.hand_outs(), hand_outs, "stored-only and absent ops hand nothing out");
-    assert_eq!(store.sleeps_until(1), Some((50, 0)), "no wake on absent rows");
-    assert!(!store.gattling_is_stored(1), "no allocation on absent rows");
-    assert!(!store.contains(42));
-
-    // A stored hand-out wakes and retains storage even at the default.
-    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
-    store.sleep_until(1, 50, 0);
-    let state = store.gattling_stored_mut(1).expect("stored row hands out");
-    state.set_value(0);
-    state.set_stage(0);
-    drop(state);
-    assert!(store.sleeps_until(1).is_none(), "stored hand-out wakes");
-    assert!(store.gattling_is_stored(1), "in-place edit retains storage at default");
-    assert_eq!(store.gattling(1), &GattlingState::default());
-}
-
-#[test]
-fn gattling_clears_keep_latch_and_stage_clear_keeps_value() {
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let mut store = store_of([1, 2]);
-    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
-    store.clear_gattling_stage(1);
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 50));
-    assert!(store.gattling(1).report_latched(), "stage clear leaves the latch");
-    assert!(store.gattling_is_stored(1));
-
-    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
-    store.clear_gattling_stage_value(1);
-    assert_eq!(store.gattling(1), &GattlingState::from_fields(0, 0, true));
-    assert!(store.gattling(1).report_latched(), "stage+value clear leaves the latch");
-    assert!(store.gattling_is_stored(1));
-
-    store.clear_gattling_stage(42);
-    store.clear_gattling_stage_value(42);
-    assert!(!store.contains(42));
-    assert!(!store.gattling_is_stored(2));
-}
-
-#[test]
-fn gattling_resume_rearms_latch_from_unwritten_and_default_but_stored_rows() {
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let mut store = store_of([1, 2, 3]);
-    // Unwritten row: the latch makes the value non-default, so it stores.
-    store.resume_gattling_report_loop(1);
-    assert!(store.gattling_is_stored(1));
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 0));
-    assert!(store.gattling(1).report_latched());
-
-    // A stored default (materialised by a hand-out) re-arms in place.
-    store.gattling_mut(2).unwrap();
-    assert!(store.gattling_is_stored(2));
-    assert_eq!(store.gattling(2), &GattlingState::default());
-    store.resume_gattling_report_loop(2);
-    assert!(store.gattling(2).report_latched());
-    assert!(store.gattling_is_stored(2));
-
-    // Stage and value are kept when re-arming a latched row.
-    store.set_gattling(3, GattlingState::from_fields(1, 321, false));
-    store.resume_gattling_report_loop(3);
-    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 321));
-    assert!(store.gattling(3).report_latched());
-
-    store.resume_gattling_report_loop(42);
-    assert!(!store.contains(42));
-}
-
-#[test]
-fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
-    use crate::rules::gattling_type::GattlingStages;
-    use crate::sim::combat::gattling_state::GattlingState;
-
-    let table = GattlingStages::from_fields(3, [50, 100, 150, 0, 0, 0], [50, 100, 150, 0, 0, 0], 10, 5);
-    let mut store = store_of([1, 2, 3]);
-    store.set_gattling(1, GattlingState::from_fields(1, 52, true));
-    assert!(store.idle_decay_gattling(1, &table, false), "47 > 0 after decay");
-    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 47));
-    assert!(store.gattling(1).report_latched(), "decay leaves the latch");
-
-    store.set_gattling(2, GattlingState::from_fields(0, 3, false));
-    assert!(!store.idle_decay_gattling(2, &table, false), "decays to zero");
-    assert_eq!(store.gattling(2), &GattlingState::default());
-    assert!(store.gattling_is_stored(2), "stored row keeps storage at default");
-
-    assert!(!store.idle_decay_gattling(3, &table, false), "unwritten row is at zero");
-    assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
-    assert!(!store.idle_decay_gattling(42, &table, false));
-    assert!(!store.contains(42));
-}
+}
+
+#[test]
+fn gattling_interleaved_stored_and_absent_and_middle_insert() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.gattling(1), &GattlingState::default());
+    assert!(!store.gattling_is_stored(1));
+    assert_eq!(store.gattling(42), &GattlingState::default());
+    assert!(!store.gattling_is_stored(42));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, false));
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    // Storing the default frees storage.
+    store.set_gattling(5, GattlingState::default());
+    assert!(!store.gattling_is_stored(5));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_gattling(3, GattlingState::from_fields(1, 10, true));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 10));
+    assert!(store.gattling(3).report_latched());
+    assert_eq!(store.gattling(5), &GattlingState::default());
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.gattling_at(slot), store.gattling(3));
+
+    // A materialising hand-out stores even a default value.
+    store.gattling_mut(5).unwrap().set_stage(1);
+    assert!(store.gattling_is_stored(5));
+    assert_eq!(store.gattling(5).stage(), 1);
+}
+
+#[test]
+fn gattling_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_gattling(2, GattlingState::from_fields(1, 20, false));
+    store.set_gattling(4, GattlingState::from_fields(2, 40, true));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(!store.gattling_is_stored(2));
+    assert_eq!((store.gattling(4).stage(), store.gattling(4).value()), (2, 40));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4), "hole reset before compaction");
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.gattling(4), &GattlingState::default());
+
+    // Re-inserting a removed id starts from the default, not the hole.
+    store.insert(make_entity(4));
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4));
+}
+
+#[test]
+fn gattling_clone_is_independent() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    let mut clone = store.clone();
+    clone.set_gattling(1, GattlingState::from_fields(0, 0, false));
+    clone.set_gattling(2, GattlingState::from_fields(1, 10, false));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert!(store.gattling(1).report_latched());
+    assert_eq!(clone.gattling(1), &GattlingState::default());
+    assert!(!clone.gattling_is_stored(1));
+    assert_eq!((clone.gattling(2).stage(), clone.gattling(2).value()), (1, 10));
+}
+
+#[test]
+fn gattling_round_trips_stage_and_value_and_clears_latch_without_attachments() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(2, GattlingState::from_fields(1, 321, true));
+    store.set_gattling(3, GattlingState::from_fields(2, 50, false));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!((restored.gattling(2).stage(), restored.gattling(2).value()), (1, 321));
+    assert!(!restored.gattling(2).report_latched(), "serde skip clears the latch");
+    assert!(restored.gattling_is_stored(2));
+    assert_eq!((restored.gattling(3).stage(), restored.gattling(3).value()), (2, 50));
+    assert_eq!(restored.gattling(1), &GattlingState::default());
+    assert!(!restored.gattling_is_stored(1));
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn gattling_set_wakes_on_nondefault_and_stored_mut_and_clears_on_absent_do_not() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    assert!(store.sleeps_until(1).is_none(), "set_gattling wakes");
+    assert!(store.gattling_is_stored(1));
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.gattling_stored_mut(1).is_none());
+    assert!(store.gattling_mut(42).is_none());
+    store.clear_gattling_stage(1);
+    store.clear_gattling_stage_value(1);
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    let _ = store.gattling(1);
+    let _ = store.gattling_is_stored(1);
+    assert_eq!(store.hand_outs(), hand_outs, "stored-only and absent ops hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "no wake on absent rows");
+    assert!(!store.gattling_is_stored(1), "no allocation on absent rows");
+    assert!(!store.contains(42));
+
+    // A stored hand-out wakes and retains storage even at the default.
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    store.sleep_until(1, 50, 0);
+    let state = store.gattling_stored_mut(1).expect("stored row hands out");
+    state.set_value(0);
+    state.set_stage(0);
+    drop(state);
+    assert!(store.sleeps_until(1).is_none(), "stored hand-out wakes");
+    assert!(store.gattling_is_stored(1), "in-place edit retains storage at default");
+    assert_eq!(store.gattling(1), &GattlingState::default());
+}
+
+#[test]
+fn gattling_clears_keep_latch_and_stage_clear_keeps_value() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage(1);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 50));
+    assert!(store.gattling(1).report_latched(), "stage clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage_value(1);
+    assert_eq!(store.gattling(1), &GattlingState::from_fields(0, 0, true));
+    assert!(store.gattling(1).report_latched(), "stage+value clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    assert!(!store.contains(42));
+    assert!(!store.gattling_is_stored(2));
+}
+
+#[test]
+fn gattling_resume_rearms_latch_from_unwritten_and_default_but_stored_rows() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    // Unwritten row: the latch makes the value non-default, so it stores.
+    store.resume_gattling_report_loop(1);
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 0));
+    assert!(store.gattling(1).report_latched());
+
+    // A stored default (materialised by a hand-out) re-arms in place.
+    store.gattling_mut(2).unwrap();
+    assert!(store.gattling_is_stored(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    store.resume_gattling_report_loop(2);
+    assert!(store.gattling(2).report_latched());
+    assert!(store.gattling_is_stored(2));
+
+    // Stage and value are kept when re-arming a latched row.
+    store.set_gattling(3, GattlingState::from_fields(1, 321, false));
+    store.resume_gattling_report_loop(3);
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 321));
+    assert!(store.gattling(3).report_latched());
+
+    store.resume_gattling_report_loop(42);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
+    use crate::rules::gattling_type::GattlingStages;
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let table = GattlingStages::from_fields(3, [50, 100, 150, 0, 0, 0], [50, 100, 150, 0, 0, 0], 10, 5);
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(1, GattlingState::from_fields(1, 52, true));
+    assert!(store.idle_decay_gattling(1, &table, false), "47 > 0 after decay");
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 47));
+    assert!(store.gattling(1).report_latched(), "decay leaves the latch");
+
+    store.set_gattling(2, GattlingState::from_fields(0, 3, false));
+    assert!(!store.idle_decay_gattling(2, &table, false), "decays to zero");
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(store.gattling_is_stored(2), "stored row keeps storage at default");
+
+    assert!(!store.idle_decay_gattling(3, &table, false), "unwritten row is at zero");
+    assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
+    assert!(!store.idle_decay_gattling(42, &table, false));
+    assert!(!store.contains(42));
+}
