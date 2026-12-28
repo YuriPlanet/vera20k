@@ -76,6 +76,18 @@ pub fn render_sections(
     sections: &[ShadowSection],
     scale: f32,
 ) -> Option<VxlSprite> {
+    render_sections_with_hd(vxl, hva, params, sections, scale, false)
+}
+
+/// Keep the native image and optionally project a second stencil for close views.
+pub fn render_sections_with_hd(
+    vxl: &VxlFile,
+    hva: Option<&HvaFile>,
+    params: &VxlRenderParams,
+    sections: &[ShadowSection],
+    scale: f32,
+    hd: bool,
+) -> Option<VxlSprite> {
     if !raster_gate(params) {
         return None;
     }
@@ -96,7 +108,7 @@ pub fn render_sections(
         let Some(raster) = prepare_matrix(vxl, matrix, section.index, scale) else {
             continue;
         };
-        let Some(sprite) = render_raster(vxl, &raster) else {
+        let Some(sprite) = rasterize(vxl, &raster, hd) else {
             continue;
         };
         composed = Some(match composed {
@@ -134,7 +146,20 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> VxlSprite {
         return left;
     };
     let mut pixels = vec![0u8; (width * height) as usize];
+    let mut hd = (left.hd.is_some() && right.hd.is_some()).then(|| vec![0; 4 * pixels.len()]);
     for (sprite, ox, oy) in [(&left, lx, ly), (&right, rx, ry)] {
+        if let (Some(dst), Some(src)) = (&mut hd, &sprite.hd) {
+            for (row, line) in src
+                .palette_indices
+                .chunks_exact(2 * sprite.width as usize)
+                .enumerate()
+            {
+                let at = (2 * (oy - y) as usize + row) * 2 * width as usize + 2 * (ox - x) as usize;
+                for (out, &bit) in dst[at..].iter_mut().zip(line) {
+                    *out |= bit;
+                }
+            }
+        }
         for row in 0..sprite.height as i32 {
             for column in 0..sprite.width as i32 {
                 let source = (row as usize) * (sprite.width as usize) + column as usize;
@@ -147,6 +172,7 @@ fn compose(mut left: VxlSprite, right: VxlSprite) -> VxlSprite {
             }
         }
     }
+    left.hd = hd.map(hd_stencil);
     left.palette_indices = pixels;
     left.width = width;
     left.height = height;
@@ -323,27 +349,77 @@ pub fn stencil_columns(limb: &super::VxlLimb) -> Option<Vec<u32>> {
 /// The visibility-map byte 756860 marks first for `column` (`x | y << 8`):
 /// the high bytes of its separately wrapped 8.8 Y and X words.
 pub fn stencil_address(raster: &StencilRaster, column: u32) -> u16 {
+    address(stencil_position(raster, column))
+}
+
+fn address([word_x, word_y]: [u16; 2]) -> u16 {
+    (word_x >> 8) | (word_y & 0xff00)
+}
+
+fn stencil_position(raster: &StencilRaster, column: u32) -> [u16; 2] {
     let (x, y) = ((column & 0xff) as u16, (column >> 8) as u16);
-    let [word_x, word_y]: [u16; 2] = std::array::from_fn(|axis| {
+    std::array::from_fn(|axis| {
         raster.origin[axis]
             .wrapping_add(raster.step_y[axis].wrapping_mul(y))
             .wrapping_add(raster.step_x[axis].wrapping_mul(x))
-    });
-    (word_x >> 8) | (word_y & 0xff00)
+    })
+}
+
+fn hd_stencil(palette_indices: Vec<u8>) -> std::sync::Arc<super::VxlHd> {
+    std::sync::Arc::new(super::VxlHd {
+        palette_indices,
+        depth: Vec::new(),
+    })
+}
+
+/// Close narrow gaps between adjacent projected columns, retaining the
+/// unfiltered outer contour. The stencil crop has a four-pixel margin.
+fn close_stencil(mut pixels: Vec<u8>, width: usize) -> std::sync::Arc<super::VxlHd> {
+    let mut scratch = vec![0; pixels.len()];
+    for expand in [true, false] {
+        for stride in [1, width] {
+            for row in 1..pixels.len() / width - 1 {
+                for i in row * width + 1..(row + 1) * width - 1 {
+                    let [a, b, c] = [pixels[i - stride], pixels[i], pixels[i + stride]];
+                    scratch[i] = if expand { a | b | c } else { a & b & c };
+                }
+            }
+            std::mem::swap(&mut scratch, &mut pixels);
+        }
+    }
+    hd_stencil(pixels)
 }
 
 /// `raster`'s stencil: two adjacent bytes at each marked column. None when
 /// a column's offset cannot be read or its second byte falls past the
 /// buffer.
 pub fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<VxlSprite> {
+    rasterize(vxl, raster, false)
+}
+
+fn rasterize(vxl: &VxlFile, raster: &StencilRaster, high_resolution: bool) -> Option<VxlSprite> {
+    let [ox, oy, x, y, w, h] = raster.rect;
+    let mut hd = high_resolution.then(|| vec![0u8; (4 * w * h) as usize]);
     let mut visibility = vec![0u8; 65536];
     for column in stencil_columns(vxl.limbs.get(raster.limb)?)? {
-        let address = usize::from(stencil_address(raster, column));
+        let [wx, wy] = stencil_position(raster, column);
+        let address = usize::from(address([wx, wy]));
+        // Keep one fractional bit on each axis. Each two-by-one shadow
+        // mark occupies four by two samples in the doubled crop.
+        if let Some(mask) = &mut hd {
+            let sx = i32::from(wx >> 7) - 2 * x;
+            let sy = i32::from(wy >> 7) - 2 * y;
+            let left = sx.clamp(0, 2 * w);
+            let right = (sx + 4).clamp(left, 2 * w);
+            for row in sy.max(0)..(sy + 2).min(2 * h) {
+                let at = row * 2 * w;
+                mask[(at + left) as usize..(at + right) as usize].fill(1);
+            }
+        }
         // The second byte is adjacent, not independently wrapped X.
         *visibility.get_mut(address)? = 1;
         *visibility.get_mut(address + 1)? = 1;
     }
-    let [ox, oy, x, y, w, h] = raster.rect;
     let mut pixels = Vec::with_capacity((w * h) as usize);
     for row in y..y + h {
         let p = (row * 256 + x) as usize;
@@ -356,7 +432,7 @@ pub fn render_raster(vxl: &VxlFile, raster: &StencilRaster) -> Option<VxlSprite>
         height: h as u32,
         offset_x: ox as f32,
         offset_y: oy as f32,
-        hd: None,
+        hd: hd.map(|pixels| close_stencil(pixels, 2 * w as usize)),
     })
 }
 

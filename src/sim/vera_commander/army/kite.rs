@@ -157,7 +157,7 @@ pub(super) fn kite_air(
 pub(super) fn evade_naval_aa(
     sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
-    for u in view.army().filter(|u| u.airborne && sim.interner().resolve(u.type_id) == "SCHP") {
+    for u in view.army().filter(|u| u.airborne && profiles.get(u.type_id).is_some_and(|p|p.mobile_gunship())) {
         if orders.held(u.id) || u.deploy_transitioning { continue; }
         let Some(own) = profiles.get(u.type_id) else { continue };
         let guns: Vec<_> = view.contacts().filter_map(|e| {

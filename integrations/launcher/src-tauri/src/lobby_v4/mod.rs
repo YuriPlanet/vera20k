@@ -327,6 +327,27 @@ fn extract_error_code(body: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Why a lobby command failed.
+struct CommandError {
+    message: String,
+    /// The same command may work in a moment.
+    temporary: bool,
+}
+
+impl CommandError {
+    fn lasting(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            temporary: false,
+        }
+    }
+}
+
+/// The lobby was busy or briefly unreachable, rather than refusing the request.
+fn temporary_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
 fn extract_api_error(status: reqwest::StatusCode, body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         if let Some(err) = v.get("error") {
@@ -581,11 +602,23 @@ impl LobbyManager {
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
+        self.try_command(app, operation, payload)
+            .await
+            .map_err(|e| e.message)
+    }
+
+    /// One command, whose failure says whether sending it again could work.
+    async fn try_command(
+        &self,
+        app: &AppHandle,
+        operation: &str,
+        payload: Value,
+    ) -> Result<LobbyEventsPayload, CommandError> {
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let sess = guard
                 .as_ref()
-                .ok_or_else(|| "Not signed in to VERA 20000 Online.".to_string())?;
+                .ok_or_else(|| CommandError::lasting("Not signed in to VERA 20000 Online."))?;
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
 
@@ -601,18 +634,29 @@ impl LobbyManager {
             }))
             .send()
             .await
-            .map_err(|e| format!("Lobby command '{operation}' failed: {e}"))?;
+            .map_err(|e| CommandError {
+                message: format!("Lobby command '{operation}' failed: {e}"),
+                temporary: true,
+            })?;
 
         let st = res.status();
-        let txt = res.text().await.unwrap_or_default();
+        let body = res.text().await;
         if !st.is_success() {
-            let err = extract_api_error(st, &txt);
-            emit_lobby_status_alert(app, st, &txt, &err);
-            return Err(err);
+            let txt = body.unwrap_or_default();
+            let message = extract_api_error(st, &txt);
+            emit_lobby_status_alert(app, st, &txt, &message);
+            return Err(CommandError {
+                message,
+                temporary: temporary_status(st),
+            });
         }
 
-        let parsed: Value =
-            serde_json::from_str(&txt).map_err(|e| format!("Invalid command reply JSON: {e}"))?;
+        let txt = body.map_err(|e| CommandError {
+            message: format!("Lobby command '{operation}' failed: {e}"),
+            temporary: true,
+        })?;
+        let parsed: Value = serde_json::from_str(&txt)
+            .map_err(|e| CommandError::lasting(format!("Invalid command reply JSON: {e}")))?;
         let mut events = parsed
             .get("events")
             .and_then(|v| v.as_array())

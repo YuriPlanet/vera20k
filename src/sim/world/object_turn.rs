@@ -313,7 +313,7 @@ fn scatter_idle_infantry_from_building(
         return Ok(());
     };
     let status = hot.status();
-    if infantry.category() != EntityCategory::Infantry
+    if !infantry.category().is_infantry()
         || !status.is_object_alive()
         || status.in_limbo()
         || !matches!(
@@ -612,7 +612,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(stable_id) else {
             return Ok(process);
         };
-        if entity.category() == EntityCategory::Infantry {
+        if entity.category().is_infantry() {
             // The Infantry notice keeps the infantryman: its class AI runs on
             // to the sequencer and locomotion actions.
             self.substrate.aircraft_tracker_remove(stable_id);
@@ -1883,7 +1883,7 @@ impl Simulation {
                                 note,
                                 category,
                             ) {
-                                if category == EntityCategory::Infantry {
+                                if category.is_infantry() {
                                     if let Some(candidate) =
                                         super::parallel_ai::counted_infantry_candidate(
                                             &mut self.substrate.entities,
@@ -2625,7 +2625,7 @@ fn visit_live_object(
             // count would skip, so he wakes and takes it
             // (`parallel_ai::counted_infantry_candidate`).
             if matches!(stage, TurnStage::PreMovement { .. })
-                && sim.substrate.entities.category_of(stable_id) == Some(EntityCategory::Infantry)
+                && sim.substrate.entities.category_of(stable_id).is_some_and(|c| c.is_infantry())
                 && sim.substrate.entities.sleeps_until(stable_id).is_some()
             {
                 sim.substrate.entities.wake(stable_id);
@@ -2790,7 +2790,7 @@ impl Simulation {
                         let status = sim.substrate.entities.status_at(slot);
                         (
                             !quiet && tube_active(entity, status),
-                            entity.category() == EntityCategory::Structure,
+                            entity.category().is_structure(),
                             quiet,
                         )
                     });
@@ -2849,7 +2849,7 @@ impl Simulation {
                 if dying
                     || (foot
                         && !status.is_object_alive()
-                        && (!tube_active_at_entry || entity.category() == EntityCategory::Unit))
+                        && (!tube_active_at_entry || entity.category().is_unit()))
                 {
                     // Foot4DA53E..548 reloads Object+90 after TechnoAI and returns
                     // before locomotor Process when false. Health and the Rust dying
@@ -3240,7 +3240,7 @@ impl Simulation {
             let current = sim.substrate.entities.get_with_status(stable_id);
             let category = current.map(|(entity, _)| entity.category());
             let mut alive = current.is_some_and(|(_, status)| status.is_object_alive());
-            if category == Some(EntityCategory::Aircraft) && !alive {
+            if category.is_some_and(|c| c.is_aircraft()) && !alive {
                 break 'post;
             }
             // Only a sinking hull can run callbacks between the two alive checks.
@@ -3258,12 +3258,12 @@ impl Simulation {
             // Vehicles killed during movement, sinking, or parasite updates
             // exit the turn before firing, visceroid, reload, door, repair-seek,
             // and refinery-pad tail steps.
-            if category == Some(EntityCategory::Unit) && !alive {
+            if category.is_some_and(|c| c.is_unit()) && !alive {
                 break 'post;
             }
             // Aircraft414ED0..414F42 emits after sinking, before the off-map
             // removal below. Its independent child survives that removal.
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 emit_aircraft_trailer(
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,
@@ -3298,7 +3298,7 @@ impl Simulation {
             // cancellation, its second Ready/Commence, Fear, firing51BF59,
             // sequencer51BF6A and locomotion actions51BF7B. Inline FireAt
             // consequences join the dynamic Logic suffix before its next slot.
-            let infantry = category == Some(EntityCategory::Infantry);
+            let infantry = category.is_some_and(|c| c.is_infantry());
             if infantry {
                 // Installed Ares InfantryClass_Update_Reload10047980 replaces
                 // gamemd51BCB2: out of limbo, Reload(+424) before idle Scatter.
@@ -3357,7 +3357,7 @@ impl Simulation {
             }
             // AircraftClass::AI after FootClass::AI: past the map's edge the
             // aircraft may be removed (`0x00414F47..0x00414FDE`), ending its AI.
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 if remove_aircraft_off_map(
                     sim.playfield_bounds(),
                     sim.playfield_size_height(),
@@ -3482,7 +3482,7 @@ impl Simulation {
                 // post-Foot alive gate precedes firing; no second gate is added.
                 let now = sim.session.binary_frame() as i32;
                 if let Some(entity) = sim.substrate.entities.get_mut_if(stable_id, |entity| {
-                    entity.category() == EntityCategory::Unit
+                    entity.category().is_unit()
                         && sim
                             .interner
                             .object_type(entity.type_ref(), rules)
@@ -3516,7 +3516,7 @@ impl Simulation {
                     .entities
                     .get_with_core_and_mission(stable_id)
                     .and_then(|(entity, _, mission)| {
-                        if entity.category() != EntityCategory::Unit
+                        if !entity.category().is_unit()
                             || matches!(
                                 entity.door_phase(),
                                 crate::sim::door::DoorPhase::ClosedStable
@@ -3587,7 +3587,7 @@ impl Simulation {
                 );
                 sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             }
-            if category == Some(EntityCategory::Aircraft) {
+            if category.is_some_and(|c| c.is_aircraft()) {
                 aircraft_crash_smoke(
                     sim.object_placement_scope_depth(),
                     &mut sim.substrate,

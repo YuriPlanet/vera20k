@@ -236,7 +236,7 @@ pub fn passive_acquire_step(
     let Some((slot, entity)) = sim.substrate.entities.get_in_hot_slot(id) else {
         return;
     };
-    if entity.category() == EntityCategory::Aircraft
+    if entity.category().is_aircraft()
         && attack_move_paused(
             &sim.interner,
             sim.map.resolved_terrain.as_ref(),
@@ -270,7 +270,7 @@ fn attack_move_paused(
     on_bridge: bool,
     rules: &RuleSet,
 ) -> bool {
-    if entity.category() != EntityCategory::Aircraft || !entity.seldom.mega_mission.is_attack_move()
+    if !entity.category().is_aircraft() || !entity.seldom.mega_mission.is_attack_move()
     {
         return false;
     }
@@ -747,7 +747,7 @@ fn parked_on_move(
             return Some(true);
         }
     }
-    (entity.category() == EntityCategory::Unit
+    (entity.category().is_unit()
         && obj.is_simple_deployer
         && on_own_cell()
         && !planning_has_remaining_nodes(planning, entity.stable_id()))
@@ -788,7 +788,7 @@ pub(super) fn passive_scanner_type<'a>(
     if !obj.can_passive_acquire {
         return None;
     }
-    if entity.category() == EntityCategory::Structure
+    if entity.category().is_structure()
         && obj.can_be_occupied
         && entity.passenger_role().occupants().is_empty()
     {
@@ -797,7 +797,7 @@ pub(super) fn passive_scanner_type<'a>(
     if capture_manager_is_full(entities, interner, entity.stable_id(), rules) {
         return None;
     }
-    if entity.category() == EntityCategory::Infantry
+    if entity.category().is_infantry()
         && obj.engineer
         && owner_is_human(session, houses, entity.owner())
     {

@@ -12,7 +12,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -125,7 +124,7 @@ impl OreSites {
         let mut refineries = Vec::new();
         let mut buildings = Vec::new();
         for slot in world.entities.live_slots() {
-            if slot.owner() != owner || slot.category() != EntityCategory::Structure {
+            if slot.owner() != owner || !slot.category().is_structure() {
                 continue;
             }
             let status = slot.status();
@@ -380,6 +379,7 @@ impl OreSites {
         terrain: &ResolvedTerrainGrid,
         foundation: (i32, i32),
         min_value: i64,
+        goal: Option<(u16, u16)>,
     ) -> Vec<Candidate> {
         if self.total_unserved < min_value {
             return Vec::new();
@@ -456,6 +456,15 @@ impl OreSites {
                     let bit = near_row + lx as usize;
                     if (near_bits[bit / 64] & (1u64 << (bit % 64))) == 0 {
                         continue;
+                    }
+                    // Richer fields elsewhere must not use up the outpost's
+                    // candidate budget. A saved destination may be off-map.
+                    if let Some((x, y)) = goal {
+                        let gx = i64::from(sx) - i64::from(x);
+                        let gy = i64::from(sy) - i64::from(y);
+                        if gx * gx + gy * gy > 12 * 12 {
+                            continue;
+                        }
                     }
                     let center = (cx, cy);
                     let site = (sx, sy);

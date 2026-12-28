@@ -75,7 +75,7 @@ pub fn construction_options_for_owner(
 pub fn initial_construction_options(sim: &Simulation, rules: &RuleSet) -> Vec<BuildTypeId> {
     let mut additions = Vec::new();
     for (id, building) in sim.entities().iter_sorted() {
-        if building.category() == EntityCategory::Structure {
+        if building.category().is_structure() {
             append_construction_options(
                 &sim.substrate.entities,
                 &sim.interner,
@@ -762,20 +762,17 @@ pub fn producer_candidates_for_owner_category(
     require_matching_factory: bool,
     interner: &crate::sim::intern::StringInterner,
 ) -> Vec<(u64, u16, u16, String)> {
+    let Some(owner_id) = interner.get(owner) else {
+        return Vec::new();
+    };
     let mut preferred_factories: Vec<(u64, u16, u16, String)> = Vec::new();
-    for (_, e, hot) in entities.iter_with_hot() {
+    for &id in entities.owned_ids(owner_id, EntityCategory::Structure) {
+        let Some((e, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
         let status = hot.status();
         // A Dying factory corpse must not be selected as a unit's producer/exit.
-        if status.is_dying() {
-            continue;
-        }
-        if status.in_limbo() {
-            continue;
-        }
-        if !interner.resolve(e.owner()).eq_ignore_ascii_case(owner) {
-            continue;
-        }
-        if e.category() != EntityCategory::Structure {
+        if status.is_dying() || status.in_limbo() {
             continue;
         }
         if e.building_up(hot.mission()) {
@@ -786,14 +783,12 @@ pub fn producer_candidates_for_owner_category(
         if require_matching_factory && !is_match {
             continue;
         }
-        if !require_matching_factory || is_match {
-            preferred_factories.push((
-                e.stable_id(),
-                e.position.rx(),
-                e.position.ry(),
-                type_ref_str.to_string(),
-            ));
-        }
+        preferred_factories.push((
+            e.stable_id(),
+            e.position.rx(),
+            e.position.ry(),
+            type_ref_str.to_string(),
+        ));
     }
     preferred_factories.sort_by_key(|a| a.0);
     preferred_factories

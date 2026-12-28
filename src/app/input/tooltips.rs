@@ -470,7 +470,7 @@ fn unit_turret_tip_text(
         .cargo()
         .and_then(|cargo| cargo.passengers().first())
         .and_then(|&id| view.entities().get(id))
-        .filter(|passenger| passenger.category() == EntityCategory::Infantry)
+        .filter(|passenger| passenger.category().is_infantry())
         .and_then(|passenger| rules.object(view.interner().resolve(passenger.type_ref())));
     let word = match passenger {
         Some(passenger) => match (entity.current_turret_index(), passenger.use_own_name) {

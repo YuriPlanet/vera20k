@@ -44,7 +44,6 @@
 use super::{
     ACTIVE_ANIM_SLOT, DelayedFire, ObjectAiCtx, SPECIAL_ANIM_SLOT, fire_error_at, is_elite,
 };
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ares_prism_forwarding::PrismForwardingRules;
@@ -97,7 +96,7 @@ fn tower_type<'r>(
     id: u64,
 ) -> Option<(&'r ObjectType, &'r PrismForwardingRules)> {
     let entity = entities.get(id)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;
@@ -244,7 +243,7 @@ fn remove_from_network(entities: &mut EntityStore, id: u64, cease: bool) {
     let Some(entity) = entities.get_mut(id) else {
         return;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return;
     }
     if entity.seldom.ares.ares_prism.charge_delay() != 0 || cease {

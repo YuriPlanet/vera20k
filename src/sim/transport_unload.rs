@@ -459,7 +459,7 @@ fn eject_head_passenger(
                 // native failure shape (re-insert) so the count stays coherent.
                 return Err(DepartureFailure::MissingPassenger);
             };
-            let passenger_is_infantry = passenger_snapshot.category() == EntityCategory::Infantry;
+            let passenger_is_infantry = passenger_snapshot.category().is_infantry();
 
             let start = usize::from(dir_from_facing16(facing16.wrapping_add(0x7FFF)));
             let mut strict_pass = true;
@@ -1025,7 +1025,7 @@ pub(crate) fn building_mission_unload_absorber(
                 return Err(DepartureFailure::Placement);
             };
 
-            let (cell, destination) = if passenger_category == EntityCategory::Infantry {
+            let (cell, destination) = if passenger_category.is_infantry() {
                 // `0x0044DA78..0x0044DA89`: 0x004ACA10 at the cell centre with
                 // Z 0, which never stands on a deck, consuming the shared
                 // centre-row Scenario draw in 481180.
@@ -1333,7 +1333,7 @@ pub(crate) fn ares_tunnel_unload_one(
                 near,
             )
         {
-            let cell = if category == EntityCategory::Infantry {
+            let cell = if category.is_infantry() {
                 let Some((sub_cell, _)) = bump_crush::pick_infantry_sublocation(
                     sim.map.resolved_terrain.as_ref(),
                     &sim.substrate.raw_cell_occupation,

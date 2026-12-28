@@ -115,6 +115,20 @@ impl TargetState {
     }
 }
 
+/// Waits up to the socket's read timeout for a datagram, then takes it. On
+/// Windows a receive whose timeout runs out as a datagram arrives can drop it,
+/// and the relay's reply would count as lost. A peek leaves it queued.
+fn recv_waiting(socket: &UdpSocket, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+    match socket.peek_from(buf) {
+        Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Err(error)
+        }
+        // After any other error too: a peek can leave it queued, and only a
+        // receive clears it.
+        _ => socket.recv_from(buf),
+    }
+}
+
 fn is_transient_recv_error(error: &std::io::Error) -> bool {
     if matches!(
         error.kind(),
@@ -240,7 +254,7 @@ pub fn probe_relays(targets: &[ProbeTarget], cancelled: &dyn Fn() -> bool) -> Ve
             break;
         }
 
-        match socket.recv_from(&mut recv_buf) {
+        match recv_waiting(&socket, &mut recv_buf) {
             Ok((len, SocketAddr::V4(from))) if len <= MAX_DATAGRAM => {
                 let arrived = Instant::now();
                 if let Some((target, state)) = targets
@@ -366,7 +380,8 @@ pub mod test_support {
                 let mut last_cookie = None;
                 ready.send(()).unwrap();
                 while !stopped.load(Ordering::Acquire) {
-                    let Ok((len, SocketAddr::V4(from))) = socket.recv_from(&mut buf) else {
+                    let Ok((len, SocketAddr::V4(from))) = super::recv_waiting(&socket, &mut buf)
+                    else {
                         continue;
                     };
                     noted.lock().unwrap().push(Instant::now());
@@ -440,6 +455,7 @@ mod tests {
             ProbeTarget::new(dead_addr, ticket, packet_key),
         ];
 
+        let started = Instant::now();
         let results = probe_relays(&targets, &|| false);
         let LoopbackRun {
             mut server,
@@ -467,14 +483,15 @@ mod tests {
         }
 
         // The HELLOs to one relay keep their spacing, so the relay's eight
-        // handshakes a second for one watcher answered every one.
+        // handshakes a second for one watcher answered every one. Each counts
+        // from the start of the pass: a busy machine can note an arrival late,
+        // which would shorten the gap to the next.
         assert_eq!(hellos.len(), usize::from(PROBE_ATTEMPTS));
-        for pair in hellos.windows(2) {
-            // Loopback arrival times may compress a few milliseconds.
+        for (before, arrived) in (0..).zip(&hellos) {
+            let since = arrived.duration_since(started);
             assert!(
-                pair[1].duration_since(pair[0]) >= PROBE_INTERVAL - Duration::from_millis(10),
-                "{:?}",
-                pair[1].duration_since(pair[0])
+                since >= PROBE_INTERVAL * before,
+                "{before} before: {since:?}"
             );
         }
 
@@ -499,6 +516,33 @@ mod tests {
         let err = server.process(probe_source, &confirm, unix_now()).err();
         assert_eq!(err, Some(RelayError::Unregistered));
         assert_eq!(server.room_count(), 0);
+    }
+
+    #[test]
+    fn a_wait_takes_every_datagram_once_an_oversized_one_too() {
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let address = receiver.local_addr().unwrap();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        for length in [MAX_DATAGRAM + 100, 3, 5] {
+            sender.send_to(&vec![7; length], address).unwrap();
+        }
+        let mut buf = [0u8; MAX_DATAGRAM + 1];
+        // Windows reports the one longer than the buffer as an error; other
+        // systems cut it off.
+        match recv_waiting(&receiver, &mut buf) {
+            Ok((len, _)) => assert_eq!(len, buf.len()),
+            Err(error) => assert!(is_transient_recv_error(&error), "{error}"),
+        }
+        assert_eq!(recv_waiting(&receiver, &mut buf).unwrap().0, 3);
+        assert_eq!(recv_waiting(&receiver, &mut buf).unwrap().0, 5);
+        receiver
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .unwrap();
+        let error = recv_waiting(&receiver, &mut buf).unwrap_err();
+        assert!(is_transient_recv_error(&error), "{error}");
     }
 
     #[test]

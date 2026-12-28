@@ -66,7 +66,6 @@
 
 mod debris;
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
@@ -1325,7 +1324,7 @@ impl Simulation {
         let Some((entity, hot)) = self.substrate.entities.get_with_hot(building_id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let Some(object) = self.object_type(entity.type_ref(), rules) else {

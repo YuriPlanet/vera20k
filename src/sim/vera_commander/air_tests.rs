@@ -168,7 +168,10 @@ fn base() -> Base {
 }
 
 fn base_with_rules(ini: &str) -> Base {
-    let rules = RuleSet::from_ini(&clear_ground_ini(ini)).unwrap();
+    base_with_types(RuleSet::from_ini(&clear_ground_ini(ini)).unwrap())
+}
+
+fn base_with_types(rules: RuleSet) -> Base {
     let mut sim = rival_arena(&rules, 23);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
@@ -503,4 +506,131 @@ fn two_lost_strikes_lately_stop_new_jets() {
     assert!(jets(true, &two[..1]));
     assert!(!jets(true, &two));
     assert!(jets(false, &two));
+}
+
+fn coastal_base(ini: &str) -> Base {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &clear_ground_ini(ini),
+        &crate::rules::ini_parser::IniFile::from_str(
+            "[NACNST]\nFoundation=2x2\n[AIRF]\nFoundation=2x2\n[POWR]\nFoundation=1x1\n\
+             [NAFLAK]\nFoundation=1x1\n[NASAM]\nFoundation=1x1\n",
+        ),
+    )
+    .unwrap();
+    let mut base = base_with_types(rules);
+    *base.sim.overlay_grid_mut_for_test() =
+        Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    base
+}
+
+fn missile_rules() -> String {
+    RULES
+        .replace("[NAFLAK]", "[NAFLAK]\nAdjacent=4")
+        .replace("[NASAM]", "[NASAM]\nAdjacent=4")
+        .replace("[NACNST]", "[NACNST]\nBaseNormal=yes")
+        .replace("[CARRIER]", "[CARRIER]\nNaval=yes\nPrimary=Launch")
+        .replace("SpawnsNumber=3", "SpawnsNumber=2")
+        .replace("[HORNET]", "[HORNET]\nMissileSpawn=yes")
+        .replace(
+            "[Cannon]",
+            "[Launch]\nRange=25\nSpawner=yes\nProjectile=Cannon\n[Cannon]",
+        )
+}
+
+#[test]
+fn a_wounded_launcher_still_needs_a_working_interceptor_and_power() {
+    let ini = missile_rules();
+    let mut base = coastal_base(&ini);
+    let ship = base
+        .sim
+        .spawn_object("CARRIER", "Americans", 18, 8, 0, &base.rules)
+        .unwrap();
+    base.sim
+        .entities_mut_for_test()
+        .health_mut_for_test(ship)
+        .unwrap()
+        .set_for_test(1);
+    // Already more expensive than the damaged ship, but too far away.
+    base.sim
+        .spawn_object("NAFLAK", "Russians", 22, 16, 0, &base.rules)
+        .unwrap();
+    let choose = |base: &mut Base, power, next_gen| {
+        let mut grid = crate::sim::power_system::PowerState::default();
+        grid.set_total_output_for_test(power);
+        base.sim
+            .power_states_mut_for_test()
+            .insert(base.owner, grid);
+        let mut state = CommanderState::default();
+        base.think(
+            &BrainTuning {
+                next_gen,
+                tower_caps: true,
+                ..tuning(true, false)
+            },
+            &mut state,
+        );
+        state.wanted_building
+    };
+    let gun = Some(base.index("NAFLAK"));
+    assert_eq!(choose(&mut base, 50, true), gun);
+    assert_ne!(choose(&mut base, 49, true), gun);
+    assert_ne!(choose(&mut base, 50, false), gun);
+    for option in [
+        "CanPassiveAquire=no",
+        "CanBeOccupied=yes",
+        "Primary=ShortRange",
+        "Primary=Cramped",
+    ] {
+        let selected = if option.starts_with("Primary=") {
+            option.to_owned()
+        } else {
+            format!("Primary=FlakGun\n{option}")
+        };
+        let mut alt = coastal_base(&ini
+            .replacen("Primary=FlakGun", &selected, 1)
+            .replace("[Cannon]","[ShortRange]\nDamage=50\nRange=2\nProjectile=FlakProj\nWarhead=AP\n\
+                                [Cramped]\nDamage=50\nRange=3\nProjectile=FlakProj\nWarhead=AP\n[Cannon]"));
+        if option == "Primary=Cramped" {
+            // The one-cell ring leaves only cardinal approaches at
+            // distance two. Block the near side of the power plant.
+            for cell in [(9, 6), (13, 6), (8, 10), (8, 9), (8, 11)] {
+                alt.sim
+                    .spawn_object("PILL", "Russians", cell.0, cell.1, 0, &alt.rules)
+                    .unwrap();
+            }
+        }
+        alt.sim
+            .spawn_object("CARRIER", "Americans", 18, 8, 0, &alt.rules)
+            .unwrap();
+        let other = Some(alt.index("NASAM"));
+        assert_eq!(choose(&mut alt, 50, true), other, "{option}");
+    }
+}
+
+#[test]
+fn naval_missiles_need_a_warhead_that_can_acquire_them() {
+    let ini = missile_rules().replace("MissileSpawn=yes", "MissileSpawn=yes\nArmor=special_2")
+        .replace("[FlakWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%",
+            "[FlakWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%")
+        .replace("Primary=FlakGun\nTechLevel=1\n[PILL]",
+            "Primary=SAM\nTechLevel=1\n[SAM]\nDamage=60\nRange=9\nProjectile=FlakProj\nWarhead=AP\n[PILL]");
+    let mut base = coastal_base(&ini);
+    base.sim
+        .spawn_object("CARRIER", "Americans", 18, 8, 0, &base.rules)
+        .unwrap();
+    let mut grid = crate::sim::power_system::PowerState::default();
+    grid.set_total_output_for_test(50);
+    base.sim
+        .power_states_mut_for_test()
+        .insert(base.owner, grid);
+    let mut state = CommanderState::default();
+    base.think(
+        &BrainTuning {
+            next_gen: true,
+            tower_caps: true,
+            ..tuning(true, false)
+        },
+        &mut state,
+    );
+    assert_eq!(state.wanted_building, Some(base.index("NASAM")));
 }

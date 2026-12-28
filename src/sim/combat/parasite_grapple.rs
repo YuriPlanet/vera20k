@@ -670,7 +670,7 @@ impl GrappleCull {
         let target_type = interner.object_type(target.type_ref(), rules)?;
         let source_house = source.owner();
         let target_house = target.owner();
-        let target_is_unit = target.category() == EntityCategory::Unit;
+        let target_is_unit = target.category().is_unit();
         let source_cost = cost_of(interner, houses, source_house, source_type, rules);
         let target_cost = cost_of(interner, houses, target_house, target_type, rules);
         // Ares 10053AC0 resumes past this experience block (0x629C5D) when
@@ -742,12 +742,10 @@ impl crate::sim::world::ObjectSubstrate {
         }
     }
     fn write_grapple_roll(&mut self, victim: u64, angle: SimFixed) {
-        if let Some(entity) = self.entities.get_mut(victim) {
-            // Native Techno6F2EB0..6F2EC2 initializes these inline fields to zero.
-            // Rust stores them sparsely until a producer first writes them;
-            // an ordinary admitted ship has no crash-created component yet.
-            entity.rocking_mut().set_angle_sideways(angle);
-        }
+        // Native Techno6F2EB0..6F2EC2 initializes these inline fields to zero.
+        // Rust stores them sparsely until a producer first writes them;
+        // an ordinary admitted ship has no crash-created component yet.
+        self.entities.set_angle_sideways(victim, angle);
     }
 }
 

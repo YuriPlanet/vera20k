@@ -250,6 +250,7 @@ impl PreparedSavedGame {
         )
         .map_err(|error| PreparedLoadError::Resources(format!("{error:#}")))?;
         let overlays = crate::app::frontend::skirmish::build_overlay_presentation(
+            terrain.has_high_bridge_tiles(),
             &world.map_restore.occupied_overlays,
             map.terrain_objects(),
             assets,

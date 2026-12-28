@@ -400,11 +400,6 @@ impl TacticalCaptureSession {
                 "classification": "AcceptedExplicitFixedBattle",
             }));
 
-            owners
-                .chrome
-                .set_shell_route(crate::app::shell_route::ShellRoute::MainMenu);
-            owners.chrome.set_first_paint_slide(None);
-            owners.shell_art.clear_map_preview();
             let accepted_random_map = owners
                 .skirmish_aux
                 .random_map_retention_mut()
@@ -419,7 +414,6 @@ impl TacticalCaptureSession {
             matches!(reply, TacticalCaptureReply::Done),
             "unexpected reply for tactical loading start"
         );
-        host.owners_mut().match_state.input.set_zoom_immediate(1.0);
         Ok(())
     }
 

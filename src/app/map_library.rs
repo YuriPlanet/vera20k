@@ -26,6 +26,7 @@ use anyhow::{Context, Result};
 
 use crate::app::maps::{CatalogRemap, KeptRow, Maps};
 use crate::app::scenario_catalog::ScenarioCatalog;
+use crate::app::worker::Phase;
 use crate::assets::asset_manager::AssetManager;
 use crate::map::skirmish_scenarios::{
     SkirmishScenarioKind, SkirmishScenarioRecord, SkirmishScenarioSource,
@@ -51,78 +52,6 @@ pub struct OnlineMap {
     /// The catalog's copy of the map's header lines, for its preview.
     header: Arc<[u8]>,
 }
-
-enum Phase<T> {
-    /// The library has not been requested during this visit.
-    NotStarted,
-    Fetching {
-        result: Receiver<Result<T>>,
-        retried: bool,
-    },
-    /// The read failed; `retry_at` is the visit's one more try.
-    Failed { retry_at: Option<Instant> },
-    /// The catalog arrived, or this run needs none: final.
-    Ready,
-}
-
-impl<T> Default for Phase<T> {
-    fn default() -> Self {
-        Self::NotStarted
-    }
-}
-
-impl<T> Phase<T> {
-    /// The catalog and category feed share a retry policy but run independently.
-    fn poll(
-        &mut self,
-        online: bool,
-        start: impl FnOnce() -> Option<Receiver<Result<T>>>,
-    ) -> Option<Result<T>> {
-        let retried = match self {
-            Self::NotStarted if online => false,
-            Self::Failed { .. } if !online => {
-                *self = Self::NotStarted;
-                return None;
-            }
-            Self::Failed { retry_at: Some(at) } if Instant::now() >= *at => true,
-            Self::Fetching { result, retried } => {
-                let result = match result.try_recv() {
-                    Ok(result) => result,
-                    Err(TryRecvError::Empty) => return None,
-                    Err(TryRecvError::Disconnected) => {
-                        Err(anyhow::anyhow!("the library worker stopped"))
-                    }
-                };
-                *self = if result.is_ok() {
-                    Self::Ready
-                } else {
-                    Self::failed(*retried)
-                };
-                return Some(result);
-            }
-            _ => return None,
-        };
-        *self = start().map_or(Self::Ready, |result| Self::Fetching { result, retried });
-        None
-    }
-
-    fn failed(retried: bool) -> Self {
-        Self::Failed {
-            retry_at: (!retried).then(|| Instant::now() + CATALOG_RETRY),
-        }
-    }
-
-    fn next(&self, next_poll: Instant, online: bool) -> Option<Instant> {
-        match self {
-            Self::Fetching { .. } => Some(next_poll),
-            Self::Failed { retry_at } if online => *retry_at,
-            _ => None,
-        }
-    }
-}
-
-/// How long a failed catalog read waits before its one retry in a visit.
-const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 struct Download {
     sha256: String,
@@ -641,9 +570,9 @@ fn start_catalog(config: &crate::app::config::Config) -> Option<Receiver<Result<
         "vera-map-library",
         Arc::new(AtomicBool::new(false)),
         move |_| {
-            let body = fetch::catalog(&cache)?;
+            let body = fetch::CATALOG.read(&cache)?;
             // A damaged cached copy is read again in full next time.
-            read_catalog(&body).inspect_err(|_| fetch::forget(&cache))
+            read_catalog(&body).inspect_err(|_| fetch::CATALOG.forget(&cache))
         },
     )
 }
@@ -708,47 +637,19 @@ fn read_catalog(body: &[u8]) -> Result<Vec<OnlineMap>> {
 mod fetch {
     //! The library's HTTPS reads, on worker threads only.
 
-    use std::io::Read;
-    use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
-    use anyhow::{Context, Result, bail, ensure};
+    use anyhow::{Context, Result, ensure};
 
-    use crate::app::lobby_http::{gallery_categories_get, lobby_get};
+    use crate::app::lobby_http::{Catalog, gallery_categories_get, lobby_get, read_limited};
 
-    /// A curated library of a few hundred maps is a few MB.
-    const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
-    /// The last catalog and its ETag, so an unchanged one is not sent again.
-    const CACHE_FILE: &str = "MapLibrary.json";
-    const CACHE_TAG_FILE: &str = "MapLibrary.etag";
-
-    pub(super) fn forget(cache: &Path) {
-        let _ = std::fs::remove_file(cache.join(CACHE_TAG_FILE));
-        let _ = std::fs::remove_file(cache.join(CACHE_FILE));
-    }
-
-    /// `GET /v1/library/catalog`, revalidated against the cached copy.
-    pub(super) fn catalog(cache: &Path) -> Result<Vec<u8>> {
-        const PATH: &str = "/v1/library/catalog";
-        let cached_tag = std::fs::read_to_string(cache.join(CACHE_TAG_FILE)).ok();
-        let cached = std::fs::read(cache.join(CACHE_FILE)).ok();
-        let tag = cached_tag.as_deref().filter(|_| cached.is_some());
-        let answer = lobby_get(PATH, tag.map(str::trim))?;
-        match answer.status {
-            304 => cached.context("the cached catalog is gone"),
-            200 => {
-                let body = read_limited(answer.body, MAX_CATALOG_BYTES, None)?;
-                if let Some(tag) = answer.etag {
-                    // A failed write only costs the next run a full read.
-                    let _ = std::fs::create_dir_all(cache)
-                        .and_then(|()| std::fs::write(cache.join(CACHE_FILE), &body))
-                        .and_then(|()| std::fs::write(cache.join(CACHE_TAG_FILE), tag));
-                }
-                Ok(body)
-            }
-            status => bail!("{PATH} answered {status}"),
-        }
-    }
+    pub(super) const CATALOG: Catalog = Catalog {
+        path: "/v1/library/catalog",
+        file: "MapLibrary.json",
+        tag_file: "MapLibrary.etag",
+        // A curated library of a few hundred maps is a few MB.
+        max_bytes: 32 * 1024 * 1024,
+    };
 
     pub(super) fn dimensions() -> Result<std::collections::HashMap<String, [u16; 2]>> {
         let answer = lobby_get("/v1/library/index", None)?;
@@ -811,31 +712,6 @@ mod fetch {
         Ok(bytes)
     }
 
-    /// Reads at most `limit` bytes; a map download can be cancelled and
-    /// counts what has arrived.
-    fn read_limited(
-        mut source: impl Read,
-        limit: u64,
-        download: Option<(&AtomicBool, &AtomicUsize)>,
-    ) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            if download.is_some_and(|(cancel, _)| cancel.load(Ordering::Relaxed)) {
-                bail!("the download was cancelled");
-            }
-            let count = source.read(&mut buffer)?;
-            if count == 0 {
-                return Ok(bytes);
-            }
-            bytes.extend_from_slice(&buffer[..count]);
-            ensure!(bytes.len() as u64 <= limit, "the answer is too large");
-            if let Some((_, received)) = download {
-                received.store(bytes.len(), Ordering::Relaxed);
-            }
-        }
-    }
-
     #[cfg(all(test, tests_app_leaf))]
     mod tests {
         use super::*;
@@ -853,16 +729,6 @@ mod fetch {
             .unwrap();
             assert_eq!(sizes.len(), 1);
             assert_eq!(sizes["good"], [160, 420]);
-        }
-
-        #[test]
-        fn a_map_download_counts_what_has_arrived() {
-            let cancel = AtomicBool::new(false);
-            let received = AtomicUsize::new(0);
-            let body = vec![7; 70_000];
-            let read = read_limited(&body[..], 70_000, Some((&cancel, &received))).unwrap();
-            assert_eq!(read.len(), 70_000);
-            assert_eq!(received.load(Ordering::Relaxed), 70_000);
         }
     }
 }
@@ -916,18 +782,6 @@ mod tests {
         );
         assert_eq!(record.display_name, "Frozen Lakes");
         assert_eq!(record.player_capacity, 4);
-    }
-
-    #[test]
-    fn a_failed_catalog_read_tries_once_more_in_the_visit() {
-        assert!(matches!(
-            Phase::<()>::failed(false),
-            Phase::Failed { retry_at: Some(_) }
-        ));
-        assert!(matches!(
-            Phase::<()>::failed(true),
-            Phase::Failed { retry_at: None }
-        ));
     }
 
     #[test]

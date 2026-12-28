@@ -31,12 +31,12 @@ use crate::sim::mission::MissionType;
 use crate::sim::world::Simulation;
 
 /// The plants' reserve is at most this share of its drain.
-const DRAIN_RESERVE_PERCENT: i32 = 25;
+const DRAIN_RESERVE_PERCENT: i64 = 25;
 /// The reserve covers at least this share of its defenses' drain.
-const DEFENSE_RESERVE_PERCENT: i32 = 25;
+const DEFENSE_RESERVE_PERCENT: i64 = 25;
 /// Defenses draining more than this share of its power want two plants
 /// in reserve.
-const DEFENSE_SHARE_PERCENT: i32 = 30;
+const DEFENSE_SHARE_PERCENT: i64 = 30;
 
 /// What the commander wants of its power this think.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,112 @@ pub(crate) struct Need {
     pub output: i32,
     pub drain: i32,
     pub reserve: i32,
+}
+
+/// The country list also controls which existing plants satisfy the opening.
+fn country_plants(sim: &Simulation, rules: &RuleSet, view: &View) -> Option<Vec<i32>> {
+    if !rules.ares_form() {
+        return None;
+    }
+    let house = sim.houses().get(&view.owner)?;
+    Some(rules.ares_power_plants(
+        sim.interner().resolve(house.house_type_id()),
+        house.side_index(),
+    ))
+}
+
+/// A plant chosen outside BuildPower must also finish the opening.
+pub(super) fn owns_plant(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+) -> bool {
+    let country = country_plants(sim, rules, view);
+    view.own.iter().any(|unit| {
+        let Some(profile) = profiles.get(unit.type_id) else {
+            return false;
+        };
+        if profile.is_power_plant {
+            return true;
+        }
+        if !tuning.power_margin || !unit.kind.building() || profile.power <= 0 {
+            return false;
+        }
+        let name = sim.interner().resolve(unit.type_id);
+        rules
+            .general
+            .building_types
+            .nod_advanced_power
+            .as_deref()
+            .is_some_and(|advanced| advanced.eq_ignore_ascii_case(name))
+            || country.as_ref().is_some_and(|types| {
+                rules
+                    .building_type_index(name)
+                    .is_some_and(|index| types.contains(&index))
+            })
+    })
+}
+
+/// BuildPower sets the reserve even when a larger plant can be built.
+/// For construction, try the advanced plant first if the AI can plan it.
+/// Keep looking after a missing prerequisite or a failed site.
+pub(super) fn available_plant(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    roster: &PlayerBuildRoster<'_>,
+    prefer_advanced: bool,
+) -> Option<i32> {
+    use crate::sim::ai_buildable::{CountryBuildMasks, candidate_allowed};
+    let house = sim.houses().get(&view.owner)?;
+    let country = sim.interner().resolve(house.house_type_id());
+    rules.country_index(country)?;
+    let masks = CountryBuildMasks::for_country(rules, country);
+    let side = house.side_index();
+    let plants = country_plants(sim, rules, view);
+    let advanced = rules
+        .general
+        .building_types
+        .nod_advanced_power
+        .as_deref()
+        .and_then(|name| rules.building_type_index(name));
+    let may_build = |index: &i32| {
+        rules.building_type_at(*index).is_some_and(|plant| {
+            plant.power > 0
+                && !super::site_failed(house, *index)
+                && (!plant.naval || house.ai_production().naval_allowed())
+                && candidate_allowed(
+                    plant,
+                    masks,
+                    side,
+                    sim.session().game_options().super_weapons,
+                    rules,
+                )
+                && roster.can_build(sim, rules, plant)
+        })
+    };
+    let permitted = |index: &i32| plants.as_ref().is_none_or(|list| list.contains(index));
+    if prefer_advanced && let Some(index) = advanced.filter(permitted).filter(may_build) {
+        return Some(index);
+    }
+    let regular = rules
+        .build_power_types
+        .iter()
+        .filter_map(|name| rules.building_type_index(name))
+        // A mod can define an extra side with no default power list.
+        // Keep its ordinary BuildPower choices in that case.
+        .filter(|index| plants.as_ref().is_some_and(Vec::is_empty) || permitted(index))
+        .find(may_build);
+    // Country plants can be absent from BuildPower. Do not size the
+    // reserve against a reactor unless BuildPower itself names one.
+    regular.or_else(|| {
+        plants?
+            .into_iter()
+            .filter(|index| Some(*index) != advanced)
+            .find(may_build)
+    })
 }
 
 /// Its power need, or `None` while its spare power covers the reserve, a
@@ -128,8 +234,22 @@ fn need_inner(
     }
     let (output, drain) = state.effective_totals();
     let ty = |type_id| sim.interner().object_type(type_id, rules);
+    let country = country_plants(sim, rules, view);
+    let country_plant = |name: &str| {
+        country.as_ref().is_some_and(|types| {
+            rules
+                .building_type_index(name)
+                .is_some_and(|index| types.contains(&index))
+                && !rules
+                    .general
+                    .building_types
+                    .nod_advanced_power
+                    .as_deref()
+                    .is_some_and(|advanced| advanced.eq_ignore_ascii_case(name))
+        })
+    };
     let mut biggest = 0;
-    let mut defense_drain = 0;
+    let mut defense_drain = 0_i64;
     let mut lab = false;
     let mut coming = false;
     for object in &view.own {
@@ -141,12 +261,14 @@ fn need_inner(
                 if object.mission == Some(MissionType::Construction) {
                     coming = true;
                 }
-                if profile.is_power_plant {
+                if profile.is_power_plant
+                    || (country.is_some() && country_plant(sim.interner().resolve(object.type_id)))
+                {
                     biggest = biggest.max(profile.power);
                 }
             }
             if object.kind == Kind::Defense {
-                defense_drain += (-profile.power).max(0);
+                defense_drain += (-i64::from(profile.power)).max(0);
             }
             lab |= profile.is_tech_building;
         } else {
@@ -161,12 +283,13 @@ fn need_inner(
                     .build_power_types
                     .iter()
                     .any(|id| id.eq_ignore_ascii_case(&object_type.id))
+                    || country_plant(&object_type.id)
                 {
                     biggest = biggest.max(object_type.power);
                 }
             }
             if object.kind == Kind::Defense {
-                defense_drain += object_type.power_drain();
+                defense_drain += (-i64::from(object_type.power)).max(0);
             }
             lab |= rules
                 .build_tech_types
@@ -175,29 +298,20 @@ fn need_inner(
         }
     }
     if biggest == 0
-        && let Some(index) =
-            super::wanted_from_roster(sim, rules, view, roster, &rules.build_power_types)
+        && let Some(roster) = roster
+        && let Some(index) = available_plant(sim, rules, view, roster, false)
         && let Some(plant) = rules.building_type_at(index)
     {
         biggest = plant.power.max(0);
     }
     let low = output < drain && drain != 0;
     let first_refineries = if slave_miners { 1 } else { 2 };
-    let plants = if war_factories == 0 || refineries < first_refineries {
-        0
-    } else if lab || defense_drain * 100 > drain * DEFENSE_SHARE_PERCENT {
-        2
-    } else {
-        1
-    };
-    let reserve = if plants == 0 {
+    let reserve = if war_factories == 0 || refineries < first_refineries {
         0
     } else {
-        (plants * biggest)
-            .min(drain * DRAIN_RESERVE_PERCENT / 100)
-            .max(defense_drain * DEFENSE_RESERVE_PERCENT / 100)
+        reserve_power(drain, defense_drain, biggest, lab)
     };
-    if !low && output - drain >= reserve {
+    if !low && i64::from(output) - i64::from(drain) >= i64::from(reserve) {
         return None;
     }
     // A plant on the way: placed, in its factory, or the plan's next pick.
@@ -231,6 +345,20 @@ fn need_inner(
         drain,
         reserve,
     })
+}
+
+// Modded power values can fit in the house totals but overflow when scaled.
+fn reserve_power(drain: i32, defense_drain: i64, biggest: i32, lab: bool) -> i32 {
+    let drain = i64::from(drain);
+    let plants = if lab || defense_drain * 100 > drain * DEFENSE_SHARE_PERCENT {
+        2
+    } else {
+        1
+    };
+    let reserve = (plants * i64::from(biggest))
+        .min(drain * DRAIN_RESERVE_PERCENT / 100)
+        .max(defense_drain * DEFENSE_RESERVE_PERCENT / 100);
+    i32::try_from(reserve).unwrap_or(i32::MAX)
 }
 
 #[cfg(all(test, tests_sim_commander))]

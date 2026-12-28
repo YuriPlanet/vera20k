@@ -1496,7 +1496,7 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return;
         }
         let Some(object) =
@@ -1522,7 +1522,7 @@ impl Simulation {
         let Some(owner) = substrate
             .entities
             .get(id)
-            .filter(|entity| entity.category() == EntityCategory::Structure)
+            .filter(|entity| entity.category().is_structure())
             .map(|entity| entity.owner())
         else {
             return;
@@ -1620,7 +1620,7 @@ impl Simulation {
         if !substrate
             .entities
             .get(id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             return;
         }

@@ -242,7 +242,7 @@ fn install_system(
                     y: c.y,
                     z: c.z,
                 });
-            if category == EntityCategory::Structure {
+            if category.is_structure() {
                 entity
                     .seldom
                     .type_facts

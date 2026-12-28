@@ -7,7 +7,6 @@
 
 #[cfg(test)]
 use super::GameEntity;
-use crate::map::entities::EntityCategory;
 use crate::sim::occupancy::air_spatial_bucket_index;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
@@ -136,7 +135,7 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get(id) else {
             return;
         };
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             return;
         }
         let old_cell = entity.air_slot_cell();
@@ -164,7 +163,7 @@ impl crate::sim::world::ObjectSubstrate {
         let Some(entity) = self.entities.get(id) else {
             return;
         };
-        if entity.category() == EntityCategory::Structure {
+        if entity.category().is_structure() {
             return;
         }
         let cell = entity.air_slot_cell();
