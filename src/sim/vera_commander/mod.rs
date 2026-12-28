@@ -32,7 +32,7 @@ mod capture_fate;
 mod crew_plan;
 mod groups;
 mod harvester_route;
-mod mirage;
+mod reactions;
 pub(crate) mod model;
 pub(crate) mod paradrop;
 mod power_margin;
@@ -262,7 +262,7 @@ pub fn run_vera_commanders(
         })
         .collect();
     if due.is_empty() {
-        return mirage::respond(sim, rules, effects);
+        return reactions::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -450,7 +450,7 @@ pub fn run_vera_commanders(
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
-    spawned | mirage::respond(sim, rules, effects)
+    spawned | reactions::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),

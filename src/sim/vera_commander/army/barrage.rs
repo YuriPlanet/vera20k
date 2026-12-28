@@ -122,7 +122,7 @@ pub(super) fn coordinate(
         let Some(target) = state
             .orders
             .get(&u.id)
-            .filter(|o| matches!(o.kind, ATTACK | PASSING_SHOT | RESUMING_RUN))
+            .filter(|o| matches!(o.kind, ATTACK | BOMB_RUN | PASSING_SHOT | RESUMING_RUN))
             .and_then(|o| view.contact(o.target))
             .filter(|e| e.kind.building() && !e.invulnerable)
         else {
@@ -132,7 +132,7 @@ pub(super) fn coordinate(
         // Attack. Give the engine time to accept it before retrying.
         let same_target = sim.entities().attack_target_of(u.id)
             == Some(crate::sim::combat::TargetKind::Entity(target.id));
-        if state.orders[&u.id].kind == ATTACK && lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
+        if matches!(state.orders[&u.id].kind, ATTACK | BOMB_RUN) && lost_bomb_run(u.mission, same_target, frame.saturating_sub(state.orders[&u.id].frame)) {
             state.orders.remove(&u.id);
         }
         run(sim, rules, view, profiles, state, orders, u, target);
@@ -496,11 +496,54 @@ fn slow_free_flying_bombers_scatter_ground_units() {
     assert!(!bomb_drop(&gun));
 }
 
-/// Estimate exposure to one bomb, allowing for armor and splash falloff.
 // A cell shot replaces the engine mission. Remember the building until
 // the bomber clears the contact, even if the gun moves between thinks.
 const RESUMING_RUN: u8 = 33;
 const PASSING_SHOT: u8 = 34;
+// Only a building attack cleared by run() may be restored between thinks.
+// A deliberate passing shot or a friendly-fire stop must run its course.
+const BOMB_RUN: u8 = 41;
+
+pub(in crate::sim::vera_commander) fn restore_runs(
+    sim: &Simulation,
+    owner: InternedId,
+    groups: &mut Vec<Vec<crate::sim::command::CommandEnvelope>>,
+) {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::CommandEnvelope;
+    let Some(state) = sim.houses().get(&owner).and_then(|h| h.vera_commander()) else { return };
+    let entities = sim.entities();
+    for (&id, order) in &state.army.orders {
+        if !matches!(order.kind, BOMB_RUN | RESUMING_RUN)
+            || sim.session().battle_frame() == order.frame
+        {
+            continue;
+        }
+        // Retaliation replaces the target without changing the Attack
+        // mission. Do not interfere with a move, stop or ground shot.
+        let Some(TargetKind::Entity(actual)) = entities.attack_target_of(id) else { continue };
+        if actual == order.target
+            || !entities.mission(id).is_some_and(|m| m.effective().known() == Some(MissionType::Attack))
+            || !entities.get_if_object_alive(id).is_some_and(|u| u.owner() == owner)
+            || crate::sim::commander_bridge::in_team(sim, id)
+        {
+            continue;
+        }
+        let Some(goal) = entities.get_if_object_alive(order.target) else { continue };
+        if goal.category() != EntityCategory::Structure || goal.owner() == owner
+            || !sim.houses().get(&goal.owner()).is_some_and(|h| !h.multiplay_passive() && !h.is_defeated())
+            || sim.house_alliances().is_allied(sim.interner(), owner, goal.owner())
+            || crate::sim::superweapon::invulnerability::is_invulnerable(
+                goal.invulnerability(), sim.session().binary_frame())
+        {
+            continue;
+        }
+        groups.push(vec![CommandEnvelope::new(owner, sim.session().tick(),
+            Command::Attack { attacker_id: id, target_id: order.target })]);
+    }
+}
+
 
 /// Keep the building as the mission even when taking a passing shot.
 #[allow(clippy::too_many_arguments)]
@@ -581,16 +624,14 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
         if spent {
             if actual == Some(goal.id) {
                 if passing.is_none() {
-                    state.orders.get_mut(&u.id).unwrap().kind = ATTACK;
+                    state.orders.get_mut(&u.id).unwrap().kind = BOMB_RUN;
                 }
                 return;
             }
             state.orders.remove(&u.id);
         }
-        orders.attack(state, &[u], goal);
-        if spent && passing.is_some() && let Some(order) = state.orders.get_mut(&u.id) {
-            order.kind = RESUMING_RUN;
-        }
+        let kind = if spent && passing.is_some() { RESUMING_RUN } else { BOMB_RUN };
+        orders.issue_attack_kind(state, &[u], kind, goal.id);
     }
 }
 
@@ -615,6 +656,7 @@ fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
         let mut state=ArmyState::default();
         run(&sim,r,&view,&ps,&mut state,&mut orders,&u,&goal);
         assert_eq!(state.orders[&u.id].target,goal.id);
+        assert_eq!(state.orders[&u.id].kind, if shot { PASSING_SHOT } else { BOMB_RUN });
         assert_eq!(orders.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})),shot);
 
         if shot {
@@ -629,4 +671,51 @@ fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
             assert!(!next.groups().iter().flatten().any(|c|matches!(c.payload, Command::ForceAttackCell{..})));
         }
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn only_an_interrupted_bomb_run_reasserts_the_hostile_building() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::combat::TargetKind;
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::mission::MissionId;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    let id = sim.spawn_object("ZEP", "Russians", 33, 30, 64, rules).unwrap();
+    let gun = sim.spawn_object("FV", "Americans", 34, 32, 64, rules).unwrap();
+    let goal = sim.spawn_object("GACNST", "Americans", 50, 50, 64, rules).unwrap();
+    sim.entities_mut_for_test().mission_mut_for_test(id).unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+    let check = |sim: &mut Simulation, kind, current, expected| {
+        sim.vera_commander_mut(owner).unwrap().army.orders.insert(id,
+            LastOrder { kind, target: goal, frame: 1 });
+        sim.entities_mut_for_test().attack_target_mut_for_test(id).unwrap()
+            .set_for_test(Some(current));
+        let mut groups = Vec::new();
+        restore_runs(sim, owner, &mut groups);
+        assert_eq!(groups.len(), usize::from(expected));
+        if expected {
+            assert!(matches!(groups[0][0].payload, Command::Attack {
+                attacker_id, target_id
+            } if attacker_id == id && target_id == goal));
+        }
+    };
+    check(&mut sim, BOMB_RUN, TargetKind::Entity(gun), true);
+    check(&mut sim, RESUMING_RUN, TargetKind::Entity(gun), true);
+    check(&mut sim, BOMB_RUN, TargetKind::Entity(goal), false);
+    check(&mut sim, PASSING_SHOT, TargetKind::Entity(gun), false);
+    check(&mut sim, ATTACK, TargetKind::Entity(gun), false);
+    check(&mut sim, BOMB_RUN, TargetKind::Cell(34, 32), false);
+    sim.house_alliances_mut_for_test()
+        .insert("RUSSIANS".into(), ["AMERICANS".into()].into());
+    check(&mut sim, BOMB_RUN, TargetKind::Entity(gun), false);
 }
