@@ -954,6 +954,19 @@ pub(super) fn prepare_draw(
     })
 }
 
+/// Translate a store on the 256-wide surface to the validated output crop.
+/// A row carry has already happened in the linear address.
+#[inline]
+pub(super) fn crop_index([_, _, x, y, w, h]: [i32; 6], address: u16) -> Option<usize> {
+    let col = i32::from(address & 255) - x;
+    let row = i32::from(address >> 8) - y;
+    if (0..w).contains(&col) && (0..h).contains(&row) {
+        Some((row * w + col) as usize)
+    } else {
+        None
+    }
+}
+
 impl PreparedDraw {
     /// Extract the native crop after completing the fixed 256x256 draw. A
     /// large/malformed crop is rejected; addressing inside the draw wraps as
@@ -974,28 +987,27 @@ impl PreparedDraw {
     /// The draw's picture rasterized on the CPU; `hd` also makes its
     /// [`super::VxlHd`] picture.
     pub fn render_cpu(&self, hd: bool) -> Option<super::VxlSprite> {
-        let mut visibility = vec![0u8; 65536];
-        let mut depth = vec![f32::NEG_INFINITY; 65536];
+        if !crop_fits(self.rect) {
+            return None;
+        }
+        let [offset_x, offset_y, _, _, width, height] = self.rect;
+        let mut palette_indices = vec![0; (width * height) as usize];
+        let mut depth = vec![f32::NEG_INFINITY; palette_indices.len()];
         for write in &self.writes {
-            let index = usize::from(write.address);
-            visibility[index] = write.color;
+            let Some(index) = crop_index(self.rect, write.address) else {
+                continue;
+            };
+            palette_indices[index] = write.color;
             depth[index] = if write.color == 0 {
                 f32::NEG_INFINITY
             } else {
                 write.depth
             };
         }
-        let palette_indices = self.crop_indices(&visibility)?;
-        let [offset_x, offset_y, x, y, width, height] = self.rect;
-        let mut cropped_depth = Vec::with_capacity(palette_indices.len());
-        for row in y..y + height {
-            let start = (row * 256 + x) as usize;
-            cropped_depth.extend_from_slice(&depth[start..start + width as usize]);
-        }
         let hd = hd.then(|| std::sync::Arc::new(self.render_hd()));
         Some(super::VxlSprite {
             palette_indices,
-            depth: cropped_depth,
+            depth,
             width: width as u32,
             height: height as u32,
             offset_x: offset_x as f32,
@@ -1004,45 +1016,38 @@ impl PreparedDraw {
         })
     }
 
-    /// VERA's HD art voxels ([`super::VxlHd`]): the same stores in the same
-    /// order on a 512-square buffer, each two by two pixels at its half
-    /// pixel, cropped to twice this draw's crop.
+    /// Paint straight into the doubled crop. A half-pixel store outside
+    /// its top or left edge can still cover samples inside it, so clip
+    /// the four samples independently of the native pass.
     fn render_hd(&self) -> super::VxlHd {
-        const SIDE: usize = 512;
-        let mut visibility = vec![0u8; SIDE * SIDE];
-        let mut depth = vec![f32::NEG_INFINITY; SIDE * SIDE];
+        let [_, _, left, top, width, height] = self.rect;
+        let (width, height) = (2 * width, 2 * height);
+        let mut palette_indices = vec![0; (width * height) as usize];
+        let mut depth = vec![f32::NEG_INFINITY; palette_indices.len()];
         for write in &self.writes {
-            let x = usize::from(write.address & 0xff) * 2 + usize::from(write.half & 1);
-            let y = usize::from(write.address >> 8) * 2 + usize::from(write.half >> 1);
+            let x = (i32::from(write.address & 255) - left) * 2 + i32::from(write.half & 1);
+            let y = (i32::from(write.address >> 8) - top) * 2 + i32::from(write.half >> 1);
             let z = if write.color == 0 {
                 f32::NEG_INFINITY
             } else {
                 write.depth
             };
-            for (px, py) in [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)] {
-                if px < SIDE && py < SIDE {
-                    visibility[py * SIDE + px] = write.color;
-                    depth[py * SIDE + px] = z;
+            for row in [y, y + 1] {
+                if !(0..height).contains(&row) {
+                    continue;
+                }
+                for col in [x, x + 1] {
+                    if (0..width).contains(&col) {
+                        let i = (row * width + col) as usize;
+                        palette_indices[i] = write.color;
+                        depth[i] = z;
+                    }
                 }
             }
         }
-        let [_, _, x, y, width, height] = self.rect.map(|v| v.max(0) as usize);
-        let mut palette_indices = Vec::with_capacity(4 * width * height);
-        let mut cropped_depth = Vec::with_capacity(4 * width * height);
-        for row in 2 * y..2 * (y + height) {
-            let start = (row * SIDE + 2 * x).min(SIDE * SIDE);
-            let end = (start + 2 * width).min((row + 1) * SIDE).min(SIDE * SIDE);
-            palette_indices.extend_from_slice(&visibility[start..end]);
-            cropped_depth.extend_from_slice(&depth[start..end]);
-            palette_indices.resize(palette_indices.len() + (2 * width - (end - start)), 0);
-            cropped_depth.resize(
-                cropped_depth.len() + (2 * width - (end - start)),
-                f32::NEG_INFINITY,
-            );
-        }
         super::VxlHd {
             palette_indices,
-            depth: cropped_depth,
+            depth,
         }
     }
 }
@@ -1051,6 +1056,73 @@ impl PreparedDraw {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn cropped_paint_matches_full_surface_at_edges_and_after_erases() {
+        let mut draw = PreparedDraw {
+            writes: Vec::new(),
+            rect: [0, 0, 0, 0, 256, 256],
+            depth_map: None,
+        };
+        for address in 0..=u16::MAX {
+            draw.writes.push(PaintWrite {
+                address,
+                color: (address % 254 + 1) as u8,
+                depth: f32::from(address),
+                half: ((address & 1) | ((address >> 7) & 2)) as u8,
+            });
+        }
+        // A later zero clears depth too, including where only the far
+        // half of the store reaches into the upper-left corner of a crop.
+        draw.writes.push(PaintWrite {
+            address: 3 * 256 + 5,
+            color: 0,
+            depth: 17.0,
+            half: 3,
+        });
+        let whole = draw.render_cpu(true).unwrap();
+        let full_hd = whole.hd.unwrap();
+        for [x, y, w, h] in [
+            [0, 0, 1, 1],
+            [6, 4, 7, 19],
+            [255, 255, 1, 1],
+            [1, 99, 255, 157],
+        ] {
+            draw.rect = [-3, 2, x, y, w, h];
+            let crop = draw.render_cpu(true).unwrap();
+            let hd = crop.hd.unwrap();
+            let plain = draw.render_cpu(false).unwrap();
+            assert!(plain.hd.is_none());
+            assert_eq!(plain.palette_indices, crop.palette_indices);
+            assert_eq!(plain.depth, crop.depth);
+            for (scale, colors, depths, source, z) in [
+                (
+                    1,
+                    &crop.palette_indices,
+                    &crop.depth,
+                    &whole.palette_indices,
+                    &whole.depth,
+                ),
+                (
+                    2,
+                    &hd.palette_indices,
+                    &hd.depth,
+                    &full_hd.palette_indices,
+                    &full_hd.depth,
+                ),
+            ] {
+                let width = (scale * w) as usize;
+                for row in 0..scale * h {
+                    let at = ((scale * y + row) * 256 * scale + scale * x) as usize;
+                    let start = row as usize * width;
+                    assert_eq!(colors[start..start + width], source[at..at + width]);
+                    assert_eq!(depths[start..start + width], z[at..at + width]);
+                }
+            }
+        }
+        draw.rect = [0, 0, 255, 255, 1, 2];
+        assert!(draw.render_cpu(true).is_none());
+    }
 
     #[test]
     fn hd_picture_places_each_store_on_its_half_pixel() {
