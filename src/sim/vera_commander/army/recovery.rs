@@ -31,6 +31,30 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     hp > 0 && hp < max && (resting || hp * 100 <= threshold)
 }
 
+// A shore launcher may outrange the weapon that actually engages a ship.
+fn support_range(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen)
+    -> Option<i32> {
+    use crate::sim::combat::{TargetKind, combat_weapon};
+    let ent = sim.entities().get(ship.id)?;
+    let ty = sim.interner().object_type(ship.type_id, rules)?;
+    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(ship.id)?, ty);
+    let (_, selected) = combat_weapon::select_weapon_against_in_query(
+        rules,
+        ent,
+        ty,
+        &facts,
+        Some(&TargetKind::Entity(enemy.id)),
+        sim.entities(),
+        sim.terrain_objects(),
+        sim.overlay_grid(),
+        sim.session().binary_frame(),
+        sim.interner(),
+        sim.resolved_terrain().map(crate::map::resolved_terrain::NativeCellQuery::canonical).as_ref(),
+        Some(sim.house_alliances()),
+    )?;
+    Some(selected?.weapon.range_leptons / 256)
+}
+
 // A coordinated strike can afford to take another volley. Never press
 // on if even a short turn under the current fire would leave no way out.
 fn supported_hull(hp: i32, full: i32, incoming: i64, escorts: usize, attackers: usize) -> bool {
@@ -502,7 +526,11 @@ pub(super) fn pull_back(
                     && distance_sq(u.cell, s.cell) <= 12 * 12
                     && profiles.get(s.type_id).is_some_and(|gun| gun.hits_ships && s.hp > gun.hp / 3
                         && threats.iter().any(|(e, target)| gun.rate_vs(target) > 0
-                            && distance_sq(s.cell, e.cell) <= (gun.ground_range.clamp(1, 24) + 3).pow(2))))
+                            && counterbattery::same_sea(sim, s.cell, u.cell)
+                            && counterbattery::same_sea(sim, s.cell, e.cell)
+                            && support_range(sim, rules, s, e)
+                                .is_some_and(|reach| reach > 0
+                                    && distance_sq(s.cell, e.cell) <= (reach.min(24) + 3).pow(2)))))
                     .count();
                 if supported_hull(u.hp, p.hp, incoming, escorts, threats.len()) {
                     continue;
