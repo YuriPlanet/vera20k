@@ -49,6 +49,7 @@ mod claims;
 mod cooperation;
 mod formation;
 mod fronts;
+pub(super) mod oil_post;
 mod primary;
 #[cfg(all(test, tests_sim_commander))]
 use formation::gather;
@@ -1435,11 +1436,17 @@ pub(crate) fn think_keeping(
     state
         .unreachable
         .retain(|id| memory.objects.contains_key(id));
-    let resting = if tuning.next_gen {
+    let mut resting = if tuning.next_gen {
         recovery::pull_back(sim, rules, view, profiles, state, orders)
     } else {
         BTreeSet::new()
     };
+    let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
+        crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
+    });
+    if let Some(posts) = &posts {
+        oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
+    }
     if tuning.next_gen {
         charge_defenses(sim, view, profiles, state, orders);
     }
@@ -1764,9 +1771,14 @@ pub(crate) fn think_keeping(
     if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
         state.rally = rally;
     }
+    // Keep the post's local rally separate from the army's common rally.
+    let post_rally = posts.as_ref().filter(|posts| {
+        !sim.uses_per_factory_commands(rules, view.owner) && oil_post::has_home(view, profiles, posts)
+    });
     let producers: Vec<u64> = view
         .own
         .iter()
+        .filter(|b| post_rally.is_none_or(|p| !oil_post::local(p, profiles, b)))
         .filter(|object| {
             profiles.get(object.type_id).is_some_and(|p| {
                 matches!(
