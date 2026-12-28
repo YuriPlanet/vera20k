@@ -525,23 +525,13 @@ fn a_driven_house_s_calmed_tank_guards() {
         };
         let (_, tank, _) = spawn_for_computer(&mut scene, "HTNK");
         let _ = computer_claimed(&mut scene, claim);
-        let berserk = scene
+        scene
             .runtime
             .simulation
             .entities_mut_for_test()
-            .get_mut(tank)
-            .expect("the tank")
-            .berserk_mut();
-        berserk.set_active_for_test(true);
-        berserk.set_timer_for_test(30);
+            .set_berserk_for_test(tank, crate::sim::combat::BerserkState::for_test(true, 30));
         let mut frames = 0;
-        while scene
-            .sim()
-            .entities()
-            .get(tank)
-            .is_some_and(|tank| tank.berserk().is_active())
-            && frames < 120
-        {
+        while scene.sim().entities().berserk_is_active(tank) && frames < 120 {
             scene.tick();
             frames += 1;
         }

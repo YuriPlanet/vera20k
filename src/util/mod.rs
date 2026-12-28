@@ -51,6 +51,7 @@ pub mod lzo;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod match_rejoin;
 pub mod mod_actions;
+pub mod mod_library;
 pub mod mod_package;
 pub mod multi_mod_manifest;
 pub mod native_ballistics;

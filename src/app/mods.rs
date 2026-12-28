@@ -203,9 +203,12 @@ pub struct Mods {
     /// In-progress ordered list of enabled mod folders while the Mods page is
     /// open in Multi-Mod Mode.
     multi_draft: Option<Vec<String>>,
-    /// The Mods page's rows while it is open (`App::open_mods_page`): what
-    /// `Mods` held when it opened. Its list holds the row picked.
+    /// The Mods page's rows while it or Get Mods is open
+    /// (`App::open_mods_page`): what `Mods` held when it opened. Its list
+    /// holds the row picked.
     page: Option<Vec<Listed>>,
+    /// The Get Mods page's own list.
+    library: crate::app::mod_library::ModLibrary,
     /// The page's Check Files, from its button to its last box.
     files_check: Option<crate::app::mod_files::PageCheck>,
     /// Android: the page's name dialog while it is up (`App::open_name_dialog`).
@@ -358,6 +361,14 @@ impl Mods {
 
     pub fn set_page(&mut self, page: Option<Vec<Listed>>) {
         self.page = page;
+    }
+
+    pub fn library(&self) -> &crate::app::mod_library::ModLibrary {
+        &self.library
+    }
+
+    pub fn library_mut(&mut self) -> &mut crate::app::mod_library::ModLibrary {
+        &mut self.library
     }
 
     pub fn take_files_check(&mut self) -> Option<crate::app::mod_files::PageCheck> {
@@ -747,6 +758,9 @@ pub fn resources_for(
 pub struct Listed {
     /// The folder's name in `Mods`; `None` is the original game.
     pub folder: Option<String>,
+    /// `mod.ini`'s `Name=` and `Version=`, which tell a mod of the library.
+    pub name: Option<String>,
+    pub version: Option<String>,
     /// `mod.ini`'s `Name=` and `Version=`, else the folder's name. Empty for
     /// the original game: [`Listed::title`] names it in the language in use.
     title: String,
@@ -764,6 +778,20 @@ impl Listed {
         match self.folder {
             Some(_) => self.title.as_str().into(),
             None => crate::i18n::tr("VERA:NoMod").into(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(name: &str, version: &str) -> Self {
+        Self {
+            folder: Some(name.into()),
+            name: Some(name.into()),
+            version: Some(version.into()),
+            title: format!("{name} {version}"),
+            author: None,
+            about: None,
+            terms: None,
+            needs: None,
         }
     }
 
@@ -794,6 +822,8 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
             Some(Listed {
                 title: info.title(&folder),
                 folder: Some(folder),
+                name: info.name,
+                version: info.version,
                 author: info.author,
                 about: info.about,
                 terms: info.terms,
@@ -807,6 +837,8 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
     mods.sort_by_cached_key(|listed| listed.title.to_lowercase());
     let original = Listed {
         folder: None,
+        name: None,
+        version: None,
         title: String::new(),
         author: None,
         about: None,
@@ -1694,6 +1726,8 @@ mod tests {
     fn multi_draft_toggle_reorder_clear_and_row_ordering() {
         let mk = |folder: &str, title: &str, needs: Option<&str>| Listed {
             folder: Some(folder.into()),
+            name: None,
+            version: None,
             title: title.into(),
             author: None,
             about: None,
@@ -1703,6 +1737,8 @@ mod tests {
         let installed = vec![
             Listed {
                 folder: None,
+                name: None,
+                version: None,
                 title: String::new(),
                 author: None,
                 about: None,

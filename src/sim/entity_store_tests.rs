@@ -388,6 +388,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed rocking.
                     None,
+                    // This store never installed berserk.
+                    crate::sim::combat::BerserkState::CALM,
                 ),
             )
         })
@@ -2113,4 +2115,232 @@ fn rocking_materialising_writers_and_stored_only_angle() {
     // Absent ids do nothing.
     store.set_vel_forwards_native(42, NativeF32Bits::POSITIVE_ZERO);
     assert!(!store.contains(42));
+}
+
+#[test]
+fn berserk_interleaved_calm_active_inactive_nonzero_and_middle_insert() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.berserk(1), BerserkState::CALM);
+    assert_eq!(store.berserk(5), BerserkState::CALM);
+    assert_eq!(store.berserk(42), BerserkState::CALM, "absent reads as CALM");
+    assert!(!store.berserk_is_active(1));
+    assert!(!store.berserk_is_active(42));
+    assert!(!store.set_berserk_for_test(42, BerserkState::for_test(true, 1)));
+
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    assert!(store.set_berserk_for_test(5, BerserkState::for_test(false, -5)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert!(store.berserk_is_active(1));
+    assert_eq!(store.berserk(5), BerserkState::for_test(false, -5));
+    assert_ne!(store.berserk(5), BerserkState::CALM, "inactive nonzero is not CALM");
+    assert!(!store.berserk_is_active(5));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 3)));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(true, 3));
+    assert_eq!(store.berserk(5), BerserkState::for_test(false, -5));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.berserk_at(slot), BerserkState::for_test(true, 3));
+    assert!(store.berserk_is_active_at(slot));
+    assert!(!store.berserk_is_active_at(store.slot_of(5).unwrap()));
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.berserk(), BerserkState::for_test(true, 3));
+}
+
+#[test]
+fn berserk_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 20)));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(false, -7)));
+    assert!(store.set_berserk_for_test(4, BerserkState::for_test(true, 40)));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.berserk(2), BerserkState::CALM, "replace resets to CALM");
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+
+    // Leave a hole before both a dormant timer and an active effect.
+    assert!(store.apply_psychedelic(2, 7, true));
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert!(store.slot_ids().contains(&2));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+
+    store.insert(make_entity(2));
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+}
+
+#[test]
+fn berserk_clone_is_independent() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    let mut clone = store.clone();
+    assert!(clone
+        .set_berserk_for_test(1, BerserkState::for_test(false, -4)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(clone.berserk(1), BerserkState::for_test(false, -4));
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert_eq!(clone.berserk(2), BerserkState::CALM);
+}
+
+#[test]
+fn berserk_round_trip_calm_active_inactive_nonzero_without_attachments() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // 1 stays CALM.
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 30)));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(false, -17)));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.berserk(1), BerserkState::CALM);
+    assert_eq!(restored.berserk(2), BerserkState::for_test(true, 30));
+    assert_eq!(restored.berserk(3), BerserkState::for_test(false, -17));
+    assert_ne!(restored.berserk(3), BerserkState::CALM);
+    // A berserk-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn berserk_apply_psychedelic_wakes_on_calm_write() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+
+    // A write that leaves CALM still wakes, like the old get_mut hand-out.
+    assert!(store.apply_psychedelic(1, 0, false));
+    assert_eq!(store.berserk(1), BerserkState::CALM);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+
+    let hand_outs = store.hand_outs();
+    assert!(!store.apply_psychedelic(42, 10, true), "absent id: no wake");
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    assert!(store.apply_psychedelic(1, 10, true));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert!(store.berserk_is_active(1));
+}
+
+#[test]
+fn berserk_phobos_nonpositive_write_keeps_active_flag() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+
+    // Inactive actor acquires a nonzero timer; `active` stays false.
+    assert!(store.apply_psychedelic(1, -5, false));
+    assert_eq!(store.berserk(1), BerserkState::for_test(false, -5));
+    assert!(!store.berserk_is_active(1));
+
+    // An already-active actor keeps its flag on a nonpositive write.
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 10)));
+    assert!(store.apply_psychedelic(2, -3, false));
+    assert_eq!(store.berserk(2), BerserkState::for_test(true, -3));
+    assert!(store.berserk_is_active(2));
+    assert!(store.apply_psychedelic(2, 0, false));
+    assert_eq!(store.berserk(2), BerserkState::for_test(true, 0));
+}
+
+#[test]
+fn berserk_refresh_replaces_the_timer_and_nonpositive_active_timers_expire() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    assert!(store.apply_psychedelic(1, 8, true));
+    assert!(store.apply_psychedelic(1, 2, true));
+    assert!(!store.count_down_berserk(1));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 1));
+    assert!(store.count_down_berserk(1));
+    for timer in [0, -3] {
+        assert!(store.apply_psychedelic(1, 8, true));
+        assert!(store.apply_psychedelic(1, timer, false));
+        assert!(store.count_down_berserk(1));
+        assert_eq!(store.berserk(1), BerserkState::CALM);
+    }
+    assert!(!store.get(1).unwrap().has_attachments());
+}
+
+#[test]
+fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+
+    // Inactive (including inactive-nonzero) countdown wakes nothing.
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(false, -5)));
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(false, 9)));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.count_down_berserk(1));
+    assert!(!store.count_down_berserk(2));
+    assert!(!store.count_down_berserk(42), "absent: no wake");
+    assert_eq!(store.hand_outs(), hand_outs, "inactive countdown hands nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    assert_eq!(store.sleeps_until(2), Some((50, 0)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(false, -5), "timer untouched");
+    assert_eq!(store.berserk(2), BerserkState::for_test(false, 9), "timer untouched");
+
+    // Active countdown wakes and decrements.
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 3)));
+    store.sleep_until(3, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.count_down_berserk(3));
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(3), None);
+    assert_eq!(store.berserk(3), BerserkState::for_test(true, 2));
+
+    // Expiry resets to CALM.
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
+    assert!(store.count_down_berserk(3));
+    assert_eq!(store.berserk(3), BerserkState::CALM);
 }

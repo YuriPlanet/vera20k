@@ -301,10 +301,14 @@ fn commit_psychedelic(
         duration: value,
         activates: true,
     });
-    let target = entities.get_mut(event.target_id)?;
-    target
-        .berserk_mut()
-        .apply_psychedelic(transition.duration, transition.activates);
+    if !entities.apply_psychedelic(
+        event.target_id,
+        transition.duration,
+        transition.activates,
+    ) {
+        return None;
+    }
+    let target = entities.get(event.target_id)?;
     let hostile = hostile_source(alliances, interner, event, target.owner(), source_owner);
     Some(ReceiverHealthCommit {
         positive_postlude: Some((value, true, hostile)),
@@ -750,11 +754,3 @@ pub(super) fn commit_receiver_health(
     )?;
     Some(commit)
 }
-
-/// Accepted Psychedelic-warhead state owned by TechnoClass: the berserk byte
-/// (`Techno+0x298`) and its time, the signed dword at `+0x29C`. The receiver's
-/// Psychedelic arm starts it ([`Self::start`]) and `TechnoClass::AI_Update`
-/// counts it down ([`Self::count_down`]).
-///
-#[cfg(test)]
-pub use vera20k_sim_world::sim::combat::BerserkState;

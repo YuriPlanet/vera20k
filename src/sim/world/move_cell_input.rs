@@ -397,7 +397,7 @@ pub fn cell_move_action_with(
         id,
         rules,
     );
-    let mut action = if entity.berserk().is_active()
+    let mut action = if entities.berserk_is_active(id)
         || status.is_warped_out()
         || entity.is_warping_in()
         || !controllable
@@ -1048,7 +1048,7 @@ pub fn cell_attack_rung_admits_with(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
-    if entity.berserk().is_active()
+    if entities.berserk_is_active(id)
         || status.is_warped_out()
         || entity.is_warping_in()
         || !control.can_order(entity.owner())
@@ -2531,7 +2531,7 @@ pub fn object_move_click_with(
         },
         MoveAction::Move => false,
     };
-    if refused || entity.berserk().is_active() {
+    if refused || entities.berserk_is_active(id) {
         return Ok(None);
     }
     let map = click_map(

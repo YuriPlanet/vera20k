@@ -2151,7 +2151,7 @@ pub(crate) fn greatest_threat(
         cells: occupancy,
         healer,
         engineer: attacker.category.is_infantry() && attacker_obj.engineer,
-        berserk: scanner.has_attachments() && scanner.berserk().is_active(),
+        berserk: entities.berserk_is_active_at(scanner_slot),
         psycho: attacker.category.is_infantry()
             && scanner
                 .infantry

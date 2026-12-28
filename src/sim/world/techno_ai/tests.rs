@@ -573,13 +573,17 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
             .register(crate::sim::house_state::HouseState::new(
                 soviet, 0, None, human, 0, 10,
             ));
-        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
-        let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
-        hot.mission_mut().apply_test_fixture(fixture);
-        hot.attack_target_mut()
-            .set_for_test(Some(TargetKind::Entity(2)));
-        actor.berserk_mut().set_active_for_test(true);
-        actor.berserk_mut().set_timer_for_test(2);
+        {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
+            hot.mission_mut().apply_test_fixture(fixture);
+            hot.attack_target_mut()
+                .set_for_test(Some(TargetKind::Entity(2)));
+        }
+        sim.substrate.entities.set_berserk_for_test(
+            1,
+            crate::sim::combat::BerserkState::for_test(true, 2),
+        );
         let step = |sim: &mut Simulation| {
             berserk_step(
                 &mut sim.substrate.entities,
@@ -597,10 +601,11 @@ fn a_berserk_object_calms_down_when_its_time_runs_out() {
                 &rules,
             );
             sim.apply_call_follow_ups_for_test(&rules);
-            let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+            let (_actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+            let berserk = sim.substrate.entities.berserk(1);
             (
-                actor.berserk().is_active(),
-                actor.berserk().timer(),
+                berserk.is_active(),
+                berserk.timer(),
                 actor_hot.attack_target().target().is_some(),
                 actor_hot.mission().queued().known(),
             )
@@ -651,11 +656,15 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
                 Status::Ok
             );
         }
-        let (actor, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
-        let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
-        hot.mission_mut().apply_test_fixture(fixture);
-        actor.berserk_mut().set_active_for_test(true);
-        actor.berserk_mut().set_timer_for_test(1);
+        {
+            let (_, mut hot) = sim.substrate.entities.hot_slot_mut_for_test(1).unwrap();
+            let fixture = fixture_with_current(&hot.mission(), MissionType::Move);
+            hot.mission_mut().apply_test_fixture(fixture);
+        }
+        sim.substrate.entities.set_berserk_for_test(
+            1,
+            crate::sim::combat::BerserkState::for_test(true, 1),
+        );
         berserk_step(
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -672,8 +681,11 @@ fn a_module_driven_berserk_object_calms_down_into_guard() {
             &rules,
         );
         sim.apply_call_follow_ups_for_test(&rules);
-        let (actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
-        assert!(!actor.berserk().is_active(), "claim {claim:#b}");
+        let (_actor, actor_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+        assert!(
+            !sim.substrate.entities.berserk_is_active(1),
+            "claim {claim:#b}"
+        );
         assert_eq!(
             actor_hot.mission().queued().known(),
             Some(calm),

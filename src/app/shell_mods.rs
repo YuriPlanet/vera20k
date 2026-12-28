@@ -26,6 +26,7 @@ use crate::ui::movies_credits_shell::{
     family_list_node, family_list_selected, find_family_list, set_family_list,
 };
 use crate::ui::shell::controller::DialogController;
+use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
 use crate::util::time::Instant;
@@ -35,15 +36,19 @@ use crate::util::time::Instant;
 pub enum ModsAction {
     /// Slide the Mods page out, close it, and reopen launcher Options.
     BackToOptions,
+    /// Slide the Mods page out and open Get Mods.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    GetMods,
 }
 
-fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Listed> {
+pub(super) fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Listed> {
     game_config
         .map(|config| crate::app::mods::installed(&config.paths))
         .unwrap_or_default()
 }
 
-/// Open the Mods page with what `Mods` holds now and the in-use row selected.
+/// Open the Mods page with what `Mods` holds now and the in-use row selected,
+/// or the mod Get Mods has just added.
 pub fn open_mods_page(
     game_config: Option<&GameConfig>,
     gpu: &GpuContext,
@@ -90,6 +95,9 @@ pub fn open_mods_page_for(
     }
     super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::Mods, mods_shell::DIALOG);
     mods_sync(gpu, mods, dialogs, shell_layout);
+    if let Some(folder) = mods.library_mut().take_added() {
+        select_installed_mod(game_config, false, mods, dialogs, &folder);
+    }
 }
 
 /// The row the page's list has selected.
@@ -146,10 +154,21 @@ fn update_mods_list(
     selected: Option<usize>,
     reveal: bool,
 ) {
-    let Some(rows) = mods.page().map(<[_]>::len) else {
-        return;
-    };
-    let Some(node) = find_family_list(dialogs, mods_shell::DIALOG) else {
+    if let Some(rows) = mods.page().map(<[_]>::len) {
+        update_list(dialogs, mods_shell::DIALOG, rows, selected, reveal);
+    }
+}
+
+/// The list of `dialog` now has `rows`, with `selected` picked: in sight when
+/// `reveal`, else the list stays where it is.
+pub(super) fn update_list(
+    dialogs: &mut DialogController,
+    dialog: DialogResourceId,
+    rows: usize,
+    selected: Option<usize>,
+    reveal: bool,
+) {
+    let Some(node) = find_family_list(dialogs, dialog) else {
         return;
     };
     let gui = dialogs.gui_mut();
@@ -173,6 +192,10 @@ fn update_mods_list(
     }
 }
 
+fn multi_nodes() -> vera20k_gui::NodeSpec {
+    mods_shell::nodes_for(true)
+}
+
 fn mods_sync(
     gpu: &GpuContext,
     mods: &Mods,
@@ -189,17 +212,38 @@ fn mods_sync(
         };
         (rows.len(), selected)
     });
-    dialogs.ensure_active(mods_shell::DIALOG);
+    sync_list(
+        dialogs,
+        mods_shell::DIALOG,
+        if multi_mod {
+            multi_nodes
+        } else {
+            mods_shell::nodes
+        },
+        &layout,
+        in_use,
+    );
+    layout
+}
+
+/// Bring `dialog` up at `layout`, with the list of its `rows`: their count
+/// and the one a new list has picked.
+pub(super) fn sync_list(
+    dialogs: &mut DialogController,
+    dialog: DialogResourceId,
+    nodes: fn() -> vera20k_gui::NodeSpec,
+    layout: &ModsLayout,
+    rows: Option<(usize, Option<usize>)>,
+) {
+    dialogs.ensure_active(dialog);
     dialogs.set_scale(layout.page.scale);
-    if let Some((rows, selected)) = in_use {
-        if let Some(root) = dialogs.root_in(mods_shell::DIALOG) {
-            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, || {
-                mods_shell::nodes_for(multi_mod)
-            });
+    if let Some((rows, selected)) = rows {
+        if let Some(root) = dialogs.root_in(dialog) {
+            crate::ui::shell::page::ensure_built(dialogs.gui_mut(), root, nodes);
         }
-        let built = find_family_list(dialogs, mods_shell::DIALOG).is_none();
+        let built = find_family_list(dialogs, dialog).is_none();
         let list = (rows, selected, 0);
-        let node = family_list_node(dialogs, mods_shell::DIALOG, layout.list, list);
+        let node = family_list_node(dialogs, dialog, layout.list, list);
         if let Some(node) = node {
             let id = vera20k_gui::Value::Int(mods_shell::LIST_ID);
             let gui = dialogs.gui_mut();
@@ -209,7 +253,6 @@ fn mods_sync(
             let _ = dialogs.gui_mut().ensure_row_visible(node, row);
         }
     }
-    layout
 }
 
 pub fn handle_mods_wheel(
@@ -220,7 +263,12 @@ pub fn handle_mods_wheel(
     lines: f32,
 ) {
     mods_sync(gpu, mods, dialogs, shell_layout);
-    let Some(node) = find_family_list(dialogs, mods_shell::DIALOG) else {
+    wheel_list(dialogs, mods_shell::DIALOG, lines);
+}
+
+/// The wheel anywhere on `dialog` moves its list.
+pub(super) fn wheel_list(dialogs: &mut DialogController, dialog: DialogResourceId, lines: f32) {
+    let Some(node) = find_family_list(dialogs, dialog) else {
         return;
     };
     let now = dialogs.now();
@@ -385,6 +433,8 @@ pub fn handle_mods_mouse(
             mods.multi_clear();
             reorder_multi_rows(mods, dialogs, keep.as_deref());
         }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        Some(mods_shell::GET) if !multi_mod => return Some(ModsAction::GetMods),
         #[cfg(any(
             windows,
             target_os = "macos",
@@ -806,7 +856,7 @@ pub fn open_mods_folder(
     }
 }
 
-fn open_mods_box(
+pub(super) fn open_mods_box(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
@@ -1732,6 +1782,7 @@ pub fn answer_mod_made(
     }
 }
 
+/// Close the Mods page, or Get Mods.
 pub fn close_mods_page(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -1741,6 +1792,7 @@ pub fn close_mods_page(
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
     mods.set_page(None);
     mods.clear_multi_draft();
+    mods.library_mut().close();
     chrome.set_shell_route(ShellRoute::MainMenu);
 }
 

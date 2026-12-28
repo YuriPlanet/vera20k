@@ -3366,8 +3366,7 @@ mod tests {
                 continue;
             }
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
-            unit.berserk_mut()
-                .set_active_for_test(row["berzerk"].as_bool().unwrap());
+            let berserk = row["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
@@ -3380,12 +3379,13 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             ));
-            let record = ObjectRecord::of_test_in_with_hot(
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
+                berserk,
             )
             .with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);

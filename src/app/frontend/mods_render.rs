@@ -1,6 +1,6 @@
-//! Render glue for VERA's Mods page (`ui::mods_shell`): the movie list's
-//! parts (`movies_credits_render`) and a second box under the list for what
-//! the selected mod says of itself.
+//! Render glue for VERA's Mods page (`ui::mods_shell`) and Get Mods
+//! (`ui::get_mods_shell`): the movie list's parts (`movies_credits_render`)
+//! and a second box under the list for what the selected mod says of itself.
 
 use std::borrow::Cow;
 
@@ -17,6 +17,7 @@ use crate::app::frontend::shell_cursor::ShellCursorContext;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint::{CellRow, GuiStyle, paint_gui_into};
 use crate::app::input::state::MatchInputState;
+use crate::app::mod_library::Standing;
 use crate::app::mods::{Listed, Mods};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::state::MatchPresentationState;
@@ -27,13 +28,15 @@ use crate::app::strings::Strings;
 use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
-use crate::ui::mods_shell::{self, MULTI_PAGE, PAGE};
+use crate::ui::get_mods_shell;
+use crate::ui::mods_shell::{self, MULTI_PAGE, ModsLayout, PAGE};
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
-use crate::ui::shell::menu_page;
+use crate::ui::shell::menu_page::{self, MenuPageSpec};
 use crate::ui::shell::slide::ShellFrameWave;
-use vera20k_gui::{NodeId, Prop, Value};
+use crate::util::mod_library::LibraryMod;
+use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 
 /// Row text inset from the row's left edge, as in the movie list, and from
 /// its right edge for the mark of the mod in use.
@@ -78,35 +81,219 @@ fn detail_lines(row: &Listed, in_use: bool, multi_order: Option<usize>, multi_mo
     ]
 }
 
-/// The page's statics take their texts, written only on a change: the
-/// empty folder's hint and the selected row's lines, or none.
-fn sync_texts(mods: &Mods, dialogs: &mut DialogController, selected: Option<usize>, multi_mod: bool) {
-    let dialog = PAGE.dialog;
-    let Some(root) = dialogs.root_in(dialog) else {
-        return;
+/// A download's size in MB: whole ones from 10 on, and never nothing.
+fn megabytes(bytes: u64) -> String {
+    let size = (bytes as f64 / (1024.0 * 1024.0)).max(0.1);
+    format!("{size:.*}", usize::from(size < 10.0))
+}
+
+/// [`detail_lines`] for a mod of the library.
+fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5] {
+    let size = megabytes(offered.byte_length);
+    let state = match standing {
+        Standing::Available | Standing::Newer => {
+            crate::i18n::tr_fill("VERA:GetModsSize", &[("size", &size)])
+        }
+        Standing::Installed => crate::i18n::tr("VERA:GetModsInstalled"),
+        Standing::Unplayable => {
+            let needs = offered.needs.as_deref().unwrap_or_default();
+            crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", &needs)])
+        }
     };
-    // The hint, then the five lines.
-    let mut texts: [Option<String>; 6] = Default::default();
-    let mut toggle_label: Option<String> = None;
-    if let Some(page) = mods.page() {
-        texts[0] = crate::app::mods::none_installed_hint(page);
-        if let Some(row) = selected.and_then(|selected| page.get(selected)) {
-            let order = row.folder.as_deref().and_then(|f| mods.multi_order_of(f));
-            if multi_mod {
-                toggle_label = Some(crate::i18n::tr(if order.is_some() {
-                    "VERA:ModDisable"
-                } else {
-                    "VERA:ModEnable"
-                }));
-            }
-            let lines = detail_lines(row, mods.in_use(row), order, multi_mod);
-            for (text, line) in texts[1..].iter_mut().zip(lines) {
-                *text = line;
-            }
-        } else if multi_mod {
-            toggle_label = Some(crate::i18n::tr("VERA:ModEnable"));
+    let filled = |key: &str, name: &str, text: &Option<String>| {
+        let text = text.as_ref()?;
+        Some(crate::i18n::tr_fill(key, &[(name, text)]))
+    };
+    [
+        Some(offered.title()),
+        Some(state),
+        filled("VERA:ModAuthor", "author", &offered.author),
+        offered.about.clone(),
+        filled("VERA:ModTerms", "terms", &offered.terms),
+    ]
+}
+
+fn multi_nodes() -> NodeSpec {
+    mods_shell::nodes_for(true)
+}
+
+/// One of the two pages: the Mods page lists what is installed, Get Mods what
+/// the library offers.
+#[derive(Clone, Copy)]
+struct ModsPage<'a> {
+    mods: &'a Mods,
+    library: bool,
+    multi_mod: bool,
+}
+
+impl ModsPage<'_> {
+    fn spec(self) -> &'static MenuPageSpec {
+        if self.library {
+            &get_mods_shell::PAGE
+        } else if self.multi_mod {
+            &MULTI_PAGE
+        } else {
+            &PAGE
         }
     }
+
+    fn nodes(self) -> fn() -> NodeSpec {
+        if self.library {
+            get_mods_shell::nodes
+        } else if self.multi_mod {
+            multi_nodes
+        } else {
+            mods_shell::nodes
+        }
+    }
+
+    fn layout(self, gpu: &crate::render::gpu::GpuContext, wide: bool) -> ModsLayout {
+        use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout_for};
+        if self.library {
+            get_mods_layout(gpu, wide)
+        } else {
+            mods_layout_for(gpu, wide, self.multi_mod)
+        }
+    }
+
+    /// The buttons that are dark while they have nothing to do: Use This Mod
+    /// for a selection that is nothing to change to, Check Files for the
+    /// original game, Download for a mod that is here or cannot be played.
+    fn enabled(self, dialogs: &DialogController, selected: Option<usize>) -> Vec<(u16, bool)> {
+        let mods = self.mods;
+        if self.library {
+            let can = crate::app::shell_get_mods::can_download(mods, dialogs);
+            return vec![(get_mods_shell::DOWNLOAD, can)];
+        }
+        if self.multi_mod {
+            let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
+            let multi_pos = picked_row
+                .and_then(|r| r.folder.as_deref())
+                .and_then(|f| mods.multi_order_of(f));
+            let multi_len = mods.multi_draft().map_or(0, <[String]>::len);
+            return vec![
+                (mods_shell::USE, mods.multi_has_changes()),
+                (mods_shell::CHECK, mods.picked_is_mod(selected)),
+                (
+                    mods_shell::MULTI_TOGGLE,
+                    picked_row.is_some_and(|r| {
+                        r.folder.is_some() && (multi_pos.is_some() || r.needs.is_none())
+                    }),
+                ),
+                (mods_shell::MULTI_UP, multi_pos.is_some_and(|pos| pos > 0)),
+                (
+                    mods_shell::MULTI_DOWN,
+                    multi_pos.is_some_and(|pos| pos + 1 < multi_len),
+                ),
+                (mods_shell::MULTI_CLEAR, multi_len > 0),
+            ];
+        }
+        vec![
+            (mods_shell::USE, mods.switch_to(selected).is_some()),
+            (mods_shell::CHECK, mods.picked_is_mod(selected)),
+        ]
+    }
+
+    /// What stands in an empty list, and the lines about the selected row.
+    fn texts(self, selected: Option<usize>) -> (Option<String>, [Option<String>; 5], Option<String>) {
+        let installed = self.mods.page().unwrap_or_default();
+        if self.library {
+            let library = self.mods.library();
+            let offered = selected.and_then(|row| library.mods().get(row));
+            let lines =
+                offered.map(|offered| library_lines(offered, Standing::of(offered, installed)));
+            return (library.empty_hint(), lines.unwrap_or_default(), None);
+        }
+        let row = selected.and_then(|row| installed.get(row));
+        let order = if self.multi_mod {
+            row.and_then(|r| r.folder.as_deref())
+                .and_then(|f| self.mods.multi_order_of(f))
+        } else {
+            None
+        };
+        let toggle_label = self.multi_mod.then(|| {
+            crate::i18n::tr(if order.is_some() {
+                "VERA:ModDisable"
+            } else {
+                "VERA:ModEnable"
+            })
+        });
+        let lines = row.map(|row| detail_lines(row, self.mods.in_use(row), order, self.multi_mod));
+        (
+            crate::app::mods::none_installed_hint(installed),
+            lines.unwrap_or_default(),
+            toggle_label,
+        )
+    }
+
+    /// How many rows the list has, once the page is open.
+    fn rows(self) -> Option<usize> {
+        let installed = self.mods.page()?.len();
+        Some(if self.library {
+            self.mods.library().mods().len()
+        } else {
+            installed
+        })
+    }
+
+    /// Row `index`: the mod's name, and the mark at the row's right.
+    fn row(self, index: usize) -> Option<(String, Option<String>)> {
+        let installed = self.mods.page()?;
+        if self.library {
+            let offered = self.mods.library().mods().get(index)?;
+            let mark = match Standing::of(offered, installed) {
+                Standing::Installed => crate::i18n::tr("VERA:GetModsInstalled"),
+                Standing::Newer => crate::i18n::tr("VERA:GetModsNewer"),
+                Standing::Available | Standing::Unplayable => crate::i18n::tr_fill(
+                    "VERA:GetModsRowSize",
+                    &[("size", &megabytes(offered.byte_length))],
+                ),
+            };
+            return Some((offered.title(), Some(mark)));
+        }
+        let listed = installed.get(index)?;
+        if self.multi_mod {
+            let order = listed
+                .folder
+                .as_deref()
+                .and_then(|f| self.mods.multi_order_of(f));
+            if let Some(pos) = order {
+                let label = crate::i18n::tr_fill(
+                    "VERA:ModOrderBadge",
+                    &[
+                        ("order", &(pos + 1).to_string()),
+                        ("title", &listed.title()),
+                    ],
+                );
+                let active_here = listed.folder.as_deref().is_some_and(|f| {
+                    self.mods
+                        .active_multi()
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(f))
+                });
+                let mark = active_here.then(|| crate::i18n::tr("VERA:ModInUse"));
+                return Some((label, mark));
+            }
+            return Some((
+                listed.title().into_owned(),
+                Some(crate::i18n::tr("VERA:ModDisabledState")),
+            ));
+        }
+        let in_use = self.mods.in_use(listed);
+        Some((
+            listed.title().into_owned(),
+            in_use.then(|| crate::i18n::tr("VERA:ModInUse")),
+        ))
+    }
+}
+
+/// The page's statics take their texts, written only on a change: the
+/// empty list's hint and the selected row's lines, or none.
+fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<usize>) {
+    let Some(root) = dialogs.root_in(page.spec().dialog) else {
+        return;
+    };
+    let (mut hint, mut lines, mut toggle_label) = page.texts(selected);
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
     for index in 0..count {
@@ -125,42 +312,45 @@ fn sync_texts(mods: &Mods, dialogs: &mut DialogController, selected: Option<usiz
             crate::ui::shell::page::set_if_changed(gui, child, Prop::Text, Value::Text(label));
             continue;
         }
-        let slot = match id {
-            Some(mods_shell::HINT_TEXT) => 0,
+        let text = match id {
+            Some(mods_shell::HINT_TEXT) => hint.take(),
             Some(id) => match mods_shell::DETAIL_TEXTS.iter().position(|text| *text == id) {
-                Some(line) => line + 1,
+                Some(line) => lines[line].take(),
                 None => continue,
             },
             None => continue,
         };
-        let text = Value::Text(texts[slot].take().unwrap_or_default());
+        let text = Value::Text(text.unwrap_or_default());
         crate::ui::shell::page::set_if_changed(gui, child, Prop::Text, text);
     }
 }
 
 /// Hover help for the page's status line.
-fn mods_status_key(
-    shell_controller: &DialogController,
-    page: &menu_page::MenuPageSpec,
-) -> Option<&'static str> {
-    let controller = shell_controller;
-    if controller.top_id() != Some(page.dialog) {
+fn mods_status_key(page: ModsPage, controller: &DialogController) -> Option<&'static str> {
+    let spec = page.spec();
+    if controller.top_id() != Some(spec.dialog) {
         return None;
     }
-    if family_list_hovered(shell_controller, page.dialog) {
-        return Some(mods_shell::PROMPT_KEY);
+    if family_list_hovered(controller, spec.dialog) {
+        return Some(if page.library {
+            get_mods_shell::PROMPT_KEY
+        } else {
+            mods_shell::PROMPT_KEY
+        });
     }
-    page.button(menu_page::hovered_id(controller, page.dialog)?)
+    spec.button(menu_page::hovered_id(controller, spec.dialog)?)
         .map(|button| button.tooltip_key)
 }
 
-/// Paint the Mods page. Returns `false` when the shell chrome is missing.
+/// Paint the Mods page, or Get Mods when that is `kind`. Returns `false` when
+/// the shell chrome is missing.
 pub fn render_mods_page(
     platform: &mut PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     chrome: &mut ShellChromeOwner,
     mods: &Mods,
+    kind: ShellSlideKind,
     exit_wave: Option<&ShellFrameWave>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -177,64 +367,25 @@ pub fn render_mods_page(
     if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
-    let multi_mod = mods.multi_draft().is_some();
-    let page_spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
-    let layout = crate::app::frontend::shell_layout::mods_layout_for(
-        &renderer.gpu,
-        shell_layout.wide(),
-        multi_mod,
-    );
-    let (scale, dialog) = (layout.page.scale, page_spec.dialog);
-    // Use This Mod is dark while the selection is nothing to change to, Check
-    // Files while it is the original game.
+    let library = kind == ShellSlideKind::GetMods;
+    let page = ModsPage {
+        mods,
+        library,
+        multi_mod: !library && mods.multi_draft().is_some(),
+    };
+    let spec = page.spec();
+    let layout = page.layout(&renderer.gpu, shell_layout.wide());
+    let (scale, dialog) = (layout.page.scale, spec.dialog);
     let selected = family_list_selected(dialogs, dialog);
-    let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
-    let multi_pos = picked_row
-        .and_then(|r| r.folder.as_deref())
-        .and_then(|f| mods.multi_order_of(f));
-    let multi_len = mods.multi_draft().map_or(0, <[String]>::len);
-    let enabled = [
-        (
-            mods_shell::USE,
-            if multi_mod {
-                mods.multi_has_changes()
-            } else {
-                mods.switch_to(selected).is_some()
-            },
-        ),
-        (mods_shell::CHECK, mods.picked_is_mod(selected)),
-        (
-            mods_shell::MULTI_TOGGLE,
-            multi_mod
-                && picked_row.is_some_and(|r| {
-                    r.folder.is_some() && (multi_pos.is_some() || r.needs.is_none())
-                }),
-        ),
-        (
-            mods_shell::MULTI_UP,
-            multi_mod && multi_pos.is_some_and(|pos| pos > 0),
-        ),
-        (
-            mods_shell::MULTI_DOWN,
-            multi_mod && multi_pos.is_some_and(|pos| pos + 1 < multi_len),
-        ),
-        (mods_shell::MULTI_CLEAR, multi_mod && multi_len > 0),
-    ];
+    let enabled = page.enabled(dialogs, selected);
     let rect_of = |id| layout.rect_of(id);
-    let tree = page_tree(
-        dialogs,
-        dialog,
-        || mods_shell::nodes_for(multi_mod),
-        rect_of,
-        &enabled,
-    );
+    let tree = page_tree(dialogs, dialog, page.nodes(), rect_of, &enabled);
     // Android: the name dialog's widgets; the dialog itself is drawn after
     // the page, in `shell_mods::draw_name_dialog_over`.
     #[cfg(target_os = "android")]
     crate::app::shell_mods::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs);
-    sync_texts(mods, dialogs, selected, multi_mod);
-    let status = mods_status_key(dialogs, page_spec);
-    let kind = ShellSlideKind::Mods;
+    sync_texts(page, dialogs, selected);
+    let status = mods_status_key(page, dialogs);
     let panel = page_panel_state(
         shell_art,
         chrome,
@@ -250,7 +401,7 @@ pub fn render_mods_page(
     // As for the movie list: the teardown slide repaints the dialog over its
     // children, and nothing draws them again before it is gone.
     let leaving = panel.leaving;
-    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, PAGE.title_key)
+    let mut frame = FamilyFrame::new("Mods Shell", &layout.page, panel, spec.title_key)
         .on(dialogs, dialog, &tree);
     let is_wide = layout.page.is_wide();
     frame.backdrop = !is_wide;
@@ -270,69 +421,40 @@ pub fn render_mods_page(
     }
     let controller = &*dialogs;
     let gui = controller.gui();
-    if let Some(page) = mods.page().filter(|_| !leaving)
+    if let Some(rows) = page.rows().filter(|_| !leaving)
         && let Some(node) = find_family_list(controller, dialog)
         && let (Some(geometry), Some(view)) = (gui.list_geometry(node), gui.list_view(node))
     {
-        // The list over its widget, its rows the mods' names, the one in use
-        // marked at the row's right: only the rows it shows are named. The
-        // row's text keeps two pixels from either end.
+        // The list over its widget, its rows the mods' names with a mark at
+        // the row's right: only the rows it shows are named. The row's text
+        // keeps two pixels from either end.
         let shown = view.top..view.top + geometry.visible_rows;
         let text_w = geometry.row(0).w - 2 * ROW_TEXT_INSET;
-        let in_use = crate::i18n::tr("VERA:ModInUse");
-        let disabled_label = crate::i18n::tr("VERA:ModDisabledState");
         let cells_of = |id: i32| {
             (id == mods_shell::LIST_ID).then(|| {
-                let rows = page.iter().enumerate();
-                rows.map(|(index, listed)| {
-                    let mut row = CellRow {
-                        window: true,
-                        ..CellRow::default()
-                    };
-                    if !shown.contains(&index) {
-                        return row;
-                    }
-                    let (x, rgb) = (ROW_TEXT_INSET, SHELL_TEXT_RGB_ENABLED);
-                    if multi_mod {
-                        let order = listed
-                            .folder
-                            .as_deref()
-                            .and_then(|f| mods.multi_order_of(f));
-                        let name_w = text_w * 3 / 4;
-                        let rest = text_w - name_w;
-                        if let Some(pos) = order {
-                            let label = crate::i18n::tr_fill(
-                                "VERA:ModOrderBadge",
-                                &[
-                                    ("order", &(pos + 1).to_string()),
-                                    ("title", &listed.title()),
-                                ],
-                            );
-                            row.text(x, name_w, &label, ShellAlign::NONE, rgb);
-                            let active_here = listed.folder.as_deref().is_some_and(|f| {
-                                mods.active_multi()
-                                    .iter()
-                                    .any(|a| a.eq_ignore_ascii_case(f))
-                            });
-                            if active_here {
-                                row.text(x + name_w, rest, &in_use, ShellAlign::H_RIGHT, rgb);
-                            }
-                        } else {
-                            row.text(x, name_w, &listed.title(), ShellAlign::NONE, rgb);
-                            row.text(x + name_w, rest, &disabled_label, ShellAlign::H_RIGHT, rgb);
+                (0..rows)
+                    .map(|index| {
+                        let mut row = CellRow {
+                            window: true,
+                            ..CellRow::default()
+                        };
+                        if !shown.contains(&index) {
+                            return row;
                         }
-                    } else if mods.in_use(listed) {
-                        // The name keeps the row's left three quarters.
-                        let name_w = text_w * 3 / 4;
-                        row.text(x, name_w, &listed.title(), ShellAlign::NONE, rgb);
-                        let rest = text_w - name_w;
-                        row.text(x + name_w, rest, &in_use, ShellAlign::H_RIGHT, rgb);
-                    } else {
-                        row.text(x, text_w, &listed.title(), ShellAlign::NONE, rgb);
-                    }
-                    row
-                })
-                .collect()
+                        let (x, rgb) = (ROW_TEXT_INSET, SHELL_TEXT_RGB_ENABLED);
+                        let (name, mark) = page.row(index).unwrap_or_default();
+                        if let Some(mark) = mark {
+                            // The name keeps the row's left three quarters.
+                            let name_w = text_w * 3 / 4;
+                            row.text(x, name_w, &name, ShellAlign::NONE, rgb);
+                            let rest = text_w - name_w;
+                            row.text(x + name_w, rest, &mark, ShellAlign::H_RIGHT, rgb);
+                        } else {
+                            row.text(x, text_w, &name, ShellAlign::NONE, rgb);
+                        }
+                        row
+                    })
+                    .collect()
             })
         };
         let style = GuiStyle {
