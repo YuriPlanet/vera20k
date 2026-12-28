@@ -1089,10 +1089,10 @@ impl BlockerFacts {
         if b.cloak().is_some_and(|s| s.is_fully_cloaked()) {
             flags |= Self::FLAG_FULLY_CLOAKED;
         }
-        if crush.category == EntityCategory::Infantry && b.active_disguise().is_some() {
+        if crush.category.is_infantry() && b.active_disguise().is_some() {
             flags |= Self::FLAG_DISGUISED;
         }
-        if crush.category == EntityCategory::Structure {
+        if crush.category.is_structure() {
             if b.is_open_gate(mission) {
                 flags |= Self::FLAG_OPEN_GATE;
             }
@@ -1365,15 +1365,15 @@ mod tests {
             );
             assert_eq!(
                 kept.disguised(),
-                entity.category() == EntityCategory::Infantry && entity.active_disguise().is_some()
+                entity.category().is_infantry() && entity.active_disguise().is_some()
             );
             assert_eq!(
                 kept.open_gate(),
-                entity.category() == EntityCategory::Structure && entity.is_open_gate(mission)
+                entity.category().is_structure() && entity.is_open_gate(mission)
             );
             assert_eq!(
                 kept.bunker_occupied(),
-                entity.category() == EntityCategory::Structure
+                entity.category().is_structure()
                     && entity.bunker.occupant().is_some()
             );
             assert_eq!(kept.foot_occupation(), foot_occ);

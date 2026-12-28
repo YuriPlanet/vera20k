@@ -28,7 +28,7 @@ pub fn foundation_center_xy(
 /// from the foundation its type stamped on it at construction.
 pub fn object_center_xy(entity: &GameEntity) -> [i32; 2] {
     let location = position_world_xy(&entity.position);
-    if entity.category() == crate::map::entities::EntityCategory::Structure {
+    if entity.category().is_structure() {
         foundation_center_xy(location, entity.seldom.type_facts.foundation())
     } else {
         location

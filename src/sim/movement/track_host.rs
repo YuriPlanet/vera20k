@@ -1193,11 +1193,12 @@ impl Simulation {
                 if slowdown {
                     entity.foot_speed.arm_crush_slowdown();
                 }
-                if let Some(rate) = tilt_rate {
-                    entity.rocking_mut().set_vel_forwards_native(
-                        crate::util::native_x87::NativeF32Bits::from_bits(rate.to_bits()),
-                    );
-                }
+            }
+            if let Some(rate) = tilt_rate {
+                self.substrate.entities.set_vel_forwards_native(
+                    id,
+                    crate::util::native_x87::NativeF32Bits::from_bits(rate.to_bits()),
+                );
             }
         }
     }
@@ -1652,7 +1653,7 @@ impl Simulation {
             .get_with_hot(id)
             .and_then(|(entity, hot)| {
                 let status = hot.status();
-                if entity.category() != EntityCategory::Infantry
+                if !entity.category().is_infantry()
                     || entity.seldom.slave.owner().is_some()
                 {
                     return None;
@@ -1899,7 +1900,7 @@ impl Simulation {
                             .entities
                             .get(contact)
                             .is_some_and(|building| {
-                                building.category() == EntityCategory::Structure
+                                building.category().is_structure()
                                     && entity_object_type(&self.interner, building, rules)
                                         .is_some_and(|object| object.bunker)
                             })

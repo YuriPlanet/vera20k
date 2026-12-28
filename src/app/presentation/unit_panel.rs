@@ -582,34 +582,31 @@ impl Face<'_> {
             return;
         }
         let s = self.layout.scale;
-        let width = r.w.max(1.) as u32;
-        let fit = self.font.first_fit(|font| font.text_width(text) <= width);
+        // Preserve the native pixel strokes at every drawer width. A long
+        // mod name must never change the face of the surrounding controls.
+        let width = r.w as u32;
         let shortened;
-        let (fit, text) = match fit {
-            Ok(fit) => (fit, text),
-            Err(tightest) => {
-                shortened = self.font.fitted(tightest, |font| {
-                    font.truncate_with_ellipsis(text, width, "...")
-                });
-                (tightest, shortened.as_str())
+        let text = if self.font.text_width(text) <= width {
+            text
+        } else {
+            if self.font.text_width("...") > width {
+                return;
             }
+            shortened = self.font.truncate_with_ellipsis(text, width, "...");
+            &shortened
         };
         let a = self.layout.area;
-        let camera = self.camera;
-        let glyphs = self.font.fitted(fit, |font| {
-            let x = r.x + (r.w - font.text_width(text) as f32) * align;
-            let y = r.y + (r.h - font.cell_height()) * 0.5;
-            font.build_text(
-                text,
-                a.x + (x * s).round(),
-                a.y + (y * s).round(),
-                s,
-                0.00031,
-                ink,
-                camera,
-            )
-        });
-        self.labels.extend(glyphs);
+        let x = r.x + (r.w - self.font.text_width(text) as f32) * align;
+        let y = r.y + (r.h - self.font.cell_height()) * 0.5;
+        self.labels.extend(self.font.build_text(
+            text,
+            a.x + (x * s).round(),
+            a.y + (y * s).round(),
+            s,
+            0.00031,
+            ink,
+            self.camera,
+        ));
     }
 }
 

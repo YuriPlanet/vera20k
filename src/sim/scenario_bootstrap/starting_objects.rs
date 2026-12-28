@@ -3,7 +3,6 @@
 //! fallback search.
 
 use super::{NativeStartBounds, NormalizedSkirmishSlot};
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -1019,7 +1018,7 @@ fn starting_object_cell_placeable(
             && occupancy
                 .first()
                 .and_then(|occupant| entities.get(occupant.entity_id))
-                .is_some_and(|entity| entity.category() == EntityCategory::Infantry)
+                .is_some_and(|entity| entity.category().is_infantry())
             && occupancy
                 .iter()
                 .filter(|occupant| occupant.sub_cell.is_some())

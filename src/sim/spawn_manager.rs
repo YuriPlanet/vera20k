@@ -73,7 +73,6 @@ use std::collections::BTreeMap;
 
 use crate::sim::world::FrameEffects;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_named_anim;
@@ -263,7 +262,7 @@ impl ObjectSubstrate {
         let Some(entity) = self
             .entities
             .get(child)
-            .filter(|entity| entity.category() == EntityCategory::Aircraft)
+            .filter(|entity| entity.category().is_aircraft())
         else {
             return;
         };
@@ -372,7 +371,7 @@ pub(crate) fn phobos_powered_kill_spawns(
         return;
     }
     let applies = match sim.substrate.entities.get(owner_id) {
-        Some(entity) if entity.category() == EntityCategory::Structure => {
+        Some(entity) if entity.category().is_structure() => {
             let Some(object) = sim.interner.object_type(entity.type_ref(), rules) else {
                 return;
             };
@@ -420,7 +419,7 @@ pub(crate) fn spawn_manager_ai(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|entity| entity.category() != EntityCategory::Structure)
+                .is_some_and(|entity| !entity.category().is_structure())
             && !host.pool_is_spawn_missile()
             && !host.can_fire_at(target)
         {
@@ -1157,14 +1156,14 @@ impl SpawnHost for WorldSpawn<'_, '_> {
                         return requested;
                     };
                     if let Some(entity) = self.sim.substrate.entities.get(id) {
-                        if entity.category() == EntityCategory::Structure {
+                        if entity.category().is_structure() {
                             return requested;
                         }
                         // A moving Foot can supply its next waypoint, and
                         // a departing plane can reject the object order
                         // altogether, leaving Retreat to aim the rocket.
                         if !attack_cell
-                            && entity.category() != EntityCategory::Aircraft
+                            && !entity.category().is_aircraft()
                             && !entity.locomotor.as_ref().is_some_and(|loco| {
                                 loco.jumpjet_runtime().is_some()
                                     && entity.navigation.nav_com().is_some()

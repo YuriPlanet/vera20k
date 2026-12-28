@@ -56,6 +56,13 @@ impl Kind {
     }
 }
 
+/// Benefits worth recapturing, and armed repair sites that threaten engineers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TechSite {
+    Support,
+    Outpost,
+}
+
 /// One type as the commander weighs it.
 #[derive(Clone, Debug)]
 pub(crate) struct Profile {
@@ -135,6 +142,7 @@ pub(crate) struct Profile {
     /// The kind of a building: a naval yard.
     pub naval_factory: bool,
     pub capturable_tech: bool,
+    pub tech_site: Option<TechSite>,
     /// A building that takes in ore ([`is_refinery`]).
     pub refinery: bool,
     /// A mobile/undeploying refinery (Yuri's Slave Miner, `YAREFN`).
@@ -144,6 +152,8 @@ pub(crate) struct Profile {
     /// makes (`Powered=`): a prism tower, a tesla coil, a psychic tower.
     pub power: i32,
     pub powered: bool,
+    pub overpowerable: bool,
+    pub charges_buildings: bool,
     /// A bridge repair hut (`BridgeRepairHut=`): an engineer that enters it
     /// mends its broken bridge.
     pub bridge_hut: bool,
@@ -181,9 +191,8 @@ pub(crate) struct Profile {
     pub spy: bool,
     /// C4 sabotage commando (`C4=`: Tanya, Navy SEAL).
     pub c4: bool,
-    /// Infantry that may man a `Gunner=` carrier where the army fills or
-    /// plans its seat with `CrewPlan=` ([`super::crew_plan::GUNNER_CREW`]).
-    pub gunner_crew: bool,
+    /// This loaded carrier can fight with this passenger's weapon.
+    combat_gunner: bool,
     /// A building that C4 can destroy (`CanC4=`).
     pub can_c4: bool,
     /// A building a spy can infiltrate (`Spyable=`).
@@ -215,6 +224,8 @@ pub(crate) struct Profile {
     pub invisible: bool,
     pub building_worth: i64,
     pub naval_vehicle: bool,
+    /// A mobile siege gun for a Chronosphere strike.
+    pub chrono_striker: bool,
     pub show_occupant_pips: bool,
 }
 
@@ -342,7 +353,35 @@ impl Profile {
     /// `object`'s profile. A `Gunner=` carrier without its gunner fires the
     /// first weapon of its list.
     pub(crate) fn of(object: &ObjectType, rules: &RuleSet) -> Self {
-        Self::arming(object, rules, object.gunner.then_some(0))
+        let mut profile = Self::arming(object, rules, object.gunner.then_some(0));
+        // The squad must be able to fire on a base as soon as it lands.
+        // Check the mobile gun itself so a long-range secondary or a
+        // deployed weapon cannot qualify a short-range primary.
+        let siege_gun = |name: &str| {
+            rules.weapon(name).is_some_and(|gun| {
+                gun.range_leptons >= crate::sim::ai_tower_caps::SIEGE_RANGE * 256
+                    && gun.minimum_range_leptons <= 0
+                    && gun.damage > 0 && !gun.suicide && !gun.spawner && !gun.never_use
+                    && reach_of(gun, rules).1
+                    && rules.weapon_warhead(gun).is_some_and(|wh| {
+                        // Prefer steel or concrete over every vehicle armor.
+                        let buildings = wh.verses_f64[7].max(wh.verses_f64[8]);
+                        let armor = wh.verses_f64[3..6].iter().copied().fold(0.0, f64::max);
+                        buildings > armor
+                    })
+            })
+        };
+        profile.chrono_striker = profile.kind == Kind::Vehicle
+            && profile.speed > 0
+            && !profile.organic && !profile.naval && !profile.flies
+            && profile.hits_land && !profile.only_submerged && !profile.gunner
+            && object.land_targeting != 2 && !object.is_gattling
+            && !object.uses_multi_weapon(rules.phobos())
+            && profile.rate_vs_buildings() > 0
+            && (!rules.ares_form() || object.ares_chronoshift().allow && object.warpable)
+            && object.primary().is_some_and(siege_gun)
+            && object.elite_weapon_at(0).is_none_or(siege_gun);
+        profile
     }
 
     /// A `Gunner=` carrier's profile with `gunner` aboard: it fires the one
@@ -360,6 +399,46 @@ impl Profile {
         carrier.weapon_list.get(slot)?.as_ref()?;
         let mut profile = Self::arming(carrier, rules, Some(slot));
         profile.kind = Self::of(carrier, rules).kind;
+        // A crew can select a different slot on each carrier. Keep repair,
+        // disguise and expendable weapons out of the regular combat plan.
+        let usable = |name: &str| {
+            rules.weapon(name).is_some_and(|weapon| {
+                let (air, ground) = reach_of(weapon, rules);
+                (air || ground)
+                    && !weapon.never_use
+                    && !weapon.suicide
+                    && weapon.range_leptons >= RIDER_REACH * 256
+                    && weapon.damage > 0
+                    && rules.weapon_warhead(weapon).is_some_and(|wh| {
+                        !wh.makes_disguise && !wh.ivan_bomb && !wh.electric_assault
+                            && wh.verses_f64.iter().take(ARMORS).any(|&v| v > 0.0)
+                    })
+            })
+        };
+        let limit = if rules.ares() {
+            carrier.weapon_count
+        } else {
+            crate::rules::object_type::WEAPON_SLOT_COUNT as i32
+        };
+        // The transport accepts the passenger's exact size and type before
+        // the gun changes. Counting heads still enforces SizeLimit.
+        use crate::sim::passenger::PassengerCargo;
+        let fits = if rules.ares_form() && !carrier.ares_passengers_by_size {
+            PassengerCargo::size_within_limit(gunner.size, carrier.size_limit)
+        } else {
+            PassengerCargo::size_fits_transport(0, gunner.size, carrier.passengers, carrier.size_limit)
+        };
+        profile.combat_gunner = fits
+            && carrier.category == ObjectCategory::Vehicle
+            && (!rules.ares_form()
+                || carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
+            && !carrier.gunner_turrets.is_charge_turret()
+            && gunner.ifv_mode < limit
+            && !gunner.engineer
+            && !gunner.balloon_hover
+            && (profile.hits_ground() || profile.hits_air())
+            && carrier.weapon_at(slot).is_some_and(usable)
+            && carrier.elite_weapon_at(slot).is_none_or(usable);
         profile.cost += gunner.cost.max(0);
         profile.hp += gunner.strength.max(1);
         profile.refresh_cached_rates();
@@ -537,6 +616,7 @@ impl Profile {
             capturable_tech: object.category == ObjectCategory::Building
                 && object.capturable
                 && object.needs_engineer,
+            tech_site: None,
             refinery: object.category == ObjectCategory::Building && is_refinery(rules, object),
             mobile_refinery: object.category == ObjectCategory::Building
                 && is_refinery(rules, object)
@@ -549,6 +629,8 @@ impl Profile {
                 0
             },
             powered: object.category == ObjectCategory::Building && object.powered,
+            overpowerable: object.category == ObjectCategory::Building && object.overpowerable,
+            charges_buildings: false,
             deploys: object.category == ObjectCategory::Infantry
                 && object.deployer
                 && object.deploy_fire
@@ -574,10 +656,7 @@ impl Profile {
                 && object.infiltrate
                 && object.can_disguise,
             c4: object.category == ObjectCategory::Infantry && object.c4,
-            gunner_crew: object.category == ObjectCategory::Infantry
-                && super::crew_plan::GUNNER_CREW
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&object.id)),
+            combat_gunner: false,
             can_c4: object.category == ObjectCategory::Building && object.can_c4,
             spyable: object.category == ObjectCategory::Building && object.spyable,
             detect_disguise: object.detect_disguise,
@@ -632,6 +711,7 @@ impl Profile {
                 }
             },
             naval_vehicle: object.category == ObjectCategory::Vehicle && object.naval,
+            chrono_striker: false,
             show_occupant_pips: object.show_occupant_pips
                 && object.pip_scale != crate::rules::object_type::PipScale::Tiberium,
         };
@@ -838,10 +918,59 @@ impl Profile {
                 }
             }
         }
+        if object.category == ObjectCategory::Infantry {
+            // A friendly attack must still select a charging weapon after promotion.
+            let charges = |name: &str| {
+                rules.weapon(name).is_some_and(|weapon| {
+                    !weapon.never_use
+                        && !weapon.suicide
+                        && reach_of(weapon, rules).1
+                        && rules.weapon_warhead(weapon).is_some_and(|wh| {
+                            wh.electric_assault && !wh.airstrike && !wh.ivan_bomb && !wh.mind_control
+                                && (!rules.phobos() || wh.electric_assault_level > 0)
+                        })
+                })
+            };
+            // These selectors run before the allied charging check. A
+            // regular attack order must never fall back to the primary.
+            let switches_on_empty = rules.ares() && object.ammo >= 0
+                && object.techno_combat().ammo().no_ammo_weapon(0).is_some_and(|slot| slot != 1);
+            let resolves = |name: &str| rules.weapon(name).is_some();
+            let c4 = crate::rules::object_type::Ability::C4;
+            profile.charges_buildings = !object.infiltrate && !profile.c4
+                && !object.veteran_abilities.has(c4) && !object.elite_abilities.has(c4)
+                && !object.deploy_fire && !object.is_gattling && object.turret_count <= 0
+                && !object.uses_multi_weapon(rules.phobos()) && !switches_on_empty
+                && object.weapon_at(0).is_some_and(resolves)
+                && object.elite_weapon_at(0).is_none_or(resolves)
+                && object.weapon_at(1).is_some_and(charges)
+                && object.elite_weapon_at(1).is_none_or(charges);
+        }
         profile.siege_range = profile.ground_range.max(profile.deployed_range);
         profile.refresh_cached_rates();
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
+        if profile.capturable_tech && !profile.bridge_hut && !object.wall {
+            let paradrop = || {
+                object.super_weapon.iter()
+                    .chain(&object.super_weapon2)
+                    .chain(object.additional_super_weapons())
+                    .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
+                        matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
+                    }))
+            };
+            if object.unit_repair && profile.hits_land && !profile.only_submerged && profile.hits_ground() {
+                profile.tech_site = Some(TechSite::Outpost);
+            } else if object.produce_cash_amount > 0
+                || object.infantry_gain_self_heal > 0
+                || object.units_gain_self_heal > 0
+                || object.hospital
+                || object.unit_repair
+                || paradrop()
+            {
+                profile.tech_site = Some(TechSite::Support);
+            }
+        }
         profile.kind = match object.category {
             ObjectCategory::Building if object.wall => Kind::Other,
             ObjectCategory::Building if object.is_base_defense && armed => Kind::Defense,
@@ -1097,6 +1226,8 @@ struct ProfilesTable {
     offensive_sw_plan_indices: Vec<i32>,
     airfield_plan_indices: Vec<i32>,
     mcv_prereq_plan_indices: Vec<i32>,
+    /// Building and vehicle indices linked by PowersUnit.
+    powered_vehicles: Vec<(i32, i32)>,
     /// Pre-interned production candidates per `UnitChoiceKind`:
     /// `(type_array_index, type_id, profile_idx)`.
     unit_candidates: Vec<(usize, InternedId, u32)>,
@@ -1281,11 +1412,17 @@ impl Profiles {
         let mut tactical_sw_plan_indices = Vec::new();
         let mut offensive_sw_plan_indices = Vec::new();
         let mut airfield_plan_indices = Vec::new();
+        let mut powered_vehicles = Vec::new();
         for id in rules.type_array_ids(ObjectCategory::Building) {
             let Some(building) = rules.object_in_category(ObjectCategory::Building, id) else {
                 continue;
             };
             let plan_idx = building.base_plan_type_index;
+            if let Some(name) = building.powers_unit.as_deref()
+                && let Some(index) = rules.type_array_index(ObjectCategory::Vehicle, name)
+            {
+                powered_vehicles.push((plan_idx, index));
+            }
             if building.is_base_defense && !building.wall && !building.gate
                 && let Some(type_id) = interner.get(&building.id)
             {
@@ -1393,6 +1530,7 @@ impl Profiles {
                 offensive_sw_plan_indices,
                 airfield_plan_indices,
                 mcv_prereq_plan_indices,
+                powered_vehicles,
                 unit_candidates,
                 naval_candidates,
                 infantry_candidates,
@@ -1436,6 +1574,16 @@ impl Profiles {
             .lifts
             .iter()
             .map(|&(type_id, idx)| (type_id, &self.table.profiles[idx as usize]))
+    }
+
+    /// Shared by production, boarding and infantry waiting to deploy.
+    pub(crate) fn combat_gunner(&self, carrier: InternedId, unit: InternedId) -> bool {
+        let Some(walking) = self.get(unit) else { return false };
+        walking.kind == Kind::Infantry
+            && !walking.spy
+            && self.part(Part::Gunner(carrier, unit)).is_some_and(|loaded| {
+                loaded.combat_gunner && !loaded.no_manual_enter
+            })
     }
 
     /// Whether `gunner` aboard the `Gunner=` carrier `carrier` makes it mend
@@ -1547,6 +1695,11 @@ impl Profiles {
     #[inline]
     pub(crate) fn mcv_prereq_plan_indices(&self) -> &[i32] {
         &self.table.mcv_prereq_plan_indices
+    }
+
+    #[inline]
+    pub(crate) fn powered_vehicles(&self) -> &[(i32, i32)] {
+        &self.table.powered_vehicles
     }
 
     #[inline]

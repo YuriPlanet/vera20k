@@ -271,6 +271,49 @@ impl MatchLaunchDescriptor {
         self.personal_rules = Some(rules);
     }
 
+    /// Explicit trusted caller API. No guest/bridge/environment input.
+    pub fn approve_match_cheat(&mut self,profile:crate::rules::personal_rules::MatchCheatProfile)
+        ->Result<(),String> {
+        let selected=self.personal_rules.clone().unwrap_or_default().with_match_cheat(profile);
+        self.validate_match_cheat_rules(&selected,true)?;
+        self.personal_rules=Some(selected);
+        Ok(())
+    }
+
+    pub fn validate_match_cheat(&self,offline_skirmish:bool)->Result<(),String> {
+        if let Some(rules)=self.personal_rules() {self.validate_match_cheat_rules(rules,offline_skirmish)?;}
+        Ok(())
+    }
+
+    fn validate_match_cheat_rules(&self,rules:&crate::rules::personal_rules::PersonalRules,
+        offline_skirmish:bool)->Result<(),&'static str> {
+        let Some(profile)=rules.match_cheat() else{return Ok(());};
+        if !offline_skirmish
+            || self.network_start.is_some() || self.session.humans.len()!=1
+            || self.session.humans.iter().any(|human|human.is_observer())
+            || self.session.mode.class!=crate::skirmish_modes::MpModeClass::Battle {
+            return Err("match cheat requires an offline single-human Battle launch");
+        }
+        let slots=normalized_launch_slots(&self.session);
+        let slot=slots.get(profile.seat()).filter(|s|!s.observer && s.owner_name.as_str()==profile.owner())
+            .ok_or("match cheat seat identity changed")?;
+        // Native computer opening grants depend on their initial cash.
+        // B1 supports the independent bonus only for the human seat until
+        // the computer-specific bootstrap grant is separately qualified.
+        if profile.any_mobile_clones() && (slot.is_human==profile.computer_mobile_clones()
+            || slot.bot_seat) {
+            return Err("mobile clone approval must match the frozen human/computer seat class");
+        }
+        if profile.opening_credits()!=0 && !slot.is_human {
+            return Err("B1 opening credits currently require the human seat");
+        }
+        if slot.starting_credits<0
+            || slot.starting_credits.checked_add(profile.opening_credits()).is_none(){
+            return Err("invalid initial credits with match profile");
+        }
+        Ok(())
+    }
+
     pub fn network_start(&self) -> Option<&MatchNetworkStart> {
         self.network_start.as_ref()
     }
@@ -299,6 +342,15 @@ impl MatchLaunchDescriptor {
         &self,
         rules: &RuleSet,
     ) -> Result<(), PreFillScenarioPrefixPlanError> {
+        // Actual Rules and frozen launch must agree; a process setting
+        // from a different match cannot implicitly grant this one a cheat.
+        if rules.match_cheat()!=self.personal_rules().and_then(|p|p.match_cheat()){
+            return Err(PreFillScenarioPrefixPlanError::InvalidMatchCheat("loaded Rules and launch approval disagree"));
+        }
+        if let Some(personal) = self.personal_rules() {
+            self.validate_match_cheat_rules(personal, true)
+                .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
+        }
         for slot in normalized_launch_slots(&self.session) {
             if rules.country_name(slot.country.index()).is_none() {
                 return Err(PreFillScenarioPrefixPlanError::MissingLaunchCountry {
@@ -338,9 +390,11 @@ pub fn initialize_skirmish_launch_houses(
         "skirmish houses must be initialized before map objects"
     );
     let slots = normalized_launch_slots(session);
+    assert_eq!(rules.match_cheat(),descriptor.personal_rules().and_then(|p|p.match_cheat()));
+    descriptor.validate_match_cheat(sim.session.is_offline_skirmish()).expect("admitted match cheat launch");
     sim.session
         .install_game_options(session.options.to_game_options(session.ai_player_count));
-    populate_launch_houses(sim, &slots, rules);
+    populate_launch_houses_inner(sim, &slots, rules, true);
     // 688109 installs the original participant-array index0. These normalized
     // slots retain that launch identity; later MCV placement/viewer choice
     // cannot clear or replace the current house.
@@ -400,13 +454,17 @@ pub fn initialize_skirmish_launch_houses(
         &session.mod_ai_house_names(),
     );
     // VERA: bot seats (RFC 0001 6j), each played by its own bot module.
-    let bot_houses: Vec<(u8, String)> = session
+    let bot_houses: Vec<(u8, String, crate::skirmish_launch::BotSeatPolicy)> = session
         .bot_houses()
         .into_iter()
-        .map(|(seat, house)| (seat.raw_slot_index, house))
+        .map(|(seat, house)| (seat.raw_slot_index, house, seat.policy))
         .collect();
     if session.uses_replay_bot_inputs() {
-        sim.ext_modules.recorded_bots_mut().reserve(&bot_houses);
+        let seats: Vec<_> = bot_houses
+            .iter()
+            .map(|(seat, house, _)| (*seat, house.clone()))
+            .collect();
+        sim.ext_modules.recorded_bots_mut().reserve(&seats);
     }
     let notices = seat_bot_houses(
         &sim.interner,
@@ -1188,6 +1246,11 @@ pub fn populate_launch_houses(
     slots: &[NormalizedSkirmishSlot],
     rules: &RuleSet,
 ) {
+    populate_launch_houses_inner(sim,slots,rules,false);
+}
+
+fn populate_launch_houses_inner(sim:&mut Simulation,slots:&[NormalizedSkirmishSlot],
+    rules:&RuleSet,fresh_launch:bool) {
     let human_count = slots.iter().filter(|slot| slot.is_human).count();
     // Resolved once: the catalog and these switches are the same for every
     // slot, and the base plan is built before the loop.
@@ -1203,12 +1266,19 @@ pub fn populate_launch_houses(
         let country_id = sim.interner.intern(country_name);
         let side_index =
             crate::sim::house_state::resolve_house_side_index(rules, Some(country_name), None, 0);
+        let opening=if fresh_launch {
+            rules.match_cheat().filter(|p|p.seat()==slot_index && p.owner()==slot.owner_name.as_str())
+                .map_or(0,|p|p.opening_credits())
+        }else{0};
+        let starting_credits=slot.starting_credits.checked_add(opening)
+            .expect("admitted opening credits");
+        if opening!=0 {log::info!(target:"match_cheat","R26-B1 opening seat={slot_index} owner={} bonus={opening}",slot.owner_name);}
         let mut house = HouseState::new(
             name_id,
             side_index,
             Some(country_id),
             slot.is_human,
-            slot.starting_credits,
+            starting_credits,
             sim.session.game_options().tech_level,
         );
         // VERA: the module claims own which houses bots play

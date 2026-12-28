@@ -408,7 +408,7 @@ fn war_damage(
     };
     let mut rng = RmgRng::new(seed ^ RUINS_SALT);
     for (index, object) in urban.iter().enumerate() {
-        if object.category != crate::map::entities::EntityCategory::Structure
+        if !object.category.is_structure()
             || tech
                 .iter()
                 .any(|kind| kind.name.eq_ignore_ascii_case(&object.name))
@@ -473,7 +473,7 @@ fn apply_derelicts_and_damage(
         let share = damage_amount.clamp(0, 100);
         let ceiling = DAMAGED_MAX - (DAMAGED_MAX - RUINED_MIN) * share / 100;
         for entity in map_file.entities.iter_mut() {
-            if entity.category != crate::map::entities::EntityCategory::Structure {
+            if !entity.category.is_structure() {
                 continue;
             }
             if rng.uniform(0, 99) < share {

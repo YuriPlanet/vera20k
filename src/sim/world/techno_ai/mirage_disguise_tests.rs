@@ -312,7 +312,7 @@ fn whole_unit_fixture(
             category,
             0,
             object.sight as u16,
-            category == EntityCategory::Unit,
+            category.is_unit(),
             frame,
         );
         entity

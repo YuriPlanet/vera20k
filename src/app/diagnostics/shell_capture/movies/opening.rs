@@ -1264,7 +1264,7 @@ fn opening_observation(
     {
         let name = sim.interner().resolve(entity.type_ref()).to_owned();
         *active_types.entry(name.clone()).or_default() += 1;
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             aircraft.push(json!({
                 "id": entity.stable_id(), "type": name,
                 "cell": [entity.position.rx(), entity.position.ry()],
@@ -1276,7 +1276,7 @@ fn opening_observation(
                 "health": core.health().current(),
             }));
         }
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             // Observe existing damage/power owners after exact production
             // frames; this must never substitute a receiver or recalculate power.
             building_receivers.push(json!({
@@ -1660,7 +1660,7 @@ fn armed_player_units(
             (actor.owner() == viewer
                 && status.is_active()
                 && !status.in_limbo()
-                && actor.category() != crate::map::entities::EntityCategory::Structure
+                && !actor.category().is_structure()
                 && !object.resource_gatherer
                 && crate::sim::combat::combat_weapon::is_armed(
                     actor,

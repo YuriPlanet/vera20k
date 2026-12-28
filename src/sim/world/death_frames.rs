@@ -18,7 +18,6 @@
 //!
 //! No retail ARTMD type sets `DeathFrames=`.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::shp_vehicle_sequence::UnitShpReadState;
@@ -34,7 +33,7 @@ fn unit_death_art(
     rules: &RuleSet,
 ) -> Option<UnitShpReadState> {
     let entity = entities.get(id)?;
-    if entity.category() != EntityCategory::Unit {
+    if !entity.category().is_unit() {
         return None;
     }
     let object = interner.object_type(entity.type_ref(), rules)?;

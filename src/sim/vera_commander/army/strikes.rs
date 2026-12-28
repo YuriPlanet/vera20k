@@ -592,7 +592,7 @@ pub(super) fn hunt_with_drones(
         })
         .filter(|enemy| {
             sim.entities().get(enemy.id).is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Unit
+                entity.category().is_unit()
                     && !entity.parasite().is_infested()
             })
         })

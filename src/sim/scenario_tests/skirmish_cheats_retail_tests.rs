@@ -27,7 +27,7 @@ fn spawn_keeps_the_vehicle_when_other_classes_share_its_rules_id() {
     );
     assert!(sim.entities().iter_with_hot().any(|(_, e, hot)| hot.status().is_live_on_map(hot.is_alive())
         && sim.resolve(e.type_ref()) == "DUAL"
-        && e.category() == crate::map::entities::EntityCategory::Unit));
+        && e.category().is_unit()));
 }
 
 #[test]

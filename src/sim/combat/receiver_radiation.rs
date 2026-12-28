@@ -71,7 +71,7 @@ pub(crate) fn foot_radiation_dose(
     // TechnoClass::ReceiveDamage reports Dead again (0x0070202E), so
     // radiation re-ran the death ladder. The corpse takes no radiation.
     if rules.spares_dead_infantry_from_radiation()
-        && entity.category() == EntityCategory::Infantry
+        && entity.category().is_infantry()
         && !core.is_alive()
     {
         return None;
@@ -160,7 +160,7 @@ pub(crate) fn building_radiation_dose<'r>(
         return None;
     }
     let (entity, status) = entities.get_with_status(stable_id)?;
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !status.is_object_alive()
         || status.in_limbo()
         || status.is_warped_out()

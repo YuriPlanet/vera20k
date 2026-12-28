@@ -102,10 +102,10 @@ establish exact native floating-point parity or bound arbitrary custom rules.
 No x87 emulation is required for this invisible subpixel discrepancy.
 
 Rust comparisons live in `rules_in_core::recoil_tests` and
-`game_entity::voxel_recoil::tests`. They compare the original saved state and
+`entity_store::voxel_recoil::tests`. They compare the original saved state and
 countdowns exactly, with float tolerances of 0.00002 for the ordinary histories
-and 0.0001 for the forced rapid-refire control. The production
-`grand_cannon_recoil_follows_successful_launch_ai_and_snapshot` regression sends
-real commands, waits for the admitted shot, advances the normal AI and resumes
-the cycle through a saved game. Recoil lives in one private optional entity
-component; it consumes no RNG and contributes no simulation hash fields.
+and 0.0001 for the forced rapid-refire control. Recoil lives in its own private
+entity store column; `entity_store::tests` takes it through a save and load. It
+consumes no RNG and contributes no simulation hash fields, which
+`grand_cannon_recoil_state_cannot_change_simulation_hash_or_rng` checks on a
+recoiling Grand Cannon.

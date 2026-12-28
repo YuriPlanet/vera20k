@@ -15,7 +15,6 @@
 //! Occupy / Absorb chains, not EnterTransport, so only vehicle carriers are
 //! collected.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -250,8 +249,8 @@ fn collect_facts(
             continue;
         };
         let category = entity.category();
-        let infantry = category == EntityCategory::Infantry;
-        if !infantry && category != EntityCategory::Unit {
+        let infantry = category.is_infantry();
+        if !infantry && !category.is_unit() {
             continue;
         }
         if entity.movement_layer_or_ground() == MovementLayer::Air {
@@ -274,7 +273,7 @@ fn collect_facts(
                 pos,
             });
         }
-        if category == EntityCategory::Unit {
+        if category.is_unit() {
             if let Some(transport) = transport_fact(entity, object, pos) {
                 transports.push(transport);
             }

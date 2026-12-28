@@ -932,6 +932,54 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
 }
 
 #[test]
+fn long_temporal_cycle_releases_on_a_small_stack_in_unwind_order() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut sim = Simulation::with_seed(5);
+            let count = 8192;
+            let target = count + 1;
+            for id in 1..=target {
+                sim.substrate.entities.insert(GameEntity::test_default(
+                    id,
+                    "FIRER",
+                    "Americans",
+                    3,
+                    4,
+                ));
+            }
+            let attackers: Vec<_> = (1..=count).collect();
+            let rules = RuleSet::empty_for_test();
+            chain(&mut sim, rules, target, &attackers, 10);
+            sim.substrate
+                .temporal_link_mut(count)
+                .unwrap()
+                .relink_next(Some(1));
+            sim.substrate
+                .temporal_link_mut(1)
+                .unwrap()
+                .relink_prev(Some(count));
+            sim.substrate.temporal_link_mut(2).unwrap().drop_target();
+
+            temporal_clear_linked_list(&mut sim.substrate, 1, rules, &mut FrameEffects::default());
+
+            assert_eq!(head_of(&sim, target), None);
+            assert!(!sim.substrate.entities.is_warped_out(target));
+            for &id in &attackers {
+                assert!(entity(&sim, id).temporal().references().next().is_none());
+            }
+            assert!(
+                take_idle_trace()
+                    .into_iter()
+                    .eq((1..=count).rev().filter(|&id| id != 2))
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_restore_it() {
     let rules = rules();
     let mut sim = sim(0x6162);

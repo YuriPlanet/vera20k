@@ -1224,20 +1224,26 @@ fn play_startup_personal_rules(
                 Default::default()
             }),
         LoadingStartup::AuthoredCampaignReplay { .. } => Default::default(),
-        LoadingStartup::Campaign(_) => {
-            let mut rules = process_assets.personal_rules().clone();
-            rules.set_retail_pathfinding(false);
-            rules.set_unit_rebalance(false);
-            rules.set_production_queue_limit(0);
-            rules.set_automation_allowed(false);
-            rules
-        }
+        LoadingStartup::Campaign(_) => campaign_personal_rules(process_assets.personal_rules()),
         LoadingStartup::Replay { launch, .. } => {
             launch.personal_rules().cloned().unwrap_or_default()
         }
         _ => return process_assets.use_own_personal_rules(),
     };
     process_assets.use_personal_rules(rules);
+}
+
+/// The player's `own` switches less those a campaign plays without.
+fn campaign_personal_rules(
+    own: &crate::rules::personal_rules::PersonalRules,
+) -> crate::rules::personal_rules::PersonalRules {
+    let mut rules = own.clone();
+    rules.set_retail_pathfinding(false);
+    rules.set_unit_rebalance(false);
+    rules.set_dropship_loadout(false);
+    rules.set_production_queue_limit(0);
+    rules.set_automation_allowed(false);
+    rules
 }
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {

@@ -292,7 +292,7 @@ impl HotRow {
     pub fn configure_body_facing_rot(&mut self, category: EntityCategory, type_rot: i32) {
         self.core
             .body_facing
-            .set_rot(if category == EntityCategory::Infantry {
+            .set_rot(if category.is_infantry() {
                 127
             } else {
                 type_rot
