@@ -986,6 +986,20 @@ impl CheatPanelData {
     fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         let damage_changed = self.snapshot.flags.damage_scale != snapshot.flags.damage_scale;
         if self.snapshot != snapshot {
+            if self.snapshot.rpc_endpoint != snapshot.rpc_endpoint {
+                // A Stop click belongs to the old listener. Never turn it into
+                // Start, even if the listener exits between press and release.
+                self.pending_actions.retain(|action| {
+                    !matches!(action, CheatPanelAction::ToggleRpc | CheatPanelAction::CopyRpcToken)
+                });
+                if matches!(
+                    self.pressed,
+                    Some(HitTarget::Button(PanelButton::ToggleRpc | PanelButton::CopyRpcToken))
+                ) {
+                    // Keep the release captured so it cannot reach the map.
+                    self.pressed = None;
+                }
+            }
             self.snapshot = snapshot;
             if damage_changed && self.focused_field != Some(TextFieldId::DamageScale) {
                 self.damage_input = self.snapshot.flags.damage_scale.max(1).to_string();
@@ -3127,6 +3141,40 @@ RechargeTime=1
                 toggle: CheatToggle::InstantBuild,
                 money_target: 25_000,
             })
+        );
+    }
+
+    #[test]
+    fn rpc_exit_discards_queued_and_held_clicks_without_restarting() {
+        if !crate::app::cheat_rpc::SUPPORTED {
+            return;
+        }
+        let mut state = open_state();
+        let mut snapshot = state.snapshot().clone();
+        snapshot.rpc_endpoint = Some((std::net::Ipv4Addr::LOCALHOST, 12345).into());
+        state.sync_snapshot(snapshot.clone());
+        let layout = state.layout();
+        let toggle = layout.rpc_toggle_btn;
+        state.queue_action(CheatPanelAction::AddCredits(100));
+        for rect in [toggle, layout.rpc_copy_btn] {
+            let (x, y) = (rect.x + 4.0, rect.y + 4.0);
+            state.pointer_button(x, y, MouseButton::Left, true);
+            let (_, action) = state.pointer_button(x, y, MouseButton::Left, false);
+            state.queue_action(action.unwrap());
+        }
+
+        let (x, y) = (toggle.x + 4.0, toggle.y + 4.0);
+        state.pointer_button(x, y, MouseButton::Left, true);
+        snapshot.rpc_endpoint = None;
+        state.sync_snapshot(snapshot);
+        assert_eq!(state.take_pending_actions(), [CheatPanelAction::AddCredits(100)]);
+        assert_eq!(state.pointer_button(x, y, MouseButton::Left, false), (true, None));
+
+        // A fresh click on Start still works.
+        state.pointer_button(x, y, MouseButton::Left, true);
+        assert_eq!(
+            state.pointer_button(x, y, MouseButton::Left, false),
+            (true, Some(CheatPanelAction::ToggleRpc))
         );
     }
 
