@@ -150,7 +150,7 @@ pub(super) fn pull_back(
             continue;
         }
         let (command, kind, target) = if u.hp < p.hp {
-            (Command::clicked_mission(u.id, MissionType::Enter, TargetKind::Entity(id)), ENTER, id)
+            (Command::clicked_mission(u.id, MissionType::Enter, crate::sim::combat::TargetKind::Entity(id)), ENTER, id)
         } else {
             let reach = reach_of(sim, profiles, u);
             let Some(at) = waiting_cell(bay.cell, u.cell, None, None, |at| {
