@@ -288,6 +288,8 @@ Windows punctuation and fits the lobby's 256 UTF-8 bytes without control charact
 `launch.local_player_index` from the authenticated player; it never uses the host's.
 `slot` uses `SkirmishLocalSlot` serde. Options are authored only by the room owner;
 the service increments `revision` and clears guest readiness on a material change.
+A guest's `choices` clears that guest's readiness. Unchanged options reach nobody, so the
+launcher answers every choice with another `seed`; a match takes its seed from `game_started`.
 Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers

@@ -277,6 +277,15 @@ describe('Host room settings', () => {
   describe('starting', () => {
     const matchId = '99999999-2222-3333-4444-555555555555';
     let sequence = 70_000;
+    const sentOptions = () => (mocks.sendLobbyCommand.mock.calls as unknown as [string, any][])
+      .filter(([operation]) => operation === 'options')
+      .map(([, payload]) => payload.options);
+    /** Holds back the reply to the next command until it is called with that reply. */
+    const slowReply = () => {
+      let arrive!: (reply: any) => void;
+      mocks.sendLobbyCommand.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+      return arrive;
+    };
     const event = (kind: string, payload: Record<string, unknown>) =>
       app.applyLobbyEvents({ cursor: ++sequence, events: [{ sequence, kind, payload }] });
     const toasts = () => document.getElementById('toast-root')?.textContent ?? '';
@@ -449,9 +458,7 @@ describe('Host room settings', () => {
 
     it('sends settings one after another', async () => {
       const rm = app.state.online.room;
-      const sent = () => (mocks.sendLobbyCommand.mock.calls as unknown as [string, any][])
-        .filter(([operation]) => operation === 'options')
-        .map(([, payload]) => payload.options.launch.options.unit_count);
+      const sent = () => sentOptions().map(({ launch }) => launch.options.unit_count);
       const publish = async (unitCount: number) => {
         app.state.activeRoom.options.unitCount = unitCount;
         const published = app.publishHostOptions(false);
@@ -459,8 +466,7 @@ describe('Host room settings', () => {
         return { published };
       };
       const publishSlowly = async (unitCount: number) => {
-        let arrive!: (reply: { events: never[] }) => void;
-        mocks.sendLobbyCommand.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+        const arrive = slowReply();
         return { ...(await publish(unitCount)), arrive: () => arrive({ events: [] }) };
       };
 
@@ -499,6 +505,60 @@ describe('Host room settings', () => {
       await waiting.published;
       expect(sent()).toEqual([1, 2, 3, 4, 5, 6]);
       expect(rm.unpublished).not.toBeNull();
+    });
+
+    it('keeps what the host has changed since when older settings come back', async () => {
+      const { options } = app.state.activeRoom;
+      let revision = app.state.online.room.revision;
+      const comesBack = (settings: unknown) => ({
+        cursor: ++sequence,
+        events: [{ sequence, kind: 'options', payload: { revision: ++revision, options: settings } }],
+      });
+      const change = async (setting: Partial<typeof options>) => {
+        Object.assign(options, setting);
+        void app.publishHostOptions(false);
+        await flushAsync();
+      };
+      const first = slowReply();
+      await change({ unitCount: 3 });
+      await change({ techLevel: 4 });
+      first(comesBack(sentOptions()[0]));
+      await flushAsync();
+      const last = slowReply();
+      await change({ credits: 5000 });
+      expect(sentOptions().map(({ launch }) => launch.options)).toMatchObject([
+        { unit_count: 3 },
+        { unit_count: 3, tech_level: 4 },
+        { unit_count: 3, tech_level: 4, starting_credits: 5000 },
+      ]);
+      // With nothing left to send, the page takes over what the lobby has.
+      app.applyLobbyEvents(comesBack(sentOptions()[0]));
+      expect(options.techLevel).toBe(sentOptions()[0].launch.options.tech_level);
+      last({ events: [] });
+    });
+
+    it('answers a choice that was taken back with settings the lobby sends out', async () => {
+      const rm = app.state.online.room;
+      const seeds = () => sentOptions().map(({ seed }) => seed);
+      await app.publishHostOptions(false);
+      expect(seeds()).toEqual([rm.seed]);
+      const seed = rm.seed;
+      const choice = (start_position: unknown) => ({
+        sequence: ++sequence, kind: 'choices',
+        payload: { from: 'Tanya', row: 1, observer: false, slot: { start_position } },
+      });
+      const takeBack = async () => {
+        app.applyLobbyEvents({ cursor: sequence + 2, events: [choice({ Position: 2 }), choice('Auto')] });
+        await flushAsync();
+      };
+      await takeBack();
+      expect(seeds()).toEqual([seed, rm.seed]);
+      expect(rm.seed).not.toBe(seed);
+      // Both players of a Quick Match draw from the seed of their pairing.
+      const paired = rm.seed;
+      rm.isQuickMatch = true;
+      await takeBack();
+      expect(seeds()).toEqual([seed, paired, paired]);
     });
 
     it('says that the sign-in is lost, and nothing of another start', async () => {

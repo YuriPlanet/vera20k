@@ -157,7 +157,7 @@ export interface LauncherOnlineRoomState {
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
   /** Stands for the host's latest settings until the lobby has accepted them. */
-  unpublished: object | null;
+  unpublished: { sent: boolean } | null;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;

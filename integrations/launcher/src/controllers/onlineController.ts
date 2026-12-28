@@ -697,8 +697,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
    * arrive last would stay in the room, and without a player who has joined
    * since, the lobby would tell nobody. A lost request takes 15 seconds to
    * fail, so it holds up the next settings for three at most. */
-  function sendHostOptions(options: Record<string, unknown>, current: () => boolean) {
-    const sent = publishing.then(() => (current() ? sendLobbyCommand('options', { options }) : null));
+  function sendHostOptions(options: Record<string, unknown>, publication: { sent: boolean }, current: () => boolean) {
+    const sent = publishing.then(() => {
+      publication.sent = current();
+      return publication.sent ? sendLobbyCommand('options', { options }) : null;
+    });
     publishing = publishing.then(() =>
       Promise.race([sent.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))])
     );
@@ -754,7 +757,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (!pendingHostUpload?.current()) pendingHostUpload = null;
     if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
     const upload = pendingHostUpload;
-    const publication = (rm.unpublished = {});
+    const publication = (rm.unpublished = { sent: false });
     try {
       const probe = await ensureHostMapProbed(target);
       if (!target.current()) return;
@@ -772,7 +775,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     try {
       let res: Awaited<ReturnType<typeof sendHostOptions>>;
       try {
-        res = await sendHostOptions(payload, target.current);
+        res = await sendHostOptions(payload, publication, target.current);
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
@@ -2602,9 +2605,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             const hName = String(h.name || '').toLowerCase();
             return Boolean(hName) && !memberSet.has(hName);
           });
-        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans)) {
+        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans || rm.unpublished?.sent === false)) {
           // Do not let a stale pre-match or pre-mutation `options` echo resurrect departed
-          // players onto the host's live roster before the host's own publish lands.
+          // players onto the host's live roster, or take back what the host has changed
+          // since, before the host's own publish lands.
           rm.revision = rev;
           state.activeRoom.revision = rev;
           resetRoomReports(rm, true);
@@ -2626,6 +2630,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const isObs = Boolean(p.observer);
           const slot = (p.slot || {}) as Record<string, unknown>;
           if (from) {
+            // The player stays unready until the lobby sends new settings. With another
+            // seed they are new even if the choice is taken back before they go out.
+            if (!state.online.room.isQuickMatch) state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
             if (isObs) {
               const wasSeated = state.activeRoom.seats.some((s) => s.name === from);
               state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== from);
