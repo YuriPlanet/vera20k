@@ -583,11 +583,10 @@ impl Simulation {
                     thinkers.push(owner);
                     self.draw_commander_dice_seed();
                 }
-                Input::VehicleHolds { owner, ids }
-                    if thinkers.contains(&owner) && ids.windows(2).all(|w| w[0] < w[1]) =>
-                {
-                    if let Some(house) = self.houses.get_mut(&owner) {
-                        house.set_recorded_holds(ids);
+                Input::VehicleHolds { owner, ids } if thinkers.contains(&owner) => {
+                    if !self.houses.get_mut(&owner).is_some_and(|h| h.restore_vehicle_holds(ids)) {
+                        self.computer_inputs.reject("rejected computer input: vehicle holds");
+                        break;
                     }
                 }
                 Input::LastStand { owner, active } if thinkers.contains(&owner) => {
@@ -1271,6 +1270,10 @@ mod tests {
         assert!(sim.houses[&owner].commander_last_stand());
         assert!(sim.houses[&owner].holds_vehicle(9));
         assert!(!sim.houses[&owner].holds_vehicle(10));
+        let house = sim.houses.get_mut(&owner).unwrap();
+        assert!(!house.restore_vehicle_holds(vec![5, 5]));
+        assert!(!house.restore_vehicle_holds(vec![8, 5]));
+        assert_eq!(house.recorded_holds(), &[9]);
         assert!(rng.same_state_as(&sim.scenario_rng));
         // Another frame with no orders must not fall back to a native controller.
         sim.run_vera_commanders(&rules, &mut FrameEffects::empty());

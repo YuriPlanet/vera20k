@@ -1859,8 +1859,15 @@ impl HouseState {
         &self.recorded_holds
     }
 
-    pub(crate) fn set_recorded_holds(&mut self, ids: Vec<u64>) {
+    /// Input playback and checkpoint restore share the strict order needed
+    /// by holds_vehicle. Reject malformed recordings without losing prior holds.
+    #[must_use]
+    pub(crate) fn restore_vehicle_holds(&mut self, ids: Vec<u64>) -> bool {
+        if !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            return false;
+        }
         self.recorded_holds = ids;
+        true
     }
 
     /// Hands over the live commander and leaves its recorded stand-in.

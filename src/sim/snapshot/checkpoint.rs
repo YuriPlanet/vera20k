@@ -312,10 +312,9 @@ impl SimRuntime {
                 let seats = sim.houses.order().to_vec();
                 ensure!(seats.len() == extra.vehicle_holds.len(), "vehicle hold seats differ");
                 for (owner, ids) in seats.into_iter().zip(std::mem::take(&mut extra.vehicle_holds)) {
-                    ensure!(ids.windows(2).all(|w| w[0] < w[1])
-                        && (ids.is_empty() || sim.houses[&owner].plays_commander()),
-                        "invalid vehicle holds");
-                    sim.houses.get_mut(&owner).unwrap().set_recorded_holds(ids);
+                    let house = sim.houses.get_mut(&owner).unwrap();
+                    ensure!((ids.is_empty() || house.plays_commander())
+                        && house.restore_vehicle_holds(ids), "invalid vehicle holds");
                 }
             }
             sim.ext_modules.recorded_bots_mut().resume(
@@ -406,7 +405,7 @@ mod tests {
             .get_mut(&owner)
             .unwrap()
             .use_recorded_commander(true);
-        sim.houses.get_mut(&owner).unwrap().set_recorded_holds(vec![9]);
+        assert!(sim.houses.get_mut(&owner).unwrap().restore_vehicle_holds(vec![9]));
         use crate::map::resolved_terrain::{test_flat_cell, test_grid};
         sim.install_resolved_terrain_for_new_map(test_grid(20, 20, test_flat_cell));
         *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
@@ -437,7 +436,7 @@ mod tests {
         let resumed = viewer.restore_replay_payload(&world, &extras, tick, hash).unwrap();
         assert!(resumed.simulation.houses[&owner].holds_vehicle(9));
         let mut released = viewer.simulation.clone();
-        released.houses.get_mut(&owner).unwrap().set_recorded_holds(vec![]);
+        assert!(released.houses.get_mut(&owner).unwrap().restore_vehicle_holds(vec![]));
         assert_ne!(released.state_hash(), hash);
         assert!(data.trips.is_empty());
         assert!(data.bot_seats.is_empty());
