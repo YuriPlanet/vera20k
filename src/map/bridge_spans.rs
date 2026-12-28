@@ -472,20 +472,44 @@ impl BridgeSpans {
             )
             .any(|(_, state)| *state == Condition::Missing)
     }
+
+    /// Raw OverlayData for both the body and the shadow. The native driver
+    /// updates the next row with phase A and the previous row with phase B
+    /// (advance_body_at_anchor / apply_ramp_transition). Derive those edges
+    /// from this span only, so a repair or save restore needs no extra state.
     pub fn frame(&self, section: Section) -> Option<u8> {
+        use Condition::{Damaged, Missing};
         let span = self.span(section.span)?;
-        if section.ordinal > span.last() || !self.standing(section) {
+        let current = self.state.changes.get(&section).copied();
+        if section.ordinal > span.last() || current == Some(Missing) {
             return None;
         }
-        let base = if span.along_x() { 0 } else { 9 };
-        Some(
-            base + if self.state.changes.contains_key(&section) {
-                6
-            } else {
-                0
-            },
-        )
+        let pick = |x, y| if span.along_x() { x } else { y };
+        if self.state.changes.is_empty() {
+            return Some(pick(0, 9));
+        }
+        let condition = |ordinal| {
+            self.state
+                .changes
+                .get(&Section { ordinal, ..section })
+                .copied()
+        };
+        let before = section.ordinal.checked_sub(1).and_then(condition);
+        let after = section.ordinal.checked_add(1).and_then(condition);
+        // A gap takes precedence over a crack. There is no double-ended
+        // stump frame. Keep an isolated standing row visible as damaged.
+        Some(match (before, after) {
+            (Some(Missing), Some(Missing)) => pick(6, 15),
+            (Some(Missing), _) => pick(7, 17),
+            (_, Some(Missing)) => pick(8, 16),
+            _ if current == Some(Damaged) => pick(6, 15),
+            (Some(Damaged), Some(Damaged)) => pick(6, 15),
+            (Some(Damaged), _) => pick(4, 14),
+            (_, Some(Damaged)) => pick(5, 13),
+            _ => pick(0, 9),
+        })
     }
+
     pub fn damage(&mut self, section: Section, collapse: bool) -> bool {
         if self.frame(section).is_none() {
             return false;
@@ -564,12 +588,71 @@ Size=0,0,32,32
         let s = restored.bridge_spans().unwrap();
         assert_eq!(s.below(p, 12).unwrap().level, 4);
         assert!(s.broken(mid.span));
+        assert_eq!(s.frame(Section { ordinal: 10, ..mid }), Some(16));
+        assert_eq!(s.frame(Section { ordinal: 12, ..mid }), Some(17));
         assert!(!restored.repair_span(SpanId(12)));
         assert!(restored.repair_span(mid.span));
         assert_eq!(
             restored.bridge_spans().unwrap().state(),
             original.bridge_spans().unwrap().state()
         );
+    }
+
+    #[test]
+    fn section_art_follows_each_side_of_a_gap_and_resets_on_repair() {
+        for (id, intact, cracked, broken) in
+            [(12, 0, [5, 6, 4], [8, 7]), (27, 9, [13, 15, 14], [16, 17])]
+        {
+            let mut spans = parse(CROSS).unwrap();
+            let row = |ordinal| Section {
+                span: SpanId(id),
+                ordinal,
+            };
+            let frames = |spans: &BridgeSpans| [10, 11, 12].map(|i| spans.frame(row(i)));
+            assert!(!spans.damage(row(11), false));
+            assert_eq!(frames(&spans), cracked.map(Some));
+            assert!(spans.damage(row(11), false));
+            assert_eq!(frames(&spans), [Some(broken[0]), None, Some(broken[1])]);
+            // An extra hit beside the gap must not replace the torn edge.
+            assert!(!spans.damage(row(10), false));
+            assert_eq!(spans.frame(row(10)), Some(broken[0]));
+            assert!(spans.damage(row(10), false));
+            assert_eq!(spans.frame(row(9)), Some(broken[0]));
+            assert_eq!(frames(&spans), [None, None, Some(broken[1])]);
+            assert_eq!(
+                spans.frame(Section {
+                    span: SpanId(35),
+                    ordinal: 11
+                }),
+                Some(0)
+            );
+            assert!(spans.repair(SpanId(id)));
+            assert_eq!(frames(&spans), [Some(intact); 3]);
+        }
+    }
+
+    #[test]
+    fn authored_gaps_at_banks_do_not_wrap_or_hide_a_standing_island() {
+        let spans = parse(&format!(
+            "{CROSS}[VERABridgeSections]
+12.0=Missing
+12.2=Missing
+12.22=Missing
+"
+        ))
+        .unwrap();
+        let frame = |ordinal| {
+            spans.frame(Section {
+                span: SpanId(12),
+                ordinal,
+            })
+        };
+        assert_eq!(frame(0), None);
+        assert_eq!(frame(1), Some(6));
+        assert_eq!(frame(3), Some(7));
+        assert_eq!(frame(21), Some(8));
+        assert_eq!(frame(22), None);
+        assert_eq!(frame(23), None);
     }
 
     #[test]
