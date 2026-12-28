@@ -388,14 +388,19 @@ describe('Host room settings', () => {
       expect(starts().map(([, start]) => (start as { revision: number }).revision)).toEqual([7, 8]);
     });
 
-    it.each([false, true])('reports on the settings of a reopened room, which the lobby does not send again (Start clicked at once: %s)', async (early) => {
+    it.each([
+      ['room_reopened', false],
+      ['room_reopened', true],
+      ['member_left', false],
+    ])('reports on the settings that come with %s, which the lobby does not send again (Start clicked at once: %s)', async (kind, early) => {
       const rm = app.state.online.room;
       const members = rm.members;
+      rm.members = [...members, { name: 'Kai', flags: 0, player_id: 'Kai' }];
       sequence += 2;
       app.applyLobbyEvents({
         cursor: sequence,
         events: [
-          { sequence: sequence - 1, kind: 'room_reopened', payload: { channel: { name: 'Test room', kind: 41, max_users: 4 }, members } },
+          { sequence: sequence - 1, kind, payload: { name: 'Kai', channel: { name: 'Test room', kind: 41, max_users: 4 }, members } },
           { sequence, kind: 'options', payload: settings(9) },
         ],
       });
@@ -427,10 +432,12 @@ describe('Host room settings', () => {
       let accept!: (reply: { events: never[] }) => void;
       mocks.sendLobbyCommand.mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
       const older = app.publishHostOptions(false);
+      await flushAsync();
       mocks.sendLobbyCommand.mockRejectedValueOnce('Lobby offline');
-      await app.publishHostOptions(false);
+      const newer = app.publishHostOptions(false);
       accept({ events: [] });
       await older;
+      await newer;
       mocks.sendLobbyCommand.mockClear();
       document.getElementById('toast-root')?.replaceChildren();
       await app.startOnlineRoomMatch();
@@ -438,6 +445,60 @@ describe('Host room settings', () => {
       expect(toasts()).toBe('The room just changed. Click Start again once everyone is ready.');
       await app.startOnlineRoomMatch();
       expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.anything());
+    });
+
+    it('sends settings one after another', async () => {
+      const rm = app.state.online.room;
+      const sent = () => (mocks.sendLobbyCommand.mock.calls as unknown as [string, any][])
+        .filter(([operation]) => operation === 'options')
+        .map(([, payload]) => payload.options.launch.options.unit_count);
+      const publish = async (unitCount: number) => {
+        app.state.activeRoom.options.unitCount = unitCount;
+        const published = app.publishHostOptions(false);
+        await flushAsync();
+        return { published };
+      };
+      const publishSlowly = async (unitCount: number) => {
+        let arrive!: (reply: { events: never[] }) => void;
+        mocks.sendLobbyCommand.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+        return { ...(await publish(unitCount)), arrive: () => arrive({ events: [] }) };
+      };
+
+      const first = await publishSlowly(1);
+      const second = await publishSlowly(2);
+      const third = await publish(3);
+      expect(sent()).toEqual([1]);
+      first.arrive();
+      await first.published;
+      await flushAsync();
+      expect(sent()).toEqual([1, 2]);
+      second.arrive();
+      await third.published;
+      expect(sent()).toEqual([1, 2, 3]);
+      expect(rm.unpublished).toBeNull();
+
+      // A lost request holds up the next settings for a few seconds at most.
+      const lost = await publishSlowly(4);
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      app.state.activeRoom.options.unitCount = 5;
+      const fifth = app.publishHostOptions(false);
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(sent()).toEqual([1, 2, 3, 4]);
+      await vi.advanceTimersByTimeAsync(200);
+      vi.useRealTimers();
+      await fifth;
+      expect(sent()).toEqual([1, 2, 3, 4, 5]);
+      lost.arrive();
+      await lost.published;
+
+      // Once another player hosts, what waited stays here.
+      const last = await publishSlowly(6);
+      const waiting = await publish(7);
+      rm.isHost = false;
+      last.arrive();
+      await waiting.published;
+      expect(sent()).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(rm.unpublished).not.toBeNull();
     });
 
     it('says that the sign-in is lost, and nothing of another start', async () => {

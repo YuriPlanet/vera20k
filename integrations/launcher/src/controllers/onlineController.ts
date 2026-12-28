@@ -692,6 +692,19 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   /** The settings as the lobby last sent them, on which every player reports. */
   let announcedOptions: Record<string, unknown> | null = null;
 
+  let publishing: Promise<unknown> = Promise.resolve();
+  /** Send settings once those before them have arrived. Older settings that
+   * arrive last would stay in the room, and without a player who has joined
+   * since, the lobby would tell nobody. A lost request takes 15 seconds to
+   * fail, so it holds up the next settings for three at most. */
+  function sendHostOptions(options: Record<string, unknown>, current: () => boolean) {
+    const sent = publishing.then(() => (current() ? sendLobbyCommand('options', { options }) : null));
+    publishing = publishing.then(() =>
+      Promise.race([sent.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))])
+    );
+    return sent;
+  }
+
   /** Send the room's own map to the lobby. A failed upload stays pending, so
    * the next accepted settings or the room's Retry button sends it again. */
   async function uploadPendingMap(): Promise<void> {
@@ -757,14 +770,15 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
     try {
-      let res: Awaited<ReturnType<typeof sendLobbyCommand>>;
+      let res: Awaited<ReturnType<typeof sendHostOptions>>;
       try {
-        res = await sendLobbyCommand('options', { options: payload });
+        res = await sendHostOptions(payload, target.current);
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
         throw err;
       }
+      if (!res) return;
       if (rm.unpublished === publication) rm.unpublished = null;
       applyLobbyEvents(res);
       // The lobby sends out only settings that changed. The host still has to
@@ -2593,7 +2607,6 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // players onto the host's live roster before the host's own publish lands.
           rm.revision = rev;
           state.activeRoom.revision = rev;
-          rm.hostOptions = optsObj;
           resetRoomReports(rm, true);
           structuralDirty = true;
           continue;
