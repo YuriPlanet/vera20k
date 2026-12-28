@@ -700,6 +700,11 @@ impl LobbyManager {
         if !out.events.is_empty() {
             let _ = app.emit("lobby-events", &out);
         }
+        // A reply with other news can leave the command's own for the next
+        // answer. A host must not miss the match that its start opened.
+        if operation == "start" && out.events.iter().all(|ev| ev["kind"] != "game_started") {
+            let _ = self.poll_events_once(app).await;
+        }
         Ok(out)
     }
 

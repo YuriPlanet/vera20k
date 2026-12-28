@@ -129,6 +129,28 @@ fn a_report_the_room_has_moved_past_brings_the_news_the_launcher_missed() {
 }
 
 #[test]
+fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
+    let news = |sequence, kind| json!({ "events": [{ "sequence": sequence, "kind": kind }], "cursor": sequence });
+    let lobby = lobby(
+        move |request| match request {
+            "post /v1/commands http/1.1" => Some((200, news(5, "chat"))),
+            "get /v1/events?after=5 http/1.1" => Some((200, news(6, "game_started"))),
+            other => panic!("{other}"),
+        },
+        Value::Null,
+    );
+    let app = mock_app();
+    let page = heard(&app, "lobby-events");
+    let launcher = signed_in(lobby, 4);
+
+    block_on(launcher.send_command(app.handle(), "start", json!({}))).unwrap();
+    assert_eq!(
+        page.try_iter().collect::<Vec<_>>(),
+        [news(5, "chat"), news(6, "game_started")]
+    );
+}
+
+#[test]
 fn news_does_not_wait_for_a_room_list_that_hangs() {
     let lobby = lobby(|_| None, options(5, 8));
     let app = mock_app();
