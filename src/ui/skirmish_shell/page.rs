@@ -1395,16 +1395,17 @@ mod tests {
         assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
         assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
 
-        state.automation_allowed = true;
+        state.set_copilots(Vec::new(), String::new(), true);
         assert!(rect(&state, &layout, &[], COPILOT_MENU).is_some());
         assert!(rect(&state, &wide, &[], COPILOT_MENU).is_some());
-        state.automation_allowed = false;
+        state.set_copilots(Vec::new(), String::new(), false);
         assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
 
         // Installed modules make the menu available in either layout.
         state.set_copilots(
             vec!["autoplay_copilot.wasm".into()],
             "autoplay_copilot.wasm".into(),
+            false,
         );
         for plan in [MenuPlan::full(), MenuPlan::simple()] {
             state.set_menu_plan(plan);

@@ -85,8 +85,11 @@ pub fn refresh_skirmish_copilots(
         .game_config()
         .map(|cfg| crate::bot_files::list_wasm_files_in_dirs(&cfg.paths.copilots_dirs()))
         .unwrap_or_default();
-    skirmish_shell.automation_allowed = settings.automation_allowed();
-    skirmish_shell.set_copilots(copilots, settings.copilot().to_owned());
+    skirmish_shell.set_copilots(
+        copilots,
+        settings.copilot().to_owned(),
+        settings.automation_allowed(),
+    );
 }
 
 /// Apply a Co-pilot pick from the Skirmish setup dropdown, persisting `VERA.INI`,
@@ -174,8 +177,11 @@ fn apply_skirmish_copilot_selection(
         skirmish_shell,
         settings,
     );
-    skirmish_shell.automation_allowed = settings.automation_allowed();
-    skirmish_shell.set_copilots(installed_copilots.to_vec(), settings.copilot().to_owned());
+    skirmish_shell.set_copilots(
+        installed_copilots.to_vec(),
+        settings.copilot().to_owned(),
+        settings.automation_allowed(),
+    );
     forked_name
 }
 
@@ -2951,7 +2957,7 @@ mod tests {
             &mut settings,
             CopilotPick::ToggleAutomation,
         );
-        assert!(settings.automation_allowed() && skirmish_shell.automation_allowed);
+        assert!(settings.automation_allowed() && skirmish_shell.automation_allowed());
         // Removing the co-pilot leaves a separately granted permission alone.
         apply_skirmish_copilot_selection(
             Some(dir.path()),
@@ -2966,7 +2972,7 @@ mod tests {
         assert!(settings.automation_allowed());
 
         // Removing the last file must leave a way to revoke the permission.
-        skirmish_shell.set_copilots(Vec::new(), String::new());
+        skirmish_shell.set_copilots(Vec::new(), String::new(), settings.automation_allowed());
         assert!(skirmish_shell.shows_copilot_menu());
         apply_skirmish_copilot_selection(
             Some(dir.path()),

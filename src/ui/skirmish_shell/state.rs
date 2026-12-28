@@ -147,7 +147,7 @@ pub struct SkirmishShellState {
     copilots: Vec<String>,
     /// VERA: currently selected co-pilot file name (empty = Off).
     selected_copilot: String,
-    pub automation_allowed: bool,
+    automation_allowed: bool,
     /// Resolved menu visibility for Skirmish Setup and Skirmish Game Options.
     menu_plan: crate::util::play_profiles::MenuPlan,
 }
@@ -481,9 +481,14 @@ impl SkirmishShellState {
             .map(|choice| choice.label.as_str())
     }
 
-    pub fn set_copilots(&mut self, files: Vec<String>, selected: String) {
+    pub fn set_copilots(&mut self, files: Vec<String>, selected: String, automation_allowed: bool) {
         self.copilots = files;
         self.selected_copilot = selected;
+        self.automation_allowed = automation_allowed;
+    }
+
+    pub fn automation_allowed(&self) -> bool {
+        self.automation_allowed
     }
 
     pub fn set_selected_copilot(&mut self, selected: String) {

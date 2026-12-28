@@ -167,7 +167,7 @@ pub fn combo_items(
         SkirmishComboId::CopilotMenu => std::iter::once(SkirmishComboItem::CopilotOff)
             .chain((0..state.copilot_files().len()).map(SkirmishComboItem::CopilotChoice))
             .chain([SkirmishComboItem::CopilotAutomation(
-                state.automation_allowed,
+                state.automation_allowed(),
             )])
             .collect(),
     }
