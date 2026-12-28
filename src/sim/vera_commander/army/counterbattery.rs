@@ -88,7 +88,8 @@ pub(super) fn firing(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &
     // A short-range shore bombardment can be interrupted for a local
     // launcher, but not for one across the map while this gun is firing.
     if gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE {
-        if !e.kind.building() || !specialist(gun) { return false; }
+        if !e.kind.building() || !specialist(gun)
+            || strikes::exposed(view, profiles, gun, ship.cell) { return false; }
         if view.contacts().any(|threat| threat.kind == Kind::Naval && !threat.invulnerable
             && profiles.get(threat.type_id).is_some_and(|p|
                 fleet_threat(threat, p, &[ship], profiles) && hunter(gun, p)

@@ -931,11 +931,23 @@ pub(crate) fn plan_with_roster(
     let mut kind_kept_affordable: [bool; 4] = [false; 4];
     // `ExpandEarly=`: the war factory may build the MCV it saves for.
     let mut saving_for_mcv = false;
-    // A shared queue with land access otherwise always serves the war
-    // factory first. Reserve one affordable shore bombardment ship.
+    // Keep shore fire in the mix on both shared and separate queues.
+    // A funded screen can support another launcher for each three escorts.
     let bombardment = |p: &Profile| {
-        p.kind == Kind::Naval && p.ground_range >= 14 && p.rate_vs_buildings() > 0
+        p.kind == Kind::Naval && p.hits_land && p.speed > 0
+            && p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
+            && p.rate_vs_buildings() > 0
     };
+    let mut launchers = 0;
+    let mut screen = 0;
+    for u in view.army().filter(|u| u.kind == Kind::Naval) {
+        let Some(p) = profiles.get(u.type_id) else { continue };
+        if bombardment(p) {
+            launchers += 1;
+        } else if !u.docked && u.hp > p.hp / 3 && p.hits_ships && p.hits_ground() {
+            screen += 1;
+        }
+    }
     let raid_coast = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0 && !land_raid(view,profiles)
         && !situation.save_for_mcv && situation.approach!=Approach::LastStand
         && !view.army().any(|u|u.kind==Kind::Naval)
@@ -952,15 +964,15 @@ pub(crate) fn plan_with_roster(
             Some((cost,id))
         }).min().map(|(_,id)|id)).flatten();
     let raid_coast = raider.is_some();
-    let mut want_ship = tuning.next_gen
-        && !rules.npatch()
+    let mut want_ship = tuning.next_gen && !tuning.turtle
+        && !situation.wants_mcv
         && (situation.naval_reach || raid_coast)
         && factories.naval_yards > 0
         && !situation.save_for_mcv
         && situation.approach != Approach::LastStand
         && !land_raid(view, profiles)
-        && !view.army().any(|u| profiles.get(u.type_id).is_some_and(bombardment));
-    let mut first_ship = None;
+        && (launchers == 0 || (!situation.income_inactive && screen >= 3 * launchers));
+    let mut priority_ship = None;
     for kind in [
         UnitChoiceKind::Unit,
         UnitChoiceKind::NavalUnit,
@@ -1391,11 +1403,12 @@ pub(crate) fn plan_with_roster(
                 (if raid_coast {Some(entry.2)==raider} else {profiles.get(entry.2).is_some_and(bombardment)})
                     && rules.type_array_at(category, entry.1).is_some_and(|ty| {
                         cost_of(sim.interner(), sim.houses(), owner, ty, rules)
+                            .saturating_mul(if launchers == 0 { 1 } else { 2 })
                             <= money.saturating_sub(situation.building_reserve)
                     })
             })
         {
-            first_ship = Some(scored.remove(at).1);
+            priority_ship = Some(scored.remove(at).1);
         }
         let best = scored.first().map_or(0, |entry| entry.0);
         kind_best[kind_slot(kind)] = best;
@@ -1438,7 +1451,7 @@ pub(crate) fn plan_with_roster(
             .chain(detector)
             .chain(repairer)
             .chain(transport)
-            .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
+            .chain(priority_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
@@ -1590,7 +1603,7 @@ pub(crate) fn plan_with_roster(
                 || plan.unit.is_empty()
                 || naval_value * 100 < (naval_value + land_value).max(1) * share
         };
-        if first_ship.is_some() {
+        if priority_ship.is_some() {
             plan.naval_first = true;
         }
         // `RaidLandFirst=`: while enemy land units raid its base, a land
@@ -1649,7 +1662,11 @@ pub(crate) fn plan_with_roster(
             if let Some((_,p,index))=best {
                 let ready = fleet.iter().filter(|q| (!specialist(p) || specialist(q))
                     && q.rate_vs(target).saturating_mul(4) >= p.rate_vs(target)).count();
-                if ready >= needed {continue;}
+                // A remote patrol must not perpetually displace the
+                // launcher once a minimum local screen exists.
+                if ready >= needed || (!urgent && priority_ship.is_some() && ready >= 2) {
+                    continue;
+                }
                 plan.naval.retain(|&id| id != index);
                 plan.naval.insert(0, index);
                 plan.lead[1] = 1;

@@ -587,6 +587,14 @@ fn a_land_route_does_not_starve_the_first_bombardment_ship() {
     assert_eq!(first.naval[0], index(&rules, ObjectCategory::Vehicle, "SHELLER"));
     sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
     assert!(!decide(&sim, true, 0).naval_first);
+    for x in 13..=15 {
+        sim.spawn_object("BOAT", "Russians", x, 12, 0, &rules).unwrap();
+    }
+    let next = decide(&sim, true, 0);
+    assert_eq!(next.naval.first(), first.naval.first());
+    assert_eq!(next.lead[1], 1);
+    assert_eq!(decide(&sim, true, 8000).lead[1], 0);
+    assert_eq!(decide(&sim, false, 0).lead[1], 0);
 }
 
 #[test]
@@ -1348,4 +1356,27 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         "RelativeDamage=yes\nRelativeDamage.Infantry=100",
         true
     ));
+}
+
+#[test]
+fn a_separate_yard_promotes_the_available_long_range_gun_after_a_rules_change() {
+    let (rules, mut sim, owner) = arena_with(10000, "[General]\nNPatch=yes\n\
+        [SHELLER]\nPrimary=PeaGun\n[VehicleTypes]\n6=NEW_HULL\n\
+        [NEW_HULL]\nStrength=600\nCost=2000\nSpeed=5\nNaval=yes\nMovementZone=Water\n\
+        TechLevel=1\nOwner=Americans,Russians\nPrerequisite=GAYARD\nPrimary=Cannon\n");
+    sim.spawn_object("GAWEAP", "Russians", 6, 6, 0, &rules).unwrap();
+    sim.spawn_object("GAYARD", "Russians", 12, 6, 0, &rules).unwrap();
+    sim.spawn_object("SHELLER", "Russians", 12, 12, 0, &rules).unwrap();
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let factories = Factories::of(&view, &profiles, &rules, &sim);
+    let foe = enemy(&sim, &profiles, "GOOD", 8);
+    let situation = Situation {
+        naval_reach: true, land_reach: true, enemy: foe.clone(),
+        enemy_units: foe, ..Default::default()
+    };
+    let tuning = BrainTuning { next_gen: true, ..Default::default() };
+    let result = plan(&sim, &rules, &view, &profiles, &factories, &situation, &tuning).0;
+    assert_eq!(result.lead[1], 1);
+    assert_eq!(result.naval[0], index(&rules, ObjectCategory::Vehicle, "NEW_HULL"));
 }

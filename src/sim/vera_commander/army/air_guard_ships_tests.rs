@@ -589,3 +589,27 @@ fn a_routine_post_must_not_undo_the_surface_escape() {
     v.seen.clear();
     assert!(safe(&v, (45, 48)));
 }
+
+#[test]
+fn a_raider_breaks_off_when_a_new_gun_covers_its_firing_position() {
+    use crate::sim::vera_commander::view::Seen;
+    let a = arena();
+    let mut v = a.view();
+    v.own.retain(|u| u.kind.building());
+    v.own.push(a.own(10, "DEST", Kind::Naval, (45, 40)));
+    v.seen.push(Seen {
+        id: 60, owner: a.enemy, type_id: a.key("POWR"), kind: Kind::Building,
+        cell: (53, 40), hp: 750, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let tuning = BrainTuning { next_gen: true, ..on() };
+    let fire = |v: &View| a.think(v, &Memory::default(), &tuning);
+    let before = fire(&v);
+    assert!(before.iter().any(|c| matches!(c, Command::Attack { attacker_id: 10, target_id: 60 })), "{before:?}");
+    v.seen.push(Seen {
+        id: 61, owner: a.enemy, type_id: a.key("TANK"), kind: Kind::Vehicle,
+        cell: (51, 40), hp: 400, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let after = fire(&v);
+    assert!(after.iter().any(|c| matches!(c, Command::Move { entity_id: 10, target_rx, .. } if *target_rx < 45)), "{after:?}");
+    assert!(!after.iter().any(|c| matches!(c, Command::Attack { attacker_id: 10, target_id: 60 })));
+}

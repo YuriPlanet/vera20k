@@ -995,23 +995,148 @@ pub(super) fn screen_air(
     });
 }
 
+fn raider(ship: &Profile) -> bool {
+    ship.kind == Kind::Naval
+        && !ship.underwater
+        && ship.hits_land
+        && ship.rate_vs_buildings() > 0
+        && ship.speed > 0
+        && (4..crate::sim::ai_tower_caps::SIEGE_RANGE).contains(&ship.ground_range)
+}
+
+type FireArc = ((u16, u16), i32);
+
+fn coastal_fire(view: &View, profiles: &Profiles, ship: &Profile) -> Vec<FireArc> {
+    view.contacts()
+        .filter_map(|e| {
+            let hull = profiles.get(e.type_id)?;
+            let gun = e
+                .cargo
+                .first()
+                .filter(|_| hull.gunner)
+                .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
+                .unwrap_or(hull);
+            let range = |p: &Profile| {
+                if p.hits_ships && p.rate_vs(ship) > 0 {
+                    p.ground_range
+                } else {
+                    0
+                }
+            };
+            let mut reach = range(gun);
+            if hull.open_topped || hull.occupy_fire {
+                for &id in &e.cargo {
+                    if let Some(rider) = profiles.part(Part::Rider(e.type_id, id)) {
+                        reach = reach.max(range(rider));
+                    }
+                }
+            }
+            (reach > 0).then_some((e.cell, reach.min(64) + 1))
+        })
+        .collect()
+}
+
+fn clear_water(at: (u16, u16), guns: &[FireArc]) -> bool {
+    guns.iter().all(|&(gun, r)| distance_sq(at, gun) > r * r)
+}
+
+pub(super) fn exposed(view: &View, profiles: &Profiles, ship: &Profile, at: (u16, u16)) -> bool {
+    raider(ship) && !clear_water(at, &coastal_fire(view, profiles, ship))
+}
+
+// Test the approach before ranking endpoints. A covered near bank
+// does not rule out a shot from farther along the same stretch of coast.
+fn opening(
+    from: (u16, u16),
+    target: (u16, u16),
+    range: i32,
+    guns: &[FireArc],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    firing_water(from, target, range, |at| {
+        wet(at) && clear_water(at, guns) && safe_course(from, at, guns, &wet)
+    })
+}
+
+// Withdraw from a closed gap. Prefer the nearest clear cell and
+// make progress out of the overlapping arcs if none is close.
+fn escape(
+    from: (u16, u16),
+    guns: &[FireArc],
+    wet: impl Fn((u16, u16)) -> bool,
+) -> Option<(u16, u16)> {
+    let depth = |at| {
+        guns.iter()
+            .map(|&(gun, r)| (r * r + 1 - distance_sq(at, gun)).max(0))
+            .sum::<i32>()
+    };
+    let start = depth(from);
+    if start == 0 {
+        return None;
+    }
+    let mut best = None;
+    for y in from.1.saturating_sub(12)..=from.1.saturating_add(12) {
+        for x in from.0.saturating_sub(12)..=from.0.saturating_add(12) {
+            let at = (x, y);
+            let d = depth(at);
+            let key = (d, distance_sq(from, at), at);
+            if d < start
+                && best.is_none_or(|old| key < old)
+                && wet(at)
+                && safe_course(from, at, guns, &wet)
+            {
+                best = Some(key);
+            }
+        }
+    }
+    best.map(|(_, _, at)| at)
+}
+
 /// An undefended building a single destroyer can hit from connected water.
-pub(crate) fn coastal_raid(sim:&Simulation,view:&View,profiles:&Profiles,ship:&Profile,origin:Option<(u16,u16)>)->Option<(u64,(u16,u16))> {
-    if ship.kind != Kind::Naval || ship.underwater || !ship.hits_land
-        || ship.rate_vs_buildings() <= 0 || !(4..14).contains(&ship.ground_range) {return None;}
-    let from=origin.or_else(||view.own.iter().filter(|u|profiles.get(u.type_id).is_some_and(|p|p.naval_factory))
-        .find_map(|u|zone_cell(sim,MovementZone::Water,u.cell)))?;
-    let sea=reach_at(sim,MovementZone::Water,from)?;
-    let map=sim.zone_grid()?.map_for(MovementZone::Water)?;
-    view.seen.iter().filter_map(|target|{
-        let ty=profiles.get(target.type_id)?;
-        if !target.kind.building() || target.invulnerable || ty.capturable_tech || ty.is_wall
-            || ty.is_insignificant || ship.rate_vs(ty)<=0 {return None;}
-        let at=firing_water(from,target.cell,ship.ground_range,|(x,y)|map.zone_at(x,y,MovementLayer::Ground)==sea.component())?;
-        if view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
-            (p.rate_vs(ship)>0 || !e.cargo.is_empty()) && distance_to_way_sq(e.cell,from,at)<=(p.ground_range.clamp(7,64)+2).pow(2))) {return None;}
-        Some((building_worth(profiles,target.type_id)*100/(30+i64::from(isqrt(distance_sq(from,at)))),target.id,at))
-    }).max_by_key(|(score,id,_)|(*score,std::cmp::Reverse(*id))).map(|(_,id,at)|(id,at))
+pub(crate) fn coastal_raid(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    ship: &Profile,
+    origin: Option<(u16, u16)>,
+) -> Option<(u64, (u16, u16))> {
+    if !raider(ship) {
+        return None;
+    }
+    let guns = coastal_fire(view, profiles, ship);
+    let from = origin.or_else(|| {
+        view.own
+            .iter()
+            .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.naval_factory))
+            .find_map(|u| zone_cell(sim, MovementZone::Water, u.cell))
+    })?;
+    let sea = reach_at(sim, MovementZone::Water, from)?;
+    let map = sim.zone_grid()?.map_for(MovementZone::Water)?;
+    view.seen
+        .iter()
+        .filter_map(|target| {
+            let ty = profiles.get(target.type_id)?;
+            if !target.kind.building()
+                || target.invulnerable
+                || ty.capturable_tech
+                || ty.is_wall
+                || ty.is_insignificant
+                || ship.rate_vs(ty) <= 0
+            {
+                return None;
+            }
+            let at = opening(from, target.cell, ship.ground_range, &guns, |(x, y)| {
+                map.zone_at(x, y, MovementLayer::Ground) == sea.component()
+            })?;
+            Some((
+                building_worth(profiles, target.type_id) * 100
+                    / (30 + i64::from(isqrt(distance_sq(from, at)))),
+                target.id,
+                at,
+            ))
+        })
+        .max_by_key(|(score, id, _)| (*score, std::cmp::Reverse(*id)))
+        .map(|(_, id, at)| (id, at))
 }
 
 /// Pick a point in the fleet's own water where a ship can reach the
@@ -1030,9 +1155,9 @@ pub(super) fn firing_water(
         for col in x.saturating_sub(r)..=x.saturating_add(r) {
             let at = (col, row);
             let d = distance_sq(at, target);
-            if d <= i32::from(r).pow(2) && reachable(at) {
+            if d <= i32::from(r).pow(2) {
                 let key = (distance_sq(from, at), std::cmp::Reverse(d), at);
-                if best.is_none_or(|old| key < old) {
+                if best.is_none_or(|old| key < old) && reachable(at) {
                     best = Some(key);
                 }
             }
@@ -1127,19 +1252,82 @@ pub(super) fn lead_navy(
     if naval.is_empty() {
         return;
     }
-    let force = force_of(naval, profiles);
-    if tuning.next_gen
-        && naval.len() == 1
-        && let Some(ship) = profiles.get(naval[0].type_id)
-        && !orders.held(naval[0].id)
-        && let Some((id,at))=coastal_raid(sim,view,profiles,ship,Some(naval[0].cell))
-        && let Some(target)=view.contact(id)
-    {
-        state.naval_target=Some(id);
-        if at==naval[0].cell {orders.attack(state,naval,target);}
-        else {orders.move_to_exact(state,naval[0],at);}
-        return;
+    // Only uncommitted raiders reach this pass. Do not pull a screen off
+    // a fleet for a remote building. Recheck nearby gaps for each hull.
+    let mut remaining = Vec::new();
+    for &unit in naval {
+        if !tuning.next_gen {
+            remaining.push(unit);
+            continue;
+        }
+        if orders.held(unit.id) {
+            continue;
+        }
+        let Some(ship) = profiles.get(unit.type_id).filter(|p| raider(p)) else {
+            remaining.push(unit);
+            continue;
+        };
+        let near = |e: &Seen| distance_sq(unit.cell, e.cell) <= (ship.ground_range + 8).pow(2);
+        let bank = view.seen.iter().any(|e| {
+            e.kind.building()
+                && !e.invulnerable
+                && near(e)
+                && profiles.get(e.type_id).is_some_and(|p| {
+                    !p.is_wall && !p.is_insignificant && !p.capturable_tech && ship.rate_vs(p) > 0
+                })
+        });
+        if view.contacts().any(|e| {
+            e.kind == Kind::Naval
+                && near(e)
+                && !e.invulnerable
+                && profiles.get(e.type_id).is_some_and(|p| ship.rate_vs(p) > 0)
+                && counterbattery::same_sea(sim, unit.cell, e.cell)
+        }) {
+            remaining.push(unit);
+            continue;
+        }
+        if !bank && naval.len() > 1 {
+            remaining.push(unit);
+            continue;
+        }
+        if let Some((id, at)) = coastal_raid(sim, view, profiles, ship, Some(unit.cell))
+            && let Some(target) = view.contact(id)
+            && (naval.len() == 1 || near(target))
+        {
+            if naval.len() == 1 {
+                state.naval_target = Some(id);
+            }
+            if at == unit.cell {
+                orders.attack(state, &[unit], target);
+            } else {
+                orders.move_to_exact(state, unit, at);
+            }
+            continue;
+        }
+        if bank {
+            let guns = coastal_fire(view, profiles, ship);
+            if let Some(at) = escape(unit.cell, &guns, |cell| {
+                counterbattery::same_sea(sim, unit.cell, cell)
+            }) {
+                orders.move_to_exact(state, unit, at);
+            } else if !guns
+                .iter()
+                .any(|&(gun, r)| distance_sq(unit.cell, gun) <= (r + ship.ground_range + 8).pow(2))
+            {
+                remaining.push(unit);
+            } else if matches!(
+                unit.mission,
+                Some(MissionType::Move | MissionType::AttackMove | MissionType::Attack)
+            ) {
+                orders.push([Command::Stop { entity_id: unit.id }]);
+                state.orders.remove(&unit.id);
+            }
+            continue;
+        }
+        remaining.push(unit);
     }
+    let naval = remaining.as_slice();
+    let force = force_of(naval, profiles);
     let Some(from) = naval.first().map(|unit| unit.cell) else {
         return;
     };
@@ -1430,3 +1618,21 @@ mod shore_tests {
 #[cfg(all(test, tests_sim_commander))]
 #[path = "air_lessons_tests.rs"]
 mod air_lessons_tests;
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_covered_near_bank_leaves_a_flank_until_reinforcements_arrive() {
+    let sea = |(x, _): (u16, u16)| x <= 50;
+    let goal = (53, 40);
+    let from = (39, 40);
+    let gun = ((49, 36), 6);
+    let at = opening(from, goal, 8, &[gun], sea).unwrap();
+    assert!(at.1 > 40 && clear_water(at, &[gun]));
+    assert!(distance_sq(at, goal) <= 64);
+    let guns = [gun, ((50, 44), 9)];
+    assert!(opening(at, goal, 8, &guns, sea).is_none());
+    let out = escape(at, &guns, sea).unwrap();
+    assert!(sea(out) && clear_water(out, &guns));
+    assert!(opening(out, goal, 8, &guns, sea).is_none());
+    assert!(opening(out, goal, 8, &[gun], sea).is_some());
+}
