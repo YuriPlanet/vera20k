@@ -41,7 +41,13 @@ pub(super) fn route(
             (reserved && view.frame.saturating_sub(o.frame) < SERVICE_TIMEOUT).then_some(o.target)
         })
         .collect();
+    // Process waiting aircraft first without changing the strike order.
+    let original: BTreeMap<_, _> = strike.iter().enumerate().map(|(i,j)| (j.id, i)).collect();
+    strike.sort_by_key(|j| state.repair_queue.get(&j.id).map_or(u32::MAX, |q| q.1));
+    state.repair_queue.retain(|id, _| view.unit(*id)
+        .is_some_and(|u| u.kind != Kind::Air || original.contains_key(id)));
     strike.retain(|&jet| {
+        let prior = state.repair_queue.remove(&jet.id);
         let Some(ty) = sim.interner().object_type(jet.type_id, rules) else {
             return true;
         };
@@ -60,7 +66,7 @@ pub(super) fn route(
                 .get(jet.id)
                 .is_some_and(|e| e.seldom.radio_contacts.contains(id))
         };
-        let near = |b: &&Own| (distance_sq(jet.cell, b.cell), b.id);
+        let near = |b: &&Own| (prior.is_none_or(|q| q.0 != b.id), distance_sq(jet.cell, b.cell), b.id);
         let available = |b: &Own| {
             sim.entities().get(b.id).is_some_and(|e| {
                 e.seldom.radio_contacts.has_free_or(jet.id)
@@ -91,6 +97,26 @@ pub(super) fn route(
             }
             return true;
         };
+        // A waiting jet occupies its pad, not a repair berth. The shipyard
+        // and depot share this queue with their surface patients.
+        if landed(jet, contact(pad.id)) && jet.hp.saturating_mul(2) <= ty.strength
+            && last.is_none_or(|o| o.kind == ENTER && o.target == pad.id)
+        {
+            let choice = view.own.iter().filter(|b| {
+                b.kind.building() && distance_sq(pad.cell, b.cell) <= 32 * 32
+                    && facility(b).is_some_and(|t| t.unit_repair && !t.helipad)
+                    && sim.entities().get(b.id).is_some_and(|e|
+                        e.building_online() && !e.in_construction_bstate())
+            }).min_by_key(|b| {
+                let load = state.repair_queue.values().filter(|q| q.0 == b.id).count();
+                (claimed.contains(&b.id) || !available(b), load, near(b))
+            });
+            if let Some(b) = choice && (claimed.contains(&b.id) || !available(b)) {
+                state.orders.remove(&jet.id);
+                state.repair_queue.insert(jet.id, (b.id, prior.map_or(view.frame, |q| q.1), pad.cell));
+                return false;
+            }
+        }
         if last.is_none() && !contact(pad.id) {
             return true;
         }
@@ -207,6 +233,7 @@ pub(super) fn route(
         send(bay, APPROACH, staging);
         false
     });
+    strike.sort_by_key(|j| original[&j.id]);
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -326,5 +353,68 @@ mod tests {
             assert_eq!(group.is_empty(), held);
             assert!(orders.into_groups().is_empty());
         }
+    }
+    #[test]
+    fn ground_patients_and_jets_share_both_lines_without_double_booking() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=PAD\n1=BAY\n2=PORT\n[PORT]\nStrength=600\nNaval=yes\nUnitRepair=yes\nNumberOfDocks=1\n[AircraftTypes]\n0=JET\n[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\n\
+             [PAD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\n\
+             [BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena_with_size(&rules, 17, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let pad = sim
+            .spawn_object("PAD", "Russians", 20, 20, 0, &rules)
+            .unwrap();
+        let bay = sim
+            .spawn_object("BAY", "Russians", 24, 24, 0, &rules)
+            .unwrap();
+        let jet = sim.spawn_object("JET", "Russians", 20, 20, 0, &rules).unwrap();
+        sim.entity_mut_for_test(jet).unwrap().seldom.radio_contacts.insert(pad);
+        let port = sim.spawn_object("PORT", "Russians", 30, 24, 0, &rules).unwrap();
+        let second = sim.spawn_object("JET", "Russians", 21, 20, 0, &rules).unwrap();
+        sim.entity_mut_for_test(second).unwrap().seldom.radio_contacts.insert(pad);
+        let own = |id, name, kind, cell| Own {
+            kind, type_id: sim.interner().get(name).unwrap(), ..engineer_at(id, cell)
+        };
+        let mut view = huts_view(60, vec![
+            own(pad, "PAD", Kind::Building, (20, 20)),
+            own(bay, "BAY", Kind::Building, (24, 24)),
+            own(jet, "JET", Kind::Air, (20, 20)),
+            own(99, "TANK", Kind::Vehicle, (25, 24)),
+        ], vec![]);
+        view.own[2].mission = Some(MissionType::Sleep);
+        view.own[2].ammo_full = true;
+        view.own[2].hp = 45;
+        let mut state = ArmyState::default();
+        let mut other = view.own[2].clone();
+        other.id = second;
+        view.own.push(other);
+        view.own.push(own(port, "PORT", Kind::Building, (30, 24)));
+        view.own.push(own(98, "TANK", Kind::Naval, (31, 24)));
+        view.own.sort_by_key(|u| u.id);
+        for (id, target) in [(99, bay), (98, port)] {
+            state.orders.insert(id, LastOrder { kind: ENTER, frame: 30, target });
+        }
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let mut strike = vec![view.unit(jet).unwrap(), view.unit(second).unwrap()];
+        route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+        assert!(strike.is_empty() && orders.groups().is_empty());
+        assert_eq!(state.repair_queue[&jet].0, bay);
+        assert_eq!(state.repair_queue[&second].0, port);
+
+        state.orders.remove(&98);
+        view.frame += 30;
+        let mut orders = Orders::new(view.owner, 2, view.frame);
+        let mut strike = vec![view.unit(jet).unwrap(), view.unit(second).unwrap()];
+        route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+        assert_eq!(state.orders[&jet].target, port);
+        assert!(!state.orders.contains_key(&second));
+        assert!(state.repair_queue.contains_key(&second));
+        assert!(!state.repair_queue.contains_key(&jet));
+        assert_eq!(state.orders[&99].target, bay);
     }
 }

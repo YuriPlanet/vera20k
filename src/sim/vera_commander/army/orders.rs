@@ -101,6 +101,13 @@ impl<'a> Orders<'a> {
         }
     }
 
+    pub(super) fn duty_of(&self, state: &ArmyState, id: u64) -> Option<Duty> {
+        self.schedule.as_ref().map_or_else(
+            || state.tasks.get(&id).map(|t| t.duty),
+            |s| s.duty_of(id),
+        )
+    }
+
     pub(super) fn protect_patient(&mut self, id: u64) {
         if let Some(s) = &mut self.schedule {
             s.protect_patient(id);

@@ -181,6 +181,10 @@ impl Schedule {
         }
     }
 
+    pub(super) fn duty_of(&self, id: u64) -> Option<Duty> {
+        self.active.get(&id).map(|t| t.duty)
+    }
+
     pub(super) fn context(&mut self, duty: Option<Duty>) -> Option<Duty> {
         std::mem::replace(&mut self.context, duty)
     }

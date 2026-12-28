@@ -75,6 +75,26 @@ fn free_repairs_can_justify_a_detour_when_short_of_cash() {
     assert!(prefer_mobile(9, None, false, 350));
 }
 
+fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -> bool {
+    m.kind == Kind::Vehicle && !m.in_team && !m.docked && !orders.held(m.id)
+        && distance_sq(m.cell, view.base_center) <= 26 * 26
+        && !out_with_attack(state, m.id)
+        && !insertion::reserved(state, m.id)
+        && !tech_rides::committed_to_trip(view, state, m)
+        && !state.tech_ride.as_ref().is_some_and(|r| r.carrier == m.id)
+        && !state.hunt.as_ref().is_some_and(|h| h.units.contains(&m.id))
+        && !state.raiders.contains_key(&m.id)
+        && !state.boarding.contains_key(&m.id)
+        && !state.boarding.values().any(|&(id, _)| id == m.id)
+        && matches!(orders.duty_of(state, m.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
+}
+
+// Keep the original line on ties. A shorter queue can absorb overflow
+// without sending every patient to whichever bay is a tile closer.
+fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize, bool, i32, u64) {
+    (load, current != Some(id), distance, id)
+}
+
 pub(super) fn pull_back(
     sim: &Simulation,
     rules: &RuleSet,
@@ -129,6 +149,19 @@ pub(super) fn pull_back(
         .collect();
     // Revalidate membership on every pass, including ownership and damage.
     let queue = std::mem::take(&mut state.repair_queue);
+    // Jets wait on their pads. A landed jet that has already waited
+    // longer than the ground/sea line gets first use of its chosen bay.
+    let mut loads = BTreeMap::<u64, usize>::new();
+    for (&id, &(bay, since, at)) in &queue {
+        let Some(jet) = view.unit(id).filter(|u| u.kind == Kind::Air && !u.airborne
+            && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)) else { continue };
+        if !bays.iter().any(|(b, _, _)| b.id == bay) { continue; }
+        *loads.entry(bay).or_default() += 1;
+        state.repair_queue.insert(id, (bay, since, at));
+        if !queue.iter().any(|(&other, q)| q.0 == bay && (q.1, other) < (since, jet.id)) {
+            used.insert(bay);
+        }
+    }
     if wounded.is_empty() {
         return resting;
     }
@@ -184,7 +217,7 @@ pub(super) fn pull_back(
     }
     let mechanics: Vec<_> = view.army().filter_map(|unit| {
         let kit = fighting_profile(profiles, unit)?;
-        (kit.repairs() && !unit.docked && !trips.contains_key(&unit.id)
+        (kit.repairs() && home_mechanic(view, state, orders, unit) && !trips.contains_key(&unit.id)
             && !queue.contains_key(&unit.id)
             && !orders.held(unit.id) && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
@@ -196,7 +229,7 @@ pub(super) fn pull_back(
         let assigned = state.orders.get(&m.id).filter(|o| o.kind == ATTACK).map(|o| o.target);
         for id in live.into_iter().chain(assigned) {
             if let Some(u) = view.unit(id)
-                && u.kind == Kind::Vehicle && distance_sq(m.cell,u.cell) <= 16 * 16
+                && matches!(u.kind, Kind::Vehicle | Kind::Naval) && distance_sq(m.cell,u.cell) <= 16 * 16
                 && profiles.get(u.type_id).is_some_and(|p|
                     kit.repair[p.armor] > 0 && u.hp < p.hp && fire(u.cell,p)==0)
             {
@@ -251,10 +284,12 @@ pub(super) fn pull_back(
 
         let naval = u.kind == Kind::Naval || p.naval;
         let waiting = queue.get(&u.id).copied().filter(|&(id, _, _)|
-            bays.iter().any(|(b, sea, _)| b.id == id && !sea && fire(b.cell,p) == 0
-                && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim,r,b.cell,4))));
+            bays.iter().any(|(b, sea, _)| b.id == id && *sea == naval && fire(b.cell,p) == 0
+                && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim,r,b.cell,4)))
+            || mechanics.iter().any(|(m, kit)| m.id == id && kit.repair[p.armor] > 0
+                && (!naval || !p.underwater) && distance_sq(m.cell, u.cell) <= 64 * 64));
         let interrupted = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER
-            && bays.iter().any(|(b, sea, _)| !sea && b.id == o.target));
+            && bays.iter().any(|(b, sea, _)| *sea == naval && b.id == o.target));
         let engaged = u.mission == Some(MissionType::Attack)
             || (naval
                 && state.naval_target.is_some()
@@ -331,13 +366,25 @@ pub(super) fn pull_back(
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
         // A busy depot remains an option when comparing a mobile detour.
-        let standby = (!naval && (waiting.is_some() || recovering || interrupted
-            || needs_service(u.hp, p.hp, incoming, false, false))).then(|| {
-            bays.iter()
-                .filter(|(b, sea, _)| !sea && reachable(b.cell) && fire(b.cell,p) == 0)
-                .min_by_key(|(b,_,_)| (waiting.is_none_or(|q| q.0 != b.id),
-                    distance_sq(u.cell,b.cell), b.id))
-        }).flatten();
+        let standby = bays.iter()
+            .filter(|(b, sea, _)| *sea == naval && reachable(b.cell) && fire(b.cell,p) == 0)
+            .map(|&(b, _, _)| b)
+            .chain(mechanics.iter().filter_map(|&(m, kit)| {
+                if m.id == u.id || kit.repair[p.armor] <= 0 || distance_sq(u.cell, m.cell) > 24 * 24 {
+                    return None;
+                }
+                if naval {
+                    if p.underwater || kit.repair_range < 1 || !orders.held(m.id) { return None; }
+                    shore::rendezvous(sim, profiles, u, m, orders, |sea, land| {
+                        distance_sq(land, view.base_center) <= 26 * 26 && fire(sea, p) == 0 && fire(land, kit) == 0
+                    })?;
+                } else if !reachable(m.cell) {
+                    return None;
+                }
+                Some(m)
+            }))
+            .min_by_key(|b| line_key(loads.get(&b.id).copied().unwrap_or(0),
+                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell)));
         let bay = bays
             .iter()
             .filter(|(b, sea, e)| {
@@ -360,6 +407,7 @@ pub(super) fn pull_back(
         if naval && !p.underwater && bay.is_none() {
             let pair = mechanics.iter().filter(|(m, kit)| {
                 m.kind == Kind::Vehicle && !orders.held(m.id) && m.id != u.id
+                    && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
                     && kit.repair[p.armor] > 0 && kit.repair_range >= 1
                     && distance_sq(m.cell, u.cell) <= 64 * 64
             }).filter_map(|&(m, kit)| {
@@ -372,13 +420,15 @@ pub(super) fn pull_back(
                                     occ.iter_layer(MovementLayer::Ground).all(|o| o.entity_id == id)
                                 })
                         };
-                        available(sea, u.id) && available(bank, m.id)
+                        distance_sq(bank, view.base_center) <= 26 * 26 && available(sea, u.id) && available(bank, m.id)
                             && fire(sea, p) == 0 && fire(bank, kit) == 0
                     },
                 )?;
                 Some((m, sea, land))
             }).min_by_key(|(m, sea, _)| (distance_sq(u.cell, *sea), m.id));
             if let Some((m, sea, land)) = pair {
+                state.repair_queue.insert(u.id, (m.id, waiting.map_or(view.frame, |q| q.1), sea));
+                *loads.entry(m.id).or_default() += 1;
                 meeting_cells.insert(sea);
                 meeting_cells.insert(land);
                 if u.cell != sea {
@@ -410,7 +460,7 @@ pub(super) fn pull_back(
         candidates.sort_unstable_by_key(|&(m, _)| (treating.get(&u.id) != Some(&m.id), distance_sq(u.cell, m.cell), m.id));
         let meeting = candidates.into_iter().find_map(|(m, kit)| {
             let distance = distance_sq(m.cell, u.cell);
-            if !prefer_mobile(distance, bay.or(standby).map(|(b, _, _)| distance_sq(b.cell, u.cell)),
+            if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
                 quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
             {
                 return None;
@@ -424,7 +474,7 @@ pub(super) fn pull_back(
             }
             // A free mechanic may treat a queued patient where it stands.
             // Losing sight of the mechanic must never reverse a trip to a depot.
-            if waiting.is_some() || interrupted || (bay.is_none() && standby.is_some()) {
+            if interrupted || waiting.is_some_and(|q| q.0 != m.id && distance > 8 * 8) {
                 return None;
             }
             // The patient and the mechanic can have different armor. Check
@@ -446,6 +496,11 @@ pub(super) fn pull_back(
             Some((m, Some(cell)))
         });
         if let Some((m, approach)) = meeting {
+            let place = waiting.filter(|_| approach.is_none()).unwrap_or((
+                m.id, waiting.map_or(view.frame, |q| q.1), approach.unwrap_or(u.cell),
+            ));
+            state.repair_queue.insert(u.id, place);
+            *loads.entry(m.id).or_default() += 1;
             if let Some(cell) = approach {
                 meeting_cells.insert(cell);
                 // A single moving endpoint prevents both parties from
@@ -477,9 +532,9 @@ pub(super) fn pull_back(
             orders.protect_patient(u.id);
             orders.enter(state, &[u], b.id);
             used.insert(b.id);
-        } else if let Some((b, _, _)) = standby
+        } else if let Some(b) = standby
             && let Some(r) = reach
-            && let Some(at) = waiting_cell(b.cell, u.cell, waiting.map(|q| q.2),
+            && let Some(at) = waiting_cell(b.cell, u.cell, waiting.filter(|q| q.0 == b.id).map(|q| q.2),
                 // Area guard can chase even targets that cannot hurt the
                 // patient. Prefer the sheltered side of a contested depot.
                 view.contacts().filter(|e| distance_sq(b.cell,e.cell) <= 20*20
@@ -494,6 +549,7 @@ pub(super) fn pull_back(
                     && fire(at,p) == 0
             })
         {
+            *loads.entry(b.id).or_default() += 1;
             meeting_cells.insert(at);
             state.repair_queue.insert(u.id,(b.id,waiting.map_or(view.frame, |q| q.1),at));
             orders.protect_patient(u.id);
@@ -568,6 +624,33 @@ pub(super) fn pull_back(
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
+fn home_service_excludes_tactical_and_infiltration_carriers() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::commander_state::{Insertion, UnitTask};
+    let mut car = engineer_at(91, (12, 12));
+    car.kind = Kind::Vehicle;
+    car.mission = Some(MissionType::Guard);
+    let view = huts_view(20, vec![car.clone()], vec![]);
+    let orders = Orders::new(view.owner, 0, 20);
+    let mut state = ArmyState::default();
+    assert!(home_mechanic(&view, &state, &orders, &car));
+    state.insertions.push(Insertion { carrier: car.id, ..Default::default() });
+    assert!(!home_mechanic(&view, &state, &orders, &car));
+    state.insertions.clear();
+    for duty in [Duty::Escort, Duty::Advance, Duty::Transport, Duty::Infiltrate] {
+        state.tasks.insert(car.id, UnitTask { duty, since: 1, confirmed: 20, resume_wave: None });
+        assert!(!home_mechanic(&view, &state, &orders, &car));
+    }
+    state.tasks.clear();
+    car.in_team = true;
+    assert!(!home_mechanic(&view, &state, &orders, &car));
+    car.in_team = false;
+    car.cell = (80, 80);
+    assert!(!home_mechanic(&view, &state, &orders, &car));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
 fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
     assert!(!needs_service(280, 400, 1000, false, false));
     assert!(!needs_service(221, 400, 5000, false, false));
@@ -637,6 +720,20 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    // Two busy depots split their overflow while the ship uses its yard.
+    let other = sim.spawn_object("DEPOT", "Russians", 30, 22, 0, &rules).unwrap();
+    let mut mixed = huts_view(120, view.own.clone(), vec![]);
+    mixed.own.push(obj(other, "DEPOT", Kind::Building, 30));
+    for id in 101..=103 {
+        mixed.own.push(obj(id, "TANK", Kind::Vehicle, 21));
+    }
+    let mut queues = ArmyState::default();
+    pull_back(&sim, &rules, &mixed, &profiles, &mut queues, &mut Orders::new(view.owner, 0, 120));
+    assert_eq!(queues.orders[&80].target, depot);
+    assert_eq!(queues.orders[&101].target, other);
+    assert_eq!(queues.repair_queue[&102].0, depot);
+    assert_eq!(queues.repair_queue[&103].0, other);
+    assert_eq!(queues.orders[&81].target, yard);
     let mut view = view;
     // A radio contact can take the depot after the tank has started towards it.
     let mut interrupted = state.clone();
@@ -709,6 +806,7 @@ fn a_scratched_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         pull_back(&sim, &rules, &view, &profiles, &mut line, o));
     assert!(held.contains(&82) && held.contains(&83));
     assert_eq!(line.repair_queue[&82],place);
+    assert_eq!(line.repair_queue[&83].0, 100);
     assert_ne!(line.repair_queue[&83].2,place.2);
     next.finish_tasks(&mut line, &mut Vec::new());
     view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 300;
