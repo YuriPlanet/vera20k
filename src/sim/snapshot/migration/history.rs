@@ -1342,6 +1342,15 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

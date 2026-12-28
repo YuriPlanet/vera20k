@@ -411,6 +411,7 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
+                | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModFiles(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
@@ -497,6 +498,7 @@ pub enum ShellMessageBoxPurpose {
     UpdateCheck,
     Notice,
     ModRestart(Option<String>),
+    MultiModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",

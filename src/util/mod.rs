@@ -53,6 +53,7 @@ pub mod match_rejoin;
 pub mod mod_actions;
 pub mod mod_library;
 pub mod mod_package;
+pub mod multi_mod_manifest;
 pub mod native_ballistics;
 pub mod native_color;
 pub mod native_coord;

@@ -1343,6 +1343,7 @@ pub fn poll_mod_import(
                 mods,
                 dialogs,
                 process_assets,
+                strings,
                 settings,
                 folder,
             );
@@ -1388,7 +1389,9 @@ pub fn poll_mod_import(
     (None, should_quit)
 }
 
-/// The library's mod is in `Mods`, as `folder`: ask whether to play it.
+/// The library's mod is in `Mods`, as `folder`: ask whether to play it, or
+/// show an installed notice in Multi-Mod Mode so the player can enable and
+/// order it from the Mods screen without touching `[Paths] Mod`.
 fn mod_downloaded(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1398,6 +1401,7 @@ fn mod_downloaded(
     mods: &mut Mods,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     folder: String,
 ) {
@@ -1407,6 +1411,20 @@ fn mod_downloaded(
         .find(|row| row.folder.as_ref() == Some(&folder))
         .map_or_else(|| folder.clone(), |row| row.title().into_owned());
     mods.library_mut().set_added(folder.clone());
+    if options_profile.effective_multi_mod_mode() {
+        mod_import_notice(
+            &platform.window,
+            renderer,
+            shell_art,
+            main_menu,
+            dialogs,
+            process_assets,
+            strings,
+            options_profile,
+            tr_fill("VERA:ModImported", &[("mod", &title)]),
+        );
+        return;
+    }
     super::shell_mods::open_mods_box(
         &platform.window,
         renderer,
