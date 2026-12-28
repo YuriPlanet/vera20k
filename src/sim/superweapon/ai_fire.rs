@@ -470,6 +470,9 @@ pub(crate) fn try_fire(
             ),
             AiFireArm::LightningStorm | AiFireArm::None => None,
         };
+        let cell = if sw.use_charge_drain {cell} else {
+            strike_value_target(sim, rules, owner, arm, cell).or(cell)
+        };
         if let Some(cell) = cell {
             sim.fire_super_weapon(
                 rules,
@@ -2131,4 +2134,128 @@ fn force_shield_target(house: &HouseState, rules: &RuleSet, frame: i32) -> Optio
     let (cell, alerted) = house.super_weapon_defense();
     (cell != (0, 0) && alerted.wrapping_add(rules.general.ai_super_defense_frames) > frame)
         .then_some(cell)
+}
+
+// Keep the native aim as a candidate. A moving cluster may scatter
+// during the launch delay. Buildings cannot evade the blast.
+fn impact_score(structures: i64, mobile: i64, friendly: i64, capture: bool) -> i64 {
+    structures + if capture { mobile * 3 / 2 } else { mobile / 4 } - 2 * friendly
+}
+
+fn strike_value_target(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    arm: AiFireArm,
+    old: Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    let capture = matches!(arm, AiFireArm::PsychicDominator);
+    if !(capture || matches!(arm, AiFireArm::MultiMissile))
+        || !crate::sim::commander_bridge::plans_strikes(sim, rules, owner)
+        || (capture && super::psychic_dominator::active(&sim.psychic_dominator))
+    {
+        return None;
+    }
+    let enemy = sim.houses.get(&owner)?.enemy_house()?;
+    let (damage, wh) = if capture {
+        (
+            rules.general.dominator_damage,
+            rules.warhead(&rules.general.dominator_warhead)?,
+        )
+    } else {
+        let payload = rules.weapon(crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON)?;
+        (payload.damage, rules.weapon_warhead(payload)?)
+    };
+    if damage <= 0 || !wh.cell_spread_f64.is_finite() || wh.cell_spread_f64 < 0.0 {
+        return None;
+    }
+    let radius = wh.cell_spread_f64.min(64.0).floor() as i32;
+    let capture_range = rules.general.dominator_capture_range.clamp(0, 64);
+    let entities = &sim.substrate.entities;
+    let mut sites = Vec::new();
+    let mut assets = Vec::new();
+    for u in entities.values() {
+        let id = u.stable_id();
+        if entities.in_limbo(id) || !entities.is_object_alive(id) {
+            continue;
+        }
+        let friendly = u.owner() == owner
+            || sim
+                .house_alliances
+                .is_allied(&sim.interner, owner, u.owner());
+        if !friendly && u.owner() != enemy {
+            continue;
+        }
+        let Some(ty) = sim.interner.object_type(u.type_ref(), rules) else {
+            continue;
+        };
+        if ty.wall || ty.cost <= 0 {
+            continue;
+        }
+        let building = u.category() == crate::map::entities::EntityCategory::Structure;
+        let at = (u.position.rx(), u.position.ry());
+        let hp = entities.health(id).map_or(1, |h| h.current().max(1));
+        let armor = crate::rules::armor::armor_index(&ty.armor).index();
+        let base = wh.verses_f64.get(armor).copied().unwrap_or(0.0);
+        let hit = ((f64::from(damage) * base) as i32).clamp(0, hp);
+        let value = i64::from(ty.cost);
+        let expected = value * i64::from(hit) / i64::from(hp);
+        let can_take = capture
+            && !building
+            && !friendly
+            && can_be_perma_mind_controlled(
+                entities,
+                &sim.interner,
+                sim.map.resolved_terrain.as_ref(),
+                sim.session.binary_frame(),
+                id,
+                rules,
+            );
+        if building && !friendly && expected > 0 {
+            sites.push(at);
+        }
+        assets.push((at, building, friendly, expected, can_take.then_some(value)));
+    }
+    let score = |at: (u16, u16)| {
+        let (mut fixed, mut moving, mut allies) = (0, 0, 0);
+        for &(cell, building, friendly, hit, take) in &assets {
+            let dx = i64::from(cell.0) - i64::from(at.0);
+            let dy = i64::from(cell.1) - i64::from(at.1);
+            let d = dx * dx + dy * dy;
+            let loss = if d <= i64::from(radius * radius) {
+                hit
+            } else {
+                0
+            };
+            if friendly {
+                allies += loss;
+            } else if building {
+                fixed += loss;
+            } else if capture {
+                if d <= i64::from(capture_range * capture_range) {
+                    moving += take.unwrap_or(0);
+                }
+            } else {
+                moving += loss;
+            }
+        }
+        impact_score(fixed, moving, allies, capture)
+    };
+    let baseline = old.map_or(0, score);
+    sites
+        .into_iter()
+        .map(|at| (score(at), at))
+        .filter(|&(v, _)| v > baseline.max(0))
+        .max()
+        .map(|(_, at)| at)
+}
+
+#[cfg(test)]
+#[test]
+fn a_base_can_outweigh_two_captures_but_a_large_army_still_wins() {
+    let base = impact_score(4200, 0, 0, true);
+    assert!(base > impact_score(0, 1800, 0, true));
+    assert!(base < impact_score(0, 6000, 0, true));
+    assert!(impact_score(1800, 0, 0, false) > impact_score(0, 2000, 0, false));
+    assert!(impact_score(1800, 0, 1200, false) < 0);
 }

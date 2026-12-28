@@ -52,8 +52,9 @@ pub(super) fn gather(
     let artillery = |id| profiles.get(id).is_some_and(|p| p.warp_artillery());
     tanks.sort_by_key(|u| {
         (
-            saved(u).is_none(),
             warp && !artillery(u.type_id),
+            warp && !profiles.get(u.type_id).is_some_and(|t|t.disguise_when_still),
+            saved(u).is_none(),
             if warp {
                 0
             } else {

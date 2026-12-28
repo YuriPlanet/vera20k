@@ -214,6 +214,7 @@ pub(crate) struct Profile {
     pub is_power_plant: bool,
     pub invisible: bool,
     pub direct_fire: bool,
+    pub disguise_when_still: bool,
     pub building_worth: i64,
     pub discounts_production: bool,
     pub boosts_ore: bool,
@@ -625,6 +626,7 @@ impl Profile {
             boosts_ore: object.ore_purifier
                 && (1..f32::INFINITY.to_bits()).contains(&rules.general.purifier_bonus.bits()),
             direct_fire: object.spawns.is_none(),
+            disguise_when_still: object.disguise_when_still,
             building_worth: {
                 let cost = i64::from(object.cost.max(100));
                 if object.construction_yard {

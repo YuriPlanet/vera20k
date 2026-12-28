@@ -755,12 +755,18 @@ pub(crate) fn plan_with_roster(
     // Infantry's share of the army's worth, in percent: cheap infantry
     // crowd, die to splash and crushing, and cannot break a base alone.
     let artillery = |id| profiles.get(id).is_some_and(|p| p.warp_artillery());
+    let cover = |id| profiles.get(id).is_some_and(|p| p.kind == Kind::Vehicle
+        && p.direct_fire && !p.organic && !p.naval && !p.flies && p.speed>0 && p.hits_land && p.disguise_when_still);
+    let guns = view.army().filter(|u|artillery(u.type_id)).count();
+    let guards = view.army().filter(|u|!artillery(u.type_id) && cover(u.type_id)).count();
+    let reinforcement = |id| if cover(id) && !artillery(id) && guns>=4 && guards<2 {10}
+        else if artillery(id) {8} else {0};
     let prep = tuning.next_gen && tuning.multi_tactics && !tuning.turtle
         && !situation.income_inactive && !needs_cover && !situation.wants_mcv
         && !matches!(situation.approach, Approach::Defend | Approach::LastStand)
         && sim.session().game_options().super_weapons
-        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 1800)
-        && view.army().filter(|u|artillery(u.type_id)).count()<9;
+        && super::army::sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 4200)
+        && guns+guards.min(2)<9;
     let infantry_share = infantry_value * 100 / army.value.max(1);
     let siege_share = siege_value * 100 / army.value.max(1);
     // Infantry the barracks may build for the carriers that fire with it
@@ -982,7 +988,7 @@ pub(crate) fn plan_with_roster(
             // (a Navy SEAL, a Robot Tank) gets there by itself.
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
-                && !(prep && artillery(type_id))
+                && !(prep && reinforcement(type_id)>0)
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)
@@ -1130,8 +1136,8 @@ pub(crate) fn plan_with_roster(
             } else if needs_armor && kind == UnitChoiceKind::Unit && line_vehicle(profile) {
                 entry.0 = entry.0.saturating_mul(2);
             }
-            if prep && artillery(type_id) && money >= cost {
-                entry.0=entry.0.saturating_mul(4);
+            if prep && reinforcement(type_id)>0 && money >= cost {
+                entry.0=entry.0.saturating_mul(reinforcement(type_id));
             }
             // Mobility pays more on short-lived openings. Cheap units can
             // get out of a threatened factory before the enemy reaches it.
