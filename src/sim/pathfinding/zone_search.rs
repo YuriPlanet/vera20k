@@ -610,23 +610,29 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
                         && foot_entry.corridor_driver()
                         && start.0.abs_diff(goal.0).max(start.1.abs_diff(goal.1)) > window))
         });
-    let admitted = admit_zone_search(
-        zone_grid,
-        mz,
-        movement_zone,
-        resolved_terrain,
-        blocker_neighbor_counts,
-        &ZoneLadderQuery {
-            start,
-            start_layer: layer(start_layer == MovementLayer::Bridge),
-            goal,
-            goal_layer: layer(entry.goal_bridge),
-            entry,
-            route_level: if windowed { 1 } else { 0 },
-        },
-        foot_entry_dyn,
-        threat_memo,
-    )?;
+    // The XY-only corridor can assign an intersection to the other bridge.
+    // Use the ordinary unrestricted search for maps with explicit spans.
+    let admitted = if resolved_terrain.is_some_and(|t| t.bridge_spans().is_some()) {
+        None
+    } else {
+        admit_zone_search(
+            zone_grid,
+            mz,
+            movement_zone,
+            resolved_terrain,
+            blocker_neighbor_counts,
+            &ZoneLadderQuery {
+                start,
+                start_layer: layer(start_layer == MovementLayer::Bridge),
+                goal,
+                goal_layer: layer(entry.goal_bridge),
+                entry,
+                route_level: if windowed { 1 } else { 0 },
+            },
+            foot_entry_dyn,
+            threat_memo,
+        )?
+    };
     let search = |hierarchy: Option<(HierarchyGate<'_>, &mut RouteProgress)>| {
         find_layered_path_marker_with(
             grid,

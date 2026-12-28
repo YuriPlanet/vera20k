@@ -194,6 +194,72 @@ fn original_structural_node_height_and_closed_list_selection() {
     }
 }
 
+#[test]
+fn elevated_bridge_crossing_keeps_exact_height_and_rejects_midspan_turns() {
+    use crate::map::{
+        bridge_spans::BridgeSpans,
+        map_file::parse_header,
+        resolved_terrain::{test_flat_cell, test_grid},
+    };
+    use crate::rules::ini_parser::IniFile;
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,10,16,22,16,4\n2=Wood,Y,16,10,16,22,8",
+    );
+    let mut terrain = test_grid(32, 32, |x, y| {
+        let mut c = test_flat_cell(x, y);
+        c.level = match (x, y) {
+            (9 | 23, 16) => 4,
+            (16, 9 | 23) => 8,
+            _ => 0,
+        };
+        c
+    });
+    terrain.install_bridge_spans(
+        BridgeSpans::parse(&ini, &parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    struct Entry(i16);
+    impl SearchFootEntry for Entry {
+        fn start_level(&self) -> Option<i16> {
+            Some(self.0)
+        }
+        fn classify(&self, q: SearchEntryQuery) -> Result<u8, String> {
+            let SearchEntryCandidate::CopiedCoord(p) = q.candidate else {
+                return Ok(7);
+            };
+            Ok(if p.0 == 16 || p.1 == 16 { 0 } else { 7 })
+        }
+    }
+    let search = |t: &ResolvedTerrainGrid, a, b, z, layer| {
+        let grid = PathGrid::from_resolved_terrain(t);
+        let entry = Entry(z);
+        let mut opt = AStarOptions::new(&entry);
+        opt.resolved_terrain = Some(t);
+        astar_search(&grid, a, layer, b, &opt)
+    };
+    for (a, b, z) in [((9, 16), (23, 16), 4), ((16, 9), (16, 23), 8)] {
+        let route = search(&terrain, a, b, z, MovementLayer::Ground).unwrap();
+        assert_eq!(route.len(), 15);
+        assert!(
+            route[1..14]
+                .iter()
+                .all(|step| step.layer == MovementLayer::Bridge && step.path_height() == z)
+        );
+        assert!(search(&terrain, (16, 16), a, z, MovementLayer::Bridge).is_ok());
+    }
+    assert!(search(&terrain, (9, 16), (16, 23), 4, MovementLayer::Ground).is_err());
+    let row = terrain
+        .bridge_spans()
+        .unwrap()
+        .at_level((16, 16), 4)
+        .unwrap()
+        .section;
+    terrain.damage_span_section(row, true);
+    assert!(search(&terrain, (9, 16), (23, 16), 4, MovementLayer::Ground).is_err());
+    assert!(search(&terrain, (16, 9), (16, 23), 8, MovementLayer::Ground).is_ok());
+}
+
 struct SuppliedEntry {
     answer: Result<u8, String>,
     queries: RefCell<Vec<SearchEntryQuery>>,

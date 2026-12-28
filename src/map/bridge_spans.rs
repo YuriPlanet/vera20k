@@ -112,7 +112,58 @@ fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
         .map_err(|_| format!("invalid bridge value {text:?}"))
 }
 
+/// The result for a step touching an explicit span. Even a missing row
+/// participates in the topology so a unit cannot walk into the gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Ground,
+    Deck(i16),
+    Blocked,
+}
+
 impl BridgeSpans {
+    /// The suspended lanes connect to a bank only along the span axis.
+    /// Requiring the same span through a crossing also rules out jumping
+    /// sideways between adjacent parallel bridges at equal elevation.
+    pub fn step(&self, src: Point, dst: Point, height: i16, ground: [i16; 2]) -> Option<Step> {
+        if self.column(src).is_empty() && self.column(dst).is_empty() {
+            return None;
+        }
+        let at_end = |d: Deck, p: Point| {
+            let span = self.state.spans[&d.section.span];
+            let axis = |q: Point| if span.along_x() { q.0 } else { q.1 };
+            (d.section.ordinal == 0 && axis(p) == axis(span.approach(false)))
+                || (d.section.ordinal == span.last() && axis(p) == axis(span.approach(true)))
+        };
+        if let Some(from) = self.at_level(src, height) {
+            if self.deck(dst, from.section.span).is_some() {
+                return Some(Step::Deck(height));
+            }
+            return Some(if at_end(from, dst) && ground[1] == height {
+                Step::Ground
+            } else {
+                Step::Blocked
+            });
+        }
+        if let Some(to) = self.at_level(dst, height)
+            && ground[0] == height
+            && at_end(to, src)
+        {
+            return Some(Step::Deck(height));
+        }
+        Some(if height != ground[0] || height.abs_diff(ground[1]) > 1 {
+            Step::Blocked
+        } else {
+            Step::Ground
+        })
+    }
+
+    pub fn level_at_z(&self, p: Point, z: i32) -> Option<i16> {
+        self.decks(p)
+            .find(|d| i32::from(d.level) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS == z)
+            .map(|d| d.level)
+    }
+
     pub fn parse(ini: &IniFile, header: &MapHeader) -> Result<Option<Self>, String> {
         let Some(rows) = ini.section("VERABridgeSpans") else {
             if ini.section("VERABridgeHuts").is_some()
