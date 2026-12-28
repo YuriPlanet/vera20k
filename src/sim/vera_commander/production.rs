@@ -483,6 +483,12 @@ fn line_vehicle(p: &Profile) -> bool {
         && !p.flies
 }
 
+fn air_pressure(total: i64, largest: i64, nearby: i64) -> i64 {
+    // All planes already approaching us can combine. Distant rivals rarely
+    // send their entire air forces to the same base at the same time.
+    nearby.max(largest + total.saturating_sub(largest).max(0) / 5)
+}
+
 // A fast anti-air carrier can win on cost and speed even when most of
 // the force already consists of support vehicles. Compare it with mobile
 // ground armor, including lightly armored ambush vehicles.
@@ -875,9 +881,24 @@ pub(crate) fn plan_with_roster(
         yards.iter().any(|&cell| super::army::counterbattery::same_sea(sim, cell, e.cell))
     }).collect();
     let naval_target = incoming.first().and_then(|e| profiles.get(e.type_id));
-    let needs_cover = tuning.next_gen
-        && situation.enemy_air.value >= 1200
-        && aa_cover_cost * 2 < situation.enemy_air.value;
+    let mut by_owner = std::collections::BTreeMap::new();
+    let mut local_air = 0i64;
+    if tuning.next_gen {
+        for e in view.contacts() {
+            let Some(p) = profiles.get(e.type_id).filter(|p| p.flies && p.hits_ground()
+                && !p.only_submerged && p.speed > 0) else {continue};
+            let value = p.value(e.hp);
+            *by_owner.entry(e.owner).or_insert(0i64) += value;
+            if distance_sq(e.cell,view.base_center) <= 36*36 {
+                local_air += value;
+            }
+        }
+    }
+    let pressure = air_pressure(by_owner.values().sum(),by_owner.values().copied().max().unwrap_or(0),local_air);
+    let urgent_air = local_air >= 1200 && aa_cover_cost * 2 < local_air;
+    let needs_cover = tuning.next_gen && pressure >= 1200 && aa_cover_cost * 2 < pressure
+        && (urgent_air || carriers < 2 || carriers * 2 < armor);
+
     let needs_armor = tuning.next_gen
         && situation.land_reach
         && !needs_cover
@@ -1343,6 +1364,29 @@ pub(crate) fn plan_with_roster(
                 entry.0 = entry.0.saturating_mul(factor) / 100;
             }
             scored.push(entry);
+        }
+        // The marginal damage estimate omits the protection of stationary
+        // disguise. Compare the first few ambushers with the best regular
+        // armor against a vehicle-heavy front. Keep urgent counters first.
+        if tuning.next_gen && kind == UnitChoiceKind::Unit && situation.land_reach
+            && !needs_cover && !situation.incoming_siege && !situation.wants_mcv
+            && !situation.save_for_mcv && situation.enemy_vehicles >= 3 && armor >= 2
+            && ambush * 3 < armor && situation.approach != Approach::LastStand
+        {
+            let best = scored.iter().filter(|e| profiles.get(e.2).is_some_and(line_vehicle))
+                .map(|e|e.0).max().unwrap_or(0);
+            if best > 0 {
+                for entry in &mut scored {
+                    let Some(ty) = rules.type_array_at(category,entry.1) else {continue};
+                    if profiles.get(entry.2).is_some_and(|g| ambush_vehicle(g,ty)
+                        && situation.enemy_units.parts().any(|(part,_,_)| profiles.part(part)
+                            .is_some_and(|t| t.kind == Kind::Vehicle && g.rate_vs(t)>0)))
+                        && cost_of(sim.interner(),sim.houses(),owner,ty,rules) <= money.saturating_sub(situation.building_reserve)
+                    {
+                        entry.0 = entry.0.max(best.saturating_mul(115)/100);
+                    }
+                }
+            }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         // Where the factory can build a unit it favors, only those.

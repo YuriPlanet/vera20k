@@ -1355,3 +1355,10 @@ fn armor_mix_follows_the_effective_vehicle_capabilities() {
     assert!(!ambush_vehicle(profile, &unit));
     assert!(line_vehicle(profiles.get(id("MTNK")).unwrap()));
 }
+
+#[test]
+fn nearby_wings_count_together_but_distant_rivals_do_not() {
+    assert_eq!(air_pressure(8000,8000,0),8000);
+    assert_eq!(air_pressure(8000,2000,0),3200);
+    assert_eq!(air_pressure(8000,2000,6000),6000);
+}
