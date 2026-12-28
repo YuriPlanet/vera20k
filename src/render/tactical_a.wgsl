@@ -235,10 +235,7 @@ fn smooth_lit_encoded(
             fog = textureLoad(tactical_a, pixel, 0).g;
         }
     }
-    // The stock fog costs about 31 light levels after the translucent
-    // adjustment. Lift the mist a little without brightening clear ground.
-    let lift = 0.17 * min(31.0 * fog, max(127.0 - a_f, 0.0));
-    let a_factor = (a_f + lift) / 127.0;
+    let a_factor = a_f / 127.0;
 
     // `PaletteLight` stores exact 16-bit fixed-point RGB (`65535 == 1.0`) in
     // `light.xyz & 0x3ffffu`, preserving both `ColorScheme` retints and

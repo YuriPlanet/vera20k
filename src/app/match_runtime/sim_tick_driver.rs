@@ -1239,9 +1239,25 @@ fn advance_in_game_runtime_mode(
         decision.tick_lane = TickLane::Ordinary;
         decision.admitted_by_pacer = matches!(mode, RuntimeAdvanceMode::WallClock { .. });
     }
+    let mut replay_steps = 1;
     if replaying {
         let can_advance = state.match_state.match_diagnostics.playback_can_advance();
         decision.run_sim &= can_advance;
+        if decision.run_sim
+            && decision.admitted_by_pacer
+            && !frame_stepping
+            && !resume_wait
+            && matches!(mode, RuntimeAdvanceMode::WallClock { .. })
+        {
+            replay_steps = state.match_state.match_diagnostics.replay_frames_due();
+            if replay_steps == 0 {
+                state
+                    .platform
+                    .frame_pacer
+                    .record_admitted_frame(frame_start_ms);
+                decision.run_sim = false;
+            }
+        }
         decision.frames_running &= can_advance;
         decision.tactical_mutation = false;
         // Camera remains available when the last recorded frame is frozen.
@@ -1430,8 +1446,9 @@ fn advance_in_game_runtime_mode(
         } else {
             CatchUpPass::None
         };
-        let debug_frames = if !frame_stepping
-            && !replaying
+        let debug_frames = if replaying {
+            replay_steps.saturating_sub(1)
+        } else if !frame_stepping
             && debug_speed_allowed(
                 state.match_state.session_mode(),
                 state.match_state.live_network.is_some(),
@@ -1451,6 +1468,14 @@ fn advance_in_game_runtime_mode(
         // Debug speed runs further frames in this paced pass, each through
         // the same frame transaction; the pacer interval is unchanged.
         for frame in 1..=debug_frames {
+            if replaying
+                && !state
+                    .match_state
+                    .match_diagnostics
+                    .playback_can_advance()
+            {
+                break;
+            }
             // A stopped frame's world must not run again.
             if state.match_state.control.frame_stopped()
                 || state.match_state.scenario_outcome.is_some()
@@ -4359,6 +4384,7 @@ fn finish_simulation_frame(
             state.platform.redraw_gate.picture_interval(),
             crate::util::time::Instant::now(),
             super::frame_pacer::wall_clock_ms(),
+            state.match_state.match_diagnostics.motion_ticks(),
         );
     }
     // VERA relation colours follow the frame's alliances: an alliance made or

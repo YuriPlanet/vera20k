@@ -554,6 +554,18 @@ impl crate::sim::world::Simulation {
         })
     }
 
+    /// Use the job's current memory while the commander owns it.
+    pub fn income_post_site(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        ty: &ObjectType,
+        memory: &crate::sim::commander_state::Memory,
+        posts: &crate::sim::commander_bridge::IncomePosts,
+    ) -> Option<(i16, i16)> {
+        income_post_site(&self.open_site_test(rules, owner, ty)?, memory, posts)
+    }
+
     /// The current survey belongs to the commander job until its orders commit.
     pub fn missile_tower_site(
         &self,
@@ -610,9 +622,178 @@ fn yard_tower_site(
         .find_map(|(_, a, b)| test.admits(a, b, level))
 }
 
+/// The commander checks this before spending. The yard runs the same
+/// search again at completion, after buildings and threats may have moved.
+fn income_post_site(
+    test: &OpenSiteTest,
+    memory: &crate::sim::commander_state::Memory,
+    posts: &crate::sim::commander_bridge::IncomePosts,
+) -> Option<(i16, i16)> {
+    use crate::rules::object_type::FactoryType;
+    use crate::sim::commander_state::distance_sq;
+    let ty = test.ty;
+    let barracks = ty.factory_type() == Some(FactoryType::InfantryType);
+    if (!barracks
+        && (!ty.is_base_defense
+            || ty.cost > 800
+            || ty.power < -50
+            || (ty.anti_armor_value <= 0 && ty.anti_infantry_value <= 0)))
+        || ty.wall
+        || ty.gate
+        || ty.naval
+        || ty.construction_yard
+        || ty.refinery
+        || ty.invisible_in_game
+        || ty.building_upgrade().host().is_some()
+        || crate::sim::superweapon::type_super_weapons(ty)
+            .next()
+            .is_some()
+        || !tuning(test.houses, test.rules, test.owner)?.next_gen
+    {
+        return None;
+    }
+    let entities = &test.substrate.entities;
+    let house = test.houses.get(&test.owner)?;
+    let mut fronts = vec![];
+    for enemy in memory.objects.values().filter(|e| {
+        !e.lost && e.hp > 0 && !test.alliances.is_allied(test.interner, test.owner, e.owner)
+    }) {
+        if enemy.building {
+            fronts.push(enemy.cell);
+        } else if test.session.battle_frame().saturating_sub(enemy.seen) <= RAID_FRAMES
+            && distance_sq(enemy.cell, posts.home) <= 25 * 25
+        {
+            return None;
+        }
+    }
+    if fronts.is_empty() {
+        return None;
+    }
+    let mut infantry = Vec::new();
+    let mut cover = Vec::new();
+    for &id in house.base_projection().buildings() {
+        let Some((unit, hot)) = entities.get_with_hot(id) else {
+            continue;
+        };
+        if unit.owner() != test.owner
+            || !hot.status().is_live_on_map(hot.is_alive())
+            || hot.status().is_dying()
+            || unit.building_down(hot.mission())
+            || hot.mission().queued().known() == Some(crate::sim::mission::MissionType::Selling)
+        {
+            continue;
+        }
+        let Some(other) = test.interner.object_type_in_category(
+            unit.type_ref(),
+            ObjectCategory::Building,
+            test.rules,
+        ) else {
+            continue;
+        };
+        let at = (unit.position.rx(), unit.position.ry());
+        if other.factory_type() == Some(FactoryType::InfantryType) && !other.naval {
+            let usable = unit.building_online()
+                && !unit.in_construction_bstate()
+                && !unit.building_up(hot.mission())
+                && !hot.status().is_offline()
+                && !hot.status().is_warped_out()
+                && !unit.temporal().is_warped()
+                && unit.emp_remaining() == 0;
+            infantry.push((at, usable));
+        } else if other.is_base_defense
+            && (other.anti_infantry_value > 0 || other.anti_armor_value > 0)
+        {
+            cover.push(at);
+        }
+    }
+    // Never divert the first barracks, or put several at the same post.
+    if !infantry
+        .iter()
+        .any(|&(at, ready)| ready && distance_sq(at, posts.home) <= 12 * 12)
+        || (barracks && infantry.len() != 1)
+    {
+        return None;
+    }
+    let (w, h) = foundation_size(ty);
+    let infantry_map = test
+        .map
+        .zone_grid
+        .as_ref()?
+        .map_for(crate::rules::locomotor_type::MovementZone::Infantry)?;
+    let mut candidates = vec![];
+    for &site in &posts.sites {
+        let Some(side) = crate::sim::commander_bridge::income_post_access(infantry_map, site)
+        else {
+            continue;
+        };
+        let has_post = infantry
+            .iter()
+            .any(|&(at, ready)| ready && posts.serves(at, site));
+        if has_post == barracks
+            || (!barracks && cover.iter().any(|&at| distance_sq(at, site) <= 8 * 8))
+        {
+            continue;
+        }
+        let Some(&front) = fronts
+            .iter()
+            .min_by_key(|&&cell| (distance_sq(cell, site), cell))
+        else {
+            continue;
+        };
+        let (x, y) = (i32::from(site.0), i32::from(site.1));
+        let level = test.level(x, y);
+        for dx in -5..=5 {
+            for dy in -5..=5 {
+                if dx * dx + dy * dy > 25 {
+                    continue;
+                }
+                let (a, b) = (x + dx - w / 2, y + dy - h / 2);
+                let (Ok(rx), Ok(ry)) = (u16::try_from(a), u16::try_from(b)) else {
+                    continue;
+                };
+                if !posts.serves((rx, ry), site)
+                    || (barracks
+                        && !crate::sim::commander_bridge::factory_exit_reaches(
+                            ty,
+                            (rx, ry),
+                            infantry_map,
+                            side,
+                        ))
+                {
+                    continue;
+                }
+                let toward = distance((x + dx, y + dy), (i32::from(front.0), i32::from(front.1)));
+                let facing = dx * (i32::from(front.0) - x) + dy * (i32::from(front.1) - y);
+                if (barracks && facing >= 0) || (!barracks && facing <= 0) {
+                    continue;
+                }
+                candidates.push((if barracks { -toward } else { toward }, a, b, level));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    candidates
+        .into_iter()
+        .find_map(|(_, x, y, level)| test.admits(x, y, level))
+}
+
+fn place_at_income_post(test: &OpenSiteTest, production_control: bool) -> Option<(i16, i16)> {
+    if !production_control || !tuning(test.houses, test.rules, test.owner)?.next_gen {
+        return None;
+    }
+    let house = test.houses.get(&test.owner)?;
+    let posts = crate::sim::commander_bridge::IncomePosts::read(
+        &test.substrate.entities,
+        test.interner,
+        test.rules,
+        house,
+    )?;
+    income_post_site(test, &house.vera_commander()?.memory, &posts)
+}
+
 /// Defend an attacked outpost first. A captured airport still waits
 /// until the main base is guarded and no raider is near it.
-fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
+fn forward_defense(test: &OpenSiteTest, production_control: bool) -> Option<(i16, i16)> {
     let ty = test.ty;
     if !ty.is_base_defense
         || ty.wall
@@ -715,6 +896,9 @@ fn forward_defense(test: &OpenSiteTest) -> Option<(i16, i16)> {
                 }
             }
         }
+    }
+    if let Some(site) = place_at_income_post(test, production_control) {
+        return Some(site);
     }
     candidates.sort_unstable();
     candidates
@@ -986,7 +1170,7 @@ fn room_round(test: &OpenSiteTest, at: (i32, i32), size: (i32, i32)) -> bool {
 
 /// Conservative candidate top-left bounding boxes for `ty` admitted by live
 /// build-area providers of `owner` (matching `production::is_within_build_area`).
-fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
+pub(crate) fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32, i32, i32, i32)> {
     let adjacent = test.ty.adjacent;
     if adjacent < 0 {
         return Vec::new();
@@ -1065,7 +1249,7 @@ fn build_area_provider_boxes(test: &OpenSiteTest, size: (i32, i32)) -> Vec<(i32,
 /// house VERA AI's commander plays builds ([`read_scene`], [`score`]), the
 /// best that `test` admits within `SITE_REACH` of its base's middle; `None`
 /// for any other building or house, or with no such site.
-pub(crate) fn tech_site(test: &OpenSiteTest<'_>) -> Option<(i16, i16)> {
+pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Option<(i16, i16)> {
     let (ty, houses, rules, owner) = (test.ty, test.houses, test.rules, test.owner);
     if !is_tech_building(ty) {
         if tuning(houses, rules, owner).is_some_and(|t| t.next_gen)
@@ -1074,7 +1258,10 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>) -> Option<(i16, i16)> {
         {
             return Some(site);
         }
-        return forward_defense(test);
+        if ty.factory_type() == Some(crate::rules::object_type::FactoryType::InfantryType) {
+            return place_at_income_post(test, production_control);
+        }
+        return forward_defense(test, production_control);
     }
     let tuning = tuning(test.houses, test.rules, test.owner)?;
     if !tuning.tech_siting {

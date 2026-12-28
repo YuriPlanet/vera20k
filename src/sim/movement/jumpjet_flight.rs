@@ -639,6 +639,10 @@ pub trait JumpjetFlightHost {
     // Seams the crash adds.
     /// Owner `+0x425`, the latch `FootClass::Crash @ 0x004DEBB0` raises.
     fn crashing(&self) -> bool;
+    /// Opt in only for a released lift still waiting for the crash latch.
+    fn fix_stalled_drop(&self) -> bool {
+        false
+    }
     /// `MapClass::In_Bounds @ 0x00568300` for a cell.
     fn in_bounds(&self, cell: (i16, i16)) -> bool;
     /// State 5's relocation (`0x0054CBCB..0x0054CC0D`): the owner leaves the
@@ -998,6 +1002,19 @@ pub fn update_coordinates_and_altitude(
         } else {
             zero()
         };
+    }
+    // At low approach speeds the two native ramp steps above can cancel
+    // forever (e.g. target 1, acceleration 2.5). A released vehicle must
+    // reach the cell centre before gravity can take over. Keep the normal
+    // turn, arrival and impact paths and never move a stationary hover.
+    if phase == STATE_TRANSLATE
+        && flight.current_speed_bits == 0
+        && ordering(current, zero()) == X87Ordering::Equal
+        && ordering(target, zero()) == X87Ordering::Greater
+        && ordering(target, cap) != X87Ordering::Greater
+        && host.fix_stalled_drop()
+    {
+        current = target;
     }
     flight.current_speed_bits = store_double(current);
     // A zero speed divides by zero natively (masked, infinity or NaN); no stock
@@ -2033,6 +2050,7 @@ mod tests {
     /// lookup is the zero-height dummy cell. No cell has a bridge, building or
     /// object, and the owner flags are clear.
     struct FixtureHost<'a> {
+        fix_drop: bool,
         frame: u32,
         trig: &'a TrigTable,
         kind: FlightOwnerKind,
@@ -2284,6 +2302,7 @@ mod tests {
             self.held_slot = None;
             true
         }
+        fn fix_stalled_drop(&self) -> bool { self.fix_drop }
         fn crashing(&self) -> bool {
             false
         }
@@ -2367,6 +2386,7 @@ mod tests {
                 0,
             ];
             let mut host = FixtureHost {
+            fix_drop: false,
                 frame: first_frame,
                 trig,
                 kind: if int(&input["rtti"]) == 15 {
@@ -3304,6 +3324,7 @@ mod tests {
         bridges: Vec<(i16, i16)>,
     ) -> FixtureHost<'static> {
         FixtureHost {
+            fix_drop: false,
             frame: 10,
             trig,
             kind: FlightOwnerKind::Unit,
@@ -3329,6 +3350,25 @@ mod tests {
             phobos: false,
             predict_height: false,
             without_cutout: false,
+        }
+    }
+
+    #[test]
+    fn released_lift_can_finish_a_slow_approach_with_bug_fixes_enabled() {
+        let mut params = JumpjetFlightParams::default();
+        params.speed = 3;
+        params.accel_bits = 2.5f32.to_bits();
+        for fix in [false, true] {
+            let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+            host.fix_drop = fix;
+            let mut flight = eastbound_flight(0.0);
+            flight.target_height = 500;
+            flight.target_speed_bits = 1.0f64.to_bits();
+            host.location[0] -= 60;
+            update_coordinates_and_altitude(
+                STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
+            );
+            assert_eq!(flight.current_speed_bits > 0, fix);
         }
     }
 

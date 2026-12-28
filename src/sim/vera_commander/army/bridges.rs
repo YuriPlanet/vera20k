@@ -593,7 +593,7 @@ pub(super) fn engineers(
                 !claimed_tech.contains(&tech.0)
                     && !hut_given_up(state, tech.0, frame)
                     && safe(tech.1)
-                    && engineer_reaches(sim, profiles, engineer, tech.1, 3)
+                    && tech_rides::can_walk_to_site(sim, profiles, engineer, tech.1)
             })
             .collect();
         tech_candidates.sort_by_cached_key(|tech| {

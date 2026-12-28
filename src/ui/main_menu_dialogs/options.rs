@@ -1949,6 +1949,7 @@ impl Default for LauncherOptionsValues {
             C::HdMapPreviews,
             C::CommanderFeedback,
             C::BuildPerimeter,
+            C::DistanceSound,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]

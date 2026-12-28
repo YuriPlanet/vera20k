@@ -209,6 +209,151 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
+/// A capture with a recurring payment can support nearby construction.
+/// Use the same site and distance checks for the yard and the army.
+pub fn income_site(ty: &ObjectType) -> bool {
+    ty.category == crate::rules::object_type::ObjectCategory::Building
+        && ty.needs_engineer
+        && ty.base_normal
+        && !ty.wall
+        && !ty.gate
+        && !ty.naval
+        && ty.produce_cash_amount > 0
+        && ty.produce_cash_delay > 0
+}
+
+pub struct IncomePosts {
+    pub home: (u16, u16),
+    pub sites: Vec<(u16, u16)>,
+}
+
+impl IncomePosts {
+    pub fn read(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        rules: &RuleSet,
+        house: &crate::sim::house_state::HouseState,
+    ) -> Option<Self> {
+        let owner = house.name();
+        let mut sites: Vec<_> = house
+            .base_projection()
+            .buildings()
+            .iter()
+            .filter_map(|&id| {
+                let (e, hot) = entities.get_with_hot(id)?;
+                if e.owner() != owner
+                    || !hot.status().is_live_on_map(hot.is_alive())
+                    || hot.status().is_dying()
+                    || hot.status().is_offline()
+                    || hot.status().is_warped_out()
+                    || e.temporal().is_warped()
+                    || e.in_construction_bstate()
+                    || e.building_up(hot.mission())
+                    || e.building_down(hot.mission())
+                    || hot.mission().queued().known()
+                        == Some(crate::sim::mission::MissionType::Selling)
+                {
+                    return None;
+                }
+                let ty = interner.object_type_in_category(
+                    e.type_ref(),
+                    crate::rules::object_type::ObjectCategory::Building,
+                    rules,
+                )?;
+                income_site(ty).then_some((e.position.rx(), e.position.ry()))
+            })
+            .collect();
+        if sites.is_empty() {
+            return None;
+        }
+        let home = crate::sim::ai_tower_caps::industrial_center(entities, interner, rules, owner)
+            .or_else(|| {
+                [house.base_plan_center(), house.base_origin()]
+                    .into_iter()
+                    .find(|&at| at != (0, 0))
+            })
+            .or(house.base_center())?;
+        sites.retain(|&at| distance_sq(at, home) > 18 * 18);
+        (!sites.is_empty()).then_some(Self { home, sites })
+    }
+
+    /// Do not treat the first barracks at the main base as a forward post.
+    pub fn serves(&self, building: (u16, u16), site: (u16, u16)) -> bool {
+        distance_sq(building, self.home) > 12 * 12 && distance_sq(site, building) <= 8 * 8
+    }
+
+    pub fn site_near(&self, building: (u16, u16)) -> Option<(u16, u16)> {
+        self.sites
+            .iter()
+            .copied()
+            .filter(|&site| self.serves(building, site))
+            .min_by_key(|&site| (distance_sq(building, site), site))
+    }
+}
+
+// A matching zone several cells away could be across a narrow channel.
+// Require reachable ground beside the actual footprint.
+pub fn factory_exit_reaches(
+    ty: &ObjectType,
+    origin: (u16, u16),
+    map: &crate::sim::pathfinding::zone_map::ZoneMap,
+    component: crate::sim::pathfinding::zone_map::ZoneId,
+) -> bool {
+    let shape = &ty.foundation;
+    shape.valid()
+        && shape.cell_offsets().any(|(x, y)| {
+            [(0, 1), (1, 0), (0, -1), (-1, 0)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let (Some(a), Some(b)) = (x.checked_add(dx), y.checked_add(dy)) else {
+                        return false;
+                    };
+                    let (Some(rx), Some(ry)) = (
+                        origin.0.checked_add_signed(a),
+                        origin.1.checked_add_signed(b),
+                    ) else {
+                        return false;
+                    };
+                    !shape.contains_cell_offset((a, b))
+                        && map.zone_at(
+                            rx,
+                            ry,
+                            crate::sim::movement::locomotor::MovementLayer::Ground,
+                        ) == component
+                })
+        })
+}
+
+/// The post must have a way out on the derrick's own side of the shore.
+/// Its occupied origin may need the first adjoining infantry cell.
+pub fn income_post_access(
+    map: &crate::sim::pathfinding::zone_map::ZoneMap,
+    site: (u16, u16),
+) -> Option<crate::sim::pathfinding::zone_map::ZoneId> {
+    use crate::sim::movement::locomotor::MovementLayer;
+    use crate::sim::pathfinding::zone_map::ZONE_INVALID;
+    [
+        (0, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ]
+    .into_iter()
+    .filter_map(|(dx, dy)| {
+        Some(map.zone_at(
+            site.0.checked_add_signed(dx)?,
+            site.1.checked_add_signed(dy)?,
+            MovementLayer::Ground,
+        ))
+    })
+    .find(|&id| id != ZONE_INVALID)
+}
+
 /// Only a fixed land refinery can wait for a new construction yard.
 pub fn stationary_refinery(ty: &ObjectType) -> bool {
     ty.category == crate::rules::object_type::ObjectCategory::Building
@@ -437,14 +582,24 @@ pub fn gap_order_pending(
     rules: &RuleSet,
     owner: InternedId,
 ) -> bool {
+    building_order_pending(house, production, interner, rules, owner, |ty| {
+        ty.gap_generator
+    })
+}
+
+/// Include both the AI's next purchases and the orders already at the yard.
+pub fn building_order_pending(
+    house: &crate::sim::house_state::HouseState,
+    production: &ProductionState,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    owner: InternedId,
+    matches: impl Fn(&ObjectType) -> bool,
+) -> bool {
     let plan = house.ai_production();
     std::iter::once(plan.building_choice())
         .chain(plan.queued_buildings().iter().copied())
-        .any(|index| {
-            rules
-                .building_type_at(index)
-                .is_some_and(|ty| ty.gap_generator)
-        })
+        .any(|index| rules.building_type_at(index).is_some_and(&matches))
         || production
             .factories()
             .holders_insertion_ordered()
@@ -463,7 +618,7 @@ pub fn gap_order_pending(
                                     crate::rules::object_type::ObjectCategory::Building,
                                     rules,
                                 )
-                                .is_some_and(|ty| ty.gap_generator)
+                                .is_some_and(&matches)
                         })
             })
 }
@@ -701,6 +856,13 @@ pub fn player_can_build(
         false,
     )
     .is_some()
+}
+
+/// Whether a legal yard reaches a useful sea without a friendly yard.
+pub fn additional_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<bool> {
+    let test = sim.open_site_test(rules, owner, ty)?;
+    let memory = test.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+    crate::sim::ai_base_building::shore_yard_site(&test, false, memory).map(|(_, useful)| useful)
 }
 
 /// Where a Construction Yard of `owner` would place a Naval Yard now
@@ -1434,4 +1596,175 @@ pub fn strike_sheltered(sim: &Simulation, rules: &RuleSet, id: u64) -> bool {
             .and_then(|e| sim.interner().object_type(e.type_ref(), rules))
             .is_some_and(|ty| ty.naval)
     })
+}
+
+pub fn safe_shore_power(rules: &RuleSet, ty: &ObjectType) -> bool {
+    !crate::sim::ai_tech_sites::explodes(ty)
+        && rules
+            .general
+            .building_types
+            .nod_advanced_power
+            .as_deref()
+            .is_none_or(|id| !ty.id.eq_ignore_ascii_case(id))
+}
+
+/// A safe site with reachable targets. Prefer opening another sea.
+pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType,
+    capacity: bool, memory: &crate::sim::commander_state::Memory) -> Option<bool> {
+    // A running commander job owns the observations until it commits.
+    let test = sim.open_site_test(rules, owner, ty)?;
+    crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory)).map(|(_, useful)| useful)
+}
+
+/// Forecast only missiles that have actually launched. The house target
+/// can be stale, and a queued launch can still be cancelled.
+pub struct NuclearImpact<'r> {
+    pub cell: (u16, u16),
+    pub radius: i32,
+    pub descending: bool,
+    warhead: &'r crate::rules::warhead_type::WarheadType,
+    damage: i32,
+    source: u64,
+    house: Option<crate::sim::intern::InternedId>,
+}
+
+pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearImpact<'r>> {
+    use crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON;
+    use crate::sim::projectile::ProjectileTarget;
+    let stock = rules.weapon(NUKE_PAYLOAD_WEAPON);
+    let i = sim.interner();
+    sim.projectiles()
+        .iter()
+        .filter_map(|(&id, bullet)| {
+            let ProjectileTarget::Cell { rx, ry } = bullet.target() else {
+                return None;
+            };
+            let payload = bullet.payload();
+            let wh = i.warhead_type(payload.warhead, rules)?;
+            if !sim.in_logic_vector(id) || sim.projectiles().is_detonating(id) {
+                return None;
+            }
+            let custom = bullet
+                .ares_nuke_sw()
+                .and_then(|id| rules.super_weapon(i.resolve(id)))
+                .and_then(|sw| crate::sim::superweapon::nuke::ares_payload_hit(rules, sw));
+            let (warhead, damage) = if wh.nuke_maker {
+                if let Some((_, w, d)) = custom {
+                    (w?, d)
+                } else {
+                    let w = stock?;
+                    (rules.weapon_warhead(w)?, w.damage)
+                }
+            } else {
+                if !bullet.awaiting_anim() && !(f64::from_bits(bullet.velocity().z.bits()) < 0.0) {
+                    return None;
+                }
+                let installed = payload.installed_weapon()?;
+                let weapon = custom.map(|v| v.0).or(stock)?;
+                if i.get(&weapon.id) != Some(installed) {
+                    return None;
+                }
+                (wh, payload.area_damage())
+            };
+            let spread = warhead.cell_spread_f64;
+            if damage <= 0 || !spread.is_finite() || spread < 0.0 {
+                return None;
+            }
+            Some(NuclearImpact {
+                cell: (rx, ry),
+                radius: spread.ceil().clamp(0.0, 128.0) as i32,
+                descending: !wh.nuke_maker,
+                warhead,
+                damage,
+                source: bullet.source_id(),
+                house: sim
+                    .entities()
+                    .get(bullet.source_id())
+                    .map(|s| s.owner())
+                    .or(bullet.firer_house()),
+            })
+        })
+        .collect()
+}
+
+impl NuclearImpact<'_> {
+    /// Direct damage across occupied foundation cells, without speculative fires, radiation or
+    /// secondary explosions. Skip shielded objects for irreversible sales.
+    pub fn forecast(&self, sim: &Simulation, rules: &RuleSet, id: u64) -> Option<i32> {
+        use crate::sim::combat::{EntityDamageEvent, forecast_packet};
+        let e = sim.entities().get(id)?;
+        let ty = sim.interner().object_type(e.type_ref(), rules)?;
+        if ty.immune
+            || ty.laser_fence
+            || id == self.source
+            || e.shield().is_some()
+            || sim.session().no_damage()
+            || (!self.warhead.affects_allies
+                && sim.entities().get(self.source).is_some_and(|s| {
+                    s.owner() == e.owner()
+                        || sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), s.owner(), e.owner())
+                }))
+        {
+            return None;
+        }
+        let center = crate::sim::projectile::cell_ground_coord(
+            sim.resolved_terrain(),
+            self.cell.0,
+            self.cell.1,
+        );
+        let distance = |x, y| {
+            let point = crate::sim::projectile::cell_ground_coord(sim.resolved_terrain(), x, y);
+            let sq = |x: i32, y: i32| (i64::from(x) - i64::from(y)).saturating_pow(2);
+            sq(center.x, point.x)
+                .saturating_add(sq(center.y, point.y))
+                .saturating_add(sq(center.z, point.z))
+                .isqrt()
+        };
+        use crate::sim::combat::cell_spread::{area_damage_cells, splash_threshold_leptons};
+        use crate::sim::movement::locomotor::MovementLayer;
+        let spread = self.warhead.cell_spread_f64;
+        let mut hits = Vec::new();
+        if e.category() == crate::map::entities::EntityCategory::Structure {
+            for (dx, dy) in area_damage_cells(spread, rules.ares()) {
+                let (Some(x), Some(y)) = (
+                    self.cell.0.checked_add_signed(dx),
+                    self.cell.1.checked_add_signed(dy),
+                ) else {
+                    continue;
+                };
+                if sim.occupancy().get(x, y).is_some_and(|occ| {
+                    occ.iter_layer(MovementLayer::Ground)
+                        .any(|o| o.entity_id == id)
+                }) {
+                    hits.push(distance(x, y));
+                }
+            }
+            if rules.ares()
+                && let Some(cap) = self
+                    .warhead
+                    .ares_combat()
+                    .map(|c| c.cell_spread_max_affect())
+                    .filter(|&n| n >= 0)
+            {
+                hits.sort_unstable();
+                hits.truncate(cap as usize);
+            }
+        } else {
+            hits.push(distance(e.position.rx(), e.position.ry()));
+        }
+        let wh = sim.interner().get(&self.warhead.id)?;
+        hits.into_iter()
+            .filter(|&d| d <= splash_threshold_leptons(spread))
+            .try_fold(0i32, |total, d| {
+                let event =
+                    EntityDamageEvent::area(id, self.damage, d as i32, self.source, self.house, wh);
+                Some(total.saturating_add(forecast_packet(
+                    &event, sim.entities(), rules, sim.interner(), sim.houses(),
+                    sim.house_alliances(), sim.session().no_damage(), sim.session().tick(),
+                    sim.resolved_terrain(),
+                )?))
+            })
+    }
 }
