@@ -423,7 +423,7 @@ impl GlobalChannel {
                 .send
                 .acknowledge(incoming_sequence, strict, |destination| match destination {
                     GlobalDestination::Direct { endpoint, .. } if !strict => {
-                        endpoint.ip() == source.ip()
+                        super::udp::same_host_address(endpoint, source)
                     }
                     GlobalDestination::Direct {
                         endpoint,

@@ -11,7 +11,7 @@
 //! in `crate::app::lan_service_driver` (`Layer::Entry`).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use crate::app::match_protocol::network_setup::NetworkSetupRequest;
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
@@ -152,7 +152,7 @@ const KICK_KEEP_OUT_BUCKETS: u32 =
 /// A player the host kicked from VERA's room: joins from that address or
 /// name are refused until the wall bucket `until`.
 struct KeptOut {
-    address: IpAddr,
+    address: SocketAddr,
     name: String,
     until: u32,
 }
@@ -701,7 +701,9 @@ impl LanService {
             && self
                 .games
                 .iter()
-                .filter(|record| record.endpoint.ip() == endpoint.ip())
+                .filter(|record| {
+                    crate::net::udp::same_host_address(record.endpoint, endpoint)
+                })
                 .count()
                 < MAX_LAN_GAMES_PER_ADDRESS
         {
@@ -734,7 +736,7 @@ impl LanService {
             && self
                 .observed_participants
                 .iter()
-                .filter(|peer| peer.endpoint.ip() == endpoint.ip())
+                .filter(|peer| crate::net::udp::same_host_address(peer.endpoint, endpoint))
                 .count()
                 < MAX_LAN_PARTICIPANTS_PER_ADDRESS
         {
@@ -786,10 +788,11 @@ impl LanService {
             // Several players can share an address, so each keeps its entry.
             self.kept_out.retain(|entry| {
                 (entry.until.wrapping_sub(now) as i32) > 0
-                    && !(entry.address == endpoint.ip() && entry.name.eq_ignore_ascii_case(name))
+                    && !(crate::net::udp::same_host_address(entry.address, endpoint)
+                        && entry.name.eq_ignore_ascii_case(name))
             });
             self.kept_out.push(KeptOut {
-                address: endpoint.ip(),
+                address: endpoint,
                 name: name.to_owned(),
                 until: now.wrapping_add(KICK_KEEP_OUT_BUCKETS),
             });
@@ -817,7 +820,8 @@ impl LanService {
     fn keeps_out(&self, endpoint: SocketAddr, name: &str, now: u32) -> bool {
         self.kept_out.iter().any(|entry| {
             (entry.until.wrapping_sub(now) as i32) > 0
-                && (entry.address == endpoint.ip() || entry.name.eq_ignore_ascii_case(name))
+                && (crate::net::udp::same_host_address(entry.address, endpoint)
+                    || entry.name.eq_ignore_ascii_case(name))
         })
     }
 

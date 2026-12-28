@@ -72,6 +72,7 @@ fn collect_global(transport: &mut LanUdpTransport, expected: usize) -> Vec<Globa
 #[test]
 fn wildcard_bind_listens_for_ipv4_and_ipv6_on_the_same_ports() {
     if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 wildcard bind test: IPv6 is unavailable");
         return;
     }
     let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
@@ -132,6 +133,7 @@ fn wildcard_bind_listens_for_ipv4_and_ipv6_on_the_same_ports() {
 #[test]
 fn explicit_ipv6_loopback_pair_exchanges_reliable_messages() {
     if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 loopback exchange test: IPv6 is unavailable");
         return;
     }
     let bind = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
@@ -151,20 +153,25 @@ fn explicit_ipv6_loopback_pair_exchanges_reliable_messages() {
 
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut received = None;
-    while Instant::now() < deadline && received.is_none() {
+    let mut acknowledged = false;
+    while Instant::now() < deadline && (received.is_none() || !acknowledged) {
         left.service(1);
         let report = right.service(1);
         assert!(report.first_io_error.is_none(), "{report:?}");
-        received = right.pop_received();
+        if received.is_none() {
+            received = right.pop_received();
+        }
+        acknowledged = left.connections().queued_send_count(1) == Some(0);
         std::thread::yield_now();
     }
     let message = received.expect("IPv6 loopback datagram reaches the admitted peer");
     assert_eq!(message.peer_id, 0);
     assert_eq!(message.payload, b"hello ipv6");
+    assert!(acknowledged, "the reliable IPv6 ACK returns to the sender");
 }
 
 #[test]
-fn wildcard_bind_keeps_ipv4_broadcast_targets_working() {
+fn wildcard_bind_configures_ipv4_broadcast_targets() {
     let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
     let mut receiver = LanUdpTransport::bind(
         UdpBindConfig {
@@ -177,6 +184,42 @@ fn wildcard_bind_keeps_ipv4_broadcast_targets_working() {
     let target = SocketAddr::from((Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT));
     receiver.set_broadcast_targets(&[target]).unwrap();
     receiver.set_broadcast_targets(&[]).unwrap();
+}
+
+#[test]
+fn explicit_ipv6_bind_accepts_unicast_discovery_targets() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 discovery target test: IPv6 is unavailable");
+        return;
+    }
+    let bind = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    let mut transport = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: bind,
+            alternate: bind,
+        },
+        connections(),
+    )
+    .unwrap();
+    let target = SocketAddr::from((Ipv6Addr::LOCALHOST, DEFAULT_LAN_PORT));
+    transport.set_broadcast_targets(&[target]).unwrap();
+    transport.set_broadcast_targets(&[]).unwrap();
+}
+
+#[test]
+fn companion_bind_only_ignores_unavailable_family_errors() {
+    assert!(family_unavailable(&io::Error::from(
+        io::ErrorKind::AddrNotAvailable
+    )));
+    assert!(family_unavailable(&io::Error::from(
+        io::ErrorKind::Unsupported
+    )));
+    assert!(!family_unavailable(&io::Error::from(
+        io::ErrorKind::AddrInUse
+    )));
+    assert!(!family_unavailable(&io::Error::from(
+        io::ErrorKind::PermissionDenied
+    )));
 }
 
 /// The route keeps only a certificate its session admits: one for the

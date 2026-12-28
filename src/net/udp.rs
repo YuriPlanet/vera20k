@@ -22,7 +22,7 @@ use std::io;
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
 use std::net::UdpSocket;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use socket2::{Domain, Protocol, Socket, Type};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -268,13 +268,14 @@ impl SocketSet {
                 Ok(socket) => sockets.push((AddressFamily::of(companion), socket)),
                 // The second family is optional: an IPv4-only (or IPv6-only)
                 // host still starts when the OS does not provide the other.
-                Err(error) => log::debug!(
+                Err(error) if family_unavailable(&error) => log::debug!(
                     "LAN {channel}: companion {} socket unavailable: {error}",
                     match family {
                         AddressFamily::V4 => "IPv6",
                         AddressFamily::V6 => "IPv4",
                     }
                 ),
+                Err(error) => return Err(error),
             }
         }
         Ok(Self { sockets })
@@ -300,18 +301,10 @@ impl SocketSet {
     }
 
     fn set_broadcast(&self, enabled: bool) -> io::Result<()> {
-        let mut has_ipv4 = false;
         for (family, socket) in &self.sockets {
             if *family == AddressFamily::V4 {
                 socket.set_broadcast(enabled)?;
-                has_ipv4 = true;
             }
-        }
-        if enabled && !has_ipv4 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "IPv4 broadcast requires an IPv4 socket",
-            ));
         }
         Ok(())
     }
@@ -322,12 +315,25 @@ impl SocketSet {
             .iter()
             .find(|(candidate, _)| *candidate == family)
             .map(|(_, socket)| socket)
+            .or_else(|| self.fallback_socket())
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::AddrNotAvailable,
                     format!("no {family:?} UDP socket is bound for this channel"),
                 )
             })
+    }
+
+    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+    fn fallback_socket(&self) -> Option<&UdpSocket> {
+        // The browser WebSocket transport is family-agnostic; only relay
+        // addresses ever reach its relay check.
+        self.sockets.first().map(|(_, socket)| socket)
+    }
+
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    fn fallback_socket(&self) -> Option<&UdpSocket> {
+        None
     }
 
     fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
@@ -353,15 +359,15 @@ impl SocketSet {
     }
 
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-    fn set_relay(&self, endpoint: SocketAddr, gateway: &str) -> io::Result<()> {
-        for (_, socket) in &self.sockets {
+    fn set_relay(&mut self, endpoint: SocketAddr, gateway: &str) -> io::Result<()> {
+        for (_, socket) in &mut self.sockets {
             socket.set_relay(endpoint, gateway)?;
         }
         Ok(())
     }
 }
 
-#[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn bind_udp_socket(address: SocketAddr) -> io::Result<UdpSocket> {
     match address {
         SocketAddr::V4(_) => UdpSocket::bind(address),
@@ -372,6 +378,35 @@ fn bind_udp_socket(address: SocketAddr) -> io::Result<UdpSocket> {
             socket.bind(&sock_addr)?;
             Ok(socket.into())
         }
+    }
+}
+
+/// Single-player browser builds keep the std socket stub but have no socket2.
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(feature = "wasm-net")
+))]
+fn bind_udp_socket(address: SocketAddr) -> io::Result<UdpSocket> {
+    UdpSocket::bind(address)
+}
+
+/// Whether a companion bind error means the OS does not offer that family,
+/// rather than a real socket failure on a family the host does offer.
+fn family_unavailable(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
+    ) {
+        return true;
+    }
+    let raw = error.raw_os_error();
+    if cfg!(windows) {
+        matches!(raw, Some(10047 | 10049)) // WSAEAFNOSUPPORT / WSAEADDRNOTAVAIL
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+        matches!(raw, Some(47 | 49)) // EAFNOSUPPORT / EADDRNOTAVAIL
+    } else {
+        matches!(raw, Some(97 | 99))
     }
 }
 
@@ -2237,6 +2272,18 @@ impl UdpIo {
 /// IPv4 limited broadcast is the only address this transport broadcasts to.
 pub(super) fn is_broadcast_address(address: SocketAddr) -> bool {
     matches!(address.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+}
+
+/// Same host identity ignoring the port, while keeping an IPv6 scope id so
+/// two interfaces using the same link-local address stay distinct.
+pub fn same_host_address(a: SocketAddr, b: SocketAddr) -> bool {
+    match (a, b) {
+        (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
+        (SocketAddr::V6(a), SocketAddr::V6(b)) => {
+            a.ip() == b.ip() && a.scope_id() == b.scope_id()
+        }
+        _ => false,
+    }
 }
 
 /// One socket read and its receive time (spec §6.5): the read itself here,

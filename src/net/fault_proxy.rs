@@ -232,6 +232,10 @@ impl Config {
                 ));
             }
         }
+        let ipv6 = endpoints[0].is_ipv6();
+        if endpoints.iter().any(|endpoint| endpoint.is_ipv6() != ipv6) {
+            return Err(invalid("proxy endpoints must share one address family"));
+        }
         if self.timeout.is_zero() || self.timeout > Duration::from_secs(3600) {
             return Err(invalid("proxy lifetime is invalid"));
         }
@@ -577,5 +581,27 @@ mod tests {
                 corrupted_directions: 0
             }
         ));
+    }
+
+    #[test]
+    fn config_rejects_mixed_address_families() {
+        let v4 = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let v6 = |port| SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+        let mixed = Config {
+            host_proxy: v4(41_000),
+            guest_proxy: v4(41_001),
+            host: v6(41_002),
+            guest: v4(41_003),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(mixed.validate().is_err());
+        let all_v6 = Config {
+            host_proxy: v6(41_000),
+            guest_proxy: v6(41_001),
+            host: v6(41_002),
+            guest: v6(41_003),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(all_v6.validate().is_ok());
     }
 }

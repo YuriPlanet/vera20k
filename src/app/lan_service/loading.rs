@@ -200,7 +200,9 @@ pub fn decode_progress(
                 (crate::net::lan_messages::wire_name_matches(&human.name, progress.name_bytes())
                     && session
                         .network_endpoint(source)
-                        .is_some_and(|endpoint| endpoint.ip() == incoming.source.ip()))
+                        .is_some_and(|endpoint| {
+                            crate::net::udp::same_host_address(endpoint, incoming.source)
+                        }))
                 .then_some(source)
             })
     });
