@@ -143,6 +143,19 @@ pub(super) fn dispatch<'a>(
         let Some(reach) = reach_of(sim, profiles, u) else {
             continue;
         };
+        // Area guard can acquire an in-range ship without an Attack
+        // order. A harmless target still needs to be finished.
+        if u.kind == Kind::Naval && (state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER)
+            || view.contacts().any(|e| {
+                profiles.get(e.type_id).is_some_and(|enemy| {
+                    let range = if enemy.flies { p.air_range } else { p.ground_range };
+                    distance_sq(u.cell, e.cell) <= (range.clamp(0, 64) + 2).pow(2)
+                        && p.rate_vs(enemy) > 0 && !e.invulnerable
+                })
+            }))
+        {
+            continue;
+        }
         for &(cell, water, home) in &locations {
             let continuing = state
                 .orders
@@ -153,14 +166,7 @@ pub(super) fn dispatch<'a>(
             // Attack order. Never interrupt a shot, rescue or repair trip.
             let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
                 && (continuing || matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Move))
-                    && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)))
-                && !view.contacts().any(|e| {
-                    profiles.get(e.type_id).is_some_and(|enemy| {
-                        let range = if enemy.flies {p.air_range} else {p.ground_range};
-                        distance_sq(u.cell,e.cell) <= (range.clamp(0,64)+2).pow(2)
-                            && p.rate_vs(enemy) > 0 && !e.invulnerable
-                    })
-                });
+                    && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)));
             let nearby = d <= 4 * 4 || sailing;
             let post = state.guard.contains(&u.id)
                 || state.pickets.iter().any(|&(id, _)| id == u.id);

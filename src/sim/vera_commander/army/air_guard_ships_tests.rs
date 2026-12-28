@@ -607,24 +607,27 @@ fn coastal_raid_rejects_inland_sites_and_guarded_approaches() {
 
 #[test]
 fn a_sailing_ship_can_pick_up_a_water_crate_but_keeps_a_local_fight_or_repair() {
-    use super::super::{ATTACK, ENTER, LastOrder, MissionType, Seen, pickups};
+    use super::super::{ATTACK, ENTER, MOVE, LastOrder, MissionType, Seen, cell_key, pickups};
     let a = arena();
     let mut ship = a.own(91,"HYD",Kind::Naval,(39,31));
-    ship.mission = Some(MissionType::Attack);
-    let run = |kind, distance: u16| {
+    let mut run = |kind, distance: u16, mission| {
+        ship.mission = Some(mission);
         let mut view = a.view();
         view.seen = vec![Seen { id: 101, type_id: ship.type_id, kind: Kind::Naval,
             owner: view.owner, hp: 200, cell: (39,31+distance), cargo: vec![],
             invulnerable: false, on_bridge: false }];
         let mut state = ArmyState::default();
-        state.orders.insert(ship.id,LastOrder {kind,target:101,frame:view.frame});
+        let target = if kind == MOVE {cell_key((33,38))} else {101};
+        state.orders.insert(ship.id,LastOrder {kind,target,frame:view.frame});
         let mut orders = Orders::new(view.owner,0,view.frame);
         pickups::dispatch(&a.sim,&view,&a.profiles,&mut state,&mut orders,
             [&ship].into_iter(),&[(33,38)],true)
     };
-    assert_eq!(run(ATTACK,24),vec![ship.id]);
-    assert!(run(ATTACK,3).is_empty());
-    assert!(run(ENTER,24).is_empty());
+    assert_eq!(run(ATTACK,24,MissionType::Attack),vec![91]);
+    assert!(run(ATTACK,3,MissionType::Attack).is_empty());
+    assert!(run(ENTER,24,MissionType::Attack).is_empty());
+    assert!(run(MOVE,3,MissionType::AreaGuard).is_empty());
+    assert!(run(MOVE,3,MissionType::Move).is_empty());
 }
 
 #[test]
