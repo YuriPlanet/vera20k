@@ -1,6 +1,7 @@
 //! Choose land exits when updating the rally. Toggling an existing primary
 //! clears the flag, so only send a change to another producer.
 use super::*;
+use crate::sim::commander_bridge::factory_exit_reaches as exit_reaches;
 use crate::rules::object_type::{FactoryType, ObjectType};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
@@ -118,7 +119,7 @@ impl LandFactories<'_> {
         }
     }
 
-    fn ready(&self, id: u64, primary: bool) -> Option<&ObjectType> {
+    pub(super) fn ready(&self, id: u64, primary: bool) -> Option<&ObjectType> {
         let (building, hot) = self.entities.get_with_hot(id)?;
         let status = hot.status();
         if !status.is_live_on_map(hot.is_alive())
@@ -145,30 +146,6 @@ impl LandFactories<'_> {
         }
         entity_object_type(self.interner, building, self.rules)
     }
-}
-
-// A matching zone several cells away could be across a narrow channel.
-// Require reachable ground beside the actual footprint.
-fn exit_reaches(ty: &ObjectType, origin: (u16, u16), map: &ZoneMap, component: ZoneId) -> bool {
-    let shape = &ty.foundation;
-    shape.valid()
-        && shape.cell_offsets().any(|(x, y)| {
-            [(0, 1), (1, 0), (0, -1), (-1, 0)]
-                .into_iter()
-                .any(|(dx, dy)| {
-                    let (Some(a), Some(b)) = (x.checked_add(dx), y.checked_add(dy)) else {
-                        return false;
-                    };
-                    let (Some(rx), Some(ry)) = (
-                        origin.0.checked_add_signed(a),
-                        origin.1.checked_add_signed(b),
-                    ) else {
-                        return false;
-                    };
-                    !shape.contains_cell_offset((a, b))
-                        && map.zone_at(rx, ry, MovementLayer::Ground) == component
-                })
-        })
 }
 
 #[cfg(all(test, tests_sim_commander))]

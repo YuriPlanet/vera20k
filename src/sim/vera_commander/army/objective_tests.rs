@@ -19,8 +19,11 @@ impl Field {
              [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
              [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
-             [Arty]\nDamage=90\nROF=100\nRange=12\nWarhead=AP\nProjectile=SHELL\n\
-             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n[ARTYTRUCK]\nStrength=200\nSpeed=5\nPrimary=Arty\n\
+             [Arty]\nDamage=90\nROF=100\nRange=12\nMinimumRange=5\nWarhead=AP\nProjectile=SHELL\n\
+             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n5=LAUNCHER\n6=SCREEN\n\
+             [LAUNCHER]\nStrength=600\nCost=1500\nSpeed=5\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Arty\n\
+             [SCREEN]\nStrength=400\nCost=900\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Gun\n\
+             [ARTYTRUCK]\nStrength=200\nCost=800\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
              [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
@@ -380,8 +383,8 @@ fn escorts_share_fire_with_each_other_and_the_advancing_column() {
     view.seen.push(f.enemy(56, "TANK", (14, 10), 300));
     let mut state = ArmyState::default();
     let mut orders = Orders::new(view.owner, 1, view.frame);
-    escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders,
-        &view.army().collect::<Vec<_>>(), &[1]);
+    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders,
+        &view.army().collect::<Vec<_>>(), &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!(state.orders[&2].target, 55);
     assert_eq!(state.orders[&3].target, 56);
     assert!(!orders.needs_fire(&view.seen[0]));
@@ -404,9 +407,9 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
         }
         let group: Vec<_> = view.army().collect();
         let mut orders = Orders::new(view.owner, 1, 1000);
-        let firing = tactics::focus_siege_standoff(&f.sim, &view, &f.profiles, &f.tuning,
+        let firing = tactics::focus_siege_standoff(&f.sim, &f.rules, &view, &f.profiles, &f.tuning,
             &mut state, &mut orders, &group);
-        escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing);
+        escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing, (21, 10));
         orders.attack_move(&mut state, &group, (21,10));
         assert!(orders.held(2) && orders.held(3) && !orders.held(4));
         assert_eq!(state.orders[&4].kind, ATTACK_MOVE);
@@ -419,7 +422,7 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     }
     let group: Vec<_> = view.army().collect();
     let mut orders = Orders::new(view.owner, 2, 1030);
-    escorts::cover(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group,&[1]);
+    escorts::advance(&f.sim,&view,&f.profiles,&mut state,&mut orders,&group, &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!((2..11).filter(|&id| orders.held(id)).count(),6);
     // Distant contacts must not change which local attacker gets an escort.
     for id in 100..2100 {
@@ -427,7 +430,7 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
     }
     let group: Vec<_> = view.army().collect();
     let mut orders = Orders::new(view.owner, 3, 1060);
-    escorts::cover(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &[1]);
+    escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &BTreeMap::from([(1,tactics::Siege::Firing)]), (21, 10));
     assert_eq!(state.orders[&2].target, 56);
     assert_eq!((2..11).filter(|&id| orders.held(id)).count(), 6);
 }
@@ -1083,4 +1086,720 @@ fn team_approach_requires_a_route_and_keeps_the_staged_time_when_attacking() {
         report(&field, TeamPosture::Assault, false, (20, 50), true).approach_time,
         None
     );
+}
+
+// Use real map positions and weapon selection for the firing check. The
+// commander sees the occupied post in its survey.
+fn occupied_post(f: &mut Field, x: u16) -> (Own, Seen) {
+    let id = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 10, 10, 0, &f.rules)
+        .unwrap();
+    let target = f
+        .sim
+        .spawn_object("POST", "Russians", x, 10, 0, &f.rules)
+        .unwrap();
+    let gun = Own {
+        type_id: f.key("ARTYTRUCK"),
+        ..f.tank(id)
+    };
+    let mut post = f.enemy(target, "POST", (x, 10), 500);
+    post.cargo.push(f.key("RIFLE"));
+    (gun, post)
+}
+
+#[test]
+fn an_occupied_post_keeps_the_column_behind_its_battery() {
+    let mut f = Field::new();
+    let trailing = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 5, 10, 0, &f.rules)
+        .unwrap();
+    let (truck, post) = occupied_post(&mut f, 21);
+    let (gun, target) = (truck.id, post.id);
+    let mut view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                cell: (5, 10),
+                ..f.tank(trailing)
+            },
+            truck,
+            f.tank(100),
+            f.tank(101),
+            f.tank(102),
+        ],
+        vec![],
+    );
+    view.seen.push(post);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 1000);
+    let group: Vec<_> = view.army().collect();
+    let firing = tactics::focus_siege_standoff(
+        &f.sim,
+        &f.rules,
+        &view,
+        &f.profiles,
+        &f.tuning,
+        &mut state,
+        &mut orders,
+        &group,
+    );
+    assert_eq!(
+        firing,
+        BTreeMap::from([(gun, tactics::Siege::ClearingGarrison)])
+    );
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &firing,
+        (21, 10),
+    );
+    orders.attack_move(&mut state, &group, (21, 10));
+    assert_eq!(state.orders[&gun].target, target);
+    assert!((100..=102).all(|id| orders.held(id) && !state.orders.contains_key(&id)));
+}
+
+#[test]
+fn a_lone_escort_stays_close_before_the_first_shot() {
+    let f = Field::new();
+    let truck = Own {
+        type_id: f.key("ARTYTRUCK"),
+        ..f.tank(1)
+    };
+    let view = huts_view(1000, vec![truck, f.tank(2)], vec![]);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, 1000);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (25, 10),
+    );
+    orders.attack_move(&mut state, &group, (25, 10));
+    assert_eq!(state.orders[&1].kind, ATTACK_MOVE);
+    assert!(orders.held(2));
+}
+
+#[test]
+fn a_garrison_keeps_only_the_local_escorts_in_place() {
+    let mut f = Field::new();
+    let (truck, post) = occupied_post(&mut f, 21);
+    let gun = truck.id;
+    let other = f
+        .sim
+        .spawn_object("ARTYTRUCK", "Americans", 10, 30, 0, &f.rules)
+        .unwrap();
+    let units = vec![
+        truck,
+        Own {
+            type_id: f.key("ARTYTRUCK"),
+            cell: (10, 30),
+            ..f.tank(other)
+        },
+        f.tank(100),
+        Own {
+            cell: (5, 30),
+            ..f.tank(101)
+        },
+    ];
+    let mut view = huts_view(1000, units, vec![]);
+    view.seen.push(post);
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    let firing = tactics::focus_siege_standoff(
+        &f.sim,
+        &f.rules,
+        &view,
+        &f.profiles,
+        &f.tuning,
+        &mut state,
+        &mut orders,
+        &group,
+    );
+    assert_eq!(
+        firing,
+        BTreeMap::from([(gun, tactics::Siege::ClearingGarrison)])
+    );
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &firing,
+        (30, 30),
+    );
+    orders.attack_move(&mut state, &group, (30, 30));
+    assert!(orders.held(100) && !state.orders.contains_key(&100));
+    assert_eq!(state.orders[&other].kind, ATTACK_MOVE);
+    assert_eq!(state.orders[&101].kind, MOVE);
+    assert_eq!(decode_cell_key(state.orders[&101].target), (12, 30));
+}
+
+#[test]
+fn a_moving_battery_stops_a_stale_attack_move_and_skips_a_prior_assignment() {
+    let f = Field::new();
+    let mut view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                ..f.tank(1)
+            },
+            f.tank(2),
+            f.tank(3),
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut earlier = Orders::new(view.owner, 1, 970);
+    earlier.attack_move(&mut state, &[&view.own[1]], (45, 10));
+    view.own[1].mission = Some(MissionType::Guard);
+    let mut orders = Orders::new(view.owner, 2, view.frame);
+    orders.hold(3);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (25, 10),
+    );
+    assert!(orders.held(2) && !state.orders.contains_key(&2));
+    let commands: Vec<_> = orders
+        .groups()
+        .iter()
+        .flatten()
+        .map(|e| &e.payload)
+        .collect();
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Stop { entity_id: 2 }]
+    ));
+}
+
+#[test]
+fn a_ship_escorts_the_launcher_only_on_connected_water() {
+    use crate::sim::arena_fixture::flood;
+    let mut f = Field::new();
+    flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (0..50).flat_map(|y| (0..64).filter(|&x| x != 32 && x != 33).map(move |x| (x, y))),
+    );
+    let ship = |id, name: &str, cell| Own {
+        type_id: f.key(name),
+        kind: Kind::Naval,
+        cell,
+        ..f.tank(id)
+    };
+    let view = huts_view(
+        1000,
+        vec![
+            ship(1, "LAUNCHER", (30, 22)),
+            ship(2, "SCREEN", (29, 16)),
+            ship(3, "SCREEN", (34, 22)),
+        ],
+        vec![],
+    );
+    assert!(counterbattery::same_sea(&f.sim, (30, 22), (29, 16)));
+    assert!(!counterbattery::same_sea(&f.sim, (30, 22), (34, 22)));
+    let fleet: Vec<_> = view.army().collect();
+    let target = (55, (30, 53), f.key("FACTORY"));
+    for enabled in [false, true] {
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: enabled,
+            min_attack_value: 0,
+            ..Default::default()
+        };
+        lead_navy(
+            &f.sim,
+            &f.rules,
+            &view,
+            &Memory::default(),
+            &f.profiles,
+            &tuning,
+            &mut state,
+            &mut orders,
+            &fleet,
+            &[target],
+            &mut vec![],
+        );
+        assert_eq!(state.naval_target, Some(target.0));
+        assert_eq!(state.orders[&1].kind, ATTACK_MOVE);
+        assert!(!orders.held(3));
+        assert_eq!(orders.held(2), enabled);
+        if enabled {
+            assert_eq!(state.orders[&2].kind, MOVE);
+            assert_eq!(decode_cell_key(state.orders[&2].target), (27, 24));
+        } else {
+            assert_eq!(state.orders[&2].kind, ATTACK_MOVE);
+        }
+    }
+}
+
+#[test]
+fn a_ship_escorts_off_the_bow_without_stopping_the_launcher() {
+    use crate::sim::arena_fixture::flood;
+    let mut f = Field::new();
+    flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
+    );
+    for side in [-1i16, 1] {
+        let mut state = ArmyState::default();
+        let mut run = |gun, escort, frame| {
+            let ship = |id, name: &str, cell| Own {
+                type_id: f.key(name),
+                kind: Kind::Naval,
+                cell,
+                ..f.tank(id)
+            };
+            let view = huts_view(
+                frame,
+                vec![ship(1, "LAUNCHER", gun), ship(2, "SCREEN", escort)],
+                vec![],
+            );
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            let group: Vec<_> = view.army().collect();
+            escorts::advance(
+                &f.sim,
+                &view,
+                &f.profiles,
+                &mut state,
+                &mut orders,
+                &group,
+                &BTreeMap::new(),
+                (37, 24),
+            );
+            assert!(orders.held(2) && !orders.held(1));
+            let order = state.orders[&2];
+            assert_eq!(order.kind, MOVE);
+            (decode_cell_key(order.target), orders.groups().len())
+        };
+        let y = 24u16.checked_add_signed(side * 2).unwrap();
+        let (slot, count) = run((24, 24), (20, y), 1000);
+        assert_eq!(count, 1);
+        assert_eq!(slot, (26, 24u16.checked_add_signed(side * 3).unwrap()));
+        assert_eq!(run((25, 24), (24, y), 1015), (slot, 0));
+        assert_eq!(run((27, 24), slot, 1030), (slot, 0));
+        let (next, count) = run((29, 24), slot, 1045);
+        assert_eq!(count, 1);
+        assert_eq!(next.1, slot.1);
+        assert!(next.0 > slot.0);
+    }
+}
+
+#[test]
+fn another_ship_passing_closer_does_not_swap_the_escort() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
+    );
+    let mut state = ArmyState::default();
+    let mut run = |gun, following, other, frame| {
+        let ship = |id, name: &str, cell| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell,
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![
+                ship(1, "LAUNCHER", gun),
+                ship(2, "SCREEN", following),
+                ship(3, "SCREEN", other),
+            ],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            (37, 24),
+        );
+        (orders.held(2), orders.held(3), orders.groups().len())
+    };
+    assert_eq!(run((24, 24), (20, 22), (30, 27), 1000), (true, false, 1));
+    assert_eq!(run((25, 24), (23, 21), (26, 24), 1015), (true, false, 0));
+    // A ship that fell out of reach gives way.
+    assert_eq!(run((34, 24), (23, 21), (30, 24), 1030), (false, true, 1));
+}
+
+#[test]
+fn a_destroyer_follows_astern_in_a_one_cell_channel() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));
+    let run = |state: &mut ArmyState, x, y, frame| {
+        let ship = |id, name: &str, x| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell: (x, 24),
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![ship(1, "LAUNCHER", x), ship(2, "SCREEN", y)],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            (36, 24),
+        );
+        let held = orders.held(2);
+        let issued = orders.groups().len();
+        orders.attack_move(state, &group, (36, 24));
+        (held, issued)
+    };
+    let mut state = ArmyState::default();
+    assert_eq!(run(&mut state, 24, 18, 1000), (true, 1));
+    assert_eq!(decode_cell_key(state.orders[&2].target), (22, 24));
+    assert_eq!(run(&mut state, 25, 22, 1015), (true, 0));
+    assert_eq!(run(&mut state, 26, 22, 1030), (true, 0));
+    assert_eq!(state.orders[&2].kind, MOVE);
+    let mut ahead = ArmyState::default();
+    assert_eq!(run(&mut ahead, 24, 26, 1000), (false, 0));
+    assert_eq!(ahead.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(decode_cell_key(ahead.orders[&2].target), (36, 24));
+    assert_eq!(run(&mut ahead, 34, 35, 1135), (false, 0));
+    assert_eq!(ahead.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(run(&mut ahead, 35, 36, 1150), (false, 0));
+    assert_eq!(run(&mut ahead, 36, 37, 1165), (true, 1));
+    assert!(!ahead.orders.contains_key(&2));
+}
+
+#[test]
+fn an_escort_ahead_leaves_room_for_one_behind() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));
+    let ship = |id, name: &str, x| Own {
+        type_id: f.key(name),
+        kind: Kind::Naval,
+        cell: (x, 24),
+        ..f.tank(id)
+    };
+    let view = huts_view(
+        1000,
+        vec![
+            ship(1, "LAUNCHER", 24),
+            ship(2, "SCREEN", 26),
+            ship(3, "SCREEN", 18),
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (36, 24),
+    );
+    assert!(!orders.held(2));
+    assert!(orders.held(3));
+    orders.attack_move(&mut state, &group, (36, 24));
+    assert_eq!(state.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(state.orders[&3].kind, MOVE);
+    assert_eq!(decode_cell_key(state.orders[&3].target), (22, 24));
+}
+
+#[test]
+fn a_diagonal_escort_keeps_its_position_while_the_ship_waits() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (1..62).flat_map(|y| (1..62).map(move |x| (x, y))),
+    );
+    let mut state = ArmyState::default();
+    let mut run = |cell, gun, goal, frame| {
+        let ship = |id, name: &str, cell| Own {
+            type_id: f.key(name),
+            kind: Kind::Naval,
+            cell,
+            ..f.tank(id)
+        };
+        let view = huts_view(
+            frame,
+            vec![ship(1, "LAUNCHER", gun), ship(2, "SCREEN", cell)],
+            vec![],
+        );
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let group: Vec<_> = view.army().collect();
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &BTreeMap::new(),
+            goal,
+        );
+        assert!(orders.held(2));
+        assert_eq!(state.orders[&2].kind, MOVE);
+        (
+            orders.groups().len(),
+            decode_cell_key(state.orders[&2].target),
+        )
+    };
+    let (count, slot) = run((20, 25), (24, 24), (36, 36), 1000);
+    assert_eq!(count, 1);
+    assert_eq!(distance_sq(slot, (24, 24)), 26);
+    assert_eq!(run(slot, (24, 24), (36, 36), 1015), (0, slot));
+    // The bombardment ship can stop to fire short of its final approach.
+    // Keep the screen close when an old position is now too far astern.
+    let (count, next) = run(slot, (26, 24), (27, 24), 1030);
+    assert_eq!(count, 1);
+    assert!(distance_sq(next, (26, 24)) <= 25);
+}
+
+#[test]
+fn a_tank_across_a_channel_keeps_its_own_orders() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(
+        &mut f.sim,
+        &f.rules,
+        64,
+        (0..64).flat_map(|y| [(31, y), (32, y)]),
+    );
+    let view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                cell: (30, 25),
+                ..f.tank(1)
+            },
+            Own {
+                cell: (33, 25),
+                ..f.tank(2)
+            },
+            Own {
+                cell: (24, 25),
+                ..f.tank(3)
+            },
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (30, 45),
+    );
+    assert!(!orders.held(2));
+    assert!(orders.held(3));
+    assert_eq!(decode_cell_key(state.orders[&3].target), (30, 27));
+}
+
+#[test]
+fn a_gun_inside_minimum_range_leaves_the_garrison_to_the_tank() {
+    for (x, task) in [
+        (13, tactics::Siege::Unscreened),
+        (18, tactics::Siege::ClearingGarrison),
+    ] {
+        let mut f = Field::new();
+        let (truck, post) = occupied_post(&mut f, x);
+        let gun = truck.id;
+        let id = f
+            .sim
+            .spawn_object("TANK", "Americans", 11, 10, 0, &f.rules)
+            .unwrap();
+        let mut view = huts_view(
+            1000,
+            vec![
+                truck,
+                Own {
+                    cell: (11, 10),
+                    ..f.tank(id)
+                },
+            ],
+            vec![],
+        );
+        view.seen.push(post);
+        let group: Vec<_> = view.army().collect();
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let assignments = tactics::focus_siege_standoff(
+            &f.sim,
+            &f.rules,
+            &view,
+            &f.profiles,
+            &f.tuning,
+            &mut state,
+            &mut orders,
+            &group,
+        );
+        assert_eq!(assignments.get(&gun), Some(&task));
+        escorts::advance(
+            &f.sim,
+            &view,
+            &f.profiles,
+            &mut state,
+            &mut orders,
+            &group,
+            &assignments,
+            (x, 10),
+        );
+        let post = &view.seen[0];
+        if task == tactics::Siege::Unscreened {
+            assert!(!orders.held(gun) && !orders.held(id));
+            assert_eq!(orders.remaining_hp(post), 500);
+            assert!(!state.orders.contains_key(&gun));
+        } else {
+            assert!(orders.held(gun) && orders.held(id));
+            assert!(orders.remaining_hp(post) < 500);
+        }
+    }
+}
+
+#[test]
+fn a_second_artillery_target_does_not_leave_a_close_garrison_unanswered() {
+    for extra_target in [false, true] {
+        let mut f = Field::new();
+        let (truck, post) = occupied_post(&mut f, 13);
+        let gun = truck.id;
+        let garrison = post.id;
+        let tank = f
+            .sim
+            .spawn_object("TANK", "Americans", 11, 10, 0, &f.rules)
+            .unwrap();
+        let (mut view, mut state) = f.wave(vec![post]);
+        view.own = vec![
+            truck,
+            Own {
+                cell: (11, 10),
+                ..f.tank(tank)
+            },
+        ];
+        state.wave = vec![gun, tank];
+        let plant = extra_target.then(|| {
+            let plant = f
+                .sim
+                .spawn_object("PLANT", "Russians", 18, 10, 0, &f.rules)
+                .unwrap();
+            view.seen.push(f.enemy(plant, "PLANT", (18, 10), 600));
+            plant
+        });
+        let orders = f.decide(&view, &mut state);
+        assert_eq!(state.orders[&tank].target, garrison);
+        assert!(orders.groups().iter().flatten().any(|env| {
+            env.payload
+                == Command::Attack {
+                    attacker_id: tank,
+                    target_id: garrison,
+                }
+        }));
+        if let Some(plant) = plant {
+            assert_eq!(state.orders[&gun].target, plant);
+        }
+    }
+}
+
+#[test]
+fn two_escorts_share_one_formation_move() {
+    let f = Field::new();
+    let view = huts_view(
+        1000,
+        vec![
+            Own {
+                type_id: f.key("ARTYTRUCK"),
+                ..f.tank(1)
+            },
+            Own {
+                cell: (6, 9),
+                ..f.tank(2)
+            },
+            Own {
+                cell: (6, 11),
+                ..f.tank(3)
+            },
+            Own {
+                cell: (4, 10),
+                ..f.tank(4)
+            },
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (30, 10),
+    );
+    assert!(orders.held(2) && orders.held(3) && !orders.held(4));
+    assert_eq!(orders.groups().len(), 1);
+    let units: Vec<_> = orders.groups()[0]
+        .iter()
+        .map(|env| match env.payload {
+            Command::Move {
+                entity_id,
+                target_rx: 12,
+                target_ry: 10,
+            } => entity_id,
+            _ => panic!("expected one formation move toward the launcher"),
+        })
+        .collect();
+    assert_eq!(units, vec![2, 3]);
 }

@@ -897,6 +897,12 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             owner.clear_landing_for_deploy();
         }
     }
+    fn fix_stalled_drop(&self) -> bool {
+        self.rules.fixes_original_bugs()
+            && self.crashing()
+            && self.piggyback_active()
+            && !self.locomotor_source()
+    }
     fn crashing(&self) -> bool {
         self.owner().crash.is_crashing()
     }
