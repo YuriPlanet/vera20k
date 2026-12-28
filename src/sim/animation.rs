@@ -115,7 +115,7 @@ pub(crate) fn foot_body_frame_due(
     let walking = moving
         || (hover_attack
             && has_attack_target
-            && entity.category() == crate::map::entities::EntityCategory::Unit
+            && entity.category().is_unit()
             && !entity.is_fully_deployed());
     (walking && due(cadence.walk_rate))
         || (!moving && due(cadence.idle_rate))

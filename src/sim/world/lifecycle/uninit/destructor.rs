@@ -287,7 +287,7 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+            .is_some_and(|entity| entity.category().is_structure())
         {
             // Building destructor43BD27 releases the construction SoundClass
             //(+6A0) before the delegated Techno destructor removes tracking.
@@ -425,7 +425,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+                .is_some_and(|entity| entity.category().is_unit())
         {
             while let Some(passenger) = pop_cargo_head(&mut self.substrate.entities, stable_id) {
                 if self.substrate.entities.contains(passenger) {
@@ -441,7 +441,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(stable_id)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+                .is_some_and(|entity| entity.category().is_unit())
         {
             self.techno_limbo_with_context(stable_id, context.reborrow());
         }

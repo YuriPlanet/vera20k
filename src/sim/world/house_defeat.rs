@@ -1591,7 +1591,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(id) else {
             return false;
         };
-        if entity.category() != crate::map::entities::EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return false;
         }
         let first_owner = entity.initial_owner();
@@ -1693,7 +1693,7 @@ fn blown_up_with(
         if status.in_limbo() {
             return false;
         }
-        let building = entity.category() == crate::map::entities::EntityCategory::Structure;
+        let building = entity.category().is_structure();
         return match subset {
             HouseBlowupSubset::Buildings => building,
             HouseBlowupSubset::Land | HouseBlowupSubset::Naval => {

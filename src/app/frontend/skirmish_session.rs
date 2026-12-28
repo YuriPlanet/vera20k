@@ -3657,11 +3657,13 @@ WOLTaunts=junk
             raw_slot_index: 1,
             file: "ai-bot.wasm".to_string(),
             sha256: "efbcc78ddbf4c8e2c29553cffca6a11dcc1f945cb102b9c45ca885044be95dec".to_string(),
+            policy: Default::default(),
         };
         let bot4 = BotSeat {
             raw_slot_index: 4,
             file: "second-bot.wasm".to_string(),
             sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            policy: Default::default(),
         };
         session
             .set_bot_seats(vec![bot4.clone(), bot1.clone()])

@@ -813,7 +813,7 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
                             .slave_managers
                             .get(entity.stable_id())
                             .is_some()
-                        && entity.category() == crate::map::entities::EntityCategory::Unit
+                        && entity.category().is_unit()
                 })
             {
                 converted = Some(unit.stable_id());
@@ -1345,7 +1345,7 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
                 .any(|(id, _)| {
                     id != s.master
                         && s.scene.sim.substrate.entities.get(id).is_some_and(|e| {
-                            e.category() == crate::map::entities::EntityCategory::Unit
+                            e.category().is_unit()
                         })
                 })
         {

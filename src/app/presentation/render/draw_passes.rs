@@ -561,7 +561,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 overlay_atlas.and_then(|atlas| atlas.zshape_bind_group().cloned()),
                 atlases
                     .bridge_atlas()
-                    .map(|atlas| atlas.texture.bind_group.clone()),
+                    .map(|atlas| atlas.texture.for_shadow().bind_group.clone()),
             ],
             twin_art: [
                 atlases
@@ -779,7 +779,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 .match_presentation
                 .atlases()
                 .bridge_atlas()
-                .map(|atlas| &atlas.texture),
+                .map(|atlas| atlas.texture.for_shadow()),
         );
     }
 
@@ -2294,7 +2294,7 @@ pub(crate) fn draw_pooled_cell_bodies<'a>(
                 )
             }),
             CellBodyAtlas::Bridge => {
-                bridge_atlas.map(|atlas| (&atlas.texture, batch.default_zshape_bind_group()))
+                bridge_atlas.map(|atlas| (atlas.texture.for_draw(), batch.default_zshape_bind_group()))
             }
         };
         let Some((texture, zshape)) = texture else {

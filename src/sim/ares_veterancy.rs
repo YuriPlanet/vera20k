@@ -210,7 +210,7 @@ pub(crate) fn update_ares_academy_membership(
     let Some((entity, status)) = entities.get_with_status(id) else {
         return;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         || (!added && !status.cell_marked())
         || !entity_object_type(interner, entity, rules)
             .is_some_and(|object| object.academy().is_academy())

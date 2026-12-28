@@ -1,4 +1,5 @@
 use super::*;
+use crate::map::entities::EntityCategory;
 use crate::sim::combat::world_receiver;
 use crate::sim::projectile::{
     ProjectileCoord, ProjectileDetonation, ProjectileDetonationReason, ProjectilePayload,

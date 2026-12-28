@@ -36,7 +36,6 @@
 #[path = "force_shield_tests.rs"]
 mod tests;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::ruleset::RuleSet;
@@ -188,7 +187,7 @@ pub(crate) fn launch(
     let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = substrate
         .entities
         .values_with_status()
-        .filter(|(building, _)| building.category() == EntityCategory::Structure)
+        .filter(|(building, _)| building.category().is_structure())
         .map(|(building, status)| {
             let allied = alliances.is_allied(&*interner, building.owner(), owner);
             let coords = crate::sim::movement::ground_pose::object_get_coords(

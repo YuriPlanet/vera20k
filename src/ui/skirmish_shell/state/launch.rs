@@ -203,6 +203,7 @@ pub fn pack_launch_session_without_start_validation(
                 raw_slot_index: slot as u8,
                 file: bot.file.clone(),
                 sha256: bot.sha256.clone(),
+                policy: Default::default(),
             });
         }
         opponents.push(SkirmishAiSlot {

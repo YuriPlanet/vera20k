@@ -469,7 +469,7 @@ impl Simulation {
         // PointerExpired receivers do not construct/delete registry entries;
         // stable construction IDs therefore preserve its descending cursor.
         let mut listeners =
-            EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
+            EntityStore::descending_ids(|category| category.is_infantry());
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
             let Some((hut, hut_hot)) = self.substrate.entities.get_with_hot(hut_id) else {
                 return;
@@ -780,7 +780,7 @@ impl Simulation {
         let clear_suspended_nav_com = listener.navigation.suspended_nav_com() == Some(expired_nav);
         let current_nav_matches = listener.navigation.nav_com() == Some(expired_nav);
         let retain_capture_nav = current_nav_matches
-            && listener.category() == EntityCategory::Infantry
+            && listener.category().is_infantry()
             && listener.seldom.removal_facts.occupier()
             && listener_hot.mission().current().known()
                 == Some(crate::sim::mission::MissionType::Capture)
@@ -838,7 +838,7 @@ impl Simulation {
         // BuildingPointerExpired44EAB8..44EB02 removes a matching Occupant
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
-        let clear_occupant = listener.category() == EntityCategory::Structure
+        let clear_occupant = listener.category().is_structure()
             && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
@@ -847,7 +847,7 @@ impl Simulation {
                 .contains(&expired_id);
         // BuildingPointerExpired44E932..44E93A clears its owned child for
         // either control, before that storage is physically removed.
-        let clear_spotlight = listener.category() == EntityCategory::Structure
+        let clear_spotlight = listener.category().is_structure()
             && listener.building.building_light.light() == Some(expired_id);
         if !(clear_suspended_target
             || clear_fire_system
@@ -1150,7 +1150,7 @@ fn projectile_lost_target(
     // off too; an aircraft in the air already loses the target below.
     if context.rules().drops_expired_low_aircraft_target()
         && let Some((entity, status)) = entity_with_status
-        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.category().is_aircraft()
         && (status.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
     {
         return ProjectileTarget::None;
@@ -1362,7 +1362,7 @@ impl Simulation {
         // would wait on an object that no longer exists.
         let expired_category = self.substrate.entities.category_of(expired_id);
         let techno = expired_category.is_some();
-        let is_structure = expired_category == Some(EntityCategory::Structure);
+        let is_structure = expired_category.is_some_and(|c| c.is_structure());
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
         let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
@@ -1912,7 +1912,7 @@ impl Simulation {
                 // first, then clears matching +6C8 at7446FF for either control
                 // value. It leaves the independent +6D0 byte alone (gamemd).
                 if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
-                    entity.category() == EntityCategory::Unit
+                    entity.category().is_unit()
                         && entity.unit_follower() == Some(expired_id)
                 }) {
                     entity.set_unit_follower(None);

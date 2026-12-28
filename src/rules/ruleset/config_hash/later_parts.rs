@@ -56,6 +56,7 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
             "DropshipLoadout.OpenAtStart",
             "DropshipLoadout.AddUnusedMoneyToPlayer",
             "DropshipCount",
+            "DropshipDefaultCount",
             "DropshipMoney",
             "DropshipCostMultiplier",
             "DropshipOpenAtStart",

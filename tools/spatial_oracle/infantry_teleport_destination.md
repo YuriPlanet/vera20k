@@ -151,9 +151,9 @@ binding checks pass. These refreshes do not extend native coverage.
 The reproducible [CLEG Cell profile](../map_observation.cleg-cell-destination.example.json)
 uses stock AnyTown/Battle and the ordinary human production chain. America builds
 AMRADR (retail GAAIRC forbids Americans), then GATECH at `(24,89)`, clear of the
-construction yard's fixed ART 4×4 foundation at `(27,87)`. The loaded registry and
-production captures establish CLEG's type handle 142 and object 1635 for this seed.
-Different rules or startup inputs require rediscovering those handles.
+construction yard's fixed ART 4×4 foundation at `(27,87)`. The profile names its
+types, and the MCV and CLEG by type and owner, so different rules or startup inputs
+need no new handles.
 
 The final ordinary release observation runs 10000 exact steps and records 56403
 samples under the unchanged 100000 sample limit. CLEG is created at 8001 and becomes
@@ -168,7 +168,8 @@ Release executable SHA256 is
 `d786d6a2ee35cef18cbd7ac2ca50108e27bbfa63094af034252710016e1d2ff7`.
 The profile SHA256 was
 `b2add10d8c9145038873dadb5c5fc948f35892f873e36d169927d6e6e13c3486`
-(before its Move payloads lost the never-read `queue` field);
+(before its Move payloads lost the never-read `queue` field and its orders named
+their types and units);
 capture/run SHA256 values are
 `9c24377620ff5d9d9eb251cb0a2e9d0535ccd31d68ecfbfa6c6eb09fa77c89a3` and
 `ec10f21b9f1799d9cd2c22b10a77956a9fb966720ecd9e53da1c7b50668e97b5`.

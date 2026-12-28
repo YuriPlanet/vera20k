@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use vera20k_util::util::lookup_hash::{LookupMap, LookupSet};
 
-use super::model::{Force, Kind, Profile, Profiles, distance_sq};
+use super::model::{Force, Kind, Profile, Profiles, TechSite, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
@@ -597,7 +597,7 @@ impl View {
                             .slot(0)
                             .and_then(|contact| entities.get(contact))
                             .is_some_and(|contact| {
-                                contact.category() == EntityCategory::Structure
+                                contact.category().is_structure()
                             })),
                 deployed: entity.infantry_deploy_doing()
                     || entity
@@ -668,7 +668,11 @@ impl View {
                 }
             }
             let site = (contact.id, contact.cell);
-            if row.tech && !relations.allied(contact.owner) {
+            if row.tech && !relations.allied(contact.owner)
+                && !(relations.enemy(contact.owner)
+                    && profiles.get(contact.type_id).is_some_and(|p| p.tech_site == Some(TechSite::Outpost))
+                    && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen))
+            {
                 tech.push(site);
             }
             if row.hut {
@@ -699,7 +703,7 @@ impl View {
             .filter(|&cell| !rules.ra2() || cell != (0, 0))
             .or_else(|| {
                 own.iter()
-                    .find(|object| object.category == EntityCategory::Structure)
+                    .find(|object| object.category.is_structure())
                     .map(|object| object.cell)
             })
             .or_else(|| own.first().map(|object| object.cell))?;

@@ -1,7 +1,13 @@
 //! Original FireAt/AI instructions establish expectations; no Rust goldens.
+//! Every case runs the column's own API on a row construction would install.
 use super::*;
 use crate::rules::ini_parser::IniSection;
+use crate::rules::recoil::RecoilConfig;
+use crate::sim::entity_store::HotRow;
+use crate::sim::game_entity_state::GameEntity;
 use serde_json::Value;
+
+const ID: u64 = 1;
 
 fn corpus() -> &'static Value {
     crate::test_fixture::json("tools/voxel_oracle/recoil.json")
@@ -36,6 +42,25 @@ fn config(native: &Value, name: &str) -> RecoilConfig {
     let mut config = RecoilConfig::default();
     config.apply_pass(&section);
     config
+}
+
+/// A store holding object [`ID`] with the recoil its type's `config` gives it.
+fn store_for(config: RecoilConfig) -> EntityStore {
+    store_with(VoxelRecoil::for_type(config))
+}
+
+fn store_with(recoil: Option<Box<VoxelRecoil>>) -> EntityStore {
+    let mut store = EntityStore::new();
+    store.insert_with_hot_and_voxel_recoil(
+        GameEntity::test_default(ID, "T", "French", 10, 10),
+        HotRow::constructed(0, 100),
+        recoil,
+    );
+    store
+}
+
+fn row(store: &EntityStore) -> &Option<Box<VoxelRecoil>> {
+    store.voxel_recoil_slot_at(store.slot_of(ID).unwrap())
 }
 
 fn assert_part(part: &Recoil, native: &Value, context: &str) {
@@ -76,30 +101,29 @@ fn assert_part(part: &Recoil, native: &Value, context: &str) {
 #[test]
 fn recoil_original_histories_cover_fire_hold_recovery_and_refire() {
     let native = corpus();
-    for row in native["histories"].as_array().unwrap() {
-        let name = row["name"].as_str().unwrap();
-        let mut entity = GameEntity::test_default(1, name, "French", 10, 10);
-        entity.initialize_voxel_recoil(config(&native, name));
-        entity.fire_voxel_recoil(true);
-        for (frame, expected) in row["frames"].as_array().unwrap().iter().enumerate() {
+    for history in native["histories"].as_array().unwrap() {
+        let name = history["name"].as_str().unwrap();
+        let mut store = store_for(config(native, name));
+        store.fire_voxel_recoil(ID, true);
+        for (frame, expected) in history["frames"].as_array().unwrap().iter().enumerate() {
             if frame > 0 {
-                entity.update_voxel_recoil();
-                if row["refires"]
+                store.update_voxel_recoil_if_moving(ID);
+                if history["refires"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .any(|v| v.as_u64() == Some(frame as u64))
                 {
-                    entity.fire_voxel_recoil(true);
+                    store.fire_voxel_recoil(ID, true);
                 }
             }
-            if let Some(recoil) = &entity.attachments().voxel_recoil {
+            if let Some(recoil) = row(&store) {
                 for (part, expected) in recoil.parts().iter().zip(expected.as_array().unwrap()) {
                     assert_part(part, expected, &format!("{name} update{frame}"));
                 }
             } else {
-                assert!(!row["config"]["enabled"].as_bool().unwrap());
-                assert_eq!(entity.voxel_recoil(), ([0.0; 2], false));
+                assert!(!history["config"]["enabled"].as_bool().unwrap());
+                assert_eq!(store.voxel_recoil(ID), ([0.0; 2], false));
             }
         }
     }
@@ -108,31 +132,25 @@ fn recoil_original_histories_cover_fire_hold_recovery_and_refire() {
 #[test]
 fn recoil_original_fireat_gates() {
     let native = corpus();
-    for row in native["gates"].as_array().unwrap() {
+    for gate in native["gates"].as_array().unwrap() {
+        let enabled = gate["enabled"].as_bool().unwrap();
         let mut section = IniSection::new("T".into());
-        section.set(
-            "TurretRecoil",
-            if row["enabled"].as_bool().unwrap() {
-                "yes"
-            } else {
-                "no"
-            },
-        );
-        let mut entity = GameEntity::test_default(1, "T", "French", 10, 10);
+        section.set("TurretRecoil", if enabled { "yes" } else { "no" });
         let mut config = RecoilConfig::default();
         config.apply_pass(&section);
-        entity.initialize_voxel_recoil(config);
-        entity.fire_voxel_recoil(row["has_turret"].as_bool().unwrap());
+        let mut store = store_for(config);
+        assert_eq!(store.voxel_recoil_is_present(ID), enabled);
+        store.fire_voxel_recoil(ID, gate["has_turret"].as_bool().unwrap());
         for phase in ["armed", "tick"] {
             if phase == "tick" {
-                entity.update_voxel_recoil();
+                store.update_voxel_recoil_if_moving(ID);
             }
-            if let Some(recoil) = &entity.attachments().voxel_recoil {
-                for (part, expected) in recoil.parts().iter().zip(row[phase].as_array().unwrap()) {
+            if let Some(recoil) = row(&store) {
+                for (part, expected) in recoil.parts().iter().zip(gate[phase].as_array().unwrap()) {
                     assert_part(part, expected, phase);
                 }
             } else {
-                assert_eq!(entity.voxel_recoil(), ([0.0; 2], false));
+                assert_eq!(store.voxel_recoil(ID), ([0.0; 2], false));
             }
         }
     }
@@ -146,26 +164,19 @@ fn boxed_recoil_keeps_the_record_ceiling_and_old_wire_encoding() {
     let size = std::mem::size_of::<GameEntity>();
     assert!(size <= 848, "GameEntity is {size} bytes");
 
-    let native = corpus();
-    let mut entity = GameEntity::test_default(1, "control-3", "French", 10, 10);
-    entity.initialize_voxel_recoil(config(&native, "control-3"));
-    entity.fire_voxel_recoil(true);
-    entity.update_voxel_recoil();
-    let boxed = entity.attachments().voxel_recoil.clone();
+    let mut store = store_for(config(corpus(), "control-3"));
+    store.fire_voxel_recoil(ID, true);
+    store.update_voxel_recoil_if_moving(ID);
+    let boxed = row(&store);
     let inline = boxed.as_deref().cloned();
-    assert_eq!(
-        crate::util::save_codec::serialize(&inline).unwrap(),
-        crate::util::save_codec::serialize(&boxed).unwrap()
-    );
     let bytes = crate::util::save_codec::serialize(&inline).unwrap();
+    assert_eq!(bytes, crate::util::save_codec::serialize(boxed).unwrap());
     let loaded: Option<Box<VoxelRecoil>> = crate::util::save_codec::deserialize(&bytes).unwrap();
-    let mut restored = GameEntity::test_default(2, "control-3", "French", 10, 10);
-    restored.attachments_mut().voxel_recoil = loaded;
-    assert_eq!(restored.voxel_recoil(), entity.voxel_recoil());
+    assert_eq!(store_with(loaded).voxel_recoil(ID), store.voxel_recoil(ID));
 
-    let disabled = GameEntity::test_default(3, "T", "French", 10, 10);
+    let disabled = store_for(RecoilConfig::default());
     assert_eq!(
-        crate::util::save_codec::serialize(&disabled.attachments().voxel_recoil).unwrap(),
+        crate::util::save_codec::serialize(row(&disabled)).unwrap(),
         crate::util::save_codec::serialize(&Option::<VoxelRecoil>::None).unwrap()
     );
 }

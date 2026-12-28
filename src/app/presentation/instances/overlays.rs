@@ -2926,8 +2926,12 @@ mod tests {
             2,
             CdTimer::from_raw(1050, 10),
         )));
-        unit.berserk_mut().set_active_for_test(true);
+        let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_berserk_for_test(
+            unit_id,
+            crate::sim::combat::BerserkState::for_test(true, 0),
+        );
 
         let world = AnimWorldCoord {
             x: 10 * 256 + 128,

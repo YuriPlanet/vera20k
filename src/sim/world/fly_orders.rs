@@ -6,7 +6,6 @@ use crate::sim::world::FrameEffects;
 use std::ops::ControlFlow;
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
@@ -176,7 +175,7 @@ impl Simulation {
             self.substrate
                 .entities
                 .get(target)
-                .is_some_and(|e| e.category() == EntityCategory::Structure)
+                .is_some_and(|e| e.category().is_structure())
         });
         let destination = match building.filter(|_| entering) {
             Some(building) => {
@@ -745,7 +744,7 @@ impl Simulation {
         //4CCED9 follows ALL BeginTakeoff effects. Its stored-destination ground
         // query must be last, including when both lookups stamp the Cell Dummy.
         let entity = substrate.entities.get_mut(id).unwrap();
-        let aircraft = entity.category() == crate::map::entities::EntityCategory::Aircraft;
+        let aircraft = entity.category().is_aircraft();
         let ready = aircraft
             && entity
                 .mission_leaf
@@ -881,7 +880,7 @@ pub(crate) fn begin_fly_landing(
         return false;
     }
     let entity = entities.get(id).unwrap();
-    let airport_bound = entity.category() == crate::map::entities::EntityCategory::Aircraft
+    let airport_bound = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|o| o.airport_bound);
@@ -1136,7 +1135,7 @@ pub(crate) fn fly_stop_order(
 ) -> Option<FlyStopOrder> {
     use crate::sim::mission::{MissionId, MissionType};
     let entity = entities.get(id)?;
-    if entity.category() != crate::map::entities::EntityCategory::Aircraft
+    if !entity.category().is_aircraft()
         || !crate::sim::movement::motion_query::is_moving(entity).unwrap_or(false)
     {
         return None;

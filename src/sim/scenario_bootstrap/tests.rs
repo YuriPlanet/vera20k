@@ -239,7 +239,7 @@ fn ares_start_with_const_places_a_construction_yard_for_the_base_unit() {
             .substrate
             .entities
             .iter_with_hot()
-            .find(|(_, entity, _)| entity.category() == EntityCategory::Structure)
+            .find(|(_, entity, _)| entity.category().is_structure())
             .unwrap();
         assert_eq!(sim.interner.resolve(yard.type_ref()), "GACNST");
         assert!(yard.building_art.actually_placed(), "the yard opened");

@@ -1295,7 +1295,7 @@ mod tests {
         let structures = first
             .objects
             .iter()
-            .filter(|object| object.category == EntityCategory::Structure)
+            .filter(|object| object.category.is_structure())
             .count();
         assert!(structures > 0 && structures < first.objects.len());
         assert!(
@@ -1353,7 +1353,7 @@ mod tests {
         let structures = without
             .objects
             .iter()
-            .filter(|object| object.category == EntityCategory::Structure)
+            .filter(|object| object.category.is_structure())
             .count();
         assert!(structures > 0, "buildings still stand with civilians off");
         let count = |tile: i32| without.tiles.iter().filter(|&&t| t == tile).count();
