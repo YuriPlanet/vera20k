@@ -305,6 +305,45 @@ fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
     let invalid = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=224.0.0.1");
     assert!(SpawnRequest::parse(&invalid).is_err());
 
+    let mapped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=::ffff:10.0.0.2");
+    let network = parse_network(&mapped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::from((Ipv4Addr::new(10, 0, 0, 2), 1234)))
+        ]
+    );
+
+    let scoped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=fe80::1%3");
+    let network = parse_network(&scoped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                1234,
+                0,
+                3
+            )))
+        ]
+    );
+
+    for invalid in ["::", "ff02::1", "fe80::1", "::ffff:255.255.255.255"] {
+        let text = network_spawn(2, 0, "").replace("Ip=10.0.0.2", &format!("Ip={invalid}"));
+        assert!(
+            SpawnRequest::parse(&text).is_err(),
+            "{invalid} must not be a direct peer"
+        );
+    }
+
     let relay = network_spawn(2, 0, &relay_section(0, 0b11))
         .replace("Address=203.0.113.5:5000", "Address=[2001:db8::5]:5000");
     let network = parse_network(&relay);

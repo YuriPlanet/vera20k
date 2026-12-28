@@ -12,7 +12,7 @@
 //! transport.
 //! It does not load native saves or load extension DLLs.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -1586,17 +1586,9 @@ fn transport(
         let section = ini
             .section(&format!("Other{house}"))
             .expect("validated human section");
-        let ip = text(section, "Ip")?
-            .parse::<IpAddr>()
-            .map_err(|_| anyhow!("[{}] Ip must be an IP address", section.name))?;
-        ensure!(
-            !ip.is_unspecified()
-                && !ip.is_multicast()
-                && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast()),
-            "[{}] Ip must name one host",
-            section.name
-        );
-        let endpoint = SocketAddr::new(ip, port(section)?);
+        let ip = text(section, "Ip")?;
+        let endpoint = parse_direct_peer_endpoint(&ip, port(section)?)
+            .map_err(|()| anyhow!("[{}] Ip must name one host IP address", section.name))?;
         ensure!(
             !peers.contains(&Some(endpoint)),
             "duplicate direct endpoint {endpoint}"
@@ -1607,6 +1599,41 @@ fn transport(
         local_port: port(settings)?,
         peers,
     }))
+}
+
+/// A direct-launch peer's bare address: an IPv4/IPv6 literal, or a link-local
+/// IPv6 literal with a decimal scope id such as `fe80::1%3`. IPv4-mapped IPv6
+/// is normalized to IPv4 so both ends share the real address family.
+fn parse_direct_peer_endpoint(text: &str, port: u16) -> Result<SocketAddr, ()> {
+    let address = if let Ok(ip) = text.parse::<IpAddr>() {
+        let ip = match ip {
+            IpAddr::V6(ip) => ip
+                .to_ipv4_mapped()
+                .map(IpAddr::V4)
+                .unwrap_or(IpAddr::V6(ip)),
+            ip => ip,
+        };
+        SocketAddr::new(ip, port)
+    } else if let Some((host, scope)) = text.rsplit_once('%') {
+        let ip = host.parse::<Ipv6Addr>().map_err(|_| ())?;
+        let scope_id = scope.parse::<u32>().map_err(|_| ())?;
+        SocketAddr::V6(SocketAddrV6::new(ip, port, 0, scope_id))
+    } else {
+        return Err(());
+    };
+    let usable = match address {
+        SocketAddr::V4(address) => {
+            !address.ip().is_unspecified()
+                && !address.ip().is_broadcast()
+                && !address.ip().is_multicast()
+        }
+        SocketAddr::V6(address) => {
+            !address.ip().is_unspecified()
+                && !address.ip().is_multicast()
+                && !(address.ip().is_unicast_link_local() && address.scope_id() == 0)
+        }
+    };
+    if usable { Ok(address) } else { Err(()) }
 }
 
 fn port(section: &IniSection) -> Result<u16> {

@@ -483,6 +483,7 @@ mod direct_connect_tests {
     #[test]
     fn direct_connect_admits_a_guest_over_ipv6_udp_without_discovery() {
         if std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+            eprintln!("skipping IPv6 LAN join test: IPv6 is unavailable");
             return;
         }
         direct_connect_round_trip(client_ipv6(), client_ipv6(), |port| {
@@ -493,6 +494,7 @@ mod direct_connect_tests {
     #[test]
     fn wildcard_host_accepts_an_ipv6_direct_connect_join() {
         if std::net::UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+            eprintln!("skipping IPv6 wildcard host test: IPv6 is unavailable");
             return;
         }
         let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));

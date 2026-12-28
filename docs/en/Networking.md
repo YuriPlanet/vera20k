@@ -32,10 +32,11 @@ Battle or Free For All.
 
 **Direct Connect** is a third button on the LAN lobby's right panel. It opens an
 address box whose text is passed to the OS resolver as typed: an IPv4 or IPv6
-address (an IPv6 link-local address may carry a scope or zone id such as
+address (an IPv6 link-local address needs a scope or zone id such as
 `fe80::1%3`), a hostname, or either with an explicit port (default port 1234;
-IPv6 literals with a port use brackets, such as `[2001:db8::1]:1234`). The
-result must identify a single host with a nonzero port. Confirming sends a
+IPv6 literals with a port use brackets, such as `[2001:db8::1]:1234`, and an
+unbracketed colon-separated IPv6 string is read as one address with the default
+port). The result must identify a single host with a nonzero port. Confirming sends a
 unicast join request straight to the resolved endpoint, skipping broadcast
 discovery; the normal join timeout, denial and cancellation paths still apply.
 A hostname with both A and AAAA records keeps the IPv4 preference; an

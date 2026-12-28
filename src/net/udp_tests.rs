@@ -171,6 +171,39 @@ fn explicit_ipv6_loopback_pair_exchanges_reliable_messages() {
 }
 
 #[test]
+fn wildcard_pair_exchanges_reliable_messages_over_ipv6_loopback() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 loopback exchange: IPv6 is unavailable");
+        return;
+    }
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let config = UdpBindConfig {
+        primary: wildcard,
+        alternate: wildcard,
+    };
+    let mut left = LanUdpTransport::bind(config, connections()).unwrap();
+    let mut right = LanUdpTransport::bind(config, connections()).unwrap();
+    let left_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, left.primary_addr().unwrap().port()));
+    let right_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, right.primary_addr().unwrap().port()));
+    left.connections_mut().add_peer(1, right_v6).unwrap();
+    right.connections_mut().add_peer(0, left_v6).unwrap();
+    assert!(left.connections_mut().send_to(1, b"wildcard ipv6", Delivery::Reliable));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = None;
+    while Instant::now() < deadline && received.is_none() {
+        left.service(1);
+        let report = right.service(1);
+        assert!(report.first_io_error.is_none(), "{report:?}");
+        received = right.pop_received();
+        std::thread::yield_now();
+    }
+    let message = received.expect("wildcard IPv6 loopback datagram reaches the admitted peer");
+    assert_eq!(message.peer_id, 0);
+    assert_eq!(message.payload, b"wildcard ipv6");
+}
+
+#[test]
 fn wildcard_bind_configures_ipv4_broadcast_targets() {
     let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
     let mut receiver = LanUdpTransport::bind(

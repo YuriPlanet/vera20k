@@ -286,14 +286,46 @@ pub fn direct_connect_box_layout(
 
 const DIRECT_CONNECT_INVALID: &str = "VERA:DirectConnectInvalid";
 
-/// Only send to an endpoint a host can bind: port zero would be sent to the
-/// default port but never match its reply, and no host owns an unspecified,
-/// broadcast or multicast destination.
-fn direct_target_usable(address: SocketAddr) -> bool {
-    address.port() != 0
-        && !address.ip().is_unspecified()
-        && !address.ip().is_multicast()
-        && !matches!(address.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+/// Normalize an IPv4-mapped IPv6 endpoint to its IPv4 address and reject
+/// destinations no host can bind. A link-local IPv6 address without a scope
+/// id has no interface to route over.
+fn direct_target(address: SocketAddr) -> Option<SocketAddr> {
+    let address = match address {
+        SocketAddr::V6(endpoint) => match endpoint.ip().to_ipv4_mapped() {
+            Some(ip) => SocketAddr::from((ip, endpoint.port())),
+            None => address,
+        },
+        SocketAddr::V4(_) => address,
+    };
+    let ip = address.ip();
+    let usable = address.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip, IpAddr::V4(ip) if ip.is_broadcast())
+        && !matches!(
+            address,
+            SocketAddr::V6(endpoint)
+                if endpoint.ip().is_unicast_link_local() && endpoint.scope_id() == 0
+        );
+    usable.then_some(address)
+}
+
+/// Keep the IPv4 preference for a hostname with both record families, while
+/// an AAAA-only answer still resolves to its IPv6 address.
+fn select_host_target(candidates: impl IntoIterator<Item = SocketAddr>) -> Option<SocketAddr> {
+    let mut ipv6 = None;
+    for address in candidates {
+        let Some(address) = direct_target(address) else {
+            continue;
+        };
+        match address {
+            SocketAddr::V4(_) => return Some(address),
+            SocketAddr::V6(_) => {
+                ipv6.get_or_insert(address);
+            }
+        }
+    }
+    ipv6
 }
 
 fn direct_port(text: &str) -> Option<u16> {
@@ -305,18 +337,21 @@ fn direct_port(text: &str) -> Option<u16> {
 
 fn resolve_ipv6_literal(host: &str, port: u16) -> Result<SocketAddr, &'static str> {
     let query = format!("[{host}]:{port}");
-    query
+    let candidates = query
         .to_socket_addrs()
-        .map_err(|_| DIRECT_CONNECT_INVALID)?
-        .find(|address| address.is_ipv6() && direct_target_usable(*address))
+        .map_err(|_| DIRECT_CONNECT_INVALID)?;
+    candidates
+        .into_iter()
+        .filter(|address| address.is_ipv6())
+        .find_map(direct_target)
         .ok_or(DIRECT_CONNECT_INVALID)
 }
 
 /// Resolve what the player typed without policing its format: hand the raw
 /// text to the OS resolver, with the default LAN port when none was given.
-/// IPv4, IPv6 (including a scope/zone id on a link-local literal) and
-/// hostnames are accepted; a hostname with both A and AAAA records keeps the
-/// IPv4 preference, while an AAAA-only hostname resolves to its IPv6 address.
+/// IPv4, IPv6 (a link-local literal needs a scope/zone id) and hostnames are
+/// accepted; a hostname with both A and AAAA records keeps the IPv4
+/// preference, while an AAAA-only hostname resolves to its IPv6 address.
 pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     let text = input.trim();
     if text.is_empty() {
@@ -324,8 +359,8 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     }
     let default_port = crate::net::udp::DEFAULT_LAN_PORT;
 
-    // A bracketed IPv6 literal, optionally with a port and scope/zone id
-    // (`[fe80::1%eth0]:1234`).
+    // A bracketed IPv6 literal, optionally with a port and a scope/zone id
+    // (`[fe80::1%3]:1234`; interface names depend on the OS resolver).
     if let Some(rest) = text.strip_prefix('[') {
         let (host, suffix) = rest.split_once(']').ok_or(DIRECT_CONNECT_INVALID)?;
         let port = if suffix.is_empty() {
@@ -338,7 +373,7 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     }
 
     // A bare IPv6 literal has no port syntax; only the scope/zone may follow
-    // `%` (`fe80::1%eth0`), and the default LAN port is used.
+    // `%` (`fe80::1%3`), and the default LAN port is used.
     let bare_ipv6 = text
         .split('%')
         .next()
@@ -359,22 +394,12 @@ pub fn resolve_direct_target(input: &str) -> Result<SocketAddr, &'static str> {
     } else {
         format!("{text}:{default_port}")
     };
-    let mut ipv6 = None;
-    for address in query
-        .to_socket_addrs()
-        .map_err(|_| DIRECT_CONNECT_INVALID)?
-    {
-        if !direct_target_usable(address) {
-            continue;
-        }
-        match address {
-            SocketAddr::V4(_) => return Ok(address),
-            SocketAddr::V6(_) => {
-                ipv6.get_or_insert(address);
-            }
-        }
-    }
-    ipv6.ok_or(DIRECT_CONNECT_INVALID)
+    select_host_target(
+        query
+            .to_socket_addrs()
+            .map_err(|_| DIRECT_CONNECT_INVALID)?,
+    )
+    .ok_or(DIRECT_CONNECT_INVALID)
 }
 
 /// MainMenu52E418 and setup-return5DC624/5DC964 construct a fresh BB.
@@ -2670,6 +2695,8 @@ mod direct_connect_tests {
             "[::1]:0",
             "[ff02::1]:1234",
             "ff02::1",
+            "fe80::1",
+            "[fe80::1]:1234",
         ] {
             assert_eq!(resolve_direct_target(input), Err("VERA:DirectConnectInvalid"));
         }
@@ -2714,6 +2741,25 @@ mod direct_connect_tests {
             resolve_direct_target("fe80::1%1"),
             Ok(SocketAddr::V6(SocketAddrV6::new(link_local, 1234, 0, 1)))
         );
+    }
+
+    #[test]
+    fn direct_target_normalizes_ipv4_mapped_ipv6() {
+        let mapped = SocketAddr::from(("::ffff:192.0.2.5".parse::<Ipv6Addr>().unwrap(), 5000));
+        let ipv4 = SocketAddr::from(("192.0.2.5".parse::<Ipv4Addr>().unwrap(), 5000));
+        assert_eq!(direct_target(mapped), Some(ipv4));
+        assert_eq!(resolve_direct_target("[::ffff:192.0.2.5]:5000"), Ok(ipv4));
+    }
+
+    #[test]
+    fn direct_host_selection_prefers_ipv4_and_uses_aaaa_only() {
+        let v4 = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 1234));
+        let v6 = SocketAddr::from(("2001:db8::1".parse::<Ipv6Addr>().unwrap(), 1234));
+        let invalid = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 1234));
+        assert_eq!(select_host_target([v6, v4]), Some(v4));
+        assert_eq!(select_host_target([v6]), Some(v6));
+        assert_eq!(select_host_target([invalid, v6]), Some(v6));
+        assert_eq!(select_host_target([]), None);
     }
 
     #[test]
