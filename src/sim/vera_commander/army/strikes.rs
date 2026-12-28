@@ -790,10 +790,18 @@ pub(super) fn hunt_with_drones(
         let turn = ways.get(&drone).and_then(|way| {
             if let Some(&at)=flanks.get(&drone) {
                 // Start the attack while rolling into the last turn.
-                return (distance_sq(unit.cell,at)>3*3).then(||
-                    way.next_from(unit.cell,3).unwrap_or(at));
+                let lead=drone_run::lead(profiles.get(unit.type_id)?.speed);
+                return (distance_sq(unit.cell,at)>lead*lead).then(||
+                    way.next_from(unit.cell,lead).unwrap_or(at));
             }
             let end = *way.turns.last()?;
+            // If the miner briefly turns towards a blocked edge, keep
+            // approaching instead of toggling Attack and Move at long range.
+            if tuning.next_gen && distance_sq(unit.cell,end)>DRONE_JUMP_CELLS.pow(2)
+                && view.contact(victim).is_some_and(|v|profiles.get(v.type_id)
+                    .zip(profiles.get(unit.type_id)).is_some_and(|(p,g)|drone_run::armed_miner(p,g))) {
+                return way.next_from(unit.cell,ROUTE_NEAR);
+            }
             (distance_sq(unit.cell, end) > DRONE_JUMP_CELLS * DRONE_JUMP_CELLS)
                 .then(|| way.next_from(unit.cell, ROUTE_NEAR))
                 .flatten()

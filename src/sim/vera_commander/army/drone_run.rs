@@ -44,6 +44,13 @@ fn heading(sim: &Simulation, victim: &Seen) -> Option<(i32, i32)> {
         .map(delta_from_facing)
 }
 
+// Cover the next strategic survey plus a small turn allowance. A fast
+// drone can travel past a fixed three-cell handoff between surveys.
+pub(super) fn lead(speed: i32) -> i32 {
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    (2 + (step * 30 + 255) / 256).clamp(3, 6)
+}
+
 pub(super) fn committed(
     sim: &Simulation,
     state: &ArmyState,
@@ -56,7 +63,7 @@ pub(super) fn committed(
         return true;
     }
     if state.prey.get(&u.id) == Some(&v.id)
-        && d <= (DRONE_JUMP_CELLS + 3).pow(2)
+        && d <= (DRONE_JUMP_CELLS + if armed { 6 } else { 3 }).pow(2)
         && state
             .orders
             .get(&u.id)
@@ -169,6 +176,9 @@ mod tests {
     #[test]
     fn choose_an_open_rear_lane_instead_of_crossing_ore() {
         let goal = (24, 24);
+        assert!(lead(10).pow(2) >= distance_sq((68, 48), (67, 51)));
+        assert!(lead(10).pow(2) >= distance_sq((103, 82), (104, 84)));
+        assert!(lead(10) > lead(1));
         for dir in [(1, 0), (0, -1), (-1, -1), (1, 1)] {
             let at = rear((8, 24), goal, dir, 7, None, |_| true, |_| false).unwrap();
             assert!(behind(at, goal, dir));
@@ -286,7 +296,7 @@ mod tests {
         let at = decode_cell_key(state.orders[&9999].target);
         assert!(behind(at, prey.cell, (1, 0)), "{at:?}");
         // The drone has not reached its waypoint when the attack starts.
-        v.own[0].cell = (at.0 - 1, at.1);
+        v.own[0].cell = (at.0 - 3, at.1 - 1);
         v.own[0].mission = Some(MissionType::Move);
         v.frame += 30;
         assert_eq!(step(&v, &mut state), 1);
