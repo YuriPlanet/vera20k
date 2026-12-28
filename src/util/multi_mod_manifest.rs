@@ -290,7 +290,7 @@ impl WasmOrderManifest {
 
     pub fn read_from_mod_dir(dir: &Path) -> Result<Option<Self>, String> {
         let path = dir.join(WASM_MANIFEST);
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::util::file_system::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{}: {error}", path.display())),
@@ -298,6 +298,96 @@ impl WasmOrderManifest {
         let text = std::str::from_utf8(&bytes)
             .map_err(|error| format!("{}: invalid UTF-8: {error}", path.display()))?;
         Self::parse(text).map(Some)
+    }
+}
+
+/// Read a staged file referenced by a `vera-multimod/` manifest under `mod_dir`
+/// with a strict byte bound and transparent `content_crypt` decoding.
+///
+/// Unlike `AssetManager::read_mod_file_bounded`, which only indexes top-level
+/// loose files directly inside `mod_dir`, this supports validated nested paths
+/// such as `vera-multimod/00-rules.wasm`.
+pub fn read_staged_file_bounded(
+    mod_dir: &Path,
+    relative_path: &str,
+    max_bytes: usize,
+) -> Result<Option<std::sync::Arc<[u8]>>, String> {
+    validate_relative_path(relative_path)?;
+    let path = mod_dir.join(relative_path);
+    let check_len = |len: u64| -> Result<(), String> {
+        if len > max_bytes as u64 {
+            return Err(format!(
+                "file is too large ({len} bytes, limit is {max_bytes} bytes)"
+            ));
+        }
+        Ok(())
+    };
+
+    #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+    {
+        match crate::util::content_crypt::EncryptedFile::open_path(&path) {
+            Ok(Some(sealed)) => {
+                check_len(sealed.len())?;
+                let bytes = sealed.read_all().map_err(|error| error.to_string())?;
+                return Ok(Some(bytes.into()));
+            }
+            Ok(None) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        }
+        let bytes = match crate::util::file_system::read_shared_admitted(&path, |len| {
+            if len > max_bytes as u64 {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::FileTooLarge,
+                    format!("file is too large ({len} bytes, limit is {max_bytes} bytes)"),
+                ))
+            } else {
+                Ok(())
+            }
+        }) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !crate::util::content_crypt::is_encrypted(&bytes) {
+            return Ok(Some(bytes));
+        }
+        let decoded = crate::util::content_crypt::decode(bytes.to_vec(), Some(max_bytes as u64))
+            .map_err(|error| error.to_string())?;
+        Ok(Some(decoded.into()))
+    }
+
+    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+    {
+        use std::io::Read;
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        let length = file.metadata().map_err(|error| error.to_string())?.len();
+        if length > max_bytes as u64 {
+            #[cfg(all(any(unix, windows), not(target_os = "horizon")))]
+            let sealed = crate::util::content_crypt::EncryptedFile::open_file(&file)
+                .map_err(|error| error.to_string())?;
+            #[cfg(any(target_os = "wasi", target_os = "horizon"))]
+            let sealed = crate::util::content_crypt::EncryptedFile::open_path(&path)
+                .map_err(|error| error.to_string())?;
+            if let Some(sealed) = sealed {
+                check_len(sealed.len())?;
+                let bytes = sealed.read_all().map_err(|error| error.to_string())?;
+                return Ok(Some(bytes.into()));
+            }
+        }
+        check_len(length)?;
+        let mut bytes = Vec::new();
+        file.take((max_bytes as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        check_len(bytes.len() as u64)?;
+        let decoded = crate::util::content_crypt::decode(bytes, Some(max_bytes as u64))
+            .map_err(|error| error.to_string())?;
+        Ok(Some(decoded.into()))
     }
 }
 
@@ -346,7 +436,7 @@ impl MapAdditionsManifest {
 
     pub fn read_from_mod_dir(dir: &Path) -> Result<Option<Self>, String> {
         let path = dir.join(ADDITIONS_MANIFEST);
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::util::file_system::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{}: {error}", path.display())),
@@ -456,5 +546,24 @@ mod tests {
         assert_ne!(ab, ba);
         assert!(ab.starts_with(COMPOSITE_KEY_PREFIX));
         assert_eq!(ab.len(), COMPOSITE_KEY_PREFIX.len() + 16);
+    }
+
+    #[test]
+    fn read_staged_file_bounded_reads_nested_and_enforces_bounds_and_safety() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("vera-multimod");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("00-rules.wasm"), b"wasm-bytes").unwrap();
+
+        let got = read_staged_file_bounded(dir.path(), "vera-multimod/00-rules.wasm", 64)
+            .unwrap()
+            .unwrap();
+        assert_eq!(&*got, b"wasm-bytes");
+        assert_eq!(
+            read_staged_file_bounded(dir.path(), "vera-multimod/missing.wasm", 64).unwrap(),
+            None
+        );
+        assert!(read_staged_file_bounded(dir.path(), "vera-multimod/00-rules.wasm", 4).is_err());
+        assert!(read_staged_file_bounded(dir.path(), "../escape.wasm", 64).is_err());
     }
 }

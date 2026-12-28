@@ -254,7 +254,8 @@ impl UiModuleSources {
                 Ok(Some(manifest)) if !manifest.ui.is_empty() => {
                     loaded_from_manifest = true;
                     for entry in manifest.ui {
-                        match assets.read_mod_file_bounded(
+                        match crate::util::multi_mod_manifest::read_staged_file_bounded(
+                            mod_dir,
                             &entry.relative_path,
                             crate::map::ext_module_pack::MAX_MODULE_BYTES,
                         ) {
@@ -2805,5 +2806,54 @@ mod tests {
             evs.get(&m1)
                 .is_some_and(|list| list.iter().any(|e| e.kind == vera20k_wasm_ext::client::client_event::MAP_CLICK))
         );
+    }
+
+    #[test]
+    fn ui_module_sources_read_loads_nested_vera_multimod_layers_via_asset_manager() {
+        use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+
+        let base = TestDirectory::new("ui-multimod-base");
+        let staged = TestDirectory::new("ui-multimod-staged");
+        let manifest_dir = staged.path().join(crate::util::multi_mod_manifest::DIR_NAME);
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("00-ui.wasm"), b"ui-zero").unwrap();
+        std::fs::write(manifest_dir.join("01-ui.wasm"), b"ui-one").unwrap();
+        let manifest = crate::util::multi_mod_manifest::WasmOrderManifest {
+            rules: Vec::new(),
+            ui: vec![
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/00-ui.wasm".into(),
+                    label: "ModA".into(),
+                    storage_key: "ModA".into(),
+                    rules_layer: Some(0),
+                },
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/01-ui.wasm".into(),
+                    label: "ModB".into(),
+                    storage_key: "ModB".into(),
+                    rules_layer: Some(1),
+                },
+            ],
+        };
+        std::fs::write(
+            staged.path().join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            manifest.encode(),
+        )
+        .unwrap();
+
+        let assets = AssetManager::from_loose_roots_with_mod_for_test(base.path(), staged.path());
+        let empty = IniFile::empty();
+        let map_source = crate::map::source::LoadedMapSource::Bundled {
+            logical_name: "test.map".to_owned(),
+            payload_len: 0,
+            source_sha256: String::new(),
+        };
+        let sources = UiModuleSources::read(&assets, &empty, &map_source);
+        assert!(sources.problems.is_empty(), "{:?}", sources.problems);
+        assert_eq!(sources.mod_layers.len(), 2);
+        assert_eq!(&*sources.mod_layers[0].bytes, b"ui-zero");
+        assert_eq!(sources.mod_layers[0].rules_layer, Some(0));
+        assert_eq!(&*sources.mod_layers[1].bytes, b"ui-one");
+        assert_eq!(sources.mod_layers[1].rules_layer, Some(1));
     }
 }

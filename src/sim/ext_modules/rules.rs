@@ -242,18 +242,18 @@ impl PreparedExtModules {
         {
             let mut out = Vec::with_capacity(manifest.rules.len());
             for entry in manifest.rules {
-                let bytes = assets
-                    .read_mod_file_bounded(
-                        &entry.relative_path,
-                        crate::map::ext_module_pack::MAX_MODULE_BYTES,
+                let bytes = crate::util::multi_mod_manifest::read_staged_file_bounded(
+                    mod_dir,
+                    &entry.relative_path,
+                    crate::map::ext_module_pack::MAX_MODULE_BYTES,
+                )
+                .map_err(|error| format!("the mod's {}: {error}", entry.relative_path))?
+                .ok_or_else(|| {
+                    format!(
+                        "the mod's {} is missing from the staged mod folder",
+                        entry.relative_path
                     )
-                    .map_err(|error| format!("the mod's {}: {error}", entry.relative_path))?
-                    .ok_or_else(|| {
-                        format!(
-                            "the mod's {} is missing from the staged mod folder",
-                            entry.relative_path
-                        )
-                    })?;
+                })?;
                 let label = (!entry.label.is_empty()).then_some(entry.label);
                 out.push((label, bytes));
             }
@@ -1049,5 +1049,55 @@ mod tests {
         assert!(status[0].1.is_some());
         assert_eq!(status[1].0, ModuleSource::ModLayer(1));
         assert!(status[1].1.is_none());
+    }
+
+    #[test]
+    fn read_mod_files_loads_nested_vera_multimod_rules_via_asset_manager() {
+        let root = std::env::temp_dir().join(format!(
+            "vera20k-rules-multimod-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let base = root.join("base");
+        let staged = root.join("staged");
+        let manifest_dir = staged.join(crate::util::multi_mod_manifest::DIR_NAME);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("00-rules.wasm"), b"layer-zero").unwrap();
+        std::fs::write(manifest_dir.join("01-rules.wasm"), b"layer-one").unwrap();
+        let manifest = crate::util::multi_mod_manifest::WasmOrderManifest {
+            rules: vec![
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/00-rules.wasm".into(),
+                    label: "ModA".into(),
+                    storage_key: String::new(),
+                    rules_layer: None,
+                },
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/01-rules.wasm".into(),
+                    label: "ModB".into(),
+                    storage_key: String::new(),
+                    rules_layer: None,
+                },
+            ],
+            ui: Vec::new(),
+        };
+        std::fs::write(
+            staged.join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            manifest.encode(),
+        )
+        .unwrap();
+
+        let assets = crate::assets::asset_manager::AssetManager::from_loose_roots_with_mod_for_test(
+            &base,
+            &staged,
+        );
+        let loaded = PreparedExtModules::read_mod_files(&assets).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].0.as_deref(), Some("ModA"));
+        assert_eq!(&*loaded[0].1, b"layer-zero");
+        assert_eq!(loaded[1].0.as_deref(), Some("ModB"));
+        assert_eq!(&*loaded[1].1, b"layer-one");
     }
 }
