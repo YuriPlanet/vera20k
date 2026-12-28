@@ -295,8 +295,12 @@ pub(super) fn advance_pure_with_track(
         );
         new_target = Some(step.target);
         if let Some(fraction) = step.set_fraction {
-            applied = fraction;
-            new_applied_bits = Some(fraction.bits());
+            // Drive 0x4B1212 / Ship 0x6A08DA (0x4B1269 / 0x6A0931 for
+            // Accelerates=no) store through SetSpeedFraction (0x4D3710), which
+            // caps a downhill request at 1, before the budget getter
+            // (0x4B1274 / 0x6A093C) reads Foot+578 back.
+            applied = crate::sim::components::FootSpeedState::stored_speed_fraction(fraction);
+            new_applied_bits = Some(applied.bits());
         }
     }
     // Process_Drive_Track 4B1218 / Ship 6A08E0 reaches the follower
@@ -427,6 +431,151 @@ mod tests {
                 (11, None)
             );
         }
+    }
+
+    /// Drive 0x4B1212 / Ship 0x6A08DA, and 0x4B1269 / 0x6A0931 for
+    /// Accelerates=no: the setter caps the applied fraction before the same
+    /// step's budget is read; class+50 keeps the full request.
+    #[test]
+    fn downhill_target_above_one_pays_full_speed_and_is_retained() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nSpeed=6\nStrength=100\nAccelerationFactor=0.5\n",
+        ))
+        .unwrap();
+        let downhill = NativeF64Bits::from_bits(f64::from(1.2_f32).to_bits());
+        let below_one = NativeF64Bits::from_bits(0.8_f64.to_bits());
+        for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
+            for accelerates in [false, true] {
+                for (target, applied, budget) in [
+                    (downhill, NativeF64Bits::ONE, 15),
+                    (below_one, below_one, 12),
+                ] {
+                    let mut mover = entity(kind, 0, SIM_ONE);
+                    let family = TrackFamily::from_kind(kind).unwrap();
+                    mover
+                        .locomotor
+                        .as_mut()
+                        .unwrap()
+                        .store_track_target_fraction_native(family, target);
+                    mover.foot_speed.set_speed_fraction(SimFixed::lit("0.75"));
+                    let mut facts = crate::sim::world::MoverFacts::default();
+                    facts.set_drive_accelerates_for_test(accelerates);
+                    let context = format!("{kind:?} accelerates={accelerates} {target:?}");
+                    assert_eq!(
+                        advance(
+                            &mut mover,
+                            false,
+                            facts,
+                            rules.object("MTNK"),
+                            &rules,
+                            &Default::default(),
+                            None,
+                            None
+                        ),
+                        (budget, None),
+                        "{context}"
+                    );
+                    assert_eq!(
+                        mover.foot_speed.native_applied_fraction(),
+                        applied,
+                        "{context}"
+                    );
+                    assert_eq!(
+                        mover
+                            .locomotor
+                            .as_ref()
+                            .unwrap()
+                            .track_target_fraction_native(family),
+                        Some(target),
+                        "{context}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// An ordinary Move order down a long hill. The stock downhill bonus only
+    /// offsets slower ground: on full-speed ground the tank keeps pace with
+    /// one on the flat, frame for frame.
+    #[test]
+    fn a_tank_driving_downhill_is_no_faster_than_on_flat_ground() {
+        use crate::sim::command::{Command, CommandEnvelope};
+
+        const ROW: u16 = 12;
+        const START: u16 = 6;
+        const GOAL: u16 = 18;
+        // Ground falling one level per cell towards +X.
+        const RAMP_DOWN_EAST: u8 = 3;
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nTrackedDownhill=1.2\nTrackedUphill=0.8\n[Clear]\nTrack=100%\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\n\
+             MovementZone=Normal\nAccelerates=no\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        let drive = |hill: bool| {
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4B_1212);
+            sim.set_input_delay_ticks(0);
+            sim.install_terrain_speed_rules(&rules.general);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            if hill {
+                let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                for y in 0..32 {
+                    for x in 0..32 {
+                        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                        cell.level = (GOAL - x.clamp(START, GOAL)) as u8;
+                        if x > START && x <= GOAL {
+                            cell.slope_type = RAMP_DOWN_EAST;
+                            cell.has_ramp = true;
+                        }
+                    }
+                }
+                assert!(sim.rebuild_dynamic_navigation(&rules));
+            }
+            let id = sim
+                .spawn_object("MTNK", "Americans", START, ROW, 64, &rules)
+                .expect("tank");
+            let order = CommandEnvelope::new(
+                sim.interner.intern("Americans"),
+                sim.session.tick(),
+                Command::Move {
+                    entity_id: id,
+                    target_rx: GOAL,
+                    target_ry: ROW,
+                },
+            );
+            let mut orders = vec![order];
+            let mut trace = Vec::new();
+            let mut downhill_frames = 0;
+            for _ in 0..600 {
+                let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+                sim.advance_tick(&orders, Some(&rules), Some(&grid), None, 33);
+                orders.clear();
+                let tank = sim.substrate.entities.get(id).unwrap();
+                trace.push(crate::sim::movement::ground_pose::position_world_xy(
+                    &tank.position,
+                ));
+                downhill_frames += usize::from(
+                    tank.locomotor
+                        .as_ref()
+                        .unwrap()
+                        .track_target_fraction_native(TrackFamily::Drive)
+                        .is_some_and(|target| target.bits() > NativeF64Bits::ONE.bits()),
+                );
+                if (tank.position.rx(), tank.position.ry()) == (GOAL, ROW)
+                    && tank.navigation.nav_com().is_none()
+                {
+                    return (trace, downhill_frames);
+                }
+            }
+            panic!("hill={hill}: the tank never arrived: {:?}", trace.last());
+        };
+        let (flat, flat_bonus) = drive(false);
+        let (hill, hill_bonus) = drive(true);
+        assert_eq!(flat_bonus, 0);
+        assert!(hill_bonus > 50, "the hill grants the downhill target");
+        assert_eq!(hill, flat);
     }
 
     #[test]
