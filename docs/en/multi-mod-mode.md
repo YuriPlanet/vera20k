@@ -229,18 +229,18 @@ in `Mods/` in one ordered list:
   highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
   `Needs`) and supports **Check Files**.
 - **Controls:**
-  - **Enable Mod / Disable Mod:** one click adds a disabled mod to the end of
-    the active order or removes an enabled mod from the order without deleting
-    anything on disk.
+  - **Enable Mod / Disable Mod:** updates dynamically for the selected mod; one
+    click adds a disabled mod to the end of the active order or removes an
+    enabled mod from the order without deleting anything on disk.
   - **Move Up / Move Down:** reorders the selected enabled mod within the
     active stack.
-  - **Disable All:** clears the active stack in one click (returning to the
-    original game).
   - **Apply Order:** enabled whenever the edited order differs from the
     running stack or saved `[MultiMod]` list; confirms, saves `[MultiMod]`,
     and restarts cleanly via `Restart::Mod`.
-  - **Check Files**, **New Mod**, **Open Mods Folder** (or **Export Mod** on
-    Android), and **Back** stay available.
+  - **Check Files**, **New Mod**, **Get Mods** (desktop; downloaded mods show
+    an installed notice and are highlighted when returning to the Multi-Mod
+    list without modifying `[Paths] Mod`), **Open Mods Folder** (or **Export
+    Mod** on Android), and **Back** stay available.
 - **No on-disk "Add Mod" combinator:** The traditional **Add Mod** button
   (`mods_shell::ADD`, which offers to append ZIPs/folders permanently onto an
   existing mod folder on disk via `ModImport::prepare_append`) is omitted in

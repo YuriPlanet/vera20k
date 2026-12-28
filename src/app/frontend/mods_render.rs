@@ -185,7 +185,6 @@ impl ModsPage<'_> {
                     mods_shell::MULTI_DOWN,
                     multi_pos.is_some_and(|pos| pos + 1 < multi_len),
                 ),
-                (mods_shell::MULTI_CLEAR, multi_len > 0),
             ];
         }
         vec![
@@ -194,8 +193,24 @@ impl ModsPage<'_> {
         ]
     }
 
+    /// Whether the currently selected row in Multi-Mod Mode is enabled.
+    fn selected_multi_enabled(self, selected: Option<usize>) -> bool {
+        if !self.multi_mod {
+            return false;
+        }
+        self.mods
+            .page()
+            .and_then(|rows| selected.and_then(|idx| rows.get(idx)))
+            .and_then(|row| row.folder.as_deref())
+            .and_then(|folder| self.mods.multi_order_of(folder))
+            .is_some()
+    }
+
     /// What stands in an empty list, and the lines about the selected row.
-    fn texts(self, selected: Option<usize>) -> (Option<String>, [Option<String>; 5], Option<String>) {
+    fn texts(
+        self,
+        selected: Option<usize>,
+    ) -> (Option<String>, [Option<String>; 5], Option<&'static str>) {
         let installed = self.mods.page().unwrap_or_default();
         if self.library {
             let library = self.mods.library();
@@ -211,18 +226,16 @@ impl ModsPage<'_> {
         } else {
             None
         };
-        let toggle_label = self.multi_mod.then(|| {
-            crate::i18n::tr(if order.is_some() {
-                "VERA:ModDisable"
-            } else {
-                "VERA:ModEnable"
-            })
+        let toggle_label_key = self.multi_mod.then_some(if order.is_some() {
+            "VERA:ModDisable"
+        } else {
+            "VERA:ModEnable"
         });
         let lines = row.map(|row| detail_lines(row, self.mods.in_use(row), order, self.multi_mod));
         (
             crate::app::mods::none_installed_hint(installed),
             lines.unwrap_or_default(),
-            toggle_label,
+            toggle_label_key,
         )
     }
 
@@ -293,7 +306,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
     let Some(root) = dialogs.root_in(page.spec().dialog) else {
         return;
     };
-    let (mut hint, mut lines, mut toggle_label) = page.texts(selected);
+    let (mut hint, mut lines, mut toggle_label_key) = page.texts(selected);
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
     for index in 0..count {
@@ -307,9 +320,16 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
         if id == Some(mods_shell::MULTI_TOGGLE)
-            && let Some(label) = toggle_label.take()
+            && let Some(key) = toggle_label_key.take()
         {
-            crate::ui::shell::page::set_if_changed(gui, child, Prop::Text, Value::Text(label));
+            // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
+            // `Prop::Label` with the string key to flip Enable/Disable cleanly.
+            crate::ui::shell::page::set_if_changed(
+                gui,
+                child,
+                Prop::Label,
+                Value::Text(key.to_owned()),
+            );
             continue;
         }
         let text = match id {
@@ -326,7 +346,11 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
 }
 
 /// Hover help for the page's status line.
-fn mods_status_key(page: ModsPage, controller: &DialogController) -> Option<&'static str> {
+fn mods_status_key(
+    page: ModsPage,
+    controller: &DialogController,
+    selected: Option<usize>,
+) -> Option<&'static str> {
     let spec = page.spec();
     if controller.top_id() != Some(spec.dialog) {
         return None;
@@ -338,8 +362,15 @@ fn mods_status_key(page: ModsPage, controller: &DialogController) -> Option<&'st
             mods_shell::PROMPT_KEY
         });
     }
-    spec.button(menu_page::hovered_id(controller, spec.dialog)?)
-        .map(|button| button.tooltip_key)
+    let hovered = menu_page::hovered_id(controller, spec.dialog)?;
+    if page.multi_mod && hovered == mods_shell::MULTI_TOGGLE {
+        return Some(if page.selected_multi_enabled(selected) {
+            "VERA:ModDisableHelp"
+        } else {
+            "VERA:ModEnableHelp"
+        });
+    }
+    spec.button(hovered).map(|button| button.tooltip_key)
 }
 
 /// Paint the Mods page, or Get Mods when that is `kind`. Returns `false` when
@@ -385,7 +416,7 @@ pub fn render_mods_page(
     #[cfg(target_os = "android")]
     crate::app::shell_mods::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs);
     sync_texts(page, dialogs, selected);
-    let status = mods_status_key(page, dialogs);
+    let status = mods_status_key(page, dialogs, selected);
     let panel = page_panel_state(
         shell_art,
         chrome,

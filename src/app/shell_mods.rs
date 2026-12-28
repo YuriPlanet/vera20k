@@ -341,7 +341,6 @@ pub fn handle_mods_mouse(
             mods_shell::MULTI_DOWN,
             multi_mod && multi_pos.is_some_and(|pos| pos + 1 < multi_len),
         ),
-        (mods_shell::MULTI_CLEAR, multi_mod && multi_len > 0),
         #[cfg(target_os = "android")]
         (mods_shell::RENAME, picked),
         #[cfg(target_os = "android")]
@@ -428,13 +427,8 @@ pub fn handle_mods_mouse(
                 reorder_multi_rows(mods, dialogs, Some(&folder));
             }
         }
-        Some(mods_shell::MULTI_CLEAR) if multi_mod => {
-            let keep = picked_folder_str.map(str::to_owned);
-            mods.multi_clear();
-            reorder_multi_rows(mods, dialogs, keep.as_deref());
-        }
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-        Some(mods_shell::GET) if !multi_mod => return Some(ModsAction::GetMods),
+        Some(mods_shell::GET) => return Some(ModsAction::GetMods),
         #[cfg(any(
             windows,
             target_os = "macos",

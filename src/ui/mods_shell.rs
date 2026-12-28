@@ -44,8 +44,6 @@ pub const MULTI_TOGGLE: u16 = 0x7E3A;
 pub const MULTI_UP: u16 = 0x7E3B;
 /// Multi-Mod Mode: move the selected enabled mod later in load order.
 pub const MULTI_DOWN: u16 = 0x7E3C;
-/// Multi-Mod Mode: disable all mods (original game).
-pub const MULTI_CLEAR: u16 = 0x7E3D;
 
 /// The Options button's caption and the page's heading.
 pub const TITLE_KEY: &str = "VERA:Mods";
@@ -216,10 +214,9 @@ pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
     MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
     MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
-    MenuPageButtonSpec::new(MULTI_CLEAR, 230, "VERA:ModDisableAll", "VERA:ModDisableAllHelp"),
-    MenuPageButtonSpec::new(CHECK, 257, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 284, "VERA:ModNew", "VERA:ModNewHelp"),
-    MenuPageButtonSpec::new(OPEN_FOLDER, 311, "VERA:ModExport", "VERA:ModExportHelp"),
+    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 284, "VERA:ModExport", "VERA:ModExportHelp"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -228,12 +225,21 @@ pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
     MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
     MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
-    MenuPageButtonSpec::new(MULTI_CLEAR, 230, "VERA:ModDisableAll", "VERA:ModDisableAllHelp"),
-    MenuPageButtonSpec::new(CHECK, 257, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 284, "VERA:ModNew", "VERA:ModNewHelp"),
+    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
+    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    MenuPageButtonSpec::new(GET, 284, "VERA:GetMods", "VERA:GetModsHelp"),
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
         311,
+        "VERA:ModsOpenFolder",
+        "VERA:ModsOpenFolderHelp",
+    ),
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    MenuPageButtonSpec::new(
+        OPEN_FOLDER,
+        284,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
@@ -541,6 +547,8 @@ mod tests {
                 target_os = "android"
             ))]
             assert!(layout.page.button_rect(ADD).is_none());
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            assert!(layout.page.button_rect(GET).is_some());
             let mut prev_bottom = 0;
             for spec in MULTI_ACTIONS {
                 let rect = layout.page.button_rect(spec.id).unwrap();
