@@ -1539,8 +1539,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (rm.activeMatchId === matchId) rm.activeMatchId = null;
     if (state.online.resumableMatch?.matchId === matchId) state.online.resumableMatch = null;
     // A newer match or room is none of its business.
-    if (!rm.isQuickMatch || rm.activeMatchId || rm.channelId !== channelId) return;
-    // The pair would start again as soon as both were ready, and fail again.
+    if (rm.isQuickMatch && !rm.activeMatchId && rm.channelId === channelId) leaveQuickMatchRoom();
+  }
+
+  /** The pair would start again as soon as both were ready, and fail again. */
+  function leaveQuickMatchRoom(): void {
     clearLiveRoomState();
     void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
       .then((r) => applyLobbyEvents(r))
@@ -2796,13 +2799,19 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         }
         // The match is gone, so nothing is left to reconnect to. A Quick Match
         // room keeps its match until the game closes, or it would start again
-        // while that game is still open.
+        // while that game is still open. Once it has closed, leave the room,
+        // even one already left here: the lobby refuses that during a start.
+        const quickMatch = rm.isQuickMatch || state.online.resumableMatch?.backToRoom === false;
         if (state.online.resumableMatch || unreturnedStart) structuralDirty = true;
         state.online.resumableMatch = null;
         if (returningStart) returningStart.rejected = true;
         if (unreturnedStart) dropStart(unreturnedStart.matchId, unreturnedStart.channelId);
-        else if (rm.isQuickMatch) rm.rejectedMatchId = rm.activeMatchId;
-        else rm.activeMatchId = null;
+        else if (!quickMatch) rm.activeMatchId = null;
+        else if (rm.activeMatchId) rm.rejectedMatchId = rm.activeMatchId;
+        else if (!returningStart) {
+          leaveQuickMatchRoom();
+          structuralDirty = true;
+        }
         unreturnedStart = null;
         if (!returningStart) {
           const reason = String(p.message || 'Match start was rejected.');

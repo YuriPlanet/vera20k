@@ -459,6 +459,86 @@ describe('Host room settings', () => {
       expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
     });
 
+    describe('when a Quick Match is cancelled just after this game closed', () => {
+      const joins = () => mocks.sendLobbyCommand.mock.calls.filter(([op]) => op === 'join');
+      const cancel = () => event('start_rejected', { message: 'A player cancelled the game start.' });
+      const close = async (result: string, secondsAgo: number) => {
+        app.state.online.room.isQuickMatch = true;
+        event('game_started', { match_id: matchId, users: [{ name: 'Halvor' }, { name: 'Tanya' }] });
+        await flushAsync();
+        mocks.sendLobbyCommand.mockClear();
+        app.state.engine.running = {
+          pid: 7778, mode: 'online', label: 'Online', startedEpochMs: Date.now() - secondsAgo * 1000,
+        } as never;
+        app.handleEngineExit({
+          pid: 7778, mode: 'online', label: 'Online', exitCode: 1, result, reason: null, failure: null,
+          rulesParts: null, durationSeconds: 0, frames: 0, watch: false, logTail: null, runDir: '/tmp/run',
+        });
+      };
+      const expectLobby = () => {
+        expect(app.state.online.room.inRoom).toBe(false);
+        expect(app.state.online.room.activeMatchId).toBeNull();
+        expect(app.state.online.resumableMatch).toBeNull();
+      };
+
+      it('returns to the lobby after a long wait', async () => {
+        await close('failed', 75);
+        await flushAsync();
+        expect(app.state.online.room.inRoom).toBe(true);
+        cancel();
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toEqual([['join', { channel: 'Lob_41_2', key: '' }]]);
+      });
+
+      it('returns once while the game record is still being read', async () => {
+        mocks.fetchRejoinOffer.mockImplementationOnce(async () => {
+          cancel();
+          return null;
+        });
+        await close('failed', 5);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(1);
+        expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('finish', expect.anything());
+      });
+
+      it('returns once while the start is being given back', async () => {
+        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
+          if (op === 'finish') cancel();
+          return { events: [] };
+        });
+        await close('failed', 5);
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(1);
+      });
+
+      it('tries again when the lobby refused to let the player leave during the start', async () => {
+        mocks.sendLobbyCommand.mockImplementation(async (op: string) => {
+          if (op === 'join' && joins().length === 1) throw new Error('HTTP 409 match_active');
+          return { events: [] };
+        });
+        await close('disconnected', 75);
+        await flushAsync();
+        expect(app.state.online.resumableMatch?.matchId).toBe(matchId);
+        cancel();
+        await flushAsync();
+        expectLobby();
+        expect(joins()).toHaveLength(2);
+      });
+
+      it('keeps the players of an ordinary room together', async () => {
+        await close('failed', 75);
+        app.state.online.room.isQuickMatch = false;
+        app.state.online.resumableMatch!.backToRoom = true;
+        cancel();
+        await flushAsync();
+        expect(app.state.online.room.inRoom).toBe(true);
+        expect(joins()).toHaveLength(0);
+      });
+    });
+
     it('leaves a Quick Match whose cancellation arrived although the reply was lost', async () => {
       const rm = app.state.online.room;
       rm.isQuickMatch = true;
