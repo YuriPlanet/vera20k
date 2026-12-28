@@ -150,14 +150,12 @@ pub(super) fn advance(
         } else {
             reserve.min(ready.len()).min((1 + threats.len()).max(2))
         };
-        if pinned {
-            line -= count;
-            reserve = quota(line);
-        } else {
-            reserve -= count;
-        }
         let mut moving_to = BTreeMap::new();
-        for (u, p, threat) in ready.into_iter().take(count) {
+        let mut assigned = 0;
+        for (u, p, threat) in ready {
+            if assigned == count {
+                break;
+            }
             // Earlier escorts and the advancing force share this damage budget.
             let shot = threat.and_then(|(enemy, damage)| {
                 if orders.needs_fire(enemy) {
@@ -166,9 +164,10 @@ pub(super) fn advance(
                     next_target(u, p, orders)
                 }
             });
-            if let Some((enemy, damage)) = shot {
+            let destination = if let Some((enemy, damage)) = shot {
                 orders.assign_damage(enemy, damage);
                 orders.attack(state, &[u], enemy);
+                None
             } else {
                 let action = if u.kind == Kind::Naval && moving {
                     let previous = state
@@ -182,11 +181,9 @@ pub(super) fn advance(
                         .map_or(Station::Hold, Station::Move)
                 };
                 match action {
+                    // Leave the place open for the next eligible escort.
                     Station::JoinFleet => continue,
-                    Station::Move(cell) => {
-                        moving_to.entry(cell).or_insert_with(Vec::new).push(u);
-                        continue;
-                    }
+                    Station::Move(cell) => Some(cell),
                     Station::Hold => {
                         if state
                             .orders
@@ -197,10 +194,22 @@ pub(super) fn advance(
                             orders.push([Command::Stop { entity_id: u.id }]);
                             state.orders.remove(&u.id);
                         }
+                        None
                     }
                 }
+            };
+            if let Some(cell) = destination {
+                moving_to.entry(cell).or_insert_with(Vec::new).push(u);
+            } else {
+                orders.hold(u.id);
             }
-            orders.hold(u.id);
+            assigned += 1;
+        }
+        if pinned {
+            line -= assigned;
+            reserve = quota(line);
+        } else {
+            reserve -= assigned;
         }
         // A shared move lets the ordinary formation planner spread escorts
         // instead of having them compete for one destination.
@@ -294,7 +303,17 @@ fn naval_station(
     // the station one cell along one axis and five along the other.
     const MAX_STATION_SQ: i32 = 1 + 5 * 5;
     let previous = previous.filter(|&at| water(at) && distance_sq(at, gun) <= MAX_STATION_SQ);
+    let (x, y) = (i32::from(gun.0), i32::from(gun.1));
+    let cross = |(a, b): (u16, u16)| dx * (i32::from(b) - y) - dy * (i32::from(a) - x);
+    let along = |(a, b): (u16, u16)| dx * (i32::from(a) - x) + dy * (i32::from(b) - y);
     if span <= 2 {
+        // Don't stop a ship in the last few cells of the approach.
+        if along(escort) > 0
+            && cross(escort).abs() < span
+            && distance_sq(escort, gun) <= distance_sq(goal, gun)
+        {
+            return Station::JoinFleet;
+        }
         if let Some(cell) = previous {
             return Station::Move(cell);
         }
@@ -306,9 +325,6 @@ fn naval_station(
             .find(|&at| water(at))
             .map_or(Station::JoinFleet, Station::Move);
     }
-    let (x, y) = (i32::from(gun.0), i32::from(gun.1));
-    let cross = |(a, b): (u16, u16)| dx * (i32::from(b) - y) - dy * (i32::from(a) - x);
-    let along = |(a, b): (u16, u16)| dx * (i32::from(a) - x) + dy * (i32::from(b) - y);
     let side = if cross(escort) < 0 { -1 } else { 1 };
     let point = |(ahead, across): (i32, i32)| {
         let a = u16::try_from(x + (ahead * dx - side * across * dy) / span).ok()?;

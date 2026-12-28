@@ -1501,6 +1501,51 @@ fn a_destroyer_follows_astern_in_a_one_cell_channel() {
     assert_eq!(run(&mut ahead, 24, 26, 1000), (false, 0));
     assert_eq!(ahead.orders[&2].kind, ATTACK_MOVE);
     assert_eq!(decode_cell_key(ahead.orders[&2].target), (36, 24));
+    assert_eq!(run(&mut ahead, 34, 35, 1135), (false, 0));
+    assert_eq!(ahead.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(run(&mut ahead, 35, 36, 1150), (false, 0));
+    assert_eq!(run(&mut ahead, 36, 37, 1165), (true, 1));
+    assert!(!ahead.orders.contains_key(&2));
+}
+
+#[test]
+fn an_escort_ahead_leaves_room_for_one_behind() {
+    let mut f = Field::new();
+    crate::sim::arena_fixture::flood(&mut f.sim, &f.rules, 64, (1..62).map(|x| (x, 24)));
+    let ship = |id, name: &str, x| Own {
+        type_id: f.key(name),
+        kind: Kind::Naval,
+        cell: (x, 24),
+        ..f.tank(id)
+    };
+    let view = huts_view(
+        1000,
+        vec![
+            ship(1, "LAUNCHER", 24),
+            ship(2, "SCREEN", 26),
+            ship(3, "SCREEN", 18),
+        ],
+        vec![],
+    );
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    let group: Vec<_> = view.army().collect();
+    escorts::advance(
+        &f.sim,
+        &view,
+        &f.profiles,
+        &mut state,
+        &mut orders,
+        &group,
+        &BTreeMap::new(),
+        (36, 24),
+    );
+    assert!(!orders.held(2));
+    assert!(orders.held(3));
+    orders.attack_move(&mut state, &group, (36, 24));
+    assert_eq!(state.orders[&2].kind, ATTACK_MOVE);
+    assert_eq!(state.orders[&3].kind, MOVE);
+    assert_eq!(decode_cell_key(state.orders[&3].target), (22, 24));
 }
 
 #[test]
