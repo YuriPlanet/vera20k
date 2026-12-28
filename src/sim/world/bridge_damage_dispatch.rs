@@ -186,32 +186,16 @@ impl BridgeDamageDrivers<'_> {
         //587394 reloads the data and5873D4 reloads the live count after each
         //receiver: nested calls can clear this vector; callbacks can append.
         // Each collapse's Cell487720 walk sends every victim through the
-        // direct damage receiver before reading on (the tests' composite of
-        // one collapse is `moving_collapse::apply`).
+        // direct damage receiver before reading on.
         let mut index = 0;
         while let Some(collapse) = self.sim.map.pending_bridge_collapses.at(index) {
-            if let Some(mut walk) = moving_collapse::CollapseVictimWalk::new(
-                &self.sim.substrate.raw_cell_occupation,
-                self.sim.map.resolved_terrain.as_ref(),
+            moving_collapse::apply(
+                self.sim,
+                self.rules,
+                Some(self.rules.overlay_registry()),
                 collapse,
-            ) {
-                while let Some(victim) = walk.next(
-                    self.sim.playfield_bounds(),
-                    self.sim.playfield_size_height(),
-                    &self.sim.substrate.occupancy,
-                    &self.sim.substrate.entities,
-                    &self.sim.terrain_objects,
-                    self.sim.map.resolved_terrain.as_ref(),
-                ) {
-                    let event = victim.damage_event(&mut self.sim.interner, self.rules);
-                    self.sim.commit_direct_damage_receiver(
-                        self.rules,
-                        Some(self.rules.overlay_registry()),
-                        event,
-                        &mut self.frame_effects,
-                    );
-                }
-            }
+                &mut self.frame_effects,
+            );
             index += 1;
         }
         self.sim.map.pending_bridge_collapses.clear();

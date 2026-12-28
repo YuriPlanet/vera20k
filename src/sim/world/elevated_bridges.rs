@@ -1,10 +1,10 @@
-//! Mutations of explicit spans never go through ground OverlayGrid or the
-//! coordinate-only native collapse walker. Publish the entire changed batch
-//! before notifying occupants and map triggers.
+//! Publish explicit spans independently of ground overlays. Resolve occupants
+//! and incoming reservations against the lost deck's height.
 use super::{FrameEffects, Simulation, UninitContext};
 use crate::map::bridge_spans::{Point, Section, SpanId};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::bridge_state::BridgeDamageEvent;
+use crate::sim::combat::TargetKind;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
@@ -81,27 +81,29 @@ fn apply(
     sim.map.real_cell_bridge_flags_0x1180 = terrain.capture_real_cell_bridge_flags_0x1180();
     sim.navigation_requests.bridge_changed();
     let _ = sim.rebuild_dynamic_navigation(rules);
-    for (x, y) in points {
-        if collapsed {
-            // A single native content list may contain units at several heights.
-            // Capture IDs before DropAsBomb re-links their cells.
-            let victims: Vec<_> = sim
-                .substrate
-                .occupancy
-                .get(x, y)
-                .into_iter()
-                .flat_map(|c| c.iter_layer(MovementLayer::Bridge))
-                .map(|o| o.entity_id)
-                .filter(|&id| {
-                    sim.substrate.entities.get(id).is_some_and(|e| {
-                        e.position.z() == span.level as u8
-                            && (e.position.rx(), e.position.ry()) == (x, y)
-                    })
+    // Repairs publish connectivity too, but never raise BridgeDestroyed.
+    if !collapsed {
+        return true;
+    }
+    for &(x, y) in &points {
+        // A single native content list may contain units at several heights.
+        // Capture IDs before DropAsBomb re-links their cells.
+        let victims: Vec<_> = sim
+            .substrate
+            .occupancy
+            .get(x, y)
+            .into_iter()
+            .flat_map(|c| c.iter_layer(MovementLayer::Bridge))
+            .map(|o| o.entity_id)
+            .filter(|&id| {
+                sim.substrate.entities.get(id).is_some_and(|e| {
+                    e.position.z() == span.level as u8
+                        && (e.position.rx(), e.position.ry()) == (x, y)
                 })
-                .collect();
-            for victim in victims {
-                sim.drop_as_bomb(victim, UninitContext::new(rules).with_effects(effects));
-            }
+            })
+            .collect();
+        for victim in victims {
+            sim.drop_as_bomb(victim, UninitContext::new(rules).with_effects(effects));
         }
         if let Some(t) = sim.map.resolved_terrain.as_ref() {
             let cell = t.native_cell_identity((x as i16, y as i16));
@@ -112,6 +114,13 @@ fn apply(
                 effects,
             );
         }
+    }
+    // A hut can remove several rows together. Finish relinking centered
+    // occupants before checking heads that enter from neighboring cells.
+    for point in points {
+        super::bridge_orchestrator::moving_collapse::apply_elevated(
+            sim, rules, point, span.level, effects,
+        );
     }
     true
 }
@@ -169,11 +178,17 @@ pub(super) fn hit(
             return Some(false);
         }
     }
-    Some(apply(
+    let collapsed = apply(
         sim,
         rules,
         deck.section.span,
         Change::Hit(deck.section, force),
         effects,
-    ))
+    );
+    if collapsed {
+        // A force-fire target is a cell with no elevation. Leaving it active
+        // would let the next shot land on the surviving deck or the ground.
+        sim.stop_all_targeting_target(TargetKind::Cell(point.0, point.1), rules, effects);
+    }
+    Some(collapsed)
 }
