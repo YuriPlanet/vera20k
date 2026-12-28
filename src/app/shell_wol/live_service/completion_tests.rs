@@ -437,6 +437,34 @@ fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
 }
 
 #[test]
+fn a_reopened_room_ends_the_match_without_the_reply_to_its_finish() {
+    let now = Instant::now();
+    let next = "11111111-1111-1111-1111-111111111111";
+    let (mut service, _input, _output) = control_service(Some("last"));
+    service.room_came_back();
+    assert_eq!(service.match_id(), Some("last"), "no finish was sent");
+    service.begin_finish(now);
+    let id = service.finishing.as_ref().expect("a finish").request_id;
+    service.room_came_back();
+    assert_eq!(service.match_id(), None);
+    // The room's next start is taken up, here to refuse it, not dropped.
+    let start = json!({"match_id": next});
+    assert!(service.receive_lobby_start(start, |_, _| Ok(())).is_err());
+    assert_eq!(service.match_id(), Some(next));
+    // The late answer to the old finish leaves the next match alone.
+    service.finish_completed(id);
+    assert!(!service.finish_failed(id, http::CommandFailure::AlreadyFinished, now));
+    assert_eq!(service.match_id(), Some(next));
+
+    // A launcher's game still waits for its answer.
+    let (mut service, _input, _output) = control_service(Some("last"));
+    service.spawned = true;
+    service.begin_finish(now);
+    service.room_came_back();
+    assert_eq!(service.match_id(), Some("last"));
+}
+
+#[test]
 fn retirement_finishes_the_match_and_logs_out_only_the_games_own_session() {
     let now = Instant::now();
     for spawned in [true, false] {
