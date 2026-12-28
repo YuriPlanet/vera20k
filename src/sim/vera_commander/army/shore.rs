@@ -142,11 +142,24 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
         (ATTACK, 80)
     );
     // Finish active treatment even when the next pulse crosses 80%.
+    let medic = sim.spawn_object("FV", "Russians", 31, 24, 0, rules).unwrap();
+    let yard = sim.spawn_object("GAYARD", "Russians", 40, 24, 0, rules).unwrap();
+    view.own.push(Own {
+        type_id: sim.interner().get("GAYARD").unwrap(), kind: Kind::Building,
+        ..engineer_at(yard, (40, 24))
+    });
+    view.own[0].mission = Some(MissionType::Guard);
+    view.own[1].id = medic;
+    sim.entities_mut_for_test().attack_target_mut_for_test(medic).unwrap()
+        .set_for_test(Some(crate::sim::combat::TargetKind::Entity(80)));
     view.own[0].hp = 650;
+    view.own.sort_by_key(|unit| unit.id);
     let mut finish = Orders::new(view.owner, 105, 105);
     let held = super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut finish);
-    assert_eq!(held, BTreeSet::from([80, 81]));
-    view.own[0].hp = 800;
+    assert_eq!(held, BTreeSet::from([80, medic]));
+    assert!(finish.groups().is_empty());
+    assert!(state.repair_queue.is_empty());
+    view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 800;
     let mut done = Orders::new(view.owner, 120, 120);
     assert!(
         super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut done).is_empty()

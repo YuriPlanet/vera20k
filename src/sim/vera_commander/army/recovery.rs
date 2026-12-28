@@ -392,7 +392,8 @@ pub(super) fn pull_back(
             if let Some(u) = view.unit(id)
                 && matches!(u.kind, Kind::Vehicle | Kind::Naval) && distance_sq(m.cell,u.cell) <= 16 * 16
                 && profiles.get(u.type_id).is_some_and(|p|
-                    kit.repair[p.armor] > 0 && u.hp < p.hp && fire(u.cell,p)==0)
+                    kit.repair[p.armor] > 0 && u.hp < p.hp && fire(u.cell,p)==0
+                    && (needs_repair(u.hp, p.hp) || live == Some(id)))
             {
                 treating.entry(u.id).or_insert(m.id);
                 break;
@@ -404,7 +405,7 @@ pub(super) fn pull_back(
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
     let mut meeting_cells = BTreeSet::new();
     for (u, p) in wounded {
-        if orders.held(u.id) || (!u.docked && !treating.contains_key(&u.id) && !needs_repair(u.hp, p.hp)) {
+        if orders.held(u.id) {
             continue;
         }
         if let Some(&bay) = trips.get(&u.id) {
@@ -426,6 +427,22 @@ pub(super) fn pull_back(
             }
             resting.insert(u.id);
             orders.hold(u.id);
+            continue;
+        }
+        if !needs_repair(u.hp, p.hp) {
+            // Keep the live pair together. A newly freed bay must not
+            // recall a ship already finishing treatment at the shore.
+            if let Some(&medic) = treating.get(&u.id)
+                && !orders.held(medic)
+                && !matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
+            {
+                orders.protect_patient(u.id);
+                orders.reserve(u.id, Duty::Service);
+                for id in [medic, u.id] {
+                    orders.hold(id);
+                    resting.insert(id);
+                }
+            }
             continue;
         }
         let incoming = fire(u.cell, p);

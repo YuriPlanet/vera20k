@@ -5621,7 +5621,7 @@ fn repair_vehicles(
     };
     let mut mended: Vec<u64> = Vec::new();
     for (repairer, kit) in &repairers {
-        let current = state.orders.get(&repairer.id).filter(|o| o.kind == ATTACK).map(|o| o.target);
+        let current = sim.entities().attack_target_of(repairer.id).and_then(|t| t.object_id());
         if coordinated && orders.held(repairer.id) {
             continue;
         }

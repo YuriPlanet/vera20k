@@ -200,6 +200,9 @@ fn a_repair_pair_moves_one_endpoint_and_yields_when_the_job_ends() {
     v.own[1].hp = 300;
     let mut orders = Orders::new(v.owner, 560, 560);
     assert!(recovery::pull_back(&sim, &rules, &v, &profiles, &mut state, &mut orders).is_empty());
+    v.own[1].hp = 299;
+    let mut retry = Orders::new(v.owner, 590, 590);
+    assert!(recovery::pull_back(&sim, &rules, &v, &profiles, &mut state, &mut retry).is_empty());
 }
 
 /// Preserve a live shot, including a short pursuit of the same moving enemy.
