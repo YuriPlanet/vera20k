@@ -236,7 +236,14 @@ fn progress_packets(
     } else {
         message.as_bytes().to_vec()
     };
-    Ok(if percent < 100 {
+    // An IPv6 peer cannot receive the IPv4 loading broadcast. Keep the
+    // interim reports lossy and use the same recipients as the final report.
+    let ipv6 = connected.iter().any(|&source| {
+        session
+            .network_endpoint(source)
+            .is_some_and(|endpoint| endpoint.is_ipv6())
+    });
+    Ok(if percent < 100 && !ipv6 {
         vec![(bytes, GlobalDestination::BROADCAST)]
     } else {
         connected
@@ -375,6 +382,24 @@ mod tests {
             service.loading_drain.is_none(),
             "a cancelled setup cannot retain its wait"
         );
+    }
+
+    #[test]
+    fn ipv6_loading_progress_reaches_the_guest_before_the_final_report() {
+        let guest: SocketAddr = "[::1]:4321".parse().unwrap();
+        let mut session = super::super::tests::session(true, guest);
+        session.set_network_start_seed(19).unwrap();
+        session.prepare_network_timing(2, || 0).unwrap();
+        session.freeze_network_start(19, None).unwrap();
+        let scope = SessionScope {
+            epoch: [1; 16],
+            revision: 1,
+        };
+        for percent in [35, 100] {
+            let packets = progress_packets(&session, Some(scope), percent).unwrap();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0].1, direct(guest));
+        }
     }
 
     #[test]
