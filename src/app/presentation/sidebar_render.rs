@@ -1643,10 +1643,16 @@ pub(crate) fn prepare_smooth_sidebar(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
-    let hd_art = crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
-    let scale = (platform.capture.draws_smooth_sidebar() || hd_art)
+    use crate::app::presentation::sidebar_surface;
+
+    let hd_art = sidebar_surface::hd_art_on(settings).0;
+    let stock = sidebar_surface::filter_stock_sidebar(
+        platform.capture.choices(),
+        sidebar_surface::touch_hud_active(),
+    );
+    let scale = (stock || hd_art)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,

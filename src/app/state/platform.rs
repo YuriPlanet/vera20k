@@ -130,12 +130,6 @@ impl CaptureRun {
         self.client_size.is_some().then_some(&self.presentation)
     }
 
-    /// Play filters sidebar and command bar art automatically.
-    /// Reference captures keep their original pixels unless they opt in.
-    pub fn draws_smooth_sidebar(&self) -> bool {
-        self.choices().is_none_or(|capture| capture.smooth_sidebar)
-    }
-
     /// Whether the battle is drawn as a map picture
     /// (`CapturePresentation::map_picture`).
     pub fn map_picture(&self) -> bool {
@@ -395,26 +389,6 @@ impl PlatformState {
             );
         }
     }
-}
-
-#[cfg(all(test, tests_app_leaf))]
-#[test]
-fn sidebar_filter_is_automatic_in_play_and_optional_for_reference_captures() {
-    let mut capture = CaptureRun {
-        client_size: None,
-        presentation: CapturePresentation::default(),
-        world_only_preview: false,
-        scenario_purpose: crate::sim::runtime::ScenarioPurpose::Play,
-    };
-    assert!(capture.draws_smooth_sidebar());
-    capture.client_size = Some(PhysicalSize::new(1920, 1080));
-    assert!(!capture.draws_smooth_sidebar());
-    capture.choose_presentation(CapturePresentation {
-        smooth_sidebar: true,
-        ..CapturePresentation::default()
-    });
-    assert!(capture.draws_smooth_sidebar());
-    assert!(!capture.choices().unwrap().hd_radar);
 }
 
 #[cfg(all(test, tests_app_leaf))]

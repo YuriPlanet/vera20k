@@ -15,6 +15,7 @@
 //! where its pixels are the window's, over the copy where they are not
 //! ([`column_text`]).
 
+use crate::app::state::CapturePresentation;
 use crate::render::batch::{BatchRenderer, CameraUniform};
 use crate::render::bit_font::TextRaster;
 use crate::render::scaled_copy::ScaledSurface;
@@ -160,32 +161,44 @@ pub fn sidebar_frame_in(
     let zoom = renderer
         .match_zoom_pass(screen)
         .map_or(100, |pass| pass.geometry().percent);
-    let capture = platform.capture.choices();
-    // Touch HUD computes `sidebar_percent` continuously from screen geometry
-    // (often 150% or another non-100-multiple). Drawing at a whole scale
-    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
-    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
-    #[cfg(any(
-        target_os = "android",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    ))]
-    let touch_hud = touch_hud_active();
-    #[cfg(not(any(
-        target_os = "android",
-        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-    )))]
-    let touch_hud = false;
-    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
+    frame_at_zoom(
+        sidebar_frame_for(platform, settings, spec, width, height),
         zoom,
-        touch_hud || settings.draws_hd_radar(capture) || platform.capture.draws_smooth_sidebar(),
+        settings,
+        platform.capture.choices(),
+        hd_art_on(settings).0,
+        renderer.gpu.device().limits().max_texture_dimension_2d,
+    )
+}
+
+/// Touch controls display the radar alone and request their own button art.
+/// Reference captures keep the original pixels unless they opt in.
+pub fn filter_stock_sidebar(capture: Option<&CapturePresentation>, touch_hud: bool) -> bool {
+    !touch_hud && capture.is_none_or(|capture| capture.smooth_sidebar)
+}
+
+fn frame_at_zoom(
+    frame: SidebarFrame,
+    zoom: u32,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    capture: Option<&CapturePresentation>,
+    hd_art: bool,
+    texture_limit: u32,
+) -> SidebarFrame {
+    let touch_hud = touch_hud_active();
+    // The automatic stock filter must not change the pack's base scale.
+    // Only an explicit capture request or HD radar sharpens that path.
+    let frame = frame.in_window(
+        zoom,
+        touch_hud || settings.draws_hd_radar(capture) || capture.is_some_and(|c| c.smooth_sidebar),
     );
     // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
     // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
     // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
-    if touch_hud || hd_art_on(settings).0 {
+    if touch_hud || hd_art {
         frame.with_whole_draw_scale()
-    } else if platform.capture.draws_smooth_sidebar() {
-        frame.with_balanced_draw_scale(renderer.gpu.device().limits().max_texture_dimension_2d)
+    } else if filter_stock_sidebar(capture, touch_hud) {
+        frame.with_balanced_draw_scale(texture_limit)
     } else {
         frame
     }
@@ -1159,6 +1172,32 @@ mod tests {
             },
             extent((width, height)),
         );
+    }
+
+    #[test]
+    fn stock_filter_follows_the_visible_bars_and_capture_choice() {
+        let mut capture = CapturePresentation::default();
+        assert!(filter_stock_sidebar(None, false));
+        assert!(!filter_stock_sidebar(None, true));
+        assert!(!filter_stock_sidebar(Some(&capture), false));
+        capture.smooth_sidebar = true;
+        assert!(filter_stock_sidebar(Some(&capture), false));
+        assert!(!filter_stock_sidebar(Some(&capture), true));
+        assert!(!capture.hd_radar);
+    }
+
+    #[test]
+    fn automatic_filtering_keeps_the_pack_at_its_original_large_scale() {
+        let settings = crate::app::persistence::options_profile::RetailOptionsProfile::default();
+        for (zoom, stock) in [(150, 3.0), (350, 4.0)] {
+            let large = SidebarFrame::new(5120 * 100 / zoom, 2880 * 100 / zoom, 150);
+            let pack = frame_at_zoom(large, zoom, &settings, None, true, 8192);
+            let balanced = frame_at_zoom(large, zoom, &settings, None, false, 8192);
+            assert_eq!(pack.draw_scale(), 3.0);
+            assert_eq!(balanced.draw_scale(), stock);
+            assert_eq!(balanced.column(), pack.column());
+            assert_eq!(balanced.strip(), pack.strip());
+        }
     }
 
     /// Draw live text over the copy when the surface would resample it.
