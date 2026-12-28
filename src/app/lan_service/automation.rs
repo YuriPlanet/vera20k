@@ -7,7 +7,7 @@
 use crate::net::lan_messages::SessionScope;
 use crate::net::live_commands::automation::AutomationPolicy;
 use crate::app::match_runtime::session::MatchSession;
-use std::{collections::BTreeMap, net::SocketAddrV4, path::Path, io::Read};
+use std::{collections::BTreeMap, net::SocketAddr, path::Path, io::Read};
 use super::PeerAdmission;
 
 const MAGIC:&[u8;4]=b"VAI1";
@@ -97,7 +97,7 @@ pub(super) struct Consent {
     // Reject conflicting/replayed host reviews at a revision, including
     // after Cancel. A new offer requires a new ordinary Options revision.
     canceled:Option<Review>,
-    votes:BTreeMap<SocketAddrV4,Vote>,
+    votes:BTreeMap<SocketAddr,Vote>,
     decision_serial:u64,
     selected:Option<SelectedGuest>,
 }
@@ -233,7 +233,7 @@ impl super::LanService {
         Ok(())
     }
 
-    fn automation_recipients(&self,session:&MatchSession)->anyhow::Result<Vec<(SocketAddrV4,PeerAdmission)>> {
+    fn automation_recipients(&self,session:&MatchSession)->anyhow::Result<Vec<(SocketAddr,PeerAdmission)>> {
         let launch=session.network_setup().ok_or_else(||anyhow::anyhow!("No admitted room"))?;
         (0..launch.humans.len()).filter(|&i|i!=launch.local_player_index).map(|i| {
             let endpoint=session.network_endpoint(i).ok_or_else(||anyhow::anyhow!("Automation recipient has no admitted endpoint"))?;
@@ -266,7 +266,7 @@ impl super::LanService {
     /// This is the only received decision path. Endpoint and admission
     /// correlation are checked independently of packet fields. LAN admission
     /// is not a cryptographic transport against an on-path attacker.
-    pub fn receive_automation_control(&mut self,session:&MatchSession,source:SocketAddrV4,
+    pub fn receive_automation_control(&mut self,session:&MatchSession,source:SocketAddr,
         bytes:&[u8],delivery:crate::net::reliable::Delivery)->anyhow::Result<bool> {
         anyhow::ensure!(delivery==crate::net::reliable::Delivery::Reliable,"Automation control must use reliable global delivery");
         let wire=Wire::decode(bytes)?;
@@ -472,8 +472,8 @@ mod tests {
     use crate::net::reliable::Delivery;
     #[test]
     fn lobby_automation_real_service_consumes_frozen_launch_once() {
-        use std::net::{Ipv4Addr,SocketAddrV4};
-        let remote=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123);
+        use std::net::{Ipv4Addr,SocketAddr};
+        let remote=SocketAddr::from((Ipv4Addr::LOCALHOST,30123));
         let mut host=super::super::tests::service();
         let mut session=super::super::tests::session(true,remote);
         session.set_network_player_ready(0, true).unwrap();
@@ -508,9 +508,9 @@ mod tests {
     }
     #[test]
     fn lobby_automation_option_changed_after_start_needs_a_new_review() {
-        use std::net::{Ipv4Addr,SocketAddrV4};
+        use std::net::{Ipv4Addr,SocketAddr};
         let mut host=super::super::tests::service();
-        let mut session=super::super::tests::session(true,SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123));
+        let mut session=super::super::tests::session(true,SocketAddr::from((Ipv4Addr::LOCALHOST,30123)));
         let row=session.network_setup().unwrap().local_player().raw_slot_index.unwrap();
         host.automation_consent.offer(Offer {row,digest:[1;32]});
         host.prepare_automation_review(&session).unwrap();
@@ -555,9 +555,9 @@ mod tests {
     }
     #[test]
     fn lobby_automation_wire_rejects_forged_stale_and_reordered_decisions() {
-        use std::net::{Ipv4Addr,SocketAddrV4};
-        let remote=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123);
-        let wrong=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30124);
+        use std::net::{Ipv4Addr,SocketAddr};
+        let remote=SocketAddr::from((Ipv4Addr::LOCALHOST,30123));
+        let wrong=SocketAddr::from((Ipv4Addr::LOCALHOST,30124));
         let mut host=super::super::tests::service();
         let mut session=super::super::tests::session(true,remote);
         session.set_network_player_ready(0, true).unwrap();
@@ -597,9 +597,9 @@ mod tests {
     }
     #[test]
     fn lobby_automation_guest_accept_requires_received_host_review() {
-        use std::net::{Ipv4Addr,SocketAddrV4};
-        let remote=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30123);
-        let wrong=SocketAddrV4::new(Ipv4Addr::LOCALHOST,30124);
+        use std::net::{Ipv4Addr,SocketAddr};
+        let remote=SocketAddr::from((Ipv4Addr::LOCALHOST,30123));
+        let wrong=SocketAddr::from((Ipv4Addr::LOCALHOST,30124));
         let mut guest=super::super::tests::service();
         let session=super::super::tests::session(false,remote);
         let scope=guest.setup_scope().unwrap();

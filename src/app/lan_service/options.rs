@@ -5,7 +5,7 @@
 //! map and readiness; `lan_service_driver::options` applies them through the
 //! setup dialog.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -191,7 +191,7 @@ pub struct HumanChoices {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExtendedAdmission {
     pub name: String,
-    pub endpoint: SocketAddrV4,
+    pub endpoint: SocketAddr,
     pub identity: PeerAdmission,
 }
 
@@ -313,8 +313,8 @@ pub fn admit_host_room(
     modes: &[crate::skirmish_modes::SkirmishGameMode],
     scope: SessionScope,
     options: &ExtendedOptions,
-    host: &(String, SocketAddrV4),
-) -> Result<(Option<HostOptions>, Vec<SocketAddrV4>)> {
+    host: &(String, SocketAddr),
+) -> Result<(Option<HostOptions>, Vec<SocketAddr>)> {
     // The join admits only this build (reason 8, and the guest's own check
     // of the host's proof), so options naming another are not this room's.
     ensure!(
@@ -438,8 +438,8 @@ pub fn admit_host_room(
 
 pub fn validate_host_endpoint(
     session: &MatchSession,
-    host: &(String, SocketAddrV4),
-    source: SocketAddrV4,
+    host: &(String, SocketAddr),
+    source: SocketAddr,
     name: &str,
 ) -> Result<()> {
     ensure!(
@@ -997,7 +997,7 @@ mod tests {
     #[test]
     fn roster_rebinds_rows_without_creating_nodes_and_late_type3_fills_waiting() {
         let mut guest = fixture(false);
-        let host_address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234);
+        let host_address = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
         guest.bind_network_endpoint("Host", host_address).unwrap();
         guest.set_network_player_ready(0, true).unwrap();
         let names = [

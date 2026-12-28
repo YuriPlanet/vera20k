@@ -19,7 +19,7 @@
 )]
 
 use std::collections::VecDeque;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::sim::multiplayer_checksum::RetailChecksumAccumulator;
 
@@ -149,13 +149,13 @@ pub enum PeerAdmissionError {
     #[error("LAN peer identity {0} is already registered or reserved")]
     DuplicateId(i32),
     #[error("LAN endpoint {0} is already registered")]
-    DuplicateEndpoint(SocketAddrV4),
+    DuplicateEndpoint(SocketAddr),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReceiveError {
     #[error("LAN datagram source {0} has no admitted connection")]
-    UnknownPeer(SocketAddrV4),
+    UnknownPeer(SocketAddr),
     #[error("connection frame is shorter than its 14-byte header")]
     ShortHeader,
     #[error("connection product {actual:#06x} does not match {expected:#06x}")]
@@ -195,7 +195,7 @@ pub struct LanConnections {
 #[derive(Debug)]
 struct Peer {
     id: i32,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     send: SendQueue<()>,
     receive: VecDeque<ReceiveEntry>,
     next_reliable: u32,
@@ -428,7 +428,7 @@ impl LanConnections {
     pub fn add_peer(
         &mut self,
         peer_id: i32,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
     ) -> Result<(), PeerAdmissionError> {
         if peer_id == -1 || self.peers.iter().any(|peer| peer.id == peer_id) {
             return Err(PeerAdmissionError::DuplicateId(peer_id));
@@ -475,12 +475,12 @@ impl LanConnections {
         self.next_receive_peer = 0;
     }
 
-    pub fn peers(&self) -> impl ExactSizeIterator<Item = (i32, SocketAddrV4)> + '_ {
+    pub fn peers(&self) -> impl ExactSizeIterator<Item = (i32, SocketAddr)> + '_ {
         self.peers.iter().map(|peer| (peer.id, peer.endpoint))
     }
 
     /// Active protocol-2 `0x0053EE70` compares IPv4 and port, not MAC fields.
-    pub fn peer_id(&self, endpoint: SocketAddrV4) -> Option<i32> {
+    pub fn peer_id(&self, endpoint: SocketAddr) -> Option<i32> {
         self.peers
             .iter()
             .find(|peer| peer.endpoint == endpoint)
@@ -554,9 +554,9 @@ impl LanConnections {
     /// and cannot re-enter this owner. Native `0x0048C2EA` ignores its return.
     pub fn receive(
         &mut self,
-        source: SocketAddrV4,
+        source: SocketAddr,
         frame: &[u8],
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> Result<ReceiveOutcome, ReceiveError> {
         let peer = self
             .peers
@@ -630,7 +630,7 @@ impl LanConnections {
     pub fn service(
         &mut self,
         now_ticks: u32,
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> Option<i32> {
         let mut failed_peer = None;
         for peer in &mut self.peers {
@@ -681,7 +681,7 @@ impl Peer {
         &mut self,
         now_ticks: u32,
         timing: RetryTiming,
-        send: &mut impl FnMut(SocketAddrV4, &[u8]),
+        send: &mut impl FnMut(SocketAddr, &[u8]),
     ) -> bool {
         self.send.service(
             now_ticks,

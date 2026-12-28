@@ -27,7 +27,7 @@
 use crate::skirmish_launch::{
     LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishLaunchSession, SkirmishLocalSlot,
 };
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 pub use crate::app::session_types::{
@@ -222,7 +222,7 @@ struct ParticipantAdmission {
 /// sender, setup seat, or House index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConnectionWatcher {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     local: bool,
 }
 
@@ -372,7 +372,7 @@ struct NetworkSession {
     /// Node addresses belong to the accepted participants, not discovery UI
     /// rows. Native node+28 is carried into697B70's House/connection binding.
     /// The IPv4 LAN adaptation uses the actual global-envelope source endpoint.
-    endpoints: std::collections::BTreeMap<String, std::net::SocketAddrV4>,
+    endpoints: std::collections::BTreeMap<String, std::net::SocketAddr>,
     map_metadata: Option<NetworkMapMetadata>,
     /// Verified local content for the current advertised map. The lobby keeps
     /// the host's filename; only the frozen local load consumes this source.
@@ -759,7 +759,7 @@ impl MatchSession {
     pub fn bind_network_endpoint(
         &mut self,
         name: &str,
-        endpoint: std::net::SocketAddrV4,
+        endpoint: std::net::SocketAddr,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.network_setup()
@@ -769,9 +769,9 @@ impl MatchSession {
         anyhow::ensure!(
             endpoint.port() != 0
                 && !endpoint.ip().is_unspecified()
-                && !endpoint.ip().is_broadcast()
+                && !matches!(endpoint.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                 && !endpoint.ip().is_multicast(),
-            "participant endpoint is not a direct IPv4 address"
+            "participant endpoint is not a direct unicast address"
         );
         let network = self.network.as_mut().expect("admitted network participant");
         anyhow::ensure!(
@@ -789,14 +789,14 @@ impl MatchSession {
         Ok(())
     }
 
-    pub fn network_endpoint(&self, source_index: usize) -> Option<std::net::SocketAddrV4> {
+    pub fn network_endpoint(&self, source_index: usize) -> Option<std::net::SocketAddr> {
         let name = &self.network_setup()?.humans.get(source_index)?.name;
         self.network.as_ref()?.endpoints.get(name).copied()
     }
 
     pub fn network_endpoint_source(
         &self,
-        endpoint: std::net::SocketAddrV4,
+        endpoint: std::net::SocketAddr,
     ) -> Option<usize> {
         self.network_setup()?
             .humans

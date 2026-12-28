@@ -1,6 +1,6 @@
 //! Lobby UI/AppState driver for [`crate::app::lan_service::lobby`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::AppState;
 use crate::app::frontend::shell_layout::ShellLayout;
@@ -233,7 +233,7 @@ fn send_join_request(
     frontend: &FrontendState,
     process_assets: &ProcessAssets,
     name: &str,
-    peer: SocketAddrV4,
+    peer: SocketAddr,
     observe: bool,
 ) -> anyhow::Result<()> {
     let local = frontend.multiplayer_shell_runtime.local_participant();
@@ -267,7 +267,7 @@ pub(super) enum JoinPacket {
 /// one's row leaves before the room publishes again.
 pub(super) fn join(
     state: &mut AppState,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     message: &LanMessage,
     packet: JoinPacket,
 ) -> anyhow::Result<()> {

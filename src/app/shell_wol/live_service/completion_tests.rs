@@ -117,7 +117,7 @@ fn relay_connection_and_peer_timing_have_separate_deadlines() {
         if spawned {
             service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
         }
-        let local = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0);
+        let local = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: local,

@@ -1,7 +1,7 @@
 //! Pure setup-room transport helpers (`Layer::Services`): liveness checks,
 //! presence announcements, host timing, and short-options encoding.
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::app::match_runtime::session::{MatchSession, SessionMode};
 use crate::net::global::GlobalDestination;
@@ -127,7 +127,7 @@ pub fn force_presence(lan_service: Option<&mut LanService>) {
 pub fn ensure_host_source(
     lan_service: Option<&LanService>,
     session: &MatchSession,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
         !session.host(),

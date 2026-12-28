@@ -1,6 +1,6 @@
 //! Options/roster UI/AppState driver for [`crate::app::lan_service::options`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -145,7 +145,7 @@ fn apply_host_room(
 
 pub(super) fn receive_extended(
     state: &mut AppState,
-    source: SocketAddrV4,
+    source: SocketAddr,
     bytes: &[u8],
     now: u32,
 ) -> Result<()> {
@@ -226,7 +226,7 @@ fn receive_host_options(
     state: &mut AppState,
     scope: SessionScope,
     options: ExtendedOptions,
-    host: (String, SocketAddrV4),
+    host: (String, SocketAddr),
 ) -> Result<()> {
     let (host_setup, departed) = admit_host_room(
         state
