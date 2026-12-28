@@ -11,6 +11,22 @@
 3. 选中下桥的车，将鼠标移到上桥车辆脚下，按住 Alt 向下滚动一格。确认青色菱形落在混凝土桥上、鼠标旁显示 4，保持 Alt 按下并左键单击。也可以直接点击下桥的目标格。在原始缩放比例下，木桥的目标点比混凝土桥高 120 像素，两辆车同格停车时都能看见。
 4. 用爆破单位攻击对应桥头的小屋，检查另一座桥的通行。小屋爆破只切断靠近小屋的一端，测试交叉格坠落时需要直接击中该格的桥面。
 
+### 在后台复现并查看画面
+
+[交叉桥观测配置](../../tools/map_observation.multilevel-high-bridges.example.json) 固定镜头和随机种子，关闭黑幕，用普通鼠标点击让上桥坦克先停车，再派工程师修桥，最后让下桥坦克开到同一格。游戏通过隐藏窗口渲染，需要 GPU 和原版资源。
+
+先按 [地图观测说明](../../tools/map_observation.md) 构建游戏。准备一个独立的工作目录，放好指向游戏资源的 `VERA.INI`，使用默认的 `InputDelayTicks=15`，并将测试地图放进该目录的 `Maps` 文件夹。在仓库根目录用 PowerShell 运行以下命令，每次使用新的输出目录。最后一行用 Pillow 将第 415 步的画面保存为 PNG。
+
+```powershell
+$work = (Resolve-Path logs/bridge-test).Path
+$out = "$work/crossing"
+python -m tools.map_observation --build-profile fast --cwd "$work" --profile "$PWD/tools/map_observation.multilevel-high-bridges.example.json" --contract "$PWD/src/app/diagnostics/tactical_capture/contract.v2.json" --output "$out"
+python -m tools.map_observation inspect --run "$out" --expect "$PWD/tools/map_observation.multilevel-high-bridges.expectations.json" --output "$out.json"
+python -c "import sys, pathlib, PIL.Image as im; p=pathlib.Path(sys.argv[1]); im.frombytes('RGBA',(1280,720),(p/'child-output/frame.bgra').read_bytes(),'raw','BGRA').convert('RGB').save(p.with_suffix('.png'))" "$out"
+```
+
+检查 PNG 中两辆坦克是否都能看见。上桥坦克应在 (556,218) 附近，下桥坦克应在 (556,342) 附近。即使单位被阴影错误遮挡，位置和高度检查仍可能通过。要单独看维修前后，可在配置副本中将 `ticks` 改为 165 或 230，删除 `issue_after_step` 大于等于该步数的点击，跳过针对完整对局的 `inspect`。
+
 ### 两层交叉示例
 
 以下内容是可合入地图的 INI 片段。示例使用 `[Map]` 中的 `Size=0,0,32,32` 坐标范围。先在地图中铺好两侧的通路和落脚地形，再把片段追加到地图文件中。若编辑器导出时不保留自定义节，请在导出后添加。

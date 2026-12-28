@@ -4728,6 +4728,24 @@ class MapObservationTests(unittest.TestCase):
                 self.change = lambda manifest, change=change: change(manifest['observations']['frames'])
                 self.assertEqual(self.run_capture()['status'], 'INVALID')
 
+    def test_bridge_deck_navigation_keeps_height_and_rejects_malformed_targets(self):
+        self.scripted_profile()
+        deck = {'rx': 32, 'ry': 32, 'level': 12}
+        actor = self.actor_frames[1][0]
+        actor['nav'] = {'Deck': deck}
+        report = self.run_capture()
+        self.assertEqual(report['status'], 'VALID', report['errors'])
+        row = report['capture']['observations']['frames'][1]['actors'][0]
+        self.assertEqual(row['nav'], {'Deck': deck})
+        for level in (4, 127):
+            observation._target_reference({'Deck': dict(deck, level=level)}, 'nav', navigation=True)
+        for payload in ({'rx': 32, 'ry': 32}, dict(deck, level=3), dict(deck, level=128),
+                        dict(deck, level=True), dict(deck, rx=-1), dict(deck, extra=1)):
+            with self.subTest(payload=payload), self.assertRaises(ValidationError):
+                observation._target_reference({'Deck': payload}, 'nav', navigation=True)
+        with self.assertRaises(ValidationError):
+            observation._target_reference({'Deck': deck}, 'target')
+
     def test_allocated_terrain_and_explicit_unavailable_navigation_are_retained(self):
         self.scripted_profile()
         allocated = {'cell': [87, 53], 'allocated': True, 'final_tile_index': 700,
