@@ -220,7 +220,7 @@ pub(crate) fn unit_fire_update_tail(
     } else {
         UnitFireOutcome::NoTarget
     };
-    if is_gattling {
+    let value_after = if is_gattling {
         match unit_fire_tail(outcome) {
             StageCall::Increase => gattling_increase(
                 entities,
@@ -254,8 +254,12 @@ pub(crate) fn unit_fire_update_tail(
                 effects,
             ),
         }
-    }
-    if entities.get(id).is_some() && unit_turret_anim_advances(is_gattling, outcome, entities.gattling(id).value())
+        entities.gattling(id).value()
+    } else {
+        // Ordinary turrets advance on the firing outcome alone.
+        0
+    };
+    if unit_turret_anim_advances(is_gattling, outcome, value_after)
         && let Some(counter) = entities.turret_anim_frame_mut(id)
     {
         counter.advance();
