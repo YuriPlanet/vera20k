@@ -1822,7 +1822,12 @@ pub(crate) fn think_keeping(
         .and_then(|reach| reach_cell(sim, reach, rally_goal, 6))
         .unwrap_or(rally_goal);
     let rally = orders.snap_rally_cell(rally, home_reach);
-    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true) {
+    let rally = if tuning.next_gen && bridges::transit(sim, rally) {
+        home_reach.and_then(|r| reach_cell(sim, r, view.base_center, 6))
+            .unwrap_or(view.base_center)
+    } else { rally };
+    if distance_sq(rally, state.rally) > 16 || orders.blocks_ground_cell(state.rally, true)
+        || (tuning.next_gen && bridges::transit(sim,state.rally)) {
         state.rally = rally;
     }
     // Keep the post's local rally separate from the army's common rally.

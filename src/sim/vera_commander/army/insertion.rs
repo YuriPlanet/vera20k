@@ -198,20 +198,13 @@ fn approach(
             {
                 continue;
             }
-            if air
-                && v.contacts().any(|enemy| {
-                    p.get(enemy.type_id).is_some_and(|g| {
-                        (g.hits_air()
-                            && distance_to_way_sq(enemy.cell, u.cell, at)
-                                <= (g.air_range.clamp(1, 64) + 3).pow(2))
-                            || (g.ground_range > 0
-                                && distance_sq(enemy.cell, at)
-                                    <= (g.ground_range.min(64) + 2).pow(2))
-                            || (g.detect_disguise
-                                && distance_to_way_sq(enemy.cell, at, e.cell) <= 81)
-                    })
-                })
-            {
+            if air && (!transports::clear_leg(v,p,u.cell,at)
+                || v.contacts().any(|enemy| staging::contact_range(enemy,p,true,false)
+                    .is_some_and(|r| r > 0 && distance_sq(enemy.cell,at) <= (r.min(64)+3).pow(2)))) {
+                continue;
+            }
+            if air && v.contacts().any(|enemy| p.get(enemy.type_id).is_some_and(|g|
+                g.detect_disguise && distance_to_way_sq(enemy.cell, at, e.cell) <= 81)) {
                 continue;
             }
             let key = (distance_sq(e.cell, at), distance_sq(u.cell, at), at);
@@ -405,7 +398,10 @@ pub(super) fn manage_raids(
             .is_some_and(|c| c.passengers().contains(&r.passenger));
         if r.boarded && !aboard {
             if rider.is_some() {
-                o.move_to(s, &[u], v.base_center);
+                if !p.get(u.type_id).is_some_and(|p| p.flies)
+                    || transports::return_leg(v,p,u.cell,v.base_center) {
+                    o.move_to(s, &[u], v.base_center);
+                }
                 o.hold(u.id);
                 if !r.spy
                     && let Some(w) = rider
@@ -464,6 +460,9 @@ pub(super) fn manage_raids(
             {
                 // A lift can be close across water. Let it reach the spy's
                 // shore before asking the passenger to walk to it.
+                if air && !transports::clear_leg(v, p, u.cell, w.cell) {
+                    continue;
+                }
                 if air && (distance_sq(w.cell, u.cell) > 25 || !unit_reaches(sim, p, w, u.cell, 1))
                 {
                     o.move_to_exact(s, u, w.cell);
@@ -517,6 +516,11 @@ pub(super) fn manage_raids(
                     o.unload(u.id);
                 }
                 send = true;
+            } else if air {
+                // approach() checked this exact corridor and the walk to the door.
+                // A second path search could send the spy over a different gun.
+                o.move_to_exact(s, u, at);
+                send = true;
             } else if let (Some(grid), Some(ty)) = (dangers, p.get(u.type_id)) {
                 let fire = grid.fire_at(p, ty);
                 if let Some(way) = route::find(
@@ -524,11 +528,11 @@ pub(super) fn manage_raids(
                     grid,
                     &fire,
                     i64::from(u.hp),
-                    if air { None } else { reach_of(sim, p, u) },
+                    reach_of(sim, p, u),
                     u.cell,
                     at,
                     &[],
-                ) && way.lost <= if air { 100 } else { 650 }
+                ) && way.lost <= 650
                 {
                     o.move_to_exact(s, u, way.next_from(u.cell, 2).unwrap_or(at));
                     send = true;
@@ -543,7 +547,20 @@ pub(super) fn manage_raids(
                 s.insertion_retry = frame.saturating_add(450);
             }
             // Keep control until the passenger is safely back on land.
-            tech_rides::return_passenger(sim, v, p, u, s, o, age > 3000);
+            if air && !transports::return_leg(v,p,u.cell,v.base_center) {
+                let turn = dangers.and_then(|grid| {
+                    let fire = grid.fire_at(p,p.get(u.type_id)?);
+                    route::find(sim,grid,&fire,i64::from(u.hp),None,u.cell,v.base_center,&[])
+                }).and_then(|way|way.next_from(u.cell,2));
+                if let Some(at) = turn.filter(|&at|transports::return_leg(v,p,u.cell,at)) {
+                    o.move_to_exact(s,u,at);
+                } else if u.mission == Some(MissionType::Move) {
+                    o.push([Command::Stop {entity_id:u.id}]);
+                    s.orders.remove(&u.id);
+                }
+            } else {
+                tech_rides::return_passenger(sim, v, p, u, s, o, age > 3000);
+            }
             r.target = 0;
         }
         s.insertions.push(r);
@@ -570,7 +587,7 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
          [InfantryTypes]\n0=ENGINEER\n1=AGENT\n\
          [AGENT]\nStrength=80\nSize=1\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
          [ENGINEER]\nStrength=75\nEngineer=yes\n\
-         [BuildingTypes]\n0=WAR\n1=GUARD\n[GUARD]\nStrength=500\nPrimary=Gun\n[Gun]\nRange=14\nDamage=50\nROF=35\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [BuildingTypes]\n0=WAR\n1=GUARD\n[GUARD]\nStrength=500\nPrimary=Gun\n[Gun]\nRange=14\nDamage=50\nROF=35\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\nAA=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [WAR]\nStrength=1000\nCapturable=yes\nSpyable=yes\nCost=2000\nFactory=UnitType\n",
     )).unwrap();
     let tuning = BrainTuning {
@@ -906,6 +923,14 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
             e.cell
         ) <= 9
     );
+    // Both endpoints are outside the screen. The corridor is not.
+    let shield = Seen {cell:(30,30),type_id:sim.interner().get("GUARD").unwrap(),..e.clone()};
+    let old = std::mem::replace(&mut v.seen,vec![shield]);
+    assert!(!transports::clear_leg(&v,&p,(5,30),(55,30)));
+    assert!(transports::clear_leg(&v,&p,(5,5),(55,5)));
+    v.seen[0].type_id=old[0].type_id;
+    assert!(transports::clear_leg(&v,&p,(5,30),(55,30)));
+    v.seen=old;
     // A transport with an overdue passenger must still complete the trip
     // home. A subsequent return of the target cannot restart the raid.
     let owner = v.owner;

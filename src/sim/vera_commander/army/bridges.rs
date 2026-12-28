@@ -47,11 +47,15 @@ pub(super) fn deck_of(sim: &Simulation, cell: (u16, u16)) -> Vec<(u16, u16)> {
 
 // A high bridge has a separate deck. Only a solid low span between
 // distinct water components can open a new sea route.
-fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
+pub(super) fn low_span(sim: &Simulation, cell: (u16, u16)) -> bool {
     // The direction metadata survives collapse. Read the live overlay,
     // just as the damage dispatcher does for both ordinary bridge families.
     let overlay = sim.overlay_grid().and_then(|grid| grid.cell(cell.0, cell.1).overlay_id);
     standing_span(overlay)
+}
+
+pub(super) fn transit(sim: &Simulation, cell: (u16,u16)) -> bool {
+    low_span(sim, cell) || deck_at(sim, cell)
 }
 
 fn standing_span(overlay: Option<u16>) -> bool {

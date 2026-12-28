@@ -1244,7 +1244,7 @@ fn landing_cell(
 const LIFTS_MOST: usize = 3;
 const MIN_TEAM_LIFTS: usize = 2;
 const DROP_LOSS: i64 = 500;
-const DROP_NEAR: i32 = 8;
+const DROP_NEAR: i32 = 16;
 const DROP_KILL_FRAMES: i64 = 1200;
 const DROP_TARGETS: usize = 10;
 const DROP_LEG_FRAMES: u32 = 1800;
@@ -1714,6 +1714,7 @@ fn first_viable_drop_target(
     for &(_, id, cell, type_id) in targets.iter().take(DROP_TARGETS) {
         let Some(landing) = drop_landing_excluding(
             sim,
+            view,
             rules,
             memory,
             profiles,
@@ -1744,8 +1745,8 @@ fn first_viable_drop_target(
                 landing,
                 fails,
             )
-            .is_some(),
-            _ => true,
+            .is_some_and(|(path,_)| clear_route(view, profiles, from, &path, landing)),
+            _ => clear_leg(view, profiles, from, landing),
         };
         if safe_way {
             return Some((id, cell, type_id, landing));
@@ -1811,6 +1812,7 @@ fn choose_team_mission(
         for _ in 0..lift_origins.len() {
             let landing = drop_landing_excluding(
                 sim,
+                view,
                 rules,
                 memory,
                 profiles,
@@ -1859,17 +1861,18 @@ fn choose_team_mission(
                         landing,
                         fails,
                     ) {
-                        Some((turns, lost)) => {
+                        Some((turns, lost)) if clear_route(view, profiles, from, &turns, landing) => {
                             worst_lost = worst_lost.max(lost);
                             routes.push(turns);
                         }
-                        None => {
+                        _ => {
                             route_ok = false;
                             break;
                         }
                     }
                 }
-                _ => routes.push(vec![landing]),
+                _ if clear_leg(view, profiles, from, landing) => routes.push(vec![landing]),
+                _ => { route_ok = false; break; }
             }
         }
         if !route_ok {
@@ -1893,6 +1896,33 @@ fn choose_team_mission(
     }
     best.map(|(_, mission)| mission)
 }
+
+// A low expected loss on a long route can hide one fatal crossing.
+// Validate the exact segments the lift will fly, including shortcuts.
+pub(super) fn clear_leg(view: &View, profiles: &Profiles, from: (u16,u16), to: (u16,u16)) -> bool {
+    !view.contacts().any(|e| staging::contact_range(e,profiles,false,true)
+        .is_some_and(|r| r>0 && distance_to_way_sq(e.cell, from, to) <= (r.min(64)+3).pow(2)))
+}
+
+// An ambush can start on top of the lift. Then allow an escape leg
+// only if it opens distance immediately and crosses no new screen.
+pub(super) fn return_leg(view:&View, profiles:&Profiles, from:(u16,u16), to:(u16,u16)) -> bool {
+    view.contacts().all(|e| {
+        let Some(r) = staging::contact_range(e,profiles,false,true).filter(|&r|r>0) else {return true};
+        let d = distance_sq(e.cell,from);
+        let near = distance_to_way_sq(e.cell,from,to);
+        near > (r.min(64)+3).pow(2) || (near >= d && distance_sq(e.cell,to) > d)
+    })
+}
+
+fn clear_route(view: &View, profiles: &Profiles, mut from: (u16,u16), turns: &[(u16,u16)], end: (u16,u16)) -> bool {
+    turns.iter().chain([&end]).all(|&to| {
+        let clear = clear_leg(view, profiles, from, to);
+        from = to;
+        clear
+    })
+}
+
 
 /// Live enemy anti-aircraft DPS visible near `cell` (fair vision only).
 fn live_aa_near(view: &View, profiles: &Profiles, lift_profile: &Profile, cell: (u16, u16)) -> i64 {
@@ -2140,7 +2170,9 @@ pub(super) fn air_drops(
                         }
                         if passengers.is_empty() && since > 240 && distance_sq(lift.cell, spot) > 4
                         {
-                            orders.move_to(state, &[lift], spot);
+                            if return_leg(view, profiles, lift.cell, spot) {
+                                orders.move_to_exact(state, lift, spot);
+                            }
                         } else {
                             orders.hold(lift.id);
                         }
@@ -2170,7 +2202,10 @@ pub(super) fn air_drops(
                         live_aa_near(view, profiles, lift_p, lift.cell) * 90 / 1000
                             >= i64::from(lift.hp.max(1))
                     });
-                if fatal_landing_aa || fatal_ambush_aa {
+                let unsafe_pad = !clear_leg(view, profiles, drop.landing, drop.landing)
+                    || view.contacts().any(|e| staging::contact_range(e,profiles,true,false).is_some_and(|r|
+                        r > 0 && distance_sq(e.cell, drop.landing) <= (r.min(64)+3).pow(2)));
+                if unsafe_pad || fatal_landing_aa || fatal_ambush_aa {
                     let aa_spot = if fatal_landing_aa {
                         drop.landing
                     } else {
@@ -2224,7 +2259,11 @@ pub(super) fn air_drops(
                         state.drops[index].turns = turns;
                         state.drops[index].frame = frame;
                     }
-                    orders.move_to(state, &[lift], turn);
+                    if clear_leg(view, profiles, lift.cell, turn) {
+                        orders.move_to_exact(state, lift, turn);
+                    } else {
+                        leg = Leg::Returning;
+                    }
                 }
             }
             Leg::Landing => {
@@ -2260,8 +2299,27 @@ pub(super) fn air_drops(
                         orders.unload(lift.id);
                     }
                 } else {
-                    orders.move_to(state, &[lift], spot);
+                    if return_leg(view, profiles, lift.cell, spot) {
+                        orders.move_to_exact(state, lift, spot);
+                    } else if let (Some(grid), Some(ty)) = (dangers, profiles.get(lift.type_id)) {
+                        let fire = grid.fire_at(profiles, ty);
+                        if let Some(way) = route::find(sim, grid, &fire, i64::from(lift.hp), None, lift.cell, spot, &[]) {
+                            let turn = way.next_from(lift.cell, 2).unwrap_or(spot);
+                            if return_leg(view, profiles, lift.cell, turn) {
+                                orders.move_to_exact(state, lift, turn);
+                            }
+                        }
+                    }
                 }
+            }
+        }
+        if leg == Leg::Returning && drop.leg == Leg::Crossing {
+            // Cancel the outgoing move immediately, even if home is blocked.
+            if return_leg(view, profiles, lift.cell, spot) {
+                orders.move_to_exact(state, lift, spot);
+            } else {
+                orders.push([Command::Stop { entity_id: lift.id }]);
+                state.orders.remove(&lift.id);
             }
         }
         if leg != drop.leg {
@@ -2578,6 +2636,7 @@ pub(super) fn air_drops(
                 }
                 let landing = drop_landing_excluding(
                     sim,
+                    view,
                     rules,
                     memory,
                     profiles,
@@ -2639,7 +2698,9 @@ pub(super) fn air_drops(
         }
         let spot = pad_for(lift.id);
         if distance_sq(lift.cell, spot) > 4 {
-            orders.move_to(state, &[*lift], spot);
+            if return_leg(view, profiles, lift.cell, spot) {
+                orders.move_to_exact(state, lift, spot);
+            }
         }
     }
 
@@ -2772,6 +2833,7 @@ pub(super) fn air_drops(
 /// with the fewest enemy units and defenses near, the nearer the better.
 fn drop_landing_excluding(
     sim: &Simulation,
+    view: &View,
     rules: &RuleSet,
     memory: &Memory,
     profiles: &Profiles,
@@ -2805,6 +2867,15 @@ fn drop_landing_excluding(
             dx >= -w && dx <= w && dy >= -h && dy <= h
         })
     };
+    // Check the disembarking squad as well as its lift. Cache nearby
+    // weapons once per search, including members of grouped contacts.
+    let guns: Vec<_> = view.contacts().filter_map(|e| {
+        let r = staging::contact_range(e,profiles,true,true)?.min(64);
+        if r<=0 { return None; }
+        let r = r+3;
+        (r > 0 && distance_sq(e.cell, target) <= (r + 2 * DROP_NEAR).pow(2))
+            .then_some((e.cell, r * r))
+    }).collect();
     let mut best: Option<(i64, (u16, u16))> = None;
     for r in 2..=DROP_NEAR {
         for dy in -r..=r {
@@ -2820,6 +2891,7 @@ fn drop_landing_excluding(
                 let cell = (x as u16, y as u16);
                 if map.zone_at(cell.0, cell.1, MovementLayer::Ground) != reach.component
                     || on_building(cell)
+                    || guns.iter().any(|&(at,r2)| distance_sq(cell,at) <= r2)
                     || exclude.iter().any(|&other| distance_sq(other, cell) < 4)
                 {
                     continue;

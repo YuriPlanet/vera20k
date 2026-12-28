@@ -16,11 +16,35 @@ pub(super) fn column(
     let ground = |u: &&Own| !u.airborne && matches!(u.kind, Kind::Infantry | Kind::Vehicle);
     let mut line: Vec<_> = units.iter().copied().filter(ground)
         .filter(|u| !orders.held(u.id) && !u.docked && !u.deployed).collect();
+    if tuning.next_gen && state.mode != Mode::Retreat && line.len() >= 6 {
+        // Keep the deck moving. Queue only the rear of the approaching
+        // column, never units already on a bridge or exchanging fire.
+        let deck: Vec<_> = line.iter().filter(|u| bridges::transit(sim,u.cell)).map(|u|u.cell).collect();
+        if deck.len() >= 4 {
+            let mut waiting: Vec<_> = line.iter().filter_map(|u| {
+                if orders.firing(u.id) || bridges::transit(sim,u.cell) {return None;}
+                let d = deck.iter().filter(|&&p| distance_to_way_sq(p,u.cell,step)<=9
+                    && distance_sq(p,step)<distance_sq(u.cell,step))
+                    .map(|&p| distance_sq(p,u.cell)).min()?;
+                (d<=144).then_some((d,u.id,*u))
+            }).collect();
+            waiting.sort_by_key(|&(d,id,_)|(d,id));
+            for (_,_,u) in waiting.into_iter().skip(6usize.saturating_sub(deck.len())) {
+                if matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove)) {
+                    orders.push([Command::Stop{entity_id:u.id}]);
+                    state.orders.remove(&u.id);
+                }
+                orders.hold(u.id);
+            }
+            line.retain(|u|!orders.held(u.id));
+        }
+    }
     let center = centroid(&line).unwrap_or(step);
     if !tuning.next_gen || !tuning.group_forces || line.len() < 5
         || distance_sq(center, step) <= 4
     {
-        orders.march(state, units, step, tuning.next_gen);
+        let free: Vec<_> = units.iter().copied().filter(|u|!orders.held(u.id)).collect();
+        orders.march(state, &free, step, tuning.next_gen);
         return;
     }
     let dx = i64::from(step.0) - i64::from(center.0);
@@ -34,6 +58,7 @@ pub(super) fn column(
         // place() points from its anchor to the second argument.
         let at = place(step, center, 0, -side);
         let goal = if at != step && distance_sq(at, step) <= tuning.leash.saturating_pow(2)
+            && !bridges::transit(sim, at)
             && !orders.blocks_ground_cell(at, u.kind == Kind::Infantry)
             && !dangers.is_some_and(|d| d.defended(at))
             && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, at, 0))
@@ -199,6 +224,13 @@ fn close_ranks(
         if orders.held(u.id) || u.docked || u.deployed || u.deploy_transitioning {
             continue;
         }
+        if !u.airborne && bridges::transit(sim,u.cell) {
+            // Even the leading rank must clear a crossing before waiting.
+            if !orders.firing(u.id) && !bridges::transit(sim,state.step) {
+                orders.march(state, &[u], state.step, true);
+            }
+            continue;
+        }
         let Some(rank) = role(u) else { continue };
         let (mut depth, offset) = packed_slot(&sizes, rank, ranks[rank]);
         if u.airborne {
@@ -216,6 +248,7 @@ fn close_ranks(
         let goal = goal
             .filter(|&cell| {
                 (!u.airborne || air_slot_in_play(sim, view, cell))
+                    && (u.airborne || !bridges::transit(sim,cell))
                     && safe(cell, 1)
                     && !orders.blocks_ground_cell(cell, false)
                     && occupied.insert(cell)
