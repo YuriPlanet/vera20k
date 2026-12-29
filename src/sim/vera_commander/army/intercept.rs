@@ -123,6 +123,13 @@ pub(super) fn local<'a>(
         if !foot && patrols >= 2 {
             continue;
         }
+        // A crush must reach this exact cell. A redirected attack-move
+        // would also go uncounted against the patrol limit. Tanks already
+        // in range can still fire without entering the building.
+        let blocked = orders.blocks_ground_cell(enemy.cell, false);
+        if foot && blocked {
+            continue;
+        }
         let home = !foot
             && view.own.iter().any(|b| {
                 b.kind.building()
@@ -158,7 +165,7 @@ pub(super) fn local<'a>(
                 orders.move_to_exact(state, tank, enemy.cell);
             } else {
                 let close = tactics::can_fire_now(sim, rules, tank.id, enemy.id);
-                if (!close && (!home || d <= hull.ground_range.pow(2)))
+                if (!close && (blocked || !home || d <= hull.ground_range.pow(2)))
                     || hull.rate_vs(target) <= 0
                     || hull.vs_ground[target.armor] <= 0
                     || (!close && covered(view, profiles, hull, enemy))

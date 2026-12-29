@@ -1839,3 +1839,44 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });
     assert_eq!(decide(&v, false), Some((ATTACK_MOVE, cell_key((21,10)))));
 }
+
+#[test]
+fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
+    for blocked in [false, true] {
+        let mut f = Field::new();
+        let mut tanks = Vec::new();
+        for y in 9..=12 {
+            let id = f.sim.spawn_object("TANK", "Americans", 10, y, 0, &f.rules).unwrap();
+            tanks.push(Own { cell: (10, y), ..f.tank(id) });
+        }
+        // Model a sighting at a blocked cell without putting the miner
+        // and building on top of one another in the live occupancy grid.
+        let x = if blocked { 22 } else { 21 };
+        let miner = f.sim.spawn_object("MINER", "Russians", x, 10, 0, &f.rules).unwrap();
+        let mut v = huts_view(900, tanks, vec![]);
+        v.owner = f.key("Americans");
+        v.enemies = vec![f.key("Russians")];
+        v.seen = vec![f.enemy(miner, "MINER", (21, 10), 700)];
+        v.own.push(Own {
+            type_id: f.key("REF"),
+            kind: Kind::Building,
+            ..engineer_at(100, (17, 10))
+        });
+        if blocked {
+            // The reported cell now has a friendly building on it.
+            f.sim.spawn_object("SHED", "Americans", 21, 10, 0, &f.rules).unwrap();
+        }
+        let avoid = StructureAvoidance::new(&f.sim, &f.rules, &v, &f.profiles);
+        let mut orders = Orders::new(v.owner, 900, 900).with_structure_avoidance(avoid);
+        assert_eq!(orders.blocks_ground_cell((21, 10), false), blocked);
+        let spare: Vec<_> = v.own[..4].iter().collect();
+        let mut state = ArmyState::default();
+        let sent = intercept::local(
+            &f.sim, &f.rules, &v, &f.profiles, &mut state, &mut orders, &spare,
+        );
+        let issued = orders.groups().iter().flatten().count();
+        assert_eq!(issued, if blocked { 0 } else { 2 });
+        assert_eq!(sent.len(), issued);
+        assert!(sent.iter().all(|unit| orders.held(unit.id)));
+    }
+}
