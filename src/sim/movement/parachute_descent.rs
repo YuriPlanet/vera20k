@@ -218,12 +218,12 @@ impl crate::sim::world::Simulation {
                 )
             })
         {
-            // The custom landing is Phobos' hook: with the switch off no
-            // type resolves here and the stock arm below deals current Health.
+            // The custom landing is Phobos' hook: without it no type
+            // resolves here and the stock arm below deals current Health.
             let object_type = self
                 .interner
                 .object_type(type_ref, rules)
-                .filter(|_| rules.phobos());
+                .filter(|_| rules.reads_falling_down_damage());
             let custom = object_type.is_some();
             let object_type = object_type.map(|object_type| {
                 (

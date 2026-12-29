@@ -1111,3 +1111,58 @@ fn custom_falling_damage_allow_emp_no_keeps_the_stock_death() {
         false,
     );
 }
+
+/// The clients' Phobos has no hook in the landing `0x005F402B`: a bomb dies of
+/// its whole health with no escape, whatever `FallingDownDamage=` says.
+#[test]
+fn a_tank_that_falls_with_a_bridge_dies_with_its_crew_in_a_recording() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let tank = EXTRA
+        .replacen("[General]\n", "[General]\nPhobos=yes\nCrewEscape=100%\n", 1)
+        .replace("Passengers=5\nSizeLimit=2\n", "");
+    let sturdy = tank.replace(
+        "[CombatDamage]\n",
+        "[CombatDamage]\nFallingDownDamage=10%\n",
+    );
+    for (extra, ordinary) in [(&tank, (false, 1)), (&sturdy, (true, 0))] {
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            let (mut sim, mut rules, _) =
+                super::entry_test_fixture::fixture_with_rules_and_fixed_art(
+                    extra,
+                    &IniFile::from_str(ART),
+                );
+            for name in ["DROPWAKE", "DROPSMALL", "DROPLARGE", "DROPBOOM"] {
+                rules.bind_anim_frame_count_for_test(name, 40);
+            }
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            assert!(rules.phobos());
+            houses(&mut sim);
+            let id = sim
+                .spawn_object("TRANSPORT", "Americans", CELL.0, CELL.1, 0, &rules)
+                .unwrap();
+            put_on_deck(&mut sim, &rules, id, false);
+            remove_deck(&mut sim);
+            blow_up_bridge_cell_fallout(
+                &mut sim,
+                &rules,
+                CELL.0,
+                CELL.1,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+            for _ in 0..60 {
+                sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+            }
+            let lives = sim.substrate.entities.contains(id);
+            let others = sim.substrate.entities.keys_sorted().len() - usize::from(lives);
+            let expected = if client.is_none() {
+                ordinary
+            } else {
+                (false, 0)
+            };
+            assert_eq!((lives, others), expected, "{client:?}");
+        }
+    }
+}

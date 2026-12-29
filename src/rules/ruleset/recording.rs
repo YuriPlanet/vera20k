@@ -214,6 +214,13 @@ impl RuleSet {
         f64::from((percent / 0.01) as f32 * 0.01_f32)
     }
 
+    /// Whether a fall that ends as a bomb, as when a bridge collapses, takes
+    /// `FallingDownDamage=`. The original (`0x005F402B`) and the clients'
+    /// Phobos take the object's whole health, and its crew does not escape.
+    pub fn reads_falling_down_damage(&self) -> bool {
+        self.newer_phobos()
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.
