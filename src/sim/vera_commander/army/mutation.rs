@@ -1,5 +1,6 @@
 //! Turn a cheap infantry batch into grinder income in a quiet, cash-poor base.
 use super::*;
+use super::jobs::Job;
 use crate::rules::superweapon_type::SuperWeaponKind;
 use crate::sim::commander_bridge::PlayerBuildRoster;
 use crate::sim::commander_state::{COLLECT_MUTANTS, MUTATION_TIMEOUT, STAGE_MUTATION};
@@ -270,8 +271,7 @@ fn reserve_recruit(u: &mut Own, state: &mut ArmyState, orders: &mut Orders<'_>, 
     state.orders.insert(u.id, LastOrder {
         kind: RESERVE_RECRUIT, target: 0, frame,
     });
-    orders.hold(u.id);
-    u.in_team = true;
+    orders.dedicate(u, Job::Conversion);
 }
 
 pub(crate) fn manage(
@@ -356,7 +356,7 @@ pub(crate) fn manage(
     // keeps its own trip, even when training the next batch has started.
     // A grinder can take the whole group at once.
     for u in &mut view.own {
-        if u.type_id != output {
+        if u.type_id != output || !orders.jobs.accepts(u.id, Job::Recycling) {
             continue;
         }
         let trip = state.orders.get(&u.id).copied().filter(|l| l.kind == RETURN_PRODUCT);
@@ -396,8 +396,7 @@ pub(crate) fn manage(
                 last.kind = RETURN_PRODUCT;
             }
         }
-        orders.hold(u.id);
-        u.in_team = true;
+        orders.dedicate(u, Job::Recycling);
     }
     if state.strategy.approach == Approach::LastStand {
         return None;
@@ -457,7 +456,7 @@ pub(crate) fn manage(
             });
         if rebuilding && !threatened(view, profiles, c) {
             for u in &mut view.own {
-                if reserved.contains_key(&u.id) && eligible(u)
+                if reserved.contains_key(&u.id) && eligible(u) && orders.jobs.accepts(u.id, Job::Conversion)
                     && bio_reactors::unassigned(state, u) && !state.wave.contains(&u.id)
                 {
                     if site.kind == STAGE_MUTATION {
@@ -514,7 +513,7 @@ pub(crate) fn manage(
         .own
         .iter()
         .filter(|u| {
-            eligible(u)
+            eligible(u) && orders.jobs.accepts(u.id, Job::Conversion)
                 && !state.wave.contains(&u.id)
                 && bio_reactors::unassigned(state, u)
                 && (reserved.contains_key(&u.id)
@@ -636,8 +635,7 @@ pub(crate) fn manage(
                     o.frame = frame;
                 }
                 state.orders.insert(u.id, o);
-                u.in_team = true;
-                orders.hold(u.id);
+                orders.dedicate(u, Job::Conversion);
             } else {
                 if old.is_some() {
                     orders.push([Command::Scatter { entity_id: u.id }]);
@@ -676,6 +674,7 @@ pub(crate) fn manage(
             .filter(|u| {
                 !u.in_team
                     && !u.on_bridge
+                    && orders.jobs.accepts(u.id, Job::Conversion)
                     && ty(u).is_some_and(|t| t.slaved)
                     && profiles.get(u.type_id).is_some_and(affected)
                     && distance_sq(u.cell, home) <= 32 * 32
@@ -787,8 +786,7 @@ pub(crate) fn manage(
         orders.launch_super_weapon(weapon, aim);
         for u in &mut view.own {
             if group.contains(&u.id) && area.covers(aim, u.cell) {
-                orders.hold(u.id);
-                u.in_team = true;
+                orders.dedicate(u, Job::Conversion);
             }
         }
         state.orders.insert(
@@ -869,8 +867,7 @@ pub(crate) fn manage(
         if cells.contains(&u.cell) {
             reserve_recruit(u, state, orders, frame);
         } else {
-            orders.hold(u.id);
-            u.in_team = true;
+            orders.dedicate(u, Job::Conversion);
         }
     }
     (group.len() < capacity).then_some(recruit).flatten()

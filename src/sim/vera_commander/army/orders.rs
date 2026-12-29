@@ -43,6 +43,7 @@ pub(crate) struct Orders<'a> {
     frame: u32,
     commander_control: bool,
     avoid: Option<StructureAvoidance<'a>>,
+    pub(super) jobs: super::jobs::Jobs,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -60,6 +61,7 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),

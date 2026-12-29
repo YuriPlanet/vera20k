@@ -1139,6 +1139,9 @@ fn think_with_cache(
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
+    if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
+        orders.begin_jobs(&state.army, &view);
+    }
     // Reserve conversion recruits before routine recycling and guard
     // selection. A wounded recruit has the same conversion value.
     let batch = if plans_strategy && tuning.multi_tactics {
