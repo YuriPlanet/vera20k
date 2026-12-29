@@ -369,7 +369,7 @@ fn stated_sizes_are_bounded_and_checked() {
     // The settings, the map and the statistics.
     for (at, part, limit) in [
         (1084, "settings", 262_144),
-        (1088, "map", 33_554_432),
+        (1088, "map", 8_388_608),
         (1092, "statistics", 8_388_608),
     ] {
         assert_eq!(

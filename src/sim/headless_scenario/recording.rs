@@ -12,6 +12,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 
 use super::{HeadlessLaunch, HeadlessScenario, SIM_TICK_MS, ScenarioPlugins, load_map_with_inputs};
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+use crate::map::ext_module_pack;
+use crate::map::map_file::MapFile;
 use crate::map::source::{LoadedMap, LoadedMapSource};
 use crate::rules::personal_rules::PersonalRules;
 use crate::rules::recording_rules::RecordingRules;
@@ -44,6 +46,12 @@ const SAVE_GAME_EVENT: u8 = 0x1d;
 /// `RuleSet::client_opening_ids` was measured on matches of two. With more
 /// players the first objects could have other IDs.
 const PLAYERS: usize = 2;
+
+/// How long an order that misses its object still points to a wrong start: in
+/// every recording tried, all orders of these frames found theirs. Later, and
+/// sooner in a match without bases, the two matches may just have drifted
+/// apart, which [`RecordingRun`] counts.
+const OPENING_FRAMES: u32 = 400;
 
 /// What a played recording did.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
@@ -92,6 +100,7 @@ fn load_recording(
     recording: &Recording,
 ) -> Result<HeadlessScenario> {
     let launch = launch(recording)?;
+    let map = map(recording)?;
     ensure!(
         crate::util::ra2_launch::enabled() == recording.settings.ra2_mode,
         "the game was started in the other Red Alert 2 mode"
@@ -110,16 +119,6 @@ fn load_recording(
             });
     // The clients always run Phobos.
     assets.set_phobos_setting(PhobosSetting::On);
-    let map = LoadedMap {
-        map: crate::map::map_file::MapFile::from_bytes(&recording.map)
-            .context("read the recording's map")?,
-        source: LoadedMapSource::Loose {
-            path: MAP_FILE.into(),
-            payload_len: recording.map.len(),
-            source_sha256: crate::util::sha256::sha256_hex(&recording.map),
-            cache_lease: Default::default(),
-        },
-    };
     let mut scenario = load_map_with_inputs(
         plugins,
         map,
@@ -142,6 +141,35 @@ fn load_recording(
         .simulation
         .install_network_timing(MAX_AHEAD);
     Ok(scenario)
+}
+
+/// The map as the recording holds it. An `[#include]` or `$Include=` in it is
+/// not followed: the other file's text is not in the recording.
+fn map(recording: &Recording) -> Result<LoadedMap> {
+    let map = MapFile::from_bytes(&recording.map).context("read the recording's map")?;
+    // Only VERA runs these, so the recorded match went on without them.
+    if let Some(section) = [
+        ext_module_pack::SECTION,
+        ext_module_pack::RULES_PACK,
+        ext_module_pack::UI_PACK,
+    ]
+    .into_iter()
+    .find(|section| map.ini.section(section).is_some())
+    {
+        anyhow::bail!(
+            "the recording's map has [{section}], a VERA extension module, \
+             which the CnCNet client did not run"
+        );
+    }
+    Ok(LoadedMap {
+        map,
+        source: LoadedMapSource::Loose {
+            path: MAP_FILE.into(),
+            payload_len: recording.map.len(),
+            source_sha256: crate::util::sha256::sha256_hex(&recording.map),
+            cache_lease: Default::default(),
+        },
+    })
 }
 
 /// The recorded settings as a launch, or the reason they cannot be played.
@@ -284,10 +312,10 @@ struct RecordingPlayback<'a> {
     run: RecordingRun,
 }
 
-/// The orders whose object must be there and be the player's: all before the
-/// first production, and each player's first. Nothing but a wrong start can
-/// make those miss. A start whose IDs are off by a few would otherwise give
-/// them to some other object.
+/// The orders whose object must be there and be the player's: in the first
+/// [`OPENING_FRAMES`], all before the first production and each player's first.
+/// If one misses, most likely the start was wrong. A start whose IDs are off
+/// by a few would otherwise give them to some other object.
 #[derive(Default)]
 struct Opening {
     produced: bool,
@@ -295,12 +323,12 @@ struct Opening {
 }
 
 impl Opening {
-    fn covers(&mut self, house: i8) -> bool {
+    fn covers(&mut self, frame: u32, house: i8) -> bool {
         let first = !self.seen.contains(&house);
         if first {
             self.seen.push(house);
         }
-        first || !self.produced
+        frame < OPENING_FRAMES && (first || !self.produced)
     }
 }
 
@@ -370,7 +398,7 @@ fn orders(
         let named = objects.resolve(&mut order);
         if named != Named::Nothing {
             run.object_orders += 1;
-            if opening.covers(house) {
+            if opening.covers(frame, house) {
                 let wrong = match named {
                     Named::Unknown => Some("an object this match does not have"),
                     Named::Foreign => Some("an object of another player in this match"),
@@ -378,7 +406,7 @@ fn orders(
                 };
                 if let Some(wrong) = wrong {
                     anyhow::bail!(
-                        "the match does not start as the recorded one did: \
+                        "the match most likely did not start as the recorded one: \
                          in frame {frame} player {house} orders {wrong}"
                     );
                 }

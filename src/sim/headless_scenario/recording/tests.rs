@@ -209,15 +209,51 @@ fn a_match_that_cannot_be_reproduced_is_refused_by_name() {
     launch(&recording).unwrap();
 }
 
-/// One frame's orders, as playback hands them to the match.
+/// The client never ran the modules only VERA reads from a map.
+#[test]
+fn a_recorded_map_with_vera_modules_is_refused_by_name() {
+    const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
+    let played = |more: &str| {
+        let mut recording = recording();
+        recording.map = format!("{MAP}{more}").into();
+        let nowhere = Path::new("no-such-folder");
+        play_recording(&super::super::NoPlugins, nowhere, None, &recording)
+            .unwrap_err()
+            .to_string()
+    };
+    let mut missed = Vec::new();
+    for section in ["VeraWasm", "VeraWasmRulesPack", "VeraWasmUIPack"] {
+        let error = played(&format!("[{section}]\n1=c2VjcmV0\n"));
+        if !error.contains(&format!("[{section}]")) || error.contains("c2VjcmV0") {
+            missed.push((section, error));
+        }
+    }
+    assert_eq!(missed, []);
+    // Any other map gets as far as the client's files.
+    let plain = played("[Basic]\nName=Wasm\n");
+    assert!(plain.contains("cncnet.mix"), "{plain}");
+}
+
+/// One early frame's orders, as playback hands them to the match.
 fn sent(
     events: Vec<RecordedEvent>,
     objects: &RecordedObjects,
     opening: &mut Opening,
     run: &mut RecordingRun,
 ) -> Result<usize> {
+    sent_in(40, events, objects, opening, run)
+}
+
+fn sent_in(
+    frame: u32,
+    events: Vec<RecordedEvent>,
+    objects: &RecordedObjects,
+    opening: &mut Opening,
+    run: &mut RecordingRun,
+) -> Result<usize> {
     let record = RecordedFrame {
-        frame: 40,
+        frame,
         events,
         ..RecordedFrame::default()
     };
@@ -288,6 +324,31 @@ fn a_wrong_start_stops_playback() {
     assert_eq!(missed, []);
     let own = vec![deploy(0, MINE), deploy(1, THEIRS), produce()];
     assert_eq!(play(own), Ok(3));
+}
+
+/// A match without bases may never see a production. Once the opening is over,
+/// an order that misses its object says nothing about the start.
+#[test]
+fn a_late_miss_without_any_production_is_no_wrong_start() {
+    let (objects, mut opening) = (two_objects(), Opening::default());
+    let mut run = RecordingRun::default();
+    let mut play = |frame, id| {
+        sent_in(frame, vec![deploy(0, id)], &objects, &mut opening, &mut run)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(play(16, MINE), Ok(1));
+    for id in [THEIRS, NONE] {
+        let error = play(399, id).unwrap_err();
+        assert!(error.contains("in frame 399 player 0"), "{error}");
+    }
+    assert_eq!(play(400, THEIRS), Ok(1));
+    assert_eq!(play(9_000, NONE), Ok(0));
+    // Nor does a player's first order, when it comes that late.
+    let late = vec![deploy(1, MINE)];
+    let late = sent_in(9_001, late, &objects, &mut opening, &mut run);
+    assert_eq!(late.unwrap(), 1);
+    assert_eq!((run.unknown_objects, run.foreign_objects), (1, 2));
+    assert!(!run.orders_fit());
 }
 
 /// Later the two matches may differ. Such orders are counted, and only one

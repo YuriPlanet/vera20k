@@ -54,7 +54,8 @@ const MAX_FILE: usize = 256 << 20;
 /// The settings are parsed, and tiny sections grow a thousandfold in memory.
 /// Those seen so far stay under 5 KiB.
 const MAX_SETTINGS: usize = 256 << 10;
-const MAX_MAP: usize = 32 << 20;
+/// The map is parsed too. A map from another player may be as large.
+const MAX_MAP: usize = crate::map::source::MAX_TRANSFER_MAP_BYTES;
 const MAX_STREAM: usize = 160 << 20;
 const MAX_STATISTICS: usize = 8 << 20;
 

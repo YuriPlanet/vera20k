@@ -856,18 +856,21 @@ own `cncnet.mix` and `ares.mix`, and `ra2mode.mix` for a match with its Red Aler
 2 rules, from the game folder or your CnCNet folder. VERA does not include them.
 A missing file, or one that differs from the recorded match's, is named and
 nothing is played. So far only Battle matches between two people without
-spectators play.
+spectators play. A recorded map with VERA's Wasm modules is refused, because the
+client did not run them. Files that the map includes (`[#include]`, `$Include=`)
+are not read.
 
 VERA cannot reproduce a whole recorded match yet. In the full matches tried, the
 game left the recorded one within its first 1,500 frames, and most later orders
 no longer fit. The command plays all frames anyway and prints how many orders
 named an object this match does not have (`unknown_objects`) or one of another
 player (`foreign_objects`). It exits with 0 only if there were none, which does
-not prove that the two matches are the same. If the start itself does not fit,
-it stops with an error. `complete` is false for a recording that was cut off,
-which plays up to its last whole frame. A match with the client's Red Alert 2
-rules still runs by the original game's rules that VERA's RA2 Mode uses, while
-the client runs the Yuri's Revenge program there.
+not prove that the two matches are the same. If a player's first orders, within
+the first 400 frames, already miss their objects, the start was most likely
+wrong, and the command stops with an error. `complete` is false for a recording
+that was cut off, which plays up to its last whole frame. A match with the
+client's Red Alert 2 rules still runs by the original game's rules that VERA's
+RA2 Mode uses, while the client runs the Yuri's Revenge program there.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The

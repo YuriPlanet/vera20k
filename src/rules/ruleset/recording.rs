@@ -37,10 +37,11 @@ impl RuleSet {
     }
 
     /// `Some` when the client's start of a match spends object IDs the
-    /// original's own start does not: one more pass of houses and cells before
-    /// the map's own rules are read, this many more, and a second set of
-    /// animations for each building on the map. Measured on both clients'
-    /// recordings of two players; what the last few belong to is not known.
+    /// original's own start does not: as many as one more pass of houses and
+    /// cells takes before the map's own rules are read, this many more, and a
+    /// second set of animations for each building on the map. Measured on both
+    /// clients' recordings of two players; what the last few belong to is not
+    /// known.
     pub fn client_opening_ids(&self) -> Option<u32> {
         self.recording.map(|_| if self.ra2() { 8 } else { 11 })
     }

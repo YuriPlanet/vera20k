@@ -250,9 +250,9 @@ impl NativeFreshIdPrefixReceipt {
     }
 
     /// The IDs a CnCNet client's start spends besides the original's own
-    /// (`RuleSet::client_opening_ids`): one more generation of houses and
-    /// cells, with the superweapon types there are before the map's own rules,
-    /// and `more`.
+    /// (`RuleSet::client_opening_ids`): as many as one more generation of
+    /// houses and cells takes, with the superweapon types there are before the
+    /// map's own rules, and `more`. Only the IDs: nothing is drawn at random.
     pub(crate) fn after_client_start(
         self,
         super_weapon_types_before_map: usize,
