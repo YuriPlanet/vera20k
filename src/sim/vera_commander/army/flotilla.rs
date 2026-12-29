@@ -403,10 +403,12 @@ pub(super) fn assemble(
                     state.orders.get(&s.id).filter(|o| {
                         o.kind == WAIT_FOR_FLEET
                             && distance_sq(s.cell, decode_cell_key(o.target)) <= 24 * 24
+                    }).map(|o| LastOrder {
+                        frame: state.naval_muster.get(&s.id).copied().unwrap_or(o.frame),
+                        ..*o
                     })
                 })
-                .min_by_key(|o| (o.frame, o.target))
-                .copied();
+                .min_by_key(|o| (o.frame, o.target));
             // Keep the same station as reinforcements arrive. Start with the
             // largest existing group, even when it is far from any port.
             let near = |cell, at| distance_sq(cell, at) <= 8 * 8;
@@ -695,17 +697,13 @@ pub(super) fn assemble(
                 {
                     orders.push([Command::Stop { entity_id: s.id }]);
                 }
-                let since = *state
-                    .naval_muster
-                    .entry(s.id)
-                    .or_insert_with(|| old.map_or(view.frame, |o| o.frame));
+                // Preserve time already spent assembling. Backdating the
+                // order itself makes a ship that just fought look idle.
+                let frame = old.map_or(view.frame, |o| o.frame);
+                state.naval_muster.entry(s.id).or_insert(frame);
                 state.orders.insert(
                     s.id,
-                    LastOrder {
-                        kind: WAIT_FOR_FLEET,
-                        target: cell_key(station),
-                        frame: since,
-                    },
+                    LastOrder { kind: WAIT_FOR_FLEET, target: cell_key(station), frame },
                 );
                 orders.hold(s.id);
             }
@@ -999,7 +997,12 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
         .set_credits_for_test(10_000);
     let opponents = std::mem::take(&mut view.seen);
     state.orders.clear();
-    for (frame, expected) in [(3100, 0), (4450, 2), (4480, 2), (4510, 0)] {
+    for (frame, expected) in [(3100, 0), (4400, 0), (4450, 2), (4480, 2), (4510, 0)] {
+        if frame == 4400 {
+            for s in &ships[..2] {
+                state.orders.insert(s.id, LastOrder { kind: ATTACK, target: 999, frame: 4370 });
+            }
+        }
         view.frame = frame;
         if frame == 4510 {
             view.seen = opponents.clone();
@@ -1016,6 +1019,13 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
             &mut fleet,
         );
         assert_eq!(fleet.len(), expected, "funded sortie at {frame}");
+        if frame == 4400 {
+            for s in &ships[..2] {
+                assert_eq!(state.naval_muster[&s.id], 3100);
+                assert_eq!(state.orders[&s.id].kind, WAIT_FOR_FLEET);
+                assert_eq!(state.orders[&s.id].frame, 4400);
+            }
+        }
         if frame == 4450 {
             for (ship, kind) in ships.iter_mut().zip([MOVE, ATTACK_MOVE]) {
                 ship.mission = Some(MissionType::Move);
