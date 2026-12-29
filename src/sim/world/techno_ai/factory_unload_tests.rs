@@ -1576,10 +1576,13 @@ fn war_factory_rules(phobos: bool) -> RuleSet {
          [BLIMP]\nStrength=300\nSpeed=6\nLocomotor={JUMPJET}\nBalloonHover=yes\n\
          [ROCKETEER]\nStrength=300\nSpeed=6\nLocomotor={JUMPJET}\nJumpJet=yes\nBalloonHover=yes\n\
          [WEAP]\nStrength=1000\nFactory=UnitType\nWeaponsFactory=yes\n\
-         HasStupidGuardMode=no\n         ExitCoord=512,256,0\n[Clear]\nBuildable=yes\n"
+         HasStupidGuardMode=no\nExitCoord=512,256,0\n[Clear]\nBuildable=yes\n"
     )))
     .unwrap();
-    rules.object_mut_for_test("WEAP").unwrap().foundation = "5x3".into();
+    let weap = rules.object_mut_for_test("WEAP").unwrap();
+    // Unread, the exit would fall back to the foundation's centre.
+    assert_eq!(weap.exit_coord, Some((512, 256, 0)));
+    weap.foundation = "5x3".into();
     rules.set_phobos_for_test(phobos);
     rules
 }
@@ -1692,7 +1695,8 @@ fn phobos_clears_the_bib_only_for_a_product_that_drives_over_it() {
 /// Phobos `0x0044E202`: a tethered product whose locomotor has no destination
 /// goes to the door Cell, and to the one beyond it once the door Cell is its
 /// NavCom. Unit SetDestination (`0x00742D98`) lists the latter for a product
-/// still linked to its factory.
+/// still linked to its factory. RA2 mode's (`0x00706683`) lists the former, so
+/// the product does not start.
 #[test]
 fn phobos_sends_a_stopped_product_on_while_it_is_tethered() {
     let door = NavTargetRef::cell(12, 9);
@@ -1700,6 +1704,7 @@ fn phobos_sends_a_stopped_product_on_while_it_is_tethered() {
     for (case, phobos, nav_com, listed, state, scattered) in [
         ("stopped", true, Some(door), None, 3, true),
         ("at the door", true, Some(door), Some(beyond), 3, true),
+        ("in RA2 mode", true, None, Some(door), 3, true),
         ("flying", true, Some(door), None, 3, false),
         ("moving", true, Some(beyond), None, 3, false),
         ("infantry", true, None, None, 3, false),
@@ -1709,7 +1714,8 @@ fn phobos_sends_a_stopped_product_on_while_it_is_tethered() {
         ("untethered", false, None, None, 4, false),
     ] {
         let context = format!("{case}, Phobos {phobos}");
-        let rules = war_factory_rules(phobos);
+        let mut rules = war_factory_rules(phobos);
+        rules.set_ra2_for_test(case == "in RA2 mode");
         let (mut sim, factory) = unloading_factory(&rules, 3);
         let ty = match case {
             "infantry" => "E1",
@@ -1846,35 +1852,18 @@ fn phobos_ends_an_unload_with_another_for_a_stuck_vehicle() {
     }
 }
 
-/// The player orders a new vehicle away before the War Factory has opened its
-/// door. The order drops the radio link, so the factory opens and closes the
-/// door with nobody driving out, and the vehicle stays on the exit cell, deaf
-/// to every later order. Phobos follows with another Unload (`0x0044E260`)
-/// that brings it to the front of the bay, and the next order takes it away.
-///
-/// The Chrono Miner stays stuck with Phobos too: a Teleport locomotor at rest
-/// answers its own place as its destination (`0x007180CC`), never null.
-#[test]
-fn a_vehicle_ordered_away_before_the_door_opens_gets_out_only_with_phobos_on() {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::command::MegaMissionTarget;
-    use crate::sim::mission::MissionType;
-    use crate::sim::world::FrameEffects;
-    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
-        return;
-    };
-    // YHVR hovers; its link survives an order given later than this.
-    for (phobos, ty, after, freed) in [
-        (true, "MTNK", 1, true),
-        (true, "MTNK", 25, true),
-        (true, "MTNK", 45, true),
-        (true, "YHVR", 1, true),
-        (true, "CMIN", 25, false),
-        (false, "MTNK", 25, false),
-        (false, "YHVR", 1, false),
-    ] {
-        let context = format!("Phobos {phobos}, {ty} ordered after {after} frames");
-        let mut rules = retail.rules.clone();
+/// A retail Allied War Factory at (20, 20), whose exit cell is (22, 21), in a
+/// two-player match.
+struct RetailFactory {
+    sim: Simulation,
+    rules: RuleSet,
+    grid: crate::sim::pathfinding::PathGrid,
+    factory: u64,
+}
+
+impl RetailFactory {
+    fn new(retail: &RuleSet, phobos: bool) -> Self {
+        let mut rules = retail.clone();
         rules.set_phobos_for_test(phobos);
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0044_E260, 48);
         intern_rule_type_ids(&mut sim.interner, &rules);
@@ -1896,14 +1885,29 @@ fn a_vehicle_ordered_away_before_the_door_opens_gets_out_only_with_phobos_on() {
             .unwrap();
         sim.spawn_object("GAPOWR", "Americans", 34, 30, 0, &rules)
             .unwrap();
-        let run = |sim: &mut Simulation, ticks: u32| {
-            for _ in 0..ticks {
-                let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
-                sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
-            }
+        let mut world = Self {
+            sim,
+            rules,
+            grid,
+            factory,
         };
-        run(&mut sim, 5);
-        let unit = sim
+        world.run(5);
+        world
+    }
+
+    fn run(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            let commands = take_due_commands(&self.sim.session, &mut self.sim.pending_commands);
+            self.sim
+                .advance_tick(&commands, Some(&self.rules), Some(&self.grid), None, 33);
+        }
+    }
+
+    /// Hand a finished vehicle to the factory; `None` if it is busy.
+    fn deliver(&mut self, ty: &str) -> Option<u64> {
+        use crate::sim::world::FrameEffects;
+        let unit = self
+            .sim
             .construct_object_limbo_at_height(
                 ty,
                 "Americans",
@@ -1911,45 +1915,177 @@ fn a_vehicle_ordered_away_before_the_door_opens_gets_out_only_with_phobos_on() {
                 0,
                 0,
                 0,
-                &rules,
+                &self.rules,
                 &mut FrameEffects::default(),
             )
             .unwrap();
-        assert!(matches!(
-            crate::sim::production::exit_produced_object(
-                &mut sim,
-                &rules,
-                factory,
-                unit,
-                (0, 0),
-                None,
-                &mut FrameEffects::default(),
-            ),
-            crate::sim::ai_base_building::BuildingExit::Placed
-        ));
-        let order_away = |sim: &mut Simulation| {
-            sim.apply_megamission_command(
-                unit,
-                MissionType::Move,
-                None,
-                Some(TargetKind::Cell(32, 36)),
-                MegaMissionTarget::Null,
-                &rules,
-                &mut FrameEffects::default(),
-            );
-        };
-        let cell = |sim: &Simulation| {
-            let position = &sim.substrate.entities.get(unit).unwrap().position;
-            (position.rx(), position.ry())
-        };
-        run(&mut sim, after);
-        assert_eq!(cell(&sim), (22, 21), "{context}");
-        order_away(&mut sim);
-        run(&mut sim, 300);
-        assert_eq!(cell(&sim) != (22, 21), freed, "{context}");
-        order_away(&mut sim);
-        run(&mut sim, 600);
+        let exit = crate::sim::production::exit_produced_object(
+            &mut self.sim,
+            &self.rules,
+            self.factory,
+            unit,
+            (0, 0),
+            None,
+            &mut FrameEffects::default(),
+        );
+        (exit == crate::sim::ai_base_building::BuildingExit::Placed).then_some(unit)
+    }
+
+    fn order(
+        &mut self,
+        unit: u64,
+        mission: crate::sim::mission::MissionType,
+        to: crate::sim::combat::TargetKind,
+    ) {
+        self.sim.apply_megamission_command(
+            unit,
+            mission,
+            None,
+            Some(to),
+            crate::sim::command::MegaMissionTarget::Null,
+            &self.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+    }
+
+    /// The player's move order out of the bay.
+    fn order_away(&mut self, unit: u64) {
+        self.order(
+            unit,
+            crate::sim::mission::MissionType::Move,
+            crate::sim::combat::TargetKind::Cell(32, 36),
+        );
+    }
+
+    fn cell(&self, unit: u64) -> (u16, u16) {
+        let position = &self.sim.substrate.entities.get(unit).unwrap().position;
+        (position.rx(), position.ry())
+    }
+}
+
+/// The player orders a new vehicle away before the War Factory has opened its
+/// door. The order drops the radio link, so the factory opens and closes the
+/// door with nobody driving out, and the vehicle stays on the exit cell, deaf
+/// to every later order. Phobos follows with another Unload (`0x0044E260`)
+/// that brings it to the front of the bay. Orders from before it drives are
+/// lost, and the next one takes it away.
+///
+/// The Chrono Miner stays stuck with Phobos too: a Teleport locomotor at rest
+/// answers its own place as its destination (`0x007180CC`), never null.
+#[test]
+fn a_vehicle_ordered_away_before_the_door_opens_gets_out_only_with_phobos_on() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    // YHVR hovers; its link survives an order given later than this.
+    for (phobos, ty, orders, freed) in [
+        (true, "MTNK", [1, 1], true),
+        (true, "MTNK", [25, 25], true),
+        (true, "MTNK", [45, 45], true),
+        (true, "MTNK", [25, 50], true),
+        (true, "MTNK", [25, 80], true),
+        (true, "MTNK", [25, 110], true),
+        (true, "MTNK", [25, 130], true),
+        (true, "YHVR", [1, 1], true),
+        (true, "CMIN", [25, 25], false),
+        (false, "MTNK", [25, 25], false),
+        (false, "YHVR", [1, 1], false),
+    ] {
+        let context = format!("Phobos {phobos}, {ty} ordered after {orders:?} frames");
+        let mut world = RetailFactory::new(&retail.rules, phobos);
+        let unit = world.deliver(ty).unwrap();
+        let mut frame = 0;
+        for order in orders {
+            world.run(order - frame);
+            frame = order;
+            assert_eq!(world.cell(unit), (22, 21), "{context}");
+            world.order_away(unit);
+        }
+        world.run(300);
+        let left_bay = world.cell(unit) != (22, 21);
+        assert_eq!(left_bay, freed, "{context}");
+        assert_ne!(world.cell(unit), (32, 36), "{context}");
+        world.order_away(unit);
+        world.run(600);
         let end = if freed { (32, 36) } else { (22, 21) };
-        assert_eq!(cell(&sim), end, "{context}");
+        assert_eq!(world.cell(unit), end, "{context}");
+    }
+}
+
+/// The factory looks once, as its Unload ends. A vehicle given an order in
+/// that very frame has a destination then, so it waits for the next Unload.
+#[test]
+fn phobos_misses_a_vehicle_ordered_as_the_unload_ends_until_the_next_unload() {
+    use crate::sim::mission::MissionType::Guard;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let mut world = RetailFactory::new(&retail.rules, true);
+    let unit = world.deliver("MTNK").unwrap();
+    world.run(25);
+    // An order on every frame, so that one falls on the last of the Unload.
+    let ended = (0..200).any(|_| {
+        world.order_away(unit);
+        world.run(1);
+        let mission = world.sim.substrate.entities.mission(world.factory).unwrap();
+        mission.effective().known() == Some(Guard)
+    });
+    assert!(ended, "the factory did not look away");
+    world.run(300);
+    assert_eq!(world.cell(unit), (22, 21));
+    let next = world.deliver("MTNK").unwrap();
+    world.run(600);
+    assert_ne!(world.cell(next), (22, 21));
+    assert_ne!(world.cell(unit), (22, 21));
+    world.order_away(unit);
+    world.run(600);
+    assert_eq!(world.cell(unit), (32, 36));
+}
+
+/// A stuck vehicle sent to a depot or a refinery links to it, and refuses the
+/// factory's HELLO. Phobos queues the Unload all the same, so the factory
+/// opens and closes its door, delivering nothing, until another order ends
+/// that link. Without Phobos the factory works on and the vehicle stays.
+#[test]
+fn a_stuck_vehicle_linked_elsewhere_holds_the_factory_until_it_is_reordered() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::mission::MissionType::Enter;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for phobos in [true, false] {
+        for (ty, dock) in [("MTNK", "GADEPT"), ("HARV", "GAREFN")] {
+            let context = format!("Phobos {phobos}, {ty} to {dock}");
+            let mut world = RetailFactory::new(&retail.rules, phobos);
+            let dock = world
+                .sim
+                .spawn_object(dock, "Americans", 30, 24, 0, &world.rules)
+                .unwrap();
+            let unit = world.deliver(ty).unwrap();
+            // A depot takes only a damaged vehicle.
+            world
+                .sim
+                .substrate
+                .entities
+                .health_mut_for_test(unit)
+                .unwrap()
+                .set_for_test(100);
+            world.run(25);
+            world.order_away(unit);
+            world.run(35);
+            world.order(unit, Enter, TargetKind::Entity(dock));
+            world.run(300);
+            let delivered = (0..40).any(|_| {
+                world.run(25);
+                world.deliver("MTNK").is_some()
+            });
+            assert_eq!(delivered, !phobos, "{context}");
+            assert_eq!(world.cell(unit), (22, 21), "{context}");
+            assert_eq!(first_contact(&world.sim, unit), Some(dock), "{context}");
+            world.order_away(unit);
+            world.run(700);
+            assert_eq!(world.cell(unit) != (22, 21), phobos, "{context}");
+            assert!(world.deliver("MTNK").is_some(), "{context}");
+        }
     }
 }
