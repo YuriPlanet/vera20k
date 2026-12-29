@@ -1180,6 +1180,9 @@ fn compute_pure_unit(
                         return PostTurnPlan::Deferred;
                     }
                 }
+                FireError::Facing if view.rules.refused_shots_turn_as_phobos() => {
+                    return PostTurnPlan::Deferred;
+                }
                 FireError::Facing => {
                     let dir = shot_facing.unwrap_or_else(direction);
                     if jumpjet_loco {
@@ -3117,6 +3120,50 @@ mod tests {
             0,
             "a grounded jumpjet on FireError::Facing must turn its body"
         );
+    }
+
+    /// A recording's refused turn has its own arithmetic, which only the turn
+    /// in place knows.
+    #[test]
+    fn a_recordings_refused_shot_is_left_to_the_turn_in_place() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        let mut rules = combat_rules();
+        rules.set_phobos_for_test(true);
+        let mut sim = rival_arena(&rules, 0x4A);
+        let shooter = sim
+            .spawn_object("JET", "Americans", 10, 10, 0, &rules)
+            .expect("spawn jumpjet");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(shooter)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(victim)));
+        *sim.substrate
+            .entities
+            .body_facing_mut_for_test(shooter)
+            .unwrap() = FacingClass::new(0, 5);
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+            let dummy = crate::sim::world::effective_shared_cell_dummy(
+                sim.map.resolved_terrain.as_ref(),
+                &sim.map.shared_cell_dummy,
+            );
+            let custom_sounds = BTreeMap::new();
+            let planning = PlanningState::default();
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            let candidate = MoveCandidate::new(shooter, slot, false);
+            let plans = compute_post_turn_batch(&view, &[candidate], &[true]);
+            assert_eq!(
+                matches!(plans[0], PostTurnPlan::Deferred),
+                client.is_some(),
+                "{client:?}"
+            );
+        }
     }
 
     /// A jumpjet off the ground but not translating keeps its body and aims

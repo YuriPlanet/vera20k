@@ -91,6 +91,14 @@ impl RuleSet {
             || (self.recorded_with(CncnetClient::V9_5_4) && !more_stops)
     }
 
+    /// Whether a vehicle whose shot is refused because it does not face the
+    /// target yet starts to turn as Phobos has it (hook at `0x00736F78`): by
+    /// Phobos's own direction and from its own place in an unfinished turn.
+    /// Either is at most a fraction of a degree off the original's.
+    pub fn refused_shots_turn_as_phobos(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether a building's free unit is also tried around the foundation
     /// before it is refunded (`0x00446E71`).
     pub fn places_free_units_around_the_building(&self) -> bool {

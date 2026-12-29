@@ -293,8 +293,8 @@ pub(super) fn admit_attacker_fire<'r>(
     }
     // DirectionToTarget, a pure read, asked only by the arms below that turn
     // toward the target (VERA-only order, results unchanged).
-    let direction = || {
-        crate::sim::movement::turret::facing_toward_lepton(
+    let delta = || {
+        crate::sim::movement::turret::lepton_delta(
             snap.pos_rx,
             snap.pos_ry,
             snap.sub_x,
@@ -304,6 +304,10 @@ pub(super) fn admit_attacker_fire<'r>(
             target_sub_x,
             target_sub_y,
         )
+    };
+    let direction = || {
+        let [dx, dy] = delta();
+        crate::util::direction_tables::facing16_from_delta(dx, dy)
     };
     // A module may veto only an otherwise legal shot.
     let code = if code == fire_error::FireError::Ok
@@ -372,12 +376,18 @@ pub(super) fn admit_attacker_fire<'r>(
         ) {
             Refusal::None => {}
             Refusal::Turn => {
+                let dir = if rules.refused_shots_turn_as_phobos() {
+                    let [dx, dy] = delta();
+                    crate::util::direction_tables::phobos_facing16_from_delta(dx, dy)
+                } else {
+                    direction()
+                };
                 if let Some(hull) = admission_phases::turn_to_refused_target(
                     &mut world.substrate,
                     rules,
                     snap.stable_id,
                     obj,
-                    direction(),
+                    dir,
                     binary_frame,
                 ) {
                     reach.hull_destination = Some(hull);

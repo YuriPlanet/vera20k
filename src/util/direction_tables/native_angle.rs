@@ -260,6 +260,21 @@ pub fn facing16_from_delta(dx: i32, dy: i32) -> u16 {
     word
 }
 
+/// [`facing16_from_delta`] as Phobos writes a direction for the turn of a
+/// refused shot (0.4.0.2, `0x10058F84..0x10058FA1`): the whole angle in
+/// 65536ths of a turn, cut off, and only then taken from a quarter turn.
+pub fn phobos_facing16_from_delta(dx: i32, dy: i32) -> u16 {
+    let unit = NativeF64Bits::from_bits((std::f64::consts::TAU / 65536.0).to_bits());
+    let narrow = |delta: i32| {
+        X87Chop53::store_f32(X87Chop53::load_i32(delta)).expect("every i32 fits finite f32")
+    };
+    let angle = native_atan2_f32(narrow(dy.wrapping_neg()), narrow(dx));
+    let units = X87Chop53::div(angle, load_f64(unit))
+        .and_then(X87Chop53::ftol_i64)
+        .expect("a bounded angle over a nonzero unit fits the integer domain");
+    0x4000_u16.wrapping_sub(units as u16)
+}
+
 /// Building447BFB..447C36 subtracts the two retained coordinates in x87,
 /// before the atan2 wrapper narrows them to f32. An i32 delta would wrap at
 /// opposite signed coordinate boundaries. Reuse the existing table/conversion.
@@ -406,6 +421,13 @@ mod tests {
     #[test]
     fn cardinals_and_zero_use_the_native_65534_scale() {
         assert_eq!(facing16_from_delta(0, -1), 0x0000);
+        // Phobos counts whole units from the east and cuts those off.
+        assert_eq!(phobos_facing16_from_delta(0, -1), 0x0000);
+        assert_eq!(phobos_facing16_from_delta(1, 0), 0x4000);
+        assert_eq!(phobos_facing16_from_delta(0, 1), 0x8000);
+        assert_eq!(phobos_facing16_from_delta(-1, 0), 0xC000);
+        assert_eq!(facing16_from_delta(-256, 1280), 34833);
+        assert_eq!(phobos_facing16_from_delta(-256, 1280), 34834);
         assert_eq!(facing16_from_delta(1, 0), 0x3fff);
         assert_eq!(facing16_from_delta(0, 1), 0x7fff);
         assert_eq!(facing16_from_delta(-1, 0), 0xc001);

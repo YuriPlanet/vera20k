@@ -136,8 +136,17 @@ pub(super) fn turn_to_refused_target(
     binary_frame: u32,
 ) -> Option<u16> {
     let original_order = &mut substrate.original_order;
+    let fixed = rules.fixed_vehicle_for(obj);
     let (firer, body) = substrate.entities.get_mut_with_body_facing(firer_id)?;
     let mut hull = None;
+    let phobos = rules.refused_shots_turn_as_phobos();
+    let aim = |facing: &mut crate::sim::movement::FacingClass, dir: u16| {
+        if phobos {
+            facing.set_as_phobos(dir, binary_frame);
+        } else {
+            facing.set(dir, binary_frame);
+        }
+    };
     // `Turret && !HasTurret` is every `Turret=yes` unit:
     // ReadINI sets `HasTurret = !Turret` at 0x00747759.
     if obj.has_turret {
@@ -148,19 +157,21 @@ pub(super) fn turn_to_refused_target(
         if let Some(barrel) = firer.barrel_facing.as_mut() {
             let current = barrel.current(binary_frame);
             let desired = held.aim(body.current(binary_frame), current, dir);
-            barrel.set(desired, binary_frame);
+            aim(barrel, desired);
         }
     } else {
         let mut aim_secondary = |barrel: &mut Option<crate::sim::movement::FacingClass>| {
             if let Some(barrel) = barrel {
-                barrel.set(dir, binary_frame);
+                aim(barrel, dir);
             } else if let Some(order) = original_order {
                 let turn_rate = if rules.ares() {
                     obj.secondary_turn_rate()
                 } else {
                     obj.turret_rot
                 };
-                order.aim_unit(firer_id, dir, turn_rate, binary_frame);
+                if let Some(turret) = order.unit_turret(firer_id, turn_rate) {
+                    aim(turret, dir);
+                }
             }
         };
         let jumpjet_phase = firer
@@ -172,15 +183,17 @@ pub(super) fn turn_to_refused_target(
         // 0x00736B60`: a fixed Vehicle's hull and locomotion
         // facing stand still. Its turret, handled above, still
         // aims.
-        if !rules.fixed_vehicle_for(obj)
-            && let Some(phase) = jumpjet_phase
-        {
+        if !fixed && let Some(phase) = jumpjet_phase {
             // Native B36's Jumpjet arm writes LocomotionFacing
             // off Cruising, SecondaryFacing always, and
             // PrimaryFacing when Grounded.
             if phase != STATE_TRANSLATE {
-                if let Some(locomotor) = firer.locomotor.as_mut() {
-                    locomotor.aim_jumpjet_facing(dir, binary_frame);
+                if let Some(facing) = firer
+                    .locomotor
+                    .as_mut()
+                    .and_then(|locomotor| locomotor.aimed_jumpjet_facing())
+                {
+                    aim(facing, dir);
                 }
                 if phase == STATE_GROUND {
                     hull = Some(dir);
@@ -196,6 +209,106 @@ pub(super) fn turn_to_refused_target(
             hull = Some(dir);
             aim_secondary(&mut firer.barrel_facing);
         }
+        // Phobos writes the hull here, before `Facing_Update` repeats it. It
+        // does so for a `Speed=0` vehicle too, which VERA keeps still; the
+        // retail rules have none with a weapon and no turret.
+        if phobos
+            && !fixed
+            && let Some(dir) = hull
+        {
+            aim(body, dir);
+        }
     }
     hull
+}
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+mod tests {
+    use super::*;
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::movement::FacingClass;
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD;
+
+    const JUMPJET: &str = "Speed=6\nLocomotor={92612C46-F71F-11d1-AC9F-006008055BB5}";
+
+    /// The facings a refusal at frame 1 turns are all one frame into another
+    /// turn, which Phobos's own `Current` samples elsewhere than the
+    /// original's.
+    #[test]
+    fn a_recordings_refusal_interrupts_each_facing_as_phobos() {
+        let mut arc = FacingClass::new(0x4000, 5);
+        arc.set(34900, 0);
+        let phobos = arc.current_ares(1);
+        let original = arc.current(1);
+        assert_ne!(phobos, original);
+        for (case, type_keys, phase) in [
+            ("tank destroyer", "Speed=6", None),
+            ("fixed gun", "Speed=0", None),
+            ("landed", JUMPJET, Some(STATE_GROUND)),
+            ("hovering", JUMPJET, Some(STATE_HOLD)),
+            ("flying", JUMPJET, Some(STATE_TRANSLATE)),
+        ] {
+            let ini = format!(
+                "[VehicleTypes]\n0=GUN\n\
+                 [GUN]\nStrength=300\nROT=5\nTurret=no\n{type_keys}\n"
+            );
+            let mut rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
+            rules.set_phobos_for_test(true);
+            for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+                let gun = sim
+                    .spawn_object("GUN", "Americans", 10, 10, 0, &rules)
+                    .unwrap();
+                let entity = sim.substrate.entities.get_mut(gun).unwrap();
+                entity.barrel_facing = Some(arc);
+                if let Some(phase) = phase {
+                    let runtime = entity
+                        .locomotor
+                        .as_mut()
+                        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+                        .expect("a Jumpjet");
+                    *runtime = runtime.clone().with_phase_for_test(STATE_HOLD);
+                    *runtime.aimed_facing().unwrap() = arc;
+                    *runtime = runtime.clone().with_phase_for_test(phase);
+                }
+                *sim.substrate
+                    .entities
+                    .body_facing_mut_for_test(gun)
+                    .unwrap() = arc;
+                let obj = rules.object("GUN").unwrap();
+                let hull = turn_to_refused_target(&mut sim.substrate, &rules, gun, obj, 0x9000, 1);
+
+                let from = if client.is_some() { phobos } else { original };
+                let turned = |facing: FacingClass| {
+                    if facing == arc {
+                        return false;
+                    }
+                    assert_eq!(facing.destination(), 0x9000, "{case} {client:?}");
+                    assert_eq!(facing.start_word(), from, "{case} {client:?}");
+                    true
+                };
+                let hull_turns = matches!(case, "tank destroyer" | "fixed gun" | "landed");
+                assert_eq!(hull, hull_turns.then_some(0x9000), "{case} {client:?}");
+                let body = sim.substrate.entities.body_facing(gun).unwrap();
+                assert_eq!(
+                    turned(body),
+                    client.is_some() && hull_turns && case != "fixed gun",
+                    "{case} {client:?}: otherwise the hull waits for Facing_Update"
+                );
+                let entity = sim.substrate.entities.get_mut(gun).unwrap();
+                assert_eq!(turned(entity.barrel_facing.unwrap()), case != "flying");
+                if phase.is_some() {
+                    let own = entity
+                        .locomotor
+                        .as_ref()
+                        .and_then(|locomotor| locomotor.jumpjet_runtime())
+                        .unwrap();
+                    assert_eq!(turned(*own.flight().facing()), case != "flying");
+                }
+            }
+        }
+    }
 }

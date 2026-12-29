@@ -189,15 +189,21 @@ impl FacingClass {
     ///
     /// No-op when `new_target == current`. Returns true if state changed.
     pub fn set(&mut self, new_target: u16, binary_frame: u32) -> bool {
+        self.set_from(self.current(binary_frame), new_target, binary_frame)
+    }
+
+    /// [`Self::set`] as Phobos has it compiled in (0.4.0.2, `0x10058C30`): a
+    /// turn that interrupts another starts where [`Self::current_ares`]
+    /// samples it (its own copy, `0x10005910`).
+    pub fn set_as_phobos(&mut self, new_target: u16, binary_frame: u32) -> bool {
+        self.set_from(self.current_ares(binary_frame), new_target, binary_frame)
+    }
+
+    fn set_from(&mut self, animated: u16, new_target: u16, binary_frame: u32) -> bool {
         if new_target == self.current {
             return false;
         }
-        if (self.rot_per_frame as i16) > 0 {
-            // Snapshot animated value into prev BEFORE writing new target.
-            self.prev = self.current(binary_frame);
-        } else {
-            self.prev = self.current;
-        }
+        self.prev = animated;
         self.current = new_target;
         if (self.rot_per_frame as i16) > 0 {
             let diff: i16 = self.current.wrapping_sub(self.prev) as i16;

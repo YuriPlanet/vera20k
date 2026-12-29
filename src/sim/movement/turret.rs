@@ -33,13 +33,28 @@ pub fn facing_toward_lepton(
     to_sub_x: SimFixed,
     to_sub_y: SimFixed,
 ) -> u16 {
+    let [dx, dy] = lepton_delta(
+        from_rx, from_ry, from_sub_x, from_sub_y, to_rx, to_ry, to_sub_x, to_sub_y,
+    );
+    facing16_from_delta(dx, dy)
+}
+
+/// How far the target lies from the source, in leptons.
+pub fn lepton_delta(
+    from_rx: u16,
+    from_ry: u16,
+    from_sub_x: SimFixed,
+    from_sub_y: SimFixed,
+    to_rx: u16,
+    to_ry: u16,
+    to_sub_x: SimFixed,
+    to_sub_y: SimFixed,
+) -> [i32; 2] {
     let from_lep_x: i32 = from_rx as i32 * 256 + from_sub_x.to_num::<i32>();
     let from_lep_y: i32 = from_ry as i32 * 256 + from_sub_y.to_num::<i32>();
     let to_lep_x: i32 = to_rx as i32 * 256 + to_sub_x.to_num::<i32>();
     let to_lep_y: i32 = to_ry as i32 * 256 + to_sub_y.to_num::<i32>();
-    let dx: i32 = to_lep_x - from_lep_x;
-    let dy: i32 = to_lep_y - from_lep_y;
-    facing16_from_delta(dx, dy)
+    [to_lep_x - from_lep_x, to_lep_y - from_lep_y]
 }
 
 /// Convert an 8-bit facing to a 16-bit one (shifts into the upper byte).

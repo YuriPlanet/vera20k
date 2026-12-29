@@ -74,11 +74,10 @@ impl OriginalOrder {
     }
 
     /// A shot refused for its facing turns the secondary facing as well.
-    pub(crate) fn aim_unit(&mut self, id: u64, facing: u16, turn_rate: i32, frame: u32) {
-        if let Some(hidden) = self.hidden_turrets.get_mut(&id) {
-            hidden.set_rot(turn_rate);
-            hidden.set(facing, frame);
-        }
+    pub(crate) fn unit_turret(&mut self, id: u64, turn_rate: i32) -> Option<&mut FacingClass> {
+        let hidden = self.hidden_turrets.get_mut(&id)?;
+        hidden.set_rot(turn_rate);
+        Some(hidden)
     }
 
     pub(crate) fn hidden_turret(&self, id: u64, frame: u32) -> u16 {
@@ -501,11 +500,10 @@ mod tests {
     #[test]
     fn a_vehicle_without_a_turret_keeps_the_facing_it_was_placed_with() {
         let mut order = OriginalOrder::default();
-        order.aim_unit(1, 0x8000, 4, 0);
-        assert_eq!(order.hidden_turret(1, 100), 0, "never placed");
+        assert!(order.unit_turret(1, 4).is_none(), "never placed");
         order.place_unit(1, 0x4000, 0);
         assert_eq!(order.hidden_turret(1, 1), 0x4000);
-        order.aim_unit(1, 0x8000, 4, 1);
+        order.unit_turret(1, 4).unwrap().set(0x8000, 1);
         assert_eq!(order.hidden_turret(1, 1), 0x4000);
         assert_eq!(order.hidden_turret(1, 100), 0x8000);
     }

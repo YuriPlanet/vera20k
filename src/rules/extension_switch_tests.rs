@@ -878,6 +878,21 @@ fn a_recording_plays_without_the_phobos_fixes_its_client_lacks() {
     }
 }
 
+/// Both clients carry the hook at `0x736F78`; without Phobos there is none.
+#[test]
+fn only_a_recording_with_phobos_turns_refused_shots_its_way() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (setting, phobos) in [(PhobosSetting::On, true), (PhobosSetting::Off, false)] {
+        let mut rules = rules_with_phobos("", setting);
+        assert!(!rules.refused_shots_turn_as_phobos());
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            rules.set_recording_for_test(Some(RecordingRules::new(client)));
+            assert_eq!(rules.refused_shots_turn_as_phobos(), phobos, "{client:?}");
+        }
+    }
+}
+
 /// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
 /// has neither `AdjacentWallDamage=` nor the wall hooks.
 #[test]

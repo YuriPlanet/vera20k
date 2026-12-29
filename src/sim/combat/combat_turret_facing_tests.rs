@@ -236,6 +236,135 @@ fn use_test_interner(sim: &mut Simulation) {
     sim.interner = crate::sim::intern::test_interner();
 }
 
+/// Whether a refused shot turns as Phobos has it: only in a recording.
+fn refused_turn_rules(ini: impl Fn() -> RuleSet) -> [(bool, RuleSet); 5] {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let with = |phobos: bool, client: Option<CncnetClient>| {
+        let mut rules = ini();
+        rules.set_phobos_for_test(phobos);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        rules
+    };
+    [
+        (false, with(false, None)),
+        (false, with(true, None)),
+        (false, with(false, Some(CncnetClient::V9_5_4))),
+        (true, with(true, Some(CncnetClient::V9_5_3))),
+        (true, with(true, Some(CncnetClient::V9_5_4))),
+    ]
+}
+
+/// A tank facing east on (5, 5) that aims at a building on (4, 10).
+fn tank_told_to_turn() -> Simulation {
+    let mut sim = Simulation::new();
+    spawn_turreted(&mut sim, 1, 5, 5, 5);
+    spawn_target(&mut sim, 2, 4, 10);
+    sim.substrate.entities.get_mut(1).unwrap().barrel_facing = Some(FacingClass::new(0x4000, 5));
+    *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = FacingClass::new(0x4000, 5);
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(1)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(2)));
+    for (unit, target) in [(1, 2), (2, 1)] {
+        sim.substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .mark_live_contact_with(target);
+    }
+    sim
+}
+
+/// The numbers are those of a recorded match's saves: the refusal aims first,
+/// by Phobos's arithmetic, and the ordinary aim then restarts the turn.
+#[test]
+fn a_recordings_refused_shot_turns_the_turret_as_phobos() {
+    for (recorded, rules) in refused_turn_rules(|| rules_with_mtnk_rot(5)) {
+        let mut sim = tank_told_to_turn();
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let turret = sim
+            .substrate
+            .entities
+            .get(1)
+            .unwrap()
+            .barrel_facing
+            .unwrap();
+        assert_eq!(turret.destination(), 34833);
+        assert_eq!(turret.start_word(), if recorded { 16396 } else { 0x4000 });
+        assert_eq!(turret.timer_duration(), 14);
+    }
+    // A homing shot holds the ordinary aim back on the second frame, where the
+    // refusal interrupts the turn alone.
+    for (recorded, rules) in refused_turn_rules(|| rules_with_homing_projectile(60)) {
+        let mut sim = tank_told_to_turn();
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let turret = |sim: &Simulation| {
+            sim.substrate
+                .entities
+                .get(1)
+                .unwrap()
+                .barrel_facing
+                .unwrap()
+        };
+        let first = turret(&sim);
+        assert_eq!(first.destination(), 34833);
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let second = turret(&sim);
+        if !recorded {
+            assert_eq!(second, first);
+            continue;
+        }
+        assert_eq!(second.destination(), 34834);
+        assert_eq!(second.start_word(), 17713);
+        assert_eq!(second.timer_duration(), 13);
+    }
+}
+
+#[test]
+fn a_recordings_refused_shot_turns_the_hull_as_phobos() {
+    use crate::sim::world::OriginalOrder;
+    let no_turret = || {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n[BuildingTypes]\n0=GAPILE\n\
+             [MTNK]\nStrength=300\nSpeed=6\nPrimary=105mm\nROT=5\nTurret=no\n\
+             [GAPILE]\nStrength=300\n\
+             [105mm]\nDamage=65\nROF=50\nRange=6\nWarhead=AP\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,0%,0%\n",
+        ))
+        .unwrap()
+    };
+    for (recorded, rules) in refused_turn_rules(no_turret) {
+        let mut sim = tank_told_to_turn();
+        sim.substrate.entities.get_mut(1).unwrap().barrel_facing = None;
+        let mut order = OriginalOrder::default();
+        order.place_unit(1, 0x4000, 0);
+        sim.substrate.original_order = Some(Box::new(order));
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        let aim = if recorded { 34834 } else { 34833 };
+        let hull = |sim: &Simulation| sim.substrate.entities.body_facing(1).unwrap();
+        assert_eq!(hull(&sim).destination(), aim);
+        let hidden = sim.substrate.original_order.as_ref().unwrap();
+        assert_eq!(hidden.hidden_turret(1, 100), aim);
+
+        // One frame into an unfinished turn to another direction.
+        let start = hull(&sim).timer_start_frame().unwrap();
+        let mut arc = FacingClass::new(0x4000, 5);
+        arc.set(34900, start);
+        assert_ne!(arc.current_ares(start + 1), arc.current(start + 1));
+        *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() = arc;
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        assert_eq!(hull(&sim).destination(), aim);
+        let from = if recorded {
+            arc.current_ares(start + 1)
+        } else {
+            arc.current(start + 1)
+        };
+        assert_eq!(hull(&sim).start_word(), from);
+    }
+}
+
 // --- L2 unit_post shadow acceptance tests ---
 
 #[test]

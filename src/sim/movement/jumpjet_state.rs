@@ -160,6 +160,11 @@ impl JumpjetRuntime {
         self.flight = jumpjet_flight::JumpjetFlight::linked(&self.params);
     }
 
+    /// The facing [`Self::aim_facing`] turns, or `None` while it cruises.
+    pub fn aimed_facing(&mut self) -> Option<&mut super::FacingClass> {
+        (self.phase != jumpjet_flight::STATE_TRANSLATE).then(|| self.flight.facing_mut())
+    }
+
     pub fn aim_facing(&mut self, facing: u16, frame: u32) -> bool {
         if self.phase == jumpjet_flight::STATE_TRANSLATE {
             return false;

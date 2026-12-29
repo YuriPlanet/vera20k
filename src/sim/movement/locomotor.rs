@@ -600,6 +600,16 @@ impl LocomotorState {
         }
     }
 
+    /// The facing [`Self::aim_jumpjet_facing`] turns.
+    pub fn aimed_jumpjet_facing(&mut self) -> Option<&mut super::FacingClass> {
+        match (self.active_kind(), &mut self.runtime_payload) {
+            (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
+                state.aimed_facing()
+            }
+            _ => None,
+        }
+    }
+
     /// Phobos firing hook: aim the active Jumpjet locomotor at a target.
     pub fn aim_jumpjet_facing(&mut self, facing: u16, frame: u32) -> bool {
         match (self.active_kind(), &mut self.runtime_payload) {

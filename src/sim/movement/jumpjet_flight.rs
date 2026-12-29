@@ -331,7 +331,6 @@ impl JumpjetFlight {
     }
 
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn facing_mut(&mut self) -> &mut FacingClass {
         &mut self.facing
     }
