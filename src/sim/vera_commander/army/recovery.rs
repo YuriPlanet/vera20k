@@ -161,6 +161,12 @@ fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize
 pub(super) const REVIEW_FRAMES: u32 = 100;
 const TRIP_FRAMES: u32 = 900;
 
+// A borrowed unit never enters the wound response. Capture disposal
+// and real dock contacts have their own owners. No Stop is needed.
+pub(super) fn captive(sim: &Simulation, id: u64) -> bool {
+    sim.entities().get(id).is_some_and(|e| e.seldom.mind_control.is_mind_controlled())
+}
+
 /// Check membership before claiming a bay or allowing tactical orders.
 /// The queue timestamp is seniority, never a timeout. Only a broken leg
 /// of the trip is retried. A jet waiting on its pad has no such leg.
@@ -172,7 +178,7 @@ pub(in super::super) fn review(
     state: &mut ArmyState,
 ) {
     let hurt = |u: &Own| {
-        !u.in_team && u.hp > 0 && profiles.get(u.type_id).is_some_and(|p| {
+        !u.in_team && u.hp > 0 && !captive(sim, u.id) && profiles.get(u.type_id).is_some_and(|p| {
             u.hp < p.hp && (u.kind == Kind::Air || u.docked || needs_repair(u.hp, p.hp))
         })
     };
@@ -189,7 +195,7 @@ pub(in super::super) fn review(
     state.orders.retain(|&id, last| {
         let Some(u) = view.unit(id) else { return false };
         if u.kind == Kind::Air {
-            return !jet_repair::is_service_trip(last) || (!u.in_team && u.hp > 0);
+            return !jet_repair::is_service_trip(last) || (!u.in_team && u.hp > 0 && !captive(sim, id));
         }
         if !matches!(last.kind, ENTER | WITHDRAW)
             || !state.tasks.get(&id).is_some_and(|t| t.duty == Duty::Service)
@@ -395,7 +401,8 @@ pub(super) fn pull_back(
         .army()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            if orders.held(u.id) || u.hp >= p.hp || !orders.available_for(u.id, Duty::Service)
+            if orders.held(u.id) || u.hp >= p.hp || captive(sim, u.id)
+                || !orders.available_for(u.id, Duty::Service)
                 || p.organic
                 || u.invulnerable
                 || p.airport_bound
@@ -1597,6 +1604,22 @@ fn a_retreating_tank_leaves_fire_before_calling_the_mechanic() {
     let hull = profiles.get(view.unit(tank).unwrap().type_id).unwrap();
     let gun = profiles.get(attacker.type_id).unwrap();
     assert!(kit.repair[hull.armor] > 0 && gun.rate_vs(kit) == 0 && gun.rate_vs(hull) > 0);
+
+    // The same damaged hull must not be recalled while controlled,
+    // even when a mechanic happens to be close to the engagement.
+    sim.entity_mut_for_test(tank).unwrap().seldom.mind_control
+        .set_controller_for_test(Some(mechanic));
+    let mut captured = ArmyState::default();
+    let mut kept = Orders::new(owner, 60, 60);
+    assert!(!pull_back(&sim, &rules, &view, &profiles, &mut captured, &mut kept).contains(&tank));
+    assert!(!kept.held(tank));
+    assert!(!captured.orders.contains_key(&tank));
+    assert!(kept.into_groups().into_iter().flatten().next().is_none());
+    captured.repair_queue.insert(tank, (mechanic, 0, view.base_center));
+    review(&sim, &rules, &view, &profiles, &mut captured);
+    assert!(!captured.repair_queue.contains_key(&tank));
+    sim.entity_mut_for_test(tank).unwrap().seldom.mind_control
+        .set_controller_for_test(None);
 
     let mut state = ArmyState { mode: Mode::Retreat, ..Default::default() };
     let mut orders = Orders::new(owner, 90, 90);

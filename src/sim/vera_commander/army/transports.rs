@@ -360,6 +360,12 @@ fn close_boarding(view: &View, state: &mut ArmyState, orders: &mut Orders<'_>, i
     }
 }
 
+// A water building can be closest to a rock with no onward land
+// route. Ground troops need a land objective. Ships can still raid yards.
+fn land_objective(profiles: &Profiles, id: InternedId) -> bool {
+    profiles.get(id).is_some_and(|p| p.kind.building() && !p.naval_factory)
+}
+
 /// Transports carry land units over the water to the enemy: each one at
 /// home boards the strongest units that fit, they cross together once the
 /// landing force is worth sending, unload at a landing place on the
@@ -454,6 +460,7 @@ pub(super) fn ferry(
     // `RecheckTargets=`: not a building it leaves be a while and does not see.
     let mut targets: Vec<(i64, u64, (u16, u16))> = over_water
         .iter()
+        .filter(|(_, _, ty)| !tuning.next_gen || land_objective(profiles, *ty))
         .filter(|(id, _, _)| !tuning.recheck_targets || !left_be_unseen(view, state, *id))
         .map(|&(id, cell, type_id)| {
             let defense = enemy_near(memory, profiles, cell, tuning.guard_radius, true);
@@ -464,6 +471,21 @@ pub(super) fn ferry(
         })
         .collect();
     targets.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    // A target disappearing in transit invalidates its beach only
+    // when there is no other reachable land objective on that shore.
+    if let (Some(_), Some(landing), Some(target)) = (safety, state.landing, state.landing_target)
+        && !targets.iter().any(|&(_, id, _)| id == target)
+        && let Some(land) = reach_at(sim, MovementZone::Normal, landing)
+    {
+        if let Some(&(_, id, _)) = targets.iter().find(|&&(_, _, goal)| reaches(sim, land, goal, 2)) {
+            state.landing_target = Some(id);
+        } else {
+            state.landing = None;
+            state.landing_target = None;
+            finish_trips(view, state, orders, frame, safety);
+            return Vec::new();
+        }
+    }
     // The target it goes for stays while it is one.
     if let Some(current) = state.landing_target
         && let Some(index) = targets.iter().position(|&(_, id, _)| id == current)
@@ -3043,6 +3065,19 @@ mod departure_tests {
         };
         assert!(departure(&old, 300, true, false, 30));
         assert!(!departure(&old, 6100, false, true, 600));
+    }
+
+    #[test]
+    fn naval_structures_never_anchor_ground_landings() {
+        for (water, expected) in [("yes", false), ("no", true)] {
+            let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+                "[BuildingTypes]\n0=ALTERNATE\n[ALTERNATE]\nStrength=800\nNaval={water}\n"
+            ))).unwrap();
+            let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 5, 32);
+            sim.intern_rule_type_ids(&rules);
+            let profiles = Profiles::new(sim.interner(), &rules);
+            assert_eq!(land_objective(&profiles, sim.interner().get("ALTERNATE").unwrap()), expected);
+        }
     }
 
     #[test]

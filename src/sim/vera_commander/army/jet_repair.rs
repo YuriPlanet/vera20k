@@ -60,6 +60,9 @@ pub(super) fn route(
         if jet.in_team || jet.hp <= 0 {
             return false;
         }
+        if super::recovery::captive(sim, jet.id) {
+            return true;
+        }
         let Some(ty) = sim.interner().object_type(jet.type_id, rules) else {
             return true;
         };
