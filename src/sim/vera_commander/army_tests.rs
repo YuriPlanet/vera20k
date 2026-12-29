@@ -4416,6 +4416,7 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
     let mut dep_orders = Orders::new(owner, 11_000, 11_000);
     deploy_infantry(
         &sim,
+        &rules,
         &view,
         &profiles,
         &tuning,

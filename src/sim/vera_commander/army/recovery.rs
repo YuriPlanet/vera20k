@@ -325,6 +325,17 @@ pub(super) fn pull_back(
         {
             continue;
         }
+        if entering {
+            // Travel time is not time stuck. Observe the same patient
+            // waiting on the same apron cell across multiple reviews.
+            let since = state.repair_queue.get(&u.id)
+                .filter(|q| q.0 == id && q.2 == u.cell)
+                .map_or(view.frame, |q| q.1);
+            if view.frame.saturating_sub(since) < REVIEW_FRAMES {
+                failed_entries.insert(u.id, (id, since, u.cell));
+                continue;
+            }
+        }
         // Land vehicles can be on AreaGuard during paid repair ticks.
         // A long approach can also consume the entire retry interval.
         // The facility serves its first contact. A Guard building with
@@ -1258,6 +1269,10 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             let mut line = ArmyState::default();
             entry.frame = age + 10;
             line.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 10 });
+            let mut out = Orders::new(entry.owner, u64::from(entry.frame), entry.frame);
+            pull_back(&sim, &rules, &entry, &profiles, &mut line, &mut out);
+            assert_ne!(line.orders[&id].kind, MOVE, "still approaching");
+            entry.frame += REVIEW_FRAMES;
             let mut out = Orders::new(entry.owner, u64::from(entry.frame), entry.frame);
             pull_back(&sim, &rules, &entry, &profiles, &mut line, &mut out);
             assert_eq!(line.orders[&id].kind == MOVE, clear, "{mission:?} after {age}");

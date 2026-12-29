@@ -284,21 +284,14 @@ pub(super) fn manage_raids(
         let pool: Vec<_> = free.iter().copied()
             .filter(|car| available(v,p,s,car,false) && !o.held(car.id)
                 && distance_sq(car.cell,v.base_center) <= 26 * 26).collect();
-        for car in repair_seats(v,p,s,&pool,&need) {
-            if tuning.crew_plan && !super::super::crew_plan::may_crew(cars,filled) {
+        for (seat, car) in repair_seats(sim,rules,v,p,s,&pool,&need).into_iter().enumerate() {
+            if !(seat == 0 && need.unstaffed) && tuning.crew_plan && !super::super::crew_plan::may_crew(cars,filled) {
                 break;
             }
             if let Some(u) = v.own.iter()
-                .filter(|u| u.kind == Kind::Engineer && !u.in_team && !u.docked
-                    && !o.held(u.id) && !s.boarding.contains_key(&u.id)
-                    && !s.hut_trips.contains_key(&u.id) && !home_crew.contains(&u.id)
-                    && !tech_rides::committed_to_trip(v,s,u)
-                    && s.tech_ride.is_none_or(|r| r.engineer != u.id)
-                    && !reserved(s,u.id) && u.mission != Some(MissionType::Capture)
+                .filter(|u| free_mechanic(v,s,u) && !o.held(u.id) && !home_crew.contains(&u.id)
                     && p.repairs_in(car.type_id,u.type_id)
-                    && tech_rides::fits(sim,rules,car,u)
-                    && distance_sq(u.cell,car.cell) <= BOARD_CELLS * BOARD_CELLS
-                    && unit_reaches(sim,p,u,car.cell,2))
+                    && can_staff(sim,rules,p,s,car,u))
                 .min_by_key(|u| (distance_sq(u.cell,car.cell),u.id))
             {
                 home_crew.extend([car.id,u.id]);
@@ -1454,4 +1447,15 @@ fn two_available_kits_stay_home_for_three_damaged_ships() {
             &[&v.own[2],&v.own[3]],&tuning,true);
         assert_eq!(state.insertions.len(),raids,"{damaged} damaged ships");
     }
+    v.base_center = (10,10);
+    v.own[0].cell = (42,10);
+    v.own[1].in_team = true;
+    v.own[3].cell = (29,10);
+    for u in &mut v.own[5..] { u.hp = 500; }
+    let state = ArmyState::default();
+    let need = repair_need(&v,&p,&tuning,&state).unwrap();
+    assert_eq!(need.more, 1);
+    let cars = [&v.own[2], &v.own[3]];
+    let seats = repair_seats(&sim,&rules,&v,&p,&state,&cars,&need);
+    assert_eq!(seats[0].id, 4, "the nearest car has no reachable engineer");
 }

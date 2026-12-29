@@ -1507,7 +1507,7 @@ pub(crate) fn think_keeping(
         charge_defenses(sim, view, profiles, state, orders);
     }
     if tuning.deploy_infantry {
-        deploy_infantry(sim, view, profiles, tuning, state, orders, log);
+        deploy_infantry(sim, rules, view, profiles, tuning, state, orders, log);
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         orders.during(Duty::Evade, |orders| sniper::kite(sim, view, profiles, state, orders));
@@ -5179,6 +5179,14 @@ pub(crate) fn repair_need(
     })
 }
 
+pub(super) fn free_mechanic(view: &View, state: &ArmyState, unit: &Own) -> bool {
+    unit.kind == Kind::Engineer && !unit.in_team && !unit.docked
+        && !state.boarding.contains_key(&unit.id) && !state.hut_trips.contains_key(&unit.id)
+        && !tech_rides::committed_to_trip(view, state, unit)
+        && state.tech_ride.is_none_or(|r| r.engineer != unit.id)
+        && !insertion::reserved(state, unit.id) && unit.mission != Some(MissionType::Capture)
+}
+
 pub(super) fn can_staff(
     sim: &Simulation, rules: &RuleSet, profiles: &Profiles, state: &ArmyState,
     carrier: &Own, unit: &Own,
@@ -5191,6 +5199,7 @@ pub(super) fn can_staff(
 
 // Reserve the closest empty carriers for engineers, in boarding order.
 fn repair_seats<'a>(
+    sim: &Simulation, rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &ArmyState,
@@ -5209,7 +5218,14 @@ fn repair_seats<'a>(
                 .is_some_and(|p| seats_left(p, unit, state, view, profiles) > 0)
         })
         .collect();
-    empty.sort_by_key(|unit| (distance_sq(unit.cell, view.base_center), unit.id));
+    // A more distant seat may be the only one the engineer can board.
+    // Rank pairs before truncation in both raid selection and loading.
+    empty.sort_by_cached_key(|unit| {
+        let ready = need.unstaffed && view.own.iter().any(|u|
+            free_mechanic(view, state, u) && profiles.repairs_in(unit.type_id, u.type_id)
+                && can_staff(sim, rules, profiles, state, unit, u));
+        (!ready, distance_sq(unit.cell, view.base_center), unit.id)
+    });
     empty.truncate(usize::try_from(need.more).unwrap_or(0));
     empty
 }
@@ -5319,13 +5335,14 @@ fn fill_carriers(
     if let Some(need) = repair_need(view, profiles, tuning, state)
         && need.more > 0
     {
-        let empty = repair_seats(view, profiles, state, free, &need);
+        let empty = repair_seats(sim, rules, view, profiles, state, free, &need);
         let mut idle: Vec<&Own> = engineers
             .iter()
             .copied()
             .filter(|unit| {
                 profiles.repairs_in(need.carrier, unit.type_id)
                     && !state.boarding.contains_key(&unit.id)
+                    && (!need.unstaffed || free_mechanic(view, state, unit))
             })
             .collect();
         for (seat, carrier) in empty.into_iter().enumerate() {
@@ -5726,8 +5743,10 @@ fn repair_vehicles(
 /// weapon hurts more is in reach, and holds there while one is: the army's
 /// orders pass it by meanwhile. With no such enemy near it takes its orders
 /// again, and an order to move on undeploys it. A retreat takes all of it.
+#[allow(clippy::too_many_arguments)]
 fn deploy_infantry(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     tuning: &BrainTuning,
@@ -5767,7 +5786,7 @@ fn deploy_infantry(
         if let Some(need) = repair_need(view, profiles, tuning, state)
             && need.more > 0
         {
-            let reserved = repair_seats(view, profiles, state, &waiting, &need);
+            let reserved = repair_seats(sim, rules, view, profiles, state, &waiting, &need);
             crewed += reserved.len() as i64;
             waiting.retain(|unit| !reserved.iter().any(|seat| seat.id == unit.id));
         }

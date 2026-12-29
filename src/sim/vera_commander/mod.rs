@@ -1414,8 +1414,7 @@ fn think_with_cache(
                     && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
                     && object.mission != Some(crate::rules::mission_data::MissionType::Capture)))
                 && profiles.repairs_in(need.carrier, object.type_id)
-                && (!need.unstaffed || (!object.docked
-                    && !state.army.boarding.contains_key(&object.id)
+                && (!need.unstaffed || (army::free_mechanic(&view, &state.army, object)
                     && view.army().any(|car| car.type_id == need.carrier && car.passengers == 0
                         && army::recovery::home_crew(&view, &state.army, car)
                         && army::can_staff(sim, rules, profiles, &state.army, car, object))))
