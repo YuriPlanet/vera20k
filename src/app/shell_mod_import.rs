@@ -1,7 +1,8 @@
 //! Add Mod collects the parts of one mod, then prepares them off the UI thread.
 //! Only the open dialog can make the finished folder visible in Mods. Get Mods
 //! downloads a mod of the library and prepares it the same way
-//! ([`download_mod`]).
+//! ([`download_mod`]). Before anything is chosen, its box also offers to make a
+//! mod instead ([`is_make_own`]).
 //!
 //! Its boxes are [`ShellBox`]es in VERA's [`Footer`] arrangement. While the
 //! parts are previewed, More, Move Up and Move Down stand over the footer and
@@ -34,7 +35,7 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellScale};
 use crate::ui::shell::modal::{BoxParts, Footer, ShellBox, control};
-use crate::util::mod_library::LibraryMod;
+use crate::util::mod_library::{LibraryMod, PackageKind, PreparedModule};
 use crate::util::mod_package::{ModImport, PreparedModAppend, PreparedModImport};
 use crate::util::time::{Duration, Instant};
 use vera20k_gui::shell::list::ROW_HEIGHT;
@@ -79,13 +80,17 @@ pub struct Selection {
 const ADD_MORE: u16 = 0x7E37;
 const MOVE_UP: u16 = 0x7E38;
 const MOVE_DOWN: u16 = 0x7E39;
+/// Make Your Own, the way to start a mod: beside the choice of parts, so the
+/// Mods page needs no button for it.
+pub const MAKE_OWN: u16 = 0x7E3A;
 
 /// Every Add Mod box: More over OK, the reorder buttons over the third
-/// button and Cancel.
+/// button and Cancel, and Make Your Own over Cancel while they are absent.
 const FOOTER: &[(u16, u16)] = &[
     (ADD_MORE, control::OK),
     (MOVE_UP, control::THIRD),
     (MOVE_DOWN, control::CANCEL),
+    (MAKE_OWN, control::CANCEL),
 ];
 
 /// The parts list shows seven rows.
@@ -114,6 +119,12 @@ impl Selection {
 
     fn previewing(&self) -> bool {
         self.plan.is_some() && !self.choosing_kind()
+    }
+
+    /// Whether the box offers Make Your Own: nothing is chosen to add yet,
+    /// and the parts would not go into an installed mod.
+    fn offers_new(&self) -> bool {
+        self.plan.is_none() && self.append.is_none()
     }
 
     fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
@@ -199,8 +210,9 @@ impl Selection {
         ));
     }
 
-    /// The box: its question and buttons, and in the preview More and the
-    /// reorder buttons, each greyed where it has nothing to do.
+    /// The box: its question and buttons, before a choice Make Your Own, and
+    /// in the preview More and the reorder buttons, each greyed where it has
+    /// nothing to do.
     fn shell_box(&self) -> ShellBox {
         let cancel = tr(if self.choosing_kind {
             "VERA:ModImportBack"
@@ -256,6 +268,9 @@ impl Selection {
                     .disabled(id, self.move_target(id).is_none());
             }
         }
+        if self.offers_new() {
+            shell_box = shell_box.button(MAKE_OWN, tr("VERA:ModMakeOwn"));
+        }
         shell_box
     }
 }
@@ -281,6 +296,15 @@ pub fn is_preview_button(id: u16) -> bool {
     matches!(id, ADD_MORE | MOVE_UP | MOVE_DOWN)
 }
 
+/// Whether `answer` to Add Mod's box is Make Your Own, which the driver
+/// carries out (`shell_mods::make_new_mod`).
+pub fn is_make_own(dialog: &Dialog, answer: usize) -> bool {
+    match dialog {
+        Dialog::Select(selection) => selection.shell_box().answer(MAKE_OWN) == Some(answer),
+        Dialog::Preparing(_) | Dialog::Notice => false,
+    }
+}
+
 #[derive(Debug)]
 pub struct Preparation {
     /// Install & Play: the game then restarts with the mod.
@@ -301,6 +325,7 @@ enum Work {
 /// A mod of the library on its way here.
 #[derive(Debug, Clone)]
 struct Download {
+    kind: PackageKind,
     title: String,
     length: u64,
     received: Arc<AtomicU64>,
@@ -309,6 +334,7 @@ struct Download {
 impl Download {
     fn new(offered: &LibraryMod) -> Self {
         Self {
+            kind: offered.kind,
             title: offered.title(),
             length: offered.byte_length,
             received: Arc::default(),
@@ -336,11 +362,10 @@ impl Download {
         )
     }
 
-    /// Why it did not get here. A connection that broke off keeps what has
-    /// arrived, so the player only has to press Download again.
+    /// Only ZIP downloads keep partial data for another attempt.
     fn failure(&self, error: &anyhow::Error) -> String {
         let kind = error.downcast_ref().map(std::io::Error::kind);
-        if kind == Some(std::io::ErrorKind::ConnectionAborted) {
+        if self.kind == PackageKind::Mod && kind == Some(std::io::ErrorKind::ConnectionAborted) {
             return tr_fill("VERA:GetModsStopped", &[("mod", &self.title)]);
         }
         tr_fill(
@@ -352,6 +377,7 @@ impl Download {
 
 #[derive(Debug)]
 enum Prepared {
+    Module(PreparedModule, String),
     New(PreparedModImport),
     Append {
         folder: String,
@@ -1149,6 +1175,7 @@ fn prepare_mod_import(
         return;
     };
     let mods = config.paths.mods_dir();
+    let settings_dir = config.paths.settings_dir().to_path_buf();
     let download = match &work {
         Work::Download(offered) => Some(Download::new(offered)),
         _ => None,
@@ -1172,9 +1199,25 @@ fn prepare_mod_import(
             Work::Add(plan) => Prepared::New(plan.prepare(&mods, stop)?),
             Work::Download(offered) => {
                 let open = |from| crate::app::mod_library::open_file(&offered, from);
-                Prepared::New(crate::util::mod_library::prepare(
-                    &offered, &mods, &received, stop, open,
-                )?)
+                if offered.kind == PackageKind::Mod {
+                    Prepared::New(crate::util::mod_library::prepare(
+                        &offered, &mods, &received, stop, open,
+                    )?)
+                } else {
+                    let staged = crate::util::mod_library::prepare_module(
+                        &offered,
+                        &settings_dir,
+                        &received,
+                        stop,
+                        open,
+                    )?;
+                    vera20k_app_presentation::app::ui_modules::validate_library_guest(
+                        offered.kind,
+                        &staged.bytes()?,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                    Prepared::Module(staged, offered.title())
+                }
             }
         })
     }) else {
@@ -1305,7 +1348,12 @@ pub fn poll_mod_import(
     // are done with.
     #[cfg(target_os = "android")]
     crate::util::mod_actions::clear_picked();
+    let kind = download.as_ref().map_or(PackageKind::Mod, |d| d.kind);
     let should_quit = match result.and_then(|prepared| match prepared {
+        Prepared::Module(files, title) => {
+            files.install()?;
+            Ok((title, None))
+        }
         Prepared::New(files) => Ok((files.install()?, None)),
         Prepared::Append { folder, files } => Ok((folder, Some(files.publish()?))),
     }) {
@@ -1333,6 +1381,26 @@ pub fn poll_mod_import(
             );
             false
         }
+        Ok((title, None)) if kind != PackageKind::Mod => {
+            super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
+            let key = if kind == PackageKind::Bot {
+                "VERA:GetBotAdded"
+            } else {
+                "VERA:GetCopilotAdded"
+            };
+            mod_import_notice(
+                &platform.window,
+                renderer,
+                shell_art,
+                main_menu,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                tr_fill(key, &[("name", &title)]),
+            );
+            false
+        }
         Ok((folder, None)) if download.is_some() => {
             mod_downloaded(
                 platform,
@@ -1343,6 +1411,7 @@ pub fn poll_mod_import(
                 mods,
                 dialogs,
                 process_assets,
+                strings,
                 settings,
                 folder,
             );
@@ -1388,7 +1457,9 @@ pub fn poll_mod_import(
     (None, should_quit)
 }
 
-/// The library's mod is in `Mods`, as `folder`: ask whether to play it.
+/// The library's mod is in `Mods`, as `folder`: ask whether to play it, or
+/// show an installed notice in Multi-Mod Mode so the player can enable and
+/// order it from the Mods screen without touching `[Paths] Mod`.
 fn mod_downloaded(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1398,6 +1469,7 @@ fn mod_downloaded(
     mods: &mut Mods,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
     folder: String,
 ) {
@@ -1407,6 +1479,20 @@ fn mod_downloaded(
         .find(|row| row.folder.as_ref() == Some(&folder))
         .map_or_else(|| folder.clone(), |row| row.title().into_owned());
     mods.library_mut().set_added(folder.clone());
+    if options_profile.effective_multi_mod_mode() {
+        mod_import_notice(
+            &platform.window,
+            renderer,
+            shell_art,
+            main_menu,
+            dialogs,
+            process_assets,
+            strings,
+            options_profile,
+            tr_fill("VERA:ModImported", &[("mod", &title)]),
+        );
+        return;
+    }
     super::shell_mods::open_mods_box(
         &platform.window,
         renderer,
@@ -1545,4 +1631,51 @@ fn mod_import_notice(
         import_box(ShellBox::notice(title, ok), false),
         Dialog::Notice,
     );
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+
+    /// Make Your Own stands clear of the other buttons in Add Mod's box until
+    /// something is chosen, and only its own button answers it. A box whose
+    /// parts go into an installed mod never has it.
+    #[test]
+    fn make_your_own_is_offered_until_something_is_chosen() {
+        for can_browse in [true, false] {
+            let start = Selection {
+                can_browse,
+                ..Selection::new()
+            };
+            let shell_box = start.shell_box();
+            let own = shell_box.answer(MAKE_OWN).unwrap();
+            let scale = crate::ui::shell::geom::shell_scale_for_window(800, 600);
+            let parts = shell_box.parts(800, 600, scale);
+            let place = parts.rect_of(MAKE_OWN).unwrap();
+            for button in shell_box.buttons.iter().filter(|b| b.id != MAKE_OWN) {
+                let shared = place.intersect(parts.rect_of(button.id).unwrap());
+                assert!(shared.w <= 0 || shared.h <= 0, "{button:?}");
+            }
+            let dialog = Dialog::Select(start);
+            let makes = |answer: &usize| is_make_own(&dialog, *answer);
+            let answers: Vec<_> = (0..shell_box.buttons.len()).filter(makes).collect();
+            assert_eq!(answers, [own]);
+        }
+
+        let append = Selection {
+            append: Some("Snow Rhino".into()),
+            ..Selection::new()
+        };
+        assert_eq!(append.shell_box().answer(MAKE_OWN), None);
+
+        let root = std::env::temp_dir().join(format!("vera-add-mod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Part")).unwrap();
+        std::fs::write(root.join("Part/rulesmd.ini"), b"[General]\n").unwrap();
+        let mut chosen = Selection::new();
+        chosen.add([root.join("Part")]);
+        assert!(chosen.previewing(), "{:?}", chosen.error);
+        assert_eq!(chosen.shell_box().answer(MAKE_OWN), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

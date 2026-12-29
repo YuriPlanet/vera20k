@@ -12,7 +12,7 @@ python3 tools/bullion_vault/package.py --check VERA20kExtended.zip
 python3 -m unittest tools.bullion_vault.test_package
 ```
 
-Install the ZIP with **Options → Mods → Add Mod**, or copy the runtime folder into **Mods** as `VERA20kExtended`. Packaging generates `mod-files.txt` for **Check Files**. Desktop packages carry the ZIP in **BundledMods**. On first launch the game installs it alongside any older `BullionVault` folder and leaves the player's current selection alone. Later launches respect edits, renames and deletions.
+Install the ZIP with **Options → Mods → Add Mod**, or copy the runtime folder into **Mods** as `VERA20kExtended`. Packaging generates `mod-files.txt`, the [file list](../../docs/en/modding.md#a-mods-file-list) that tells a complete copy from a changed one. Desktop packages carry the ZIP in **BundledMods**. On first launch the game installs it alongside any older `BullionVault` folder and leaves the player's current selection alone. Later launches respect edits, renames and deletions.
 
 ## Unit commands and radar
 

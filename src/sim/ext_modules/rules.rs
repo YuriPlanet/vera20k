@@ -165,7 +165,7 @@ impl WasmPolicy {
     /// 0001 6j).
     pub const fn budget_of(&self, source: ModuleSource) -> u64 {
         match source {
-            ModuleSource::Mod => self.budget,
+            ModuleSource::Mod | ModuleSource::ModLayer(_) => self.budget,
             ModuleSource::Map => self.map_budget,
             ModuleSource::Bot(_) => BOT_FRAME_BUDGET,
         }
@@ -230,6 +230,40 @@ impl PreparedExtModules {
             .map_err(|error| format!("the mod's rules.wasm: {error}"))
     }
 
+    /// Read all mod `rules.wasm` layers in manifest order when running a
+    /// Multi-Mod stack, else fall back to [`Self::read_mod_file`].
+    pub fn read_mod_files(
+        assets: &crate::assets::asset_manager::AssetManager,
+    ) -> Result<Vec<(Option<String>, std::sync::Arc<[u8]>)>, String> {
+        if let Some(mod_dir) = assets.mod_dir()
+            && let Some(manifest) =
+                crate::util::multi_mod_manifest::WasmOrderManifest::read_from_mod_dir(mod_dir)?
+            && !manifest.rules.is_empty()
+        {
+            let mut out = Vec::with_capacity(manifest.rules.len());
+            for entry in manifest.rules {
+                let bytes = crate::util::multi_mod_manifest::read_staged_file_bounded(
+                    mod_dir,
+                    &entry.relative_path,
+                    crate::map::ext_module_pack::MAX_MODULE_BYTES,
+                )
+                .map_err(|error| format!("the mod's {}: {error}", entry.relative_path))?
+                .ok_or_else(|| {
+                    format!(
+                        "the mod's {} is missing from the staged mod folder",
+                        entry.relative_path
+                    )
+                })?;
+                let label = (!entry.label.is_empty()).then_some(entry.label);
+                out.push((label, bytes));
+            }
+            return Ok(out);
+        }
+        Ok(Self::read_mod_file(assets)?
+            .map(|bytes| vec![(None, bytes)])
+            .unwrap_or_default())
+    }
+
     /// Loads the selected mod's `rules.wasm` and the map's embedded module,
     /// under the mod's `[VeraWasm]` policy (read from `mod_rules`, the mod's
     /// own `rulesmd.ini`, or the stock one without a mod). Checks the map's
@@ -242,6 +276,31 @@ impl PreparedExtModules {
         player_budget: u32,
         mod_ai_seats: usize,
     ) -> Result<Self, String> {
+        let single = mod_module.map(|bytes| (None, bytes));
+        Self::load_many(
+            mod_rules,
+            single.as_slice(),
+            map,
+            player_budget,
+            mod_ai_seats,
+        )
+    }
+
+    /// Loads one or more ordered mod `rules.wasm` layers (`Mod`, then
+    /// `ModLayer(1..)`), plus the map's embedded module if present.
+    pub fn load_many(
+        mod_rules: &IniFile,
+        mod_modules: &[(Option<String>, &[u8])],
+        map: &IniFile,
+        player_budget: u32,
+        mod_ai_seats: usize,
+    ) -> Result<Self, String> {
+        if mod_modules.len() > crate::util::multi_mod_manifest::MAX_MOD_LAYERS {
+            return Err(format!(
+                "too many mod rules.wasm layers (max {})",
+                crate::util::multi_mod_manifest::MAX_MOD_LAYERS
+            ));
+        }
         let current = crate::util::version::GAME_VERSION;
         if let Some(needs) = map
             .section_or_empty("Basic")
@@ -256,15 +315,26 @@ impl PreparedExtModules {
         let ini_triggers = super::ini_triggers::IniTriggers::read(mod_rules)
             .map_err(|e| format!("the mod's rulesmd.ini: {e}"))?;
         let mut modules = Vec::new();
-        if let Some(bytes) = mod_module {
+        for (idx, (name, bytes)) in mod_modules.iter().enumerate() {
+            let source = if idx == 0 {
+                ModuleSource::Mod
+            } else {
+                ModuleSource::ModLayer(idx as u8)
+            };
             // A controller mod's module gets memory for each "mod AI" seat
-            // of the room (RFC 0001 15.2, 6i).
-            let seats = if policy.controller { mod_ai_seats } else { 0 };
+            // of the room (RFC 0001 15.2, 6i). Only layer 0 receives these
+            // seats so controller mods should sit first in Multi-Mod order.
+            let seats = if policy.controller && idx == 0 {
+                mod_ai_seats
+            } else {
+                0
+            };
+            let label = name.as_deref().unwrap_or("mod");
             modules.push(PreparedModule {
-                source: ModuleSource::Mod,
-                name: None,
-                module: SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
-                    .map_err(|e| format!("the mod's rules.wasm: {e}"))?,
+                source,
+                name: name.clone(),
+                module: SimModule::load(bytes, source.limits().with_seats(seats))
+                    .map_err(|e| format!("the {label} rules.wasm: {e}"))?,
                 initialized: false,
                 memory_seats: seats,
             });
@@ -286,10 +356,11 @@ impl PreparedExtModules {
                 memory_seats: 0,
             });
         }
-        // A map notification whose ID a different mod name has rejects the
-        // map module (RFC 0001 section 3, step 7).
-        if let [first, second] = &modules[..] {
-            check_notify_collision(&first.module, &second.module)?;
+        // Check notification ID collisions across every ordered pair of modules.
+        for i in 0..modules.len() {
+            for j in (i + 1)..modules.len() {
+                check_notify_collision(&modules[i].module, &modules[j].module)?;
+            }
         }
         Ok(Self {
             policy,
@@ -430,13 +501,6 @@ fn map_wasm_tags_notice(map: &IniFile) -> Option<String> {
     })
 }
 
-const fn source_of(layer: ExtRulesLayer) -> ModuleSource {
-    match layer {
-        ExtRulesLayer::Mod => ModuleSource::Mod,
-        ExtRulesLayer::Map => ModuleSource::Map,
-    }
-}
-
 /// The modules of a scenario load (`ScenarioPlugins::prepare_modules`):
 /// `mod_module`, else the selected mod's `rules.wasm` in `assets`, then the
 /// map's, under the rules root `mod_rules` the load selected.
@@ -449,17 +513,20 @@ pub fn prepare_scenario_modules(
     mod_ai_seats: usize,
     automation_allowed: bool,
 ) -> Result<Box<dyn ScenarioModules>, String> {
-    let mod_file;
-    let mod_module = match mod_module {
-        Some(bytes) => Some(bytes),
-        None => {
-            mod_file = PreparedExtModules::read_mod_file(assets)?;
-            mod_file.as_deref()
+    let mut prepared = match mod_module {
+        Some(bytes) => {
+            PreparedExtModules::load(mod_rules, Some(bytes), map, player_budget, mod_ai_seats)
         }
-    };
-    let mut prepared =
-        PreparedExtModules::load(mod_rules, mod_module, map, player_budget, mod_ai_seats)
-            .map_err(|error| format!("Wasm extension module: {error}"))?;
+        None => {
+            let owned = PreparedExtModules::read_mod_files(assets)?;
+            let borrowed: Vec<(Option<String>, &[u8])> = owned
+                .iter()
+                .map(|(name, bytes)| (name.clone(), bytes.as_ref()))
+                .collect();
+            PreparedExtModules::load_many(mod_rules, &borrowed, map, player_budget, mod_ai_seats)
+        }
+    }
+    .map_err(|error| format!("Wasm extension module: {error}"))?;
     prepared.set_automation_allowed(automation_allowed);
     Ok(Box::new(prepared))
 }
@@ -483,12 +550,18 @@ impl ScenarioModules for PreparedExtModules {
     }
 }
 
+fn matches_layer(source: ModuleSource, layer: ExtRulesLayer) -> bool {
+    match layer {
+        ExtRulesLayer::Mod => source.is_mod(),
+        ExtRulesLayer::Map => source == ModuleSource::Map,
+    }
+}
+
 impl ExtRulesHook for PreparedExtModules {
     fn runs_at(&self, layer: ExtRulesLayer) -> bool {
-        let source = source_of(layer);
         self.modules
             .iter()
-            .any(|m| m.source == source && m.module.has_export(Export::Rules))
+            .any(|m| matches_layer(m.source, layer) && m.module.has_export(Export::Rules))
     }
 
     fn on_rules(
@@ -497,19 +570,18 @@ impl ExtRulesHook for PreparedExtModules {
         merged: &IniFile,
         rules: &RuleSet,
     ) -> Result<Option<IniFile>, String> {
-        let source = source_of(layer);
         let vars = self.declared_vars();
         let mut writes = Vec::new();
         let at_layer = self
             .modules
             .iter_mut()
-            .filter(|m| m.source == source && m.module.has_export(Export::Rules));
+            .filter(|m| matches_layer(m.source, layer) && m.module.has_export(Export::Rules));
         for prepared in at_layer {
             let mut host = RulesHost {
                 merged,
                 rules,
                 vars: &vars,
-                source,
+                source: prepared.source,
                 writes: &mut writes,
                 log: &mut self.log,
                 in_rules: false,
@@ -521,7 +593,7 @@ impl ExtRulesHook for PreparedExtModules {
                 .call(Export::Init, ONCE_BUDGET, &mut host)
                 .map_err(|fault| {
                     super::stop_reason(
-                        format!("{source:?} module stopped in vera_init: {fault}"),
+                        format!("{:?} module stopped in vera_init: {fault}", prepared.source),
                         host.log[start..].last().map(String::as_str),
                     )
                 })?;
@@ -534,7 +606,10 @@ impl ExtRulesHook for PreparedExtModules {
                 .call(Export::Rules, ONCE_BUDGET, &mut host)
                 .map_err(|fault| {
                     super::stop_reason(
-                        format!("{source:?} module stopped in on_rules; its rules writes are incomplete: {fault}"),
+                        format!(
+                            "{:?} module stopped in on_rules; its rules writes are incomplete: {fault}",
+                            prepared.source
+                        ),
                         host.log[start..].last().map(String::as_str),
                     )
                 })?;
@@ -864,5 +939,200 @@ mod tests {
                 "\u{1}".repeat(limit / 5)
             )
         );
+    }
+
+    #[test]
+    fn multi_mod_layers_order_isolate_and_share_mod_var_lookup() {
+        assert!(ModuleSource::Mod < ModuleSource::ModLayer(1));
+        assert!(ModuleSource::ModLayer(1) < ModuleSource::ModLayer(2));
+        assert!(ModuleSource::ModLayer(31) < ModuleSource::Map);
+        assert!(ModuleSource::Map < ModuleSource::Bot(0));
+
+        // Verify distinct deterministic RNG tags and unchanged stock tags.
+        assert_eq!(ModuleSource::Mod.tag(), 0);
+        assert_eq!(ModuleSource::Map.tag(), 1);
+        assert_eq!(ModuleSource::Bot(0).tag(), 2);
+        assert_eq!(ModuleSource::ModLayer(1).tag(), 0x1081);
+        assert_ne!(
+            ModuleSource::ModLayer(1).tag() as u8,
+            ModuleSource::Map.tag() as u8
+        );
+        assert_ne!(
+            ModuleSource::ModLayer(2).tag() as u8,
+            ModuleSource::Bot(0).tag() as u8
+        );
+        assert_ne!(ModuleSource::ModLayer(1).tag(), ModuleSource::ModLayer(2).tag());
+
+        // VarStore::lookup(ModuleSource::Mod, ...) resolves variables declared in ModLayer(1).
+        let mut vars = crate::sim::ext_state::vars::VarStore::default();
+        let decl = vera20k_wasm_ext::VarDecl {
+            name: "FuelUsed".into(),
+            scope: vera20k_wasm_ext::VarScope::Object,
+            default: 0,
+            visibility: vera20k_wasm_ext::Visibility::Public,
+        };
+        vars.declare(std::iter::once((
+            ModuleSource::ModLayer(1),
+            std::slice::from_ref(&decl),
+        )));
+        assert!(vars.lookup(ModuleSource::Mod, "FuelUsed").is_some());
+        assert!(vars.lookup(ModuleSource::Mod, "mod.FuelUsed").is_some());
+        assert!(vars.lookup(ModuleSource::Map, "FuelUsed").is_none());
+
+        // Layer 0 (Mod) must still resolve its own variable even when ModLayer(1)
+        // declares the same name; engine lookup(Mod, "OnlyInLayer1") still finds it.
+        let shared = vera20k_wasm_ext::VarDecl {
+            name: "Shared".into(),
+            scope: vera20k_wasm_ext::VarScope::Object,
+            default: 0,
+            visibility: vera20k_wasm_ext::Visibility::Public,
+        };
+        let mut layered_vars = crate::sim::ext_state::vars::VarStore::default();
+        layered_vars.declare(
+            [
+                (ModuleSource::Mod, std::slice::from_ref(&shared)),
+                (ModuleSource::ModLayer(1), std::slice::from_ref(&shared)),
+                (ModuleSource::ModLayer(1), std::slice::from_ref(&decl)),
+            ]
+            .into_iter(),
+        );
+        let mod_shared = layered_vars.lookup(ModuleSource::Mod, "Shared").unwrap();
+        let layer_shared = layered_vars
+            .lookup(ModuleSource::ModLayer(1), "Shared")
+            .unwrap();
+        assert_ne!(mod_shared, layer_shared);
+        assert_eq!(layered_vars.declared_by(mod_shared), Some(ModuleSource::Mod));
+        assert_eq!(
+            layered_vars.declared_by(layer_shared),
+            Some(ModuleSource::ModLayer(1))
+        );
+        assert!(layered_vars.lookup(ModuleSource::Mod, "FuelUsed").is_some());
+
+        // Two minimal valid rules.wasm modules loaded via PreparedExtModules::load_many.
+        use crate::sim::ext_modules::SimExtModulesExt;
+        use crate::sim::world::Simulation;
+        let minimal = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "vera_init"))
+                (func (export "on_rules"))
+                (func (export "on_frame"))
+            )"#,
+        )
+        .unwrap();
+        let empty = IniFile::empty();
+        let rules = RuleSet::from_ini(&empty).unwrap();
+        let mut prepared = PreparedExtModules::load_many(
+            &empty,
+            &[
+                (Some("Base".into()), &minimal),
+                (Some("Addon".into()), &minimal),
+            ],
+            &empty,
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(prepared.modules.len(), 2);
+        assert_eq!(prepared.modules[0].source, ModuleSource::Mod);
+        assert_eq!(prepared.modules[1].source, ModuleSource::ModLayer(1));
+        assert!(prepared.runs_at(ExtRulesLayer::Mod));
+        assert!(prepared.on_rules(ExtRulesLayer::Mod, &empty, &rules).is_ok());
+
+        let mut sim = Simulation::with_seed(42);
+        sim.install_scenario_ext_modules(&rules, prepared, empty)
+            .unwrap();
+        // Faulting Mod leaves ModLayer(1) active and enabled.
+        super::super::disable_ext_module(
+            &mut sim,
+            0,
+            Export::Frame,
+            vera20k_wasm_ext::Fault::Trap("boom".into()),
+        );
+        let status = sim.ext_modules().status();
+        assert_eq!(status[0].0, ModuleSource::Mod);
+        assert!(status[0].1.is_some());
+        assert_eq!(status[1].0, ModuleSource::ModLayer(1));
+        assert!(status[1].1.is_none());
+    }
+
+    #[test]
+    fn an_ini_trigger_reaches_the_stacked_mod_that_has_its_action() {
+        use crate::sim::ext_modules::SimExtModulesExt;
+        use crate::sim::ext_modules::ini_triggers::IniTriggers;
+        use crate::sim::world::Simulation;
+
+        let base = wat::parse_str(r#"(module (memory (export "memory") 1))"#).unwrap();
+        let addon = wat::parse_str(
+            r#"(module
+                (@custom "vera.delivery" "\01\00\04\00\00\80\03\00\00")
+                (@custom "vera.actions" "\01\01\00\00\00\07\00giPanic\07\00\00\00")
+                (memory (export "memory") 1)
+                (func (export "on_events") (param i32 i32)))"#,
+        )
+        .unwrap();
+        let empty = IniFile::empty();
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\n",
+        ))
+        .unwrap();
+        let install = |action: &str| {
+            let modules: [(Option<String>, &[u8]); 2] =
+                [(Some("Base".into()), &base), (Some("Addon".into()), &addon)];
+            let prepared = PreparedExtModules::load_many(&empty, &modules, &empty, 0, 0).unwrap();
+            let mut sim = Simulation::with_seed(42);
+            sim.install_scenario_ext_modules(&rules, prepared, IniFile::empty())
+                .unwrap();
+            let triggers = IniTriggers::read(&IniFile::from_str(&format!(
+                "[E1]\nWasm.Tags=PanicTag\n[PanicTag]\nTrigger=Panic\n\
+                 [Panic]\nEvent=TakeDamage\nAction=Wasm:{action}\nRepeat=Repeating\n"
+            )))
+            .unwrap();
+            sim.install_ini_triggers(&rules, &triggers)
+        };
+        install("giPanic").unwrap();
+        assert!(install("nobodyHasThis").is_err());
+    }
+
+    #[test]
+    fn read_mod_files_loads_nested_vera_multimod_rules_via_asset_manager() {
+        use crate::assets::asset_manager::{AssetManager, test_support::TestDirectory};
+
+        let base = TestDirectory::new("rules-multimod-base");
+        let staged = TestDirectory::new("rules-multimod-staged");
+        let manifest_dir = staged.path().join(crate::util::multi_mod_manifest::DIR_NAME);
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("00-rules.wasm"), b"layer-zero").unwrap();
+        std::fs::write(manifest_dir.join("01-rules.wasm"), b"layer-one").unwrap();
+        let manifest = crate::util::multi_mod_manifest::WasmOrderManifest {
+            rules: vec![
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/00-rules.wasm".into(),
+                    label: "ModA".into(),
+                    storage_key: String::new(),
+                    rules_layer: None,
+                },
+                crate::util::multi_mod_manifest::WasmLayerEntry {
+                    relative_path: "vera-multimod/01-rules.wasm".into(),
+                    label: "ModB".into(),
+                    storage_key: String::new(),
+                    rules_layer: None,
+                },
+            ],
+            ui: Vec::new(),
+        };
+        std::fs::write(
+            staged.path().join(crate::util::multi_mod_manifest::WASM_MANIFEST),
+            manifest.encode(),
+        )
+        .unwrap();
+
+        let assets = AssetManager::from_loose_roots_with_mod_for_test(base.path(), staged.path());
+        let loaded = PreparedExtModules::read_mod_files(&assets).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].0.as_deref(), Some("ModA"));
+        assert_eq!(&*loaded[0].1, b"layer-zero");
+        assert_eq!(loaded[1].0.as_deref(), Some("ModB"));
+        assert_eq!(&*loaded[1].1, b"layer-one");
     }
 }

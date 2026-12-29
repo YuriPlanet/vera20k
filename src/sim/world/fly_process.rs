@@ -1042,6 +1042,22 @@ fn fly_landing_trigger(
             || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
 }
 
+/// Phobos `FlyLocomotionClass_FlightUpdate_FixFlightLevel` (hook `0x4CF3F9`):
+/// whether the Fly is in its destination's cell and that cell has a bridge.
+/// The vertical step measures height from the deck there, so a level measured
+/// from the ground keeps the aircraft one bridge height too high.
+fn over_bridge_destination(
+    location: DriveCoord,
+    destination: DriveCoord,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> bool {
+    coord_cell(location) == coord_cell(destination)
+        && crate::sim::cell_rect::get_cellclass_fallback_leptons(terrain, location.x, location.y)
+            .bridge_flags_0x1180()
+            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+            != 0
+}
+
 /// `FlyLocomotionClass::Horizontal_Step @ 0x004CEFB0` toward `coord` (the
 /// destination, from Process): the heading, the Secondary facing, the
 /// height target and the arrival. Answers the distance it measured.
@@ -1373,7 +1389,15 @@ fn fly_horizontal_step(
             None,
         )
         .unwrap_or(0);
-        destination.z.wrapping_sub(ground)
+        let height = destination.z.wrapping_sub(ground);
+        if rules.phobos()
+            && height >= crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+            && over_bridge_destination(owner, destination, map.resolved_terrain.as_ref())
+        {
+            height - crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        } else {
+            height
+        }
     } else if object.is_some_and(|object| object.is_dropship && distance < object.slowdown_distance)
     {
         // `0x004CF432..0x004CF4B6`: f32(FL / 3) * (1 - q) + FL * q with

@@ -267,6 +267,19 @@ fn desktop_table_covers_every_supported_row() {
     }
 }
 
+/// HD art starts on, but the launcher's row is Off and fixed without a pack,
+/// as in the game's own list. Another test may have a pack just now, so this
+/// goes by what the row says.
+#[test]
+fn hd_art_reads_on_only_with_a_pack() {
+    let profile = read(b"");
+    assert!(profile.hd_art_on());
+    let (_, rows) = controls::edit(&profile, &BTreeMap::new(), &devices()).unwrap();
+    let row = rows.iter().find(|row| row["id"] == "HdLook").unwrap();
+    let pack = row["disabled"] == false;
+    assert_eq!(row["value"], pack.to_string());
+}
+
 #[test]
 fn music_and_zoom_leave_other_profile_bytes_intact() {
     let bytes=b"; Hello\r\n[Audio]\r\nSoundVolume=0.735000\r\nScoreVolume=0.3\r\n[VERA]\r\nZoom=2\r\n[Other]\r\nUnknown=\xe9\r\n";

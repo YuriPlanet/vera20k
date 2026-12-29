@@ -42,7 +42,7 @@ Layout `0x85527908` speichert [OverlayTypes](map-format.md)-IDs über 254: Jede 
 
 Layout `0xA335AD26` ergänzt `ActionHeld::routines` zum Speichern von Engine-seitigen Wasm-Mikroroutinen (`AttachRoutine` 1043, RFC 0001 Version 0.6.5). Jedes ältere Layout konvertiert mit einer leeren Routinen-Tabelle.
 
-Layout `0xF235CD0E` speichert die Version des schreibenden Builds (`build_version`) im Snapshot und seinem Header. Ältere Speicherungen werden mit einer leeren Version konvertiert; ihre Listeneinträge verwenden daher die Layout-Rückfallversion, bis zur nächsten normalen Speicherung.
+Layout `0xF3D264FE` speichert die Version des schreibenden Builds (`build_version`) im Snapshot und seinem Header. Ältere Speicherungen werden mit einer leeren Version konvertiert; ihre Listeneinträge verwenden daher die Layout-Rückfallversion, bis zur nächsten normalen Speicherung.
 
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 

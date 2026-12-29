@@ -44,7 +44,7 @@ pub use view::{SetupViewContext, view};
 pub use wol::{
     RoomMemberEvent, WolStartUser, balance_teams, guest_users_listed, kicked_key, local_left,
     map_status, open_wol_joined_setup, player_choices, player_ready, resident_seed,
-    room_member_event, send_first_choices, user_joined, user_kicked, user_left, verify,
+    room_member_event, send_first_choices, undo_start, user_joined, user_kicked, user_left, verify,
     verify_layout, verify_mismatch_parts, verify_pointer, verify_poll_scroll, verify_sync,
 };
 
@@ -370,6 +370,23 @@ impl NetworkSetupProtocol {
         }
     }
 
+    /// A hosted online room whose start is checking its players' connections.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn verifying_for_test(quick_match: bool, names: Vec<String>) -> Self {
+        let dialog = SetupDialog {
+            host: true,
+            flavor: SetupFlavor::Wol,
+            modern: true,
+        };
+        Self {
+            locked: true,
+            start_phase: StartPhase::Submitted,
+            wol_verify: Some(crate::ui::wol_verify::WolVerifyDialog::open(names)),
+            requests: Vec::new(),
+            ..Self::new(dialog, quick_match)
+        }
+    }
+
     /// No join is told for a moment: see `quiet_joins_until`.
     pub fn quiet_joins(&mut self) {
         self.quiet_joins_until = Some(Instant::now() + QUIET_JOINS);
@@ -467,6 +484,16 @@ impl NetworkSetupProtocol {
 
     pub fn take_service_requests(&mut self) -> Vec<NetworkSetupRequest> {
         std::mem::take(&mut self.requests)
+    }
+
+    /// The requests a lobby takes for a room whose start it still prepares:
+    /// only the leave, which makes the others moot. Without one they wait.
+    pub fn take_leave_request(&mut self) -> Vec<NetworkSetupRequest> {
+        if !self.requests.contains(&NetworkSetupRequest::Leave) {
+            return Vec::new();
+        }
+        self.requests.clear();
+        vec![NetworkSetupRequest::Leave]
     }
 
     fn record_remote_user_left(&mut self, host: bool, operator: bool) {
@@ -588,6 +615,14 @@ pub fn verify_up(protocol: Option<&NetworkSetupProtocol>) -> bool {
 /// The admitted setup's start; Idle without a setup.
 pub fn start_phase(protocol: Option<&NetworkSetupProtocol>) -> StartPhase {
     protocol.map_or(StartPhase::Idle, |protocol| protocol.start_phase)
+}
+
+/// VERA: a start that fails in this room leaves it open, so its players stay
+/// signed in, read why in its chat and can start again; the original game
+/// leaves the room and signs out. A Quick Match pairing ends with its start,
+/// and a launcher's match has no room here.
+pub fn start_keeps_room(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    protocol.is_some_and(|protocol| !protocol.quick_match && !protocol.external)
 }
 
 /// A launcher or watch supplied the admitted setup, with no dialog.
@@ -1669,6 +1704,25 @@ mod tests {
         );
         guest.record_remote_user_left(false, false);
         assert!(guest.take_service_requests().is_empty());
+    }
+
+    /// While the lobby still prepares a start this game gave up, the room's
+    /// requests wait. A leave goes at once, and takes the others with it.
+    #[test]
+    fn only_a_leave_goes_before_a_given_up_start_has_ended() {
+        let mut room = NetworkSetupProtocol::verifying_for_test(false, Vec::new());
+        room.requests.push(NetworkSetupRequest::PublishOptions);
+        assert!(room.take_leave_request().is_empty());
+        room.requests.push(NetworkSetupRequest::Leave);
+        assert_eq!(room.take_leave_request(), vec![NetworkSetupRequest::Leave]);
+        assert!(room.take_service_requests().is_empty());
+
+        room.requests.push(NetworkSetupRequest::PublishOptions);
+        assert!(room.take_leave_request().is_empty());
+        assert_eq!(
+            room.take_service_requests(),
+            vec![NetworkSetupRequest::PublishOptions]
+        );
     }
 
     /// The online service prepares the host's StartGame before it submits

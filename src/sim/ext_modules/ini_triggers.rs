@@ -911,15 +911,20 @@ fn resolve_ini_trigger(
     spec: &TriggerSpec,
 ) -> Result<Option<(ModuleSource, TriggerDef)>, String> {
     let section = &spec.section;
+    let mod_module = mod_module_of(ext_modules, spec);
+    let source_of = |source: Option<ModuleSource>| match source {
+        None | Some(ModuleSource::Mod) => mod_module,
+        Some(source) => source,
+    };
     let decide = spec
         .decide
         .as_ref()
-        .map(|(source, name)| (source.unwrap_or(ModuleSource::Mod), name.as_str()));
+        .map(|(source, name)| (source_of(*source), name.as_str()));
     let modules: Vec<ModuleSource> = spec
         .actions
         .iter()
         .filter_map(|(_, action)| match action {
-            ActionSpec::Module { source, .. } => Some(source.unwrap_or(ModuleSource::Mod)),
+            ActionSpec::Module { source, .. } => Some(source_of(*source)),
             ActionSpec::Kind { .. } => None,
         })
         .chain(decide.map(|(source, _)| source))
@@ -1115,6 +1120,30 @@ fn resolve_clause(
     })
 }
 
+/// The mod module a trigger's `Wasm:` names address. In a Multi-Mod stack the
+/// merged rules no longer say which mod wrote the trigger, so it is the last
+/// mod whose `vera.actions` has every name.
+fn mod_module_of(ext_modules: &ExtModules, spec: &TriggerSpec) -> ModuleSource {
+    let names: Vec<&str> = spec
+        .actions
+        .iter()
+        .filter_map(|(_, action)| match action {
+            ActionSpec::Module { source, name, .. } => Some((source, name)),
+            ActionSpec::Kind { .. } => None,
+        })
+        .chain(spec.decide.as_ref().map(|(source, name)| (source, name)))
+        .filter(|(source, _)| matches!(source, None | Some(ModuleSource::Mod)))
+        .map(|(_, name)| name.as_str())
+        .collect();
+    ext_slots(ext_modules)
+        .iter()
+        .rev()
+        .find(|slot| {
+            slot.source.is_mod() && names.iter().all(|name| slot.module.action_key(name).is_some())
+        })
+        .map_or(ModuleSource::Mod, |slot| slot.source)
+}
+
 /// The dispatch key of `name` in module `source`'s `vera.actions`.
 fn module_action_key(
     ext_modules: &ExtModules,
@@ -1125,7 +1154,7 @@ fn module_action_key(
         .iter()
         .find(|slot| slot.source == source)
         .ok_or_else(|| match source {
-            ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
+            ModuleSource::Mod | ModuleSource::ModLayer(_) => "the mod has no rules.wasm".to_owned(),
             ModuleSource::Map => "the map has no rules module".to_owned(),
             ModuleSource::Bot(_) => "a bot answers no INI name".to_owned(),
         })?;

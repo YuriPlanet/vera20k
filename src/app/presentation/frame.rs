@@ -941,7 +941,12 @@ impl ObjectRecord {
             offline: status.is_offline(),
             repairing: entity.building.repairing.is_on(),
             lifecycle: status.lifecycle(),
-            in_tube: entity.low_bridge_tube_state().is_some(),
+            // Raw presence from the store column, not the gated fact.
+            in_tube: at
+                .sim
+                .entities()
+                .low_bridge_tube_state(entity.stable_id())
+                .is_some(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
             has_destination: destination.is_some(),
             radar_destination,
@@ -981,17 +986,22 @@ impl ObjectRecord {
             seen,
             hud,
             details,
-            radar: crate::render::radar::RadarFacts::capture(
-                entity,
-                crate::sim::movement::ground_pose::entity_navigation_cell_words(
+            radar: {
+                let active_tube = at.sim.entities().active_tube(entity.stable_id());
+                crate::render::radar::RadarFacts::capture(
                     entity,
-                    at.cells.as_ref().map(|cells| cells.terrain()),
-                    Some((at.rules, at.sim.interner())),
+                    active_tube,
+                    crate::sim::movement::ground_pose::entity_navigation_cell_words(
+                        entity,
+                        active_tube,
+                        at.cells.as_ref().map(|cells| cells.terrain()),
+                        Some((at.rules, at.sim.interner())),
+                    )
+                    .ok(),
+                    at.cells.as_ref(),
+                    at.binary_frame,
                 )
-                .ok(),
-                at.cells.as_ref(),
-                at.binary_frame,
-            ),
+            },
             pose,
             shp_body_facing: if at.rules.ares() {
                 hot.body_facing().current_ares(at.binary_frame)

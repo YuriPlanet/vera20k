@@ -168,6 +168,18 @@ fn flight_pad(
 }
 
 impl Simulation {
+    /// The `Command::ModuleMessage` source of the module that reads jet
+    /// orders: the mod layer whose variables the panel shows.
+    pub fn flight_message_source(&self) -> u8 {
+        let vars = self.ext_modules.vars();
+        match flight_var(vars, "FlightRecall").and_then(|id| vars.declared_by(id)) {
+            Some(ModuleSource::ModLayer(layer)) => {
+                crate::sim::command::MODULE_MESSAGE_MOD_LAYER_BASE + layer
+            }
+            _ => 0,
+        }
+    }
+
     pub fn flight_panel(&self, id: u64, rules: &RuleSet) -> Option<FlightPanel> {
         flight_panel(
             &self.substrate.entities,

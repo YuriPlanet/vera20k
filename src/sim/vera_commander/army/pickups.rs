@@ -1,0 +1,326 @@
+//! Opportunistic runs to live bonus crates, after defense and ferry assignments.
+use super::*;
+type Cell = (u16, u16);
+
+/// Candidates tried per crate and think before it counts as guarded.
+const MOST_REFUSED: u8 = 8;
+
+pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
+    let Some(grid) = sim.overlay_grid() else {
+        return vec![];
+    };
+    let cells: Vec<_> = sim
+        .crate_authority()
+        .slots()
+        .iter()
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| {
+            let cell = (u16::try_from(s.cell_x).ok()?, u16::try_from(s.cell_y).ok()?);
+            let id = grid.cell(cell.0, cell.1).overlay_id?;
+            rules
+                .overlay_registry()
+                .flags(id)?
+                .crate_type
+                .then_some(cell)
+        })
+        .collect();
+    cells
+}
+
+fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
+    let zone = MovementZone::Normal;
+    let home =
+        reach_at(sim, zone, base).or_else(|| reach_at(sim, zone, zone_cell(sim, zone, base)?));
+    home.is_some_and(|r| reaches(sim, r, cell, 0))
+}
+
+pub(crate) fn wants_boat(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &ArmyState,
+) -> bool {
+    let cells = live(sim, rules);
+    if cells.is_empty() {
+        return false;
+    }
+    let available = |u: &Own| {
+        u.kind == Kind::Transport
+            && !u.in_team
+            && profiles.get(u.type_id).is_some_and(|p| {
+                matches!(
+                    p.zone,
+                    MovementZone::Amphibious
+                        | MovementZone::AmphibiousCrusher
+                        | MovementZone::AmphibiousDestroyer
+                )
+            })
+    };
+    cells.into_iter().any(|cell| {
+        (reach_at(sim, MovementZone::Water, cell).is_some()
+                || !on_home_land(sim, view.base_center, cell))
+            && !view.own.iter().any(|u| {
+                available(u)
+                    && u.passengers == 0
+                    && !state.trips.iter().any(|t| t.transport == u.id)
+                    && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
+            })
+            && view.own.iter().any(|u| {
+                profiles
+                    .get(u.type_id)
+                    .is_some_and(|p| p.naval_factory && p.factory.is_some())
+                    && [
+                        MovementZone::Amphibious,
+                        MovementZone::AmphibiousCrusher,
+                        MovementZone::AmphibiousDestroyer,
+                    ]
+                    .into_iter()
+                    .any(|z| reach_at(sim, z, cell).is_some_and(|r| reaches(sim, r, u.cell, 6)))
+            })
+            && !(view.frame >= 5400
+                && view.own.iter().any(|u| {
+                    u.kind == Kind::Naval && !u.docked && !u.in_team
+                        && matches!(u.mission,None|Some(MissionType::Guard|MissionType::Stop|MissionType::AreaGuard))
+                        && distance_sq(u.cell,cell)<=16*16
+                        && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
+                }))
+    })
+}
+
+pub(super) fn dispatch_collectors<'a>(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    candidates: impl Iterator<Item = &'a Own>,
+    cells: &[Cell],
+    local_only: bool,
+) -> Vec<u64> {
+    if cells.is_empty() {
+        return vec![];
+    }
+    let locations: Vec<_> = cells
+        .iter()
+        .map(|&cell| {
+            (
+                cell,
+                reach_at(sim, MovementZone::Water, cell).is_some(),
+                on_home_land(sim, view.base_center, cell),
+            )
+        })
+        .collect();
+    let mut runs = Vec::new();
+    for u in candidates {
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        if u.in_team
+            || u.deployed
+            || u.docked
+            || u.airborne
+            || u.passengers != 0
+            || u.deploy_transitioning
+            || u.hp <= p.hp / 2
+            || p.speed <= 0
+            || p.repairs
+            || p.spy
+            || p.c4
+            || orders.held(u.id)
+            || state.boarding.contains_key(&u.id)
+            || state.boarding.values().any(|&(carrier, _)| carrier == u.id)
+            || state.raiders.contains_key(&u.id)
+            || state.trips.iter().any(|t| t.passengers.contains(&u.id))
+            || state.scout == Some(u.id)
+            || state.hunt.iter().any(|h| h.units.contains(&u.id))
+            || state.drops.iter().any(|d| d.passengers.contains(&u.id))
+            || state.wave.contains(&u.id)
+            || state.relief.contains(&u.id)
+            // A second front keeps its group together from the moment it forms.
+            || fronts::committed(state, u.id)
+            || state.far_flank.iter().any(|wing| wing.units.contains(&u.id))
+            || state.trips.iter().any(|trip| trip.transport == u.id)
+            || !matches!(
+                u.kind,
+                Kind::Vehicle | Kind::Infantry | Kind::Transport | Kind::Naval | Kind::Harvester
+            )
+        {
+            continue;
+        }
+        let Some(reach) = reach_of(sim, profiles, u) else {
+            continue;
+        };
+        // Area guard can acquire an in-range ship without an Attack
+        // order. A harmless target still needs to be finished.
+        if u.kind == Kind::Naval && (state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER)
+            || view.contacts().any(|e| {
+                profiles.get(e.type_id).is_some_and(|enemy| {
+                    let range = if enemy.flies { p.air_range } else { p.ground_range };
+                    distance_sq(u.cell, e.cell) <= (range.clamp(0, 64) + 2).pow(2)
+                        && p.rate_vs(enemy) > 0 && !e.invulnerable
+                })
+            }))
+        {
+            continue;
+        }
+        for &(cell, water, home) in &locations {
+            let continuing = state
+                .orders
+                .get(&u.id)
+                .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
+            let d = distance_sq(u.cell, cell);
+            // A ship outside its weapon range can be sailing under an
+            // Attack order. Never interrupt a shot, rescue or repair trip.
+            let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
+                && (continuing || matches!(u.mission, Some(MissionType::Attack | MissionType::AttackMove | MissionType::Move))
+                    && state.orders.get(&u.id).is_some_and(|o| matches!(o.kind,ATTACK | ATTACK_MOVE | MOVE)));
+            let nearby = d <= 6 * 6 || sailing;
+            let post = state.guard.contains(&u.id)
+                || state.pickets.iter().any(|&(id, _)| id == u.id);
+            let miner = u.kind == Kind::Harvester;
+            // Keep sentries close to their post and empty miners on the ore field.
+            if (post || miner) && d>16 {
+                continue;
+            }
+            let dedicated = p.teleport_move || p.gunner || p.parasite
+                || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
+                || u.kind==Kind::Transport;
+            if local_only && !nearby && !continuing && !dedicated {
+                continue;
+            }
+            let routine = state
+                .orders
+                .get(&u.id)
+                .is_none_or(|last| last.kind == ATTACK_MOVE || (last.kind==MOVE && d<=16));
+            if !matches!(
+                u.mission,
+                None | Some(
+                    MissionType::Guard
+                        | MissionType::AreaGuard
+                        | MissionType::Sleep
+                        | MissionType::None
+                        | MissionType::Stop
+                )
+            ) && !sailing && !(miner && u.mission == Some(MissionType::Harvest))
+                && !((continuing || (!post && !miner && nearby && routine))
+                    && matches!(u.mission,Some(MissionType::Move|MissionType::AttackMove)))
+            {
+                continue;
+            }
+            if d == 0
+                || !reaches(sim, reach, cell, 0)
+                || orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
+            {
+                continue;
+            }
+            if !nearby && !water && home && u.kind == Kind::Transport {
+                continue;
+            }
+            let preferred = if water && view.frame >= 5400 {
+                u.kind == Kind::Naval
+            } else if water || !home {
+                u.kind == Kind::Transport
+            } else {
+                p.teleport_move || p.gunner || p.parasite
+                    || (u.kind == Kind::Infantry && p.detect_disguise && p.hits_ground)
+                    || (u.kind == Kind::Vehicle && p.crusher && p.hits_ground && p.ground_range <= 8)
+            };
+            runs.push((
+                (
+                    // A short detour beats dispatching a specialist across the map.
+                    if nearby { d } else { i32::MAX },
+                    !continuing,
+                    !preferred,
+                    if p.teleport_move { 0 } else { d / p.speed.max(1) },
+                    p.cost,
+                    u.id,
+                    cell,
+                ),
+                u,
+            ));
+        }
+    }
+    runs.sort_unstable_by_key(|r| r.0);
+    let mut sent = Vec::new();
+    let mut claimed = Vec::new();
+    // Each refused trip scans every contact. When the best few candidates
+    // can't get to a crate safely, leave it for this think.
+    let mut refused: BTreeMap<Cell, u8> = BTreeMap::new();
+    let mut long_trips = 0;
+    for ((local_distance, _, _, _, _, _, cell), u) in runs {
+        // Only long trips need a dispatch limit.
+        if local_distance == i32::MAX && long_trips >= 2 {
+            break;
+        }
+        if sent.contains(&u.id)
+            || claimed.contains(&cell)
+            || refused.get(&cell).is_some_and(|&n| n >= MOST_REFUSED)
+        {
+            continue;
+        }
+        if view.contacts().any(|e| {
+            profiles.get(e.type_id).is_some_and(|p| {
+                let radius = p.ground_range.clamp(0, 100) + 4;
+                profiles.get(u.type_id).is_some_and(|own| p.rate_vs(own) > 0)
+                    && (if profiles.get(u.type_id).is_some_and(|q| q.teleport_move) {
+                    distance_sq(e.cell, cell).min(distance_sq(e.cell, u.cell))
+                } else { distance_to_way_sq(e.cell, u.cell, cell) }) <= radius * radius
+            })
+        }) {
+            *refused.entry(cell).or_default() += 1;
+            continue;
+        }
+        if u.kind == Kind::Harvester && u.mission == Some(MissionType::Harvest) {
+            // A resumed Harvest means the previous detour was interrupted.
+            state.orders.remove(&u.id);
+        }
+        // A ground unit can finish the move one cell short. If the
+        // overlay is still live, walk through it to a legal cell beyond.
+        let beyond = if distance_sq(u.cell,cell)<=2 && !matches!(u.mission,Some(MissionType::Move))
+            && state.orders.get(&u.id).is_some_and(|o|o.kind==MOVE && o.target==cell_key(cell))
+        {
+            through(u.cell,cell).filter(|&c| reach_of(sim,profiles,u).is_some_and(|r|reaches(sim,r,c,0))
+                && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry)
+                && !view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
+                    distance_sq(c,e.cell)<=(p.ground_range.clamp(0,100)+1).pow(2)
+                    && profiles.get(u.type_id).is_some_and(|h|p.rate_vs(h)>0))))
+        }else{None};
+        orders.move_to_exact(state, u, beyond.unwrap_or(cell));
+        if let Some(c)=beyond
+            && let Some(o)=state.orders.get_mut(&u.id)
+            && o.kind==MOVE && o.target==cell_key(c)
+        {
+            o.target=cell_key(cell);
+        }
+        orders.hold(u.id);
+        sent.push(u.id);
+        claimed.push(cell);
+        long_trips += usize::from(local_distance == i32::MAX);
+    }
+    sent
+}
+
+// Only remote land pickups justify training specialists. Keep at most
+// two on the roster and count pending production before requesting more.
+pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles) -> usize {
+    live(sim, rules).into_iter().filter(|&cell| {
+        distance_sq(cell, view.base_center) > 16 * 16
+            && on_home_land(sim, view.base_center, cell)
+            && !view.own.iter().any(|u| distance_sq(cell, u.cell) <= 16)
+            && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
+                p.hits_ground && distance_sq(cell, e.cell) <= (p.ground_range.clamp(0,100)+4).pow(2)))
+    }).take(2).count()
+}
+
+fn through(from:Cell,cell:Cell)->Option<Cell>{
+    let axis=|u:u16,v:u16|u16::try_from(2*i32::from(v)-i32::from(u)).ok();
+    Some((axis(from.0,cell.0)?,axis(from.1,cell.1)?))
+}
+
+#[cfg(all(test,tests_sim_commander))]
+#[test]
+fn adjacent_crate_crossing_respects_map_edges(){
+    assert_eq!(through((93,131),(92,130)),Some((91,129)));
+    assert_eq!(through((1,1),(0,1)),None);
+}

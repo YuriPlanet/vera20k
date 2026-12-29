@@ -639,6 +639,10 @@ pub trait JumpjetFlightHost {
     // Seams the crash adds.
     /// Owner `+0x425`, the latch `FootClass::Crash @ 0x004DEBB0` raises.
     fn crashing(&self) -> bool;
+    /// Opt in only for a released lift still waiting for the crash latch.
+    fn fix_stalled_drop(&self) -> bool {
+        false
+    }
     /// `MapClass::In_Bounds @ 0x00568300` for a cell.
     fn in_bounds(&self, cell: (i16, i16)) -> bool;
     /// State 5's relocation (`0x0054CBCB..0x0054CC0D`): the owner leaves the
@@ -999,6 +1003,19 @@ pub fn update_coordinates_and_altitude(
             zero()
         };
     }
+    // At low approach speeds the two native ramp steps above can cancel
+    // forever (e.g. target 1, acceleration 2.5). A released vehicle must
+    // reach the cell centre before gravity can take over. Keep the normal
+    // turn, arrival and impact paths and never move a stationary hover.
+    if phase == STATE_TRANSLATE
+        && flight.current_speed_bits == 0
+        && ordering(current, zero()) == X87Ordering::Equal
+        && ordering(target, zero()) == X87Ordering::Greater
+        && ordering(target, cap) != X87Ordering::Greater
+        && host.fix_stalled_drop()
+    {
+        current = target;
+    }
     flight.current_speed_bits = store_double(current);
     // A zero speed divides by zero natively (masked, infinity or NaN); no stock
     // jumpjet has one, and VERA reports a zero fraction instead.
@@ -1213,7 +1230,9 @@ pub fn state3_translate(
         host.set_location([destination[0], destination[1], location[2]]);
         host.replace_marked_byte(marked);
         // The arrival snaps the owner onto the destination, so the cell it
-        // claims is the destination's.
+        // claims is the destination's (`0x004135A0`). A scatter still steps
+        // from the cell read before the snap (`0x0054C027`, `0x0054C25F`,
+        // `0x0054C31E`).
         let here = host.cell_of([destination[0], destination[1]]);
         if host.piggyback_active() {
             runtime.flight.target_height = 0;
@@ -1224,7 +1243,7 @@ pub fn state3_translate(
             state = STATE_DESCEND;
         } else if !has_target && !host.balloon_hover() {
             if unit_owner && host.simple_deployer() && host.type_flag_6ad() {
-                if claim_or_scatter(here, runtime, host) {
+                if claim_or_scatter(here, tracker_cell, runtime, host) {
                     runtime.flight.target_height = params.height;
                     let marked = host.marked();
                     host.mark(false);
@@ -1238,7 +1257,7 @@ pub fn state3_translate(
             if host.has_installed_jumpjet() {
                 host.arrival_notify();
             }
-        } else if claim_or_scatter(here, runtime, host) {
+        } else if claim_or_scatter(here, tracker_cell, runtime, host) {
             let marked = host.marked();
             host.mark(false);
             host.replace_marked_byte(marked);
@@ -1427,16 +1446,17 @@ fn step_cell(cell: (i16, i16), direction: u32) -> (i16, i16) {
 }
 
 /// The air-slot bookkeeping States 1, 3 and 4 share: claim the cell's slot, or
-/// step to a random neighbour and re-target when another object holds it.
+/// re-target to a random neighbour of `origin` when another object holds it.
 /// Answers whether the slot was claimed.
 fn claim_or_scatter(
     cell: (i16, i16),
+    origin: (i16, i16),
     runtime: &mut JumpjetRuntime,
     host: &mut impl JumpjetFlightHost,
 ) -> bool {
     if host.air_slot_taken_at(cell) {
         let direction = host.random_direction();
-        host.set_destination_cell(step_cell(cell, direction), runtime);
+        host.set_destination_cell(step_cell(origin, direction), runtime);
         false
     } else {
         host.claim_air_slot_at(cell);
@@ -1642,7 +1662,7 @@ pub fn state1_ascend(
 
     // At cruise height the owner claims the cell's air slot, or scatters to a
     // random neighbour when another object already holds it.
-    let claimed = claim_or_scatter(here, runtime, host);
+    let claimed = claim_or_scatter(here, here, runtime, host);
     if !host.has_installed_jumpjet() {
         return runtime.phase;
     }
@@ -1742,7 +1762,7 @@ pub fn state4_descend(
         // Water and beach refuse a landing: hold over the cell instead.
         if matches!(host.cell_land_type([destination[0], destination[1]]), 2 | 6) && !mission_seven
         {
-            let claimed = claim_or_scatter(here, runtime, host);
+            let claimed = claim_or_scatter(here, here, runtime, host);
             if !host.has_installed_jumpjet() {
                 return runtime.phase;
             }
@@ -2033,6 +2053,7 @@ mod tests {
     /// lookup is the zero-height dummy cell. No cell has a bridge, building or
     /// object, and the owner flags are clear.
     struct FixtureHost<'a> {
+        fix_drop: bool,
         frame: u32,
         trig: &'a TrigTable,
         kind: FlightOwnerKind,
@@ -2060,6 +2081,8 @@ mod tests {
         held_slot: Option<(i16, i16)>,
         /// The direction `RandomRanged(0, 7)` answers for a scatter.
         scatter_direction: u32,
+        /// The cell a scatter chose.
+        scatter_to: Option<(i16, i16)>,
         /// The `Can_Enter_Cell` answer for the landing cell.
         can_enter: i32,
         /// Locomotor `+0x90`, the landing-admitted latch.
@@ -2249,7 +2272,8 @@ mod tests {
                 self.held_slot = None;
             }
         }
-        fn set_destination_cell(&mut self, _cell: (i16, i16), _runtime: &mut JumpjetRuntime) {
+        fn set_destination_cell(&mut self, cell: (i16, i16), _runtime: &mut JumpjetRuntime) {
+            self.scatter_to = Some(cell);
             self.events.push("set_destination");
         }
         fn can_enter_cell(&self, _cell: (i16, i16)) -> i32 {
@@ -2284,6 +2308,7 @@ mod tests {
             self.held_slot = None;
             true
         }
+        fn fix_stalled_drop(&self) -> bool { self.fix_drop }
         fn crashing(&self) -> bool {
             false
         }
@@ -2367,6 +2392,7 @@ mod tests {
                 0,
             ];
             let mut host = FixtureHost {
+            fix_drop: false,
                 frame: first_frame,
                 trig,
                 kind: if int(&input["rtti"]) == 15 {
@@ -2394,6 +2420,7 @@ mod tests {
                 taken_slots: Vec::new(),
                 held_slot: None,
                 scatter_direction: 0,
+                scatter_to: None,
                 can_enter: 0,
                 landing_latched: false,
                 phobos: false,
@@ -3304,6 +3331,7 @@ mod tests {
         bridges: Vec<(i16, i16)>,
     ) -> FixtureHost<'static> {
         FixtureHost {
+            fix_drop: false,
             frame: 10,
             trig,
             kind: FlightOwnerKind::Unit,
@@ -3324,11 +3352,79 @@ mod tests {
             taken_slots: Vec::new(),
             held_slot: None,
             scatter_direction: 0,
+            scatter_to: None,
             can_enter: 0,
             landing_latched: false,
             phobos: false,
             predict_height: false,
             without_cutout: false,
+        }
+    }
+
+    /// State 3's arrival queries and claims the air slot of the cell it snaps
+    /// onto, but a scatter steps from the cell read before the snap
+    /// (`0x0054C25F` for a deployer without a target, `0x0054C31E` for a hovering type
+    /// or an owner with a target).
+    #[test]
+    fn arrival_scatters_from_the_cell_before_the_snap() {
+        // Either side of the corner that cells (16,16) and (17,17) share.
+        let (outside, corner) = ([4342, 4342, 958], [4352, 4352, 0]);
+        for arm in ["target", "balloon", "deployer"] {
+            for (from, to, origin, slot) in [
+                (outside, corner, (16, 16), (17, 17)),
+                (corner, outside, (17, 17), (16, 16)),
+            ] {
+                let arrive = |taken: &[(i16, i16)]| {
+                    let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+                    host.location = [from[0], from[1], 958];
+                    host.has_target = arm == "target";
+                    host.balloon_hover = arm == "balloon";
+                    host.simple_deployer = arm == "deployer";
+                    host.deploy_to_land = arm == "deployer";
+                    host.scatter_direction = 2;
+                    host.taken_slots = taken.to_vec();
+                    let mut runtime = JumpjetRuntime::default()
+                        .with_phase_for_test(STATE_TRANSLATE)
+                        .with_moving_for_test(true)
+                        .with_destination_for_test(crate::sim::components::DriveCoord {
+                            x: to[0],
+                            y: to[1],
+                            z: 0,
+                        });
+                    let state = state3_translate(&mut runtime, &mut host);
+                    assert_eq!(host.location, [to[0], to[1], 958], "{arm}");
+                    (state, host.scatter_to, host.held_slot)
+                };
+                assert_eq!(
+                    arrive(&[slot]),
+                    (STATE_TRANSLATE, Some((origin.0 + 1, origin.1)), None),
+                    "{arm}: east of the cell it came from"
+                );
+                assert_eq!(
+                    arrive(&[origin]),
+                    (STATE_HOLD, None, Some(slot)),
+                    "{arm}: the slot asked for is the snapped cell's"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn released_lift_can_finish_a_slow_approach_with_bug_fixes_enabled() {
+        let mut params = JumpjetFlightParams::default();
+        params.speed = 3;
+        params.accel_bits = 2.5f32.to_bits();
+        for fix in [false, true] {
+            let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+            host.fix_drop = fix;
+            let mut flight = eastbound_flight(0.0);
+            flight.target_height = 500;
+            flight.target_speed_bits = 1.0f64.to_bits();
+            host.location[0] -= 60;
+            update_coordinates_and_altitude(
+                STATE_TRANSLATE, [896, 896, 0], true, &params, &mut flight, &mut host,
+            );
+            assert_eq!(flight.current_speed_bits > 0, fix);
         }
     }
 

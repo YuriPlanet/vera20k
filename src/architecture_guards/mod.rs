@@ -535,15 +535,24 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             "clock",
             &[
                 // Saved-seed names, map cache ages, network transport and
-                // logs.
+                // logs. Crash reports, event queries, diagnostic exports
+                // and the watchdog's stall clock never feed simulation state.
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
                 "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
+                "util/crash/mod.rs",
+                "util/crash/breadcrumbs.rs",
+                "util/crash/unix.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+"util/observability.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
@@ -579,6 +588,13 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/config.rs",
                 // One-shot startup launcher sign-in ticket for the online lobby.
                 "util/launch_ticket.rs",
+                // Crash/event metadata, diagnostic export metadata and the
+                // diagnostic-mode switch; none reaches simulation state.
+                "util/crash/mod.rs",
+                "util/crash/windows.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
+                "util/diagnostics/mode.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -605,8 +621,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
                 "map/source/cache.rs",
-                // Old log archives are pruned by sorted name.
+                // Old log archives are pruned by sorted name; crash reports and
+                // diagnostic exports also sort their own directory listings.
+                "util/crash/mod.rs",
+                "util/crash/analysis.rs",
+                "util/crash/history.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -627,6 +651,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             &[
                 // Results keep item order whatever the thread count.
                 "sim/parallel.rs",
+                // Log lines include the emitting thread's name; panic logs
+                // detect the main thread for fatal-dialog routing only.
+                "util/logging.rs",
             ],
         ),
     ];
@@ -1021,7 +1048,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 14),
+                ("sim/game_entity/attachments.rs", 11),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1191,13 +1218,25 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "{} still references Attachments.berserk",
                 file.rel
             );
+            assert!(
+                !production.contains("gattling:")
+                    && !production.contains(".gattling")
+                    && !production.contains("gattling::"),
+                "{} still references Attachments.gattling",
+                file.rel
+            );
         }
         // This guard's own test name contains the scanned substrings.
         // `walks.rs` `LiveSlot::berserk` is a delegate to the column.
         // `combat/state.rs` owns the pure `BerserkState` transitions.
+        // `gattling_state.rs` state methods and `combat/gattling.rs`
+        // pure owners keep their own signatures.
         if file.rel.as_str() != "sim/entity_store/berserk.rs"
+            && file.rel.as_str() != "sim/entity_store/gattling.rs"
             && file.rel.as_str() != "sim/entity_store/walks.rs"
             && file.rel.as_str() != "sim/combat/state.rs"
+            && file.rel.as_str() != "sim/combat/gattling_state.rs"
+            && file.rel.as_str() != "sim/combat/gattling.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
         {
             for accessor in [
@@ -1205,6 +1244,66 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "fn berserk_mut(",
                 "fn berserk_if_stored_mut(",
                 "fn count_down_berserk(",
+                "fn gattling(",
+                "fn gattling_at(",
+                "fn gattling_is_stored(",
+                "fn gattling_mut(",
+                "fn gattling_stored_mut(",
+                "fn gattling_sparse_at(",
+                "fn gattling_if_stored_mut(",
+                "fn set_gattling(",
+                "fn clear_gattling_stage",
+                "fn resume_gattling_report_loop(",
+                "fn idle_decay_gattling(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Low-bridge tube state lives only in the `Columns` column
+/// (`sim/entity_store/low_bridge_tube.rs`). `Attachments` no longer
+/// carries it, and no other production file defines a tube accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::low_bridge_tube_state` is a delegate to the column. The
+/// pure `movement/state.rs` state methods and the `tube_movement`
+/// owner keep their own signatures; the store module is their only
+/// production caller. The legacy `active_tube` funnel
+/// (`tube_movement_entity.rs`) has been deleted with its consumers.
+#[test]
+fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("low_bridge_tube_state:")
+                    && !production.contains(".low_bridge_tube_state"),
+                "{} still references Attachments.low_bridge_tube_state",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::low_bridge_tube_state` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/low_bridge_tube.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/movement/state.rs"
+            && file.rel.as_str() != "sim/movement/tube_movement.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn low_bridge_tube_state(",
+                "fn set_low_bridge_tube_state(",
+                "fn active_tube(",
             ] {
                 assert!(
                     !production.contains(accessor),
@@ -1870,6 +1969,7 @@ fn app_state_contains_only_named_owners() {
         "loading",
         "random",
         "startup",
+        "startup_popup",
         "exit",
         "device_loss",
         "maps",
@@ -1885,7 +1985,7 @@ fn app_state_contains_only_named_owners() {
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
          process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
-         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         loading/random/startup/startup-popup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
          shell-art owner it is scoped to."
     );
 }
@@ -1952,7 +2052,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 475;
+const KNOT_COUNT: usize = 487;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
 const COLD_KNOT_COUNT: usize = 141;
 

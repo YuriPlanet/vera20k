@@ -1345,11 +1345,32 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
+    // Older worlds have no timed charges planted on frozen terrain.
+    Writer {
+        layout: 0xB2CE_B846,
+        after: &[0xEC49_47C1],
+        adds: &[Fields("WorldMap", &["ice_charges"])],
+    },
+    // A shot already in flight in an older save has no explicit ice target.
+    Writer {
+        layout: 0xBCC8_2534,
+        after: &[0xB2CE_B846],
+        adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
     // New saves record the VERA20K release that wrote them. Older saves have
     // no stored version and keep relying on their saved layout id.
     Writer {
-        layout: 0xF235_CD0E,
-        after: &[0x9AD2_E705],
+        layout: 0xF3D2_64FE,
+        after: &[0xBCC8_2534],
         adds: &[
             Fields("GameSnapshot", &["build_version"]),
             Fields("GameSnapshotHeader", &["build_version"]),

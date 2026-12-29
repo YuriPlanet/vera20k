@@ -77,6 +77,7 @@ pub(crate) fn save_game(
     description: &str,
     overwrite: Option<&Path>,
 ) -> Result<PathBuf, SaveCommandError> {
+    crate::util::crash::breadcrumb("save/player", 0);
     save(
         platform,
         renderer,
@@ -106,6 +107,7 @@ pub(crate) fn autosave_game(
     process_assets: &ProcessAssets,
     description: &str,
 ) -> Result<PathBuf, SaveCommandError> {
+    crate::util::crash::breadcrumb("save/autosave", 0);
     save(
         platform,
         renderer,
@@ -673,6 +675,7 @@ pub(crate) fn try_load_save_file(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    crate::util::crash::breadcrumb("load/save", 0);
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),

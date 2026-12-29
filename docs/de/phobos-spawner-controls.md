@@ -44,6 +44,11 @@ Mehrzellenprüfung erhalten bleibt. `no` stellt das ursprüngliche Objektziel
 wieder her; das ändert den Einschlagort und damit den tatsächlichen
 Schadensbereich.
 
+Unabhängig von diesen Schlüsseln behält ein Flugzeug bei eingeschaltetem Phobos
+seine Höhe, wenn es im Reiseflug eine Zielzelle mit Brücke erreicht. Im Original
+fliegt es dort eine Brückenhöhe zu hoch, sodass ein Träger auf einer Brücke seine
+Flugzeuge nie zurückbekommt (Hook `0x4CF3F9`, `src/sim/world/fly_process.rs`).
+
 ## Quelle
 
 Phobos `BuildingExt::ApplyPoweredKillSpawns` (Hook `0x0043FBEF`, aufgerufen aus
