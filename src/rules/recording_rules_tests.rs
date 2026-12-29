@@ -245,6 +245,31 @@ fn a_recorded_match_reads_repair_percent_in_single_precision() {
     }
 }
 
+/// So does the client read `HoverDampen=`, by which every step of a hovering
+/// unit's height is multiplied. Another match keeps the double.
+#[test]
+fn a_recorded_match_reads_hover_dampen_in_single_precision() {
+    let dampen = |personal: PersonalRules, phobos| {
+        let mut owner = owner(personal);
+        owner.use_phobos_setting(phobos);
+        let rules = play(&mut owner, "[General]\nHoverDampen=40%\n").unwrap();
+        f64::from_bits(rules.hover_dampen().bits())
+    };
+    for phobos in [PhobosSetting::On, PhobosSetting::Off] {
+        // 40 times 0.01, cut off at 53 bits.
+        assert_eq!(
+            dampen(PersonalRules::default(), phobos),
+            0.4_f64.next_down()
+        );
+    }
+    for client in CncnetClient::ALL {
+        let original = dampen(recorded(client), PhobosSetting::Off);
+        assert_eq!(original, 0.4_f64.next_down(), "{client:?}");
+        let read = dampen(recorded(client), PhobosSetting::On);
+        assert_eq!(read, f64::from(0.4_f32.next_down()), "{client:?}");
+    }
+}
+
 #[test]
 fn a_damaged_recording_section_is_refused() {
     let saved = |text: &str| RecordingRules::saved(&IniFile::from_str(text));

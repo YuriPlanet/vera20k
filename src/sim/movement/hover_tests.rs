@@ -259,6 +259,26 @@ fn infinite_hover_dampen_drives_the_spring_to_negative_infinity() {
     assert_eq!(hover.bob_offset().bits(), f64::NEG_INFINITY.to_bits());
 }
 
+/// A recorded unit settles by the `HoverDampen=` its client read.
+#[test]
+fn a_recorded_hover_settles_by_the_clients_dampen() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let text = "[General]\nPhobos=yes\nHoverDampen=40%\n";
+    let settled = |client: Option<CncnetClient>| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut hover = HoverRuntime::default();
+        hover.altitude_step(rules.general.hover_height, false, 1, 0, true, &rules);
+        f64::from_bits(hover.bob_offset().bits()) / -f64::from(rules.general.gravity)
+    };
+    assert!((settled(None) - 0.4).abs() < 1e-12);
+    for client in CncnetClient::ALL {
+        let read = f64::from(0.4_f32.next_down());
+        assert_eq!(settled(Some(client)), read, "{client:?}");
+    }
+}
+
 /// `HoverBob=1e999` reads as infinity, so the bob period's ftol gives the
 /// integer indefinite's low dword, 0, where gamemd's `IDIV` at 0x00513E35
 /// faults. VERA takes a zero remainder instead: no bob, the Foot rests at its

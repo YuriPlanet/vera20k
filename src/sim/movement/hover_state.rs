@@ -314,7 +314,7 @@ impl HoverRuntime {
             }
         }
         let settled = X::sub(load(self.bob_offset), gravity);
-        self.bob_offset = store(X::mul(settled, load(general.hover_dampen)));
+        self.bob_offset = store(X::mul(settled, load(rules.hover_dampen())));
         visible
     }
 }

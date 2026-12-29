@@ -5,6 +5,7 @@
 use super::RuleSet;
 use crate::rules::cncnet_client::CncnetClient;
 use crate::rules::recording_rules::RecordingRules;
+use crate::util::native_x87::NativeF64Bits;
 
 impl RuleSet {
     /// `None` in every match but one played from a CnCNet recording.
@@ -206,7 +207,16 @@ impl RuleSet {
     /// and takes a percentage times 0.01 in single precision: 15% becomes a
     /// little less than .15, so that a step of 40 credits costs 5, not 6.
     pub fn repair_percent(&self, authored: Option<f64>) -> f64 {
-        let percent = authored.unwrap_or(self.general.repair_percent);
+        self.percent_as_read(authored.unwrap_or(self.general.repair_percent))
+    }
+
+    /// `[General] HoverDampen=`, read as [`Self::repair_percent`] is.
+    pub fn hover_dampen(&self) -> NativeF64Bits {
+        let authored = f64::from_bits(self.general.hover_dampen.bits());
+        NativeF64Bits::from_bits(self.percent_as_read(authored).to_bits())
+    }
+
+    fn percent_as_read(&self, percent: f64) -> f64 {
         // A value without a percent sign is a widened f32 in both readers.
         if self.recording.is_none() || !self.phobos || f64::from(percent as f32) == percent {
             return percent;
