@@ -25,8 +25,11 @@ use super::{
 };
 
 /// How long the guest of a Quick Match looks for its host's room: as long as the host's launcher
-/// may need to get its `create` through (`RESEND_WAITS`).
+/// may need to get its `create` through (`PAIRED_ROOM_RESEND_WAITS`).
 const PAIRED_ROOM_WAIT: Duration = Duration::from_secs(45);
+/// What the page hears of a Quick Match step when the player has gone somewhere else since: it
+/// then says nothing, and leaves them there.
+const GAVE_WAY: &str = "gave_way";
 
 pub fn parse_match_resume_response(
     value: &Value,
@@ -558,7 +561,9 @@ impl LobbyManager {
             create_room_payload(trimmed, max_users, password, ranked, tournament, quick_match);
         if quick_match {
             // The paired guest is looking for this room.
-            return self.send_until_answered(app, "create", payload).await;
+            let id = self.new_request("create").await.map_err(|e| e.message)?;
+            let created = self.repeat_request(app, id, "create", payload).await;
+            return self.unless_elsewhere("create", id, created).await;
         }
         self.send_command(app, "create", payload).await
     }
@@ -573,8 +578,17 @@ impl LobbyManager {
             .await
     }
 
-    pub async fn leave_room(&self, app: &AppHandle) -> Result<LobbyEventsPayload, String> {
-        let _ = self.send_command(app, "leave", json!({})).await;
+    /// Leaves a room or the Quick Match queue for the public lobby, unless the player goes
+    /// somewhere else first.
+    pub async fn leave_room(
+        &self,
+        app: &AppHandle<impl Runtime>,
+    ) -> Result<LobbyEventsPayload, String> {
+        let id = self.new_request("leave").await.map_err(|e| e.message)?;
+        let left = self.repeat_request(app, id, "leave", json!({})).await;
+        if !self.is_newest("leave", id).await {
+            return left;
+        }
         self.send_command(
             app,
             "join",
@@ -585,40 +599,48 @@ impl LobbyManager {
 
     pub async fn start_quick_match(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         country_idx: i32,
         color_idx: i32,
     ) -> Result<LobbyEventsPayload, String> {
-        let mut all_events: Vec<Value> = Vec::new();
-        let join_res = self
-            .send_until_answered(
-                app,
-                "join",
-                json!({ "channel": QUICK_MATCH_CHANNEL_NAME, "key": "" }),
-            )
-            .await?;
-        all_events.extend(join_res.events);
-
-        let text = format_quick_match_request(country_idx, color_idx);
-        let chat_res = self
-            .send_until_answered(
-                app,
-                "chat",
-                json!({
-                    "text": text,
-                    "to": ["matchbot"],
-                    "action": false,
-                }),
-            )
-            .await?;
-        all_events.extend(chat_res.events);
-        Ok(LobbyEventsPayload {
-            events: all_events,
-            cursor: chat_res.cursor,
-        })
+        let id = self.new_request("join").await.map_err(|e| e.message)?;
+        let queue = json!({ "channel": QUICK_MATCH_CHANNEL_NAME, "key": "" });
+        let mut found = self.repeat_request(app, id, "join", queue).await;
+        // The matchbot must not hear of a player who has gone somewhere else.
+        if found.is_ok() && self.is_newest("join", id).await {
+            let request = json!({
+                "text": format_quick_match_request(country_idx, color_idx),
+                "to": ["matchbot"],
+                "action": false,
+            });
+            let told = self.send_until_answered(app, "chat", request).await;
+            found = found.and_then(|joined| {
+                let mut told = told?;
+                told.events.splice(0..0, joined.events);
+                Ok(told)
+            });
+        }
+        self.unless_elsewhere("join", id, found).await
     }
 
-    pub async fn cancel_quick_match(&self, app: &AppHandle) -> Result<LobbyEventsPayload, String> {
+    /// The outcome of a Quick Match step, or `GAVE_WAY`.
+    async fn unless_elsewhere(
+        &self,
+        operation: &str,
+        id: Uuid,
+        outcome: Result<LobbyEventsPayload, String>,
+    ) -> Result<LobbyEventsPayload, String> {
+        if self.is_newest(operation, id).await {
+            outcome
+        } else {
+            Err(GAVE_WAY.to_string())
+        }
+    }
+
+    pub async fn cancel_quick_match(
+        &self,
+        app: &AppHandle<impl Runtime>,
+    ) -> Result<LobbyEventsPayload, String> {
         self.leave_room(app).await
     }
 
@@ -641,8 +663,9 @@ impl LobbyManager {
 
         // Taken now, so that going anywhere else ends the search.
         let id = self.new_request("join").await.map_err(|e| e.message)?;
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let mut lists = FuturesUnordered::new();
+        let mut joined = Err(format!("Timed out waiting for Quick Match room '{target_room}'."));
         for asked in 1.. {
             if started.elapsed() > PAIRED_ROOM_WAIT || !self.is_newest("join", id).await {
                 break;
@@ -652,16 +675,17 @@ impl LobbyManager {
             let list = tokio::time::timeout(Duration::from_secs(3), lists.next()).await;
             if let Ok(Some(Some(name))) = list {
                 let payload = join_room_payload(&name, "");
-                return self.repeat_request(app, id, "join", payload).await;
+                joined = self.repeat_request(app, id, "join", payload).await;
+                break;
             }
             // Spec: 30 times, 100 ms apart. A host whose `create` was lost needs longer.
             let pause = if asked < 30 { 100 } else { 1000 };
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
-        Err(format!("Timed out waiting for Quick Match room '{target_room}'."))
+        self.unless_elsewhere("join", id, joined).await
     }
 
-    /// The listed room of that name, in any case, if this launcher's game can join it.
+    /// The listed Quick Match room of that name, in any case, if this launcher's game can join it.
     async fn find_room(&self, base: &str, token: &str, name: &str) -> Option<String> {
         let reply = self
             .http
@@ -675,6 +699,10 @@ impl LobbyManager {
             .as_array()?
             .iter()
             .filter(|room| room["other_version"] != true)
+            .filter(|room| {
+                let flags = room["game_flags"].as_u64().unwrap_or(0);
+                flags & u64::from(GAME_QUICK_MATCH_FLAG) != 0
+            })
             .filter_map(|room| room["name"].as_str())
             .find(|listed| listed.eq_ignore_ascii_case(name))
             .map(String::from)

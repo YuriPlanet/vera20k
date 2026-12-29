@@ -397,26 +397,6 @@ describe('Host room settings', () => {
       expect(starts().map(([, start]) => (start as { revision: number }).revision)).toEqual([7, 8]);
     });
 
-    it('tells only a player who still waits for a paired room that it failed', async () => {
-      const { online } = app.state;
-      const player = (name: string) => ({ name, country: 0, color: 0 });
-      const failsAfter = async (meanwhile: () => void) => {
-        Object.assign(online.room, { inRoom: false, isQuickMatch: false });
-        document.getElementById('toast-root')?.replaceChildren();
-        let fail!: (reason: string) => void;
-        mocks.joinPairedQuickMatch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
-        const paired = app.handleQuickMatchPairing({ seed: 1, host: player('Tanya'), guest: player('Halvor') });
-        meanwhile();
-        fail('Lobby offline');
-        await paired;
-        return { stillQuickMatch: online.room.isQuickMatch, told: toasts().includes('Lobby offline') };
-      };
-      expect(await failsAfter(() => {})).toEqual({ stillQuickMatch: false, told: true });
-      const leftAlone = { stillQuickMatch: true, told: false };
-      expect(await failsAfter(() => { online.room.inRoom = true; })).toEqual(leftAlone);
-      expect(await failsAfter(() => { online.qm.inQueue = true; })).toEqual(leftAlone);
-    });
-
     it.each([
       ['room_reopened', false],
       ['room_reopened', true],

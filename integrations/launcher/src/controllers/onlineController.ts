@@ -1,5 +1,6 @@
 import { roomPreferences } from '../state/playPreferences';
 import {
+  cancelQuickMatchQueue,
   createLobbyRoom,
   downloadRoomMap,
   fetchLobbyLeaderboard,
@@ -35,7 +36,7 @@ import {
   isWhisperOrMention,
   type AudioCueKind,
 } from '../features/audioCues';
-import { selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
+import { QUICK_MATCH_GAVE_WAY, selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
 import { openConfirmModal } from '../features/modals';
 import {
   LOBBY_COLORS,
@@ -77,6 +78,7 @@ import {
   getStockRoomModeById,
   type ChatMessage,
   type HostMapDraft,
+  type QuickMatchPairing,
   type ResumableMatchInfo,
   type RoomSeat,
 } from '../state/catalog';
@@ -116,6 +118,8 @@ import {
 } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab } from '../views/modals/authAndPlayerModals';
 import { closeModal, openModal } from '../views/modals/modalHost';
+
+const quickMatchRoomName = (match: QuickMatchPairing) => `${match.host.name}'s_game`;
 
 export interface LiveTickDirtyFlags {
   roomLiveDirty?: boolean;
@@ -1617,11 +1621,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     returnToLobby(match);
   }
 
-  /** The player is in a room or looking for one. */
-  const movedOn = () =>
-    state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
-
   function returnToLobby(match: ResumableMatchInfo | null = null): void {
+    // The player may have moved on to another room or search already.
+    const movedOn = () =>
+      state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
     if (!state.online.connected || movedOn()) return;
     const returning = { rejected: false };
     returningToLobby = returning;
@@ -1997,18 +2000,16 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     void startOnlineRoomMatch();
   }
 
-  async function handleQuickMatchPairing(qmData: {
-    seed: number;
-    host: { name: string; country: number; color: number };
-    guest: { name: string; country: number; color: number };
-  }): Promise<void> {
+  async function handleQuickMatchPairing(qmData: QuickMatchPairing): Promise<void> {
     invalidatePendingBotTakeover();
-    leaveQuickMatchQueueIfActive(false);
+    // The search stays on the page, with its Cancel button, until the room opens.
+    ensureQuickMatchSearchTimerStarted();
     state.online.qm.paired = qmData;
+    state.online.qm.dropped = null;
     state.online.room.isQuickMatch = true;
     state.online.room.qmAutoStarted = false;
     const myNick = (state.online.nickname || state.user.name).toLowerCase();
-    const roomName = `${qmData.host.name}'s_game`;
+    const roomName = quickMatchRoomName(qmData);
     const isHost = qmData.host.name.toLowerCase() === myNick;
     const opponentName = isHost ? qmData.guest.name : qmData.host.name;
     triggerLobbyCue(
@@ -2037,10 +2038,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     );
     renderAll();
 
+    const over = () => !state.qm.searching || state.online.qm.paired !== qmData;
     try {
       if (isHost) {
         if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
           await ensureQuickMatchProbeReady();
+          if (over()) return;
+          if (state.online.botTakeoverPending) throw QUICK_MATCH_GAVE_WAY;
         }
         state.online.room.seed = qmData.seed;
         state.online.room.seedFromHostOptions = false;
@@ -2054,20 +2058,79 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       }
     } catch (err) {
       // The room is there after all, or the player has not waited for it.
-      if (movedOn() || state.online.qm.paired !== qmData) return;
+      if (over()) return;
+      const elsewhere = err === QUICK_MATCH_GAVE_WAY;
+      leaveQuickMatchQueueIfActive(!elsewhere);
       state.online.room.isQuickMatch = false;
       state.online.room.tournament = null;
-      showToast(
-        L(
-          `Quick Match join failed: ${String(err)}`,
-          `加入快速匹配失败：${String(err)}`,
-          `Beitritt zum Schnellen Spiel fehlgeschlagen: ${String(err)}`,
-          `เข้าร่วมจับคู่ด่วนล้มเหลว: ${String(err)}`,
-          `Tham gia Đấu Nhanh thất bại: ${String(err)}`
-        ),
-        'warning'
-      );
+      if (!elsewhere) {
+        showToast(
+          L(
+            `Quick Match join failed: ${String(err)}`,
+            `加入快速匹配失败：${String(err)}`,
+            `Beitritt zum Schnellen Spiel fehlgeschlagen: ${String(err)}`,
+            `เข้าร่วมจับคู่ด่วนล้มเหลว: ${String(err)}`,
+            `Tham gia Đấu Nhanh thất bại: ${String(err)}`
+          ),
+          'warning'
+        );
+      }
+      renderAll();
     }
+  }
+
+  /** Gives the opponent of a Quick Match 30 seconds to come into this new room, as the game does. */
+  function waitForOpponent(): void {
+    const { channelId } = state.online.room;
+    setTimeout(() => {
+      const rm = state.online.room;
+      if (rm.channelId !== channelId || rm.members.length > 1) return;
+      const text = L(
+        'Your opponent is not here. You can leave the room and search again.',
+        '对手不在房间内。您可以离开房间并重新匹配。',
+        'Dein Gegner ist nicht da. Du kannst den Raum verlassen und neu suchen.',
+        'คู่ต่อสู้ไม่อยู่ในห้อง คุณสามารถออกจากห้องแล้วค้นหาใหม่ได้',
+        'Đối thủ không có trong phòng. Bạn có thể rời phòng và tìm lại.'
+      );
+      rm.roomChatLines.push({ time: formatTimeFromEpoch(), from: 'System', system: true, text });
+      showToast(text, 'warning');
+      renderAll();
+    }, 30_000);
+  }
+
+  /** Takes the player out of the queue, or out of the room of a match found there. */
+  function cancelQuickMatch(): void {
+    const { qm } = state.online;
+    qm.cancelled = true;
+    qm.dropped = qm.paired ?? qm.dropped;
+    qm.paired = null;
+    qm.stray = false;
+    const cancelling: Promise<void> = cancelQuickMatchQueue()
+      .then((ev) => {
+        applyLobbyEvents(ev);
+        return true;
+      }, () => false)
+      .then((answered) => {
+        if (qm.cancelling !== cancelling) return;
+        qm.cancelling = null;
+        if (answered && qm.cancelled && qm.stray) strayed();
+      });
+    qm.cancelling = cancelling;
+  }
+
+  /** A request from before the Cancel was slow, and has put the player in the queue or the room
+   * after all. The cancel still on its way takes them out of there, or else another one does. */
+  function strayed(): void {
+    state.online.qm.stray = true;
+    if (!state.online.qm.cancelling) cancelQuickMatch();
+  }
+
+  /** The lobby has moved this player. If they were in the queue, that ends their search, but not
+   * one begun after a Cancel that the lobby is only now carrying out. */
+  function leftQuickMatchQueue(): void {
+    const { qm } = state.online;
+    if (qm.cancelling) qm.inQueue = false;
+    else if (qm.inQueue) leaveQuickMatchQueueIfActive(false);
   }
 
   function applyLobbyEvents(payload: LobbyEventsPayload): void {
@@ -2130,14 +2193,25 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             }
             membersDirty = true;
           } else {
-            leaveQuickMatchQueueIfActive(false);
+            leftQuickMatchQueue();
             structuralDirty = true;
           }
         } else if (chName === 'Lob_40_0') {
+          if (state.online.qm.cancelled) {
+            strayed();
+            continue;
+          }
           state.online.qm.inQueue = true;
           ensureQuickMatchSearchTimerStarted();
           structuralDirty = true;
         } else if (chKind === 41 && chName) {
+          const { dropped } = state.online.qm;
+          const isQuickMatch = (Number(ch?.game_flags) & 0x1800) !== 0;
+          if (isQuickMatch && dropped && chName === quickMatchRoomName(dropped)) {
+            // A search begun since the Cancel takes the player out of this room by itself.
+            if (!state.qm.searching) strayed();
+            continue;
+          }
           pendingHostUpload = null;
           state.online.room.mapUploadFailed = null;
           pendingHostPublish = 'none';
@@ -2150,7 +2224,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.channelId = String(ch?.id || chName);
           rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
           if (ch && ch.game_flags !== undefined) {
-            rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+            rm.isQuickMatch = isQuickMatch;
           }
           rm.members = parsedMembers;
           rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
@@ -2268,6 +2342,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           }
           if (rm.isHost && (ev.kind === 'created' || ev.kind === 'room_reopened')) {
             if (rm.isQuickMatch) {
+              if (ev.kind === 'created') waitForOpponent();
               if (state.online.qm.paired && parsedMembers.length >= 2) {
                 applyResolvedQuickMatchSetup();
                 scheduleHostPublish(true);
@@ -2531,6 +2606,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           structuralDirty = true;
         }
       } else if (ev.kind === 'channel_left' || ev.kind === 'kicked') {
+        state.online.qm.stray = false;
         const leftChName = String(
           ((p.channel as Record<string, unknown> | undefined)?.name) || p.channel_name || p.name || ''
         );
@@ -2540,7 +2616,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             (state.online.qm.inQueue || state.qm.searching) &&
             leftChName === '');
         if (isQmChannelLeave) {
-          leaveQuickMatchQueueIfActive(false);
+          leftQuickMatchQueue();
           structuralDirty = true;
           continue;
         }
@@ -3090,7 +3166,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               }
             | undefined;
           if (qmPayload && qmPayload.host && qmPayload.guest) {
-            void handleQuickMatchPairing(qmPayload);
+            if (!state.online.qm.cancelled && !state.online.room.inRoom) void handleQuickMatchPairing(qmPayload);
             structuralDirty = true;
           }
           continue;
@@ -3794,6 +3870,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     applyResolvedQuickMatchSetup,
     maybeAutoStartQuickMatch,
     handleQuickMatchPairing,
+    cancelQuickMatch,
     applyLobbyEvents,
     ensureMyProfileLoaded,
     applyLobbyStatus,

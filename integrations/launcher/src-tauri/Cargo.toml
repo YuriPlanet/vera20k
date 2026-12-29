@@ -43,6 +43,7 @@ uuid = { version = "1", features = ["v4"] }
 # Tauri's mock app needs an embedded manifest in Windows test binaries.
 [target.'cfg(not(windows))'.dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+tokio = { version = "1", features = ["rt", "test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

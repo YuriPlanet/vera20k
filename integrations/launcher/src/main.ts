@@ -4,7 +4,6 @@ import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
-  cancelQuickMatchQueue,
   configureDiscordRpc,
   detectInstall,
   fetchLobbyStats,
@@ -374,7 +373,7 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
   stopQuickMatchSearchTimer();
   state.online.qm.inQueue = false;
   if (notifyServer && wasQueued && isLiveOnline() && state.online.connected) {
-    void cancelQuickMatchQueue().catch(() => {});
+    onlineCtrl.cancelQuickMatch();
   }
 }
 

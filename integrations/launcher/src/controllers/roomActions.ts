@@ -1,5 +1,4 @@
 import {
-  cancelQuickMatchQueue,
   createLobbyRoom,
   isTauriRuntime,
   joinLobbyRoom,
@@ -9,6 +8,7 @@ import {
   startQuickMatchQueue,
   type LobbyEventsPayload,
 } from '../backend/tauriBridge';
+import { QUICK_MATCH_GAVE_WAY } from '../features/liveHudAndQm';
 import { resolveOnlineGameMode } from '../features/onlineCompat';
 import {
   balanceTeams,
@@ -932,12 +932,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       if (isQuickMatchQueued()) {
-        stopQuickMatchSearchTimer();
-        state.online.qm.inQueue = false;
+        leaveQuickMatchQueueIfActive(true);
         renderAll();
-        void cancelQuickMatchQueue()
-          .then((ev) => applyLobbyEvents(ev))
-          .catch(() => {});
         return;
       }
       if (state.user.activeMod) {
@@ -956,6 +952,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
       stopQuickMatchSearchTimer();
       const startSeq = ++onlineSeqRuntime.qmQueueStartSeq;
       qm.elapsed = 0;
+      state.online.qm.paired = null;
+      state.online.qm.cancelled = false;
       state.online.qm.statusLines = [
         L(
           'Joining Quick Match channel (Lob_40_0)…',
@@ -983,18 +981,23 @@ export function createRoomActions(deps: RoomActionsDeps) {
             applyLobbyEvents(ev);
           })
           .catch((err) => {
-            if (startSeq !== onlineSeqRuntime.qmQueueStartSeq) return;
-            stopQuickMatchSearchTimer();
-            state.online.qm.inQueue = false;
-            showToast(String(err), 'warning');
+            // A match means that only the matchbot's answer was lost.
+            if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || state.online.qm.paired) return;
+            const elsewhere = err === QUICK_MATCH_GAVE_WAY;
+            // The lobby may still have the player in the queue, and pair them.
+            leaveQuickMatchQueueIfActive(!elsewhere && !state.online.room.inRoom);
+            if (!elsewhere) showToast(String(err), 'warning');
             renderAll();
           });
       };
-      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson) {
-        void ensureQuickMatchProbeReady().finally(enterQueue);
-      } else {
-        enterQueue();
-      }
+      const { cancelling } = state.online.qm;
+      const first = [
+        isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && ensureQuickMatchProbeReady(),
+        // If the last Cancel came after this search, it would take the player out of the queue again.
+        cancelling && Promise.race([cancelling, new Promise((done) => setTimeout(done, 3000))]),
+      ].filter(Boolean);
+      if (first.length > 0) void Promise.allSettled(first).then(enterQueue);
+      else enterQueue();
       return;
     }
 

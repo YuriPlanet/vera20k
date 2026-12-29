@@ -390,7 +390,7 @@ fn temporary_status(status: reqwest::StatusCode) -> bool {
 }
 
 /// The lobby had no room for the request or failed over it. When it gives another reason, or a time
-/// to wait, the same request again would only be refused again.
+/// to wait, sending the request again at once would not help.
 fn unjudged(status: reqwest::StatusCode, body: &str) -> bool {
     let error = &serde_json::from_str::<Value>(body).unwrap_or_default()["error"];
     temporary_status(status)
@@ -675,9 +675,9 @@ impl LobbyManager {
     }
 
     /// Sends a command again while no answer comes. A Quick Match starts by itself, so after a
-    /// lost request both players would wait for ever, with nobody to press Retry. The lobby knows
-    /// a repeated request by its ID and acts on it once. No try is cut short for the next one, so
-    /// a slow answer still counts.
+    /// lost request both players would only wait for each other. The lobby knows a repeated
+    /// request by its ID and acts on it once. No try is cut short for the next one, so a slow
+    /// answer still counts.
     async fn send_until_answered(
         &self,
         app: &AppHandle<impl Runtime>,
