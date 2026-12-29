@@ -20,6 +20,78 @@ struct Threat {
     range: i32,
 }
 
+/// The screen intercepts moving attackers. Emplacements and occupied
+/// structures are the battery's job. Check all overlapping fields of fire.
+pub(in super::super) struct FixedFire(Vec<Threat>);
+
+impl FixedFire {
+    pub(in super::super) fn new(view: &View, profiles: &Profiles) -> Self {
+        Self(
+            view.seen
+                .iter()
+                .filter_map(|e| {
+                    if e.hp <= 0 || !e.kind.building() {
+                        return None;
+                    }
+                    let range = staging::contact_range(e, profiles, true, false)?;
+                    (range > 0).then_some(Threat { at: e.cell, range })
+                })
+                .collect(),
+        )
+    }
+
+    pub(in super::super) fn covers(&self, cell: Cell) -> bool {
+        exposure(cell, &self.0) > 0
+    }
+
+    pub(in super::super) fn withdraw(
+        &self,
+        sim: &Simulation,
+        profiles: &Profiles,
+        orders: &Orders<'_>,
+        u: &Own,
+        gun: Cell,
+    ) -> Option<Cell> {
+        if !self.covers(u.cell) {
+            return None;
+        }
+        step(sim, profiles, orders, u, gun, 0, &self.0, true)
+    }
+}
+
+// A visible Gunner= vehicle can change weapons. Its passengers are not
+// surveyed. Read the selected slot, just as combat does, without guessing
+// the crew from the empty vehicle's profile.
+fn gunner_range(sim: &Simulation, rules: &RuleSet, e: &Seen, gun: &Profile) -> Option<i32> {
+    let actor = sim.entities().get(e.id)?;
+    let ty = sim.interner().object_type(e.type_id, rules)?;
+    let w = crate::sim::combat::combat_weapon::weapon_for_index(
+        ty,
+        actor.veterancy.rank(),
+        actor.current_weapon_number(),
+    )?
+    .weapon(rules)?;
+    if w.damage <= 0
+        || w.never_use
+        || w.projectile
+            .as_deref()
+            .and_then(|p| rules.projectile(p))
+            .is_some_and(|p| !p.ag)
+        || rules
+            .weapon_warhead(w)?
+            .verses_f64
+            .get(gun.armor)
+            .is_none_or(|v| *v <= 0.0)
+    {
+        return Some(0);
+    }
+    Some(if w.range_leptons < 0 {
+        64
+    } else {
+        w.range_leptons / 256
+    })
+}
+
 fn exposure(at: Cell, threats: &[Threat]) -> i32 {
     threats
         .iter()
@@ -131,6 +203,7 @@ pub(super) fn direct(
     let mut next = None;
     let mut blocked = false;
     let mut covered = false;
+    let mut fixed = false;
     let range = gun.ground_range;
     let near = (range.saturating_add(6)).saturating_pow(2);
     for e in view.contacts() {
@@ -142,12 +215,6 @@ pub(super) fn direct(
         };
         let d = distance_sq(e.cell, unit.cell);
         let occupied = p.occupy_fire && !e.cargo.is_empty();
-        let hull = e
-            .cargo
-            .first()
-            .filter(|_| p.gunner)
-            .and_then(|&g| profiles.part(Part::Gunner(e.type_id, g)))
-            .unwrap_or(p);
         let range_against_us = |profile: &Profile| {
             if profile.rate_vs(gun) > 0 {
                 profile.ground_range
@@ -155,7 +222,11 @@ pub(super) fn direct(
                 0
             }
         };
-        let mut their_range = range_against_us(hull);
+        let mut their_range = if p.gunner {
+            gunner_range(sim, rules, e, gun).unwrap_or_else(|| range_against_us(p))
+        } else {
+            range_against_us(p)
+        };
         let mut riders = 0;
         if p.occupy_fire || p.open_topped {
             for &rider in &e.cargo {
@@ -172,6 +243,7 @@ pub(super) fn direct(
                 FireError::Illegal | FireError::Cant | FireError::Cloaked
             );
             if active || riders > 0 {
+                fixed |= e.kind.building() && d <= near;
                 threats.push(Threat {
                     at: e.cell,
                     range: if active { their_range } else { riders },
@@ -179,13 +251,14 @@ pub(super) fn direct(
             }
             danger = (riders > 0 && d <= riders.saturating_pow(2))
                 || (active && tactics::in_firing_position(sim, rules, e.id, unit.id));
-            if danger && incoming.is_none_or(|old| (d, e.cell) < old) {
-                incoming = Some((d, e.cell));
+            if danger && incoming.is_none_or(|old| (d, e.cell, e.kind.building()) < old) {
+                incoming = Some((d, e.cell, e.kind.building()));
             }
         }
         if e.invulnerable || d > near || gun.rate_vs(p) <= 0 {
             continue;
         }
+        fixed |= e.kind.building() && (occupied || their_range > 0);
         let err = sim.selected_weapon_fire_error(rules, unit.id, TargetKind::Entity(e.id), true);
         let in_position = tactics::in_firing_position(sim, rules, unit.id, e.id);
         if !in_position {
@@ -224,24 +297,26 @@ pub(super) fn direct(
     }
     // A ready gun gets the first shot. During rearm, or when the threatening
     // unit cannot be hit, use that time to get behind the screen.
-    if let Some((_, at)) = incoming
+    if let Some((_, at, stationary)) = incoming
         && shot.is_none_or(|(key, _, err, _)| key.0 || err == FireError::Rearm)
         && let Some(cell) = step(sim, profiles, orders, unit, at, range, &threats, true)
     {
         orders.move_to_exact(state, unit, cell);
         orders.hold(unit.id);
-        return Some(Siege::Screen(at));
+        return Some(if stationary {
+            Siege::Bombarding
+        } else {
+            Siege::Screen(at)
+        });
     }
     if let Some((_, enemy, _, occupied)) = shot {
         orders.attack(state, &[unit], enemy);
         tactics::record_siege_damage(sim, profiles, orders, unit, gun, enemy);
         orders.hold(unit.id);
-        return Some(if let Some((_, at)) = incoming {
+        return Some(if let Some((_, at, false)) = incoming {
             Siege::Screen(at)
-        } else if blocked {
-            Siege::Unscreened
-        } else if occupied {
-            Siege::ClearingGarrison
+        } else if fixed || occupied {
+            Siege::Bombarding
         } else {
             Siege::Firing
         });
@@ -258,8 +333,10 @@ pub(super) fn direct(
         orders.push([Command::Stop { entity_id: unit.id }]);
         state.orders.remove(&unit.id);
     }
-    if blocked {
-        return Some(Siege::Unscreened);
+    // Inside the minimum range, wait behind cover if no reachable
+    // withdrawal tile exists. Never send the escort in as a substitute.
+    if blocked || (incoming.is_some() && shot.is_none()) {
+        covered = true;
     }
     if !covered && let Some((_, at)) = next {
         if let Some(cell) = step(sim, profiles, orders, unit, at, range, &threats, false) {
@@ -280,7 +357,11 @@ pub(super) fn direct(
             state.orders.remove(&unit.id);
         }
         orders.hold(unit.id);
-        return Some(Siege::Firing);
+        return Some(if fixed {
+            Siege::Bombarding
+        } else {
+            Siege::Firing
+        });
     }
     None
 }

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use super::*;
 
 #[path = "ground_guns.rs"]
-mod ground_guns;
+pub(super) mod ground_guns;
 
 /// Minimum attacking-wave size and value before splitting a second prong.
 const FLANK_MAIN_MIN_UNITS: usize = 8;
@@ -860,7 +860,7 @@ pub(super) enum Siege {
     Screen((u16, u16)),
     Approach,
     Firing,
-    ClearingGarrison,
+    Bombarding,
     // Even if the gun fires elsewhere, its escorts need to be free to
     // fight a nearby garrison that the gun cannot reach.
     Unscreened,
@@ -1011,7 +1011,7 @@ pub(super) fn focus_siege_standoff(
                         blocked |= distance <= profile.siege_range.saturating_pow(2);
                         return None;
                     }
-                    Siege::ClearingGarrison
+                    Siege::Bombarding
                 } else if effective {
                     Siege::Firing
                 } else {

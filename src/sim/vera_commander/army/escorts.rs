@@ -30,7 +30,7 @@ pub(super) fn advance(
     goal: (u16, u16),
 ) {
     use tactics::Siege;
-    // Guns clearing occupied buildings have first pick of nearby escorts.
+    // Guns engaging fixed defenses have first pick of nearby escorts.
     // The other batteries still need a screen that travels with them.
     let mut guns = Vec::new();
     for &u in group {
@@ -44,7 +44,7 @@ pub(super) fn advance(
             Some(Siege::Unscreened) => continue,
             Some(Siege::Screen(_)) => (false, true),
             Some(Siege::Approach) => (true, false),
-            Some(Siege::ClearingGarrison) => (false, true),
+            Some(Siege::Bombarding) => (false, true),
             Some(Siege::Firing) => (false, false),
             None if orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p) => continue,
             None => (true, false),
@@ -85,13 +85,14 @@ pub(super) fn advance(
     if line == 0 {
         return;
     }
-    // Except at the occupied building, leave a third of the mobile line
+    // Except under fire or at a fixed defense, leave a third of the mobile line
     // free. A lone escort still protects its launcher.
     let quota = |available: usize| (available * 2 / 3).max(available.min(1));
     let mut reserve = quota(line);
+    let fixed = tactics::ground_guns::FixedFire::new(view, profiles);
     let contacts = super::super::view::ContactGrid::new(
         view.contacts()
-            .filter(|e| (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+            .filter(|e| e.kind.fights()
                 && !e.invulnerable && e.hp > 0),
     );
     for (gun, launcher, moving, pinned) in guns {
@@ -119,9 +120,6 @@ pub(super) fn advance(
         let mut threats: Vec<_> = contacts
             .within(gun.cell, 8)
             .filter_map(|e| {
-                if !e.kind.fights() && screen != Some(e.cell) {
-                    return None;
-                }
                 let their = profiles.get(e.type_id)?;
                 (screen == Some(e.cell) || their.rate_vs(launcher) > 0).then_some((e, their))
             })
@@ -178,8 +176,15 @@ pub(super) fn advance(
             if assigned == count {
                 break;
             }
+            let land = gun.kind == Kind::Vehicle;
+            if land && let Some(back) = fixed.withdraw(sim, profiles, orders, u, gun.cell) {
+                orders.move_to_exact(state, u, back);
+                orders.hold(u.id);
+                assigned += 1;
+                continue;
+            }
             if !screened && let Some(cell) = station(sim, profiles, u, gun, screen, true)
-                && in_front(cell)
+                && in_front(cell) && !fixed.covers(cell)
             {
                 orders.move_to_exact(state, u, cell);
                 orders.hold(u.id);
@@ -209,6 +214,7 @@ pub(super) fn advance(
                     naval_station(sim, u.cell, gun.cell, goal, previous)
                 } else {
                     station(sim, profiles, u, gun, screen.or(moving.then_some(goal)), false)
+                        .filter(|&cell| !land || !fixed.covers(cell))
                         .map_or(Station::Hold, Station::Move)
                 };
                 match action {
