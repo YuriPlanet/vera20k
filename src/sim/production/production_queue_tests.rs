@@ -1589,6 +1589,8 @@ fn local_strip_raw_place_preserves_remote_change_and_shared_hash() {
 /// CLEG moves as in the original RULESMD.INI: `Teleporter=` and the Teleport
 /// locomotor.
 const CHRONO_EXIT_RULES: &str = "\
+[General]
+WarpOut=WARPOUT
 [Countries]
 0=Americans
 1=Russians
@@ -1718,6 +1720,38 @@ fn chrono_exit_clears_a_rally_cell_full_of_infantry() {
                 );
             }
         }
+    }
+}
+
+/// The Legionnaires on the rally cell warp away while the new one is still
+/// joining the map. In a recorded match he is in the Logic list before their
+/// animations (`0x005F5040`), in any other behind them.
+#[test]
+fn a_recorded_legionnaire_takes_his_turn_before_the_warps_he_causes() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        let (mut sim, mut rules) = chrono_exit_world();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
+            "[WARPOUT]\nRate=120\n",
+        ));
+        art.bind_anim_frame_count_for_test("WARPOUT", 13);
+        rules.replace_art_registry_for_test(art);
+        chrono_exit_occupant(&mut sim, &rules, "CLEG", "Americans");
+        let before = sim.logic_order().to_vec();
+        let legionnaire = chrono_exit_product(&mut sim, &rules, "CLEG");
+        let added: Vec<_> = (sim.logic_order().iter().copied())
+            .filter(|id| !before.contains(id))
+            .collect();
+        assert!(added.len() > 1, "{client:?}: the warp has animations");
+        let place = added.iter().position(|&id| id == legionnaire);
+        let last = added.len() - 1;
+        assert_eq!(
+            place,
+            Some(if client.is_some() { 0 } else { last }),
+            "{client:?}"
+        );
     }
 }
 

@@ -403,6 +403,13 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// The same for infantry, vehicles and aircraft. A Chrono Legionnaire that
+    /// leaves the Barracks for a rally point where others stand makes them warp
+    /// away; the original has him in the lists before their animations.
+    pub fn units_take_turns_before_what_they_add(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a map's own triggers draw their random timers (event 51) after
     /// the starting units, the free crates and the secret labs, as the
     /// original's `Fill_In_Data` does (`0x00684D47..0x00684EC1`). VERA draws

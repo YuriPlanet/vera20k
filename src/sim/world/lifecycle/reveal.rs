@@ -494,14 +494,19 @@ impl Simulation {
         // A building that a trigger destroys during its Mark never gets here
         // (`0x005F4FCA` asks for that): its Limbo unmarks it, so the Mark
         // above has failed.
-        let entered_before_tail = context
-            .rules()
-            .buildings_take_turns_before_their_first_anims()
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.category().is_structure());
+        let entered_before_tail = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| {
+                if entity.category().is_structure() {
+                    context
+                        .rules()
+                        .buildings_take_turns_before_their_first_anims()
+                } else {
+                    context.rules().units_take_turns_before_what_they_add()
+                }
+            });
         if entered_before_tail {
             Self::submit_entity_display(
                 &self.interner,

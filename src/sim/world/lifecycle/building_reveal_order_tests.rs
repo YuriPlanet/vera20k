@@ -1,4 +1,4 @@
-//! When a building that joins the map enters the Display and Logic lists: in a
+//! When an object that joins the map enters the Display and Logic lists: in a
 //! match played from a CnCNet recording right after it is marked on its cells,
 //! as in the original (`ObjectClass::Unlimbo @ 0x005F4EC0`), in any other at
 //! the end of its Unlimbo.
@@ -123,13 +123,13 @@ fn a_recorded_map_building_takes_its_turn_before_the_animations_its_tail_makes()
 }
 
 /// The body turns to its first direction in the Techno part of Unlimbo
-/// (`0x006F6DAA`), after `ObjectClass::Unlimbo` has entered the lists. Only a
-/// recorded match's buildings enter before it; vehicles enter at the end.
+/// (`0x006F6DAA`), after `ObjectClass::Unlimbo` has entered the lists. Only in
+/// a recorded match do buildings and vehicles enter before it.
 #[test]
-fn only_a_recorded_building_enters_logic_before_its_unlimbo_tail() {
+fn only_a_recorded_object_enters_logic_before_its_unlimbo_tail() {
     for client in MATCHES {
         let rules = rules(client);
-        for (type_id, building) in [("PLAIN", true), ("TANK", false)] {
+        for type_id in ["PLAIN", "TANK"] {
             let (mut sim, _) = placed(&rules, &[]);
             sim.clear_lifecycle_test_events_for_test();
             sim.spawn_object(type_id, "Russians", 10, 10, 0, &rules)
@@ -144,7 +144,7 @@ fn only_a_recorded_building_enters_logic_before_its_unlimbo_tail() {
             assert_eq!(
                 at(LifecycleTestEvent::LogicAppended)
                     < at(LifecycleTestEvent::UnlimboBodyFacingSnapped),
-                building && client.is_some(),
+                client.is_some(),
                 "{client:?} {type_id}"
             );
         }

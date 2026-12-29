@@ -951,7 +951,7 @@ fn both_clients_recordings_have_these_rules() {
     use crate::rules::cncnet_client::CncnetClient;
     use crate::rules::recording_rules::RecordingRules;
     type Rule = fn(&RuleSet) -> bool;
-    let of_the_original: &[Rule] = &[RuleSet::leaves_anims_at_zero_unplaced, RuleSet::deletes_an_abandoned_miners_slaves_late, RuleSet::boarding_units_finish_their_turn];
+    let of_the_original: &[Rule] = &[RuleSet::leaves_anims_at_zero_unplaced, RuleSet::deletes_an_abandoned_miners_slaves_late, RuleSet::boarding_units_finish_their_turn, RuleSet::units_take_turns_before_what_they_add];
     let of_ares: &[Rule] = &[RuleSet::open_topped_riders_show_no_marker, RuleSet::queued_building_modes_keep_their_rate];
     let of_phobos: &[Rule] = &[RuleSet::transports_range_by_the_weapons_fired_inside];
     for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {
