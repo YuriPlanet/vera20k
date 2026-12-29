@@ -275,6 +275,9 @@ pub struct ReplayStartup {
     /// Older recorded routes assumed crate cells blocked computer infantry.
     #[serde(default)]
     commander_crate_entry: bool,
+    /// Older starts and saved games retain the animation types they recorded.
+    #[serde(default)]
+    damaged_weather_effects: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -356,6 +359,10 @@ impl ReplayStartup {
 
     pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
+    }
+
+    pub fn legacy_weather_control(&self) -> bool {
+        !self.damaged_weather_effects
     }
 
     pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
@@ -484,6 +491,7 @@ impl ReplayStartup {
             per_house_starting_armies: true,
             direct_map_smudges: true,
             commander_crate_entry: true,
+            damaged_weather_effects: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
@@ -1079,7 +1087,41 @@ impl SkirmishCheckpoint {
     }
 
     pub fn begin_recording(&self) -> ReplayLog {
-        self.log.clone()
+        let mut segment = self.log.clone();
+        segment.metadata = Some(ReplayMetadata::current());
+        segment
+    }
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+#[test]
+fn checkpoint_recording_identifies_the_build_recording_the_new_segment() {
+    let mut checkpoint = SkirmishCheckpoint {
+        origin: crate::sim::runtime::SimRuntime::from_simulation(Simulation::new()),
+        log: ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 45,
+            seed: 7,
+            map_name: "Test.map".to_owned(),
+            rules_hash: 17,
+        }),
+        bytes: Vec::new(),
+        tick: 0,
+        hash: 0,
+    };
+    for original in [
+        None,
+        Some(ReplayMetadata {
+            game_version: "previous-build".to_owned(),
+            vera20k_commit: None,
+        }),
+    ] {
+        checkpoint.log.metadata = original.clone();
+        let recording = checkpoint.begin_recording();
+        assert_eq!(recording.metadata, Some(ReplayMetadata::current()));
+        assert_eq!(checkpoint.log.metadata, original);
+        assert_eq!(recording.header.rules_hash, checkpoint.log.header.rules_hash);
     }
 }
 

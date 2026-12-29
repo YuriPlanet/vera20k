@@ -468,7 +468,7 @@ pub fn catalog_preview(
 ) -> Option<crate::map::preview::DecodedPreview> {
     let ini =
         crate::rules::ini_parser::IniFile::from_bytes(catalog_header(maps, record_index)?).ok()?;
-    crate::map::preview::decode_preview_image_from_ini(&ini)
+    crate::map::preview::decode_menu_preview(&ini)
         .ok()
         .flatten()
 }

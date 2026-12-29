@@ -580,6 +580,16 @@ acknowledgement, or until 235 unanswered attempts 256 ms apart (about a minute);
 the client then releases it, leaving the place to be treated as a lost
 connection. Network silence never creates a Leave request.
 
+A player whose match cannot begin leaves in the same way, also before its first
+Ready: Leave needs only the admitted hop. The relay tells a player who still
+loads nothing of it and forwards nothing after it, so the client first
+broadcasts a farewell to the other players as ordinary DATA. Nobody confirms
+that: four copies go out 64 ms apart before the first Leave, and one more beside
+each Leave. The client gives up after 19 Leaves (five seconds), because the
+player's next match waits for the end of them. A client that has just renewed its
+key takes DATA under the old one as well, since the relay sends under that until
+the first packet under the new one arrives.
+
 The unit owns `/var/lib/vera20k-relay` through `StateDirectory=vera20k-relay` and
 `StateDirectoryMode=0700`. The executable requires `STATE_DIRECTORY`, or an
 explicit absolute `VERA_RELAY_STATE_DIR` for local development. Journal files

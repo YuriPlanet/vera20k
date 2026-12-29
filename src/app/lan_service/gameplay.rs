@@ -297,12 +297,12 @@ pub fn install_gameplay(
             .ok_or_else(|| anyhow::anyhow!("LAN gameplay lost its transport"))?
             .set_lan_scope(scope)?;
     }
-    let mut transport = lan_service
+    let owner = &mut lan_service
         .as_mut()
         .ok_or_else(super::closed_visit)?
-        .transport
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("LAN startup transport is already owned by a match"))?;
+        .transport;
+    let taken = || anyhow::anyhow!("LAN startup transport is already owned by a match");
+    let transport = owner.as_mut().ok_or_else(taken)?;
     *transport.connections_mut() = connections;
     // MainPrepareSession52EA18/52EA4F selects these after CreateConnections.
     // Keep validation above transactional: a failed binding retains the socket.
@@ -314,7 +314,7 @@ pub fn install_gameplay(
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.
-    let mut live = LiveCommandSession::new(
+    let begin = LiveCommandSession::prepare(
         agreement,
         transport,
         local_house,
@@ -323,6 +323,7 @@ pub fn install_gameplay(
         mode,
         ordering_clock,
     )?;
+    let mut live = owner.take().map(begin).ok_or_else(taken)?;
     if let Some(bytes)=selected_automation_guest {
         live.install_local_automation_guest(bytes).map_err(|e|anyhow::anyhow!("Local automation guest: {e:?}"))?;
     }
