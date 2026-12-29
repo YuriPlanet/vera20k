@@ -4292,7 +4292,7 @@ fn harvester_guard_override_requeues_harvest(
             .owns_any_building(unit_type.dock.iter().filter_map(|name| interner.get(name)))
             && !house.harvester_no_ore();
     }
-    if !unit_type.teleporter {
+    if !unit_type.teleporter && !rules.every_miner_resumes_beside_its_refinery() {
         return false;
     }
     let (rx, ry) = (

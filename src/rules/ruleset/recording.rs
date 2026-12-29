@@ -90,6 +90,28 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// How many cells farther away than the nearest refinery a free one may be
+    /// for a full Chrono Miner to go there, `[General]
+    /// ChronoHarvDetourDistance=`. Only the clients read the key (hooks at
+    /// `0x0073EB4F`, `0x0073EB84` and `0x0073ECD0`); `None` is no limit.
+    pub fn chrono_miner_detour(&self) -> Option<i32> {
+        let cells = self.general.chrono_harv_detour_distance;
+        (self.recording.is_some() && cells >= 0).then_some(cells)
+    }
+
+    /// Whether a miner that finds no ore goes on looking, as the 9.5.4
+    /// client's hook at `0x0073EEA6` makes it. The original sends it to Guard.
+    pub fn miners_keep_looking_for_ore(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether any player's miner on Guard beside its own refinery goes back
+    /// to work, as the 9.5.4 client's jump at `0x00740943` has it. The
+    /// original does that for Chrono Miners only.
+    pub fn every_miner_resumes_beside_its_refinery(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
     /// Whether an `Inviso=yes` shot's impact is moved a little before the
     /// original chooses its animation (`0x00469AC1`), which draws a random
     /// number each time. The newer Phobos skips that and moves each animation.

@@ -1291,6 +1291,7 @@ impl GeneralRules {
         self.approach_target_reset_multiplier =
             general.read_int("ApproachTargetResetMultiplier", 1);
         self.chrono_harv_too_far_distance = general.read_int("ChronoHarvTooFarDistance", 50);
+        self.chrono_harv_detour_distance = general.read_int("ChronoHarvDetourDistance", -1);
         self.harvester_load_rate = general.read_int("HarvesterLoadRate", 2);
         self.harvester_dump_frames =
             dump_gate_frames(general.read_double("HarvesterDumpRate", 0.016));

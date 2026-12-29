@@ -2034,6 +2034,11 @@ pub struct GeneralRules {
     /// Chrono Miner's threshold. Read through `ReadInt` at `0x0067000B`; the
     /// constructor writes 50 (`0x00666846`).
     pub chrono_harv_too_far_distance: i32,
+    /// `[General] ChronoHarvDetourDistance=` in cells, a key of the CnCNet
+    /// client's: [`RuleSet::chrono_miner_detour`] answers it. -1 is no limit.
+    ///
+    /// [`RuleSet::chrono_miner_detour`]: super::RuleSet::chrono_miner_detour
+    pub chrono_harv_detour_distance: i32,
 
     // -- Harvester timing --
     /// `Rules+0x1520`, `[General] HarvesterLoadRate=`: the StageClass rate
@@ -3150,6 +3155,7 @@ impl Default for GeneralRules {
             harvester_too_far_distance: 5,
             approach_target_reset_multiplier: 1,
             chrono_harv_too_far_distance: 50,
+            chrono_harv_detour_distance: -1,
             harvester_load_rate: 2,
             harvester_dump_frames: 15,
             phobos_harvester_dump_amount: 0.0,

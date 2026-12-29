@@ -28,6 +28,9 @@ use crate::sim::world::rng_state;
 use crate::sim::world::set_next_stable_object_id_for_test;
 use crate::util::fixed_math::{SIM_ZERO, SimFixed};
 
+#[path = "recorded_miner_tests.rs"]
+mod recorded_miner_tests;
+
 const GRID_SIZE: u16 = 64;
 const START: (u16, u16) = (32, 32);
 

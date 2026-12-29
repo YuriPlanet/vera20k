@@ -137,6 +137,36 @@ fn return_exceeds_too_far_threshold(
     Some(distance > i64::from(threshold_cells.wrapping_shl(8)))
 }
 
+/// Whether the refinery `free` is at most `cells` farther from the miner than
+/// `nearest`, each by `ObjectClass::Distance_To` (`0x005F6440`): level, and
+/// less the refinery's own size, not below 0.
+pub(super) fn within_detour(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    miner: u64,
+    free: u64,
+    nearest: u64,
+    cells: i32,
+) -> bool {
+    let coords = |id| {
+        let (entity, status) = entities.get_with_status(id)?;
+        let at = object_get_coords(entity, status.on_bridge(), terrain);
+        Some((entity, [at.x, at.y]))
+    };
+    let distance = |refinery| {
+        let ((_, from), (building, to)) = (coords(miner)?, coords(refinery)?);
+        let (width, height) = building.seldom.type_facts.foundation().dimensions();
+        let size = Some((i32::from(width), i32::from(height)));
+        Some(crate::util::native_x87::object_planar_distance(
+            from, to, size,
+        ))
+    };
+    free == nearest
+        || distance(free)
+            .zip(distance(nearest))
+            .is_none_or(|(free, nearest)| free - nearest <= cells.wrapping_shl(8))
+}
+
 /// The per-frame handler return. Native Mission_Harvest returns it from the
 /// harvesting state (all paths), the enter/dock state, and the productive
 /// search paths (ore found and moved toward); every other exit goes through
@@ -213,6 +243,9 @@ pub(super) enum MinerAt {
     /// last act left: state 0's archive retake, state 2's destination and
     /// state 4's departure.
     RateEpilogue,
+    /// The return itself (`0x0073EFA4`), after the setter of a recorded
+    /// match's state 4, which arms its own wait.
+    Return,
 }
 
 /// Where state 0 goes on.
@@ -479,6 +512,7 @@ pub(crate) fn unit_ai_nudge_off_refinery_pad(
         rules,
         id,
         refinery,
+        false,
     );
     substrate
         .call_follow_ups
@@ -579,6 +613,7 @@ pub(super) fn process_miner(
             arm_rate_epilogue(&mut *rng, &*substrate, rules, snap);
             return Ok(MinerAsk::Done);
         }
+        MinerAt::Return => return Ok(MinerAsk::Done),
     }
     // Mission_Harvest73E5E0 reaches its dock/type gates and state switch even
     // while Drive retains a track. The state's non-null NavCom branch owns
@@ -724,7 +759,7 @@ pub(super) fn process_miner(
             Ok(MinerAsk::Done)
         }
         MinerState::WaitNoOre => {
-            handle_going_to_idle(
+            let looks_again = handle_going_to_idle(
                 playfield_bounds,
                 playfield_size_height,
                 &substrate.occupancy,
@@ -741,6 +776,9 @@ pub(super) fn process_miner(
                 rules,
                 snap,
             );
+            if looks_again {
+                return Ok(MinerAsk::Drain(MinerAt::Return));
+            }
             // Native state 4 has no `return 1` exit: every dispatch falls
             // into the default Rate epilogue (`0x0073EF97`), after the
             // setter and Queue_Mission its notes hold.
@@ -1764,6 +1802,35 @@ fn handle_return(
         false,
         false,
     );
+    let detour = rules.chrono_miner_detour().filter(|_| teleporter);
+    let narrow = match (narrow, detour) {
+        (Some(free), Some(cells)) => find_docking_bay(
+            playfield_bounds,
+            playfield_size_height,
+            &mut *substrate,
+            &*interner,
+            production,
+            terrain_objects,
+            session,
+            alliances,
+            &mut *lifecycle_test_events,
+            houses,
+            map.zone_grid.as_ref(),
+            map.resolved_terrain.as_ref(),
+            ares_tunnels,
+            rules,
+            snap.entity_id,
+            dock_types,
+            true,
+            true,
+        )
+        .is_none_or(|nearest| {
+            let terrain = map.resolved_terrain.as_ref();
+            within_detour(&substrate.entities, terrain, id, free, nearest, cells)
+        })
+        .then_some(free),
+        (narrow, _) => narrow,
+    };
     if driving {
         if narrow.is_none() {
             return false;
@@ -1833,7 +1900,7 @@ fn handle_return(
     ) else {
         return false;
     };
-    if !teleporter
+    if (!teleporter || detour.is_some())
         && return_exceeds_too_far_threshold(
             &substrate.entities,
             map.resolved_terrain.as_ref(),
@@ -1903,7 +1970,8 @@ fn handle_return(
 }
 
 /// `0x0073ECD0`: a War Miner whose wide-pass dock is within `0x300` leptons
-/// (3 cells) gets no staging destination.
+/// (3 cells) gets no staging destination. Under a
+/// [`RuleSet::chrono_miner_detour`] neither does a Chrono Miner.
 const STAGING_MIN_CELLS: i32 = 3;
 
 /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` as Mission_Harvest
@@ -2041,6 +2109,10 @@ fn handle_handoff(
 /// entry controls execute that original helper against supplied uniform
 /// zones; they do not establish arbitrary map-zone construction. The
 /// destination goes through the Unit setter, so a Chrono Miner drives it.
+///
+/// Where [`RuleSet::miners_keep_looking_for_ore`], neither step 3 nor the
+/// epilogue runs. A miner driven off a refinery keeps its queued waypoints and
+/// this state, for 15 frames; any other one searches again in 100. True then.
 fn handle_going_to_idle(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -2057,13 +2129,14 @@ fn handle_going_to_idle(
     map: &WorldMap,
     rules: &RuleSet,
     snap: &mut MinerSnapshot,
-) {
+) -> bool {
+    let looks_again = rules.miners_keep_looking_for_ore();
     // 73EF1F selects the first ground Building before its type flags; no
     // dying filter or later matching refinery can replace that identity.
     // Phobos `UnitClass_MissionHarvest_AllOreGathered` (0x73EEA6) accepts a
     // `Weeder=` building as well, so a weeder parked on its home pad drives
     // off instead of queuing Guard on it.
-    if let Some(home_sid) = occupancy
+    let home = occupancy
         .first_building_on_layer(snap.rx, snap.ry, MovementLayer::Ground)
         .filter(|&sid| {
             entities.get(sid).is_some_and(|building| {
@@ -2071,8 +2144,8 @@ fn handle_going_to_idle(
                     .object_type(building.type_ref(), rules)
                     .is_some_and(|kind| kind.refinery || kind.weeder)
             })
-        })
-    {
+        });
+    if let Some(home_sid) = home {
         drive_off_refinery(
             playfield_bounds,
             playfield_size_height,
@@ -2090,7 +2163,17 @@ fn handle_going_to_idle(
             rules,
             snap.entity_id,
             home_sid,
+            looks_again,
         );
+    }
+    if looks_again {
+        if home.is_some() {
+            snap.dispatch_delay = 15;
+        } else {
+            snap.state = MinerState::SearchOre;
+            snap.dispatch_delay = 100;
+        }
+        return true;
     }
     // Queue_Mission(Guard, 0) after the pad exit's setter, which its note
     // before this one makes.
@@ -2099,6 +2182,7 @@ fn handle_going_to_idle(
         mission: MissionType::Guard,
         commence: false,
     });
+    false
 }
 
 /// vt+0x480(cell, 1) to the Cell NearbyLocation finds near `refinery`
@@ -2109,6 +2193,7 @@ fn handle_going_to_idle(
 /// Both callers freshly look up that cell (`0x0073EF5A`, `0x00736965`) and
 /// call the setter even when it is the shared Dummy. Mission selection stays
 /// with the caller: Harvest queues Guard; the AI nudge queues Move.
+/// `keep_queue` is the setter's second argument 0, which leaves NavQueue.
 fn drive_off_refinery(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -2126,6 +2211,7 @@ fn drive_off_refinery(
     rules: &RuleSet,
     id: u64,
     refinery: u64,
+    keep_queue: bool,
 ) {
     let exit = techno_nearby_location(
         playfield_bounds,
@@ -2159,6 +2245,7 @@ fn drive_off_refinery(
         rules,
         id,
         exit,
+        keep_queue,
     );
 }
 
@@ -2574,6 +2661,7 @@ pub(crate) fn assign_miner_cell_destination(
     rules: &RuleSet,
     entity_id: u64,
     target: (u16, u16),
+    keep_queue: bool,
 ) {
     if let Some(terrain) = map.resolved_terrain.as_ref() {
         terrain.native_cell_identity((target.0 as i16, target.1 as i16));
@@ -2594,7 +2682,7 @@ pub(crate) fn assign_miner_cell_destination(
             target.0, target.1,
         )),
         rules,
-        false,
+        keep_queue,
     ) {
         log::warn!("Miner destination {entity_id}: {cause}");
     }

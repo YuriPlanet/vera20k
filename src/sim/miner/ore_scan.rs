@@ -354,6 +354,7 @@ pub(crate) fn search_for_tiberium_move(
         rules,
         id,
         cell,
+        false,
     );
     SearchMove::Sent
 }
