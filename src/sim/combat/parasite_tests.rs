@@ -1360,6 +1360,11 @@ fn allow_water_exit_keeps_the_building_check() {
 /// arena and the jumper once the jump has ended.
 fn missed_jump(rules: &RuleSet, kind: &str, blocked: bool) -> (Arena, u64) {
     let mut arena = Arena::new(rules);
+    let jumper = missed_jump_in(&mut arena, rules, kind, blocked);
+    (arena, jumper)
+}
+
+fn missed_jump_in(arena: &mut Arena, rules: &RuleSet, kind: &str, blocked: bool) -> u64 {
     let jumper = arena.spawn(rules, kind, "Russians", (10, 10));
     let soldier = arena.spawn(rules, "E1", "Americans", (11, 10));
     arena.attack(jumper, soldier);
@@ -1377,7 +1382,7 @@ fn missed_jump(rules: &RuleSet, kind: &str, blocked: bool) -> (Arena, u64) {
             .status(jumper)
             .is_some_and(|status| status.is_object_alive() && status.in_limbo())
     });
-    (arena, jumper)
+    jumper
 }
 
 #[test]
@@ -1413,6 +1418,28 @@ fn a_missed_jump_onto_a_taken_cell_lands_nearby_with_phobos() {
                     || sim.substrate.entities.get(next).unwrap().parasite().eater() == Some(jumper)
             });
         }
+    }
+}
+
+/// Phobos gives the second Unlimbo a height of 0. A dog lands on the ground
+/// either way, but only on level 0 does it take one of the cell's spots.
+#[test]
+fn a_missed_jump_onto_raised_ground_ends_at_the_cell_centre() {
+    let mut rules = rules();
+    rules.set_phobos_for_test(true);
+    for level in [0, 3] {
+        let mut arena = Arena::new(&rules);
+        let terrain = arena.sim.map.resolved_terrain.as_mut().unwrap();
+        for (x, y) in (5..16).flat_map(|x| (5..16).map(move |y| (x, y))) {
+            terrain.cell_mut_for_test(x, y).unwrap().level = level;
+        }
+        let dog = missed_jump_in(&mut arena, &rules, "DOG", true);
+        assert!(!owner_is_gone(&arena, dog), "level {level}");
+        let dog = arena.sim.substrate.entities.get(dog).unwrap();
+        let at = crate::sim::movement::ground_pose::position_world_coord(&dog.position);
+        let centred = [at.x, at.y].map(|at| at.rem_euclid(256)) == [128, 128];
+        assert_eq!(centred, level > 0, "level {level}: {at:?}");
+        assert_eq!(at.z, i32::from(level) * 104);
     }
 }
 

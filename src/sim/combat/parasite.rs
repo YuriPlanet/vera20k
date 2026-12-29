@@ -560,8 +560,9 @@ fn plan_refusal(entities: &EntityStore, map: &WorldMap, owner: u64) -> Option<Re
 /// Phobos' second place for an owner whose launch cell refuses it (hook
 /// `0x62AA32`): `Find_Nearby_Passable_Cell` from that cell for the owner's
 /// own speed type and movement zone, in any zone. The search skips occupied
-/// cells, so its answer is normally free. Phobos hands Unlimbo a height of 0;
-/// here the owner stands on the cell's ground.
+/// cells, so its answer is normally free. Phobos hands Unlimbo a height of 0,
+/// which it raises to the cell's ground. On raised ground that height keeps a
+/// soldier from taking one of the cell's spots: he stands at its centre.
 ///
 /// Of a cell with a deck the search tests the deck, of any other the ground,
 /// whichever the owner jumped from. OnBridge follows the cell, which Phobos
@@ -609,7 +610,10 @@ fn plan_missed_jump_retry(
     let on_bridge = cell_has_bridge(map.resolved_terrain.as_ref(), cell);
     let status = substrate.entities.status_mut(owner)?;
     status.on_bridge_mut().store(on_bridge);
-    Some(cell_coords(map, cell))
+    Some(DriveCoord {
+        z: 0,
+        ..cell_coords(map, cell)
+    })
 }
 
 /// The cell's GetCoords.
