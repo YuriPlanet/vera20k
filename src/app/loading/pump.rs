@@ -490,22 +490,23 @@ impl LoadingRequest {
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
         {
+            let super_weapons = session.options.super_weapons;
             let additions = |map: &str| {
                 crate::app::mod_additions::MapAdditions::client_mode(
                     asset_manager,
                     map,
                     &session.mode,
+                    super_weapons,
                 )
                 .map_err(anyhow::Error::msg)
             };
             let name = self.selected_map_file();
-            let additions = if let Some(expected) = self.replay_map_hash
-                && !name.contains(['/', '\\'])
-            {
+            let additions = if let Some(expected) = self.replay_map_hash {
                 crate::app::mod_additions::MapAdditions::replay_client_mode(
                     asset_manager,
                     name,
                     &session.mode,
+                    super_weapons,
                     &loaded.map_data().ini,
                     map_additions,
                     expected,
