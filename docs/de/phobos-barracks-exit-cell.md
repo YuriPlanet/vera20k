@@ -65,3 +65,28 @@ Native Hooks: `BuildingClass_FindExitCell_BarracksExitCell` `0x44EFD8`
 (`SkipGameCode 0x444C7C`);
 `JumpjetLocomotionClass_Ascending_BarracksExitCell` `0x54BC99`
 (`Continue 0x54BCA3`).
+
+## Fahrzeuge, die in einer Waffenfabrik feststecken
+
+Phobos holt auch Fahrzeuge aus einer Waffenfabrik an Land (`WeaponsFactory=yes`,
+`Factory=UnitType`). Beide Regeln haben keinen Schlüssel und gelten, sobald
+Phobos an ist.
+
+- Eine Waffenfabrik im Aufbau lässt kein Fahrzeug heraus (`0x004444A0`). Ein
+  fertiges Fahrzeug verlässt eine untätige Waffenfabrik desselben Typs oder
+  wartet. Das Original setzt es in das unfertige Gebäude, wo es feststeckt.
+- Alle 15 Frames sucht eine Waffenfabrik in Guard oder eine, die auf ihre freie
+  Ausfahrt wartet, nach einem Fahrzeug, das nie herausgefahren ist
+  (`0x00450248`). Steht ihr Funkkontakt still, wird er freigegeben. Sonst öffnet
+  die Fabrik ihr Tor erneut für ein eigenes Fahrzeug auf der Ausfahrtzelle oder
+  der Zelle östlich davon, und es fährt an die Vorderkante der Halle. Im Original
+  bleibt ein Panzer, der vor dem Öffnen des Tors weggeschickt wird, in der Fabrik
+  und befolgt keinen Befehl mehr. Ein noch an die Fabrik gebundenes Fahrzeug
+  bleibt unberührt, etwa wenn sie beim Öffnen des Tors erobert wurde.
+
+VERA20K hält die erste Regel in `sim/production/production_queue.rs` und die
+zweite in `sim/production/factory_ai.rs`.
+[Spielfehler des Originals beheben](original-bug-fixes.md) hat eigene
+Korrekturen für unfertige und eroberte Waffenfabriken. Ist beides an, behält eine
+unfertige Fabrik ihr Fahrzeug bis zur Fertigstellung und gibt es an keine andere
+weiter.

@@ -57,3 +57,12 @@ BarracksExitCell=1,0           ; X,Y 偏移，不写则沿用原版
 （`SkipGameCode 0x444C7C`）；
 `JumpjetLocomotionClass_Ascending_BarracksExitCell` `0x54BC99`
 （`Continue 0x54BCA3`）。
+
+## 卡在战车工厂里的载具
+
+Phobos 还会让载具离开陆地战车工厂（`WeaponsFactory=yes`、`Factory=UnitType`）。这两条规则都没有对应的键，开启 Phobos 即生效。
+
+- 仍在建造动画中的战车工厂不放出载具（`0x004444A0`）。造好的载具改从同类型的空闲战车工厂离开，没有则等待。原版会把它放进未建成的建筑，使其卡在里面。
+- 处于 Guard 或正在等待清空出口的战车工厂每 15 帧检查一次没能离开的载具（`0x00450248`）。如果它的无线电联络对象停着不动，就解除联络；否则工厂会为停在出口格或其东侧一格的己方载具重新开门，让它开到门口。原版中，在开门前就被命令离开的坦克会留在工厂里，之后也不再听从命令。仍与工厂相连的载具不处理，例如工厂在开门途中被占领时。
+
+第一条的实现位于 `sim/production/production_queue.rs`，第二条位于 `sim/production/factory_ai.rs`。[修正原版游戏性 bug](original-bug-fixes.md) 对未建成和被占领的战车工厂另有修正。两者同时开启时，未建成的工厂会把载具留到自己建成，不会转给另一座工厂。

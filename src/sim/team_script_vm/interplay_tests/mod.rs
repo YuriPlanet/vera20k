@@ -40,6 +40,7 @@ mod snapshot_house_state_tests;
 mod snapshot_references_tests;
 mod spy_waypoint_tests;
 mod steady_ai_tests;
+mod stuck_vehicle_tests;
 mod team_strike_tests;
 mod teardown_tests;
 #[cfg(feature = "telemetry")]

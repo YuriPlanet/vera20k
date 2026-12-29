@@ -62,3 +62,25 @@ Native hooks: `BuildingClass_FindExitCell_BarracksExitCell` `0x44EFD8`
 (`SkipGameCode 0x444C7C`);
 `JumpjetLocomotionClass_Ascending_BarracksExitCell` `0x54BC99`
 (`Continue 0x54BCA3`).
+
+## Vehicles stuck in a War Factory
+
+Phobos also gets vehicles out of a land War Factory (`WeaponsFactory=yes`,
+`Factory=UnitType`). Neither rule has a key: they play whenever Phobos is on.
+
+- A War Factory that is still going up lets no vehicle out (`0x004444A0`). A
+  finished vehicle leaves through an idle War Factory of the same type, or waits.
+  The original puts it into the unfinished building, where it sticks.
+- Every 15 frames a War Factory in Guard, or one waiting to clear its exit,
+  looks for a vehicle that never left (`0x00450248`). Its radio contact, if it
+  stands still, is let go. Otherwise the factory opens its door again for an own
+  vehicle on its exit cell or the cell east of it, and the vehicle drives to the
+  front of the bay. In the original, a tank ordered away before the door has
+  opened stays inside and obeys no later order. A vehicle still tethered to the
+  factory is left alone, as in one captured while its door opens.
+
+VERA20K keeps the first in `sim/production/production_queue.rs` and the second in
+`sim/production/factory_ai.rs`.
+[Fix Original Gameplay Bugs](original-bug-fixes.md) has its own fixes for an
+unfinished and a captured War Factory. With both on, an unfinished factory keeps
+its vehicle until it is finished and does not hand it to another one.

@@ -1561,3 +1561,96 @@ fn a_factory_captured_while_its_door_opens_lets_the_product_out_only_under_the_f
         assert_eq!(sim.substrate.entities.get(tank).unwrap().owner(), americans);
     }
 }
+
+/// The player orders a new tank away before the War Factory has opened its
+/// door. The order drops the radio link, so the factory goes back to Guard and
+/// the tank stays on the exit cell, deaf to every later order. Phobos opens the
+/// door for it again (`0x00450248`), and the next order takes it away.
+#[test]
+fn a_tank_ordered_away_before_the_door_opens_gets_out_only_with_phobos_on() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::MegaMissionTarget;
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::FrameEffects;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    for phobos in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_phobos_for_test(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0045_0248, 48);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        sim.session
+            .set_current_house_for_test(sim.interner.get("Americans"));
+        sim.session.game_options_mut_for_test().short_game = false;
+        let grid = path_grid_snapshot(&sim.map.path_grid)
+            .map(|grid| (*grid).clone())
+            .unwrap();
+        let factory = sim
+            .spawn_object("GAWEAP", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        // A plant each keeps both houses in the game.
+        sim.spawn_object("NAPOWR", "Russians", 14, 30, 0, &rules)
+            .unwrap();
+        sim.spawn_object("GAPOWR", "Americans", 34, 30, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .construct_object_limbo_at_height(
+                "MTNK",
+                "Americans",
+                0,
+                0,
+                0,
+                0,
+                &rules,
+                &mut FrameEffects::default(),
+            )
+            .unwrap();
+        assert!(matches!(
+            crate::sim::production::exit_produced_object(
+                &mut sim,
+                &rules,
+                factory,
+                tank,
+                (0, 0),
+                None,
+                &mut FrameEffects::default(),
+            ),
+            crate::sim::ai_base_building::BuildingExit::Placed
+        ));
+        let run = |sim: &mut Simulation, ticks: u32| {
+            for _ in 0..ticks {
+                let commands = take_due_commands(&sim.session, &mut sim.pending_commands);
+                sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
+            }
+        };
+        let order_away = |sim: &mut Simulation| {
+            sim.apply_megamission_command(
+                tank,
+                MissionType::Move,
+                None,
+                Some(TargetKind::Cell(32, 36)),
+                MegaMissionTarget::Null,
+                &rules,
+                &mut FrameEffects::default(),
+            );
+        };
+        let cell = |sim: &Simulation| {
+            let position = &sim.substrate.entities.get(tank).unwrap().position;
+            (position.rx(), position.ry())
+        };
+        run(&mut sim, 25);
+        let bay = cell(&sim);
+        order_away(&mut sim);
+        run(&mut sim, 600);
+        assert_eq!(cell(&sim) == bay, !phobos, "Phobos {phobos}");
+        order_away(&mut sim);
+        run(&mut sim, 600);
+        let end = if phobos { (32, 36) } else { bay };
+        assert_eq!(cell(&sim), end, "Phobos {phobos}");
+    }
+}
