@@ -125,6 +125,13 @@ pub(super) struct NavigationCaches<'a> {
     pub(super) playfield_bounds: Option<crate::map::playfield::PlayfieldBounds>,
 }
 
+#[derive(Clone,Copy,Debug)]
+pub(super) struct RegionalRecalcReport{
+    pub plan:crate::sim::world::spatial_compute::PlanReport,
+    pub path:Option<crate::sim::pathfinding::RegionalPathPublication>,
+    pub zone:Option<crate::sim::pathfinding::zone_map::RegionalZonePublication>,
+}
+
 impl NavigationCaches<'_> {
     /// Publish one real Recalc receiver with its marked-structure presence.
     pub(super) fn publish_recalculated_cell_with_presence(
@@ -138,15 +145,100 @@ impl NavigationCaches<'_> {
             .ok_or("Recalc cell is outside terrain")?;
         // Only a changed cell rewrites the grid, and only it takes the grid
         // for writing.
-        if self
-            .zones
-            .as_ref()
-            .is_some_and(|zones| !zones.base_cell_attributes_current(terrain, coord.0, coord.1))
+        self.refresh_recalculated_zone(terrain, coord);
+        publish_current_path_cell(self.path, terrain, self.overlays, cell, structure_blocked)
+    }
+
+    fn refresh_recalculated_zone(&mut self, terrain: &ResolvedTerrainGrid, coord: (u16, u16)) {
+        if self.zones.as_ref().is_some_and(|zones|
+            !zones.base_cell_attributes_current(terrain, coord.0, coord.1))
             && let Some(zones) = self.zones.as_mut()
         {
             zones.refresh_base_cell_attributes_at(terrain, coord.0, coord.1);
         }
-        publish_current_path_cell(self.path, terrain, self.overlays, cell, structure_blocked)
+    }
+
+    /// Recalc batch with no intervening callbacks or navigation consumers.
+    /// Prepare from the same immutable terrain/overlay view and preserve
+    /// original receiver order on BOTH zone and path owners. No zone repair
+    /// or bridge recursion belongs in this detached calculation.
+    #[cfg(any(test,feature="test-support"))]
+    pub(super) fn publish_regional_recalc_batch(
+        &mut self,
+        terrain: &ResolvedTerrainGrid,
+        coords: &[(u16, u16)],
+        blocked: &BTreeSet<(u16, u16)>,
+        config: (u16, bool),
+    ) -> Option<crate::sim::world::spatial_compute::PlanReport> {
+        self.publish_regional_recalc_with_cohorts(terrain,coords,blocked,config,
+            &crate::sim::entity_store::RegionalCohortSchedule::default()).map(|report|report.plan)
+    }
+
+    pub(super) fn publish_regional_recalc_with_cohorts(
+        &mut self,terrain:&ResolvedTerrainGrid,coords:&[(u16,u16)],
+        blocked:&BTreeSet<(u16,u16)>,config:(u16,bool),
+        cohorts:&crate::sim::entity_store::RegionalCohortSchedule,
+    )->Option<RegionalRecalcReport>{
+        use crate::sim::world::spatial_compute::{ComputeConfig,ComputeMode,plan_with_cohorts};
+        let (tile,parallel)=config;
+        // Single native receiver visits and very small batches stay local.
+        if coords.len() < 32 || !(8..=512).contains(&tile) {
+            return None;
+        }
+        let path = self.path.as_deref()?;
+        if (path.width(), path.height()) != (terrain.width(), terrain.height()) {
+            return None;
+        }
+        let cells: Vec<_> = coords.iter().map(|&(x, y)| terrain.cell(x, y))
+            .collect::<Option<_>>()?;
+        // The receivers were already mapped by allocated_cell_coord.
+        // Do not authorize a dense alias or an out-of-bounds path store.
+        if !cells.iter().zip(coords).all(|(cell, &coord)|
+            (cell.rx, cell.ry) == coord && cell.rx < path.width() && cell.ry < path.height())
+        {
+            return None;
+        }
+        let first = (coords[0].0 / tile, coords[0].1 / tile);
+        if coords.iter().all(|&(x, y)| (x / tile, y / tile) == first) {
+            return None;
+        }
+        let overlays = self.overlays;
+        let (projected, report) = plan_with_cohorts(
+            ComputeConfig { mode: if parallel { ComputeMode::Parallel } else { ComputeMode::Serial }, tile_side: tile },
+            cohorts,cells.len(),
+            |i| Some((coords[i].0 / tile, coords[i].1 / tile)),
+            || (),
+            |_, i| (PathGrid::project_resolved_cell(cells[i], overlays, blocked.contains(&coords[i])),
+                ZoneGrid::project_base_attributes(terrain,coords[i]).expect("validated real Cell")),
+        );
+        let (projected,zone_attributes):(Vec<_>,Vec<_>)=projected.into_iter().unzip();
+        // Both physical recipients must admit the complete set before
+        // starting either publication. Unchanged Arcs stay shared.
+        let physical=path.regional_storage_tile()==Some(tile)
+            &&path.regional_projections_valid(&projected)
+            &&self.zones.as_ref().is_none_or(|zones|
+                zones.regional_storage_tile()==Some(tile)&&zones.regional_attributes_valid(&zone_attributes));
+        if physical{
+            let zone_report=self.zones.as_mut().map(|zones|
+                zones.publish_regional_attributes(&zone_attributes,parallel,cohorts)
+                    .expect("preflighted retained Zone rows"));
+            let path=self.path.as_mut().expect("preflighted path owner");
+            let path_report=if projected.iter().any(|p|!path.resolved_projection_is_current(p)){
+                Arc::make_mut(path).publish_regional_projections(&projected,parallel,cohorts)
+                    .expect("preflighted PathGrid rows")
+            }else{Default::default()};
+            return Some(RegionalRecalcReport{plan:report,path:Some(path_report),zone:zone_report});
+        }
+        // Original ordered scalar publication (dense/mixed layout); no
+        // bridge/zone repair or recursive receiver was moved.
+        for (&coord, projection) in coords.iter().zip(projected) {
+            self.refresh_recalculated_zone(terrain, coord);
+            let path = self.path.as_mut().expect("preflighted path owner");
+            if !path.resolved_projection_is_current(&projection) {
+                assert!(Arc::make_mut(path).store_resolved_projection(projection));
+            }
+        }
+        Some(RegionalRecalcReport{plan:report,path:None,zone:None})
     }
 
     /// Returns the structure cells it blocked, for the caller's derived cache.
@@ -185,6 +277,9 @@ impl NavigationCaches<'_> {
         force_full_zones: bool,
     ) -> Result<BTreeSet<(u16, u16)>, String> {
         let mut grid = PathGrid::from_resolved_terrain_with_bridges(terrain, self.overlays);
+        let layout=self.path.as_ref().and_then(|p|p.regional_storage_tile())
+            .or_else(||self.zones.as_ref().and_then(ZoneGrid::regional_storage_tile));
+        if let Some(tile)=layout{grid.enable_regional_storage(tile);}
 
         let structure_cells: BTreeSet<_> =
             structure_movement_cells(entities, interner, rules, terrain).collect();
@@ -230,6 +325,15 @@ impl NavigationCaches<'_> {
         self.publish_recalculated_cell_with_presence(terrain, coord, blocked)
     }
 
+    fn retain_path_layout(&self,mut path:Arc<PathGrid>)->Arc<PathGrid>{
+        let tile=self.path.as_ref().and_then(|p|p.regional_storage_tile())
+            .or_else(||self.zones.as_ref().and_then(ZoneGrid::regional_storage_tile));
+        if let Some(tile)=tile&&path.regional_storage_tile()!=Some(tile){
+            Arc::make_mut(&mut path).enable_regional_storage(tile);
+        }
+        path
+    }
+
     /// Publish `path_grid` and the zones for it.
     pub(super) fn rebuild_zones(
         &mut self,
@@ -237,6 +341,7 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
+        let path_grid=self.retain_path_layout(path_grid);
         let records = bridges
             .map(BridgeRuntimeState::endpoint_records)
             .unwrap_or(&[]);
@@ -274,6 +379,7 @@ impl NavigationCaches<'_> {
         terrain: &ResolvedTerrainGrid,
         bridges: Option<&BridgeRuntimeState>,
     ) {
+        let path_grid=self.retain_path_layout(path_grid);
         let records = bridges
             .map(BridgeRuntimeState::endpoint_records)
             .unwrap_or(&[]);

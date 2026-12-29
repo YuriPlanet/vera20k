@@ -30,6 +30,9 @@ const _: () = assert!(
 /// merge in coordinate order for saves and checksums.
 #[derive(Clone)]
 pub struct CellMap<V> {
+    // Exclusive physical storage in regional mode; dense and outside
+    // containers are empty. Keys remain native absolute cell coordinates.
+    regional: Option<RegionalCells<V>>,
     side: usize,
     side_shift: u8,
     slots: Vec<V>,
@@ -46,6 +49,7 @@ pub struct CellMap<V> {
 impl<V> Default for CellMap<V> {
     fn default() -> Self {
         Self {
+            regional: None,
             side: INITIAL_SIDE,
             side_shift: INITIAL_SIDE.trailing_zeros() as u8,
             slots: Vec::new(),
@@ -56,6 +60,63 @@ impl<V> Default for CellMap<V> {
             reshaped: true,
             mark: Default::default(),
         }
+    }
+}
+
+type CellKey = (u16,u16);
+
+/// Measured publication of actual physical rows, not planner intervals.
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub struct RegionalBatchReport {
+    pub writes:usize,
+    pub regions:usize,
+    pub threads:usize,
+    pub overlap:bool,
+}
+
+#[derive(Clone)]
+struct RegionalCells<V> {
+    tile:u16,
+    buckets:BTreeMap<CellKey,BTreeMap<CellKey,V>>,
+    len:usize,
+}
+
+impl<V> RegionalCells<V> {
+    fn owner(&self,key:CellKey)->CellKey {(key.0/self.tile,key.1/self.tile)}
+    fn get(&self,key:&CellKey)->Option<&V> {
+        self.buckets.get(&self.owner(*key))?.get(key)
+    }
+    fn get_mut(&mut self,key:&CellKey)->Option<&mut V> {
+        let owner=self.owner(*key);
+        self.buckets.get_mut(&owner)?.get_mut(key)
+    }
+    fn insert(&mut self,key:CellKey,value:V)->Option<V> {
+        let owner=self.owner(key);
+        let old=self.buckets.entry(owner).or_default().insert(key,value);
+        self.len+=usize::from(old.is_none());
+        old
+    }
+    fn remove(&mut self,key:&CellKey)->Option<V> {
+        let owner=self.owner(*key);
+        let bucket=self.buckets.get_mut(&owner)?;
+        let value=bucket.remove(key)?;
+        self.len-=1;
+        if bucket.is_empty() {self.buckets.remove(&owner);}
+        Some(value)
+    }
+    fn iter(&self)->impl Iterator<Item=(CellKey,&V)> {
+        // Native global x-major walk order is not tile-major. Gather
+        // only references and sort keys, never copy authoritative values.
+        let mut refs:Vec<_>=self.buckets.values().flat_map(|b|b.iter())
+            .map(|(&k,v)|(k,v)).collect();
+        refs.sort_unstable_by_key(|(k,_)|*k);
+        refs.into_iter()
+    }
+    fn iter_mut(&mut self)->impl Iterator<Item=(CellKey,&mut V)> {
+        let mut refs:Vec<_>=self.buckets.values_mut().flat_map(|b|b.iter_mut())
+            .map(|(&k,v)|(k,v)).collect();
+        refs.sort_unstable_by_key(|(k,_)|*k);
+        refs.into_iter()
     }
 }
 
@@ -80,6 +141,14 @@ fn merge_by_key<T>(
 
 impl<V: Clone> CellMap<V> {
     pub fn sync_into(&mut self, mirror: &mut Self) {
+        if self.regional.is_some() || mirror.regional.is_some() {
+            // Presentation is not another authority. Until dirty-region
+            // mirroring is implemented, make a full presentation copy.
+            *mirror=self.clone();
+            self.mark=Default::default();
+            mirror.mark=Default::default();
+            return;
+        }
         // Each pair shares one change interval. Switching partners or
         // roles retires both earlier links and starts with a full copy.
         if self.reshaped || mirror.reshaped || !self.mark.knows(&mirror.mark) {
@@ -120,7 +189,7 @@ impl<V> CellMap<V> {
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.filled_count + self.outside.len()
+        self.regional.as_ref().map_or(self.filled_count+self.outside.len(),|r|r.len)
     }
 
     #[inline]
@@ -148,7 +217,7 @@ impl<V> CellMap<V> {
     /// are representable in the dense grid.
     #[inline]
     pub fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
-        (self.outside.is_empty() && !self.filled.is_empty()).then_some((
+        (self.regional.is_none() && self.outside.is_empty() && !self.filled.is_empty()).then_some((
             self.side,
             self.side_shift,
             &self.filled,
@@ -162,6 +231,7 @@ impl<V> CellMap<V> {
 
     #[inline]
     pub fn get(&self, key: &(u16, u16)) -> Option<&V> {
+        if let Some(r)=&self.regional {return r.get(key);}
         if let Some(slot) = self.slot_of(*key) {
             self.get_dense_slot(slot)
         } else if is_dense(*key) {
@@ -183,6 +253,9 @@ impl<V> CellMap<V> {
 
     #[inline]
     pub fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
+        if self.regional.is_some() {
+            return self.regional.as_mut().expect("regional storage").get_mut(key);
+        }
         if !is_dense(*key) {
             let value = self.outside.get_mut(key)?;
             self.reshaped = true;
@@ -202,7 +275,7 @@ impl<V> CellMap<V> {
         merge_by_key(
             inside,
             self.outside.iter().map(|(&key, value)| (key, value)),
-        )
+        ).chain(self.regional.iter().flat_map(|r|r.iter()))
     }
 
     pub fn values(&self) -> impl Iterator<Item = &V> + '_ {
@@ -231,7 +304,7 @@ impl<V> CellMap<V> {
         merge_by_key(
             inside,
             self.outside.iter_mut().map(|(&key, value)| (key, value)),
-        )
+        ).chain(self.regional.iter_mut().flat_map(|r|r.iter_mut()))
     }
 
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
@@ -245,11 +318,118 @@ impl<V> CellMap<V> {
                 visit(&mut self.slots[word * 64 + bit]);
             }
         }
-        self.outside.values_mut().for_each(visit);
+        self.outside.values_mut().for_each(&mut visit);
+        if let Some(r)=&mut self.regional {
+            for (_,value) in r.iter_mut() {visit(value);}
+        }
     }
 }
 
 impl<V: Default> CellMap<V> {
+    /// Consume the existing authoritative cells at a quiescent boundary.
+    /// No native cell mutations, rebuilding or duplicate authoritative map.
+    pub fn enable_regional_storage(&mut self,tile:u16)->bool {
+        assert!((8..=512).contains(&tile));
+        if let Some(r)=&self.regional {assert_eq!(r.tile,tile);return false;}
+        let expected=self.len();
+        let mut regional=RegionalCells{tile,buckets:BTreeMap::new(),len:0};
+        for (word,bits) in std::mem::take(&mut self.filled).into_iter().enumerate() {
+            for bit in SetBits(bits) {
+                let slot=word*64+bit;
+                let key=self.key_of(slot);
+                regional.insert(key,std::mem::take(&mut self.slots[slot]));
+            }
+        }
+        for (key,value) in std::mem::take(&mut self.outside) {regional.insert(key,value);}
+        assert_eq!(regional.len,expected);
+        self.slots=Vec::new();
+        self.filled_count=0;
+        self.changed_cells=Vec::new();
+        self.reshaped=true;
+        self.mark=Default::default();
+        self.regional=Some(regional);
+        true
+    }
+
+    /// Publish a proven unique-cell workset against the real regional maps.
+    /// Validate every key before creating a destination bucket. The worker
+    /// receives only the value of its assigned cell, never a map or another
+    /// region's mutable reference. The caller owns all native side effects.
+    pub fn publish_regional_unique<T:Send>(
+        &mut self, edits:Vec<(CellKey,T)>, parallel:bool,
+        apply:impl Fn(CellKey,Option<V>,T)->Option<V>+Sync,
+    )->Option<RegionalBatchReport> where V:Send {
+        self.publish_regional_unique_with_cohorts(edits, parallel,
+            &mut crate::sim::regional_cohorts::RegionalCohortSchedule::default(), apply)
+    }
+
+    pub fn publish_regional_unique_with_cohorts<T:Send>(
+        &mut self, edits:Vec<(CellKey,T)>, parallel:bool,
+        cohorts:&mut crate::sim::regional_cohorts::RegionalCohortSchedule,
+        apply:impl Fn(CellKey,Option<V>,T)->Option<V>+Sync,
+    )->Option<RegionalBatchReport> where V:Send {
+        let r=self.regional.as_mut()?;
+        let mut by_region=BTreeMap::<CellKey,Vec<(CellKey,T)>>::new();
+        let mut seen=std::collections::BTreeSet::new();
+        for (key,payload) in edits {
+            if !seen.insert(key) {return None;}
+            by_region.entry(r.owner(key)).or_default().push((key,payload));
+        }
+        if seen.is_empty() {return Some(RegionalBatchReport::default());}
+        for &owner in by_region.keys() {r.buckets.entry(owner).or_default();}
+        let mut work=Vec::new();
+        for (&owner,bucket) in r.buckets.iter_mut() {
+            if let Some(items)=by_region.remove(&owner) {work.push((owner,bucket,items));}
+        }
+        assert!(by_region.is_empty());
+        let run=|(owner,bucket,items):&mut (CellKey,&mut BTreeMap<CellKey,V>,Vec<(CellKey,T)>)| {
+            let start=std::time::Instant::now();
+            let thread=std::thread::current().id();
+            let mut delta=0isize;
+            for (key,payload) in items.drain(..) {
+                let previous=bucket.remove(&key);
+                delta-=previous.is_some() as isize;
+                if let Some(value)=apply(key,previous,payload) {
+                    assert!(bucket.insert(key,value).is_none());
+                    delta+=1;
+                }
+            }
+            (*owner,thread,start,std::time::Instant::now(),delta)
+        };
+        let (done, dispatch)=cohorts.dispatch(work, parallel, |job| Some(job.0), run);
+        cohorts.record_physical_dispatch(dispatch);
+        r.buckets.retain(|_,bucket|!bucket.is_empty());
+        r.len=r.len.checked_add_signed(done.iter().map(|d|d.4).sum()).expect("regional cell count");
+        let threads=done.iter().map(|d|d.1).collect::<std::collections::HashSet<_>>().len();
+        let overlap=done.iter().enumerate().any(|(i,a)|done[i+1..].iter().any(|b|
+            a.0!=b.0 && a.1!=b.1 && a.2<b.3 && b.2<a.3));
+        Some(RegionalBatchReport{writes:seen.len(),regions:done.len(),threads,overlap})
+    }
+
+    /// Actual routing key for a real cell, including a not-yet-created
+    /// record. This is not a capability to mutate a foreign cell.
+    pub fn regional_owner(&self,key:CellKey)->Option<CellKey> {
+        self.regional.as_ref().map(|r|r.owner(key))
+    }
+
+    pub fn regional_summary(&self)->Option<(usize,usize)> {
+        self.regional.as_ref().map(|r|(r.buckets.len(),r.len))
+    }
+
+    /// Exact immutable view of an owned cell or a bounded neighbouring
+    /// halo. No copy, no stale cache; caller cannot mutate the cell.
+    /// None outside the declared Chebyshev halo (or absent cell).
+    pub fn regional_read(&self,owner:CellKey,key:CellKey,halo:u16)->Option<&V> {
+        let r=self.regional.as_ref()?;
+        let tile=i64::from(r.tile);
+        let h=i64::from(halo);
+        let x=i64::from(owner.0)*tile;
+        let y=i64::from(owner.1)*tile;
+        let (kx,ky)=(i64::from(key.0),i64::from(key.1));
+        if kx<x-h || ky<y-h || kx>=x+tile+h || ky>=y+tile+h {return None;}
+        r.get(&key)
+    }
+
     /// Grow before the first insert or when a cell exceeds the current
     /// side. Only occupied slots need to move to their new row offsets.
     #[cold]
@@ -307,6 +487,11 @@ impl<V: Default> CellMap<V> {
 
     #[inline]
     pub fn get_or_insert_with(&mut self, key: (u16, u16), make: impl FnOnce() -> V) -> &mut V {
+        if self.regional.is_some() {
+            let r = self.regional.as_mut().expect("regional storage");
+            if r.get(&key).is_none() {r.insert(key,make());}
+            return r.get_mut(&key).expect("inserted regional cell");
+        }
         if !is_dense(key) {
             self.reshaped = true;
             return self.outside.entry(key).or_insert_with(make);
@@ -320,6 +505,7 @@ impl<V: Default> CellMap<V> {
 
     #[inline]
     pub fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
+        if let Some(r)=&mut self.regional {return r.insert(key,value);}
         if !is_dense(key) {
             self.reshaped = true;
             return self.outside.insert(key, value);
@@ -330,6 +516,7 @@ impl<V: Default> CellMap<V> {
 
     #[inline]
     pub fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
+        if let Some(r)=&mut self.regional {return r.remove(key);}
         if !is_dense(*key) {
             self.reshaped = true;
             return self.outside.remove(key);
@@ -614,6 +801,49 @@ mod tests {
                 ((u16::MAX, 0), 3)
             ]
         );
+    }
+
+    #[test]
+    fn spatial_world_cells_preserve_actual_values_order_halo_and_mirror() {
+        let mut dense=CellMap::new();
+        for (key,value) in [((7,1),1u32),((8,1),2),((1,9),3),((1,1),4),((65535,0),5)] {
+            dense.insert(key,value);
+        }
+        let mut regional=dense.clone();
+        let bytes=crate::util::save_codec::serialize(&dense).unwrap();
+        assert!(regional.enable_regional_storage(8));
+        assert!(!regional.enable_regional_storage(8));
+        assert!(regional.slots.is_empty() && regional.outside.is_empty());
+        assert!(regional.dense_filled().is_none());
+        assert_eq!(regional.regional_summary(),Some((4,5)));
+        assert_eq!(crate::util::save_codec::serialize(&regional).unwrap(),bytes);
+        assert_eq!(regional.regional_read((0,0),(7,1),0),Some(&1));
+        assert_eq!(regional.regional_read((0,0),(8,1),0),None);
+        assert_eq!(regional.regional_read((0,0),(8,1),1),Some(&2));
+        assert_eq!(regional.regional_read((0,0),(65535,0),1),None);
+        for map in [&mut dense,&mut regional] {
+            *map.get_mut(&(8,1)).unwrap()+=10;
+            assert_eq!(map.remove(&(7,1)),Some(1));
+            *map.get_or_insert_with((12,4),||6)+=1;
+            assert_eq!(map.insert((1,1),8),Some(4));
+            for v in map.values_mut(){*v+=1;}
+        }
+        assert_eq!(regional,dense);
+        assert_eq!(crate::util::save_codec::serialize(&regional).unwrap(),
+            crate::util::save_codec::serialize(&dense).unwrap());
+        let mut mirror=CellMap::new();
+        regional.sync_into(&mut mirror);
+        assert_eq!(regional,mirror);
+        regional.remove(&(65535,0));
+        regional.sync_into(&mut mirror);
+        assert_eq!(regional,mirror);
+        dense.sync_into(&mut mirror);
+        assert_eq!(dense,mirror);
+        assert!(mirror.regional_summary().is_none());
+        let restored:CellMap<u32>=crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.regional_summary().is_none());
+        assert_eq!(crate::util::save_codec::serialize(&restored).unwrap(),bytes);
+        eprintln!("spatial_world_cells actual_buckets=true canonical_bytes=true halo_bounds=true native_order=true presentation_sync=true");
     }
 
     #[test]

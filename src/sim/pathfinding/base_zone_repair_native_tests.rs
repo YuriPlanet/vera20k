@@ -99,8 +99,8 @@ fn retained_base_repair_matches_native_selectors_and_adoption_without_live_publi
             &[],
         );
         let after = zones.base_topology_mut();
-        assert_eq!(after.movement_classes, classes, "{label}: retained classes");
-        assert_eq!(after.levels, levels, "{label}: retained heights");
+        assert_eq!(after.movement_classes.to_vec(), classes, "{label}: retained classes");
+        assert_eq!(after.levels.to_vec(), levels, "{label}: retained heights");
         assert_eq!(
             terrain.shared_cell_dummy().snapshot(),
             before_dummy,

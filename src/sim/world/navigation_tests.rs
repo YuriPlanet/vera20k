@@ -882,3 +882,296 @@ fn structure_mark_publishes_presence_and_preserves_other_marked_blockers() {
         "the published structure-cell cache follows the same Mark authority"
     );
 }
+
+/// Callback-free native Recalc receipts can project the path side by side;
+/// zone history, structural bridge count/bitmap, partial terrain masks and
+/// the caller's old Arc must match the ordered scalar publication.
+#[test]
+fn spatial_regional_recalc_batch_matches_ordered_path_and_zone_history() {
+    use crate::sim::world::navigation::NavigationCaches;
+    use crate::sim::pathfinding::PathGrid;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    let (rules, _) = rules_and_overlays();
+    let mut sim = Simulation::with_seed(47);
+    let clear = gsi_04_10_clear_terrain(32, 32);
+    install_resolved_terrain_for_new_map(
+        &mut sim.terrain_objects,
+        &mut sim.houses,
+        &mut sim.movement_pass_cache,
+        &mut sim.map.resolved_terrain,
+        &mut sim.map.shared_cell_dummy,
+        &mut sim.map.real_cell_bridge_flags_0x1180,
+        &mut sim.map.dynamic_terrain_cells,
+        &mut sim.map.ice_cracks,
+        clear,
+    );
+    assert!(rebuild_dynamic_navigation(
+        sim.playfield_bounds(),
+        &sim.substrate.entities,
+        &sim.interner,
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        &mut sim.map.structure_navigation_cells,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &rules,
+    ));
+    let old = sim.map.path_grid.as_ref().unwrap().clone();
+    let mut terrain = sim.map.resolved_terrain.as_ref().unwrap().clone();
+    let mut coords = Vec::new();
+    let mut blocked = BTreeSet::new();
+    for y in 5..=8 {
+        for x in 5..=18 {
+            let cell = terrain.cell_mut_for_test(x, y).unwrap();
+            cell.level = 3;
+            cell.slope_type = 1;
+            if x % 2 == 0 { cell.zone_type=crate::map::resolved_terrain::zone_class::CRUSHABLE; }
+            if x % 3 == 0 {
+                cell.has_bridge_deck = true;
+                cell.bridge_walkable = true;
+                cell.bridge_deck_level = 7;
+                cell.bridge_facts.raw_flags |= crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            }
+            if x % 4 == 0 {
+                cell.terrain_object_occupation = Some(1);
+                cell.terrain_object_blocks = true;
+            }
+            if x % 5 == 0 { blocked.insert((x, y)); }
+            coords.push((x, y));
+        }
+    }
+    // Repeated receipts must be no-ops after their first publication.
+    coords.push(coords[0]);
+    let original_zones = sim.map.zone_grid.clone();
+    let mut scalar_zones = original_zones.clone();
+    let mut scalar_path = Some(old.clone());
+    {
+        let mut caches = NavigationCaches { zones: &mut scalar_zones, path: &mut scalar_path,
+            overlays: None, playfield_bounds: sim.playfield_bounds() };
+        for &coord in &coords {
+            caches.publish_recalculated_cell_with_presence(&terrain, coord, blocked.contains(&coord)).unwrap();
+        }
+    }
+    let zone_hash = |zones: &Option<crate::sim::pathfinding::zone_map::ZoneGrid>| {
+        use std::hash::Hasher;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        zones.as_ref().unwrap().fold_navigation_history(&mut hash);
+        hash.finish()
+    };
+    assert_ne!(&**scalar_path.as_ref().unwrap(), &*old);
+    for parallel in [false, true] {
+        let mut zones = original_zones.clone();
+        let mut path = Some(old.clone());
+        let report = NavigationCaches { zones: &mut zones, path: &mut path,
+            overlays: None, playfield_bounds: sim.playfield_bounds() }
+            .publish_regional_recalc_batch(&terrain, &coords, &blocked, (8, parallel)).unwrap();
+        assert_eq!(report.candidates, coords.len());
+        assert!(report.regions >= 2);
+        if !parallel { assert_eq!(report.threads, 1); }
+        assert_eq!(path, scalar_path);
+        assert_eq!(zone_hash(&zones), zone_hash(&scalar_zones));
+        let first = path.as_ref().unwrap().clone();
+        let mut caches = NavigationCaches { zones: &mut zones, path: &mut path,
+            overlays: None, playfield_bounds: sim.playfield_bounds() };
+        assert!(caches.publish_regional_recalc_batch(&terrain, &coords, &blocked, (8, parallel)).is_some());
+        assert!(Arc::ptr_eq(caches.path.as_ref().unwrap(), &first));
+        // Missing receiver rejects the whole batch without touching caches.
+        let mut invalid = coords.clone();
+        invalid.push((u16::MAX, 0));
+        assert!(caches.publish_regional_recalc_batch(&terrain, &invalid, &blocked, (8, parallel)).is_none());
+        assert!(Arc::ptr_eq(caches.path.as_ref().unwrap(), &first));
+        assert_eq!(zone_hash(&zones), zone_hash(&scalar_zones));
+    }
+    // The physical storage path is distinct from detached projection + scalar commit.
+    for parallel in [false, true] {
+        let mut zones = original_zones.clone();
+        let mut path = Some(old.clone());
+        assert!(Arc::make_mut(path.as_mut().unwrap()).enable_regional_storage(8));
+        assert!(zones.as_mut().unwrap().enable_regional_storage(8));
+        let snapshot = path.as_ref().unwrap().clone();
+        let zone_snapshot = zones.clone();
+        let mut schedule = crate::sim::entity_store::RegionalCohortSchedule::default();
+        schedule.observe(0, [((0,0),(1,0)), ((1,0),(2,0))]);
+        let mut caches = NavigationCaches { zones: &mut zones, path: &mut path,
+            overlays: None, playfield_bounds: sim.playfield_bounds() };
+        let report = caches.publish_regional_recalc_with_cohorts(
+            &terrain, &coords, &blocked, (8, parallel), &schedule).unwrap();
+        let rows = report.path.expect("actual regional path");
+        let retained = report.zone.expect("actual regional zone attributes");
+        assert!(rows.cells.writes > 0 && rows.cells.regions >= 2);
+        assert!(rows.cells.coalesced_jobs > 0);
+        assert!(rows.terrain_bits.writes > 0 && rows.walk_without.writes > 0);
+        assert!(retained.classes.writes > 0);
+        assert!(retained.levels.writes > 0 && retained.levels.regions >= 2);
+        assert!(retained.levels.coalesced_jobs > 0);
+        if !parallel { assert_eq!(rows.cells.threads, 1); }
+        assert_eq!(&*caches.path, &scalar_path);
+        assert_eq!(zone_hash(&*caches.zones), zone_hash(&scalar_zones));
+        assert_eq!(caches.zones.as_ref().unwrap().map_revision(),
+            scalar_zones.as_ref().unwrap().map_revision());
+        assert_eq!(crate::util::save_codec::serialize(&*caches.zones).unwrap(),
+            crate::util::save_codec::serialize(&scalar_zones).unwrap());
+        assert_eq!(&*snapshot, &*old);
+        assert_eq!(zone_hash(&zone_snapshot), zone_hash(&original_zones));
+        // Low-level recipients reject conflicting answers even when both
+        // point at the same real coordinate and a prior valid row precedes them.
+        let coord=coords[0];
+        let other=coords[1];
+        let prior_terrain=sim.map.resolved_terrain.as_ref().unwrap();
+        let valid=PathGrid::project_resolved_cell(terrain.cell(other.0,other.1).unwrap(),
+            None::<&OverlayGrid>,blocked.contains(&other));
+        let first_projection=PathGrid::project_resolved_cell(terrain.cell(coord.0,coord.1).unwrap(),
+            None::<&OverlayGrid>,blocked.contains(&coord));
+        let conflict=PathGrid::project_resolved_cell(prior_terrain.cell(coord.0,coord.1).unwrap(),None::<&OverlayGrid>,false);
+        let mut refused_path=(**caches.path.as_ref().unwrap()).clone();
+        assert!(refused_path.publish_regional_projections(&[valid,first_projection,conflict],
+            parallel,&schedule).is_none());
+        assert_eq!(&refused_path,&**caches.path.as_ref().unwrap());
+        use crate::sim::pathfinding::zone_map::ZoneGrid;
+        let valid=ZoneGrid::project_base_attributes(&terrain,other).unwrap();
+        let first_attr=ZoneGrid::project_base_attributes(&terrain,coord).unwrap();
+        let conflict=ZoneGrid::project_base_attributes(prior_terrain,coord).unwrap();
+        let mut refused_zone=caches.zones.as_ref().unwrap().clone();
+        let prior_revision=refused_zone.map_revision();
+        assert!(refused_zone.publish_regional_attributes(&[valid,first_attr,conflict],
+            parallel,&schedule).is_none());
+        assert_eq!(refused_zone.map_revision(),prior_revision);
+        // Even identical duplicate coordinates are refused before any write.
+        assert!(!refused_zone.regional_attributes_valid(&[first_attr,first_attr]));
+        assert!(refused_zone.publish_regional_attributes(&[first_attr,first_attr],
+            parallel,&schedule).is_none());
+        assert_eq!(refused_zone.map_revision(),prior_revision);
+        assert_eq!(zone_hash(&Some(refused_zone)),zone_hash(&scalar_zones));
+        let first = caches.path.as_ref().unwrap().clone();
+        let repeated = caches.publish_regional_recalc_with_cohorts(
+            &terrain, &coords, &blocked, (8, parallel), &schedule).unwrap();
+        assert_eq!(repeated.path.unwrap().cells.writes, 0);
+        assert_eq!(repeated.zone.unwrap().changed_cells, 0);
+        assert!(Arc::ptr_eq(caches.path.as_ref().unwrap(), &first));
+        let mut invalid = coords.clone();
+        invalid.push((u16::MAX, 0));
+        assert!(caches.publish_regional_recalc_with_cohorts(
+            &terrain, &invalid, &blocked, (8, parallel), &schedule).is_none());
+        assert!(Arc::ptr_eq(caches.path.as_ref().unwrap(), &first));
+        assert_eq!(zone_hash(&*caches.zones), zone_hash(&scalar_zones));
+    }
+    assert_eq!(old.cell(6, 5).unwrap().ground_level, 0);
+    assert!(scalar_path.as_ref().unwrap().cell(6, 5).unwrap().bridge_structural);
+    // Check the non-regional map-construction projection against the same
+    // changed scalar cells, including the structure-presence override.
+    let mut rebuilt = PathGrid::from_resolved_terrain(&terrain);
+    for &(x, y) in &blocked { rebuilt.block_structure_cell(x, y); }
+    for &(x, y) in &coords {
+        assert_eq!(scalar_path.as_ref().unwrap().cell(x, y), rebuilt.cell(x, y));
+    }
+
+    // Also run the actual world's Recalc publication entry (which obtains
+    // marked structure presence itself and normalizes real Cell receivers).
+    let mut worlds = [sim.clone(), sim.clone(), sim];
+    for (index, world) in worlds.iter_mut().enumerate() {
+        if index > 0 {
+            assert!(world.substrate.entities.enable_regional_storage(8, index == 2));
+            assert!(Arc::make_mut(world.map.path_grid.as_mut().unwrap()).enable_regional_storage(8));
+            assert!(world.map.zone_grid.as_mut().unwrap().enable_regional_storage(8));
+        }
+        world.map.resolved_terrain = Some(terrain.clone());
+        world.publish_recalculated_cells(&rules, &coords);
+    }
+    let expected = worlds[0].map.path_grid.as_ref().unwrap();
+    assert_eq!(expected.cell(6, 5).unwrap().ground_level, 3);
+    for peer in &worlds[1..] {
+        assert_eq!(peer.map.path_grid.as_ref().unwrap(), expected);
+        assert_eq!(zone_hash(&peer.map.zone_grid), zone_hash(&worlds[0].map.zone_grid));
+        assert!(peer.regional_navigation_summary().iter().all(Option::is_some));
+        assert!(peer.map.zone_grid.as_ref().unwrap().saved_hierarchy().iter()
+            .all(|graph| graph.regional_zone_rows() == Some((16, 1024))));
+    }
+    // A rebuild does not silently return a regional world to dense storage.
+    for world in &mut worlds { assert!(world.rebuild_dynamic_navigation(&rules)); }
+    for peer in &worlds[1..] {
+        assert_eq!(peer.map.path_grid, worlds[0].map.path_grid);
+        assert_eq!(zone_hash(&peer.map.zone_grid), zone_hash(&worlds[0].map.zone_grid));
+        assert!(peer.regional_navigation_summary().iter().all(Option::is_some));
+        assert!(peer.map.zone_grid.as_ref().unwrap().saved_hierarchy().iter()
+            .all(|graph| graph.regional_zone_rows() == Some((16, 1024))));
+    }
+}
+
+#[test]
+fn spatial_scope_bridge_endpoint_records_are_observed_not_execution_grants() {
+    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind, BridgeRuntimeState};
+    let mut sim = Simulation::new();
+    let terrain = gsi_04_10_clear_terrain(32, 32);
+    let mut bridges = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 300);
+    let a = (5, 5);
+    let b = (14, 5);
+    let c = (22, 5);
+    let record = |endpoint_a, endpoint_b, active| BridgeEndpointRecord {
+        endpoint_a, endpoint_b, active, bridge_kind: BridgeRecordKind::High,
+    };
+    let records = vec![record(a, b, true), record(b, c, false)];
+    bridges.test_set_endpoint_records(records.clone());
+    sim.map.resolved_terrain = Some(terrain);
+    sim.map.bridge_state = Some(bridges);
+    let before = sim.regional_dependency_snapshot(8);
+    assert_eq!((before.bridge_active_records, before.bridge_inactive_records, before.bridge_endpoint_links), (1, 1, 2));
+    assert!(before.observed_cohorts().iter().any(|group| group == &vec![(0, 0), (1, 0), (2, 0)]));
+    // Remove a retained record (not simply mark it inactive: repair may use
+    // inactive records). The observed graph separates; frame admission does not.
+    sim.map.bridge_state.as_mut().unwrap().test_set_endpoint_records(vec![records[0]]);
+    let after = sim.regional_dependency_snapshot(8);
+    assert_eq!(after.bridge_endpoint_links, 1);
+    assert!(!after.edges.contains(&((1, 0), (2, 0))));
+    assert!(!before.full_frame_eligibility().independent_frame_eligible);
+    assert!(!after.full_frame_eligibility().independent_frame_eligible);
+}
+
+
+#[test]
+fn spatial_rect_overlay_frame_tail_matches_ordered_replay() {
+    use super::sim_navigation_rebuild::try_regional_overlay_replay;
+    use crate::sim::overlay_grid::recalc_overlay_passability;
+    let (_, registry) = rules_and_overlays();
+    let terrain = gsi_04_10_clear_terrain(24, 24);
+    let coords = [(1,1),(2,2),(9,1),(10,2),(17,1),(18,2),(1,9),(9,9)];
+    let mut overlay = OverlayGrid::new(24,24);
+    for &(x,y) in &coords { overlay.place_overlay(x,y,0,1); }
+    let mut expected_terrain = terrain.clone();
+    let mut expected_overlay = overlay.clone();
+    let expected: Vec<_> = coords.iter().map(|&(x,y)|
+        recalc_overlay_passability(&mut expected_overlay, &mut expected_terrain, &registry, x,y)
+    ).collect();
+    assert!(expected.iter().any(|&changed| changed), "fixture must change real terrain");
+    for parallel in [false,true] {
+        let mut world = Simulation::new();
+        assert!(world.substrate.entities.enable_regional_storage(8, parallel));
+        world.substrate.entities.observe_regional_cohorts(0,[((0,0),(1,0))]);
+        let mut actual = terrain.clone();
+        let mut grid = overlay.clone();
+        assert!(actual.enable_regional_storage(8));
+        assert!(grid.enable_regional_storage(8));
+        let before = actual.cells_writes();
+        let mut duplicate = coords.to_vec();
+        duplicate.push(coords[0]);
+        assert!(try_regional_overlay_replay(&world.substrate.entities,&grid,&mut actual,&registry,&duplicate).is_none());
+        let mut invalid = coords.to_vec();
+        invalid.push((u16::MAX,0));
+        assert!(try_regional_overlay_replay(&world.substrate.entities,&grid,&mut actual,&registry,&invalid).is_none());
+        assert_eq!(actual.cells_writes(), before);
+        assert_eq!(actual.cells(), terrain.cells());
+
+        let got = try_regional_overlay_replay(&world.substrate.entities,&grid,&mut actual,&registry,&coords)
+            .expect("native physical tile path must be selected");
+        assert_eq!(got, expected);
+        assert!(actual.cells_writes() > before);
+        assert_eq!(actual.cells(), expected_terrain.cells());
+        assert_eq!(grid.cells(), expected_overlay.cells());
+        assert_eq!(actual.mutation_epoch(), expected_terrain.mutation_epoch());
+        for &(x,y) in &coords { assert_eq!(actual.hot_cell_at(x,y), expected_terrain.hot_cell_at(x,y)); }
+        let after = actual.cells_writes();
+        assert_eq!(try_regional_overlay_replay(&world.substrate.entities,&grid,&mut actual,&registry,&coords).unwrap(), vec![false; coords.len()]);
+        assert_eq!(actual.cells_writes(), after);
+    }
+}

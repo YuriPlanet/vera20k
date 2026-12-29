@@ -222,6 +222,50 @@ impl Page {
         self.pure |= bit;
     }
 
+    /// Preserve the existing page publication sequence. The regional
+    /// receiver will reject the entire stream before any note if a grant
+    /// cannot be resolved or if two main edits alias the same actor.
+    fn collect_regional_turn_edits(
+        &self,
+        entities: &EntityStore,
+        candidates: &[MoveCandidate],
+        sleep: bool,
+        edits: &mut Vec<(crate::sim::entity_store::RegionalAddress, crate::sim::entity_store::RegionalTurnEdit)>,
+    ) -> Option<()> {
+        use crate::sim::entity_store::RegionalTurnEdit as Edit;
+        let mut push = |offset: usize, edit| {
+            let c = candidates[offset];
+            edits.push((entities.regional_address(c.id)?, edit));
+            Some(())
+        };
+        for offset in members(self.turrets) {
+            push(offset, Edit::Turret)?;
+        }
+        if sleep {
+            for offset in members(self.clear_sleep) {
+                push(offset, Edit::Sleep)?;
+            }
+        }
+        let mut actions = self.actions.iter();
+        let mut units = self.units.iter();
+        for offset in members(self.edits) {
+            if self.infantry >> offset & 1 != 0 {
+                let action = actions.next().expect("one action per marked infantryman");
+                push(offset, Edit::Infantry {
+                    decrement_fear: action.decrement_fear, clear_latch: action.clear_latch,
+                    snap: action.snap, action: action.action, sleep: action.sleep,
+                })?;
+            } else {
+                let unit = units.next().expect("one update per marked vehicle");
+                push(offset, Edit::Unit {
+                    clear_lift: unit.clear_lift, aim: unit.aim, jumpjet: unit.jumpjet,
+                })?;
+            }
+        }
+        debug_assert!(actions.next().is_none() && units.next().is_none());
+        Some(())
+    }
+
     fn apply_turns(
         &self,
         entities: &mut EntityStore,
@@ -302,6 +346,28 @@ impl Batch {
         });
     }
 
+    pub(super) fn build_spatial_into(
+        &mut self,
+        candidates: &[MoveCandidate],
+        dummy: &SharedCellDummy,
+        config: crate::sim::world::spatial_compute::ComputeConfig,
+        schedule: &crate::sim::entity_store::RegionalCohortSchedule,
+        tile_of: impl Fn(usize) -> Option<(u16, u16)>,
+        plan: impl Fn(&mut DetachedRun, usize) -> (Option<PostMovePlan>, PostTurnPlan) + Sync,
+    ) -> crate::sim::world::spatial_compute::PlanReport {
+        let (decisions, report) = crate::sim::world::spatial_compute::plan_with_cohorts(
+            config, schedule, candidates.len(), tile_of, || dummy.detach(), plan,
+        );
+        let needed = candidates.len().div_ceil(WIDTH);
+        self.pages.truncate(needed);
+        self.pages.extend((self.pages.len()..needed).map(Page::new));
+        for page in &mut self.pages { page.clear(); }
+        for (index, (motion, turn)) in decisions.into_iter().enumerate() {
+            self.pages[index / WIDTH].push(index, candidates[index], motion, turn);
+        }
+        report
+    }
+
     #[cfg(test)]
     pub(super) fn build(
         candidates: &[MoveCandidate],
@@ -315,6 +381,20 @@ impl Batch {
 
     /// Apply the motion clocks before delivering sounds.
     pub(crate) fn apply_motion(&self, entities: &mut EntityStore, candidates: &[MoveCandidate]) {
+        if entities.regional_storage_enabled() {
+            use crate::sim::entity_store::RegionalMotionEdit;
+            let edits=self.pages.iter().zip(candidates.chunks(WIDTH)).flat_map(|(page,actors)| {
+                let body=members(page.bodies).map(move |offset| {
+                    let c=actors[offset];(c.slot,c.id,RegionalMotionEdit::AdvanceBody)
+                });
+                let sound=members(page.counts).zip(&page.countdowns).map(move |(offset,&count)| {
+                    let c=actors[offset];(c.slot,c.id,RegionalMotionEdit::SoundCountdown(count))
+                });
+                body.chain(sound)
+            });
+            entities.publish_regional_motion_edits(edits);
+            return;
+        }
         for (page, actors) in self.pages.iter().zip(candidates.chunks(WIDTH)) {
             for offset in members(page.bodies) {
                 let c = actors[offset];
@@ -341,6 +421,16 @@ impl Batch {
         sleep: bool,
         answers: &mut FireAnswers,
     ) {
+        let published = if entities.regional_storage_enabled() {
+            let mut edits = Vec::new();
+            // All physical row grants are taken after movement/sound callbacks,
+            // never retained from the worker's earlier planning snapshot.
+            let admitted = self.pages.iter().zip(candidates.chunks(WIDTH)).all(|(page, actors)|
+                page.collect_regional_turn_edits(entities, actors, sleep, &mut edits).is_some());
+            admitted && entities.publish_regional_turn_edits(&edits, frame, sleep).is_some()
+        } else {
+            false
+        };
         for (page, actors) in self.pages.iter().zip(candidates.chunks(WIDTH)) {
             answers.finished_loops += u64::from(page.loops);
             answers.blocked_men += u64::from(page.blocked);
@@ -349,7 +439,9 @@ impl Batch {
             if !page.tails.is_empty() {
                 answers.note_gattling_tails(&page.tails);
             }
-            page.apply_turns(entities, actors, frame, sleep);
+            if !published {
+                page.apply_turns(entities, actors, frame, sleep);
+            }
         }
     }
 
@@ -429,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_pages_match_individual_commits_and_preserve_event_order() {
+    fn spatial_pure_turn_mixed_pages_match_individual_commits_and_preserve_event_order() {
         let rules = super::super::tests::combat_rules();
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1617);
         let mut actors = Vec::new();
@@ -448,6 +540,9 @@ mod tests {
                     &rules,
                 )
                 .unwrap();
+            if !infantry && index % 5 == 0 {
+                sim.substrate.entities.lift_by_ion_blast(id, 5);
+            }
             let slot = sim.substrate.entities.get_in_hot_slot(id).unwrap().0;
             actors.push(MoveCandidate::new(id, slot, false));
             let dead = matches!(index, 0 | 127 | 130 | 256);
@@ -482,7 +577,11 @@ mod tests {
                     slot,
                     clear_ion_lift: index % 5 == 0,
                     advance_turret_anim: index % 3 == 0,
-                    facing_write: None,
+                    facing_write: (index % 5 == 1).then_some(PureFacingWrite::new(
+                        crate::sim::movement::FacingClass::new(0x2000, 5),
+                        Some(crate::sim::movement::FacingClass::new(0x6000, 5)),
+                        true, true, true,
+                    )),
                     jumpjet_facing: None,
                     gattling,
                     disguiser: index % 3 == 1,
@@ -495,6 +594,11 @@ mod tests {
         );
         let mut original = sim.substrate.entities.clone();
         let mut changed = sim.substrate.entities.clone();
+        let mut peers = [sim.substrate.entities.clone(), sim.substrate.entities.clone()];
+        for (peer, parallel) in peers.iter_mut().zip([false, true]) {
+            assert!(peer.enable_regional_storage(8, parallel));
+        }
+        let save = |store: &EntityStore| crate::util::save_codec::serialize(store).unwrap();
         let mut batch = Batch::default();
         for frame in 40..43 {
             batch.build_into(&actors, &dummy, |_, i| (motions[i], turns[i].clone()));
@@ -512,6 +616,24 @@ mod tests {
             let mut answers = FireAnswers::default();
             batch.apply_turns(&mut changed, &actors, frame, true, &mut answers);
             assert_eq!(batch.tails().collect::<Vec<_>>(), tails);
+            for peer in &mut peers {
+                batch.apply_motion(peer, &actors);
+                let mut peer_answers = FireAnswers::default();
+                batch.apply_turns(peer, &actors, frame, true, &mut peer_answers);
+                assert_eq!(peer_answers.team_latches(), answers.team_latches());
+                assert_eq!(peer_answers.finished_loops(), answers.finished_loops());
+                assert_eq!(peer.hand_outs(), changed.hand_outs());
+                assert_eq!(save(peer), save(&changed));
+                for actor in &actors {
+                    assert_eq!(object_after(peer, actor.id), object_after(&changed, actor.id));
+                }
+                let evidence = peer.regional_turn_write_evidence();
+                assert_eq!(evidence.phases, u64::from(frame - 39));
+                assert_eq!(evidence.multi_region_phases, evidence.phases);
+                assert!(evidence.writes > 0);
+                peer.begin_pass();
+            }
+            assert_eq!(peers[0].regional_turn_write_evidence().max_threads, 1);
             // The team latches, in candidate order across the pages.
             let latches: Vec<u64> = actors
                 .iter()

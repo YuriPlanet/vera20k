@@ -207,3 +207,117 @@ impl Simulation {
         picture
     }
 }
+
+/// A server-authorized draw row. These records have no gameplay membership:
+/// they exist solely to use the native client art and PresentationFrame capture.
+/// Never install the resulting scene in a ticking runtime.
+pub struct SpatialDrawActor<'a> {
+    pub id: u64,
+    pub owner_key: &'a str,
+    pub owned: bool,
+    pub type_name: &'a str,
+    pub category: crate::map::entities::EntityCategory,
+    pub cell: (u16, u16),
+    pub world: [i32; 3],
+    pub level: u8,
+    pub facing: u16,
+    pub health: i32,
+}
+
+impl Simulation {
+    /// Replace only the draw substrate. Stage all rows before publication; an
+    /// unknown local type/house or colliding ID must not yield a half-picture.
+    /// No gameplay spawn, LogicVector registration, or occupancy admission.
+    pub fn replace_spatial_draw_actors(
+        &mut self,
+        rows: &[SpatialDrawActor<'_>],
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), &'static str> {
+        use crate::sim::game_entity::{ActorInit, GameEntity};
+        use crate::sim::entity_store::HotStatus;
+        use vera20k_sim_world::sim::world::{world_spawn_state::SpawnIdentity, lifecycle_state::ObjectLifecycle, playfield_membership_state::PlayfieldMembership};
+        let viewer = self.session.current_house();
+        let mut next = ObjectSubstrate::new();
+        for (layer, id) in self.substrate.display.members_in_order() {
+            if self.terrain_objects.objects().contains_key(&id) {
+                Self::submit_object_display(&mut next, id, layer);
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        // Staging interner keeps failed rows from changing the published scene.
+        let mut interner = self.interner.clone();
+        for row in rows {
+            if row.id == 0 || !seen.insert(row.id) || self.terrain_objects.objects().contains_key(&row.id)
+                || row.health <= 0 {
+                return Err("invalid or colliding spatial draw identity");
+            }
+            let viewer = viewer.ok_or("missing local preview house")?;
+            let owner = if row.owned { viewer } else {
+                let id = self.interner.get(row.owner_key).ok_or("unknown spatial draw house")?;
+                if id == viewer || self.houses.get(&id).is_none() {
+                    return Err("invalid spatial draw house");
+                }
+                id
+            };
+            let handle = rules.type_handle(row.type_name).ok_or("unknown spatial draw type")?;
+            let ty = rules.object_by_handle(handle);
+            if crate::map::entities::EntityCategory::from(ty.category) != row.category {
+                return Err("spatial draw category mismatch");
+            }
+            let type_ref = interner.intern(row.type_name);
+            let (mut entity, mut hot) = GameEntity::construct(ActorInit {
+                identity: SpawnIdentity::issue(row.id, 0, 0), cell: row.cell,
+                z: row.level, facing: (row.facing >> 8) as u8, owner, type_ref,
+                category: row.category, health: crate::sim::combat::Health::new(row.health),
+                veterancy: 0, vision_range: 0, is_voxel: rules.object_has_loaded_voxel(handle),
+                frame: self.session.binary_frame(),
+            });
+            hot.body_facing_mut().hold(row.facing, self.session.binary_frame());
+            entity.position.put_location(crate::sim::components::DriveCoord {
+                x: row.world[0], y: row.world[1], z: row.world[2],
+            });
+            if (entity.position.rx(), entity.position.ry()) != row.cell {
+                return Err("spatial draw position mismatch");
+            }
+            let mut life = ObjectLifecycle::default();
+            life.leave_limbo();
+            life.admit_mark_down();
+            let mut membership = PlayfieldMembership::default();
+            membership.enter();
+            *hot.status_mut() = HotStatus::from_parts(life, Default::default(), membership,
+                Default::default(), Default::default(), false);
+            next.entities.insert_with_hot(entity, hot);
+            Self::submit_entity_display(&interner, &mut next, &self.map.resolved_terrain, row.id, rules);
+        }
+        self.interner = interner;
+        self.substrate = next;
+        self.production = Default::default();
+        Ok(())
+    }
+
+    /// Preview visibility is not native sight simulation. Keep no bootstrap
+    /// knowledge and show only revealed cells in the latest bounded view.
+    pub fn reset_spatial_draw_fog(&mut self) {
+        if let Some(viewer) = self.session.current_house() {
+            self.fog.reset_spatial_picture(viewer);
+        }
+    }
+
+    pub fn update_spatial_draw_fog(&mut self, old: &[(u16, u16, bool)], new: &[(u16, u16, bool)]) {
+        if let Some(viewer) = self.session.current_house() {
+            self.fog.update_spatial_picture(viewer, old, new);
+        }
+    }
+
+    /// Replace draw-only actors' selected bits without a gameplay command.
+    /// Native selection and eligibility queries read these flags; no logic,
+    /// production, or simulation tick is woken by this client presentation write.
+    pub fn select_spatial_draw_actors(&mut self, ids: &[u64]) -> bool {
+        if ids.iter().any(|&id| self.substrate.entities.get(id).is_none()) { return false; }
+        self.substrate.entities.clear_selection_without_waking();
+        for &id in ids {
+            let _ = self.substrate.entities.set_selected_without_waking(id, true);
+        }
+        true
+    }
+}

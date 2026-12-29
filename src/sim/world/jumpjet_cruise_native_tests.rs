@@ -1172,3 +1172,40 @@ fn native_scatter_result_survives_snapshot_and_continues_through_touchdown() {
         "snapshot continuation hash"
     );
 }
+
+
+/// Real CruiseHost/native leaf operations, not an artificial batch of slot
+/// commands. The existing captured native history remains the oracle.
+#[test]
+#[ignore = "requires retail assets and full recorded native flight history"]
+fn spatial_air_slot_receiver_native_flight_history() {
+    let retail=retail_battle_rules_for_map("XMP03T4.MAP")
+        .expect("retail assets required for explicit regional flight gate");
+    let terrain_rules=TerrainRules::from_ini(&retail.processed_rules);
+    let registry=OverlayTypeRegistry::from_ini(&retail.processed_rules,Some(&retail.fixed_art));
+    let control=control_named("stock_free_state1_translate");
+    assert_stock_type(&retail.rules,&control["output"]["input_final"]);
+    let steps=control["output"]["steps"].as_array().unwrap();
+    for parallel in [false,true] {
+        let (mut ordinary,actor,foreign)=supplied_world(control,&retail.rules,&terrain_rules,&registry);
+        let (mut regional,peer,peer_foreign)=supplied_world(control,&retail.rules,&terrain_rules,&registry);
+        assert_eq!((actor,foreign),(peer,peer_foreign));
+        // The original actor is at x=10, and the recorded free claim is
+        // x=12. Tile 11 exposes that actual geographic ownership edge.
+        assert!(regional.substrate.entities.enable_regional_storage(11,parallel));
+        assert!(regional.substrate.air_slots.enable_regional_storage(11));
+        for step in steps {
+            replay_steps(&mut ordinary,actor,foreign,control,std::slice::from_ref(step),&retail.rules);
+            replay_steps(&mut regional,peer,peer_foreign,control,std::slice::from_ref(step),&retail.rules);
+            assert_eq!(ordinary.state_hash(),regional.state_hash(),"native step {}",step["label"]);
+            assert_eq!(crate::util::save_codec::serialize(&ordinary.substrate.air_slots).unwrap(),
+                crate::util::save_codec::serialize(&regional.substrate.air_slots).unwrap());
+            assert_eq!(crate::util::save_codec::serialize(&ordinary.substrate.entities).unwrap(),
+                crate::util::save_codec::serialize(&regional.substrate.entities).unwrap());
+        }
+        let stats=regional.substrate.entities.regional_air_slot_evidence();
+        assert!(stats.commits>0 && stats.foot_notifications>0 && stats.cross_owner_commits>0,
+            "NOT_COVERED: actual CruiseHost must execute cross-owner Foot notification: {stats:?}");
+        eprintln!("spatial_air_slot_native_flight parallel={parallel} actual_native_history=true evidence={stats:?}");
+    }
+}

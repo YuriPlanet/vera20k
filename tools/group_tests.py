@@ -329,7 +329,7 @@ LOW_CRATES = {
     'vera20k-map': {'vera20k-assets', 'vera20k-rules', 'vera20k-util', 'vera20k-values'},
     'vera20k-sim-command': {'vera20k-util', 'vera20k-values'},
     'vera20k-sim-base': {'vera20k-assets', 'vera20k-map', 'vera20k-rules', 'vera20k-sim-execution',
-                         'vera20k-sim-storage', 'vera20k-util', 'vera20k-values'},
+                         'vera20k-sim-storage', 'vera20k-spatial-core', 'vera20k-util', 'vera20k-values'},
     'vera20k-net': {'vera20k-relay-protocol', 'vera20k-sim-command', 'vera20k-util', 'vera20k-values'},
 }
 # The renderer reads the world, never the crates that run, save or load it.
@@ -362,6 +362,16 @@ def layer_problems(root: Path) -> list[str]:
         return name
 
     found = []
+    # The independently built spatial leaf is intentionally outside the engine
+    # workspace. It may not depend on the native engine, nor registry crates.
+    leaf = root / 'spatial/crates/core/Cargo.toml'
+    if leaf.is_file():
+        data = tomllib.loads(leaf.read_text(encoding='utf-8'))
+        if data.get('package', {}).get('name') != 'vera20k-spatial-core' or any(
+            table.get(kind) for table in [data, *data.get('target', {}).values()]
+            for kind in ('dependencies', 'build-dependencies', 'dev-dependencies')
+        ):
+            found.append('spatial/crates/core/Cargo.toml: spatial core must remain a dependency-free leaf')
     for member in workspace.get('members', []):
         manifest = root / member / 'Cargo.toml'
         if not manifest.is_file() or (name := read(manifest.resolve())) not in LOW_CRATES:

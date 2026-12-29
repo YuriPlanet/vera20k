@@ -13,47 +13,69 @@ pub enum Request {
     Tick { ticks: u32 },
     BuildOptions,
     Placement { type_name: String, x: u16, y: u16 },
+    PlacementHeld {
+        type_name: String,
+        #[serde(deserialize_with = "deserialize_held_id")]
+        product: u64,
+        x: u16,
+        y: u16,
+    },
     Cell { x: u16, y: u16 },
+    View { rect: super::view::ViewRect },
     Quit,
     Order { order: Order },
+    /// Diagnostic-only admission of the same native Deploy order.
+    TracedDeploy {
+        #[serde(deserialize_with = "deserialize_id")]
+        unit: u64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Order {
     Move {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
         x: u16,
         y: u16,
     },
     Stop {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
     },
     Attack {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
+        #[serde(deserialize_with = "deserialize_id")]
         target: u64,
     },
     AttackMove {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
         x: u16,
         y: u16,
     },
     AttackCell {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
         x: u16,
         y: u16,
     },
     Guard {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
         x: u16,
         y: u16,
     },
     Deploy {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
     },
     Rally {
         x: u16,
         y: u16,
+        #[serde(deserialize_with = "deserialize_ids")]
         producers: Vec<u64>,
     },
     Build {
@@ -69,20 +91,33 @@ pub enum Order {
         x: u16,
         y: u16,
     },
+    /// Spatial-only placement of a specific completed native product.
+    PlaceHeld {
+        type_name: String,
+        #[serde(deserialize_with = "deserialize_held_id")]
+        product: u64,
+        x: u16,
+        y: u16,
+    },
     PlaceMobile {
         category: ProductionCategory,
     },
     Sell {
+        #[serde(deserialize_with = "deserialize_id")]
         building: u64,
     },
     Repair {
+        #[serde(deserialize_with = "deserialize_id")]
         building: u64,
     },
     Unload {
+        #[serde(deserialize_with = "deserialize_id")]
         transport: u64,
     },
     Capture {
+        #[serde(deserialize_with = "deserialize_id")]
         unit: u64,
+        #[serde(deserialize_with = "deserialize_id")]
         building: u64,
     },
     SuperWeapon {
@@ -92,10 +127,49 @@ pub enum Order {
     },
 }
 
+// The spatial presentation protocol carries decimal text IDs so a JS
+// gateway cannot round an identity. Keep legacy numeric orders compatible.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireId {
+    Number(u64),
+    Text(String),
+}
+impl WireId {
+    fn exact<E: serde::de::Error>(self) -> Result<u64, E> {
+        match self {
+            Self::Number(id) => Ok(id),
+            Self::Text(text) => {
+                let id = text.parse::<u64>().map_err(E::custom)?;
+                if id.to_string() != text {
+                    return Err(E::custom("noncanonical object ID"));
+                }
+                Ok(id)
+            }
+        }
+    }
+}
+fn deserialize_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    WireId::deserialize(d)?.exact()
+}
+fn deserialize_held_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let text = String::deserialize(d)?;
+    let id = WireId::Text(text).exact::<D::Error>()?;
+    if id == 0 { return Err(serde::de::Error::custom("zero held product ID")); }
+    Ok(id)
+}
+fn deserialize_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+    Vec::<WireId>::deserialize(d)?.into_iter().map(WireId::exact).collect()
+}
+
 impl Order {
     /// An order the simulation admits nothing for. Native's own admission
     /// owner drops such an order; the CLI answers an error instead of
     /// queueing one that silently does nothing.
+    pub(super) fn guarded_product(&self) -> Option<u64> {
+        match self { Self::PlaceHeld { product, .. } => Some(*product), _ => None }
+    }
+
     pub(super) fn rejects(&self) -> Option<&'static str> {
         match self {
             Self::Rally { producers, .. } if producers.is_empty() => {
@@ -143,6 +217,7 @@ impl Order {
             | Self::Guard { x, y, .. }
             | Self::Rally { x, y, .. }
             | Self::Place { x, y, .. }
+            | Self::PlaceHeld { x, y, .. }
             | Self::SuperWeapon { x, y, .. } => Some((x, y)),
             _ => None,
         }
@@ -190,7 +265,7 @@ impl Order {
                 type_id: type_id(&type_name, false)?,
                 all,
             },
-            Self::Place { type_name, x, y } => Command::PlaceReadyBuilding {
+            Self::Place { type_name, x, y } | Self::PlaceHeld { type_name, x, y, .. } => Command::PlaceReadyBuilding {
                 type_id: type_id(&type_name, false)?,
                 rx: x,
                 ry: y,

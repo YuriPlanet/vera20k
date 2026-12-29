@@ -376,6 +376,54 @@ impl NavigationRequests {
     }
 }
 
+/// The frame-tail overlay replay has no inline Mark callbacks. Only a
+/// complete, distinct batch of ordinary allocated cells may use tile jobs.
+/// The map owner still prepares every projection before dispatch and owns
+/// the hot cache, while the caller keeps first-seen navigation receipts.
+pub(super) fn try_regional_overlay_replay(
+    entities: &EntityStore,
+    grid: &OverlayGrid,
+    terrain: &mut ResolvedTerrainGrid,
+    registry: &crate::rules::overlay_types::OverlayTypeRegistry,
+    cells: &[(u16, u16)],
+) -> Option<Vec<bool>> {
+    let (tile, parallel) = entities.regional_storage_config()?;
+    if cells.len() < 8
+        || terrain.regional_storage_summary()?.0 != tile
+        || grid.regional_storage_summary()?.0 != tile
+        || grid.width() != terrain.width() || grid.height() != terrain.height()
+    {
+        return None;
+    }
+    let requests: Vec<_> = cells.iter().map(|&coord| {
+        let flags = match grid.cell(coord.0, coord.1).overlay_id {
+            Some(id) => Some(registry.flags(id)?),
+            None => None,
+        };
+        Some((coord, flags))
+    }).collect::<Option<_>>()?;
+    let schedule = entities.regional_cohort_schedule();
+    let (changed, (completed, dispatch)) = terrain.publish_regional_overlay_batch(
+        &requests,
+        registry.cliff_back_rock(),
+        |jobs| schedule.dispatch(jobs, parallel, |job| Some(job.key()), |job| {
+            let start = std::time::Instant::now();
+            let thread = std::thread::current().id();
+            let writes = job.apply();
+            (thread, start, std::time::Instant::now(), writes)
+        }),
+    )?;
+    let writes: usize = completed.iter().map(|done| done.3).sum();
+    if writes != 0 {
+        let threads = completed.iter().map(|done| done.0).collect::<std::collections::HashSet<_>>().len();
+        let overlap = completed.iter().enumerate().any(|(i, a)| completed[i+1..].iter()
+            .any(|b| a.0 != b.0 && a.1 < b.2 && b.1 < a.2));
+        log::debug!("spatial_regional_terrain_rows physical_writes={writes} regions={} threads={threads} scheduled_groups={} coalesced_jobs={} overlap={overlap} actual_rows=true global_bridge_ordered=true",
+            completed.len(), dispatch.scheduled_groups, dispatch.coalesced_jobs);
+    }
+    Some(changed)
+}
+
 /// Finalize mutable overlay identity, passability, and canonical navigation
 /// before the frame hash is latched.
 ///
@@ -402,6 +450,9 @@ pub fn finalize_frame_overlays_and_navigation(
     bridge_state_changed: bool,
     structures_changed: bool,
 ) -> Vec<OverlayEntry> {
+    if entities.regional_storage_enabled() && (land_changed || bridge_state_changed || structures_changed) {
+        log::debug!("spatial_native_terrain_publication land={land_changed} bridge={bridge_state_changed} structures={structures_changed} authority=ordered_coordinator independent_frame_eligible=false");
+    }
     let mut overlay_updates = Vec::new();
     let mut navigation_cells = Vec::new();
     let overlay_ready = resolved_terrain.as_ref().is_some() && overlay_registry.is_some();
@@ -412,11 +463,19 @@ pub fn finalize_frame_overlays_and_navigation(
 
         let terrain = resolved_terrain.as_mut().expect("overlay-ready terrain");
         let registry = overlay_registry.expect("overlay-ready registry");
-        for &(rx, ry) in &dirty_cells {
-            if recalc_overlay_passability(grid, terrain, registry, rx, ry)
-                && !navigation_cells.contains(&(rx, ry))
-            {
-                navigation_cells.push((rx, ry));
+        if let Some(changed) = try_regional_overlay_replay(entities, grid, terrain, registry, &dirty_cells) {
+            for (&coord, changed) in dirty_cells.iter().zip(changed) {
+                if changed && !navigation_cells.contains(&coord) {
+                    navigation_cells.push(coord);
+                }
+            }
+        } else {
+            for &(rx, ry) in &dirty_cells {
+                if recalc_overlay_passability(grid, terrain, registry, rx, ry)
+                    && !navigation_cells.contains(&(rx, ry))
+                {
+                    navigation_cells.push((rx, ry));
+                }
             }
         }
         for (rx, ry) in dirty_cells {
@@ -575,6 +634,10 @@ pub(crate) fn publish_recalculated_cells(
     );
 }
 
+thread_local! {
+    static REGIONAL_NAV_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// [`publish_recalculated_cells`] with structure presence already
 /// scanned. A cache that cannot take one cell (mis-sized during a load
 /// transition) is rebuilt whole rather than left stale.
@@ -605,6 +668,36 @@ fn publish_recalculated_cells_with_presence(
         overlays,
         playfield_bounds,
     };
+    // These receipts form one callback-free publication window. Bridge
+    // recursion and TerrainLimbo's per-cell zone repairs still call the
+    // original ordered single-cell path below.
+    if let Some(config) = entities.regional_storage_config() && cells.len() >= 32 {
+        let coords: Vec<_> = cells.iter().filter_map(|&coord| terrain.allocated_cell_coord(coord)).collect();
+        if let Some(report) = caches.publish_regional_recalc_with_cohorts(terrain,&coords,blocked,config,
+            entities.regional_cohort_schedule()) {
+            for coord in coords {
+                structure_navigation_cells.publish(coord, blocked.contains(&coord));
+            }
+            if let Some(path)=report.path{
+                let zone=report.zone.unwrap_or_default();
+                let planes=[path.cells,path.terrain_bits,path.walk_without,zone.classes,zone.levels];
+                let physical_writes=planes.iter().map(|p|p.writes).sum::<usize>();
+                if physical_writes!=0{
+                    let threads=planes.iter().map(|p|p.threads).max().unwrap_or(0);
+                    let regions=planes.iter().map(|p|p.regions).max().unwrap_or(0);
+                    let grouped=planes.iter().map(|p|p.coalesced_jobs).sum::<usize>();
+                    let overlap=planes.iter().any(|p|p.overlap);
+                    let first=REGIONAL_NAV_LOGGED.with(|flag|!flag.replace(true));
+                    let level=if first{log::Level::Info}else{log::Level::Debug};
+                    log::log!(level,"spatial_regional_navigation_rows path_cells={} zone_cells={} physical_writes={} regions={} threads={} coalesced_jobs={} overlap={} actual_rows=true global_zone_graph_ordered=true",
+                        path.changed_cells,zone.changed_cells,physical_writes,regions,threads,grouped,overlap);
+                }
+            }
+            log::debug!("spatial_regional_recalc cells={} regions={} threads={} overlap={} ordered_path_zone_commit=true",
+                report.plan.candidates, report.plan.regions, report.plan.threads, report.plan.cross_region_overlap);
+            return;
+        }
+    }
     // CellClass::RecalcAttributes (0x0047D2B8) returns on the shared Dummy.
     // Skip missing receivers and keep publishing later real cells.
     for coord in cells
@@ -741,6 +834,10 @@ pub(super) fn finish_terrain_navigation_changes(
         .chain(terrain_changed_cells)
         .copied()
         .collect();
+    if entities.regional_storage_enabled() && !all_cells.is_empty() {
+        log::debug!("spatial_native_terrain_recalc overlay_cells={} terrain_cells={} authority=ordered_coordinator independent_frame_eligible=false",
+            overlay_cells.len(),terrain_changed_cells.len());
+    }
     let blocked = navigation::structure_blocked_among(
         entities,
         interner,

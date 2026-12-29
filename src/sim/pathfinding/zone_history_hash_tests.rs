@@ -159,7 +159,7 @@ fn ordinary_load_retains_saved_base_rows_and_heights_instead_of_recomputing_them
 #[test]
 fn malformed_saved_navigation_planes_and_rows_are_rejected_before_publication() {
     let (_, mut live) = fixture();
-    live.base_topology_mut().levels.pop();
+    live.base_topology_mut().levels_mut_for_test().pop();
     let bytes = save_codec::serialize(&live).unwrap();
     assert!(save_codec::deserialize::<ZoneGrid>(&bytes).is_err());
     let (_, mut live) = fixture();

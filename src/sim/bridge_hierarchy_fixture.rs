@@ -89,10 +89,12 @@ pub fn hierarchy_native_fixture(
         .map(|v| v.as_u64().unwrap() as u8)
         .collect();
     base.set_native_bridge_source_size_for_test(Some((w, h)));
+    let levels=base.levels();
+    let classes=base.movement_classes();
     let mut terrain = redirect_terrain(width, width, Some(100), Some(200), |cell| {
         let i = usize::from(cell.ry) * usize::from(width) + usize::from(cell.rx);
-        cell.level = base.levels()[i];
-        cell.zone_type = base.movement_classes()[i];
+        cell.level = levels[i];
+        cell.zone_type = classes[i];
         cell.final_tile_index = 2;
         cell.land_type = 3;
     });

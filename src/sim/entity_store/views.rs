@@ -21,8 +21,8 @@ use crate::sim::movement::state::OccupationEnable;
 #[derive(Clone, Copy)]
 pub struct ChecksumColumns<'a> {
     categories: &'a [Option<EntityCategory>],
-    core: &'a [HotCore],
-    entities: &'a [Option<GameEntity>],
+    core: &'a super::regional_column::Column<HotCore>,
+    entities: &'a super::regional_column::Column<Option<GameEntity>>,
 }
 
 impl<'a> ChecksumColumns<'a> {
@@ -35,8 +35,8 @@ impl<'a> ChecksumColumns<'a> {
     ) -> impl Iterator<Item = (FacingClass, Health, &'a GameEntity)> {
         self.categories
             .iter()
-            .zip(self.core)
-            .zip(self.entities)
+            .zip(self.core.iter())
+            .zip(self.entities.iter())
             .filter(move |&((&stored, _), _)| stored == Some(category))
             .filter_map(|((_, core), entity)| {
                 Some((core.body_facing(), core.health(), entity.as_ref()?))

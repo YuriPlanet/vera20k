@@ -867,6 +867,7 @@ pub(super) fn build_world_instances(
             &rt.simulation,
         );
     }
+    let trace_target = match_state.sim_runtime.spatial_trace_render_target();
     let mut object_layers = if let (Some(sim), Some(frame), Some(overlay)) = (
         match_state
             .sim_runtime
@@ -1122,14 +1123,16 @@ pub(super) fn build_world_instances(
                 Some(status)
             })
         };
-        super::draw_plan_lowering::lower_object_instances_with_status(
+        super::draw_plan_lowering::lower_object_instances_with_status_traced(
             &mut planned_objects,
             &mut status,
+            trace_target,
         )
     } else {
-        super::draw_plan_lowering::lower_object_instances_with_status(
+        super::draw_plan_lowering::lower_object_instances_with_status_traced(
             &mut planned_objects,
             &mut |_| None,
+            trace_target,
         )
     };
     match_state
@@ -1938,7 +1941,8 @@ fn build_placement_preview(
     );
     let draws = crate::render::selection_overlay::placement_cell_draws(
         current,
-        input.pending_building_placement_preview(),
+        if sim_runtime.spatial_preview_active() { None }
+        else { input.pending_building_placement_preview() },
         cursor_in,
     );
     let shape = match_presentation

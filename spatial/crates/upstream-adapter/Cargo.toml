@@ -1,0 +1,16 @@
+[package]
+name = "vera20k-spatial-upstream-adapter"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+workspace = "../.."
+publish = false
+description = "Spatial server boundary for the pinned native headless session"
+
+[dependencies]
+vera20k-util = { path = "../../../src/util" }
+vera20k-play-cli = { path = "../../../src/play_cli" }
+vera20k-skirmish-launch = { path = "../../../src/skirmish_launch" }
+
+[dev-dependencies]
+vera20k-sim-runtime = { path = "../../../src/sim/runtime_crate", features = ["test-support"] }

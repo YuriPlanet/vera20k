@@ -98,7 +98,7 @@ mod unit_repair_seek;
 pub use frame_channel::FrameChannel;
 pub(crate) use frame_effects::client_world;
 pub use frame_effects::{
-    ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
+    ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NativeDeployTraceEvent, NetworkCommandBoundary,
     NetworkCommandError, OutcomeWaitBoundary, SoundBoundary, TacticalRadarBoundary,
 };
 pub use network_commands::{
@@ -159,6 +159,11 @@ mod frame_error;
 mod kratos_wreck_tests;
 pub mod lifecycle;
 mod master_frame;
+pub mod spatial_contract;
+pub mod spatial_compute;
+pub mod spatial_entity_owners;
+#[cfg(all(test, tests_sim_world_p_s))]
+mod spatial_serial_partition;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use master_frame::FrameStep;
 mod load_object_lifecycle;
@@ -595,6 +600,7 @@ pub(crate) enum HouseAiActivationOrderTestEvent {
 }
 
 mod presentation;
+pub use presentation::SpatialDrawActor;
 pub mod sim_combat_commit;
 pub mod sim_construction;
 mod sim_events;
@@ -1650,6 +1656,8 @@ pub(crate) fn repair_wall_damage_navigation_authorities(
 ) {
     // Only the wall cell changed: publish it into the installed views. A
     // missing or mis-sized view (loading) is built whole from terrain.
+    let layout=path_grid.as_ref().and_then(|path|path.regional_storage_tile())
+        .or_else(||zone_grid.as_ref().and_then(|zones|zones.regional_storage_tile()));
     let installed = path_grid
         .as_mut()
         .filter(|grid| grid.width() == terrain.width() && grid.height() == terrain.height());
@@ -1662,10 +1670,9 @@ pub(crate) fn repair_wall_damage_navigation_authorities(
         }
         Some(_) => {}
         None => {
-            *path_grid = Some(Arc::new(PathGrid::from_resolved_terrain_with_bridges(
-                terrain,
-                Some(overlays),
-            )));
+            let mut rebuilt=PathGrid::from_resolved_terrain_with_bridges(terrain,Some(overlays));
+            if let Some(tile)=layout{rebuilt.enable_regional_storage(tile);}
+            *path_grid=Some(Arc::new(rebuilt));
         }
     }
     let tail_path_grid = path_grid

@@ -3859,6 +3859,30 @@ pub fn update_building_placement_preview(
     settings: &RetailOptionsProfile,
     centre: crate::app::match_runtime::sim_tick::FoundationCentre,
 ) {
+    if world.sim_runtime.spatial_preview_active() {
+        // Cursor geometry uses matching rules. All green/red, slope, level
+        // and native admission facts come from the product-bound server query.
+        let target = (|| {
+            if !cursor_over_battlefield(platform, renderer, screen, input,
+                world.sidebar_layout_spec, settings)
+                || cursor_outside_map(input, world.sim_runtime)
+            { return None; }
+            let name = input.armed_building_type()?;
+            let product = input.building_placement_product()?;
+            input.building_placement_issuer()?;
+            let object = world.sim_runtime.rules()?.object(name)?;
+            let cell = screen_point_to_world_cell(input, world.sim_runtime,
+                input.cursor_x(), input.cursor_y());
+            Some((name, product, object.foundation.placement_origin_at_cursor(cell)))
+        })();
+        let preview = world.sim_runtime.spatial_hover_preview(target);
+        if let Some(preview) = &preview {
+            *input.foundation_latch_mut() = crate::app::input::state::FoundationLatch::from_saved(
+                Some(((preview.rx, preview.ry), preview.foundation_visible)));
+        }
+        input.set_building_placement_preview(preview);
+        return;
+    }
     let over_viewport = cursor_over_battlefield(
         platform,
         renderer,

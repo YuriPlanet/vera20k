@@ -1,0 +1,10 @@
+[package]
+name = "vera20k-spatial-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Engine-independent spatial scheduling, ownership and physical columns"
+
+# Standalone leaf: no upstream engine or registry dependencies.
+[workspace]

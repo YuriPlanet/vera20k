@@ -103,7 +103,11 @@ impl Simulation {
             structure_navigation_cells: &self.map.structure_navigation_cells,
             dummy,
         };
-        scratch.plan(&view, candidates);
+        let config = self.spatial_compute_config();
+        if let Some(report) = scratch.plan_configured(&view, candidates, config) {
+            crate::sim::world::spatial_compute::record(config.expect("spatial plan configuration"),
+                self.session.binary_frame(), crate::sim::world::spatial_compute::Phase::Movement, report);
+        }
         let arrival_inputs = self.map.arrival_inputs();
         self.substrate.entities.begin_pass();
         scratch.commit(

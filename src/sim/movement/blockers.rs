@@ -83,7 +83,7 @@ impl MovementPassCache {
             .as_ref()
             .expect("blocker plane refreshed before search");
         debug_assert_eq!(overlays.is_some(), entry.key.retained_foot);
-        entry.plane.view(overlays.map(|grid| {
+        entry.plane.view_rows(overlays.map(|grid| {
             assert_eq!(
                 (grid.width(), grid.height()),
                 (entry.key.width, entry.key.height)
@@ -272,7 +272,7 @@ fn blocker_plane_base(
         grid.retained_neighbor_counts()
     });
     let mut counts = retained_wall_counts
-        .map(|plane| BlockerNeighborCounts::from_retained_wall_plane(width, height, plane))
+        .map(|plane| BlockerNeighborCounts::from_retained_rows(width, height, plane))
         .unwrap_or_else(|| BlockerNeighborCounts::new(width, height));
 
     // TerrainUnlimbo71D000 / Limbo71C930 increment/decrement the eight

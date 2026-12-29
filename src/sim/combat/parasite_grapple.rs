@@ -731,16 +731,6 @@ impl GrappleCull {
 }
 
 impl crate::sim::world::ObjectSubstrate {
-    /// PointerExpired62A484..62A490, reached by Anim's dedicated subscribers.
-    pub(crate) fn parasite_anim_pointer_expired(&mut self, owner: u64, expired: u64) {
-        if let Some(state) = self
-            .entities
-            .get_mut(owner)
-            .and_then(|entity| entity.parasite_class_mut())
-        {
-            state.grapple_mut().expire_anim(expired);
-        }
-    }
     fn write_grapple_roll(&mut self, victim: u64, angle: SimFixed) {
         // Native Techno6F2EB0..6F2EC2 initializes these inline fields to zero.
         // Rust stores them sparsely until a producer first writes them;

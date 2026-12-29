@@ -451,6 +451,16 @@ fn apply_selection_mutation_with_beacon_policy(
             *id,
         );
     }
+    if ctx.bus.sim_runtime.spatial_preview_active() {
+        // A spatial attachment owns no local simulation authority. Selection
+        // is presentation state: set the draw actors' selected bits and keep
+        // the ordinary input ledger, but never emit Command::Select or
+        // reopen SimWrite::Command for it.
+        ctx.bus.sim_runtime.set_spatial_selection(&ordered);
+        ctx.input.replace_selection_order(ordered, false);
+        ctx.input.guard_zone_mut().disarm();
+        return true;
+    }
     let command = if callbacks {
         // Partners and implicit removals are predictions. A tag may change
         // the live group before the next contact, even within one click.

@@ -617,12 +617,7 @@ impl Simulation {
         if !absorbs {
             return cursor;
         }
-        while let Some((passenger, _)) = self
-            .substrate
-            .entities
-            .get_mut(building_id)
-            .and_then(|building| building.passenger_role_mut().cargo_mut())
-            .and_then(|cargo| cargo.unload_first())
+        while let Some((passenger, _)) = crate::sim::passenger::pop_cargo_head_with_size(&mut self.substrate.entities, building_id)
         {
             let cell = cells.get(cursor).copied();
             cursor += 1;

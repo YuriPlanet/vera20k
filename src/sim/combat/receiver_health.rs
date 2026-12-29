@@ -590,12 +590,20 @@ pub(super) fn commit_receiver_health(
             hit.decide(decided);
             caller_damage.write(&mut world.voxel_type_damage, rules, decided);
         }
-        let health = world
-            .substrate
-            .entities
-            .health_mut(target_id)
-            .expect("represented receive target");
-        let mut calls = super::object_health::commit(&mut hit, health, &facts);
+        let entities=&mut world.substrate.entities;
+        let mut calls=if entities.regional_storage_enabled() {
+            let address=entities.regional_address(target_id).expect("regional receive target owner");
+            // Resolve at the actual native HP publication point, after
+            // admission/module decisions. A source that has expired is
+            // unknown, never guessed from its old region or house.
+            let projectile=shot.and_then(|shot|shot.matching_projectile(event.attacker_id,event.warhead_ref));
+            entities.with_regional_health(address,event.attacker_id,projectile,|health|
+                super::object_health::commit(&mut hit,health,&facts))
+                .expect("current native regional receive target")
+        } else {
+            let health=entities.health_mut(target_id).expect("represented receive target");
+            super::object_health::commit(&mut hit,health,&facts)
+        };
         packet = hit.packet();
         let damaged = execute_world_callbacks && packet > 0;
         if damaged {

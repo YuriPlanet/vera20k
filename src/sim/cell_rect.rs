@@ -429,27 +429,85 @@ pub fn scan_cell_rect(rect: CellRect, mut visit: impl FnMut(i32, i32) -> bool) -
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CellReservationGrid {
     #[serde(with = "saved_reservations")]
-    masks: BTreeMap<(u16, u16), u128>,
+    masks: ReservationMasks,
     /// Native save iterates allocated CellClass pointers only. The process-global
     /// fallback CellClass is reconstructed cleared during load/Resize.
     #[serde(skip)]
     dummy_mask: u128,
 }
 
+#[derive(Debug,Clone)]
+enum ReservationMasks {
+    Dense(BTreeMap<(u16,u16),u128>),
+    Regional(crate::sim::cell_map::CellMap<u128>),
+}
+impl Default for ReservationMasks {
+    fn default()->Self {Self::Dense(BTreeMap::new())}
+}
+impl ReservationMasks {
+    fn iter(&self)->impl ExactSizeIterator<Item=((u16,u16),u128)>+'_ {
+        let (dense,items)=match self {
+            Self::Dense(d)=>(Some(d),Vec::new()),
+            Self::Regional(r)=>(None,r.iter().map(|(k,&v)|(k,v)).collect()),
+        };
+        let remaining=dense.map_or(items.len(),|d|d.len());
+        ReservationIter{remaining,iter:dense.into_iter().flat_map(|d|d.iter().map(|(&k,&v)|(k,v))).chain(items)}
+    }
+    fn get(&self,key:&(u16,u16))->Option<&u128> {
+        match self {Self::Dense(d)=>d.get(key),Self::Regional(r)=>r.get(key)}
+    }
+    fn get_mut(&mut self,key:&(u16,u16))->Option<&mut u128> {
+        match self {Self::Dense(d)=>d.get_mut(key),Self::Regional(r)=>r.get_mut(key)}
+    }
+    fn or_mask(&mut self,key:(u16,u16),mask:u128) {
+        match self {
+            Self::Dense(d)=>*d.entry(key).or_default()|=mask,
+            Self::Regional(r)=>*r.get_or_insert_with(key,||0)|=mask,
+        }
+    }
+    fn remove(&mut self,key:&(u16,u16)) {
+        match self {Self::Dense(d)=>{d.remove(key);},Self::Regional(r)=>{r.remove(key);}}
+    }
+    fn enable(&mut self,tile:u16)->bool {
+        if let Self::Regional(r)=self {return r.enable_regional_storage(tile);}
+        let Self::Dense(old)=std::mem::take(self) else {unreachable!()};
+        let mut cells=crate::sim::cell_map::CellMap::new();
+        cells.enable_regional_storage(tile);
+        for (k,v) in old {cells.insert(k,v);}
+        *self=Self::Regional(cells);
+        true
+    }
+}
+impl PartialEq for ReservationMasks {
+    fn eq(&self,other:&Self)->bool {self.iter().eq(other.iter())}
+}
+impl Eq for ReservationMasks {}
+struct ReservationIter<I>{remaining:usize,iter:I}
+impl<I:Iterator> Iterator for ReservationIter<I>{
+    type Item=I::Item;
+    fn next(&mut self)->Option<Self::Item>{
+        let item=self.iter.next();
+        if item.is_some(){self.remaining-=1;}
+        item
+    }
+    fn size_hint(&self)->(usize,Option<usize>){(self.remaining,Some(self.remaining))}
+}
+impl<I:Iterator> ExactSizeIterator for ReservationIter<I>{}
+
 // Saves have always held a map from (u16, u16) to a 32-bit reservation word.
 // A real cell uses at most ten coordinate bits. The top two bits of the saved
 // x select the group of 32 houses; group zero keeps the original key and word.
 // This changes neither the save layout nor the bytes for an ordinary game.
 mod saved_reservations {
+    use super::ReservationMasks;
     use std::collections::BTreeMap;
-
     use serde::{Deserialize, Deserializer, Serializer, ser::SerializeMap};
 
     const GROUP_SHIFT: u32 = u16::BITS - 2;
     const _: () = assert!(crate::map::cell_index::MAX_CELL_SIDE <= 1 << GROUP_SHIFT);
 
-    fn words(cells: &BTreeMap<(u16, u16), u128>) -> impl Iterator<Item = ((u16, u16), u32)> + '_ {
-        cells.iter().flat_map(|(&(x, y), &mask)| {
+    fn words(cells: &ReservationMasks) -> impl Iterator<Item = ((u16, u16), u32)> + '_ {
+        cells.iter().flat_map(|((x, y), mask)| {
             let mut remaining = mask;
             std::iter::from_fn(move || {
                 if remaining == 0 {
@@ -465,7 +523,7 @@ mod saved_reservations {
     }
 
     pub(super) fn serialize<S: Serializer>(
-        cells: &BTreeMap<(u16, u16), u128>,
+        cells: &ReservationMasks,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(words(cells).count()))?;
@@ -477,7 +535,7 @@ mod saved_reservations {
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<(u16, u16), u128>, D::Error> {
+    ) -> Result<ReservationMasks, D::Error> {
         let mut cells = BTreeMap::new();
         for ((saved_x, y), word) in BTreeMap::<(u16, u16), u32>::deserialize(deserializer)? {
             let x = saved_x & (u16::MAX >> 2);
@@ -491,7 +549,7 @@ mod saved_reservations {
                 *cells.entry((x, y)).or_default() |= u128::from(word) << (group * u32::BITS);
             }
         }
-        Ok(cells)
+        Ok(ReservationMasks::Dense(cells))
     }
 }
 
@@ -548,6 +606,13 @@ pub fn resolve_reservation_real_cell(
 }
 
 impl CellReservationGrid {
+    pub fn enable_regional_storage(&mut self,tile:u16)->bool {self.masks.enable(tile)}
+    pub fn regional_summary(&self)->Option<(usize,usize)> {
+        match &self.masks {
+            ReservationMasks::Dense(_)=>None,
+            ReservationMasks::Regional(r)=>r.regional_summary(),
+        }
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -565,7 +630,7 @@ impl CellReservationGrid {
         }
         match resolve_reservation_cell(terrain, x, y) {
             ReservationCellSelection::Real(rx, ry) => {
-                *self.masks.entry((rx, ry)).or_default() |= mask;
+                self.masks.or_mask((rx,ry),mask);
             }
             ReservationCellSelection::SharedDummy(_)
             | ReservationCellSelection::DetachedDummy { .. } => self.dummy_mask |= mask,
@@ -688,7 +753,7 @@ impl CellReservationGrid {
     }
 
     pub fn entries(&self) -> impl ExactSizeIterator<Item = (u16, u16, u128)> + '_ {
-        self.masks.iter().map(|(&(rx, ry), &mask)| (rx, ry, mask))
+        self.masks.iter().map(|((rx, ry), mask)| (rx, ry, mask))
     }
 
     pub fn dummy_mask(&self) -> u128 {
@@ -994,6 +1059,37 @@ mod tests {
     use crate::sim::occupancy::CellListInsertion;
 
     include!("cell_rect_native_tests.rs");
+
+    #[test]
+    fn spatial_scope_native_base_reservations_preserve_words_and_dummy() {
+        let mut dense=CellReservationGrid::new();
+        for (x,y,house) in [(7,7,0),(8,7,31),(8,7,65),(7,8,119),(8,8,95)] {
+            dense.reserve(None,x,y,house);
+        }
+        dense.restore_saved_dummy_mask(1u128<<100);
+        let mut regional=dense.clone();
+        assert!(regional.enable_regional_storage(8));
+        assert_eq!(regional.regional_summary(),Some((4,4)));
+        let bytes=crate::util::save_codec::serialize(&dense).unwrap();
+        assert_eq!(crate::util::save_codec::serialize(&regional).unwrap(),bytes);
+        for grid in [&mut dense,&mut regional] {
+            grid.clear(None,8,7,31);
+            grid.reserve(None,8,7,33);
+            grid.clear(None,7,8,119);
+            grid.reserve(None,9,8,127);
+            assert_eq!(grid.raw_mask(None,8,7),(1u128<<33)|(1u128<<65));
+        }
+        assert_eq!(dense,regional);
+        assert_eq!(regional.dummy_mask(),1u128<<100);
+        let bytes=crate::util::save_codec::serialize(&regional).unwrap();
+        assert_eq!(bytes,crate::util::save_codec::serialize(&dense).unwrap());
+        let restored:CellReservationGrid=crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert!(restored.regional_summary().is_none());
+        assert_eq!(restored.entries().collect::<Vec<_>>(),regional.entries().collect::<Vec<_>>());
+        assert_eq!(restored.dummy_mask(),0);
+        eprintln!("spatial_scope_native_reservations actual_rows=true 128bit_words=true native_dummy=true canonical_bytes=true");
+    }
+
 
     fn clear_land() -> CellLand {
         CellLand {

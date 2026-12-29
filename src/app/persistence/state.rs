@@ -150,6 +150,8 @@ pub enum PreparedLoadError {
     ReadFile(#[source] std::io::Error),
     #[error("a network match cannot load a saved game")]
     NetworkMatch,
+    #[error("a spatial server preview is not an authoritative saved game")]
+    SpatialPreview,
     // The three same-content fixture variants belong to the headless
     // fixture route; saved-resource preparation rebuilds those inputs.
     #[error("no active simulation to restore")]

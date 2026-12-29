@@ -1,0 +1,1740 @@
+{
+  "schema": 1,
+  "tool": "tools/spatial_federation/accept_all.py",
+  "description": "VERA20k Spatial Federation C7 unified source acceptance plan. Ready gates are source-only static/Python/Node/patch-replay checks. Existing Rust/Cargo gates and all unimplemented GUI/scale/perf gates are explicitly not_run; no gate may claim a pass without real retained output.",
+  "phases": [
+    "baseline",
+    "core",
+    "runtime",
+    "client",
+    "topology",
+    "scale",
+    "perf"
+  ],
+  "gates": [
+    {
+      "id": "baseline-repo-preflight",
+      "title": "Repository, tree, tool and output preflight",
+      "phase": "baseline",
+      "kind": "static",
+      "full_test_name": [
+        "static::repo-preflight"
+      ],
+      "crate": "tooling:accept_all",
+      "features": [],
+      "fixture": "candidate checkout at upstream commit with staged candidate tree; required markers; fresh external output path",
+      "expected": "HEAD equals --upstream-sha, git write-tree equals --expected-tree, no unstaged tracked changes, tools and disk measured",
+      "negative": "wrong tree/upstream, missing marker, unsafe output path, low disk or missing tool blocks before any gate",
+      "entry": "accept_all.perform_preflight",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-repo-preflight.log",
+      "required": true,
+      "depends_on": [],
+      "check": "repo-preflight"
+    },
+    {
+      "id": "baseline-candidate-patch-replay",
+      "title": "Full upstream-to-candidate diff replay",
+      "phase": "baseline",
+      "kind": "patch-rebuild",
+      "full_test_name": [
+        "patch-rebuild::upstream-tree-diff-replay"
+      ],
+      "crate": "git",
+      "features": [],
+      "fixture": "binary/full-index/no-renames git diff between upstream tree and expected tree in isolated GIT_INDEX_FILE; reverse diff too",
+      "expected": "applying forward diff to upstream tree yields expected tree; applying reverse diff yields upstream tree",
+      "negative": "empty/mutated diff or tree mismatch fails preflight before gates run",
+      "entry": "git read-tree, git apply --cached -, git write-tree in temporary index",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-candidate-patch-replay.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "check": "upstream-tree-diff-replay"
+    },
+    {
+      "id": "baseline-r1e-baseline",
+      "title": "R1-E Rust baseline manifest integrity",
+      "phase": "baseline",
+      "kind": "static",
+      "full_test_name": [
+        "static::r1e-baseline"
+      ],
+      "crate": "tooling:accept_all",
+      "features": [],
+      "fixture": "tools/spatial_federation/r1e_rust_baseline.json schema 1 manifest",
+      "expected": "exactly 100 passed + 1 ignored unique nonempty full names and valid rename_map",
+      "negative": "missing/duplicate/truncated baseline entries are rejected",
+      "entry": "accept_all._check_r1e_baseline",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-r1e-baseline.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "check": "r1e-baseline"
+    },
+    {
+      "id": "baseline-python-upstream-audit",
+      "title": "Upstream audit unit tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.upstream_audit_test.AuditTests.test_category",
+        "tools.spatial_federation.upstream_audit_test.AuditTests.test_local_graph_and_immutable_inventory",
+        "tools.spatial_federation.upstream_audit_test.AuditTests.test_nested_spatial_workspace_resolves_own_inherited_dependencies"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.upstream_audit_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.upstream_audit_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-upstream-audit.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.upstream_audit_test"
+      ]
+    },
+    {
+      "id": "baseline-python-patchset",
+      "title": "Patch series export unit tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.patchset_test.PatchsetTests.test_series_is_disjoint_exact_and_rejects_reverse_adapter"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.patchset_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.patchset_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-patchset.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.patchset_test"
+      ]
+    },
+    {
+      "id": "baseline-python-build-server",
+      "title": "Standalone server build metadata/smoke unit tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.build_server_test.ServerBuildTests.test_lock_seed_refuses_new_external_versions",
+        "tools.spatial_federation.build_server_test.ServerBuildTests.test_native_smoke_requires_read_only_state_and_single_tick",
+        "tools.spatial_federation.build_server_test.ServerBuildTests.test_resolved_independent_workspace_rejects_graphics_and_wrong_root",
+        "tools.spatial_federation.build_server_test.ServerBuildTests.test_run_capture_sets_utf8_env_and_decodes_unicode"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.build_server_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.build_server_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-build-server.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.build_server_test"
+      ]
+    },
+    {
+      "id": "baseline-python-verify",
+      "title": "verify.py parser, baseline, closure and console tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_child_environment_forces_utf8_and_retains_values",
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_cp936_console_gets_safe_escape_while_log_keeps_exact_utf8",
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_log_writer_reports_log_write_failure_without_console_output",
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_stringio_console_is_utf8_safe",
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_text_stream_without_buffer_or_reconfigure_is_supported",
+        "tools.spatial_federation.verify_test.ConsoleIoTests.test_verification_environment_sets_retail_and_clears_nocapture",
+        "tools.spatial_federation.verify_test.DiskSpaceTests.test_require_free_space_blocks_with_stage_volume_and_bytes",
+        "tools.spatial_federation.verify_test.DiskSpaceTests.test_require_free_space_fails_closed_if_measurement_fails",
+        "tools.spatial_federation.verify_test.DiskSpaceTests.test_require_free_space_passes_at_reserve_and_returns_measurements",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_duplicate_terminal_record_is_rejected",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_failure_and_missing_summary",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_historical_interleaved_diagnostic_is_not_a_pass",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_missing_terminal_record_is_rejected",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_named_gate_must_be_observed_not_only_a_positive_total",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_parallel_captured_success",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_substring_and_ignored_do_not_cover_gate",
+        "tools.spatial_federation.verify_test.GateResultsTests.test_zero_passes_rejected_even_with_positive_running_count",
+        "tools.spatial_federation.verify_test.RequiredGateClosureTests.test_client_preview_step_requires_every_client_gate",
+        "tools.spatial_federation.verify_test.RequiredGateClosureTests.test_client_required_gates_fail_if_any_preview_gate_is_missing",
+        "tools.spatial_federation.verify_test.RequiredGateClosureTests.test_upstream_rule_gates_are_explicit_complete_and_prefixed",
+        "tools.spatial_federation.verify_test.RequiredGateClosureTests.test_upstream_rule_step_requires_every_named_gate",
+        "tools.spatial_federation.verify_test.RustBaselineTests.test_all_old_passed_and_ignored_are_required",
+        "tools.spatial_federation.verify_test.RustBaselineTests.test_missing_old_ignored_gate_is_rejected",
+        "tools.spatial_federation.verify_test.RustBaselineTests.test_new_tests_may_only_add_and_rename_requires_explicit_mapping",
+        "tools.spatial_federation.verify_test.RustBaselineTests.test_repository_baseline_has_exact_old_100_passed_and_1_ignored",
+        "tools.spatial_federation.verify_test.RustBaselineTests.test_retail_ignored_gate_may_run_as_passed",
+        "tools.spatial_federation.verify_test.VerifyMainTests.test_verify_main_handles_mid_run_log_write_failure",
+        "tools.spatial_federation.verify_test.VerifyMainTests.test_verify_main_propagates_child_error_exit_and_retains_log",
+        "tools.spatial_federation.verify_test.VerifyMainTests.test_verify_main_returns_failure_when_log_cannot_open"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.verify_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.verify_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-verify.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.verify_test"
+      ]
+    },
+    {
+      "id": "baseline-python-upgrade",
+      "title": "upgrade replay and validation tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_audit_false_records_null_output_manifest_digest",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_checksum_and_tree_tamper_rejected",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_clean_three_way_preserves_both_changes_and_dirty_checkout",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_conflict_fails_closed",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_input_and_output_manifests_differ_with_correct_hashes",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_manual_resolution_requires_note_and_reports_dropped_changes",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_new_revision_must_match_fetched_ref",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_same_revision_and_branch_name_rejected",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_self_consistent_tampered_report_and_manifest_rejected",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_synthetic_rehearsal_rejected_even_with_passing_audit",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_tampered_output_manifest_and_patch_bytes_rejected",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_validation_checks_identity_and_requires_retail",
+        "tools.spatial_federation.upgrade_test.UpgradeTests.test_wrong_manifest_upstream_pin_rejected"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.upgrade_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.upgrade_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-upgrade.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.upgrade_test"
+      ]
+    },
+    {
+      "id": "baseline-python-launch-native",
+      "title": "launch env/log/storage evidence tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "__main__.LaunchContract.test_actual_logged_fields_not_inferred_from_mode",
+        "__main__.LaunchContract.test_cohort_evidence_requires_actual_grouped_work",
+        "__main__.LaunchContract.test_existing_profile_passed_as_launch_override",
+        "__main__.LaunchContract.test_explicit_mode_and_no_remote_attachment",
+        "__main__.LaunchContract.test_invalid_tile_and_mode_refused",
+        "__main__.LaunchContract.test_migrating_storage_requires_explicit_opt_in",
+        "__main__.LaunchContract.test_missing_or_invalid_native_phase_records_do_not_certify",
+        "__main__.LaunchContract.test_native_side_columns_and_incomplete_scope",
+        "__main__.LaunchContract.test_native_storage_evidence_requires_physical_records",
+        "__main__.LaunchContract.test_neighbor_topology_install_is_not_parallel_execution_evidence",
+        "__main__.LaunchContract.test_observed_cohorts_not_inherited_and_require_regional_world",
+        "__main__.LaunchContract.test_physical_navigation_and_reference_expiry_are_not_planner_evidence",
+        "__main__.LaunchContract.test_regional_storage_is_explicit_and_not_ordinary",
+        "__main__.LaunchContract.test_regional_world_mode_and_actual_bullet_evidence",
+        "__main__.LaunchContract.test_terrain_storage_and_rows_are_separate_evidence",
+        "__main__.LaunchContract.test_transfer_and_receiver_evidence_not_planner_counts"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.launch_native_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python tools/spatial_federation/launch_native_test.py -v",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-launch-native.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "tools/spatial_federation/launch_native_test.py",
+        "-v"
+      ]
+    },
+    {
+      "id": "baseline-python-accept-all",
+      "title": "accept_all plan, parser, preflight, DAG and fake-process tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.accept_all_test.IntegrityTests.test_r1e_baseline_check_accepts_real_manifest_and_rejects_truncation",
+        "tools.spatial_federation.accept_all_test.IntegrityTests.test_retained_log_tamper_flips_gate_to_failed",
+        "tools.spatial_federation.accept_all_test.IntegrityTests.test_summarize_excludes_unimplemented_passed_gate",
+        "tools.spatial_federation.accept_all_test.ParserTests.test_cargo_ignored_selection_still_requires_tests_to_run_ok",
+        "tools.spatial_federation.accept_all_test.ParserTests.test_cargo_libtest_exact_pass_and_failures",
+        "tools.spatial_federation.accept_all_test.ParserTests.test_node_tap_exact_pass_and_failures",
+        "tools.spatial_federation.accept_all_test.ParserTests.test_python_unittest_exact_pass_and_failures",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_command_and_kind_specific_validation",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_dependencies_are_checked_and_ordered",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_every_required_gate_field_is_validated",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_log_path_and_identity_uniqueness",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_minimal_valid_plan_and_full_names_list_normalization",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_not_run_requires_reason_and_ready_forbids_it",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_ready_gate_must_be_implemented",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_real_repository_plan_is_valid_and_source_only_ready",
+        "tools.spatial_federation.accept_all_test.PlanValidationTests.test_rejects_bad_phase_kind_status_and_duplicate_keys",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_capability_permission_cannot_be_bypassed_by_python_kind",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_crlf_worktree_plan_binds_blob_sha256",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_dag_failure_skips_dependents_but_independent_gates_continue",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_default_never_launches_cargo_gui_or_perf",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_dependency_listed_later_runs_first_and_phase_pulls_dependencies",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_external_plan_override_is_rejected_even_if_valid",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_failed_exit_and_parse_failures",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_internal_staged_plan_relative_override_passes_and_binds_blob",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_log_tamper_by_later_gate_fails_final_reverification",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_modified_plan_inside_repo_is_rejected",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_noncanonical_tracked_plan_override_is_rejected",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_not_run_reason_and_partial_status",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_pass_retains_command_cwd_versions_timings_logs_and_meta",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_post_gate_tracked_file_mutation_fails_closed",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_post_gate_untracked_file_fails_closed",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_preflight_fresh_out_external_and_no_overwrite",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_preflight_rejects_invalid_retail_dir_and_plan_error",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_preflight_rejects_untracked_files",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_preflight_tree_upstream_dirty_marker_and_disk",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_real_python_unittest_subprocess_is_executed",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_retail_requirement_without_retail_dir_is_not_run",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_tampered_log_fails_even_when_output_looks_passing",
+        "tools.spatial_federation.accept_all_test.SyntheticRunTests.test_untracked_plan_inside_repo_is_rejected"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.accept_all_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.accept_all_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-accept-all.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.accept_all_test"
+      ]
+    },
+    {
+      "id": "baseline-python-bench",
+      "title": "benchmark schema/statistics/validation/comparison/Cli unit tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.spatial_federation.bench_test.CliTests.test_cli_compare_pass_not_run_and_mismatched",
+        "tools.spatial_federation.bench_test.CliTests.test_cli_json_out_refuses_existing_and_requires_fresh_output",
+        "tools.spatial_federation.bench_test.CliTests.test_cli_validate_summarize_and_json_out_exit_codes",
+        "tools.spatial_federation.bench_test.CompareTests.test_below_target_when_speedup_or_tps_gate_misses",
+        "tools.spatial_federation.bench_test.CompareTests.test_compare_insufficient_frames_or_wall_is_not_run",
+        "tools.spatial_federation.bench_test.CompareTests.test_duplicate_repeat_identifiers_and_samples_are_invalid",
+        "tools.spatial_federation.bench_test.CompareTests.test_matched_three_modes_compute_speedup_and_pass_gates",
+        "tools.spatial_federation.bench_test.CompareTests.test_mismatched_scene_metadata_is_invalid_with_field_list",
+        "tools.spatial_federation.bench_test.CompareTests.test_mixed_invalid_and_missing_mode_reports_missing_mode_not_run",
+        "tools.spatial_federation.bench_test.CompareTests.test_mode_group_mismatch_and_insufficient_repeats_not_run",
+        "tools.spatial_federation.bench_test.CompareTests.test_padding_tamper_in_compare_is_invalid",
+        "tools.spatial_federation.bench_test.CompareTests.test_tampered_repeat_metadata_is_invalid",
+        "tools.spatial_federation.bench_test.CompareTests.test_worker_threads_may_differ_but_must_fit_cpu_budget",
+        "tools.spatial_federation.bench_test.ParsingTests.test_csv_rejects_bad_values_and_extra_columns",
+        "tools.spatial_federation.bench_test.ParsingTests.test_jsonl_and_csv_roundtrip_are_equivalent",
+        "tools.spatial_federation.bench_test.ParsingTests.test_malformed_records_raise_format_error",
+        "tools.spatial_federation.bench_test.StatisticsTests.test_compute_metrics_percentiles_and_overrun_from_actual_frames",
+        "tools.spatial_federation.bench_test.StatisticsTests.test_compute_metrics_phases_tps_wall_compute_cpu_rss",
+        "tools.spatial_federation.bench_test.StatisticsTests.test_percentile_linear_interpolation",
+        "tools.spatial_federation.bench_test.StatisticsTests.test_stats_reject_empty_and_nonpositive_inputs",
+        "tools.spatial_federation.bench_test.StatisticsTests.test_summary_stats_with_duplicate_values",
+        "tools.spatial_federation.bench_test.SummarizeTests.test_summarize_rejects_mismatched_metadata_between_files",
+        "tools.spatial_federation.bench_test.SummarizeTests.test_summarize_reports_not_run_for_short_missing_and_empty_samples",
+        "tools.spatial_federation.bench_test.SummarizeTests.test_summarize_single_and_repeated_profiles",
+        "tools.spatial_federation.bench_test.ValidationTests.test_active_units_must_be_meaningful_and_within_visited",
+        "tools.spatial_federation.bench_test.ValidationTests.test_frame_sequence_duplicates_overlap_and_phase_invariants",
+        "tools.spatial_federation.bench_test.ValidationTests.test_metadata_hash_warmup_budget_and_cpu_checks",
+        "tools.spatial_federation.bench_test.ValidationTests.test_padding_categories_are_rejected",
+        "tools.spatial_federation.bench_test.ValidationTests.test_uncommitted_failed_and_error_frames_are_invalid",
+        "tools.spatial_federation.bench_test.ValidationTests.test_valid_profile_has_no_errors"
+      ],
+      "crate": "tools.spatial_federation",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.spatial_federation.bench_test; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.spatial_federation.bench_test",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-bench.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.spatial_federation.bench_test"
+      ]
+    },
+    {
+      "id": "baseline-python-group-tests",
+      "title": "test group manifest and cfg tests",
+      "phase": "baseline",
+      "kind": "python",
+      "full_test_name": [
+        "tools.tests.test_group_tests.TestGroupTests.test_a_filter_names_every_group_its_tests_can_be_in",
+        "tools.tests.test_group_tests.TestGroupTests.test_a_long_borrower_list_is_written_the_way_rustfmt_writes_it",
+        "tools.tests.test_group_tests.TestGroupTests.test_a_low_crate_may_not_reach_a_higher_one_in_production",
+        "tools.tests.test_group_tests.TestGroupTests.test_every_low_crate_is_a_workspace_member",
+        "tools.tests.test_group_tests.TestGroupTests.test_filter_selection_needs_only_manifests_and_ownership_is_local_to_one_load",
+        "tools.tests.test_group_tests.TestGroupTests.test_inline_scopes_follow_source_order_including_siblings_and_paths",
+        "tools.tests.test_group_tests.TestGroupTests.test_lend_lets_another_group_or_every_test_build_compile_a_module",
+        "tools.tests.test_group_tests.TestGroupTests.test_nested_redirects_keep_multiple_attributes_and_exclude_plain_modules",
+        "tools.tests.test_group_tests.TestGroupTests.test_nested_split_crate_with_path_modules_owns_only_its_declared_files",
+        "tools.tests.test_group_tests.TestGroupTests.test_spatial_leaf_must_remain_dependency_free",
+        "tools.tests.test_group_tests.TestGroupTests.test_split_crates_are_read_from_workspace_members",
+        "tools.tests.test_group_tests.TestGroupTests.test_tag_preserves_crlf_offsets_without_corrupting_file",
+        "tools.tests.test_group_tests.TestGroupTests.test_tag_writes_each_group_and_keeps_borrowers_shared_modules_and_other_terms"
+      ],
+      "crate": "tools.tests",
+      "features": [],
+      "fixture": "Python unittest fixtures in tools.tests.test_group_tests; no Cargo/GUI/retail/native binary",
+      "expected": "actual unittest terminal records exactly equal full_test_name list; >0 tests; 0 failed/ignored; clean OK; exit 0",
+      "negative": "missing/extra/skipped/FAIL/ERROR/0-test/summary mismatch or tampered log fails",
+      "entry": "python -m unittest -v tools.tests.test_group_tests",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-python-group-tests.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{python}",
+        "-m",
+        "unittest",
+        "-v",
+        "tools.tests.test_group_tests"
+      ]
+    },
+    {
+      "id": "baseline-node-backend",
+      "title": "Host lifecycle/backend protocol fixtures",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "native child starts and ticks without a client, serializes orders and queries",
+        "finite match retains final state and rejects further orders",
+        "startup identity mismatch fails closed",
+        "worker crash faults the match without a false commit",
+        "unexpected tick advancement is rejected",
+        "queue is bounded and stops reject pending requests",
+        "unresponsive worker startup times out",
+        "unsafe u64 JSON numbers fail rather than alias entity identities",
+        "view query shares the authoritative clock and does not advance it",
+        "uncommitted native view is refused and faults the backend",
+        "held foundation query shares the native clock without an admission sequence",
+        "held foundation query rejects a response stamped at a different native tick"
+      ],
+      "crate": "node:tools/spatial_federation/backend.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/backend.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-backend.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/backend.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-node-f1d-acceptance",
+      "title": "F1D capture/trace checker fixtures",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "complete F1d captured evidence passes every acceptance check",
+        "a valid GUI camera rectangle may differ from the diagnostic capture rectangle",
+        "queued receipt without MCV removal and yard is not acceptance",
+        "preview or order failure text disqualifies the evidence",
+        "the submitted Deploy must name the observed viewer MCV",
+        "state and view must agree on the construction-yard identity",
+        "missing admission receipt is not acceptable",
+        "the log parser requires the exact submitted, admitted, and first-view fields"
+      ],
+      "crate": "node:tools/spatial_federation/f1d_acceptance.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/f1d_acceptance.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-f1d-acceptance.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/f1d_acceptance.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-node-f1d-trace-check",
+      "title": "F1D trace checker fixtures",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "complete causal chain, independent of cross-process log order",
+        "fixture and protocol cannot return GUI complete",
+        "queued only does not prove execution or GUI",
+        "every missing stage independently prevents completion",
+        "contradictory fields fail closed",
+        "duplicate, wrong session, explicit abort and partial contradiction",
+        "runtime client order identity cannot change or disappear",
+        "committed receiver and presentation ticket must agree"
+      ],
+      "crate": "node:tools/spatial_federation/f1d_trace_check.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/f1d_trace_check.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-f1d-trace-check.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/f1d_trace_check.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-node-f1d-trace-extract",
+      "title": "F1D trace extractor fixtures",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "extractor ignores unrelated output and does not turn view observation into trace"
+      ],
+      "crate": "node:tools/spatial_federation/f1d_trace_extract.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/f1d_trace_extract.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-f1d-trace-extract.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/f1d_trace_extract.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-node-gateway",
+      "title": "Gateway loopback HTTP/fixture tests",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "loopback HTTP admission and subsequent committed deployment view are distinct",
+        "gateway returns the concrete view rejection without exposing its token",
+        "diagnostic probe reports the server rejection without a GUI or game command",
+        "traced native admission keeps exact ids and ordinary receipt shape",
+        "native commit joins the admitted ticket exactly once and reaches view",
+        "unknown, duplicate and future commit facts are not execution evidence",
+        "placement query and product-bound order preserve exact wire identity"
+      ],
+      "crate": "node:tools/spatial_federation/gateway.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/gateway.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-gateway.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/gateway.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-node-view",
+      "title": "View delta/identity tests",
+      "phase": "baseline",
+      "kind": "node",
+      "full_test_name": [
+        "view patch preserves exact IDs, updates changed actors and removes departed actors",
+        "missing baseline or changed rectangle produces a fresh picture",
+        "duplicate identities, invalid rectangle and regressed ticks fail closed",
+        "only one in-flight poll can mutate the baseline",
+        "native parser preserves unsafe numeric IDs without rounding other fields",
+        "manifest rejection identifies the failing predicate without consuming a revision",
+        "ready product identity remains exact in header and disappears when placed"
+      ],
+      "crate": "node:tools/spatial_federation/view.test.mjs",
+      "features": [],
+      "fixture": "Node test runner with protocol fixture workers; no native binary/retail/GUI",
+      "expected": "actual TAP assertions exactly equal full_test_name list; tests==pass>0; fail/cancelled/skipped/todo==0; exit 0",
+      "negative": "not ok/SKIP/duplicate/0-test/missing or extra names/tampered log fails",
+      "entry": "node --test --test-reporter=tap tools/spatial_federation/view.test.mjs",
+      "implemented": true,
+      "run_status": "ready",
+      "log_path": "logs/baseline-node-view.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "command": [
+        "{node}",
+        "--test",
+        "--test-reporter=tap",
+        "tools/spatial_federation/view.test.mjs"
+      ]
+    },
+    {
+      "id": "baseline-rust-server-adapter",
+      "title": "Existing adapter native option/stream gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "tests::spatial_adapter_preserves_native_options",
+        "tests::spatial_adapter_native_stream_matches_direct_protocol",
+        "tests::spatial_adapter_refuses_invalid_spectator_and_fatal_stream",
+        "tests::spatial_adapter_default_opponents_and_explicit_retail"
+      ],
+      "crate": "vera20k-spatial-upstream-adapter",
+      "features": [],
+      "fixture": "native adapter tests through standalone Spatial workspace; no GPU/audio/render",
+      "expected": "4 named adapter gates pass, 0 ignored, exit 0",
+      "negative": "invalid spectator/fatal stream/default opponents regression",
+      "entry": "cargo test -p vera20k-spatial-upstream-adapter --lib spatial_adapter_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-server-adapter.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-server-bin",
+      "title": "Existing server gateway/options gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "tests::spatial_server_gateway_launch_options",
+        "tests::spatial_server_refuses_invalid_options"
+      ],
+      "crate": "vera20k-spatial-server",
+      "features": [],
+      "fixture": "standalone server binary tests and invalid option refusal",
+      "expected": "2 named server gates pass, 0 ignored, exit 0",
+      "negative": "invalid server options/launch regression",
+      "entry": "cargo test -p vera20k-spatial-server --bin vera20k-spatial-server spatial_server_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-server-bin.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-server-build-metadata",
+      "title": "Existing server metadata GPU-free lock/build/retail smoke gate",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "server::metadata-lock-gpu-free-build-retail-smoke"
+      ],
+      "crate": "vera20k-spatial-server",
+      "features": [],
+      "fixture": "independent Spatial workspace lock resolution, Cargo metadata closure and server binary smoke (retail optional)",
+      "expected": "metadata closure is GPU/audio/render free; build/help/invalid-option/retail smoke pass",
+      "negative": "forbidden graphical dependency, unreviewed lock seed, wrong help/smoke sequence fail",
+      "entry": "python -m tools.spatial_federation.build_server --repo <repo> --bootstrap-lock [--retail-dir <dir>]",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-server-build-metadata.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-util-rect",
+      "title": "Existing util rectangular storage gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "util::synced::tests::spatial_rect_chunks_canonical_wire_hash_and_mirror_ranges",
+        "util::synced::tests::spatial_rect_chunks_closed_publication_rejects_before_any_write",
+        "util::synced::tests::spatial_rect_byte_plane_keeps_dense_wire_hash_and_dirty_tiles",
+        "util::synced::tests::spatial_rect_upgrade_dirty_ranges_follow_logical_rows",
+        "util::synced::tests::spatial_rect_upgrade_rejects_duplicates_before_marking",
+        "util::synced::tests::spatial_rect_upgrade_clone_roundtrip"
+      ],
+      "crate": "vera20k-util",
+      "features": [
+        "test-focus",
+        "tests-util"
+      ],
+      "fixture": "util synced chunk/byte-plane upgrade tests",
+      "expected": "6 named gates pass, 0 ignored",
+      "negative": "duplicate/stale range rejection",
+      "entry": "cargo test -p vera20k-util --lib spatial_rect_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-util-rect.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-map-rect",
+      "title": "Existing map terrain/bridge storage gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "map::resolved_terrain::terrain_cells::tests::spatial_rect_terrain_picture_thaw_and_hot_mirror",
+        "map::resolved_terrain::tests::spatial_rect_upgrade_terrain_replay_cells_regional_roundtrip",
+        "map::resolved_terrain::tests::spatial_rect_upgrade_terrain_replay_cells_multi_tile_19x13_tile8",
+        "map::resolved_terrain::bridge_flags::tests::spatial_rect_upgrade_bridge_flags_partial_last_cell_serialization"
+      ],
+      "crate": "vera20k-map",
+      "features": [
+        "test-focus",
+        "tests-map"
+      ],
+      "fixture": "resolved terrain 19x13 tile8 snapshot/replay and partial bridge flags",
+      "expected": "3 named gates pass, 0 ignored",
+      "negative": "wrong length/replay mismatch rejection",
+      "entry": "cargo test -p vera20k-map --lib spatial_rect_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-map-rect.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-bridge-rect",
+      "title": "Existing overlay/bridge storage gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::overlay_grid::tests::spatial_rect_overlay_storage_preserves_wire_receipts_and_bridge_flags",
+        "sim::overlay_grid::tests::spatial_rect_retained_neighbor_history_matches_native_and_mirror"
+      ],
+      "crate": "vera20k-sim-bridge",
+      "features": [
+        "test-focus",
+        "tests-sim-bridge"
+      ],
+      "fixture": "overlay wire receipt and retained neighbor history fixtures",
+      "expected": "2 named gates pass, 0 ignored",
+      "negative": "bridge flags/history mismatch rejection",
+      "entry": "cargo test -p vera20k-sim-bridge --lib spatial_rect_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-bridge-rect.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-runtime-spatial",
+      "title": "Existing sim-runtime native spatial gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::game_entity::foot_air::tests::spatial_air_tracker_native_order_and_cross_owner_cell",
+        "sim::game_entity::foot_air::tests::spatial_air_tracker_shared_bucket_observes_physical_owners",
+        "sim::game_entity::foot_air::tests::spatial_air_tracker_stale_counter_cell_and_epoch_refuse",
+        "sim::world::spatial_serial_partition::tests::spatial_anim_expiry_native_dispatch_matches_ordered_receivers",
+        "sim::world::spatial_serial_partition::tests::spatial_cargo_native_chain_and_rider_follow_across_owners",
+        "sim::world::spatial_serial_partition::tests::spatial_cargo_stale_and_duplicate_worksets_refuse_before_mutation",
+        "sim::movement::parallel_pass::tests::spatial_closed_movement_cell_union_rejects_duplicate_actor_grant",
+        "sim::movement::parallel_pass::tests::spatial_closed_ready_route_cross_kind_conflict_keeps_all_answers",
+        "sim::movement::parallel_pass::tests::spatial_closed_ready_route_mixed_reorder_and_walk",
+        "sim::world::spatial_contract::tests::spatial_directory_rejects_duplicate_or_unknown_owner",
+        "sim::movement::parallel_pass::tests::spatial_native_pose_phase_uses_two_physical_owners_and_matches_original_commit",
+        "sim::world::spatial_serial_partition::tests::spatial_observed_cohort_native_frame_parity",
+        "sim::world::spatial_compute::tests::spatial_observed_cohorts_are_transitive_and_release_removed_edges",
+        "sim::world::spatial_contract::tests::spatial_phase_needs_every_region_even_an_empty_one",
+        "sim::world::spatial_contract::tests::spatial_phase_receipt_order_is_independent_of_arrival",
+        "sim::world::spatial_contract::tests::spatial_phase_rejects_stale_duplicate_and_cross_owner_receipts",
+        "sim::combat::parallel_fire::changes::tests::spatial_pure_turn_mixed_pages_match_individual_commits_and_preserve_event_order",
+        "sim::world::tests::navigation_tests::spatial_rect_overlay_frame_tail_matches_ordered_replay",
+        "sim::world::spatial_serial_partition::tests::spatial_reference_expiry_native_runs_match_ordered_barriers",
+        "sim::world::tests::navigation_tests::spatial_regional_recalc_batch_matches_ordered_path_and_zone_history",
+        "sim::world::tests::navigation_tests::spatial_scope_bridge_endpoint_records_are_observed_not_execution_grants",
+        "sim::world::spatial_serial_partition::tests::spatial_scope_foot_neighbor_history_observes_receivers_without_dummy_writes",
+        "sim::world::spatial_serial_partition::tests::spatial_scope_native_boarding_retains_cross_owner_cargo",
+        "sim::world::spatial_serial_partition::tests::spatial_scope_recursive_receiver_links_observe_current_names",
+        "sim::world::spatial_serial_partition::tests::spatial_upgrade_expiry_control0_and_uninit_preserve_native_differences",
+        "sim::world::spatial_serial_partition::tests::spatial_upgrade_expiry_cross_owner_local_plan_parity",
+        "sim::world::spatial_serial_partition::tests::spatial_upgrade_expiry_flush_before_recursive_ordered",
+        "sim::world::lifecycle::pointer_expiry::local_expiry_fallback_tests::spatial_upgrade_expiry_flush_stale_batch_falls_back_ordered_without_write",
+        "sim::world::spatial_serial_partition::tests::spatial_upgrade_expiry_new_native_receiver_is_not_skipped"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "native runtime native state/phase/receiver fixtures across region ownership",
+      "expected": "29 named gates pass, 0 ignored",
+      "negative": "stale/duplicate grants, cross-owner refusal and ordered fallback",
+      "entry": "cargo test -p vera20k-sim-runtime --lib spatial_ -- --format=pretty",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-runtime-spatial.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-world-spatial",
+      "title": "Existing sim-world native storage gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::entity_store::regional_column::tests::spatial_column_real_storage_lifecycle_keeps_global_order",
+        "sim::entity_store::tests::spatial_pure_turn_stale_and_duplicate_grants_do_not_touch_rows",
+        "sim::entity_store::tests::spatial_observed_cohort_physical_dispatch_and_hysteresis",
+        "sim::entity_store::tests::spatial_observed_cohort_real_cellmap_publication",
+        "sim::entity_store::tests::spatial_dedicated_anim_expiry_exact_holders_and_refusal",
+        "sim::entity_store::tests::spatial_regional_reference_expiry_exact_handouts_and_refusal",
+        "sim::entity_store::tests::spatial_upgrade_native_columns_survive_move_remove_reuse",
+        "sim::entity_store::tests::spatial_upgrade_owner_house_not_physical_chunk",
+        "sim::entity_store::tests::spatial_upgrade_spatial_rows_preserve_new_columns",
+        "sim::entity_store::tests::spatial_upgrade_expiry_reject_stale_before_any_handout"
+      ],
+      "crate": "vera20k-sim-world",
+      "features": [
+        "test-focus",
+        "tests-sim-world"
+      ],
+      "fixture": "entity store columns/rows/cellmap/expiry fixtures",
+      "expected": "10 named gates pass, 0 ignored",
+      "negative": "stale handouts/duplicate grants/row loss regression",
+      "entry": "cargo test -p vera20k-sim-world --lib spatial_ -- --format=pretty",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-world-spatial.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-world-damage-fires",
+      "title": "Existing damage_fires sparse column gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::entity_store::tests::damage_fires_absent_reads_default_and_never_allocates_or_wakes",
+        "sim::entity_store::tests::damage_fires_clone_is_independent",
+        "sim::entity_store::tests::damage_fires_follow_replace_remove_reinsert_and_holes",
+        "sim::entity_store::tests::damage_fires_helpers_fill_clear_and_transition",
+        "sim::entity_store::tests::damage_fires_round_trip_through_the_store_without_materializing_attachments",
+        "sim::entity_store::tests::damage_fires_shift_with_out_of_order_insert",
+        "sim::entity_store::tests::damage_fires_writes_leave_other_components_untouched"
+      ],
+      "crate": "vera20k-sim-world",
+      "features": [
+        "test-focus",
+        "tests-sim-world"
+      ],
+      "fixture": "entity store sparse column round-trip/wake/replace/remove fixtures",
+      "expected": "7 named gates pass, 0 ignored",
+      "negative": "hidden writes/default materialization/state loss regression",
+      "entry": "cargo test -p vera20k-sim-world --lib damage_fires_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-world-damage-fires.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-world-voxel-recoil",
+      "title": "Existing voxel_recoil sparse column gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::entity_store::tests::voxel_recoil_clone_is_independent",
+        "sim::entity_store::tests::voxel_recoil_fire_wakes_once_and_respects_has_turret",
+        "sim::entity_store::tests::voxel_recoil_interleaved_some_and_none_and_middle_insert",
+        "sim::entity_store::tests::voxel_recoil_phobos_zeroes_then_arms_and_stock_refire_preserves_travel",
+        "sim::entity_store::tests::voxel_recoil_remove_deferred_compaction_and_reinsert",
+        "sim::entity_store::tests::voxel_recoil_replace_and_disabled_insert_stay_none",
+        "sim::entity_store::tests::voxel_recoil_round_trip_some_zeroed_some_active_and_none_without_attachments",
+        "sim::entity_store::tests::voxel_recoil_update_no_wake_at_rest_and_wake_when_moving"
+      ],
+      "crate": "vera20k-sim-world",
+      "features": [
+        "test-focus",
+        "tests-sim-world"
+      ],
+      "fixture": "entity store sparse column round-trip/wake/replace/remove fixtures",
+      "expected": "8 named gates pass, 0 ignored",
+      "negative": "hidden writes/default materialization/state loss regression",
+      "entry": "cargo test -p vera20k-sim-world --lib voxel_recoil_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-world-voxel-recoil.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-world-rocking",
+      "title": "Existing rocking sparse column gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::entity_store::tests::rocking_clone_is_independent",
+        "sim::entity_store::tests::rocking_follows_live_rows_through_holes_and_compaction",
+        "sim::entity_store::tests::rocking_interleaved_some_and_none_and_middle_insert",
+        "sim::entity_store::tests::rocking_materialising_writers_and_stored_only_angle",
+        "sim::entity_store::tests::rocking_rejected_impulse_and_ion_allocate_nothing_but_wake",
+        "sim::entity_store::tests::rocking_replace_resets_and_remove_deferred_compaction",
+        "sim::entity_store::tests::rocking_round_trip_some_default_some_active_and_none_without_attachments",
+        "sim::entity_store::tests::rocking_update_no_wake_at_rest_and_wake_when_moving",
+        "sim::entity_store::tests::rocking_update_sinking_materialises_and_returns_no_damage"
+      ],
+      "crate": "vera20k-sim-world",
+      "features": [
+        "test-focus",
+        "tests-sim-world"
+      ],
+      "fixture": "entity store sparse column round-trip/wake/replace/remove fixtures",
+      "expected": "9 named gates pass, 0 ignored",
+      "negative": "hidden writes/default materialization/state loss regression",
+      "entry": "cargo test -p vera20k-sim-world --lib rocking_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-world-rocking.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-world-berserk",
+      "title": "Existing berserk sparse column gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::entity_store::tests::berserk_apply_psychedelic_wakes_on_calm_write",
+        "sim::entity_store::tests::berserk_clone_is_independent",
+        "sim::entity_store::tests::berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets",
+        "sim::entity_store::tests::berserk_interleaved_calm_active_inactive_nonzero_and_middle_insert",
+        "sim::entity_store::tests::berserk_phobos_nonpositive_write_keeps_active_flag",
+        "sim::entity_store::tests::berserk_refresh_replaces_the_timer_and_nonpositive_active_timers_expire",
+        "sim::entity_store::tests::berserk_replace_resets_and_remove_deferred_compaction",
+        "sim::entity_store::tests::berserk_round_trip_calm_active_inactive_nonzero_without_attachments"
+      ],
+      "crate": "vera20k-sim-world",
+      "features": [
+        "test-focus",
+        "tests-sim-world"
+      ],
+      "fixture": "entity store sparse column round-trip/wake/replace/remove fixtures",
+      "expected": "8 named gates pass, 0 ignored",
+      "negative": "hidden writes/default materialization/state loss regression",
+      "entry": "cargo test -p vera20k-sim-world --lib berserk_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-world-berserk.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-pathfinding-spatial",
+      "title": "Existing pathfinding spatial gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::pathfinding::regional_plane::tests::spatial_regional_plane_partial_tiles_save_cow_and_refusal",
+        "sim::pathfinding::zone_hierarchy::tests::spatial_regional_hierarchy_rows_preserve_history_and_native_aliases",
+        "sim::pathfinding::core::core_tests::spatial_regional_hierarchy_and_live_blockers_drive_astar_across_seam",
+        "sim::pathfinding::zone_map::upgrade_tests::spatial_upgrade_zone_lazy_map_bridge_redirect_and_rebuild_layout",
+        "sim::pathfinding::zone_map::upgrade_tests::spatial_upgrade_zone_combined_preflight_keeps_both_planes_and_history"
+      ],
+      "crate": "vera20k-sim-pathfinding",
+      "features": [
+        "test-focus",
+        "tests-sim-pathfinding"
+      ],
+      "fixture": "regional plane/zone hierarchy/bridge rebuild pathfinding fixtures",
+      "expected": "5 named gates pass, 0 ignored",
+      "negative": "partial tiles/stale history/preflight refusal regression",
+      "entry": "cargo test -p vera20k-sim-pathfinding --lib spatial_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-pathfinding-spatial.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-pathfinding-wall",
+      "title": "Existing wall pathfinding gates",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::pathfinding::zone_map::history_hash_tests::wall_rebuild_reuses_only_current_bridge_destinations",
+        "sim::pathfinding::zone_map::history_hash_tests::wall_run_projects_only_queried_rows_and_keeps_each_intermediate_result"
+      ],
+      "crate": "vera20k-sim-pathfinding",
+      "features": [
+        "test-focus",
+        "tests-sim-pathfinding"
+      ],
+      "fixture": "zone history/hash wall projection fixtures",
+      "expected": "2 named gates pass, 0 ignored",
+      "negative": "missing bridge destination/over-projection regression",
+      "entry": "cargo test -p vera20k-sim-pathfinding --lib wall_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-pathfinding-wall.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-rust-play-cli-trace",
+      "title": "Existing play-cli trace ticket budget gate",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "play_cli::session::trace_ticket_budget_tests::exhausted_trace_ticket_refuses_before_admission_without_reuse"
+      ],
+      "crate": "vera20k-play-cli",
+      "features": [
+        "test-focus",
+        "tests-play-cli"
+      ],
+      "fixture": "play-cli trace ticket budget fixture",
+      "expected": "1 named gate passes, 0 ignored",
+      "negative": "ticket reuse/admission after exhaustion refused",
+      "entry": "cargo test -p vera20k-play-cli --lib trace_ticket_budget_tests",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-rust-play-cli-trace.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "baseline-cargo-check-vera20k",
+      "title": "Existing engine binary cargo check",
+      "phase": "baseline",
+      "kind": "cargo",
+      "full_test_name": [
+        "cargo::check-vera20k-bin"
+      ],
+      "crate": "vera20k",
+      "features": [],
+      "fixture": "locked engine workspace check for vera20k binary",
+      "expected": "cargo check --locked -p vera20k --bin vera20k exits 0",
+      "negative": "compile error or lock drift fails",
+      "entry": "python -m tools.cargo_run -- check --locked -p vera20k --bin vera20k",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/baseline-cargo-check-vera20k.log",
+      "required": true,
+      "depends_on": [],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "core-rust-spatial-core",
+      "title": "Standalone core contract gates (cohorts, atlas, grants, halo, transaction, terrain, runtime, migration, topology)",
+      "phase": "core",
+      "kind": "cargo",
+      "full_test_name": [
+        "access::tests::spatial_access_set_is_canonical_and_deduplicated",
+        "access::tests::spatial_grant_for_atlas_rejects_cross_owner_and_out_of_bounds_keys",
+        "access::tests::spatial_grant_rejects_foreign_and_stale_session",
+        "access::tests::spatial_work_key_preserves_repeated_native_stage_visits",
+        "halo::tests::spatial_halo_closure_lists_ordered_reasons",
+        "halo::tests::spatial_halo_invalidates_on_layout_and_object_version_change",
+        "halo::tests::spatial_halo_reader_rejects_missing_stale_and_unauthorized_keys",
+        "halo::tests::spatial_halo_requires_matching_grant_book_and_live_authorization",
+        "halo::tests::spatial_halo_validate_for_rejects_open_missing_and_unauthorized",
+        "migration::tests::spatial_migration_batch_requires_complete_side_state_and_empty_grants",
+        "migration::tests::spatial_migration_prepares_single_epoch_and_rejects_stale_or_duplicate",
+        "migration::tests::spatial_migration_rejects_wrong_logic_order_and_no_destination_space",
+        "migration::tests::spatial_migration_reports_unknown_actor_and_epoch_edges",
+        "ownership_atlas::tests::spatial_atlas_object_generations_and_epoch_overflow",
+        "ownership_atlas::tests::spatial_atlas_rejects_epoch_overflow_without_mutation",
+        "ownership_atlas::tests::spatial_atlas_single_region_and_partial_tiles",
+        "runtime::tests::spatial_runtime_poison_blocks_publish_and_retry",
+        "runtime::tests::spatial_runtime_rejects_cross_owner_write_and_stale_tick",
+        "runtime::tests::spatial_runtime_rejects_duplicate_region_including_empty_workset",
+        "runtime::tests::spatial_runtime_reverse_completion_order_same_commit_and_tick_wrap",
+        "runtime::tests::spatial_runtime_three_way_commit_requires_all_receipts_and_empty_owner",
+        "terrain_snapshot::tests::spatial_terrain_snapshot_rejects_invalid_shape_and_wrong_cell_count",
+        "terrain_snapshot::tests::spatial_terrain_snapshot_rejects_missing_or_foreign_world_identity",
+        "terrain_snapshot::tests::spatial_terrain_snapshot_rejects_shape_mismatch",
+        "terrain_snapshot::tests::spatial_terrain_snapshot_requires_real_shape_and_world_identity",
+        "tests::spatial_core_cohort_hold_and_rewind",
+        "tests::spatial_core_column_keeps_physical_rows_after_move_and_compaction",
+        "tests::spatial_core_grouped_dispatch_restores_ordinals",
+        "tests::spatial_core_plane_partial_tiles_cow_and_atomic_refusal",
+        "tests::spatial_core_receipts_fail_closed_and_require_empty_owner",
+        "topology::tests::spatial_topology_all_merge_one_then_split_with_monotonic_epoch",
+        "topology::tests::spatial_topology_config_and_epoch_overflow_are_checked",
+        "topology::tests::spatial_topology_edge_disappears_hold_then_split_at_safe_fence",
+        "topology::tests::spatial_topology_empty_limbo_metadata_and_deterministic_order",
+        "topology::tests::spatial_topology_independent_a_b_and_hard_merge_c_d",
+        "topology::tests::spatial_topology_seam_ping_pong_does_not_jitter",
+        "topology::tests::spatial_topology_split_budget_and_cooldown_are_bounded",
+        "transaction::tests::spatial_tx_preflight_refusal_preserves_native_state",
+        "transaction::tests::spatial_tx_receipt_requires_exact_workset_and_declared_writes",
+        "transaction::tests::spatial_tx_rejects_duplicate_stale_and_unprepared_work",
+        "transaction::tests::spatial_tx_write_failure_poison_no_frame_view"
+      ],
+      "crate": "vera20k-spatial-core",
+      "features": [],
+      "fixture": "standalone spatial/crates/core unit tests including new ownership atlas/access/halo/transaction/terrain snapshot/migration/runtime/topology contracts",
+      "expected": "41 named spatial_ core gates pass, 0 ignored, exit 0",
+      "negative": "stale/duplicate/cross-owner receipts, foreign/stale grants, stale halo, before-write refusal, poison no frame view, epoch overflow, topology hold/split rejection",
+      "entry": "cargo test --manifest-path spatial/crates/core/Cargo.toml --locked --offline --lib spatial_ --format=pretty",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/core-rust-spatial-core.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "runtime-gate-native-migration-retains-live-rows-and-history",
+      "title": "Runtime gate: spatial_native_migration_retains_complete_live_rows_and_history",
+      "phase": "runtime",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_native_migration_retains_complete_live_rows_and_history"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
+      "expected": "计划原生行迁移：opaque row/side records/稳定 ID/引用历史完整搬移，无 delete/recreate",
+      "negative": "跨 seam/limbo/dying/transport/air/过期地址拒绝且 source unchanged",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/runtime-gate-native-migration-retains-live-rows-and-history.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "runtime-gate-live-regions-three-way-full-frames",
+      "title": "Runtime gate: spatial_live_regions_three_way_full_frames",
+      "phase": "runtime",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_live_regions_three_way_full_frames"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
+      "expected": "计划持久区域完整原生 Tick 与 ordinary/serial/parallel 三方逐帧一致（same RNG）",
+      "negative": "首个分歧帧/字段、跨 seam interaction、至少 3 seeds/worker 1-2-4 不屏蔽",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/runtime-gate-live-regions-three-way-full-frames.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "runtime-gate-live-regions-native-concurrent-mutations",
+      "title": "Runtime gate: spatial_live_regions_execute_native_mutations_concurrently",
+      "phase": "runtime",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_live_regions_execute_native_mutations_concurrently"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
+      "expected": "计划两个真实 native owner/region 同时取得 disjoint mutable lease 并真实并发 mutation",
+      "negative": "worker=1/serial 无跨 worker overlap；禁止 sleep/假 overlap",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/runtime-gate-live-regions-native-concurrent-mutations.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "runtime-retail-air-flight-history",
+      "title": "Existing retail-gated native flight history test",
+      "phase": "runtime",
+      "kind": "cargo",
+      "full_test_name": [
+        "sim::world::jumpjet_cruise::native_tests::spatial_air_slot_receiver_native_flight_history"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "retail assets + native flight history fixture",
+      "expected": "named flight history gate passes with --ignored when retail is provided",
+      "negative": "ignored/missing test or absent retail cannot pass",
+      "entry": "cargo test -p vera20k-sim-runtime --lib --features test-focus,tests-sim-movement,tests-sim-c-g,tests-sim-combat-d-z,tests-sim-world-c-o,tests-sim-world-p-s spatial_air_slot_receiver_native_flight_history -- --ignored --format=pretty (authorized only; currently not_run)",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/runtime-retail-air-flight-history.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo",
+        "retail"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo 运行许可且未提供合法零售资产目录（需 --retail-dir 与用户明确批准）；禁止伪造零售/飞行历史证据",
+      "command": [
+        "{cargo}",
+        "test",
+        "-p",
+        "vera20k-sim-runtime",
+        "--lib",
+        "--features",
+        "test-focus,tests-sim-movement,tests-sim-c-g,tests-sim-combat-d-z,tests-sim-world-c-o,tests-sim-world-p-s",
+        "spatial_air_slot_receiver_native_flight_history",
+        "--",
+        "--ignored",
+        "--format=pretty"
+      ]
+    },
+    {
+      "id": "runtime-retail-world-three-way",
+      "title": "Existing retail three-way world gameplay chain",
+      "phase": "runtime",
+      "kind": "cargo",
+      "full_test_name": [
+        "play_cli::tests::spatial_world_retail_three_way_gameplay_chain"
+      ],
+      "crate": "vera20k-play-cli",
+      "features": [
+        "test-focus",
+        "tests-play-cli"
+      ],
+      "fixture": "legal retail building/infantry/movement chain across three modes",
+      "expected": "named three-way native gameplay chain passes with --ignored when retail is provided",
+      "negative": "missing/ignored test or absent retail cannot pass",
+      "entry": "cargo test -p vera20k-play-cli --lib --features test-focus,tests-play-cli spatial_world_retail_three_way_gameplay_chain -- --ignored --format=pretty (authorized only; currently not_run)",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/runtime-retail-world-three-way.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo",
+        "retail"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo 运行许可且未提供合法零售资产目录（需 --retail-dir 与用户明确批准）；禁止伪造零售/飞行历史证据",
+      "command": [
+        "{cargo}",
+        "test",
+        "-p",
+        "vera20k-play-cli",
+        "--lib",
+        "--features",
+        "test-focus,tests-play-cli",
+        "spatial_world_retail_three_way_gameplay_chain",
+        "--",
+        "--ignored",
+        "--format=pretty"
+      ]
+    },
+    {
+      "id": "client-rust-preview",
+      "title": "Existing native client preview freeze/restore gates",
+      "phase": "client",
+      "kind": "cargo",
+      "full_test_name": [
+        "app::match_runtime::sim_host::tests::failed_spatial_preview_blocks_all_local_gameplay_until_new_install",
+        "app::match_runtime::sim_host::tests::spatial_upgrade_preview_failed_completion_keeps_attachment_frozen",
+        "app::match_runtime::sim_host::tests::spatial_upgrade_preview_rejects_copilot_and_restores_classic_after_install"
+      ],
+      "crate": "vera20k-app-match",
+      "features": [
+        "test-focus",
+        "tests-app-match"
+      ],
+      "fixture": "spatial attachment/error/completion SimHost fixtures",
+      "expected": "3 named client preview gates pass, 0 ignored",
+      "negative": "local gameplay not frozen or Classic not restored regression",
+      "entry": "cargo test -p vera20k-app-match --lib spatial_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/client-rust-preview.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "client-rust-copilot-host",
+      "title": "Existing copilot host agreement gates",
+      "phase": "client",
+      "kind": "cargo",
+      "full_test_name": [
+        "app::match_runtime::sim_host::tests::copilot_host_manual_route_and_match_retirement",
+        "app::match_runtime::sim_host::tests::copilot_host_needs_the_rooms_agreement_on_a_lan"
+      ],
+      "crate": "vera20k-app-match",
+      "features": [
+        "test-focus",
+        "tests-app-match"
+      ],
+      "fixture": "LAN room agreement and manual route match retirement fixtures",
+      "expected": "2 named gates pass, 0 ignored",
+      "negative": "LAN room mismatch/retirement regression",
+      "entry": "cargo test -p vera20k-app-match --lib copilot_host_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/client-rust-copilot-host.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "client-rust-saved-load",
+      "title": "Existing attached/persistence saved-load refusal gate",
+      "phase": "client",
+      "kind": "cargo",
+      "full_test_name": [
+        "app::persistence::commands::spatial_saved_load_tests::spatial_upgrade_saved_load_refused_in_attached_and_error_states"
+      ],
+      "crate": "vera20k",
+      "features": [
+        "test-focus",
+        "tests-app"
+      ],
+      "fixture": "native save load refusal in attached and error states",
+      "expected": "1 named gate passes, 0 ignored",
+      "negative": "fallback to local load in attached/error regression",
+      "entry": "cargo test -p vera20k --lib spatial_upgrade_saved_load_refused",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/client-rust-saved-load.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "client-rust-dropship",
+      "title": "Existing dropship command local-fallback refusal gate",
+      "phase": "client",
+      "kind": "cargo",
+      "full_test_name": [
+        "app::input::commands::tests::spatial_upgrade_dropship_commands_do_not_fall_back_to_local"
+      ],
+      "crate": "vera20k-app-input",
+      "features": [
+        "test-focus",
+        "tests-app-input-a-c"
+      ],
+      "fixture": "dropship command input fixture in attached spatial mode",
+      "expected": "1 named gate passes, 0 ignored",
+      "negative": "dropship falling back to local authority regression",
+      "entry": "cargo test -p vera20k-app-input --lib spatial_upgrade_dropship_",
+      "implemented": true,
+      "run_status": "not_run",
+      "log_path": "logs/client-rust-dropship.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+    },
+    {
+      "id": "client-gate-remote-committed-publication-freeze",
+      "title": "Client gate: spatial_remote_committed_publication_freeze",
+      "phase": "client",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_remote_committed_publication_freeze"
+      ],
+      "crate": "vera20k-app-match",
+      "features": [
+        "test-focus",
+        "tests-app-match"
+      ],
+      "fixture": "native client attach/projection freeze fixture (planned F1)",
+      "expected": "计划远端 committed publication 在客户端 freeze 且无本地权威 Tick",
+      "negative": "断线/错误/失败握手必须保持 freeze，不得回退本地模拟",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/client-gate-remote-committed-publication-freeze.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "client-gui-native-workflow-outcome",
+      "title": "Real native GUI select/deploy/build/move/attack/outcome workflow",
+      "phase": "client",
+      "kind": "gui",
+      "full_test_name": [
+        "gui::native_mcv_deploy_build_move_attack_outcome"
+      ],
+      "crate": "vera20k",
+      "features": [],
+      "fixture": "real native desktop GUI + legal retail assets + real input/selection/sidebar/committed view trace",
+      "expected": "real native GUI MCV select/D deploy -> yard/build_options -> queue/ready-place -> mobile/movement/mining/funds -> cross-seam attack -> native win/loss; retained trace+screenshot",
+      "negative": "diagnostic HTTP/fake driver receipts/GUI_PENDING cannot substitute; no local authority fallback",
+      "entry": "未实现且未授权：真实 GUI 自动化/CUA 与 retail 资产尚未运行（F1D GUI_PENDING）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/client-gui-native-workflow-outcome.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "gui",
+        "retail"
+      ],
+      "not_run_reason": "NOT_RUN：真实原生 GUI 工作流门未实现/未获 GUI+retail 授权（F1D 仍 GUI_PENDING）；禁止伪造鼠标键盘或截图证据"
+    },
+    {
+      "id": "topology-gate-native-merge-split-ownership-epoch",
+      "title": "Dynamic merge/split ownership epoch gate",
+      "phase": "topology",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_native_merge_split_changes_ownership_epoch"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [
+        "test-focus",
+        "tests-sim-movement",
+        "tests-sim-c-g",
+        "tests-sim-combat-d-z",
+        "tests-sim-world-c-o",
+        "tests-sim-world-p-s"
+      ],
+      "fixture": "persistent region ownership epoch/hard-soft dependency/cooldown/split budget fixture (planned F5)",
+      "expected": "真实 owner transfer、epoch 单调更新、旧 lease 失效、merge->1 后 split、热点隔离与原生 hash 一致",
+      "negative": "scheduled_groups/观察图连通分量冒充 owner transfer、seam 抖动或 stale lease 写入拒绝",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/topology-gate-native-merge-split-ownership-epoch.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "scale-gate-expanded-roster-high-seat-authority",
+      "title": "Expanded roster native high-seat authority gate",
+      "phase": "scale",
+      "kind": "cargo",
+      "full_test_name": [
+        "spatial_expanded_roster_native_high_seat_authority"
+      ],
+      "crate": "vera20k-play-cli",
+      "features": [
+        "test-focus",
+        "tests-play-cli"
+      ],
+      "fixture": "opt-in expanded native roster (1 human + 0..119 AI, max 120 seats) checked seat/house/authority fixture",
+      "expected": "high seat indexes 8/31/32/63/64/119 satisfy checked authority, fog/diplomacy/funds/power/winner/save",
+      "negative": "overflow/bit wrap/truncate/alias/cross-seat command leak refused",
+      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/scale-gate-expanded-roster-high-seat-authority.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+    },
+    {
+      "id": "scale-gui-native-120-seat-match",
+      "title": "Real native 120-seat 512x512 complete match",
+      "phase": "scale",
+      "kind": "gui",
+      "full_test_name": [
+        "scale::native_120_seat_real_match_outcome"
+      ],
+      "crate": "vera20k",
+      "features": [],
+      "fixture": "512x512 continuous map, 1 human + 119 distinct real native AI houses, complete economy/combat/outcome",
+      "expected": "2/8/16/32/64/120 seat ladder with 120 real native 1+119 AI complete match outcome in real GUI",
+      "negative": "clone/dummy/spectator seats or 512x512 synthesized rows cannot certify; no match without real GUI",
+      "entry": "未实现且未授权：120 席原生实战与真实 GUI 验收未实现/未运行",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/scale-gui-native-120-seat-match.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "gui",
+        "retail",
+        "cargo"
+      ],
+      "not_run_reason": "NOT_RUN：120 席真实原生对局与 GUI 验收未实现/未获 GUI+Cargo+retail 授权；禁止以 seat fixture 或 dummy 冒充"
+    },
+    {
+      "id": "perf-matched-20k-active-units",
+      "title": "Matched 20k active native units performance gate",
+      "phase": "perf",
+      "kind": "perf",
+      "full_test_name": [
+        "perf::matched_20k_active_units_45tps_1_25x"
+      ],
+      "crate": "vera20k-sim-runtime",
+      "features": [],
+      "fixture": "same build/map/seed/rules/commands/RNG; 3k/5k/10k/15k/20k real active units, 300+ warmup and 3000 frames/60s measurement, 3 repeats",
+      "expected": "measured p50/p95/p99/max/overrun/TPS, matched >=1.25x speedup target and separate 120-seat/TPS reporting with real samples",
+      "negative": "synthetic/static/dummy rows, weakened workloads, post-hoc sample selection or unmeasured claims fail",
+      "entry": "未实现：tools/spatial_federation/bench.py 与 profile/report comparator/实测均未运行",
+      "implemented": false,
+      "run_status": "not_run",
+      "log_path": "logs/perf-matched-20k-active-units.log",
+      "required": true,
+      "depends_on": [
+        "baseline-repo-preflight"
+      ],
+      "requires": [
+        "perf",
+        "retail"
+      ],
+      "not_run_reason": "NOT_RUN：20k 性能基准未实现/未获性能与零售资产授权；未运行不得宣称任何性能或 TPS/加速比通过"
+    }
+  ]
+}

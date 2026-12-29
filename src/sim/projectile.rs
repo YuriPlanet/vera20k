@@ -54,6 +54,8 @@ pub mod coord;
 mod homing;
 pub mod launch;
 pub(crate) mod native_math;
+mod regional;
+pub use regional::{BulletRegion,BulletRegionalEvidence};
 
 use std::collections::BTreeMap;
 
@@ -1745,7 +1747,7 @@ impl ProjectileAdvanceResult {
 /// store, which notes it in a touch log.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileStore {
-    projectiles: vera20k_sim_storage::sim::dense_id_map::DenseIdMap<Projectile>,
+    projectiles: regional::BulletRows,
     /// Original process vector89DE18: enrollment order, independently of
     /// Bullet storage/Logic order. Duplicate InitScalable calls append twice.
     scalable_members: Vec<u64>,
@@ -1765,6 +1767,55 @@ pub struct ProjectileStore {
 }
 
 impl ProjectileStore {
+    pub fn enable_regional_storage(&mut self,tile:u16,parallel:bool)->bool {
+        assert!(self.detonating.is_empty(),"install during detonation");
+        self.projectiles.enable(tile,parallel)
+    }
+
+    pub fn regional_config(&self)->Option<(u16,bool)> {self.projectiles.config()}
+
+    pub fn regional_owner(&self,id:u64)->Option<BulletRegion> {self.projectiles.owner(id)}
+
+    pub fn regional_summary(&self)->Option<(usize,usize,BulletRegionalEvidence)> {
+        self.projectiles.summary()
+    }
+
+    pub fn relocate_completed_frame(&mut self)->usize {
+        assert!(self.detonating.is_empty(),"transfer during detonation");
+        let moved=self.projectiles.relocate();
+        if moved!=0 {
+            let (_,_,stats)=self.regional_summary().unwrap();
+            log::info!("spatial_bullet_transfer moved={} cumulative={} actual_rows=true frame_boundary=true",moved,stats.transfers);
+        }
+        moved
+    }
+
+    pub fn commit_owned_pure_flights(&mut self,updates:Vec<(u64,Projectile)>) {
+        self.commit_owned_pure_flights_with_cohorts(updates,
+            &mut crate::sim::regional_cohorts::RegionalCohortSchedule::default());
+    }
+
+    pub fn commit_owned_pure_flights_with_cohorts(&mut self,updates:Vec<(u64,Projectile)>,
+        cohorts:&mut crate::sim::regional_cohorts::RegionalCohortSchedule) {
+        if self.regional_summary().is_none() {
+            for (id,p) in updates {self.commit_pure_flight(id,p);}
+            return;
+        }
+        // Preserve native handling of missing/duplicate IDs, if any.
+        let mut seen=std::collections::BTreeSet::new();
+        if updates.iter().any(|(id,_)|!seen.insert(*id) || self.get(*id).is_none()) {
+            for (id,p) in updates {self.commit_pure_flight(id,p);}
+            return;
+        }
+        let stored=self.len();
+        for (id,p) in &updates {
+            if self.get(*id).unwrap().expiry_names()!=p.expiry_names() {
+                self.touched.note(*id,stored);
+            }
+        }
+        self.projectiles.publish(updates,cohorts);
+    }
+
     /// Marks `id` as detonating until the matching [`Self::end_detonation`].
     pub fn begin_detonation(&mut self, id: u64) {
         self.detonating.push(id);

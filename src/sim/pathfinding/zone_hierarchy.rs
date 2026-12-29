@@ -13,6 +13,7 @@ use std::sync::{Arc, PoisonError};
 use crate::util::sync::RwLock;
 
 use super::passability;
+use super::regional_plane::RegionalPlane;
 use super::zone_map::{ZONE_INVALID, ZoneId};
 use crate::rules::locomotor_type::MovementZone;
 use crate::util::lookup_hash::LookupMap;
@@ -460,7 +461,7 @@ impl<'de> serde::Deserialize<'de> for FlatEdges {
 pub struct ZoneLevelGraph {
     records: Vec<Option<ZoneRecord>>,
     edges: FlatEdges,
-    cell_zone_ids: Vec<ZoneId>,
+    cell_zone_ids: RegionalPlane<ZoneId>,
     /// Native Map+70 also has addressable slots beyond our terrain rectangle.
     /// Original5824A0 can fill these and walk through them into represented
     /// cells. Store only their nonzero IDs; represented cells have one owner.
@@ -479,7 +480,7 @@ impl ZoneLevelGraph {
         Self {
             records: vec![None; slots],
             edges: FlatEdges::with_slots(slots),
-            cell_zone_ids: Vec::new(),
+            cell_zone_ids: Vec::new().into(),
             native_padding_zone_ids: BTreeMap::new(),
             width: 0,
             height: 0,
@@ -493,7 +494,7 @@ impl ZoneLevelGraph {
         height: u16,
     ) -> Self {
         debug_assert_eq!(cell_zone_ids.len(), width as usize * height as usize);
-        self.cell_zone_ids = cell_zone_ids;
+        self.cell_zone_ids = cell_zone_ids.into();
         self.width = width;
         self.height = height;
         self
@@ -614,9 +615,27 @@ impl ZoneLevelGraph {
         self.cell_zone_ids.get(idx).copied().unwrap_or(ZONE_INVALID)
     }
 
-    pub fn cell_zone_ids(&self) -> &[ZoneId] {
-        &self.cell_zone_ids
+    /// Canonical diagnostics/save projection. Live path reads use the physical rows.
+    pub fn cell_zone_ids(&self) -> std::borrow::Cow<'_, [ZoneId]> {
+        self.cell_zone_ids.canonical()
     }
+
+    pub(super) fn dense_zone_ids(&self) -> Option<&[ZoneId]> {
+        self.cell_zone_ids.dense()
+    }
+
+    pub(super) fn zone_at_index(&self, index: usize) -> ZoneId {
+        self.cell_zone_ids[index]
+    }
+
+    pub(super) fn set_zone_at_index(&mut self, index: usize, zone: ZoneId) {
+        self.cell_zone_ids[index] = zone;
+    }
+
+    pub fn regional_zone_rows(&self) -> Option<(usize, usize)> {
+        self.cell_zone_ids.summary()
+    }
+
 
     /// Original56D3F0 packed linear lookup, used by5851B0 and42C900's
     /// projected hierarchy endpoints. Padding can hold live IDs after5824A0;
@@ -627,12 +646,10 @@ impl ZoneLevelGraph {
         source_size: Option<(i32, i32)>,
     ) -> Option<ZoneId> {
         let Some(size) = source_size else {
-            return super::zone_build::bridge_endpoint_base_zone(
-                &self.cell_zone_ids,
-                self.width,
-                None,
-                coord,
-            );
+            // Preserve the legacy linear alias semantics without flattening.
+            return self.cell_zone_ids.get(
+                usize::from(coord.1) * usize::from(self.width) + usize::from(coord.0),
+            ).copied();
         };
         let (x, y) =
             super::zone_build::native_zone_grid_position(size, (coord.0 as i16, coord.1 as i16))?;
@@ -671,10 +688,6 @@ impl ZoneLevelGraph {
         Some(())
     }
 
-    pub fn cell_zone_ids_mut(&mut self) -> &mut [ZoneId] {
-        &mut self.cell_zone_ids
-    }
-
     pub fn native_padding_zone(&self, index: usize) -> ZoneId {
         self.native_padding_zone_ids
             .get(&index)
@@ -702,6 +715,20 @@ pub struct ZoneHierarchy {
 impl ZoneHierarchy {
     pub(super) fn uses_wide_ids(&self) -> bool {
         self.levels.iter().any(ZoneLevelGraph::uses_wide_ids)
+    }
+
+    /// All three represented planes must be compatible before changing any.
+    /// Native padding, record IDs and edge lists remain coordinator-owned.
+    pub(super) fn enable_regional_zone_rows(&mut self, width: u16, height: u16, tile: u16) -> bool {
+        if !self.levels.iter().all(|graph| (graph.width, graph.height) == (width, height)
+            && graph.cell_zone_ids.can_enable(width, height, tile)) {
+            return false;
+        }
+        let mut changed = false;
+        for graph in &mut self.levels {
+            changed |= graph.cell_zone_ids.enable(width, height, tile);
+        }
+        changed
     }
 
     pub fn saved_levels(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
@@ -789,9 +816,12 @@ impl ZoneHierarchy {
                     edge.flag.hash(hasher);
                 }
             }
-            crate::util::state_hasher::hash_records(&graph.cell_zone_ids, hasher, |id| {
-                id.to_le_bytes()
-            });
+            if let Some(dense) = graph.dense_zone_ids() {
+                crate::util::state_hasher::hash_records(dense, hasher, |id| id.to_le_bytes());
+            } else {
+                crate::util::state_hasher::hash_record_iter(graph.cell_zone_ids.len(),
+                    graph.cell_zone_ids.iter(), hasher, |id| id.to_le_bytes());
+            }
             (graph.native_padding_zone_ids.len() as u64).hash(hasher);
             for (index, id) in &graph.native_padding_zone_ids {
                 (*index as u64).hash(hasher);
@@ -1721,6 +1751,51 @@ fn reconstruct_zone_path(nodes: &[PrecheckNode], goal: u32) -> Vec<ZoneId> {
 #[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spatial_regional_hierarchy_rows_preserve_history_and_native_aliases() {
+        use crate::util::save_codec::{deserialize, serialize};
+        use std::hash::Hasher;
+        let (w, h) = (19u16, 11u16);
+        let ids: Vec<ZoneId> = (0..209).map(|i| 1 + (i % 2) as ZoneId).collect();
+        let mut graph = ZoneLevelGraph::new(2).with_cell_zone_ids(ids, w, h);
+        graph.set_record(ZoneRecord::new(1, 0, 0));
+        graph.set_record(ZoneRecord::new(2, 0, 0));
+        graph.push_edge(1, ZoneEdgeRecord::new(2, 1));
+        graph.push_edge(1, ZoneEdgeRecord::new(2, 0));
+        graph.set_native_padding_zone(300, 1);
+        let mut dense = ZoneHierarchy::new(graph.clone(), graph.clone(), graph);
+        let mut regional = dense.clone();
+        assert!(!regional.enable_regional_zone_rows(w - 1, h, 8));
+        assert!(regional.saved_levels().iter().all(|g| g.regional_zone_rows().is_none()));
+        assert!(regional.enable_regional_zone_rows(w, h, 8));
+        assert!(regional.saved_levels().iter().all(|g| g.regional_zone_rows() == Some((6, 209))));
+        assert!(!regional.enable_regional_zone_rows(w, h, 16));
+        let hash = |hierarchy: &ZoneHierarchy| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            hierarchy.fold_history_hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&regional), hash(&dense));
+        assert_eq!(serialize(regional.saved_levels()).unwrap(), serialize(dense.saved_levels()).unwrap());
+        let old = regional.clone();
+        for hierarchy in [&mut dense, &mut regional] {
+            let level = &mut hierarchy.levels_mut()[0];
+            level.set_zone_at(8, 4, 0);
+            level.set_zone_at_index(208, 0);
+            level.set_native_padding_zone(300, 2);
+            level.remove_first_edge_to(1, 2);
+        }
+        assert_eq!(old.saved_levels()[0].zone_at(8, 4), 1);
+        assert_eq!(old.saved_levels()[0].edges(1).len(), 2);
+        assert_eq!(regional.saved_levels()[0].native_zone_at((19, 0), None), dense.saved_levels()[0].native_zone_at((19, 0), None));
+        assert_eq!(hash(&regional), hash(&dense));
+        let wire = serialize(dense.saved_levels()).unwrap();
+        assert_eq!(serialize(regional.saved_levels()).unwrap(), wire);
+        let restored: [ZoneLevelGraph; ZONE_PRECHECK_LEVELS] = deserialize(&wire).unwrap();
+        assert!(restored.iter().all(|g| g.regional_zone_rows().is_none()));
+        assert_eq!(serialize(&restored).unwrap(), wire);
+    }
 
     fn fixture_hierarchy() -> ZoneHierarchy {
         let mut level2 = ZoneLevelGraph::new(2);

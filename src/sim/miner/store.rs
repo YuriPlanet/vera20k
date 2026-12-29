@@ -19,6 +19,16 @@ pub struct MinerStore {
 }
 
 impl MinerStore {
+    pub(crate) fn reconcile_regions(&mut self,entities:&crate::sim::entity_store::EntityStore)->usize {
+        self.records.reconcile_regions(|id|entities.regional_owner(id))
+    }
+    pub(crate) fn regional_summary(&self)->Option<(usize,usize,usize,u64)> {
+        self.records.regional_summary()
+    }
+    pub(crate) fn physical_owner(&self,id:u64)->Option<Option<(u16,u16)>> {
+        self.records.physical_owner(id)
+    }
+
     pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = (u64, &Miner)> {
         self.records.iter()
     }
@@ -101,7 +111,8 @@ impl ObjectSubstrate {
         id: u64,
         update: impl FnOnce(&mut Miner) -> T,
     ) -> Option<T> {
-        let result = update(self.miners.records.get_mut(id)?);
+        let owner=self.entities.regional_owner(id);
+        let result = update(self.miners.records.get_owned_mut(id,owner)?);
         self.entities.wake(id);
         Some(result)
     }
@@ -142,7 +153,7 @@ impl ObjectSubstrate {
             self.install_miner_record(id, miner);
             return;
         }
-        let Some(miner) = self.miners.records.get_mut(id) else {
+        let Some(miner) = self.miners.records.get_owned_mut(id,self.entities.regional_owner(id)) else {
             return;
         };
         miner.rebind_type(kind, object);

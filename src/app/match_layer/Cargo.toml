@@ -91,6 +91,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+# Local diagnostic spatial client, with redirects and environment proxies disabled.
+ureq = { version = "3.5", default-features = false, features = ["json"] }
+
 [dev-dependencies]
 vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
 vera20k-net = { path = "../../net", features = ["test-support"] }

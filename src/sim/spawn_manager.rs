@@ -148,6 +148,16 @@ pub(crate) fn count_launched_missiles(
 }
 
 impl SpawnManagerStore {
+    pub(crate) fn reconcile_regions(&mut self,entities:&crate::sim::entity_store::EntityStore)->usize {
+        self.records.reconcile_regions(|id|entities.regional_owner(id))
+    }
+    pub(crate) fn regional_summary(&self)->Option<(usize,usize,usize,u64)> {
+        self.records.regional_summary()
+    }
+    pub(crate) fn physical_owner(&self,id:u64)->Option<Option<(u16,u16)>> {
+        self.records.physical_owner(id)
+    }
+
     /// Restart only the managers this store owns. Their links are unchanged.
     pub(crate) fn restart_after_player_load(&mut self, frame: i32) {
         for manager in self.records.values_mut() {
@@ -209,7 +219,8 @@ impl ObjectSubstrate {
         if let Some(entity) = self.entities.get_mut(owner) {
             let _ = entity.note_names();
         }
-        self.spawn_managers.update(owner, update)
+        let region=self.entities.regional_owner(owner);
+        self.spawn_managers.records.get_owned_mut(owner,region).map(update)
     }
 
     pub(crate) fn clear_spawn_manager_target(&mut self, owner: u64) {
@@ -247,8 +258,8 @@ impl ObjectSubstrate {
         }
         self.spawn_managers
             .records
-            .get_mut(owner)
-            .expect("a spawn manager keeps its owner for the call")
+            .get_owned_mut(owner,self.entities.regional_owner(owner))
+            .expect("a spawn manager keeps its physical owner for the call")
     }
 
     /// Free the pool slot of an aircraft that is leaving storage. The slot

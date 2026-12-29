@@ -23,9 +23,17 @@ impl Simulation {
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
             let post_view = self.actor_view(rules, dummy, object_ctx.overlay_registry, false);
-            crate::sim::combat::parallel_fire::compute_post_move_and_turn_batch_into(
-                &post_view, candidates, changes,
-            );
+            if let Some(config) = self.spatial_compute_config() {
+                let report = crate::sim::combat::parallel_fire::compute_post_move_and_turn_spatial_into(
+                    &post_view, candidates, changes, config,
+                );
+                crate::sim::world::spatial_compute::record(config, self.session.binary_frame(),
+                    crate::sim::world::spatial_compute::Phase::Combat, report);
+            } else {
+                crate::sim::combat::parallel_fire::compute_post_move_and_turn_batch_into(
+                    &post_view, candidates, changes,
+                );
+            }
         }
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);

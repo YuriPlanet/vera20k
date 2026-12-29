@@ -3669,6 +3669,13 @@ pub(crate) fn commit_projectiles(
     for request in detonations {
         let current = world.projectiles.current_detonation(*request);
         let detonation = &current;
+        #[cfg(all(test,tests_sim_world_p_s))]
+        if let Some(mode)=crate::sim::world::spatial_compute::native_flight_trace_mode_for_test() {
+            eprintln!("spatial_flight_native_impact mode={} frame={} bullet={} source={} target={:?} impact={:?} reason={:?} represented={}",
+                mode.label(),world.session.binary_frame(),detonation.projectile_id,detonation.source_id,
+                detonation.target,detonation.impact,detonation.reason,
+                world.projectiles.get(detonation.projectile_id).is_some());
+        }
         let Some(warhead) = world
             .interner
             .warhead_type(detonation.payload.warhead, rules)

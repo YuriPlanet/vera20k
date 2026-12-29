@@ -352,3 +352,32 @@ mod unit_presentation_tests;
 mod wall_sale_tests;
 #[path = "world_tests/weapons_and_waves_tests.rs"]
 mod weapons_and_waves_tests;
+
+#[cfg(tests_sim_world_t_z)]
+#[test]
+fn spatial_preview_rows_keep_identity_without_logic_membership() {
+    let rules = combat_test_rules();
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("Preview");
+    sim.register_house(crate::sim::house_state::HouseState::new(owner, 0, None, true, 0, 10));
+    sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+    let row = SpatialDrawActor { id: u64::MAX - 1, owner_key: "ServerHome", owned: true,
+        type_name: "AMCV", category: EntityCategory::Unit, cell: (3, 4),
+        world: [896, 1152, 0], level: 0, facing: 0x1234, health: 200 };
+    sim.replace_spatial_draw_actors(&[row], &rules).unwrap();
+    let id = u64::MAX - 1;
+    let actor = sim.entities().get(id).unwrap();
+    assert_eq!(actor.owner(), owner);
+    assert_eq!((actor.position.rx(), actor.position.ry()), (3, 4));
+    assert_eq!(sim.entities().body_facing_current(id, 0), Some(0x1234));
+    assert!(!sim.in_logic_vector(id));
+    assert_eq!(sim.session().tick(), 0);
+    let invalid = SpatialDrawActor { id: 77, owner_key: "unknown", owned: false,
+        type_name: "AMCV", category: EntityCategory::Unit, cell: (3, 4),
+        world: [896, 1152, 0], level: 0, facing: 0, health: 200 };
+    assert!(sim.replace_spatial_draw_actors(&[invalid], &rules).is_err());
+    assert!(sim.entities().get(id).is_some());
+    sim.replace_spatial_draw_actors(&[], &rules).unwrap();
+    assert!(sim.entities().get(id).is_none());
+    assert!(sim.logic_order().is_empty());
+}

@@ -438,6 +438,13 @@ pub(crate) fn admit_fired_bullet(
     );
     let spawn = delivery.spawn(&world.substrate.entities, rules, projectile_type, bullet);
     world.admit_projectile(bullet_id, spawn);
+    #[cfg(all(test,tests_sim_world_p_s))]
+    if let Some(mode)=crate::sim::world::spatial_compute::native_flight_trace_mode_for_test() {
+        eprintln!("spatial_flight_native_admit mode={} frame={} bullet={} source={} target={:?} origin={:?} aim={:?} velocity={:?} speed={} inviso={} ranged={} represented={}",
+            mode.label(),world.session.binary_frame(),bullet_id,spawn.source_id,spawn.target,
+            spawn.origin,spawn.initial_target_position,spawn.velocity,spawn.speed_leptons_per_frame,
+            delivery.inviso,spawn.ranged_fuse,world.projectiles.get(bullet_id).is_some());
+    }
     if let Some(sw_type) = bullet.ares_nuke_sw {
         world.projectiles.set_ares_nuke_sw(bullet_id, Some(sw_type));
     }

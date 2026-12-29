@@ -346,6 +346,18 @@ fn enter_open_topped(call_follow_ups: &mut CallFollowUps, passenger: u64) {
     call_follow_ups.push(CallFollowUp::OpenToppedLogic { id: passenger });
 }
 
+/// The raw hold owner only. Native caller ordering and all subsequent
+/// placement, sound, gunner, radio and recursive lifecycle remain untouched.
+pub(crate) fn native_passenger_role_mut(
+    entities: &mut crate::sim::entity_store::EntityStore, id: u64,
+) -> Option<&mut PassengerRole> {
+    if entities.regional_storage_enabled() {
+        let address = entities.regional_address(id)?;
+        return entities.regional_passenger_role_mut(address, address.region());
+    }
+    entities.get_mut(id).map(|entity| entity.passenger_role_mut())
+}
+
 /// CargoClass::AddPassenger4733A0 after its Limbo of the supplied head, which
 /// each world caller makes first (`techno_limbo_with_context`; none for an
 /// empty chain): attach the head's existing member chain without count/size
@@ -362,13 +374,13 @@ pub(crate) fn add_cargo_passenger_chain(
     if head_first.is_empty() {
         return true;
     }
-    let Some(transport) = entities.get_mut(transport_id) else {
+    let Some(role) = native_passenger_role_mut(entities, transport_id) else {
         return false;
     };
     // Every native Techno has CargoClass even when Type.Passengers is0.
     // Make its empty hold at the first raw Cargo attach; ordinary
     // capacity admission remains a caller policy.
-    let cargo = transport.passenger_role_mut().ensure_hold();
+    let cargo = role.ensure_hold();
     // The existing size cache belongs to Cargo as well: ordinary callers
     // supply their admitted type size; retries retain the popped size.
     // Native quantity is the chain length, not its configured capacity.
@@ -387,6 +399,17 @@ pub(crate) fn add_cargo_members(
     transport_id: u64,
     head_first: &[(u64, f64)],
 ) -> bool {
+    if !head_first.is_empty()
+        && let Some(carrier) = entities.regional_address(transport_id)
+        && let Some(members) = head_first.iter().map(|&(id, size)|
+            entities.regional_address(id).map(|address| (address, size))
+        ).collect::<Option<Vec<_>>>()
+        && entities.publish_regional_cargo_attach(carrier, &members)
+    {
+        return true;
+    }
+    // Preserve the original unconditional chain semantics, including any
+    // unusual duplicate/missing member, via the synchronous native lane.
     if !add_cargo_passenger_chain(entities, transport_id, head_first) {
         return false;
     }
@@ -1346,11 +1369,18 @@ pub(crate) fn pop_cargo_head(
     entities: &mut crate::sim::entity_store::EntityStore,
     transport_id: u64,
 ) -> Option<u64> {
-    entities
-        .get_mut(transport_id)
-        .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+    pop_cargo_head_with_size(entities, transport_id).map(|(id, _)| id)
+}
+
+/// Same native Cargo pop, retaining exact recorded size for a caller's
+/// retry or later callback. The caller still completes each recursive
+/// departure/destruction before requesting the next head.
+pub(crate) fn pop_cargo_head_with_size(
+    entities: &mut crate::sim::entity_store::EntityStore, transport_id: u64,
+) -> Option<(u64, f64)> {
+    native_passenger_role_mut(entities, transport_id)
+        .and_then(|role| role.cargo_mut())
         .and_then(|cargo| cargo.unload_first())
-        .map(|(id, _)| id)
 }
 
 /// Gunner caller dispatch to UnitClass +4D8 (7464E0). RemoveGunner always
@@ -1377,10 +1407,8 @@ pub(crate) fn remove_cargo_passenger(
     effects: &mut FrameEffects<'_>,
 ) {
     if let Some(id) = passenger
-        && let Some(cargo) = substrate
-            .entities
-            .get_mut(transport_id)
-            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+        && let Some(cargo) = native_passenger_role_mut(&mut substrate.entities, transport_id)
+            .and_then(|role| role.cargo_mut())
     {
         cargo.disembark(id);
     }
@@ -1669,6 +1697,13 @@ pub(crate) fn open_topped_riders_follow(
         return;
     }
     let (riders, position) = (cargo.passengers().to_vec(), transport.position);
+    if let Some(carrier) = entities.regional_address(transport_id)
+        && let Some(addresses) = riders.iter().map(|&id| entities.regional_address(id))
+            .collect::<Option<Vec<_>>>()
+        && entities.publish_regional_rider_follow(carrier, &addresses)
+    {
+        return;
+    }
     for rider in riders {
         if let Some(entity) = entities.get_mut(rider) {
             entity.position.copy_from(position);

@@ -589,6 +589,24 @@ pub fn place_ready_building_at_cell(
     type_id: &str,
     cursor_cell: (u16, u16),
 ) -> Option<Option<u64>> {
+    if bus.sim_runtime.spatial_preview_active() {
+        let product = input.building_placement_product()?;
+        let origin = bus.sim_runtime.runtime().and_then(|runtime|
+            runtime.resources.rules.object(type_id)
+                .map(|object| object.foundation.placement_origin_at_cursor(cursor_cell)))?;
+        match bus.sim_runtime.submit_spatial_held_place(type_id, product, origin) {
+            Ok(()) => {
+                // Only client submission, not a completed placement.
+                // No local saved foundation/Factory mutation. A refusal can
+                // be retried by re-arming from a new verified Ready header.
+                input.clear_building_placement();
+                log::info!("spatial held placement submitted: product={product} type={type_id} origin={origin:?}");
+            }
+            Err(error) => log::info!("spatial held placement not submitted: {error}"),
+        }
+        // The ordinary caller's local ready-building cleanup must not run.
+        return None;
+    }
     // The original producer refuses a null current product and uses the
     // issuer captured by ManualPlace, rather than choosing a House again.
     let issuer = input.building_placement_issuer()?;
@@ -1408,6 +1426,17 @@ impl<'a> CommandBus<'a> {
     }
 
     pub fn schedule(&mut self, sounds: &mut UiSounds, owner: &str, payload: Command) {
+        if self.sim_runtime.spatial_preview_active() {
+            // The attached client owns presentation only. Translate its native
+            // command to the bounded wire order and let the server admit it;
+            // never fall through to the local simulation's command queue.
+            if let Err(message) = self.sim_runtime.submit_spatial_order(&payload) {
+                log::warn!("spatial order was not submitted: {message}");
+                let mut ctx = self.message_ctx();
+                super::messages::post_command_backpressure(&mut ctx, sounds);
+            }
+            return;
+        }
         if self.try_schedule(owner, payload).is_none()
             && self
                 .sim_runtime
@@ -2164,6 +2193,143 @@ mod tests {
                 .is_empty(),
             "accepted upgrade placement must queue a placement command"
         );
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn spatial_upgrade_dropship_commands_do_not_fall_back_to_local() {
+        use crate::app::input::messages::MessageEnv;
+        use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
+        use crate::app::match_runtime::spatial_io::{Completion, SpatialIo};
+        use crate::app::presentation::sidebar_surface::MessageLaneView;
+        use crate::app::shell_rules::{RulesSource, ShellRules};
+        use crate::app::ui_sound::UiSounds;
+        use crate::sim::runtime::SimRuntime;
+        use crate::util::save_codec;
+        use std::sync::Arc;
+
+        fn fresh_host() -> SimHost {
+            let mut sim = Simulation::with_seed(13);
+            let owner = sim.intern("Americans");
+            sim.houses_mut_for_test()
+                .register(HouseState::new(owner, 0, None, true, 1000, 10));
+            sim.session_mut_for_test()
+                .set_current_house_for_test(Some(owner));
+            let mut host = SimHost::without_drivers_for_test();
+            host.install(Some(SimRuntime::from_simulation(sim)));
+            host
+        }
+
+        let payloads = [
+            Command::DropshipLoadout {
+                picks: vec![0, 1],
+                base: vec![0, 1],
+            },
+            Command::DropshipDraft {
+                picks: vec![0, 1],
+                base: vec![0, 1],
+            },
+        ];
+
+        // Control: the same payloads are admitted and encoded through the
+        // ordinary local scheduling path when no spatial preview is active.
+        let mut local_host = fresh_host();
+        for payload in &payloads {
+            assert!(
+                super::try_schedule_command(
+                    &mut local_host,
+                    &Default::default(),
+                    None,
+                    "Americans",
+                    payload.clone(),
+                )
+                .is_some(),
+                "ordinary local scheduling must accept this dropship payload"
+            );
+        }
+        assert_eq!(
+            local_host
+                .runtime()
+                .unwrap()
+                .simulation
+                .pending_command_snapshot()
+                .len(),
+            payloads.len()
+        );
+
+        // Attached and failed preview states both own presentation only. A
+        // supported order goes to the server; an unsupported dropship order
+        // must be refused with backpressure and never queued on the local sim.
+        for attached in [true, false] {
+            let mut host = fresh_host();
+            if attached {
+                let io = SpatialIo::spawn_for_test(
+                    |_| Completion::Failed {
+                        message: "fixture idle".into(),
+                        uncertain_order: false,
+                    },
+                    Arc::new(|| {}),
+                )
+                .unwrap();
+                host.begin_spatial_preview_for_test(Ok(io)).unwrap();
+            } else {
+                assert!(host.begin_spatial_preview(Err("connection lost".into())).is_err());
+            }
+            assert!(host.spatial_preview_active());
+            let hash = host.runtime().unwrap().simulation.state_hash();
+            let tick = host.runtime().unwrap().simulation.session().tick();
+            let session =
+                save_codec::serialize(host.runtime().unwrap().simulation.session()).unwrap();
+            let generation = host.world_generation();
+
+            let mut messages = Default::default();
+            let mut sounds = UiSounds::default();
+            let mut bus = super::CommandBus {
+                sim_runtime: &mut host,
+                match_diagnostics: &Default::default(),
+                live_network: None,
+                messages: &mut messages,
+                message_env: MessageEnv {
+                    bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+                    rules_source: RulesSource::MatchThenShell,
+                    shell_rules: &ShellRules::new(None),
+                    house_colors: &Default::default(),
+                    now_ms: 0,
+                    replay_playback: false,
+                    lane: MessageLaneView {
+                        x: 0,
+                        y: 0,
+                        width: 640,
+                        typing: false,
+                    },
+                    detailed_eva_text: false,
+                    campaign_faction_colors: false,
+                    chat_box: None,
+                    chat_box_top_left: Default::default(),
+                },
+            };
+            for payload in &payloads {
+                bus.schedule(&mut sounds, "Americans", payload.clone());
+            }
+            assert!(
+                bus.sim_runtime
+                    .runtime()
+                    .unwrap()
+                    .simulation
+                    .pending_command_snapshot()
+                    .is_empty(),
+                "spatial preview must not queue dropship commands locally"
+            );
+            assert!(bus.sim_runtime.write_sim(SimWrite::Command).is_none());
+            let runtime = bus.sim_runtime.runtime().unwrap();
+            assert_eq!(runtime.simulation.state_hash(), hash);
+            assert_eq!(runtime.simulation.session().tick(), tick);
+            assert_eq!(
+                save_codec::serialize(runtime.simulation.session()).unwrap(),
+                session
+            );
+            assert_eq!(bus.sim_runtime.world_generation(), generation);
+        }
     }
 
     #[test]

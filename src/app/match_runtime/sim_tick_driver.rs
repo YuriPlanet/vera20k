@@ -890,6 +890,7 @@ pub(crate) fn main_tick_owns_audio_pump(
     match_state: &MatchState,
     simulation_allowed: bool,
 ) -> bool {
+    if match_state.sim_runtime.spatial_preview_active() { return false; }
     audio_pump_follows_main_tick(
         match_state.session_mode(),
         *screen == GameScreen::InGame
@@ -976,12 +977,93 @@ pub(crate) fn advance_in_game_runtime_exact_step(
     Ok(receipt)
 }
 
+// Opt-in developer preview, not the Federation playable client. The local
+// scenario only supplies native terrain/rules/art. Even a failed attach
+// cannot return to the ordinary simulation path during this scenario.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn service_spatial_preview(state: &mut AppState) -> bool {
+    use crate::app::match_runtime::{spatial_connection::Connection, spatial_replica::{ExpectedWorld, Rect}};
+    let active = state.match_state.sim_runtime.spatial_preview_active();
+    if !active {
+        let addr = std::env::var_os("VERA20K_SPATIAL_PREVIEW_ADDR");
+        let token = std::env::var_os("VERA20K_SPATIAL_PREVIEW_TOKEN");
+        if addr.is_none() && token.is_none() { return false; }
+        if !matches!(state.match_state.session_mode(), crate::app::match_runtime::session::SessionMode::Skirmish)
+            || state.match_state.live_network.is_some() || state.match_state.match_diagnostics.is_replay_playback() {
+            return false;
+        }
+        if !state.match_state.sim_runtime.is_installed() { return true; }
+        let connection = (|| -> Result<Connection, String> {
+            let address = addr.and_then(|a| a.into_string().ok()).ok_or("missing preview address")?
+                .parse().map_err(|_| "invalid preview address")?;
+            let token = token.and_then(|a| a.into_string().ok()).ok_or("missing preview token")?;
+            let source = match state.match_state.map_meta.source() {
+                Some(crate::map::source::LoadedMapSource::Loose { source_sha256, .. })
+                | Some(crate::map::source::LoadedMapSource::Mix { source_sha256, .. })
+                | Some(crate::map::source::LoadedMapSource::Bundled { source_sha256, .. }) => source_sha256.clone(),
+                _ => return Err("preview requires a locally identified authored map".into()),
+            };
+            let rt = state.match_state.sim_runtime.home_runtime().ok_or("missing preview world")?;
+            let terrain = rt.simulation.resolved_terrain().ok_or("missing preview terrain")?;
+            Connection::new(address, &token, ExpectedWorld { map_source_sha256: source,
+                rules_hash: format!("{:016x}", rt.resources.rules.simulation_config_hash()),
+                width: terrain.width(), height: terrain.height() })
+        })();
+        state.match_state.control.set_sandbox_full_visibility(false);
+        if let Err(error) = state.match_state.sim_runtime.begin_spatial_preview(connection) {
+            log::error!("spatial preview start failed: {error}");
+            crate::app::system_dialog::report_spatial_preview_failure(&error);
+        }
+    }
+    let dims = state.match_state.sim_runtime.runtime().and_then(|rt| rt.simulation.resolved_terrain())
+        .map(|terrain| (terrain.width(), terrain.height()));
+    if let Some((w,h)) = dims {
+        let screen = state.frontend.chrome.screen();
+        let (x,y) = crate::app::input::camera::screen_point_to_world_cell(&state.match_state.input,
+            &state.match_state.sim_runtime, state.renderer.render_width(screen) as f32 * 0.5,
+            state.renderer.render_height(screen) as f32 * 0.5);
+        // Spatial mode returns before the ordinary Logic driver. Refresh the
+        // latest cursor desire here as well, then consume any completed query
+        // into the existing native foundation drawing input.
+        let refresh_hover = |state: &mut AppState| {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.chrome.shell_route(), state.frontend.chrome.screen());
+            let (input, world) = state.match_state.camera_mut();
+            update_building_placement_preview(
+                &state.platform, &state.renderer, state.frontend.chrome.screen(),
+                input, world, rules_source, &state.shell_rules, &state.settings,
+                FoundationCentre::Tactical,
+            );
+        };
+        let had_preview = state.match_state.input.building_placement_preview().is_some();
+        refresh_hover(state);
+        if had_preview && state.match_state.input.building_placement_preview().is_none() {
+            state.platform.window.request_redraw();
+        }
+        match state.match_state.sim_runtime.service_spatial_preview(Rect::centered(x,y,w,h)) {
+            Ok(true) => {
+                refresh_hover(state);
+                state.platform.window.request_redraw();
+            }
+            Ok(false) => {},
+            Err(error) => {
+                state.match_state.input.clear_building_placement_preview();
+                log::error!("spatial preview stopped: {error}");
+                crate::app::system_dialog::report_spatial_preview_failure(&error);
+            },
+        }
+    }
+    true
+}
+
 fn advance_in_game_runtime_mode(
     state: &mut AppState,
     mode: RuntimeAdvanceMode,
     startup_admitted: bool,
     main_tick_pumps_audio: bool,
 ) -> bool {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if service_spatial_preview(state) { return false; }
     let replaying = state.match_state.match_diagnostics.is_replay_playback();
     state
         .match_state

@@ -11,6 +11,8 @@ mod blockers;
 pub use blockers::{BlockerNeighborCounts, BlockerSource, BlockerView};
 
 // Core A* algorithm, PathGrid, PathCell
+mod regional_plane;
+pub use regional_plane::NavigationPlaneReport;
 mod core;
 // Search scratch shared by the cell A* and the zone precheck
 mod search_table;

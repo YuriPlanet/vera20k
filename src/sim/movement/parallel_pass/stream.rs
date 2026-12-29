@@ -387,6 +387,33 @@ impl MovementScratch {
         });
     }
 
+    pub(super) fn build_spatial_into(
+        &mut self,
+        candidates: &[super::MoveCandidate],
+        dummy: &SharedCellDummy,
+        config: crate::sim::world::spatial_compute::ComputeConfig,
+        schedule: &crate::sim::entity_store::RegionalCohortSchedule,
+        tile_of: impl Fn(usize) -> Option<(u16, u16)>,
+        compute: impl Fn(usize) -> Decision + Sync,
+    ) -> crate::sim::world::spatial_compute::PlanReport {
+        let (decisions, report) = crate::sim::world::spatial_compute::plan_with_cohorts(
+            config, schedule, candidates.len(), tile_of, || dummy.detach(),
+            |detached, index| {
+                let (plan, stamped) = detached.scope_stamps(|| compute(index));
+                if stamped { Decision::Ordered(MovePlan::Deferred) } else { plan }
+            },
+        );
+        let needed = candidates.len().div_ceil(WIDTH);
+        self.pages.truncate(needed);
+        self.pages.extend((self.pages.len()..needed).map(Page::new));
+        for page in &mut self.pages { page.clear(); }
+        for (index, decision) in decisions.into_iter().enumerate() {
+            self.pages[index / WIDTH].push((index % WIDTH) as u8,
+                Some(candidates[index].slot), decision);
+        }
+        report
+    }
+
     #[inline]
     pub(super) fn pack_local(page_idx: usize, local_idx: u8) -> u32 {
         debug_assert!(usize::from(local_idx) < WIDTH);

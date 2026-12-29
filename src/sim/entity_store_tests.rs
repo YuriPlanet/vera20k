@@ -2344,3 +2344,568 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
 }
+
+#[test]
+fn spatial_persistent_store_keeps_native_rows_slots_and_lifecycle() {
+    let mut dense=EntityStore::new();
+    for id in [2u64,18,33,70] {
+        dense.insert(GameEntity::test_default(id,"MTNK","Americans",id as u16,5));
+    }
+    dense.set_selected_for_test(18,true);
+    let mut regional=dense.clone();
+    let before=save(&regional);
+    let slots=[2,18,33,70].map(|id|regional.slot_of(id).unwrap());
+    let layout=regional.slot_layout_version();
+    assert!(regional.enable_regional_storage(16,true));
+    assert!(!regional.enable_regional_storage(16,true));
+    assert_eq!(regional.slot_layout_version(),layout);
+    assert_eq!(save(&regional),before);
+    assert_eq!(regional.regional_storage_summary(),Some((4,4)));
+    assert_eq!(regional.regional_owner(18),Some((1,0)));
+    for (id,slot) in [2,18,33,70].into_iter().zip(slots) {
+        assert!(regional.slot_matches(slot));
+        assert_eq!(regional.get_at_slot(slot,id).unwrap().1.stable_id(),id);
+    }
+    for store in [&mut dense,&mut regional] {
+        store.get_mut_for_test(18).unwrap().position.set_rx_for_test(50);
+        store.insert(GameEntity::test_default(10,"MTNK","Americans",48,5));
+        store.insert(GameEntity::test_default(33,"MTNK","Americans",80,5));
+        assert!(store.remove(2).is_some());
+        store.set_selected_for_test(10,true);
+        store.compact();
+    }
+    // Position changed without an explicit migration. Native replacement
+    // and insertion, on the other hand, are actual row admissions.
+    assert_eq!(regional.regional_owner(18),Some((1,0)));
+    assert_eq!(regional.regional_owner(10),Some((3,0)));
+    assert_eq!(regional.regional_owner(33),Some((5,0)));
+    assert_eq!(regional.regional_storage_summary(),Some((4,4)));
+    assert_eq!(save(&regional),save(&dense));
+    assert_eq!(regional.selected_ids().collect::<Vec<_>>(),dense.selected_ids().collect::<Vec<_>>());
+    assert_eq!(regional.iter_sorted().map(|(id,_)|id).collect::<Vec<_>>(),vec![10,18,33,70]);
+    // Clone preserves physical layout; save bytes stay the existing
+    // canonical native format and deserialize into ordinary dense storage.
+    let cloned=regional.clone();
+    assert_eq!(cloned.regional_storage_summary(),Some((4,4)));
+    assert_eq!(save(&cloned),save(&regional));
+    let restored:EntityStore=crate::util::save_codec::deserialize(&save(&regional)).unwrap();
+    assert!(!restored.regional_storage_enabled());
+    assert_eq!(save(&restored),save(&dense));
+    eprintln!("spatial_persistent_store rows=4 regions=4 stable_slots=true insert_replace_remove_compact=true canonical_save_equal=true sticky_owner=true");
+}
+
+
+#[test]
+fn spatial_persistent_hot_motion_uses_native_receivers() {
+    use super::RegionalMotionEdit;
+    let mut dense=store_of([2,18,33]);
+    let mut regional=dense.clone();
+    assert!(regional.enable_regional_storage(16,true));
+    let hints=[2,18,33].map(|id|dense.slot_of(id).unwrap());
+    for store in [&mut dense,&mut regional] {
+        // Native out-of-order insertion invalidates the old global hint for
+        // some actors; native stable-ID fallback is still authoritative.
+        store.insert(GameEntity::test_default(10,"MTNK","Americans",5,5));
+    }
+    let edits=[
+        (hints[0],2,RegionalMotionEdit::AdvanceBody),
+        (hints[1],18,RegionalMotionEdit::AdvanceBody),
+        (hints[2],33,RegionalMotionEdit::SoundCountdown(7)),
+        (hints[0],2,RegionalMotionEdit::SoundCountdown(3)),
+        (hints[2],33,RegionalMotionEdit::AdvanceBody),
+    ];
+    for (slot,id,edit) in edits {
+        match edit {
+            RegionalMotionEdit::AdvanceBody=>dense.advance_body_frame_at(slot,id),
+            RegionalMotionEdit::SoundCountdown(count)=>dense.update_move_sound_countdown_at(slot,id,count),
+        }
+    }
+    regional.publish_regional_motion_edits(edits);
+    assert_eq!(save(&regional),save(&dense));
+    let evidence=regional.regional_motion_write_evidence();
+    assert_eq!(evidence.writes,5);
+    assert_eq!(evidence.phases,1);
+    assert_eq!(evidence.multi_region_phases,1);
+    assert_eq!(regional.regional_storage_summary().unwrap().1,4);
+    eprintln!("spatial_persistent_hot_motion physical={evidence:?} canonical_save_equal=true");
+}
+
+
+#[test]
+fn spatial_transfer_moves_all_columns_retires_addresses_without_native_lifecycle() {
+    let mut store=EntityStore::new();
+    for (id,x) in [(1,7),(2,6),(3,20)] {
+        store.insert(GameEntity::test_default(id,"MTNK","Americans",x,5));
+        let status=store.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
+    store.set_selected_for_test(1,true);
+    assert!(store.enable_regional_storage(8,true));
+    let before=store.regional_address(1).unwrap();
+    let other=store.regional_address(2).unwrap();
+    assert_eq!(before.region(),(0,0));
+    let slot=store.slot_of(1).unwrap();
+    let layout=store.slot_layout_version();
+    let cloned=store.clone();
+    assert!(!cloned.regional_address_current(before));
+    store.get_mut_for_test(1).unwrap().position.set_rx_for_test(8);
+    let bytes=save(&store);
+    assert_eq!(store.relocate_completed_frame(64,64),1);
+    assert_eq!(save(&store),bytes);
+    assert_eq!(store.slot_of(1),Some(slot));
+    assert_eq!(store.slot_layout_version(),layout);
+    assert_eq!(store.regional_owner(1),Some((1,0)));
+    assert_eq!(store.regional_owner(2),Some((0,0)));
+    assert!(!store.regional_address_current(before));
+    assert!(store.with_regional_movement::<()>(before,before.region(),true,|_,_|panic!("stale movement ran")).is_none());
+    let current=store.regional_address(1).unwrap();
+    assert!(store.with_regional_movement::<()>(current,(0,0),true,|_,_|panic!("foreign movement ran")).is_none());
+    assert_eq!(save(&store),bytes);
+    assert!(!store.regional_address_current(other));
+    assert!(store.with_regional_health::<()>(before,3,None,|_|panic!("stale receiver ran")).is_none());
+    assert_eq!(save(&store),bytes);
+    let fresh=store.regional_address(1).unwrap();
+    assert_eq!(store.with_regional_health(fresh,3,None,|health|health.current()),store.health(1).map(|hp|hp.current()));
+    assert_eq!(save(&store),bytes);
+    assert_eq!(store.regional_receiver_evidence().cross_owner_commits,1);
+    assert_eq!(store.regional_receiver_evidence().cross_owner_hp_changes,0);
+    assert_eq!(store.relocate_completed_frame(64,64),0);
+    assert!(store.regional_address_current(fresh));
+    // Returning to the first region must not revive an old handle.
+    store.get_mut_for_test(1).unwrap().position.set_rx_for_test(7);
+    let bytes=save(&store);
+    assert_eq!(store.relocate_completed_frame(64,64),1);
+    assert_eq!(save(&store),bytes);
+    assert_eq!(store.regional_owner(1),Some((0,0)));
+    assert!(!store.regional_address_current(before));
+    assert!(!store.regional_address_current(fresh));
+    let replaced=store.regional_address(1).unwrap();
+    store.insert(GameEntity::test_default(1,"MTNK","Americans",7,5));
+    assert!(!store.regional_address_current(replaced));
+    let deleted=store.regional_address(1).unwrap();
+    assert!(store.remove(1).is_some());
+    assert!(!store.regional_address_current(deleted));
+    store.compact();
+    assert_eq!(store.regional_storage_summary(),Some((2,2)));
+    assert_eq!(store.regional_transfer_evidence().moved,2);
+    // Off-map native continuation retains its owner until eligible again.
+    let old=store.regional_address(2).unwrap();
+    store.status_mut_for_test(2).unwrap().lifecycle_mut_for_test().set_in_limbo_for_test(true);
+    store.get_mut_for_test(2).unwrap().position.set_rx_for_test(9);
+    assert_eq!(store.relocate_completed_frame(64,64),0);
+    assert!(store.regional_address_current(old));
+    store.status_mut_for_test(2).unwrap().lifecycle_mut_for_test().set_in_limbo_for_test(false);
+    let bytes=save(&store);
+    store.set_defer_compaction(true);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+        store.relocate_completed_frame(64,64))).is_err());
+    store.set_defer_compaction(false);
+    assert!(store.regional_address_current(old));
+    assert_eq!(save(&store),bytes);
+    assert_eq!(store.relocate_completed_frame(64,64),1);
+    assert_eq!(save(&store),bytes);
+    assert_eq!(store.regional_owner(2),Some((1,0)));
+    eprintln!("spatial_transfer_limbo_and_live_pass_refused=true reactivated_move=true");
+    eprintln!("spatial_transfer_lifecycle moved=3 round_trip_moves=2 exact_bytes=true stable_slot=true stale_and_foreign_refused=true round_trip=true replacement_and_delete_retire=true");
+}
+
+#[test]
+fn spatial_pure_turn_stale_and_duplicate_grants_do_not_touch_rows() {
+    use super::RegionalTurnEdit as Edit;
+    let mut store = store_of([2, 18, 33]);
+    assert!(store.enable_regional_storage(8, true));
+    let stale = store.regional_address(2).unwrap();
+    // Any lifecycle insertion retires the old grant, including grants for
+    // an unaffected physical region.
+    store.insert(GameEntity::test_default(4, "MTNK", "Americans", 4, 5));
+    let a = store.regional_address(2).unwrap();
+    let b = store.regional_address(18).unwrap();
+    let unit = Edit::Unit { clear_lift: true, aim: None, jumpjet: Some(100) };
+    store.lift_by_ion_blast(2, 5);
+    store.begin_pass();
+    let before = save(&store);
+    let before_reads = reads(&store, &[2, 18, 33]);
+    let notes = store.hand_outs();
+    for grants in [
+        vec![(b, Edit::Turret), (stale, unit)],
+        vec![(a, unit), (b, Edit::Turret), (a, unit)],
+    ] {
+        assert!(store.publish_regional_turn_edits(&grants, 20, true).is_none());
+        assert_eq!(save(&store), before);
+        assert_eq!(reads(&store, &[2, 18, 33]), before_reads);
+        assert_eq!(store.hand_outs(), notes);
+        assert_eq!(store.regional_turn_write_evidence().phases, 0);
+    }
+    let mut ordered = store.clone();
+    let a_slot = ordered.slot_of(2).unwrap();
+    let b_slot = ordered.slot_of(18).unwrap();
+    let ordered_notes_before = ordered.hand_outs();
+    ordered.advance_turret_anim_frame_at_slot(b_slot, 18);
+    ordered.clear_ion_blast_lift_at_slot(a_slot, 2);
+    if let Some(loco) = ordered.get_mut(2).and_then(|e| e.locomotor.as_mut()) {
+        loco.aim_jumpjet_facing(100, 20);
+    }
+    let notes_before = store.hand_outs();
+    let report = store.publish_regional_turn_edits(&[(b, Edit::Turret), (a, unit)], 20, true).unwrap();
+    assert_eq!((report.writes, report.regions), (2, 2));
+    assert_eq!(save(&store), save(&ordered));
+    assert_eq!(store.hand_outs() - notes_before, ordered.hand_outs() - ordered_notes_before);
+}
+
+#[test]
+fn spatial_observed_cohort_physical_dispatch_and_hysteresis() {
+    use super::RegionalTurnEdit;
+    let ids = [2, 10, 18, 34];
+    let mut ordered = store_of(ids);
+    let mut region = ordered.clone();
+    assert!(region.enable_regional_storage(8, true));
+    let keys = ids.map(|id| region.regional_owner(id).unwrap());
+    let [a,b,c,d] = keys;
+    assert_eq!(BTreeSet::from(keys).len(), 4);
+    let grants = ids.map(|id| region.regional_address(id).unwrap());
+    let before = save(&region);
+    region.observe_regional_cohorts(0, [(b,a),(b,c)]);
+    region.observe_regional_cohorts(1, [(c,d)]); // not a sample boundary
+    assert_eq!(region.regional_cohort_schedule().linked_root(c), Some(a));
+    assert_eq!(region.regional_cohort_schedule().linked_root(d), None);
+    assert_eq!(save(&region), before);
+    assert!(grants.iter().all(|&grant| region.regional_address_current(grant)));
+    let jobs = vec![(0,c),(1,d),(2,a),(3,b)];
+    let (done, dispatch) = region.regional_cohort_schedule().dispatch(jobs,true,
+        |job| Some(job.1), |job| (job.0,std::thread::current().id()));
+    assert_eq!(done.iter().map(|x|x.0).collect::<Vec<_>>(), [0,1,2,3]);
+    assert_eq!((dispatch.jobs,dispatch.scheduled_groups,dispatch.coalesced_jobs),(4,2,2));
+    assert_eq!(done[0].1,done[2].1);
+    assert_eq!(done[0].1,done[3].1);
+
+    for id in ids {
+        ordered.advance_turret_anim_frame_at_slot(ordered.slot_of(id).unwrap(),id);
+    }
+    let items = grants.map(|grant| (grant, RegionalTurnEdit::Turret));
+    let report = region.publish_regional_turn_edits(&items, 10, true).unwrap();
+    assert_eq!((report.writes,report.regions),(4,4));
+    assert_eq!(save(&region),save(&ordered));
+    let stats = region.regional_cohort_schedule().evidence();
+    assert_eq!((stats.grouped_physical_batches,stats.coalesced_physical_jobs),(1,2));
+
+    region.observe_regional_cohorts(8, [(a,b)]);
+    region.observe_regional_cohorts(16, []);
+    assert_eq!(region.regional_cohort_schedule().linked_root(c),Some(a));
+    region.observe_regional_cohorts(24, []);
+    assert_eq!(region.regional_cohort_schedule().linked_root(c),None);
+    assert_eq!(region.regional_cohort_schedule().linked_root(b),Some(a));
+    region.observe_regional_cohorts(32, []);
+    assert_eq!(region.regional_cohort_schedule().linked_root(b),None);
+    assert_eq!(region.regional_cohort_schedule().evidence().expired_edges,2);
+    assert_eq!(save(&region),save(&ordered));
+    assert!(grants.iter().all(|&grant| region.regional_address_current(grant)));
+    region.clear_regional_cohort_schedule();
+    assert_eq!(region.regional_cohort_schedule().evidence(),Default::default());
+}
+
+#[test]
+fn spatial_dedicated_anim_expiry_exact_holders_and_refusal() {
+    let ids = [2, 18, 34, 42];
+    let mut ordinary = store_of(ids);
+    for id in [2,18,34] {
+        ordinary.hold_parachute_animation(id, 900).unwrap();
+    }
+    ordinary.hold_emp_sparkle(2,900).unwrap();
+    ordinary.hold_emp_sparkle(18,901).unwrap();
+    ordinary.hold_parachute_animation(34,901).unwrap(); // stale index holder
+    ordinary.hold_emp_sparkle(42,901).unwrap();
+    let mut regional = ordinary.clone();
+    assert!(regional.enable_regional_storage(8,true));
+    let a = regional.regional_owner(2).unwrap();
+    let b = regional.regional_owner(18).unwrap();
+    regional.observe_regional_cohorts(0, [(a,b)]);
+    let holders = ordinary.take_anim_holders(900);
+    assert_eq!(holders,[2,18,34]);
+    assert_eq!(regional.take_anim_holders(900),holders);
+    let grants: Vec<_> = holders.iter().map(|&id| regional.regional_address(id).unwrap()).collect();
+    let before = save(&regional);
+    let notes = regional.hand_outs();
+    let mut another_epoch = regional.clone(); // clone retires all prior grants
+    let clone_notes = another_epoch.hand_outs();
+    assert!(another_epoch.publish_regional_anim_expiry(&grants,900).is_none());
+    assert_eq!(save(&another_epoch),before);
+    assert_eq!(another_epoch.hand_outs(),clone_notes);
+    assert!(regional.publish_regional_anim_expiry(&[grants[0],grants[0]],900).is_none());
+    assert_eq!(save(&regional),before);
+    assert_eq!(regional.hand_outs(),notes);
+    let scalar_notes = ordinary.hand_outs();
+    for &id in &holders { ordinary.expire_held_anim_for(id,900); }
+    let report = regional.publish_regional_anim_expiry(&grants,900).unwrap();
+    assert_eq!((report.writes,report.regions),(3,3));
+    assert_eq!(regional.hand_outs()-notes,ordinary.hand_outs()-scalar_notes);
+    assert_eq!(save(&regional),save(&ordinary));
+    assert!(regional.get(2).unwrap().held_anims().next().is_none());
+    assert_eq!(regional.get(18).unwrap().emp_sparkle(),Some(901));
+    assert_eq!(regional.get(34).unwrap().parachute_animation(),Some(901));
+    assert_eq!(regional.get(42).unwrap().emp_sparkle(),Some(901));
+    assert!(regional.take_anim_holders(900).is_empty());
+    assert_eq!(regional.regional_anim_expiry_evidence().writes,3);
+    assert_eq!(regional.regional_cohort_schedule().evidence().coalesced_physical_jobs,1);
+}
+
+#[test]
+fn spatial_observed_cohort_real_cellmap_publication() {
+    use crate::sim::cell_map::CellMap;
+    let mut dense = CellMap::new();
+    for cell in [(2,5),(10,5),(26,5)] { dense.insert(cell, 3u32); }
+    let mut regional = dense.clone();
+    assert!(regional.enable_regional_storage(8));
+    let mut schedule = crate::sim::regional_cohorts::RegionalCohortSchedule::default();
+    schedule.observe(0,[((0,0),(1,0))]);
+    let edits = vec![((2,5),Some(7)),((10,5),None),((26,5),Some(4))];
+    let refused = schedule.evidence();
+    assert!(regional.publish_regional_unique_with_cohorts(vec![edits[0],edits[0]],true,
+        &mut schedule, |_,_,new| new).is_none());
+    assert_eq!(schedule.evidence(),refused);
+    assert_eq!(regional.iter().map(|(key,v)|(key,*v)).collect::<BTreeMap<_,_>>(),
+        dense.iter().map(|(key,v)|(key,*v)).collect::<BTreeMap<_,_>>());
+    for &(key,value) in &edits {
+        if let Some(value)=value {dense.insert(key,value);}else{dense.remove(&key);}
+    }
+    let report=regional.publish_regional_unique_with_cohorts(edits,true,&mut schedule,
+        |_,_,new|new).unwrap();
+    assert_eq!((report.writes,report.regions),(3,3));
+    assert_eq!(regional.len(),dense.len());
+    assert_eq!(regional.iter().map(|(key,v)|(key,*v)).collect::<BTreeMap<_,_>>(),
+        dense.iter().map(|(key,v)|(key,*v)).collect::<BTreeMap<_,_>>());
+    assert_eq!(schedule.evidence().coalesced_physical_jobs,1);
+}
+
+#[test]
+fn spatial_regional_reference_expiry_exact_handouts_and_refusal() {
+    use crate::sim::combat::TargetKind;
+    let ids=[2,18,34];
+    let mut ordinary=store_of(ids);
+    for id in ids {
+        let e=ordinary.get_mut_for_test(id).unwrap();
+        e.mark_live_contact_with(900);
+        e.set_archive_target(Some(TargetKind::Entity(900)));
+    }
+    for parallel in [false,true] {
+        let mut regional=ordinary.clone();
+        assert!(regional.enable_regional_storage(8,parallel));
+        let a=regional.regional_owner(2).unwrap();
+        let b=regional.regional_owner(18).unwrap();
+        regional.observe_regional_cohorts(0,[(a,b)]);
+        let items=ids.map(|id|(regional.regional_address(id).unwrap(),2u8,900u64));
+        let apply=|e:&mut GameEntity,expired|{
+            e.clear_live_contact_with(expired);
+            e.set_archive_target(None);
+        };
+        let before=save(&regional);
+        let notes=regional.hand_outs();
+        let mut stale=regional.clone();
+        let stale_notes=stale.hand_outs();
+        assert!(stale.publish_regional_reference_expiry(&items,apply).is_none());
+        assert_eq!(stale.hand_outs(),stale_notes);
+        assert_eq!(save(&stale),before);
+        assert!(regional.publish_regional_reference_expiry(&[items[0],items[0]],apply).is_none());
+        assert!(regional.publish_regional_reference_expiry(&[(items[0].0,0,900)],apply).is_none());
+        assert_eq!(regional.hand_outs(),notes);
+        assert_eq!(save(&regional),before);
+        let mut scalar=ordinary.clone();
+        let scalar_notes=scalar.hand_outs();
+        for id in ids {
+            scalar.get_mut(id).unwrap().clear_live_contact_with(900);
+            scalar.get_mut(id).unwrap().set_archive_target(None);
+        }
+        let report=regional.publish_regional_reference_expiry(&items,apply).unwrap();
+        assert_eq!((report.writes,report.regions),(3,3));
+        assert_eq!(regional.hand_outs()-notes,scalar.hand_outs()-scalar_notes);
+        assert_eq!(save(&regional),save(&scalar));
+        assert_eq!(regional.regional_reference_expiry_evidence().writes,3);
+        assert_eq!(regional.regional_cohort_schedule().evidence().coalesced_physical_jobs,1);
+        if !parallel{assert_eq!(report.threads,1);}
+    }
+}
+
+#[test]
+fn spatial_upgrade_native_columns_survive_move_remove_reuse() {
+    use crate::sim::combat::BerserkState;
+    let mut store = EntityStore::new();
+    for (id, x, recoil) in [(2u64, 6u16, None), (18, 6, recoil_for_test()), (34, 20, None)] {
+        store.insert_with_hot_and_voxel_recoil(
+            GameEntity::test_default(id, "MTNK", "Americans", x, 5),
+            HotRow::constructed(0, 100),
+            recoil,
+        );
+        let status = store.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
+    store.fill_damage_fire_slot(2, 3, 777);
+    store.store_damage_fire_transition(2, true);
+    assert!(store.set_rocking_for_test(18, Some(rocking_state_for_test(0.25, -0.5, 0.0, 0.0))));
+    assert!(store.set_berserk_for_test(18, BerserkState::for_test(true, 7)));
+    assert!(store.enable_regional_storage(8, true));
+    let old2 = store.regional_address(2).unwrap();
+    let old18 = store.regional_address(18).unwrap();
+    let slot2 = store.slot_of(2).unwrap();
+    assert_eq!(store.regional_owner(2), Some((0, 0)));
+    assert_eq!(store.regional_owner(34), Some((2, 0)));
+    store.get_mut_for_test(2).unwrap().position.set_rx_for_test(30);
+    let before = save(&store);
+    assert_eq!(store.relocate_completed_frame(64, 64), 1);
+    // Crossing the seam moves the whole authoritative row, not just entity/hot.
+    assert_eq!(save(&store), before);
+    assert_eq!(store.regional_owner(2), Some((3, 0)));
+    assert!(!store.regional_address_current(old2));
+    assert!(!store.regional_address_current(old18));
+    assert_eq!(store.damage_fire_slot_id(2, 3), Some(777));
+    assert!(store.damage_fires(2).is_active());
+    assert!(store.voxel_recoil_is_present(18));
+    assert_eq!(store.rocking_angles_native(18), [0.25, -0.5]);
+    assert_eq!(store.berserk(18), BerserkState::for_test(true, 7));
+    // Removal and reuse reset every native column but leave neighbours alone.
+    assert!(store.remove(18).is_some());
+    store.insert_with_hot_and_voxel_recoil(
+        GameEntity::test_default(18, "MTNK", "Americans", 6, 5),
+        HotRow::constructed(0, 100),
+        None,
+    );
+    assert!(!store.damage_fires_is_stored(18));
+    assert!(!store.voxel_recoil_is_present(18));
+    assert!(store.rocking(18).is_none());
+    assert_eq!(store.berserk(18), BerserkState::CALM);
+    assert_eq!(store.damage_fire_slot_id(2, 3), Some(777));
+    assert_eq!(store.slot_of(2), Some(slot2));
+    // Canonical save/restore keeps native columns in their U format.
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.damage_fire_slot_id(2, 3), Some(777));
+    assert!(restored.damage_fires(2).is_active());
+    assert!(restored.rocking(18).is_none());
+    assert_eq!(restored.berserk(18), BerserkState::CALM);
+    assert!(!restored.regional_storage_enabled());
+    assert_eq!(save(&restored), bytes);
+    // Compaction after a deferred hole keeps the surviving new-column values.
+    assert!(store.remove(34).is_some());
+    store.compact();
+    assert_eq!(store.damage_fire_slot_id(2, 3), Some(777));
+    assert_eq!(store.rocking_angles_native(2), [0.0, 0.0]);
+    assert!(!store.regional_address_current(old2));
+    assert!(!store.regional_address_current(old18));
+}
+
+#[test]
+fn spatial_upgrade_owner_house_not_physical_chunk() {
+    let mut dense = EntityStore::new();
+    dense.insert(GameEntity::test_default(2, "MTNK", "Americans", 6, 5));
+    dense.insert(GameEntity::test_default(18, "MTNK", "Russians", 18, 5));
+    for id in [2, 18] {
+        let status = dense.status_mut_for_test(id).unwrap();
+        status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
+        status.set_in_playfield_for_test(true);
+    }
+    let mut store = dense.clone();
+    assert!(store.enable_regional_storage(8, true));
+    // House ownership (native InternedId) and physical region are distinct.
+    let house2 = store.get(2).unwrap().owner();
+    let house18 = store.get(18).unwrap().owner();
+    assert_ne!(house2, house18);
+    assert_eq!(store.regional_owner(2), Some((0, 0)));
+    assert_eq!(store.regional_owner(18), Some((2, 0)));
+    let old = store.regional_address(2).unwrap();
+    store.get_mut_for_test(2).unwrap().position.set_rx_for_test(20);
+    // Position crossing alone does not transfer the physical owner.
+    assert_eq!(store.regional_owner(2), Some((0, 0)));
+    let bytes = save(&store);
+    assert_eq!(store.relocate_completed_frame(64, 64), 1);
+    assert_eq!(save(&store), bytes);
+    assert_eq!(store.regional_owner(2), Some((2, 0)));
+    assert_eq!(store.get(2).unwrap().owner(), house2);
+    assert_eq!(store.get(18).unwrap().owner(), house18);
+    assert!(!store.regional_address_current(old));
+    let fresh = store.regional_address(2).unwrap();
+    assert!(store.regional_address_current(fresh));
+}
+
+#[test]
+fn spatial_upgrade_spatial_rows_preserve_new_columns() {
+    use crate::sim::combat::BerserkState;
+    let mut source = EntityStore::new();
+    source.insert_with_hot_and_voxel_recoil(
+        GameEntity::test_default(2, "MTNK", "Americans", 6, 5),
+        HotRow::constructed(0, 100),
+        recoil_for_test(),
+    );
+    source.insert_with_hot_and_voxel_recoil(
+        GameEntity::test_default(18, "MTNK", "Americans", 20, 5),
+        HotRow::constructed(0, 100),
+        None,
+    );
+    source.fill_damage_fire_slot(2, 1, 99);
+    source.store_damage_fire_transition(2, true);
+    assert!(source.set_rocking_for_test(2, Some(rocking_state_for_test(0.5, 0.0, 0.0, 0.0))));
+    assert!(source.set_rocking_for_test(18, Some(rocking_state_for_test(0.0, 0.25, 0.0, 0.0))));
+    assert!(source.set_berserk_for_test(18, BerserkState::for_test(true, 4)));
+    assert!(source.enable_regional_storage(8, true));
+    let expected = save(&source);
+    let rows = source.into_spatial_rows().expect("quiescent store rows");
+    assert_eq!(rows.len(), 2);
+    let mut actor_ids: Vec<u64> = rows.iter().map(|row| row.actor_id()).collect();
+    actor_ids.sort_unstable();
+    assert_eq!(actor_ids, [2, 18]);
+    let mut joined = EntityStore::new();
+    assert!(joined.enable_regional_storage(8, true));
+    for row in rows {
+        joined.insert_spatial_row(row);
+    }
+    assert_eq!(save(&joined), expected);
+    assert_eq!(joined.damage_fire_slot_id(2, 1), Some(99));
+    assert!(joined.damage_fires(2).is_active());
+    assert!(joined.voxel_recoil_is_present(2));
+    assert_eq!(joined.rocking_angles_native(2), [0.5, 0.0]);
+    assert_eq!(joined.rocking_angles_native(18), [0.0, 0.25]);
+    assert_eq!(joined.berserk(18), BerserkState::for_test(true, 4));
+    let mut busy = joined.clone();
+    busy.set_defer_compaction(true);
+    assert!(busy.into_spatial_rows().is_err());
+}
+
+#[test]
+fn spatial_upgrade_expiry_reject_stale_before_any_handout() {
+    use crate::sim::combat::TargetKind;
+    let ids = [2, 18, 34];
+    let mut store = store_of(ids);
+    for id in ids {
+        let e = store.get_mut_for_test(id).unwrap();
+        e.mark_live_contact_with(900);
+        e.set_archive_target(Some(TargetKind::Entity(900)));
+    }
+    assert!(store.enable_regional_storage(8, true));
+    let stale_last = store.regional_address(34).unwrap();
+    // A clone retires the old epoch; only its fresh addresses are current.
+    let mut mixed = store.clone();
+    let fresh_first = mixed.regional_address(2).unwrap();
+    let fresh_second = mixed.regional_address(18).unwrap();
+    assert!(!mixed.regional_address_current(stale_last));
+    assert!(mixed.regional_address_current(fresh_first));
+    assert!(mixed.regional_address_current(fresh_second));
+    let items = [
+        (fresh_first, 1u8, 900u64),
+        (fresh_second, 1u8, 900u64),
+        (stale_last, 1u8, 900u64),
+    ];
+    let apply = |e: &mut GameEntity, expired| {
+        e.clear_live_contact_with(expired);
+        e.set_archive_target(None);
+    };
+    let before = save(&mixed);
+    let hand_outs = mixed.hand_outs();
+    let evidence = mixed.regional_reference_expiry_evidence();
+    assert!(mixed.publish_regional_reference_expiry(&items, apply).is_none());
+    // The invalid last entry rejects the whole batch before any hand-out/write.
+    assert_eq!(mixed.hand_outs(), hand_outs);
+    assert_eq!(save(&mixed), before);
+    assert_eq!(mixed.regional_reference_expiry_evidence(), evidence);
+    for id in [2, 18] {
+        assert_eq!(mixed.regional_owner(id), store.regional_owner(id));
+    }
+}

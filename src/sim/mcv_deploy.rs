@@ -539,7 +539,7 @@ pub(crate) fn mission_unload(
                     let _ = sim.substrate.mission_commence_exact(id, now);
                 }
             } else {
-                sim.deploy_mcv(id, rules, registry, effects);
+                sim.deploy_mcv_from_unload(id, rules, registry, effects);
                 finish_initial_attempt(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
@@ -561,7 +561,7 @@ pub(crate) fn mission_unload(
                 .get(id)
                 .is_some_and(|e| e.seldom.mcv_deploy_pending.is_pending());
             if pending {
-                let accepted = sim.deploy_mcv(id, rules, registry, effects);
+                let accepted = sim.deploy_mcv_from_unload(id, rules, registry, effects);
                 finish_retry(&mut sim.substrate, id, accepted);
             } else {
                 // 0x0073D6CA..0x0073D6DB: Enter_Idle_Mode(0, 1), then

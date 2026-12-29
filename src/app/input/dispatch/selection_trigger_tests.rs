@@ -981,3 +981,197 @@ fn each_type_collects_its_own_members_before_selection() {
         }
     });
 }
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn f1d_spatial_selection_host() -> (
+    crate::app::match_runtime::sim_host::SimHost,
+    std::sync::mpsc::Sender<crate::app::match_runtime::spatial_io::Completion>,
+    std::sync::mpsc::Receiver<crate::app::match_runtime::spatial_io::Operation>,
+) {
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::match_runtime::spatial_io::{Completion, Operation, SpatialIo};
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::house_state::HouseState;
+    use std::sync::Arc;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=AMCV\n[BuildingTypes]\n0=GACNST\n\
+         [AMCV]\nStrength=1000\nDeploysInto=GACNST\nSpeed=4\nSight=0\n\
+         [GACNST]\nStrength=1000\nUndeploysInto=AMCV\nConstructionYard=yes\n"
+    )).unwrap();
+    let mut sim = Simulation::new();
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let owner = sim.intern("Americans");
+    sim.register_house(HouseState::new(owner, 0, None, true, 0, 10));
+    sim.session_mut_for_test().set_game_mode(ScenarioGameMode::from_legacy_nonzero(true));
+    sim.session_mut_for_test().set_current_house_for_test(Some(owner));
+    let mut runtime = SimRuntime::from_simulation(sim);
+    runtime.resources_mut().rules = rules;
+
+    let (operation_sender, operation_receiver) = std::sync::mpsc::channel();
+    let (completion_sender, completion_receiver) = std::sync::mpsc::channel();
+    let io = SpatialIo::spawn_for_test(move |operation: Operation| {
+        if operation_sender.send(operation).is_err() {
+            return Completion::Failed { message: "test operation receiver gone".into(), uncertain_order: false };
+        }
+        completion_receiver.recv().unwrap_or(Completion::Failed {
+            message: "test completion sender gone".into(), uncertain_order: false,
+        })
+    }, Arc::new(|| {})).unwrap();
+    let mut host = SimHost::without_drivers_for_test();
+    host.install(Some(runtime));
+    host.begin_spatial_preview_for_test(Ok(io)).unwrap();
+    (host, completion_sender, operation_receiver)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn f1d_spatial_actor_picture(revision: u64) -> std::sync::Arc<crate::app::match_runtime::spatial_replica::Replica> {
+    use crate::app::match_runtime::spatial_replica::{ExpectedWorld, Rect, Replica};
+    let expected = ExpectedWorld {
+        map_source_sha256: "a".repeat(64), rules_hash: "b".repeat(16), width: 490, height: 490,
+    };
+    let rect = Rect { x: 265, y: 131, width: 64, height: 64 };
+    let value = serde_json::json!({
+        "schema": "vera20k.spatial.view.v1",
+        "map_source_sha256": expected.map_source_sha256,
+        "rules_hash": expected.rules_hash,
+        "map_width": 490, "map_height": 490,
+        "rect": rect,
+        "revision": revision, "baseline": null,
+        "tick": revision * 10, "binary_frame": revision * 10,
+        "house": {"name": "Americans", "credits": 10000, "spent_credits": 0,
+            "power_output": 0, "power_drain": 0},
+        "factories": [], "build_options": [],
+        "actors": {"upsert": [{
+            "id": "42", "owner_key": "Americans", "owner": "Americans", "owned": true,
+            "type_name": "AMCV", "category": "Unit", "x": 294, "y": 162,
+            "world": [75392, 41600, 104], "level": 1, "facing": 0, "health": 1000
+        }], "remove": []},
+        "cells": {"upsert": [], "remove": []}
+    });
+    let mut replica = Replica::default();
+    replica.apply(&expected, rect, serde_json::from_value(value).unwrap()).unwrap();
+    std::sync::Arc::new(replica)
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn accept_f1d_spatial_actor_view(
+    host: &mut crate::app::match_runtime::sim_host::SimHost,
+    completions: &std::sync::mpsc::Sender<crate::app::match_runtime::spatial_io::Completion>,
+    operations: &std::sync::mpsc::Receiver<crate::app::match_runtime::spatial_io::Operation>,
+) -> crate::app::match_runtime::spatial_replica::Rect {
+    use crate::app::match_runtime::spatial_io::{Completion, Operation};
+    use crate::app::match_runtime::spatial_replica::Rect;
+    use std::time::Duration;
+    let rect = Rect { x: 265, y: 131, width: 64, height: 64 };
+    assert_eq!(host.service_spatial_preview(rect), Ok(false));
+    let Operation::View(requested) = operations.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("the first operation must be a view request");
+    };
+    assert_eq!(requested, rect);
+    host.pause_spatial_preview_polling_for_test();
+    completions.send(Completion::View(f1d_spatial_actor_picture(1))).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if host.service_spatial_preview(rect).unwrap() { break; }
+        assert!(std::time::Instant::now() < deadline, "verified view was not published");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(host.runtime().unwrap().simulation.entities().get(42).is_some());
+    rect
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[test]
+fn spatial_selection_mutation_is_presentation_only() {
+    use crate::app::input::commands::CommandBus;
+    use crate::app::input::dispatch::{SelectionCtx, SelectionVoicePolicy, apply_selection_mutation};
+    use crate::app::input::messages::MessageEnv;
+    use crate::app::presentation::sidebar_surface::MessageLaneView;
+    use crate::app::shell_rules::{RulesSource, ShellRules};
+    use crate::app::ui_sound::UiSounds;
+    use crate::sim::command::SelectionKind;
+    use std::sync::mpsc::TryRecvError;
+    let (mut host, completions, operations) = f1d_spatial_selection_host();
+    let _rect = accept_f1d_spatial_actor_view(&mut host, &completions, &operations);
+    let mut input = MatchInputState::new(Default::default());
+    let mut match_audio = Default::default();
+    let mut beacons = Default::default();
+    let mut sounds: UiSounds = Default::default();
+    let mut ctx = SelectionCtx {
+        input: &mut input,
+        bus: CommandBus {
+            sim_runtime: &mut host,
+            match_diagnostics: &Default::default(),
+            live_network: None,
+            messages: &mut Default::default(),
+            message_env: MessageEnv {
+                bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+                rules_source: RulesSource::MatchThenShell,
+                shell_rules: &ShellRules::new(None),
+                house_colors: &Default::default(),
+                now_ms: 0,
+                replay_playback: false,
+                lane: MessageLaneView { x: 0, y: 0, width: 640, typing: false },
+                detailed_eva_text: false,
+                campaign_faction_colors: false,
+            },
+        },
+        match_audio: &mut match_audio,
+        beacons: &mut beacons,
+        show_flash_on_selecting: false,
+    };
+    assert!(apply_selection_mutation(
+        &mut ctx, &mut sounds,
+        SelectionMutation { clear: true, deselect: Vec::new(), select: vec![42], kind: SelectionKind::Direct },
+        SelectionVoicePolicy::Suppressed,
+    ));
+    drop(ctx);
+    assert_eq!(input.selection_order(), &[42]);
+    assert!(!input.selection_order_pending());
+    assert!(host.runtime().unwrap().simulation.entities().is_selected(42));
+    assert_eq!(host.committed_tick(), 0);
+    assert!(host.last_spatial_order().is_none());
+    assert!(matches!(operations.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[test]
+fn spatial_command_bus_schedule_routes_deploy_remotely() {
+    use crate::app::input::commands::CommandBus;
+    use crate::app::input::messages::MessageEnv;
+    use crate::app::match_runtime::spatial_io::Operation;
+    use crate::app::presentation::sidebar_surface::MessageLaneView;
+    use crate::app::shell_rules::{RulesSource, ShellRules};
+    use crate::app::ui_sound::UiSounds;
+    use std::time::Duration;
+    let (mut host, completions, operations) = f1d_spatial_selection_host();
+    let _rect = accept_f1d_spatial_actor_view(&mut host, &completions, &operations);
+    let mut sounds: UiSounds = Default::default();
+    let mut bus = CommandBus {
+        sim_runtime: &mut host,
+        match_diagnostics: &Default::default(),
+        live_network: None,
+        messages: &mut Default::default(),
+        message_env: MessageEnv {
+            bit_font: &crate::render::bit_font::tests::make_test_font(&[], 4),
+            rules_source: RulesSource::MatchThenShell,
+            shell_rules: &ShellRules::new(None),
+            house_colors: &Default::default(),
+            now_ms: 0,
+            replay_playback: false,
+            lane: MessageLaneView { x: 0, y: 0, width: 640, typing: false },
+            detailed_eva_text: false,
+            campaign_faction_colors: false,
+        },
+    };
+    bus.schedule(&mut sounds, "Americans", Command::DeployMcv { entity_id: 42 });
+    drop(bus);
+    let Operation::Order(order) = operations.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("CommandBus.schedule must send a remote Deploy order");
+    };
+    assert_eq!(serde_json::to_value(order).unwrap(), serde_json::json!({"action": "deploy", "unit": "42"}));
+    assert_eq!(host.last_spatial_order().unwrap().client_order_id, 1);
+    assert_eq!(host.last_spatial_order().unwrap().state, crate::app::match_runtime::sim_host::SpatialOrderState::Submitted);
+    assert_eq!(host.committed_tick(), 0);
+}

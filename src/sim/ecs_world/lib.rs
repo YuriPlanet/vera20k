@@ -367,6 +367,7 @@ pub mod sim {
     }
 
     pub mod entity_store;
+    pub use entity_store::SpatialRow;
     pub mod wave_state;
 
     pub mod world {

@@ -18,8 +18,16 @@ pub enum Event {
     State {
         observation: Observation,
     },
+    View {
+        view: super::view::FrameView,
+    },
     Queued {
         tick: u64,
+    },
+    /// Native CLI admission identity, not an execution acknowledgement.
+    TracedQueued {
+        tick: u64,
+        native_ticket: String,
     },
     BuildOptions {
         options: Vec<BuildOption>,
@@ -29,6 +37,16 @@ pub enum Event {
         in_build_area: bool,
         foundation_visible: bool,
         reason: Option<&'static str>,
+    },
+    /// Read-only product-bound preview, not a reservation or admission.
+    PlacementHeld {
+        tick: u64,
+        product: String,
+        type_name: String,
+        x: u16,
+        y: u16,
+        /// None when the foundation is not safe to disclose.
+        preview: Option<HeldPlacementPreview>,
     },
     Cell {
         x: u16,
@@ -48,6 +66,26 @@ pub enum Event {
     },
 }
 
+#[derive(Debug, Serialize)]
+pub struct HeldPlacementPreview {
+    pub width: u16,
+    pub height: u16,
+    pub valid: bool,
+    pub in_build_area: bool,
+    pub foundation_visible: bool,
+    pub reason: Option<&'static str>,
+    pub cells: Vec<HeldPlacementCell>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HeldPlacementCell {
+    pub x: u16,
+    pub y: u16,
+    pub level: i8,
+    pub slope: u8,
+    pub valid: bool,
+}
+
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FinishReason {
@@ -57,6 +95,16 @@ pub enum FinishReason {
     Victory,
     Defeat,
     MatchEnded,
+}
+
+/// Committed diagnostic result; decimal strings preserve all ID bits.
+#[derive(Debug, Clone, Serialize)]
+pub struct NativeDeployTraceResult {
+    pub native_ticket: String,
+    pub actor_id: String,
+    pub result_actor_id: String,
+    pub receiver_tick: String,
+    pub commit_tick: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +119,8 @@ pub struct Observation {
     /// Non-owned objects in visible cells. This is a diagnostic view of those cells.
     pub contacts: Vec<Object>,
     pub factories: Vec<Factory>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trace_results: Vec<NativeDeployTraceResult>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +150,10 @@ pub struct Factory {
     pub progress: u16,
     pub state: BuildQueueState,
     pub queue: Vec<String>,
+    /// Actual completed building still held by this stock House Factory.
+    /// Decimal text is lossless across the JS gateway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready_product_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -18,8 +18,9 @@
 //! type changes a value: equality, hashing and serialization are those of the
 //! content, and a clone is a full, independent value.
 
-use std::iter::FlatMap;
-use std::ops::{Deref, DerefMut, Index, IndexMut};
+use std::collections::{BTreeMap, BTreeSet};
+use std::iter::{FlatMap, Flatten};
+use std::ops::{Deref, DerefMut, Index, IndexMut, Range};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -160,6 +161,113 @@ impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Synced<T> {
     }
 }
 
+/// A live byte plane which retains the contiguous Classic representation,
+/// but can transfer its only authoritative copy into rectangular chunks.
+/// The serialized representation and hash are always the canonical Vec.
+#[derive(Debug, Clone)]
+pub enum SyncedBytePlane {
+    Dense(Synced<Vec<u8>>),
+    Regional(ChunkedVec<u8>),
+}
+
+impl From<Vec<u8>> for SyncedBytePlane {
+    fn from(rows: Vec<u8>) -> Self { Self::Dense(rows.into()) }
+}
+
+impl SyncedBytePlane {
+    pub fn len(&self) -> usize {
+        match self { Self::Dense(rows) => rows.len(), Self::Regional(rows) => rows.len() }
+    }
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<&u8> {
+        match self { Self::Dense(rows) => rows.get(index), Self::Regional(rows) => rows.get(index) }
+    }
+    pub fn dense(&self) -> Option<&[u8]> {
+        match self { Self::Dense(rows) => Some(rows.as_slice()), Self::Regional(_) => None }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &u8> {
+        (0..self.len()).map(|i| &self[i])
+    }
+    pub fn to_vec(&self) -> Vec<u8> {
+        match self { Self::Dense(rows) => rows.to_vec(), Self::Regional(rows) => rows.to_vec() }
+    }
+    pub fn fill(&mut self, value: u8) {
+        match self { Self::Dense(rows) => rows.fill(value), Self::Regional(rows) => rows.fill(value) }
+    }
+    pub fn enable_regional_storage(&mut self, width: u16, height: u16, tile: u16) -> bool {
+        let Some(rect) = RectChunks::new(width, height, tile) else { return false; };
+        if rect.cells() != Some(self.len()) { return false; }
+        match self {
+            Self::Dense(rows) => {
+                let mut regional = ChunkedVec::from(rows.to_vec());
+                if !regional.enable_regional_storage(width, height, tile) { return false; }
+                *self = Self::Regional(regional);
+                true
+            }
+            Self::Regional(rows) => rows.has_regional_layout(width, height, tile),
+        }
+    }
+    pub fn regional_summary(&self) -> Option<(u16, usize, usize)> {
+        match self { Self::Dense(_) => None, Self::Regional(rows) => rows.regional_summary() }
+    }
+    pub fn sync_into(&mut self, mirror: &mut Self) {
+        if std::mem::discriminant(self) != std::mem::discriminant(mirror) {
+            *mirror = match self {
+                Self::Dense(_) => Self::Dense(Synced::new(Vec::new())),
+                Self::Regional(_) => Self::Regional(ChunkedVec::new()),
+            };
+        }
+        match (self, mirror) {
+            (Self::Dense(src), Self::Dense(dst)) => src.sync_into(dst),
+            (Self::Regional(src), Self::Regional(dst)) => src.sync_into(dst),
+            _ => unreachable!("matching mirror layout variant"),
+        }
+    }
+}
+impl Index<usize> for SyncedBytePlane {
+    type Output = u8;
+    #[inline]
+    fn index(&self, index: usize) -> &u8 { self.get(index).expect("byte plane index in range") }
+}
+impl IndexMut<usize> for SyncedBytePlane {
+    #[inline]
+    fn index_mut(&mut self, index: usize) -> &mut u8 {
+        match self { Self::Dense(rows) => &mut rows[index], Self::Regional(rows) => &mut rows[index] }
+    }
+}
+impl PartialEq for SyncedBytePlane {
+    fn eq(&self, other: &Self) -> bool { self.len() == other.len() && self.iter().eq(other.iter()) }
+}
+impl Eq for SyncedBytePlane {}
+impl PartialEq<Vec<u8>> for &SyncedBytePlane {
+    fn eq(&self, other: &Vec<u8>) -> bool { self.iter().eq(other.iter()) }
+}
+impl PartialEq<[u8]> for SyncedBytePlane {
+    fn eq(&self, other: &[u8]) -> bool { self.iter().eq(other.iter()) }
+}
+impl std::hash::Hash for SyncedBytePlane {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Dense(rows) => std::hash::Hash::hash(rows, state),
+            Self::Regional(rows) => std::hash::Hash::hash(rows, state),
+        }
+    }
+}
+impl serde::Serialize for SyncedBytePlane {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Dense(rows) => serde::Serialize::serialize(rows, serializer),
+            Self::Regional(rows) => serde::Serialize::serialize(rows, serializer),
+        }
+    }
+}
+impl<'de> serde::Deserialize<'de> for SyncedBytePlane {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <Vec<u8> as serde::Deserialize>::deserialize(deserializer).map(Self::from)
+    }
+}
+
 /// A derived cache a copy leaves empty: it is rebuilt from its sources on
 /// the first read, so the presentation copy never copies it.
 #[derive(Debug, Default)]
@@ -189,8 +297,6 @@ impl<T> DerefMut for DerivedCache<T> {
 /// write costs the copy little, large enough that the change marks stay few.
 pub const CHUNK: usize = 256;
 
-/// Frequently written grids, including per-player visibility, own their
-/// blocks outright and reuse the destination's allocation on every sync.
 pub type ChunkedVec<T> = CellBlocks<T, Vec<T>>;
 
 /// Large, mostly static cells share each block until a writer touches it.
@@ -205,29 +311,163 @@ pub trait CellBlock<T>: Clone + From<Vec<T>> {
 
 impl<T: Clone> CellBlock<T> for Vec<T> {
     #[inline]
-    fn cells(&self) -> &[T] {
-        self
-    }
+    fn cells(&self) -> &[T] { self }
     #[inline]
-    fn writable(&mut self) -> &mut Vec<T> {
-        self
-    }
+    fn writable(&mut self) -> &mut Vec<T> { self }
 }
 
 impl<T: Clone> CellBlock<T> for Arc<Vec<T>> {
     #[inline]
-    fn cells(&self) -> &[T] {
-        self
-    }
+    fn cells(&self) -> &[T] { self }
     #[inline]
-    fn writable(&mut self) -> &mut Vec<T> {
-        Arc::make_mut(self)
+    fn writable(&mut self) -> &mut Vec<T> { Arc::make_mut(self) }
+}
+
+/// Physical rectangular chunk layout. All public indices remain row-major.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RectChunks {
+    width: usize,
+    height: usize,
+    side: usize,
+    columns: usize,
+}
+
+impl RectChunks {
+    fn new(width: u16, height: u16, side: u16) -> Option<Self> {
+        if width == 0 || height == 0 || side == 0 {
+            return None;
+        }
+        let (width, height, side) = (usize::from(width), usize::from(height), usize::from(side));
+        width.checked_mul(height)?;
+        Some(Self { width, height, side, columns: width.div_ceil(side) })
+    }
+
+    fn cells(self) -> Option<usize> {
+        self.width.checked_mul(self.height)
+    }
+
+    fn count(self) -> usize {
+        self.columns * self.height.div_ceil(self.side)
+    }
+
+    fn location(self, index: usize) -> (usize, usize) {
+        let (x, y) = (index % self.width, index / self.width);
+        let (bx, by) = (x / self.side, y / self.side);
+        let row_width = (self.width - bx * self.side).min(self.side);
+        (by * self.columns + bx, (y % self.side) * row_width + x % self.side)
+    }
+
+    /// The canonical ranges of a physical tile, one range per local row.
+    fn ranges(self, chunk: usize) -> impl Iterator<Item = Range<usize>> {
+        let (x, y) = ((chunk % self.columns) * self.side, (chunk / self.columns) * self.side);
+        let row_width = (self.width - x).min(self.side);
+        let height = (self.height - y).min(self.side);
+        (0..height).map(move |row| {
+            let start = (y + row) * self.width + x;
+            start..start + row_width
+        })
+    }
+
+    fn key(self, chunk: usize) -> (u16, u16) {
+        ((chunk % self.columns) as u16, (chunk / self.columns) as u16)
     }
 }
 
-pub type CellIter<'a, T, B> = FlatMap<std::slice::Iter<'a, B>, &'a [T], fn(&'a B) -> &'a [T]>;
-pub type CellIterMut<'a, T, B> =
-    FlatMap<std::slice::IterMut<'a, B>, &'a mut [T], fn(&'a mut B) -> &'a mut [T]>;
+fn cells_of<'a, T, B: CellBlock<T>>(block: &'a B) -> &'a [T] {
+    block.cells()
+}
+
+fn writable_slice<'a, T, B: CellBlock<T>>(block: &'a mut B) -> &'a mut [T] {
+    block.writable().as_mut_slice()
+}
+
+/// Canonical read iterator: linear storage keeps its original fast traversal.
+pub enum CellIter<'a, T, B> {
+    Linear(FlatMap<std::slice::Iter<'a, B>, &'a [T], fn(&'a B) -> &'a [T]>),
+    Rect { vector: &'a CellBlocks<T, B>, indices: Range<usize> },
+}
+
+impl<'a, T: Clone, B: CellBlock<T>> Iterator for CellIter<'a, T, B> {
+    type Item = &'a T;
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Linear(iter) => iter.next(),
+            Self::Rect { vector, indices } => {
+                let vector = *vector;
+                indices.next().map(|i| &vector[i])
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Linear(iter) => iter.size_hint(),
+            Self::Rect { indices, .. } => indices.size_hint(),
+        }
+    }
+}
+
+impl<T: Clone, B: CellBlock<T>> DoubleEndedIterator for CellIter<'_, T, B> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Linear(iter) => iter.next_back(),
+            Self::Rect { vector, indices } => {
+                let vector = *vector;
+                indices.next_back().map(|i| &vector[i])
+            }
+        }
+    }
+}
+
+/// Disjoint mutable row slices are sorted into logical order without unsafe
+/// pointers. The temporary row list exists only for full mutable traversal.
+pub enum CellIterMut<'a, T, B> {
+    Linear(FlatMap<std::slice::IterMut<'a, B>, &'a mut [T], fn(&'a mut B) -> &'a mut [T]>),
+    Rect(Flatten<std::vec::IntoIter<&'a mut [T]>>),
+}
+
+impl<'a, T: Clone, B: CellBlock<T>> Iterator for CellIterMut<'a, T, B> {
+    type Item = &'a mut T;
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Linear(iter) => iter.next(),
+            Self::Rect(iter) => iter.next(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Linear(iter) => iter.size_hint(),
+            Self::Rect(iter) => iter.size_hint(),
+        }
+    }
+}
+
+impl<T: Clone, B: CellBlock<T>> DoubleEndedIterator for CellIterMut<'_, T, B> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Linear(iter) => iter.next_back(),
+            Self::Rect(iter) => iter.next_back(),
+        }
+    }
+}
+
+/// A closed edit batch for one physical tile. The coordinator grants disjoint
+/// mutable tile slices; workers receive no other rows or sync metadata.
+pub struct RegionalChunkEdit<'a, T> {
+    key: (u16, u16),
+    rows: &'a mut [T],
+    edits: Vec<(usize, T)>,
+}
+
+impl<T> RegionalChunkEdit<'_, T> {
+    pub fn key(&self) -> (u16, u16) { self.key }
+    pub fn apply(&mut self) -> usize {
+        let count = self.edits.len();
+        for (offset, value) in self.edits.drain(..) {
+            self.rows[offset] = value;
+        }
+        count
+    }
+}
 
 /// A vector whose presentation copy takes only the chunks of [`CHUNK`]
 /// elements a write touched.
@@ -243,6 +483,7 @@ pub struct CellBlocks<T, B> {
     /// Monotonic write counter bumped on every mutable cell/layout access.
     writes: u64,
     mark: SyncMark,
+    rect: Option<RectChunks>,
 }
 
 impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
@@ -255,25 +496,107 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
             reshaped: true,
             writes: 0,
             mark: SyncMark::new(),
+            rect: None,
         }
     }
 
-    pub fn writes(&self) -> u64 {
-        self.writes
-    }
+    pub fn writes(&self) -> u64 { self.writes }
+    #[inline]
+    pub fn len(&self) -> usize { self.len }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
 
     #[inline]
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
+    fn location(&self, index: usize) -> (usize, usize) {
+        match self.rect {
+            Some(rect) => rect.location(index),
+            None => (index / CHUNK, index % CHUNK),
+        }
     }
 
     #[inline]
     pub fn get(&self, index: usize) -> Option<&T> {
-        (index < self.len).then(|| &self.chunks[index / CHUNK].cells()[index % CHUNK])
+        if index >= self.len { return None; }
+        let (chunk, offset) = self.location(index);
+        self.chunks.get(chunk)?.cells().get(offset)
+    }
+
+    pub fn regional_summary(&self) -> Option<(u16, usize, usize)> {
+        self.rect.map(|rect| (rect.side as u16, self.chunks.len(), self.len))
+    }
+
+    pub fn has_regional_layout(&self, width: u16, height: u16, side: u16) -> bool {
+        self.rect.is_some() && self.rect == RectChunks::new(width, height, side)
+    }
+
+    /// Install a physical tile layout once at a safe ownership boundary.
+    /// Refuse a wrong shape or a different existing layout without mutation.
+    pub fn enable_regional_storage(&mut self, width: u16, height: u16, side: u16) -> bool {
+        let Some(rect) = RectChunks::new(width, height, side) else { return false; };
+        if rect.cells() != Some(self.len) { return false; }
+        if let Some(old) = self.rect { return old == rect; }
+        let existing: usize = self.chunks.iter().map(|block| block.cells().len()).sum();
+        if existing != self.len { return false; }
+        let mut chunks: Vec<Vec<T>> = (0..rect.count()).map(|chunk| {
+            let capacity = rect.ranges(chunk).map(|range| range.len()).sum();
+            Vec::with_capacity(capacity)
+        }).collect();
+        let mut index = 0usize;
+        for block in &self.chunks {
+            for value in block.cells() {
+                let (chunk, offset) = rect.location(index);
+                if chunks.get(chunk).map_or(true, |rows| rows.len() != offset) {
+                    return false;
+                }
+                chunks[chunk].push(value.clone());
+                index += 1;
+            }
+        }
+        if index != self.len { return false; }
+        self.chunks = chunks.into_iter().map(Into::into).collect();
+        self.rect = Some(rect);
+        self.changed.clear();
+        self.reshaped = true;
+        true
+    }
+
+    /// All addresses must be unique and valid before any dirty bit, write
+    /// counter or physical row changes. The trusted dispatcher must execute
+    /// every job exactly once and join before returning; jobs cannot escape
+    /// the borrowed owner. Scheduling policy belongs to the caller.
+    pub fn publish_regional_unique<R>(
+        &mut self,
+        edits: Vec<(usize, T)>,
+        dispatch: impl FnOnce(Vec<RegionalChunkEdit<'_, T>>) -> R,
+    ) -> Option<R> {
+        let rect = self.rect?;
+        let mut seen = BTreeSet::new();
+        let mut by_chunk = BTreeMap::<usize, Vec<(usize, T)>>::new();
+        for (index, value) in edits {
+            if index >= self.len || !seen.insert(index) {
+                return None;
+            }
+            let (chunk, offset) = rect.location(index);
+            if self.chunks.get(chunk).and_then(|block| block.cells().get(offset)).is_none() {
+                return None;
+            }
+            by_chunk.entry(chunk).or_default().push((offset, value));
+        }
+        for (&chunk, edits) in &by_chunk {
+            self.note(chunk);
+            self.writes = self.writes.wrapping_add((edits.len() - 1) as u64);
+        }
+        let mut jobs = Vec::with_capacity(by_chunk.len());
+        for (chunk, block) in self.chunks.iter_mut().enumerate() {
+            if let Some(edits) = by_chunk.remove(&chunk) {
+                jobs.push(RegionalChunkEdit {
+                    key: rect.key(chunk),
+                    rows: block.writable().as_mut_slice(),
+                    edits,
+                });
+            }
+        }
+        debug_assert!(by_chunk.is_empty());
+        Some(dispatch(jobs))
     }
 
     #[inline]
@@ -292,14 +615,24 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
-        if index >= self.len {
+        if index >= self.len { return None; }
+        let (chunk, offset) = self.location(index);
+        if self.chunks.get(chunk).and_then(|block| block.cells().get(offset)).is_none() {
             return None;
         }
-        self.note(index / CHUNK);
-        Some(&mut self.chunks[index / CHUNK].writable()[index % CHUNK])
+        self.note(chunk);
+        Some(&mut self.chunks[chunk].writable()[offset])
     }
 
     pub fn push(&mut self, value: T) {
+        if self.rect.is_some() {
+            let dense = Self::from(self.to_vec());
+            self.chunks = dense.chunks;
+            self.rect = None;
+            self.len = dense.len;
+            self.changed.clear();
+            self.reshaped = true;
+        }
         if self.len % CHUNK == 0 {
             self.chunks.push(Vec::with_capacity(CHUNK).into());
         }
@@ -313,15 +646,27 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
     }
 
     pub fn iter(&self) -> CellIter<'_, T, B> {
-        self.chunks.iter().flat_map(|chunk| chunk.cells())
+        match self.rect {
+            None => CellIter::Linear(self.chunks.iter().flat_map(cells_of)),
+            Some(_) => CellIter::Rect { vector: self, indices: 0..self.len },
+        }
     }
 
     /// Every element mutably; the copy takes every chunk again.
     pub fn iter_mut(&mut self) -> CellIterMut<'_, T, B> {
         self.note_all();
-        self.chunks
-            .iter_mut()
-            .flat_map(|chunk| chunk.writable().as_mut_slice())
+        let Some(rect) = self.rect else {
+            return CellIterMut::Linear(self.chunks.iter_mut().flat_map(writable_slice));
+        };
+        let mut rows: Vec<(usize, &mut [T])> = Vec::new();
+        for (chunk, block) in self.chunks.iter_mut().enumerate() {
+            let width = rect.ranges(chunk).next().expect("nonempty tile").len();
+            for (range, row) in rect.ranges(chunk).zip(block.writable().as_mut_slice().chunks_mut(width)) {
+                rows.push((range.start, row));
+            }
+        }
+        rows.sort_unstable_by_key(|(start, _)| *start);
+        CellIterMut::Rect(rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>().into_iter().flatten())
     }
 
     /// Set every element to `value`.
@@ -333,6 +678,9 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
     }
 
     pub fn to_vec(&self) -> Vec<T> {
+        if self.rect.is_some() {
+            return self.iter().cloned().collect();
+        }
         let mut out = Vec::with_capacity(self.len);
         for chunk in &self.chunks {
             out.extend_from_slice(chunk.cells());
@@ -349,11 +697,7 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
             chunks.push(vec![value.clone(); take].into());
             left -= take;
         }
-        Self {
-            chunks,
-            len,
-            ..Self::new()
-        }
+        Self { chunks, len, ..Self::new() }
     }
 
     /// Bring `mirror`, a presentation copy, up to this vector: only the
@@ -369,11 +713,15 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
     pub fn sync_into_ranges(
         &mut self,
         mirror: &mut Self,
-        mut on_range: impl FnMut(std::ops::Range<usize>),
+        mut on_range: impl FnMut(Range<usize>),
     ) {
-        if self.reshaped || !self.mark.knows(&mirror.mark) {
+        if self.reshaped || !self.mark.knows(&mirror.mark)
+            || self.rect != mirror.rect || self.len != mirror.len {
             mirror.chunks.clone_from(&self.chunks);
+            mirror.rect = self.rect;
             mirror.len = self.len;
+            mirror.changed.clear();
+            mirror.reshaped = true;
             on_range(0..self.len);
         } else {
             for (word, bits) in self.changed.iter().enumerate() {
@@ -382,9 +730,13 @@ impl<T: Clone, B: CellBlock<T>> CellBlocks<T, B> {
                     let chunk = word * 64 + bits.trailing_zeros() as usize;
                     bits &= bits - 1;
                     mirror.chunks[chunk].clone_from(&self.chunks[chunk]);
-                    let start = chunk * CHUNK;
-                    let end = (start + mirror.chunks[chunk].cells().len()).min(self.len);
-                    on_range(start..end);
+                    if let Some(rect) = self.rect {
+                        for range in rect.ranges(chunk) { on_range(range); }
+                    } else {
+                        let start = chunk * CHUNK;
+                        let end = (start + mirror.chunks[chunk].cells().len()).min(self.len);
+                        on_range(start..end);
+                    }
                 }
             }
         }
@@ -425,6 +777,7 @@ impl<T: Clone, B: CellBlock<T>> Clone for CellBlocks<T, B> {
     fn clone(&self) -> Self {
         Self {
             chunks: self.chunks.clone(),
+            rect: self.rect,
             len: self.len,
             ..Self::new()
         }
@@ -598,5 +951,189 @@ mod tests {
         live.push(4);
         live.sync_into(&mut copy);
         assert_eq!(*copy, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn spatial_rect_byte_plane_keeps_dense_wire_hash_and_dirty_tiles() {
+        use std::hash::{Hash, Hasher};
+        let values: Vec<u8> = (0..209).map(|i| (i % 251) as u8).collect();
+        let mut live = SyncedBytePlane::from(values.clone());
+        let mut mirror = live.clone();
+        assert_eq!(live.dense(), Some(values.as_slice()));
+        assert!(!live.enable_regional_storage(18, 11, 8));
+        assert!(live.enable_regional_storage(19, 11, 8));
+        assert!(live.enable_regional_storage(19, 11, 8));
+        assert!(!live.enable_regional_storage(19, 11, 16));
+        assert_eq!(live.regional_summary(), Some((8, 6, 209)));
+        let bytes = crate::util::save_codec::serialize(&values).unwrap();
+        assert_eq!(crate::util::save_codec::serialize(&live).unwrap(), bytes);
+        let hash = |plane: &SyncedBytePlane| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            plane.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash(&live), hash(&mirror));
+        live.sync_into(&mut mirror);
+        assert_eq!(live, mirror);
+        mirror[0] = 222; // a deliberately changed untouched mirror tile
+        live[208] = 255;
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror[0], 222);
+        assert_eq!(mirror[208], 255);
+        let saved = crate::util::save_codec::serialize(&live).unwrap();
+        let restored: SyncedBytePlane = crate::util::save_codec::deserialize(&saved).unwrap();
+        assert!(restored.dense().is_some());
+        assert_eq!(live, restored);
+        assert_eq!(hash(&live), hash(&restored));
+    }
+
+    #[test]
+    fn spatial_rect_chunks_canonical_wire_hash_and_mirror_ranges() {
+        use crate::util::save_codec::{serialize, deserialize};
+        use std::hash::{Hash, Hasher};
+        let values: Vec<u32> = (0..209).collect();
+        let mut live = ChunkedVec::from(values.clone());
+        let mut mirror = live.clone();
+        live.sync_into(&mut mirror);
+        let writes = live.writes();
+        assert!(!live.enable_regional_storage(19, 10, 8));
+        assert!(live.enable_regional_storage(19, 11, 8));
+        assert!(live.enable_regional_storage(19, 11, 8));
+        assert_eq!(live.regional_summary(), Some((8, 6, 209)));
+        assert_eq!(live.writes(), writes);
+        assert_eq!(live.iter().copied().collect::<Vec<_>>(), values);
+        assert_eq!(live.iter().rev().copied().collect::<Vec<_>>(),
+            values.iter().rev().copied().collect::<Vec<_>>());
+        assert_eq!(serialize(&live).unwrap(), serialize(&values).unwrap());
+        let restored: ChunkedVec<u32> = deserialize(&serialize(&live).unwrap()).unwrap();
+        assert_eq!(restored, live);
+        assert_eq!(restored.regional_summary(), None);
+        let hash = |v: &ChunkedVec<u32>| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            v.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash(&live), hash(&restored));
+
+        let mut ranges = Vec::new();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert_eq!(ranges, vec![0..209]);
+        assert_eq!(mirror.regional_summary(), live.regional_summary());
+        mirror[8] = 900; // same global row, different physical owner
+        live[19] = 901; // tile (0,0), second row
+        ranges.clear();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert_eq!(ranges, (0..8).map(|row| row*19..row*19+8).collect::<Vec<_>>());
+        assert_eq!(mirror[19], 901);
+        assert_eq!(mirror[8], 900);
+        ranges.clear();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert!(ranges.is_empty());
+
+        for (i, cell) in live.iter_mut().enumerate() { *cell = i as u32; }
+        assert_eq!(live.to_vec(), values);
+        let mut clone = live.clone();
+        clone[208] = 999;
+        assert_eq!(live[208], 208);
+        clone.push(1000);
+        assert_eq!(clone.regional_summary(), None);
+        assert_eq!(clone[209], 1000);
+    }
+
+    #[test]
+    fn spatial_rect_chunks_closed_publication_rejects_before_any_write() {
+        let mut live: ChunkedVec<u32> = (0..209).collect();
+        assert!(live.enable_regional_storage(19, 11, 8));
+        assert!(live.enable_regional_storage(19, 11, 8));
+        let mut mirror = live.clone();
+        live.sync_into(&mut mirror);
+        let original = live.clone();
+        let writes = live.writes();
+        for edits in [vec![(0, 9), (0, 10)], vec![(0, 9), (209, 10)]] {
+            assert!(live.publish_regional_unique(edits, |_| -> () { panic!("invalid grant dispatched") }).is_none());
+            assert_eq!(live, original);
+            assert_eq!(live.writes(), writes);
+        }
+        let mut ranges = Vec::new();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert!(ranges.is_empty());
+        let report = live.publish_regional_unique(vec![(0, 900), (19, 901), (208, 902)], |mut jobs| {
+            assert_eq!(jobs.iter().map(|j| j.key()).collect::<Vec<_>>(), vec![(0,0),(2,1)]);
+            jobs.iter_mut().map(|j| j.apply()).sum::<usize>()
+        }).unwrap();
+        assert_eq!(report, 3);
+        assert_eq!(live.writes(), writes + 3);
+        assert_eq!((live[0], live[19], live[208]), (900, 901, 902));
+        assert_eq!(original[208], 208);
+        live.sync_into(&mut mirror);
+        assert_eq!(mirror, live);
+    }
+
+    #[test]
+    fn spatial_rect_upgrade_dirty_ranges_follow_logical_rows() {
+        let values: Vec<u32> = (0..15).collect();
+        let mut live = ChunkedVec::from(values.clone());
+        assert!(live.enable_regional_storage(5, 3, 2));
+        assert!(live.enable_regional_storage(5, 3, 2));
+        assert_eq!(live.regional_summary(), Some((2, 6, 15)));
+        let mut mirror = live.clone();
+        let mut ranges = Vec::new();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert_eq!(ranges, vec![0..15]);
+        mirror[1] = 999;
+        live[4] = 100;
+        live[14] = 101;
+        ranges.clear();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert_eq!(ranges, vec![4..5, 9..10, 14..15]);
+        assert_eq!(mirror[1], 999);
+        for i in 0..15 {
+            let expected = match i { 4 => 100, 14 => 101, 1 => 999, _ => i as u32 };
+            assert_eq!(mirror[i], expected, "logical index {i}");
+        }
+    }
+
+    #[test]
+    fn spatial_rect_upgrade_rejects_duplicates_before_marking() {
+        let values: Vec<u32> = (0..15).collect();
+        let mut live = ChunkedVec::from(values);
+        assert!(live.enable_regional_storage(5, 3, 2));
+        let mut mirror = live.clone();
+        live.sync_into(&mut mirror);
+        let original = live.clone();
+        let writes = live.writes();
+        assert!(live.publish_regional_unique(vec![(4, 1), (14, 2), (4, 3)], |_| -> () {
+            panic!("duplicate grant must not dispatch")
+        }).is_none());
+        assert!(live.publish_regional_unique(vec![(0, 1), (15, 2)], |_| -> () {
+            panic!("out of range grant must not dispatch")
+        }).is_none());
+        assert_eq!(live, original);
+        assert_eq!(live.writes(), writes);
+        let mut ranges = Vec::new();
+        live.sync_into_ranges(&mut mirror, |range| ranges.push(range));
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn spatial_rect_upgrade_clone_roundtrip() {
+        use crate::util::save_codec::{serialize, deserialize};
+        let values: Vec<u32> = (0..15).collect();
+        let mut live = ChunkedVec::from(values.clone());
+        assert!(live.enable_regional_storage(5, 3, 2));
+        assert_eq!(serialize(&live).unwrap(), serialize(&values).unwrap());
+        let restored: ChunkedVec<u32> = deserialize(&serialize(&live).unwrap()).unwrap();
+        assert_eq!(restored.regional_summary(), None);
+        assert_eq!(restored, live);
+        let mut cloned = live.clone();
+        cloned[4] = 777;
+        assert_eq!(live[4], 4);
+        assert_eq!(cloned[4], 777);
+        let mut shared: SharedChunks<u32> = (0..15u32).collect();
+        assert!(shared.enable_regional_storage(5, 3, 2));
+        let before = shared.clone();
+        shared[4] = 88;
+        assert_eq!(before[4], 4);
+        assert_eq!(shared[4], 88);
     }
 }

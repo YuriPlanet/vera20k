@@ -2430,7 +2430,7 @@ impl Simulation {
                 }
                 CallFollowUp::McvDeploy { id, registry } => {
                     let registry = registry.then(|| rules.overlay_registry());
-                    let _ = self.deploy_mcv(id, rules, registry, frame_effects);
+                    let _ = self.deploy_mcv_from_per_cell(id, rules, registry, frame_effects);
                 }
                 CallFollowUp::BuildingFireAt {
                     id,

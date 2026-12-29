@@ -79,6 +79,13 @@ impl ModuleShot {
         }
     }
 
+    /// Correlate the actual represented native Bullet with its HP receiver.
+    /// A nested unrelated hit or an unrepresented immediate/death weapon
+    /// does not inherit the outer projectile's identity.
+    pub(crate) fn matching_projectile(&self,attacker:u64,warhead:InternedId)->Option<u64> {
+        (self.projectile!=0 && self.dealt(attacker,warhead)).then_some(self.projectile)
+    }
+
     /// Whether this shot dealt the damage of `warhead` from `attacker`.
     fn dealt(&self, attacker: u64, warhead: InternedId) -> bool {
         self.source == attacker && self.warhead == warhead

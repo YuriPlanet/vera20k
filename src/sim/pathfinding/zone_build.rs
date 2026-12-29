@@ -28,11 +28,11 @@ use crate::util::lookup_hash::LookupSet;
 pub struct BaseZoneTopology {
     /// Derived record source Size, shared by full and incremental hierarchy use.
     pub(super) native_bridge_source_size: Option<(i32, i32)>,
-    pub(super) movement_classes: Vec<u8>,
+    pub(super) movement_classes: super::regional_plane::RegionalPlane<u8>,
     /// Unsigned cached heights: Map+68 byte1 and Map+70 byte8. Original
     /// 47D2B0 publishes both with the class on every non-dummy Recalc exit;
     /// 56CB90 and hierarchy flood consume these, not current PathGrid heights.
-    pub(super) levels: Vec<u8>,
+    pub(super) levels: super::regional_plane::RegionalPlane<u8>,
     pub(super) zone_ids: Vec<ZoneId>,
     /// Raw `MapClass+0x18[row][base_cluster]` values. Label 1 and `0xffff`
     /// remain represented here even though the flattened compatibility maps
@@ -41,18 +41,31 @@ pub struct BaseZoneTopology {
 }
 
 impl BaseZoneTopology {
+    pub(super) fn regional_tile(&self)->Option<u16>{
+        self.movement_classes.tile().filter(|&tile|self.levels.tile()==Some(tile))
+    }
+
+    pub(super) fn enable_regional_attributes(&mut self,width:u16,height:u16,tile:u16)->bool{
+        if self.movement_classes.is_empty(){return false;}
+        assert!(self.movement_classes.can_enable(width,height,tile)
+            &&self.levels.can_enable(width,height,tile));
+        let classes=self.movement_classes.enable(width,height,tile);
+        let levels=self.levels.enable(width,height,tile);
+        classes||levels
+    }
+
     pub fn native_bridge_source_size(&self) -> Option<(i32, i32)> {
         self.native_bridge_source_size
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn movement_classes(&self) -> &[u8] {
-        &self.movement_classes
+    pub fn movement_classes(&self) -> Vec<u8> {
+        self.movement_classes.to_vec()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn levels(&self) -> &[u8] {
-        &self.levels
+    pub fn levels(&self) -> Vec<u8> {
+        self.levels.to_vec()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -72,12 +85,12 @@ impl BaseZoneTopology {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn movement_classes_mut_for_test(&mut self) -> &mut Vec<u8> {
-        &mut self.movement_classes
+        self.movement_classes.dense_mut_for_test()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn levels_mut_for_test(&mut self) -> &mut Vec<u8> {
-        &mut self.levels
+        self.levels.dense_mut_for_test()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -104,8 +117,8 @@ impl BaseZoneTopology {
             )
         });
         Self {
-            movement_classes,
-            levels: vec![0; zone_ids.len()],
+            movement_classes: movement_classes.into(),
+            levels: vec![0; zone_ids.len()].into(),
             zone_ids,
             raw_zone_ids_by_row,
             native_bridge_source_size: None,
@@ -290,8 +303,8 @@ pub fn rebuild_base_zone_topology(
 
     BaseZoneTopology {
         native_bridge_source_size,
-        movement_classes,
-        levels,
+        movement_classes: movement_classes.into(),
+        levels: levels.into(),
         zone_ids,
         raw_zone_ids_by_row,
     }

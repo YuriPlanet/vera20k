@@ -29,6 +29,7 @@ use crate::sim::world::unit_post_state::TurretRotationLatch;
 
 use super::hot_status::HotStatus;
 use super::{EntitySlot, EntityStore};
+use super::regional_column::{Column, RegionKey};
 
 /// All the components at one slot, used to construct or restore an actor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -417,6 +418,60 @@ struct HotAux {
     turret_anim_frame: TurretAnimCounter,
 }
 
+/// The exact native post-movement clock receivers, shared by the dense
+/// serial and persistent regional publication paths.
+fn apply_motion_edit(aux:&mut HotAux,edit:super::RegionalMotionEdit) {
+    match edit {
+        super::RegionalMotionEdit::AdvanceBody=>{
+            crate::sim::animation_state::tick_foot_body_frame_counter(&mut aux.body_frame_counter,true);
+        }
+        super::RegionalMotionEdit::SoundCountdown(count)=>{aux.move_sound.update_countdown(count);}
+    }
+}
+
+/// Pure row writes shared by the scalar and regional post-turn paths.
+fn apply_pure_facing_fields(
+    actor: &mut crate::sim::game_entity_state::GameEntity,
+    core: &mut HotCore,
+    write: crate::sim::world::unit_post_state::PureFacingWrite,
+) {
+    if write.facing_changed() {
+        core.body_facing = write.hull();
+        if write.barrel().is_some() {
+            actor.barrel_facing = write.barrel();
+        }
+    }
+    if write.latch_changed() {
+        core.turret_rotation_latch.record_arc_latch(write.latch());
+    }
+}
+
+fn apply_pure_infantry_fields(
+    actor: &mut crate::sim::game_entity_state::GameEntity,
+    core: &mut HotCore,
+    aux: &mut HotAux,
+    frame: u32,
+    decrement_fear: bool,
+    clear_latch: bool,
+    snap: Option<u8>,
+    action: Option<(i32, i32)>,
+) {
+    if decrement_fear && let Some(infantry) = actor.infantry.as_mut() {
+        infantry.decrement_fear_level();
+    }
+    if clear_latch {
+        actor.mission_leaf.set_foot_firing_sequence(0);
+    }
+    if let Some(facing) = snap {
+        crate::sim::animation_state::snap_completion_facing(&mut core.body_facing, facing, frame);
+    }
+    if let Some((new_doing, rate)) = action {
+        let ok = actor.mission_leaf.set_infantry_doing_verified(new_doing).is_ok();
+        debug_assert!(ok, "a pure infantry action wrote invalid Doing {new_doing}");
+        aux.stage.restart(0, frame as i32, rate);
+    }
+}
+
 /// Frame-end sprite work and changes on shots, cell crossings and death.
 /// The sprite clock fits beside the smaller counters in this column.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -440,13 +495,13 @@ const _: () = {
 /// until compaction.
 #[derive(Debug, Clone, Default)]
 pub(super) struct HotComponents {
-    core: Vec<HotCore>,
-    aux: Vec<HotAux>,
-    events: Vec<EventState>,
-    missions: Vec<MissionCom>,
+    core: Column<HotCore>,
+    aux: Column<HotAux>,
+    events: Column<EventState>,
+    missions: Column<MissionCom>,
     /// A frame reconciles local input order in one linear read, even
     /// when most actors sleep. Unoccupied slots always hold false.
-    selected: Vec<bool>,
+    selected: Column<bool>,
     /// Slots before this position are known to be unselected. A group can
     /// ask for its first member on every addition, in any encounter order.
     unselected_prefix: usize,
@@ -489,12 +544,12 @@ impl HotComponents {
         self.selected.reserve(additional);
     }
 
-    pub(super) fn write(&mut self, edit: Placement, row: HotRow) {
-        edit.write(&mut self.core, row.core);
-        edit.write(&mut self.aux, row.aux);
-        edit.write(&mut self.events, row.events);
-        edit.write(&mut self.missions, row.mission);
-        edit.write(&mut self.selected, row.selected);
+    pub(super) fn write(&mut self, edit: Placement, region:RegionKey, row: HotRow) {
+        self.core.write(edit,region,row.core);
+        self.aux.write(edit,region,row.aux);
+        self.events.write(edit,region,row.events);
+        self.missions.write(edit,region,row.mission);
+        self.selected.write(edit,region,row.selected);
         if row.selected {
             self.unselected_prefix = self.unselected_prefix.min(edit.index());
         }
@@ -519,16 +574,179 @@ impl HotComponents {
         self.selected[dest] = self.selected[src];
     }
 
+    pub(super) fn apply_motion_edit_at(&mut self,slot:usize,edit:super::RegionalMotionEdit) {
+        apply_motion_edit(&mut self.aux[slot],edit);
+    }
+
+    pub(super) fn publish_regional_motion(
+        &mut self,mut edits:std::collections::BTreeMap<usize,Vec<super::RegionalMotionEdit>>,
+        parallel:bool,
+        cohorts: &mut super::RegionalCohortSchedule,
+    )->(usize,usize,usize,bool) {
+        let buckets=self.aux.buckets_mut().expect("regional auxiliary columns");
+        let mut work=Vec::new();
+        let mut writes=0;
+        for (&key,bucket) in buckets.iter_mut() {
+            let mut local=Vec::new();
+            for (i,slot) in bucket.slots.iter().enumerate() {
+                if let Some(items)=edits.remove(slot) {
+                    writes+=items.len();
+                    local.push((i,items));
+                }
+            }
+            if !local.is_empty() {work.push((key,&mut bucket.values,local));}
+        }
+        assert!(edits.is_empty(),"resolved regional motion workset incomplete");
+        let run=|(key,rows,local):&mut (RegionKey,&mut Vec<HotAux>,Vec<(usize,Vec<super::RegionalMotionEdit>)>)| {
+            let start=std::time::Instant::now();
+            let thread=std::thread::current().id();
+            for (i,items) in local.iter() {
+                for &edit in items {apply_motion_edit(&mut rows[*i],edit);}
+            }
+            (*key,thread,start,std::time::Instant::now())
+        };
+        let (done, dispatch) = cohorts.dispatch(work, parallel, |job| Some(job.0), run);
+        cohorts.record_physical_dispatch(dispatch);
+        let threads=done.iter().map(|d|d.1).collect::<std::collections::HashSet<_>>().len();
+        let overlap=done.iter().enumerate().any(|(i,a)|done[i+1..].iter().any(|b|
+            a.0!=b.0 && a.1!=b.1 && a.2<b.3 && b.2<a.3));
+        (writes,done.len(),threads,overlap)
+    }
+
+    pub(super) fn apply_pure_facing_at(
+        &mut self, slot: usize, actor: &mut crate::sim::game_entity_state::GameEntity,
+        write: crate::sim::world::unit_post_state::PureFacingWrite,
+    ) {
+        apply_pure_facing_fields(actor, &mut self.core[slot], write);
+    }
+
+    pub(super) fn apply_pure_infantry_at(
+        &mut self, slot: usize, actor: &mut crate::sim::game_entity_state::GameEntity,
+        frame: u32, decrement_fear: bool, clear_latch: bool, snap: Option<u8>,
+        action: Option<(i32, i32)>,
+    ) {
+        apply_pure_infantry_fields(
+            actor, &mut self.core[slot], &mut self.aux[slot], frame,
+            decrement_fear, clear_latch, snap, action,
+        );
+    }
+
+    pub(super) fn turn_location_matches(&self, slot: usize, owner: RegionKey, local: usize) -> bool {
+        self.core.regional_location(slot) == Some((owner, local))
+            && self.aux.regional_location(slot) == Some((owner, local))
+    }
+
+    pub(super) fn publish_regional_turn_rows(
+        &mut self,
+        actors: &mut Column<Option<crate::sim::game_entity_state::GameEntity>>,
+        mut rows: std::collections::BTreeMap<RegionKey, Vec<(usize, super::RegionalTurnEdit)>>,
+        frame: u32,
+        parallel: bool,
+        cohorts: &mut super::RegionalCohortSchedule,
+    ) -> crate::sim::cell_map::RegionalBatchReport {
+        use super::RegionalTurnEdit as Edit;
+        use crate::sim::cell_map::RegionalBatchReport;
+        if rows.is_empty() { return RegionalBatchReport::default(); }
+        let actors = actors.buckets_mut().expect("admitted cold storage");
+        let cores = self.core.buckets_mut().expect("admitted core storage");
+        let auxes = self.aux.buckets_mut().expect("admitted auxiliary storage");
+        assert_eq!(actors.len(), cores.len());
+        assert_eq!(actors.len(), auxes.len());
+        let mut work = Vec::with_capacity(rows.len());
+        let mut writes = 0;
+        for (((&region, actors), (&core_key, cores)), (&aux_key, auxes)) in
+            actors.iter_mut().zip(cores.iter_mut()).zip(auxes.iter_mut())
+        {
+            assert_eq!(region, core_key);
+            assert_eq!(region, aux_key);
+            if let Some(edits) = rows.remove(&region) {
+                writes += edits.len();
+                work.push((region, &mut actors.values, &mut cores.values, &mut auxes.values, edits));
+            }
+        }
+        assert!(rows.is_empty());
+        let run = |(region, actors, cores, auxes, edits): &mut (
+            RegionKey, &mut Vec<Option<crate::sim::game_entity_state::GameEntity>>,
+            &mut Vec<HotCore>, &mut Vec<HotAux>, Vec<(usize, Edit)>,
+        )| {
+            let start = std::time::Instant::now();
+            let thread = std::thread::current().id();
+            for &(local, edit) in edits.iter() {
+                let actor = actors[local].as_mut().expect("admitted turn row");
+                let core = &mut cores[local];
+                let aux = &mut auxes[local];
+                #[cfg(debug_assertions)]
+                let unread = actor.names_unread();
+                match edit {
+                    Edit::Turret => aux.turret_anim_frame.advance(),
+                    Edit::Infantry { decrement_fear, clear_latch, snap, action, .. } => {
+                        apply_pure_infantry_fields(actor, core, aux, frame, decrement_fear, clear_latch, snap, action);
+                    }
+                    Edit::Unit { clear_lift, aim, jumpjet } => {
+                        if clear_lift { core.ion_blast_lift = 0; }
+                        if let Some(write) = aim {
+                            apply_pure_facing_fields(actor, core, write);
+                        }
+                        if let Some(facing) = jumpjet && let Some(loco) = actor.locomotor.as_mut() {
+                            loco.aim_jumpjet_facing(facing, frame);
+                        }
+                    }
+                    Edit::Sleep => unreachable!("sleep belongs to the coordinator"),
+                }
+                #[cfg(debug_assertions)]
+                debug_assert_eq!(actor.names_unread(), unread, "pure turn changed expiry names");
+            }
+            (*region, thread, start, std::time::Instant::now())
+        };
+        let (done, dispatch) = cohorts.dispatch(work, parallel, |job| Some(job.0), run);
+        cohorts.record_physical_dispatch(dispatch);
+        let threads = done.iter().map(|d| d.1).collect::<std::collections::HashSet<_>>().len();
+        let overlap = done.iter().enumerate().any(|(i, a)| done[i+1..].iter().any(|b|
+            a.0 != b.0 && a.1 != b.1 && a.2 < b.3 && b.2 < a.3));
+        RegionalBatchReport { writes, regions: done.len(), threads, overlap }
+    }
+
+    pub(super) fn regionalize(&mut self,keys:&[RegionKey]) {
+        self.core.regionalize(keys);
+        self.aux.regionalize(keys);
+        self.events.regionalize(keys);
+        self.missions.regionalize(keys);
+        self.selected.regionalize(keys);
+    }
+
+    pub(super) fn relocate_regional(&mut self,slot:usize,from:RegionKey,to:RegionKey) {
+        self.core.relocate(slot,from,to);
+        self.aux.relocate(slot,from,to);
+        self.events.relocate(slot,from,to);
+        self.missions.relocate(slot,from,to);
+        self.selected.relocate(slot,from,to);
+    }
+
+    pub(super) fn retain_regional(&mut self,keep:&[bool]) {
+        self.core.retain_mask(keep);
+        self.aux.retain_mask(keep);
+        self.events.retain_mask(keep);
+        self.missions.retain_mask(keep);
+        self.selected.retain_mask(keep);
+        self.unselected_prefix=0;
+    }
+
+    pub(super) fn matches_region(&self,slot:usize,region:RegionKey)->bool {
+        [self.core.region(slot),self.aux.region(slot),self.events.region(slot),
+         self.missions.region(slot),self.selected.region(slot)]
+            .into_iter().all(|key|key==Some(region))
+    }
+
     pub(super) fn clear_selection(&mut self, slot: usize) {
         self.selected[slot] = false;
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
-        self.core.truncate(len);
-        self.aux.truncate(len);
-        self.events.truncate(len);
-        self.missions.truncate(len);
-        self.selected.truncate(len);
+        self.core.truncate_dense(len);
+        self.aux.truncate_dense(len);
+        self.events.truncate_dense(len);
+        self.missions.truncate_dense(len);
+        self.selected.truncate_dense(len);
         // Compaction can move a selected slot into the old prefix.
         self.unselected_prefix = 0;
     }
@@ -539,17 +757,17 @@ impl HotComponents {
     }
 
     #[inline]
-    pub(super) fn ground_cores_mut(&mut self) -> &mut [HotCore] {
+    pub(super) fn ground_cores_mut(&mut self) -> &mut Column<HotCore> {
         &mut self.core
     }
 
     #[inline]
-    pub(super) fn core_slice(&self) -> &[HotCore] {
+    pub(super) fn core_slice(&self) -> &Column<HotCore> {
         &self.core
     }
 
     #[inline]
-    pub(super) fn missions_slice(&self) -> &[MissionCom] {
+    pub(super) fn missions_slice(&self) -> &Column<MissionCom> {
         &self.missions
     }
 
@@ -733,7 +951,9 @@ pub struct MovementHotMut<'a> {
     core: &'a mut HotCore,
 }
 
-impl MovementHotMut<'_> {
+impl<'a> MovementHotMut<'a> {
+    pub(super) fn from_core(core:&'a mut HotCore)->Self {Self{core}}
+
     #[inline]
     pub fn status(&self) -> HotStatus {
         self.core.status
@@ -883,7 +1103,11 @@ impl EntityStore {
     pub fn clear_selection_without_waking(&mut self) {
         self.check_attached();
         let hot = &mut self.cols.hot;
-        hot.selected[hot.unselected_prefix..].fill(false);
+        if let Some(selected)=hot.selected.dense_mut() {
+            selected[hot.unselected_prefix..].fill(false);
+        } else {
+            for i in hot.unselected_prefix..hot.selected.len() {hot.selected[i]=false;}
+        }
         hot.unselected_prefix = hot.selected.len();
     }
 

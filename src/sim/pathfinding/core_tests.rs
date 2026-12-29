@@ -443,6 +443,41 @@ fn astar_hierarchy_allows_off_marker_cell_with_blocker_neighbor_count() {
     );
 }
 
+#[test]
+fn spatial_regional_hierarchy_and_live_blockers_drive_astar_across_seam() {
+    use crate::sim::pathfinding::zone_hierarchy::ZoneHierarchy;
+    use crate::util::synced::SyncedBytePlane;
+    let grid = PathGrid::new(19, 1);
+    let mut zones = vec![1; 19];
+    zones[8] = 2;
+    let graph = row_level0_graph(&zones);
+    let mut regional_graph = ZoneHierarchy::new(graph.clone(), graph.clone(), graph.clone());
+    assert!(regional_graph.enable_regional_zone_rows(19, 1, 8));
+    let regional = &regional_graph.saved_levels()[0];
+    let mut dense = SyncedBytePlane::from(vec![0; 19]);
+    dense[8] = 1;
+    let mut rows = dense.clone();
+    assert!(rows.enable_regional_storage(19, 1, 8));
+    let fixed = BlockerNeighborCounts::new(19, 1);
+    let marked = MarkedZones::from_iter([1]);
+    let solve = |graph: &ZoneLevelGraph, retained: &SyncedBytePlane| {
+        astar_search(&grid, (0, 0), MovementLayer::Ground, (18, 0), &AStarOptions {
+            hierarchy_gate: Some(HierarchyGate {
+                route_zones: graph, marked_zones: &marked,
+                blocker_neighbor_counts: fixed.view_rows(Some(retained)), zone_route: &[],
+            }), ..AStarOptions::new(&WalkableEntry::new(&grid))
+        }).map(|path| path.iter().map(|p| (p.rx, p.ry)).collect::<Vec<_>>())
+    };
+    let expected = solve(&graph, &dense).expect("native blocker exception reaches far side");
+    assert!(expected.contains(&(8, 0)));
+    assert_eq!(solve(regional, &rows).unwrap(), expected);
+    assert_eq!(fixed.view_rows(Some(&rows)).snapshot(), fixed.view_rows(Some(&dense)).snapshot());
+    rows[8] = 0;
+    dense[8] = 0;
+    assert!(solve(&graph, &dense).is_err());
+    assert!(solve(regional, &rows).is_err());
+}
+
 // ---------------------------------------------------------------------------
 // Water / naval pathfinding tests
 // ---------------------------------------------------------------------------

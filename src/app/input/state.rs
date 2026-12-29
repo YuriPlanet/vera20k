@@ -1613,6 +1613,15 @@ impl MatchInputState {
 
     /// BandBoxLeftUp4AB9B0 requires the current product, independently of
     /// current type/foundation. Product-only expiry leaves those two intact.
+    /// Identity captured from the actual held product. In spatial mode
+    /// this is a remote handle only; it is never inserted into local entities.
+    pub fn building_placement_product(&self) -> Option<u64> {
+        match &self.targeting_mode {
+            Some(crate::app::types::TargetingMode::BuildingPlacement(target)) => target.product_id(),
+            _ => None,
+        }
+    }
+
     pub fn building_placement_issuer(&self) -> Option<InternedId> {
         let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &self.targeting_mode

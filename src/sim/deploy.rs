@@ -143,14 +143,27 @@ pub(crate) fn issue_order(
     sim.assign_null_destination(id, rules);
     sim.apply_call_follow_ups(rules, effects);
     let _ = sim.assign_target_represented(id, None, rules, effects);
-    sim.mission_queue_exact(
+    let ticket = effects.deploy_trace_ticket(id);
+    let traceable = ticket != 0 && sim.substrate.entities.get(id).is_some_and(|entity| {
+        crate::sim::mcv_deploy::is_mcv(&sim.interner, entity, rules)
+            && !entity.seldom.mcv_deploy_pending.is_pending()
+    });
+    if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+        // A competing receiver invalidates old provenance, even when a
+        // native same-mission guard retains the old gameplay mission.
+        mission.arm_deploy_trace(if traceable { ticket } else { 0 });
+    }
+    let accepted = sim.mission_queue_exact(
         id,
         MissionId::from_known(MissionType::Unload),
         0,
         sim.session.binary_frame(),
         &crate::sim::mission::authority::LiveReadyInputProvider { rules },
-    )
-    .is_ok()
+    ).is_ok();
+    if let Some(mission) = sim.substrate.entities.mission_mut(id) {
+        mission.finish_deploy_trace_arm();
+    }
+    accepted
 }
 
 /// The head of `UnitClass::Mission_Unload @ 0x0073D630`: a Unit in no tank

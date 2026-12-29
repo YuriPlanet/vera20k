@@ -379,6 +379,8 @@ impl Simulation {
             0,
             "a placement scope was left open between frames"
         );
+        self.prepare_regional_storage();
+        self.prepare_regional_world();
         // The disabled path reads no clock and does not construct a ledger.
         let frame_clock = self
             .frame_profiling
@@ -2288,6 +2290,9 @@ impl Simulation {
                 &self.houses,
             );
         profile_phase!(SCORE);
+        if frame_committed {
+            self.finish_regional_transfer();
+        }
         // A frame that ends the match hashes whatever its tick: the replay
         // log records it as its last frame.
         let state_hash = (!frame_committed

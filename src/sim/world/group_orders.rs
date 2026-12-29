@@ -213,6 +213,8 @@ impl FormationCommand for QueuedCommand {
             QueuedCommand::Native { record, .. } => {
                 write_formation_destination(record, destination)
             }
+            // A guarded building PLACE is never a movement formation member.
+            QueuedCommand::GuardedPlace { .. } => {}
             QueuedCommand::Semantic { envelope, .. } => {
                 envelope.set_formation_destination(destination)
             }

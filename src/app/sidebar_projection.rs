@@ -193,6 +193,83 @@ pub(crate) struct SidebarSimInputs {
 }
 
 impl SidebarSimInputs {
+    /// Stock remote projection. Rules/interner only hydrate local art/type
+    /// identity; availability, progress and money come from the server.
+    pub(crate) fn from_spatial(
+        sim: &Simulation, rules: &RuleSet,
+        header: &crate::app::match_runtime::spatial_replica::Header,
+    ) -> Self {
+        use crate::sim::production::{BuildQueueState, QueueItemSource};
+        let mut result = Self {
+            build_options: Vec::new(), queue_items: Vec::new(), ready_buildings: Vec::new(),
+            credits: header.house.credits.max(0),
+            power_produced: header.house.power_output, power_drained: header.house.power_drain,
+            sw_views: Vec::new(), factory_slots: Vec::new(),
+            factories_able_to_take: HashMap::new(), observers: None,
+        };
+        // The current wire format describes one primary slot per category.
+        // Do not invent a multi-factory projection from that information.
+        if rules.general.per_factory_queues { return result; }
+        let resolve = |name: &str, category: ProductionCategory| {
+            let object = rules.object_in_category(category.object_category(), name)?;
+            if crate::sim::production::category_for_object(object) != category { return None; }
+            sim.interner().get(name)
+        };
+        for option in &header.build_options {
+            if let Some(id) = resolve(&option.type_name, option.category) {
+                result.build_options.push(BuildOption {
+                    type_id: id, cost: option.cost, object_category: option.category.object_category(),
+                    queue_category: option.category, enabled: true, at_build_limit: false, reason: None,
+                });
+            }
+        }
+        for factory in &header.factories {
+            for (name, state, progress) in std::iter::once((
+                factory.type_name.as_str(), factory.state, factory.progress,
+            )).chain(factory.queue.iter().map(|name| (name.as_str(), BuildQueueState::Queued, 0))) {
+                let Some(id) = resolve(name, factory.category) else { continue; };
+                // A product may remain held after it leaves the enabled list.
+                // Retain the cameo, but never claim it can be newly ordered.
+                if !result.build_options.iter().any(|o|
+                    o.type_id == id && o.queue_category == factory.category)
+                {
+                    result.build_options.push(BuildOption {
+                        type_id: id, cost: 0, object_category: factory.category.object_category(),
+                        queue_category: factory.category, enabled: false, at_build_limit: false, reason: None,
+                    });
+                }
+                result.queue_items.push(QueueItemView::new(id, name.to_owned(),
+                    factory.category, state, QueueItemSource::House, progress));
+            }
+        }
+        result
+    }
+
+    /// Override only drawn status on the native sidebar layout. Do not use
+    /// the frozen client's Factory links, prediction or build-limit queries.
+    pub(crate) fn apply_spatial_draw_state(
+        view: &mut SidebarView, header: &crate::app::match_runtime::spatial_replica::Header,
+    ) {
+        use crate::sim::production::BuildQueueState;
+        for item in &mut view.items {
+            let category = item.queue_category;
+            let name = &item.type_id;
+            let active = header.factories.iter().find(|f|
+                f.category == category && f.type_name.eq_ignore_ascii_case(name));
+            item.enabled = active.is_some() || header.build_order(name, category).is_ok();
+            item.at_build_limit = false; // not exported by the current wire
+            item.cost = header.build_options.iter().find(|o|
+                o.category == category && o.type_name.eq_ignore_ascii_case(name)).map(|o| o.cost);
+            item.is_held_this_type = active.is_some();
+            item.is_ready = active.is_some_and(|f| f.state == BuildQueueState::Done);
+            item.is_on_hold = active.is_some_and(|f| f.state == BuildQueueState::Paused);
+            item.is_building_this_type = active.is_some_and(|f| f.state == BuildQueueState::Building);
+            item.progress = active.map_or(0.0, |f| f.progress as f32 / 54.0);
+            item.flash_darkened = false;
+            item.is_armed = false;
+        }
+    }
+
     pub(crate) fn derive(
         sim: &Simulation,
         rules: &RuleSet,
@@ -565,6 +642,17 @@ impl SidebarModel {
         } else {
             reconciled.without_build_insertion()
         }
+    }
+
+    /// Remote options are a complete membership snapshot, not local House
+    /// AddCameo events. Reconcile through the native retained strips.
+    pub(crate) fn reconcile_spatial_cameos(
+        &mut self, owner: InternedId, current: &[Cameo], visible_rows: usize,
+        additions: &[BuildTypeId], ares: bool,
+    ) -> crate::ui::sidebar::cameo_order::CameoReconcile {
+        self.pending_cameo_recheck = Some(owner);
+        self.pending_cameo_additions = additions.to_vec();
+        self.reconcile_cameos(owner, current, visible_rows, additions, ares)
     }
 
     pub fn needs_cameo_seed(&self, owner: InternedId) -> bool {

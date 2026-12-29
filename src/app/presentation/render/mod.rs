@@ -144,6 +144,8 @@ pub struct GameRenderOutput {
     /// none. The view stays with its owner ([`Self::drawn_sidebar_view`]).
     sidebar_view_revision: Option<u64>,
     pub rendered_verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
+    /// Exact body observed in a real encoded native building-base draw.
+    pub spatial_trace_actor: Option<u64>,
     pub instance_counts: GameRenderInstanceCounts,
     pub times: GameRenderTimes,
     pub particle_draws: Option<Vec<crate::app::presentation::instances::ParticleDrawObservation>>,
@@ -1252,6 +1254,9 @@ pub fn render_game<S>(
         instance_counts: sidebar.emitted_instance_counts(),
         sidebar_view_revision: sidebar.view_revision,
         rendered_verdict,
+        spatial_trace_actor: world.object_layers[2].trace_body
+            .filter(|_| world.object_layers[2].trace_body_drawn.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|(actor, _)| actor),
         times,
         particle_draws: world.particle_draws,
         phases,

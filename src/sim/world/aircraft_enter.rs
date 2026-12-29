@@ -334,13 +334,7 @@ impl EnterHost for WorldEnter<'_> {
             return false;
         }
         let contact = self.entity().seldom.radio_contacts.slot(0);
-        let Some((cargo, size)) = self
-            .sim
-            .substrate
-            .entities
-            .get_mut(self.id)
-            .and_then(|entity| entity.passenger_role_mut().cargo_mut())
-            .and_then(|hold| hold.unload_first())
+        let Some((cargo, size)) = crate::sim::passenger::pop_cargo_head_with_size(&mut self.sim.substrate.entities, self.id)
         else {
             return false;
         };

@@ -54,6 +54,7 @@ pub mod sim {
     pub mod ai_observation;
     pub mod base_plan;
     pub mod cell_map;
+    pub mod regional_cohorts;
     #[path = "base/commander_state.rs"]
     pub mod commander_state;
     pub mod combat {

@@ -130,7 +130,15 @@ pub(super) fn draw_native_object_pass<'a>(
         return stats;
     }
     let camera = batch.camera_uniform();
+    let trace_index = if matches!(phase, ObjectDrawPhase::BuildingBase) {
+        ground.trace_body.and_then(|(_, index)| {
+            ground.instances.get(index as usize)
+                .and_then(|instance| terrain.piece_footprint(instance, tactical))
+                .map(|_| index)
+        })
+    } else { None };
     let mut replay = StageReplay {
+        trace_index,
         coverage: None,
         color,
         depth,
@@ -616,6 +624,7 @@ fn plan_packed<'a>(
 
 /// The frame state every stage replays against.
 struct StageReplay<'a> {
+    trace_index: Option<u32>,
     coverage: Option<wgpu::BindGroup>,
     color: &'a wgpu::TextureView,
     depth: &'a wgpu::TextureView,
@@ -681,6 +690,12 @@ fn coverage_runs(runs: &[ObjectDrawRun], zoom: f32) -> Option<Vec<(usize, std::o
 }
 
 impl StageReplay<'_> {
+    fn note_trace_range(&self, start: u32, count: u32) {
+        if self.trace_index.is_some_and(|index| index >= start && index - start < count) {
+            self.ground.trace_body_drawn.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Record only opaque body ownership. Draw colours and shadows in their
     /// existing positions in the ordinary pass, using that ownership directly.
     fn prepare_coverage(
@@ -826,6 +841,9 @@ impl StageReplay<'_> {
                             _ => unreachable!("a packed stage holds packed composites"),
                         })
                         .collect();
+                    let traced = self.trace_index.is_some_and(|index|
+                        composites.iter().any(|c| c.pieces.iter().any(|p| p.index == index)));
+                    let expected_pieces: usize = composites.iter().map(|c| c.pieces.len()).sum();
                     let (span, span_tail) = terrain.draw_packed_disjoint(
                         encoder,
                         self.color,
@@ -835,6 +853,9 @@ impl StageReplay<'_> {
                         &composites,
                         self.tactical,
                     );
+                    if traced && span.pieces == expected_pieces && span.waves > 0 {
+                        self.ground.trace_body_drawn.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     stats.accumulate(span);
                     tail = span_tail;
                 }
@@ -846,6 +867,8 @@ impl StageReplay<'_> {
                             _ => unreachable!("a translucent SHP stage holds translucent commands"),
                         })
                         .collect();
+                    let traced = self.trace_index.is_some_and(|index|
+                        commands.iter().any(|command| command.index == index));
                     let (span, span_tail) = terrain.draw_translucent_span(
                         encoder,
                         self.color,
@@ -857,6 +880,9 @@ impl StageReplay<'_> {
                         &commands,
                         self.tactical,
                     );
+                    if traced && span.pieces == commands.len() && span.waves > 0 {
+                        self.ground.trace_body_drawn.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     stats.accumulate(span);
                     tail = span_tail;
                 }
@@ -979,6 +1005,7 @@ impl StageReplay<'_> {
                         count,
                         run.render_z == RenderZPolicy::ReadWrite,
                     );
+                    self.note_trace_range(start, count);
                 }
             },
         )
@@ -1096,6 +1123,7 @@ impl StageReplay<'_> {
                                 true,
                             ),
                     }
+                    self.note_trace_range(start, count);
                 }
             }
         }

@@ -280,9 +280,8 @@ fn delete_passenger(
 ) {
     // The transport's list splice and `--NumPassengers` happen before every
     // effect below.
-    if let Some(cargo) = entities
-        .get_mut(transport)
-        .and_then(|entity| entity.passenger_role_mut().cargo_mut())
+    if let Some(cargo) = crate::sim::passenger::native_passenger_role_mut(entities, transport)
+        .and_then(|role| role.cargo_mut())
     {
         cargo.disembark(poor_guy);
     }

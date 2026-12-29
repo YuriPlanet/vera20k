@@ -201,6 +201,15 @@ class TestGroupTests(unittest.TestCase):
             crate('src/net', 'vera20k-net', net + f"[{table}]\nx = {{ path = '../world' }}\n")
             self.assertEqual(len(group_tests.layer_problems(self.root)), 1)
 
+    def test_spatial_leaf_must_remain_dependency_free(self):
+        leaf = self.root / 'spatial/crates/core/Cargo.toml'
+        leaf.parent.mkdir(parents=True)
+        manifest = '[package]\nname = "vera20k-spatial-core"\n'
+        leaf.write_text(manifest, encoding='utf-8')
+        self.assertEqual(group_tests.layer_problems(self.root), [])
+        leaf.write_text(manifest + '[dependencies]\nserde = "1"\n', encoding='utf-8')
+        self.assertTrue(any('dependency-free leaf' in p for p in group_tests.layer_problems(self.root)))
+
     def test_every_low_crate_is_a_workspace_member(self):
         root = Path(group_tests.__file__).resolve().parents[1]
 

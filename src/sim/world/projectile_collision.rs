@@ -510,6 +510,11 @@ impl ProjectileCollisionWorld<'_> {
                     }
                     velocity = persistent_velocity;
                 } else if !self.inside_map(candidate) {
+                    #[cfg(all(test,tests_sim_world_p_s))]
+                    if let Some(mode)=crate::sim::world::spatial_compute::native_flight_trace_mode_for_test() {
+                        eprintln!("spatial_flight_native_left_map mode={} bullet={} old={:?} candidate={:?} native_size={:?}",
+                            mode.label(),projectile.id(),projectile.position(),candidate,self.map_size);
+                    }
                     impact = true;
                     left_map = true;
                     candidate = projectile.position();

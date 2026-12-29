@@ -1691,10 +1691,14 @@ impl App {
             return;
         };
         match event {
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 // An open composition owns the keys (`app::input::ime`).
                 if !(event.state.is_pressed() && state.platform.ime.composing()) {
+                    let trace = !from_touch && !is_synthetic && !event.repeat
+                        && event.physical_key == PhysicalKey::Code(KeyCode::KeyD);
+                    if trace { state.match_state.sim_runtime.begin_spatial_native_input(true); }
                     Self::route_input(state, Input::Key(&event));
+                    if trace { state.match_state.sim_runtime.end_spatial_native_input(); }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1727,7 +1731,10 @@ impl App {
                         .platform
                         .relock_cursor_on_click(state.settings.lock_cursor());
                 }
+                let trace = !from_touch && button == MouseButton::Left;
+                if trace { state.match_state.sim_runtime.begin_spatial_native_input(false); }
                 Self::route_input(state, Input::Button(button, edge));
+                if trace { state.match_state.sim_runtime.end_spatial_native_input(); }
                 #[cfg(target_os = "horizon")]
                 if button == MouseButton::Left
                     && crate::app::input::ime::pointer_button_opens_keyboard(

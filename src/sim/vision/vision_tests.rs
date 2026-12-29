@@ -223,3 +223,21 @@ fn reveal_spiral_and_border_match_original_startup_table() {
         );
     }
 }
+
+#[test]
+fn spatial_picture_replaces_bootstrap_sight_and_drops_previous_interest() {
+    let viewer = intern::test_intern("Preview");
+    let mut fog = FogState::new(8, 8);
+    fog.ensure_viewer(viewer);
+    fog.by_owner.get_mut(&viewer).unwrap().mark_visible(7, 7);
+    fog.reset_spatial_picture(viewer);
+    assert!(!fog.is_cell_revealed(viewer, 7, 7));
+    let first = [(1, 1, true), (2, 1, false)];
+    fog.update_spatial_picture(viewer, &[], &first);
+    assert!(fog.is_cell_visible(viewer, 1, 1));
+    assert!(fog.is_cell_revealed(viewer, 2, 1));
+    assert!(!fog.is_cell_visible(viewer, 2, 1));
+    fog.update_spatial_picture(viewer, &first, &[(2, 1, true)]);
+    assert!(!fog.is_cell_revealed(viewer, 1, 1));
+    assert!(fog.is_cell_visible(viewer, 2, 1));
+}

@@ -517,6 +517,18 @@ pub(crate) fn compute_post_move_and_turn_batch_into(
     batch.build_into(candidates, view.dummy, post_planner(view, candidates));
 }
 
+pub(crate) fn compute_post_move_and_turn_spatial_into(
+    view: &ActorView<'_>, candidates: &[MoveCandidate], batch: &mut changes::Batch,
+    config: crate::sim::world::spatial_compute::ComputeConfig,
+) -> crate::sim::world::spatial_compute::PlanReport {
+    batch.build_spatial_into(candidates, view.dummy, config, view.world.entities.regional_cohort_schedule(), |idx| {
+        let c = candidates[idx];
+        view.world.entities.get_at_slot(c.slot, c.id).map(|(slot, actor)|
+                    view.world.entities.regional_owner_at(slot)
+                        .unwrap_or_else(|| config.region(actor.position.rx(), actor.position.ry())))
+    }, post_planner(view, candidates))
+}
+
 fn post_planner<'a>(
     view: &'a ActorView<'_>,
     candidates: &'a [MoveCandidate],

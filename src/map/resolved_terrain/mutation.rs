@@ -50,12 +50,6 @@ impl ResolvedTerrainGrid {
         land_flags: Option<&OverlayTypeFlags>,
         cliff_back_rock: Option<&LandTypeSemantics>,
     ) -> bool {
-        let overlay_zone = overlay_reduced_zone_type(flags);
-        let new_blocks = matches!(
-            overlay_zone,
-            Some(zone_class::WALL) | Some(zone_class::IMPASSABLE)
-        );
-
         let overlay_cliff_rock = cliff_back_rock.filter(|_| {
             land_flags.is_some_and(uses_early_recalc_land_branch)
                 && self
@@ -65,60 +59,51 @@ impl ResolvedTerrainGrid {
         let Some(terrain_cell) = self.cell_mut(rx, ry) else {
             return false;
         };
+        project_overlay_cell(terrain_cell, flags, land_flags, overlay_cliff_rock)
+    }
 
-        let old_overlay_zone_type = terrain_cell.overlay_zone_type;
-        let old = (
-            terrain_cell.overlay_blocks,
-            terrain_cell.zone_type,
-            terrain_cell.land_type,
-            terrain_cell.speed_costs,
-            terrain_cell.ground_walk_blocked,
-        );
-
-        restore_pristine_land(terrain_cell);
-        // Ground blocking follows whichever land the cell ends up with. With no
-        // overlay land that is the pristine terrain value already cached in
-        // `base_ground_walk_blocked`; with one it is the overlay's `Land=` row.
-        // `CellClass__RecalcAttributes` @ `0x0047D2B0` recomputes LandType from
-        // scratch on every overlay change and keeps no separate blocked bit, so
-        // neither value may outlive the land that produced it.
-        let mut land_ground_blocked = terrain_cell.base_ground_walk_blocked;
-        if let Some(flags) = land_flags
-            && let Some(land) = retained_overlay_land(flags, terrain_cell.slope_type)
-        {
-            apply_overlay_land(terrain_cell, land, flags.land_speed_costs);
-            // The ramp exemption is a property of the tile, not the land row,
-            // so it survives the override exactly as it does in the pristine
-            // value baked into `base_ground_walk_blocked`.
-            land_ground_blocked =
-                terrain_cell.canonical_ramp.is_none() && flags.land_ground_blocked;
+    /// A callback-free frame-tail replay. Callers must exclude overlays
+    /// whose literal identities can change (such as slope-cleared ore).
+    /// Levels and cliff inputs never change during this projection, so every
+    /// request can be prepared against the same read-only world.
+    pub fn publish_regional_overlay_batch<R>(
+        &mut self,
+        requests: &[((u16, u16), Option<&OverlayTypeFlags>)],
+        cliff_back_rock: Option<&LandTypeSemantics>,
+        dispatch: impl FnOnce(Vec<crate::util::synced::RegionalChunkEdit<'_, super::ResolvedTerrainCell>>) -> R,
+    ) -> Option<(Vec<bool>, R)> {
+        self.regional_storage_summary()?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut changes = Vec::with_capacity(requests.len());
+        let mut edits = Vec::new();
+        for &(coord, flags) in requests {
+            let index = self.index(coord.0, coord.1)?;
+            if !seen.insert(index) {
+                return None;
+            }
+            let before = self.cells.get(index)?;
+            if before.has_bridge_deck || before.bridge_layer.is_some() || before.bridge_facts.raw_flags != 0
+                || flags.is_some_and(|flags| flags.bridge_deck || flags.wall || flags.is_gate
+                    || flags.is_rubble || flags.crate_type || flags.cell_anim.is_some()
+                    || crate::rules::overlay_types::clears_tiberium_on_slope(flags, before.slope_type))
+            {
+                return None;
+            }
+            let mut cell = before.clone();
+            let rock = cliff_back_rock.filter(|_| {
+                flags.is_some_and(uses_early_recalc_land_branch)
+                    && self.replayed_cell_is_behind_cliff(index)
+            });
+            let changed = project_overlay_cell(&mut cell, flags, flags, rock);
+            changes.push(changed);
+            if !super::terrain_cells::recalc_fields_eq(&cell, before) {
+                edits.push((index, cell));
+            }
         }
-        if let Some(rock) = overlay_cliff_rock {
-            terrain_cell.land_type = LandType::Rock.as_index();
-            terrain_cell.speed_costs = rock.speed_costs;
-            land_ground_blocked = rock.ground_blocked;
-        }
-
-        terrain_cell.overlay_blocks = new_blocks;
-        terrain_cell.overlay_zone_type = overlay_zone;
-        terrain_cell.ground_walk_blocked =
-            land_ground_blocked || terrain_cell.terrain_object_blocks || new_blocks;
-        terrain_cell.zone_type = recalc_zone_type(
-            terrain_cell.outside_playfield,
-            terrain_cell.overlay_zone_type,
-            terrain_cell.land_type,
-            terrain_cell.speed_costs.wheel,
-            terrain_cell.terrain_object_occupation,
-        );
-
-        let new = (
-            terrain_cell.overlay_blocks,
-            terrain_cell.zone_type,
-            terrain_cell.land_type,
-            terrain_cell.speed_costs,
-            terrain_cell.ground_walk_blocked,
-        );
-        old_overlay_zone_type != terrain_cell.overlay_zone_type || old != new
+        let writes = edits.len();
+        let report = self.cells.publish_regional_projections(edits, dispatch)?;
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(writes as u64);
+        Some((changes, report))
     }
 
     /// RecalcZoneType (`0x00483C80`) of one cell whose terrain inputs are
@@ -194,6 +179,74 @@ impl ResolvedTerrainGrid {
             self.native_cell_coord(crate::map::cell_index::NativeCellIdentity::Real(index));
         self.cell_mut(x as u16, y as u16)
     }
+}
+
+/// One local projection, shared by the shadowed native writer and the
+/// regional replay. No callback, global mutation or neighbour write.
+fn project_overlay_cell(
+    terrain_cell: &mut super::ResolvedTerrainCell,
+    flags: Option<&OverlayTypeFlags>,
+    land_flags: Option<&OverlayTypeFlags>,
+    overlay_cliff_rock: Option<&LandTypeSemantics>,
+) -> bool {
+    let overlay_zone = overlay_reduced_zone_type(flags);
+    let new_blocks = matches!(
+        overlay_zone,
+        Some(zone_class::WALL) | Some(zone_class::IMPASSABLE)
+    );
+    let old_overlay_zone_type = terrain_cell.overlay_zone_type;
+    let old = (
+        terrain_cell.overlay_blocks,
+        terrain_cell.zone_type,
+        terrain_cell.land_type,
+        terrain_cell.speed_costs,
+        terrain_cell.ground_walk_blocked,
+    );
+
+    restore_pristine_land(terrain_cell);
+    // Ground blocking follows whichever land the cell ends up with. With no
+    // overlay land that is the pristine terrain value already cached in
+    // `base_ground_walk_blocked`; with one it is the overlay's `Land=` row.
+    // `CellClass__RecalcAttributes` @ `0x0047D2B0` recomputes LandType from
+    // scratch on every overlay change and keeps no separate blocked bit, so
+    // neither value may outlive the land that produced it.
+    let mut land_ground_blocked = terrain_cell.base_ground_walk_blocked;
+    if let Some(flags) = land_flags
+        && let Some(land) = retained_overlay_land(flags, terrain_cell.slope_type)
+    {
+        apply_overlay_land(terrain_cell, land, flags.land_speed_costs);
+        // The ramp exemption is a property of the tile, not the land row,
+        // so it survives the override exactly as it does in the pristine
+        // value baked into `base_ground_walk_blocked`.
+        land_ground_blocked =
+            terrain_cell.canonical_ramp.is_none() && flags.land_ground_blocked;
+    }
+    if let Some(rock) = overlay_cliff_rock {
+        terrain_cell.land_type = LandType::Rock.as_index();
+        terrain_cell.speed_costs = rock.speed_costs;
+        land_ground_blocked = rock.ground_blocked;
+    }
+
+    terrain_cell.overlay_blocks = new_blocks;
+    terrain_cell.overlay_zone_type = overlay_zone;
+    terrain_cell.ground_walk_blocked =
+        land_ground_blocked || terrain_cell.terrain_object_blocks || new_blocks;
+    terrain_cell.zone_type = recalc_zone_type(
+        terrain_cell.outside_playfield,
+        terrain_cell.overlay_zone_type,
+        terrain_cell.land_type,
+        terrain_cell.speed_costs.wheel,
+        terrain_cell.terrain_object_occupation,
+    );
+
+    let new = (
+        terrain_cell.overlay_blocks,
+        terrain_cell.zone_type,
+        terrain_cell.land_type,
+        terrain_cell.speed_costs,
+        terrain_cell.ground_walk_blocked,
+    );
+    old_overlay_zone_type != terrain_cell.overlay_zone_type || old != new
 }
 
 fn restore_pristine_land(cell: &mut crate::map::resolved_terrain::ResolvedTerrainCell) {

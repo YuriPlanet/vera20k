@@ -17,6 +17,8 @@ pub(crate) enum SaveCommandError {
     EmptyDescription,
     #[error("There is no active game to save.")]
     MissingSimulation,
+    #[error("A spatial server preview is not an authoritative saved game.")]
+    SpatialPreview,
     #[error("The active game has no authoritative source-map digest.")]
     MissingMapHash,
     #[error("The active game has no saved resource context: {0}")]
@@ -264,6 +266,9 @@ fn prepare_save<'a>(
     name: Option<&str>,
     rules_owner: Option<&'a crate::rules::process_owner::NativeRulesProcessOwner>,
 ) -> Result<PreparedSave<'a>, SaveCommandError> {
+    if match_state.sim_runtime.spatial_preview_active() {
+        return Err(SaveCommandError::SpatialPreview);
+    }
     let sanitized = name
         .map(|raw| {
             super::SaveRepository::filename_part(raw).ok_or(SaveCommandError::EmptyDescription)
@@ -502,6 +507,10 @@ pub(crate) fn poll_autosave(
     diag: &crate::app::diagnostics::state::DiagnosticsState,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
+    if match_state.sim_runtime.spatial_preview_active() {
+        persistence.autosave.reset();
+        return;
+    }
     let minutes = settings.autosave_minutes();
     let frame = match_state
         .sim_runtime
@@ -551,6 +560,10 @@ pub(crate) fn poll_autosave(
 
 /// Called before ordinary frame service; the retained browser owns failure UI.
 pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
+    if refuse_spatial_pending_load(&mut state.persistence, &state.match_state.sim_runtime) {
+        state.platform.window.request_redraw();
+        return None;
+    }
     let mut pending = state.persistence.pending_load.take()?;
     let Some(path) = pending.advance(|| {
         let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -668,6 +681,7 @@ pub(crate) fn try_load_save_file(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    saved_game_load_spatial_refusal(&state.match_state.sim_runtime)?;
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.chrome.shell_route(),
         state.frontend.chrome.screen(),
@@ -696,6 +710,7 @@ fn restore_save_file(
     state: &mut AppState,
     path: &Path,
 ) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    saved_game_load_spatial_refusal(&state.match_state.sim_runtime)?;
     // A network game offers no load; one peer swapping its world mid-match
     // would leave the others' lockstep.
     if state.match_state.live_network.is_some() {
@@ -797,6 +812,35 @@ pub(crate) fn resume_menu_saved_game_rng(
     simulation.initialize_random_number_system(seed.value);
 }
 
+/// Shared preflight for every local saved-game load entry. A Spatial preview
+/// (attached or failed/error) is not an authoritative local world; returning
+/// before presentation, GPU upload or commit leaves the existing world intact.
+pub(crate) fn saved_game_load_spatial_refusal(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+) -> Result<(), crate::app::persistence::PreparedLoadError> {
+    if sim_runtime.spatial_preview_active() {
+        return Err(crate::app::persistence::PreparedLoadError::SpatialPreview);
+    }
+    Ok(())
+}
+
+/// Pump-side guard shared by the real event-loop load path. It consumes and
+/// discards any pending local save while Spatial preview is attached or failed,
+/// without touching the installed simulation, tick or session.
+pub(crate) fn refuse_spatial_pending_load(
+    persistence: &mut crate::app::persistence::PersistenceState,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+) -> bool {
+    if saved_game_load_spatial_refusal(sim_runtime).is_ok() {
+        return false;
+    }
+    if persistence.pending_load.take().is_some() {
+        log::warn!("Load refused: a spatial server preview is not an authoritative saved game");
+        return true;
+    }
+    false
+}
+
 #[cfg(feature = "dev-overlays")]
 fn log_prepared_load_error(
     path: &std::path::Path,
@@ -808,7 +852,8 @@ fn log_prepared_load_error(
         PreparedLoadError::ReadFile(source) => {
             log::warn!("Load: could not read {}: {source}", path.display())
         }
-        PreparedLoadError::MissingRules | PreparedLoadError::NetworkMatch => {
+        PreparedLoadError::MissingRules | PreparedLoadError::NetworkMatch
+        | PreparedLoadError::SpatialPreview => {
             log::warn!("Load: {error}")
         }
         PreparedLoadError::MissingCurrentSimulation
@@ -915,6 +960,88 @@ mod pending_load_tests {
                 Some(std::path::Path::new(path))
             );
         }
+    }
+}
+
+#[cfg(all(test, tests_app, not(all(target_arch = "wasm32", target_os = "unknown"))))]
+mod spatial_saved_load_tests {
+    use super::{refuse_spatial_pending_load, saved_game_load_spatial_refusal};
+    use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
+    use crate::app::match_runtime::spatial_io::{Completion, SpatialIo};
+    use crate::app::persistence::{PersistenceState, PreparedLoadError};
+    use crate::sim::runtime::SimRuntime;
+    use crate::sim::world::Simulation;
+    use crate::util::save_codec;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn preview_host(error_state: bool) -> SimHost {
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::with_seed(91))));
+        if error_state {
+            assert!(host.begin_spatial_preview(Err("connection lost".into())).is_err());
+        } else {
+            let io = SpatialIo::spawn_for_test(
+                |_| Completion::Failed {
+                    message: "fixture idle".into(),
+                    uncertain_order: false,
+                },
+                Arc::new(|| {}),
+            )
+            .unwrap();
+            host.begin_spatial_preview_for_test(Ok(io)).unwrap();
+        }
+        host
+    }
+
+    #[test]
+    fn spatial_upgrade_saved_load_refused_in_attached_and_error_states() {
+        for error_state in [false, true] {
+            let mut host = preview_host(error_state);
+            assert!(host.spatial_preview_active());
+            let runtime = host.runtime().unwrap();
+            let hash = runtime.simulation.state_hash();
+            let tick = runtime.simulation.session().tick();
+            let session = save_codec::serialize(runtime.simulation.session()).unwrap();
+            let generation = host.world_generation();
+
+            assert!(matches!(
+                saved_game_load_spatial_refusal(&host),
+                Err(PreparedLoadError::SpatialPreview)
+            ));
+            let mut persistence = PersistenceState::new(false);
+            persistence.pending_load = Some(super::PendingSavedGameLoad::new(
+                PathBuf::from("spatial-refused.sav"),
+            ));
+            assert!(refuse_spatial_pending_load(&mut persistence, &host));
+            assert!(persistence.pending_load.is_none());
+            assert!(
+                !refuse_spatial_pending_load(&mut persistence, &host),
+                "no pending load must not request another redraw"
+            );
+            assert!(host.write_sim(SimWrite::Command).is_none());
+
+            let runtime = host.runtime().unwrap();
+            assert_eq!(runtime.simulation.state_hash(), hash);
+            assert_eq!(runtime.simulation.session().tick(), tick);
+            assert_eq!(
+                save_codec::serialize(runtime.simulation.session()).unwrap(),
+                session
+            );
+            assert_eq!(host.world_generation(), generation);
+        }
+
+        // Classic control: without Spatial preview the shared guard allows the
+        // queued load to proceed to the existing persistence pipeline.
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let mut persistence = PersistenceState::new(false);
+        persistence.pending_load = Some(super::PendingSavedGameLoad::new(
+            PathBuf::from("classic.sav"),
+        ));
+        assert!(saved_game_load_spatial_refusal(&host).is_ok());
+        assert!(!refuse_spatial_pending_load(&mut persistence, &host));
+        assert!(persistence.pending_load.is_some());
     }
 }
 

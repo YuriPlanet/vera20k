@@ -113,6 +113,19 @@ pub(crate) fn compute_bullet_batch(
             .map(|_| BulletPlan::Deferred)
             .collect();
     }
+    if let Some((tile,parallel))=view.projectiles.regional_config() {
+        use crate::sim::world::spatial_compute::{ComputeConfig,ComputeMode,Phase,plan_with_cohorts,record};
+        let config=ComputeConfig{tile_side:tile,mode:if parallel {ComputeMode::Parallel} else {ComputeMode::Serial}};
+        let (plans,report)=plan_with_cohorts(config,view.entities.regional_cohort_schedule(),bullet_ids.len(),|i|{
+            let (x,y)=view.projectiles.regional_owner(bullet_ids[i])?;
+            Some((u16::try_from(x).ok()?,u16::try_from(y).ok()?))
+        },||view.dummy.detach(),|detached,i|{
+            let (plan,stamped)=detached.scope_stamps(||compute_bullet_one(view,bullet_ids[i]));
+            if stamped {BulletPlan::Deferred} else {plan}
+        });
+        record(config,view.binary_frame,Phase::Projectile,report);
+        return plans;
+    }
     crate::sim::parallel::map_indices_with_worker_init(
         bullet_ids.len(),
         || view.dummy.detach(),
@@ -235,22 +248,37 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
 
 /// Commit all pure Phase 4a flight updates in exact `bullet_ids` order and
 /// return the remaining prepared/deferred projectile slots in the same order.
+#[cfg(all(test, tests_sim_combat_d_z))]
 pub(crate) fn apply_pure_bullet_batch(
     projectiles: &mut ProjectileStore,
     bullet_ids: &[u64],
     plans: Vec<BulletPlan>,
 ) -> Vec<BulletPostFlight> {
+    apply_pure_bullet_batch_with_cohorts(projectiles, bullet_ids, plans,
+        &mut crate::sim::regional_cohorts::RegionalCohortSchedule::default())
+}
+
+pub(crate) fn apply_pure_bullet_batch_with_cohorts(
+    projectiles: &mut ProjectileStore, bullet_ids: &[u64], plans: Vec<BulletPlan>,
+    cohorts: &mut crate::sim::regional_cohorts::RegionalCohortSchedule,
+) -> Vec<BulletPostFlight> {
     let mut remaining = Vec::new();
+    let regional=projectiles.regional_summary().is_some();
+    let mut owned=Vec::new();
     for (&id, plan) in bullet_ids.iter().zip(plans) {
         match plan {
             BulletPlan::Waiting => {}
-            BulletPlan::PureFlight(updated) => projectiles.commit_pure_flight(id, updated),
+            BulletPlan::PureFlight(updated) => {
+                if regional {owned.push((id,updated));}
+                else {projectiles.commit_pure_flight(id,updated);}
+            }
             BulletPlan::PreparedTurn(prepared) => {
                 remaining.push(BulletPostFlight::Prepared(id, prepared));
             }
             BulletPlan::Deferred => remaining.push(BulletPostFlight::Deferred(id)),
         }
     }
+    if regional {projectiles.commit_owned_pure_flights_with_cohorts(owned, cohorts);}
     remaining
 }
 
@@ -460,6 +488,44 @@ mod tests {
             .unwrap();
         assert!(res.detonations.is_empty() && res.expired.is_empty());
         assert_eq!(sim_par.projectiles.get(500), sim_ser.projectiles.get(500));
+    }
+
+    #[test]
+    fn spatial_world_owned_native_bullet_batch_matches_dense() {
+        let rules=bullet_rules();
+        let mut dense=rival_arena(&rules,0x74);
+        dense.interner.cover_types(&rules);
+        let wh=dense.interner.intern("AP");
+        let cannon=dense.interner.intern("Cannon");
+        for (id,x,y) in [(500,14,16),(501,18,16),(502,14,17),(503,18,17)] {
+            let origin=ProjectileCoord::new(x*256+128,y*256+128,128);
+            let aim=ProjectileCoord::new(22*256+128,y*256+128,128);
+            dense.projectiles.spawn(id,test_spawn(origin,
+                ProjectileTarget::Cell{rx:22,ry:y as u16},aim,wh,cannon,Some(20)));
+        }
+        let mut regional=dense.clone();
+        let before=crate::util::save_codec::serialize(&dense.projectiles).unwrap();
+        assert!(regional.projectiles.enable_regional_storage(16,true));
+        assert!(regional.substrate.occupancy.enable_regional_storage(16));
+        assert_eq!(regional.projectiles.regional_summary().unwrap().0,2);
+        assert_eq!(crate::util::save_codec::serialize(&regional.projectiles).unwrap(),before);
+        // Deliberately not stable-ID order: the native active-object order
+        // must still govern the plans and the touch journal.
+        let ids=[503,500,502,501];
+        for sim in [&mut dense,&mut regional] {
+            let dummy=effective_shared_cell_dummy(sim.map.resolved_terrain.as_ref(),&sim.map.shared_cell_dummy);
+            let plans=compute_bullet_batch(&make_view(sim,&rules,&dummy),&ids);
+            assert!(plans.iter().all(|p|matches!(p,BulletPlan::PureFlight(_))));
+            assert!(apply_pure_bullet_batch(&mut sim.projectiles,&ids,plans).is_empty());
+        }
+        assert_eq!(crate::util::save_codec::serialize(&regional.projectiles).unwrap(),
+            crate::util::save_codec::serialize(&dense.projectiles).unwrap());
+        let stats=regional.projectiles.regional_summary().unwrap().2;
+        assert_eq!(stats.pure_writes,4);
+        assert_eq!(stats.multi_region_phases,1);
+        assert_eq!(regional.projectiles.regional_owner(500),Some((0,1)));
+        assert_eq!(regional.projectiles.regional_owner(501),Some((1,1)));
+        eprintln!("spatial_world_owned_bullet_batch actual_native_pure_writes={stats:?} canonical_equal=true");
     }
 
     #[test]

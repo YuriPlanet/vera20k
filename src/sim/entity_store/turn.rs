@@ -14,10 +14,7 @@ impl EntityStore {
         if let Some(slot) = self.resolve_slot(Some(slot), id) {
             let idx = slot.index();
             self.cols.rest.wake_preserving_steady(idx);
-            crate::sim::animation_state::tick_foot_body_frame_counter(
-                self.cols.hot.body_frame_counter_mut(idx),
-                true,
-            );
+            self.cols.hot.apply_motion_edit_at(idx,super::RegionalMotionEdit::AdvanceBody);
         }
     }
 
@@ -26,7 +23,37 @@ impl EntityStore {
         if let Some(slot) = self.resolve_slot(Some(slot), id) {
             let idx = slot.index();
             self.cols.rest.wake_preserving_steady(idx);
-            self.cols.hot.move_sound_mut(idx).update_countdown(count);
+            self.cols.hot.apply_motion_edit_at(idx,super::RegionalMotionEdit::SoundCountdown(count));
+        }
+    }
+
+    /// Regional post-movement local clock phase. Resolve and wake in the
+    /// original native publication order. The actual HotAux receivers then
+    /// own disjoint physical region columns, before sounds/fire are applied.
+    pub fn publish_regional_motion_edits(
+        &mut self, edits:impl IntoIterator<Item=(EntitySlot,u64,super::RegionalMotionEdit)>,
+    ) {
+        let config=self.cols.regional_storage.expect("regional motion publication");
+        let mut resolved=std::collections::BTreeMap::<usize,Vec<_>>::new();
+        for (hint,id,edit) in edits {
+            if let Some(slot)=self.resolve_slot(Some(hint),id) {
+                let idx=slot.index();
+                self.cols.rest.wake_preserving_steady(idx);
+                resolved.entry(idx).or_default().push(edit);
+            }
+        }
+        if resolved.is_empty() {return;}
+        let (writes,regions,threads,overlap)=self.cols.hot.publish_regional_motion(resolved,config.parallel,&mut self.cols.regional_cohorts);
+        let stats=&mut self.cols.regional_motion_writes;
+        stats.phases+=1;
+        stats.writes+=writes as u64;
+        stats.multi_region_phases+=(regions>1) as u64;
+        stats.max_threads=stats.max_threads.max(threads);
+        stats.overlap_phases+=overlap as u64;
+        if stats.phases==1 || stats.phases%120==0 {
+            log::info!("spatial_regional_motion mode={} phases={} writes={} regions={} threads={} cross_region_overlap={} physical_columns=true",
+                if config.parallel {"parallel"} else {"serial"},stats.phases,
+                stats.writes,regions,threads,overlap);
         }
     }
 
@@ -128,19 +155,12 @@ impl EntityStore {
         if write.facing_changed() {
             self.note_hand_out_without_expiry(stable_id, idx);
             self.cols.rest.wake_preserving_steady(idx);
-            *self.cols.hot.body_facing_mut(idx) = write.hull();
-            if write.barrel().is_some()
-                && let Some(entity) = self.cols.entities[idx].as_mut()
-            {
-                entity.barrel_facing = write.barrel();
-            }
         }
         if write.latch_changed() {
             self.cols.rest.wake_preserving_steady(idx);
-            self.cols
-                .hot
-                .turret_rotation_latch_mut(idx)
-                .record_arc_latch(write.latch());
+        }
+        if let Some(entity) = self.cols.entities[idx].as_mut() {
+            self.cols.hot.apply_pure_facing_at(idx, entity, write);
         }
     }
 
@@ -171,30 +191,9 @@ impl EntityStore {
         let Some(entity) = self.cols.entities[idx].as_mut() else {
             return;
         };
-        if decrement_fear && let Some(infantry) = entity.infantry.as_mut() {
-            infantry.decrement_fear_level();
-        }
-        if clear_firing_latch {
-            entity.mission_leaf.set_foot_firing_sequence(0);
-        }
-        if let Some(facing) = snap_facing {
-            crate::sim::animation_state::snap_completion_facing(
-                self.cols.hot.body_facing_mut(idx),
-                facing,
-                binary_frame,
-            );
-        }
-        if let Some((new_doing, rate)) = action {
-            let ok = entity
-                .mission_leaf
-                .set_infantry_doing_verified(new_doing)
-                .is_ok();
-            debug_assert!(ok, "a pure infantry action wrote invalid Doing {new_doing}");
-            self.cols
-                .hot
-                .stage_mut(idx)
-                .restart(0, binary_frame as i32, rate);
-        }
+        self.cols.hot.apply_pure_infantry_at(
+            idx, entity, binary_frame, decrement_fear, clear_firing_latch, snap_facing, action,
+        );
     }
 
     /// `TechnoClass::Flash @ 0x006F9DD0` for a building or aircraft: starts the

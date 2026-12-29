@@ -49,6 +49,660 @@ use crate::sim::world::spotlight::spotlight_alive;
 use crate::sim::world::spotlight::spotlight_object_coord;
 use crate::sim::world::techno_ai::release_batched_scan_pick;
 
+/// Context fixed by the expiring object's current receiver boundary.
+#[derive(Clone,Copy)]
+struct ExpiryFacts{
+    expired_id:u64,
+    expired_get_coords_cell:Option<(u16,u16)>,
+    expired_object_alive:bool,
+    expired_health:i32,
+    expired_is_selling:bool,
+    control:PointerExpiryControl,
+    placement_active:bool,
+}
+
+#[derive(Clone,Copy)]
+struct ExpiryHead{drops_contact:bool,drops_passenger:bool,drops_spawn_owner:bool}
+impl ExpiryHead{
+    fn plan(listener:&GameEntity,expired_id:u64,control:PointerExpiryControl)->Self{
+        let drops_contact =
+            control == PointerExpiryControl::Uninit && listener.has_live_contact_with(expired_id);
+        // `0x007077D8..0x007077E9`: CargoClass::Remove runs only when the
+        // `removed` argument is set, so a cloaking rider stays aboard.
+        let drops_passenger = control == PointerExpiryControl::Uninit
+            && listener
+                .passenger_role()
+                .cargo()
+                .is_some_and(|cargo| cargo.passengers().contains(&expired_id));
+        // `0x007077EE..0x007077FD`, after the radio and cargo, whatever the
+        // control: a child whose SpawnOwner (`+0x2D4`) expires forgets it.
+        let drops_spawn_owner = listener.seldom.spawn_owner_id.owner() == Some(expired_id);
+        Self{drops_contact,drops_passenger,drops_spawn_owner}
+    }
+    fn writes(self)->bool{self.drops_contact||self.drops_passenger||self.drops_spawn_owner}
+    fn apply(self,listener:&mut GameEntity,expired_id:u64){
+        let Self{drops_contact,drops_passenger,drops_spawn_owner}=self;
+            // `RadioClass::PointerExpired @ 0x0065AAC0` nulls matching sparse
+            // slots in place, but ONLY on a nonzero control:
+            //
+            // ```
+            // 0065aac1 MOV EBX,[ESP+0xc]      ; EBX = the control argument
+            // 0065aae6 MOV EDX,[EAX + ECX*4]  ; slot
+            // 0065aaec CMP EDX,EDI            ; slot == expired ?
+            // 0065aaee JNZ 0065aafa
+            // 0065aaf0 TEST BL,BL             ; control
+            // 0065aaf2 JZ   0065aafa          ; control 0 skips the clear
+            // 0065aaf4 MOV dword ptr [EAX],0x0
+            // ```
+            //
+            // So `Detach_All(false)` — the dive — leaves radio contacts intact,
+            // and only UnInit breaks them. A diving submarine therefore keeps
+            // its naval-yard repair link and its transport link.
+            if drops_contact {
+                listener.clear_live_contact_with(expired_id);
+            }
+
+            // TechnoClass removes an expiring passenger from its CargoClass before
+            // clearing its target/archive/manager reference family.
+            if drops_passenger && let Some(cargo) = listener.passenger_role_mut().cargo_mut() {
+                let _ = cargo.disembark(expired_id);
+            }
+            if drops_spawn_owner {
+                listener.seldom.spawn_owner_id.forget();
+            }
+    }
+}
+
+#[derive(Clone,Copy)]
+struct ExpiryTail{
+    clear_suspended_target:bool,
+    clear_fire_system:bool,
+    clear_spark_system:bool,
+    clear_railgun_system:bool,
+    clear_natural_system:bool,
+    clear_destroy_smoke:bool,
+    clear_damage_smoke:bool,
+    clear_archive_target:bool,
+    clear_suspended_nav_com:bool,
+    clear_nav_com:bool,
+    prune_nav_list:bool,
+    prune_nav_queue:bool,
+    clear_dock:bool,
+    clear_airfield:bool,
+    clear_transporter:bool,
+    clear_passenger_role:bool,
+    clear_c4_source:bool,
+    expire_mega_pointer:bool,
+    clear_tesla_charger:bool,
+    clear_spotlight:bool,
+    clear_occupant:bool,
+ }
+impl ExpiryTail{
+    fn plan(listener:&GameEntity,listener_hot:crate::sim::entity_store::HotRow,
+        facts:ExpiryFacts,allow_clear:bool)->Self{
+        let ExpiryFacts{expired_id,expired_object_alive,expired_health,expired_is_selling,
+            control,placement_active,..}=facts;
+        let clear_suspended_target = allow_clear
+            && matches!(
+                listener.seldom.suspended_attack_target.target(),
+                Some(TargetKind::Entity(id)) if id == expired_id
+            );
+        // Techno707AC2..707AD7 clears eight retained effect pointers on an
+        // exact match, including damage-Smoke+310. It precedes the control
+        // gate707AE7 and is independent of the target's sensor/owner guards.
+        let clear_damage_smoke =
+            listener.seldom.damage_smoke_system_id.system() == Some(expired_id);
+        let clear_fire_system = listener.seldom.fire_particle_system.system() == Some(expired_id);
+        let clear_spark_system = listener.seldom.spark_particle_system.system() == Some(expired_id);
+        let clear_railgun_system =
+            listener.seldom.railgun_particle_system.system() == Some(expired_id);
+        // A Building's natural `+0x30C` and destroy-smoke `+0x320` links are
+        // two more of those eight.
+        let clear_natural_system =
+            listener.building.natural_particle_system.system() == Some(expired_id);
+        let clear_destroy_smoke =
+            listener.building.destroy_smoke_particle_system.system() == Some(expired_id);
+        // Techno707AE7..707B03 clears ArchiveTarget+218 on control1. The
+        // later Foot4D99F1..4D99FC clears a still-matching archive on both
+        // controls, independent of sensors and same-owner target exemptions.
+        // Only Unit/Infantry/Aircraft inherit that additional Foot clear.
+        // Native execution: spatial_oracle/foot_archive_expiry.{json,md}.
+        let foot_receiver = listener.category().is_foot();
+        let clear_archive_target = (control == PointerExpiryControl::Uninit || foot_receiver)
+            && listener.archive_target() == Some(TargetKind::Entity(expired_id));
+
+        // FootClass clears SuspendedNavCom first, then its current/aux target,
+        // and removes every matching queue entry. Cell targets are unaffected.
+        //
+        // `FootClass::PointerExpired @ 0x004D9960` carries its OWN copy of the
+        // `allowClear` Boolean, computed by a SECOND `SensorCountForHouse`
+        // call — `0x004D9A57 CALL 0x004870D0`, at the expiring object's
+        // `GetCoords` cell (`0x004D9A3D` vslot `+0x48`) for the RECEIVER's house
+        // (`param_1[0x87] + 0x30`) — under the same control-0 / nonnull /
+        // `+0x14` bit-0 guard as the Techno body. It gates the `+0x5A0`/`+0x5A4`
+        // PAIR clear below; the `+0x5A8` clear above it is unguarded. The two
+        // Booleans are equal in value because both read the receiver's house at
+        // the same cell, so the single `allow_clear` local models both.
+        let expired_nav = NavTargetRef::object(expired_id);
+        let clear_suspended_nav_com = listener.navigation.suspended_nav_com() == Some(expired_nav);
+        let current_nav_matches = listener.navigation.nav_com() == Some(expired_nav);
+        let retain_capture_nav = current_nav_matches
+            && listener.category().is_infantry()
+            && listener.seldom.removal_facts.occupier()
+            && listener_hot.mission().current().known()
+                == Some(crate::sim::mission::MissionType::Capture)
+            && expired_object_alive
+            && expired_health > 0
+            && !expired_is_selling;
+        //4D9A0F gates the pair on current NavCom identity;4D9ABD then
+        //clears both fields, irrespective of the auxiliary pointer's value.
+        let clear_nav_com = current_nav_matches && !retain_capture_nav && allow_clear;
+        let prune_nav_queue = listener.navigation.nav_queue().contains(&expired_nav);
+        // `0x004D9B43..0x004D9B95`: every navigation list entry naming the
+        // expiring object goes, before the NavQueue's.
+        let prune_nav_list = listener.navigation.nav_list().contains(&expired_nav);
+
+        // Techno707AE7..707AF5 clears private pending+500 only on control1.
+        // Non-destructive DetachAll(false) retains this independent entry;
+        // radio contact expiry owns the admitted visit.
+        let clear_dock =
+            control == PointerExpiryControl::Uninit && listener.pending_entry() == Some(expired_id);
+        // Aircraft PointerExpired clears its dock (`+0x6CC`) for either
+        // control (`0x0041B673..0x0041B67F`).
+        let clear_airfield = listener
+            .ammo()
+            .is_some_and(|ammo| ammo.dock() == Some(expired_id));
+
+        // Steam gamemd, TechnoPointerExpired7078B2..7078DB:
+        // Transporter+11C survives a live hull's ordinary Limbo announcement,
+        // for either control. Clear only on Object+90==0, exact Health==0 or
+        // ScenarioInit(A8E7AC)!=0 (`0x007078D5`). Negative live HP is not
+        // this zero test. VERA's carrier relation follows the same test.
+        let hull_gone = !expired_object_alive
+            || expired_health == 0
+            || placement_active;
+        let clear_transporter =
+            hull_gone && listener.passenger_role().transporter() == Some(expired_id);
+        let clear_passenger_role =
+            hull_gone && listener.passenger_role().inside_transport_id() == Some(expired_id);
+        let clear_c4_source = listener
+            .building
+            .pending_c4_detonation
+            .pending()
+            .as_ref()
+            .is_some_and(|pending| pending.source_entity_id() == Some(expired_id));
+        // `0x004D9AC9..0x004D9B43`, on either control: an attack-move's
+        // MegaTarget becomes a MegaDestination at its GetCoords cell, and its
+        // MegaDestination is dropped.
+        let expire_mega_pointer = listener.seldom.mega_mission.references(expired_id);
+        // Building44EA77 removes a charger for either control, irrespective
+        // of the base target exemptions. Only later AI changes the weapon latch.
+        let clear_tesla_charger = listener
+            .building
+            .tesla_charge
+            .chargers()
+            .contains(&expired_id);
+        // BuildingPointerExpired44EAB8..44EB02 removes a matching Occupant
+        // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
+        // It neither depends on removed/control nor rewrites the fire cursor.
+        let clear_occupant = listener.category().is_structure()
+            && placement_active
+            && listener
+                .passenger_role()
+                .occupants()
+                .ids()
+                .contains(&expired_id);
+        // BuildingPointerExpired44E932..44E93A clears its owned child for
+        // either control, before that storage is physically removed.
+        let clear_spotlight = listener.category().is_structure()
+            && listener.building.building_light.light() == Some(expired_id);
+
+        Self{clear_suspended_target,clear_fire_system,clear_spark_system,clear_railgun_system,clear_natural_system,clear_destroy_smoke,clear_damage_smoke,clear_archive_target,clear_suspended_nav_com,clear_nav_com,prune_nav_list,prune_nav_queue,clear_dock,clear_airfield,clear_transporter,clear_passenger_role,clear_c4_source,expire_mega_pointer,clear_tesla_charger,clear_spotlight,clear_occupant}
+    }
+    fn writes(self)->bool{
+        let Self{clear_suspended_target,clear_fire_system,clear_spark_system,clear_railgun_system,clear_natural_system,clear_destroy_smoke,clear_damage_smoke,clear_archive_target,clear_suspended_nav_com,clear_nav_com,prune_nav_list,prune_nav_queue,clear_dock,clear_airfield,clear_transporter,clear_passenger_role,clear_c4_source,expire_mega_pointer,clear_tesla_charger,clear_spotlight,clear_occupant}=self;
+        clear_suspended_target
+            || clear_fire_system
+            || clear_spark_system
+            || clear_railgun_system
+            || clear_natural_system
+            || clear_destroy_smoke
+            || clear_damage_smoke
+            || clear_archive_target
+            || clear_suspended_nav_com
+            || clear_nav_com
+            || prune_nav_list
+            || prune_nav_queue
+            || clear_dock
+            || clear_airfield
+            || clear_transporter
+            || clear_passenger_role
+            || clear_c4_source
+            || expire_mega_pointer
+            || clear_tesla_charger
+            || clear_spotlight
+            || clear_occupant
+    }
+    fn apply(self,listener:&mut GameEntity,expired_id:u64,expired_get_coords_cell:Option<(u16,u16)>){
+        let Self{clear_suspended_target,clear_fire_system,clear_spark_system,clear_railgun_system,clear_natural_system,clear_destroy_smoke,clear_damage_smoke,clear_archive_target,clear_suspended_nav_com,clear_nav_com,prune_nav_list,prune_nav_queue,clear_dock,clear_airfield,clear_transporter,clear_passenger_role,clear_c4_source,expire_mega_pointer,clear_tesla_charger,clear_spotlight,clear_occupant}=self;
+        let expired_nav=NavTargetRef::object(expired_id);
+        if clear_suspended_target {
+            listener.seldom.suspended_attack_target.clear();
+        }
+        if clear_damage_smoke {
+            listener.seldom.damage_smoke_system_id.forget();
+        }
+        if clear_fire_system {
+            listener.release_fire_particle_system();
+        }
+        if clear_spark_system {
+            listener.forget_spark_particle_system();
+        }
+        if clear_railgun_system {
+            listener.forget_railgun_particle_system();
+        }
+        if clear_natural_system {
+            listener.building.natural_particle_system.forget();
+        }
+        if clear_destroy_smoke {
+            listener.building.destroy_smoke_particle_system.forget();
+        }
+        if clear_archive_target {
+            listener.set_archive_target(None);
+        }
+        if clear_suspended_nav_com {
+            listener.navigation.clear_suspended_nav_com();
+        }
+        if clear_nav_com {
+            listener.navigation.expire_nav_com();
+        }
+        if prune_nav_list {
+            listener
+                .navigation
+                .retain_nav_list(|target| *target != expired_nav);
+        }
+        if prune_nav_queue {
+            listener
+                .navigation
+                .retain_nav_queue(|target| *target != expired_nav);
+        }
+        if clear_dock {
+            // `0x00707AF5`.
+            listener.expire_pending_entry(expired_id);
+        }
+        if clear_airfield {
+            let note = listener.note_names();
+            if let Some(ammo) = listener.ammo_mut() {
+                ammo.set_dock(None, note);
+            }
+        }
+        if clear_transporter {
+            listener.passenger_role_mut().clear_transporter();
+        }
+        if clear_passenger_role {
+            listener.passenger_role_mut().clear_carrier_relation();
+        }
+        if clear_c4_source {
+            listener.building.pending_c4_detonation.forget_source();
+        }
+        if expire_mega_pointer {
+            listener
+                .seldom
+                .mega_mission
+                .pointer_expired(expired_id, expired_get_coords_cell);
+        }
+        if clear_tesla_charger {
+            listener.building.tesla_charge.pointer_expired(expired_id);
+        }
+        if clear_spotlight {
+            listener.building.building_light.take();
+        }
+        if clear_occupant {
+            listener
+                .passenger_role_mut()
+                .occupants_mut()
+                .remove_expired(expired_id);
+        }
+    }
+}
+
+/// All applicable local callbacks, in the same order as a native visit.
+/// No mutable world inputs, RNG, manager calls, or cross-actor references
+/// enter a worker; only the receiver row is borrowed.
+#[derive(Clone,Copy)]
+struct LocalExpiryPlan{
+    facts:ExpiryFacts,
+    canopy:bool,head:ExpiryHead,tail:ExpiryTail,
+    capture:bool,drop_credit:bool,distributed_fire:bool,follower:bool,
+}
+impl LocalExpiryPlan{
+    fn handouts(self)->u8{
+        u8::from(self.canopy)+u8::from(self.head.writes())+u8::from(self.tail.writes())
+            +u8::from(self.capture)+u8::from(self.drop_credit)
+            +u8::from(self.distributed_fire)+u8::from(self.follower)
+    }
+    fn apply(self,entity:&mut GameEntity){
+        let expired=self.facts.expired_id;
+        if self.canopy{entity.parachute_animation_expired(expired);}
+        if self.head.writes(){self.head.apply(entity,expired);}
+        if self.tail.writes(){self.tail.apply(entity,expired,self.facts.expired_get_coords_cell);}
+        if self.capture{entity.capture_manager_mut().expect("admitted capture manager").pointer_expired(expired);}
+        if self.drop_credit{entity.seldom.drop_credit.forget_manipulator();}
+        if self.distributed_fire{entity.distributed_fire_pointer_expired(expired);}
+        if self.follower{entity.set_unit_follower(None);}
+    }
+}
+
+impl Simulation {
+    /// Only the no-world-effect subset of the generic callback. A current
+    /// target can re-arm RNG, assign target or restore a mission; managers,
+    /// temporal, airstrike, locomotor and parasite forwards can recursively
+    /// mutate other objects. They are hard barriers, even when a specific
+    /// visit might prove harmless. No pending native note may be drained by
+    /// a skipped forward.
+    fn admit_local_expiry(&self,id:u64,facts:ExpiryFacts,
+        pending:&[(crate::sim::entity_store::RegionalAddress,u8,LocalExpiryPlan)])
+        ->Option<(crate::sim::entity_store::RegionalAddress,u8,LocalExpiryPlan)>{
+        let entities=&self.substrate.entities;
+        let expired=facts.expired_id;
+        if id==expired||!self.substrate.call_follow_ups.is_empty()
+            ||!entities.regional_storage_enabled(){return None;}
+        let address=entities.regional_address(id)?;
+        if !entities.regional_address_current(address)
+            ||pending.iter().any(|(other,_,_)|other.actor()==id||other.actor()==address.actor()){
+            return None;
+        }
+        let(listener,hot)=entities.get_with_hot(id)?;
+        if hot.attack_target().target()==Some(TargetKind::Entity(expired))
+            || self.substrate.spawn_managers.get(id).is_some()
+            || listener.temporal().link().is_some()
+            || listener.seldom.airstrike.manager().is_some()
+            || listener.parasite().eater().is_some()
+            || listener.lift().target()==Some(expired)
+            || listener.lift().source()==Some(expired){
+            return None;
+        }
+        let allow_clear=facts.control==PointerExpiryControl::Uninit
+            || !entities.contains(expired)
+            || !facts.expired_get_coords_cell.is_some_and(|(x,y)|
+                self.fog.has_sensor_for_house(listener.owner(),x,y));
+        let plan=LocalExpiryPlan{
+            facts,
+            canopy:listener.parachute_animation()==Some(expired),
+            head:ExpiryHead::plan(listener,expired,facts.control),
+            tail:ExpiryTail::plan(listener,hot,facts,allow_clear),
+            capture:facts.control==PointerExpiryControl::Uninit
+                &&listener.capture_manager().is_some_and(|manager|manager.victims().any(|victim|victim==expired)),
+            drop_credit:listener.seldom.drop_credit.manipulated_by()==Some(expired),
+            distributed_fire:listener.distributed_fire_references().any(|other|other==expired),
+            follower:listener.category().is_unit()&&listener.unit_follower()==Some(expired),
+        };
+        let count=plan.handouts();
+        (count>0).then_some((address,count,plan))
+    }
+
+    /// Current roster presence and whether an entity listener holds anything
+    /// this expiry can change. Re-read after any ordered fallback mutation.
+    fn expiry_listener_present(&self, listener_id: u64, kind: ObjectKind, expired_id: u64) -> (bool, bool) {
+        let mut entity_acts = false;
+                let present = match kind {
+            ObjectKind::Entity => {
+                self.substrate
+                    .entities
+                    .get_in_hot_slot(listener_id)
+                    .is_some_and(|(slot, listener)| {
+                        entity_acts = Self::entity_expiry_listener_acts(
+                            listener,
+                            self.substrate.entities.attack_target_at(slot),
+                            listener_id,
+                            expired_id,
+                            &self.substrate.spawn_managers,
+                        );
+                        true
+                    })
+            }
+            ObjectKind::Anim => self.substrate.anims.contains_key(listener_id),
+            ObjectKind::ParticleSystem => {
+                self.substrate.particle_systems.contains_key(listener_id)
+            }
+            ObjectKind::Projectile => self.projectiles.get(listener_id).is_some(),
+            ObjectKind::Wave => self.waves.get(listener_id).is_some(),
+            ObjectKind::Terrain => self.terrain_objects.get(listener_id).is_some(),
+            ObjectKind::Smudge => self
+                .map
+                .smudge_grid
+                .as_ref()
+                .and_then(|grid| grid.object(listener_id))
+                .is_some(),
+            // Not on the roster ([`ObjectKind`]'s pointer-expiry column).
+            ObjectKind::VoxelAnim | ObjectKind::Particle | ObjectKind::Spotlight => false,
+        };
+        (present, entity_acts)
+    }
+
+    /// One ordered entity receiver visit shared by the main broadcast loop and by
+    /// the pre-write refusal fallback of a queued LocalPure prefix.
+    #[allow(clippy::too_many_arguments)]
+    fn visit_ordered_entity_expiry(
+        &mut self,
+        listener_id: u64,
+        expired_id: u64,
+        expired_target_cell: Option<(u16,u16)>,
+        expired_object_alive: bool,
+        expired_health: i32,
+        expired_is_selling: bool,
+        expired_owner: Option<InternedId>,
+        control: PointerExpiryControl,
+        context: &mut UninitContext<'_>,
+    ) {
+        self.notify_entity_pointer_expired(
+            listener_id,
+            expired_id,
+            expired_target_cell,
+            expired_object_alive,
+            expired_health,
+            expired_is_selling,
+            expired_owner,
+            control,
+            context.rules(),
+            context.effects(),
+        );
+        // `TechnoClass::PointerExpired` forwards to the listener's
+        // SpawnManager: `0x00707B24 CALL 0x006B7C60`, gated only on
+        // `+0x2D0 != 0`. This is the only mechanism that drops a
+        // destroyed wing target, so without it a Carrier keeps sending
+        // its Hornets at a corpse. The forward sits OUTSIDE the control
+        // test, so it runs on a cloak dive as well as on UnInit. Ares
+        // 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910,
+        // hook 0x707B19) skips it for the manager's own owner unless
+        // it is removed, so a cloaking carrier keeps its spawns. The
+        // PointerExpired arm's tail runs here.
+        if !(context.rules.ares()
+            && control == PointerExpiryControl::DetachAll
+            && expired_id == listener_id)
+            && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
+                &mut self.substrate,
+                &self.kamikaze,
+                self.session.binary_frame(),
+                listener_id,
+                expired_id,
+            )
+        {
+            if tail == SpawnExpiryTail::KillAllSpawns {
+                crate::sim::spawn_manager::kill_all_spawns_with_context(
+                    self,
+                    listener_id,
+                    UninitContext::new(context.rules()).with_effects(context.effects()),
+                );
+            }
+            crate::sim::spawn_manager::clear_all_spawn_targets(
+                self,
+                listener_id,
+                context.rules(),
+                context.effects(),
+            );
+        }
+        // The CaptureManager forward — `0x00707B14 CALL 0x00471F90` —
+        // sits inside the `if (control != 0)` block opened at
+        // `0x00707AE7`, so a dive leaves mind-control links alone while
+        // a death drops them. It changes nothing unless a node names
+        // the expiring object, so only then is the listener handed out.
+        if control == PointerExpiryControl::Uninit
+            && self
+                .substrate
+                .entities
+                .capture_manager(listener_id)
+                .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
+        {
+            self.substrate
+                .entities
+                .update_capture_manager(listener_id, |manager| {
+                    manager.pointer_expired(expired_id);
+                });
+        }
+        // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
+        // follows, outside the control test like the SpawnManager's.
+        temporal_pointer_expired(
+            &mut self.substrate,
+            &mut self.houses,
+            &mut self.power_states,
+            listener_id,
+            expired_id,
+            context.rules(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        airstrike_pointer_expired(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.sound_events,
+            &self.houses,
+            &self.map,
+            &self.super_weapons,
+            listener_id,
+            expired_id,
+            context.rules(),
+            context.effects(),
+        );
+        self.apply_call_follow_ups(context.rules(), context.effects());
+        // Then the Magnetron links (`0x00707B64..0x00707BAC`), also
+        // outside the control test.
+        self.locomotor_link_pointer_expired(
+            listener_id,
+            expired_id,
+            context.rules(),
+            context.registry(),
+            context.effects(),
+        );
+        // Techno707BCE..707CA4 first-removes one candidate/paired
+        // score and one history occurrence, outside control/allowClear.
+        // This must precede the subclass Foot parasite forward.
+        if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
+            entity
+                .distributed_fire_references()
+                .any(|id| id == expired_id)
+        }) {
+            entity.distributed_fire_pointer_expired(expired_id);
+        }
+        // FootClass::PointerExpired 0x004D998C..0x004D99CD follows the
+        // Techno body: the parasite link and its forward.
+        if let Some(expiry) = foot_parasite_expiry(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            listener_id,
+            expired_id,
+            control == PointerExpiryControl::Uninit,
+            context.rules(),
+        ) {
+            if let Some(eater) = expiry.eater {
+                self.parasite_release(
+                    eater,
+                    ParasiteRelease::VictimExpired(expired_id),
+                    context.rules(),
+                    context.effects(),
+                );
+            }
+            if expiry.unlinks {
+                clear_parasite_eater(&mut self.substrate.entities, listener_id);
+            }
+        }
+        // UnitClass::PointerExpired7446E0 runs the full Foot forward
+        // first, then clears matching +6C8 at7446FF for either control
+        // value. It leaves the independent +6D0 byte alone (gamemd).
+        if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
+            entity.category().is_unit()
+                && entity.unit_follower() == Some(expired_id)
+        }) {
+            entity.set_unit_follower(None);
+        }
+    }
+
+    /// Publish a queued LocalPure prefix. None means published (or empty).
+    /// Some(batch) is a pre-write refusal: nothing was written, ownership of the
+    /// prefix is returned so the caller can replay those listeners in native
+    /// ordered order. A panic after a write has started unwinds without replay.
+    fn flush_local_expiry(&mut self,pending:&mut Vec<(crate::sim::entity_store::RegionalAddress,u8,LocalExpiryPlan)>)
+        ->Option<Vec<(crate::sim::entity_store::RegionalAddress,u8,LocalExpiryPlan)>>{
+        if pending.is_empty(){return None;}
+        // Re-check the entire batch before any write. Every queued recipient
+        // must be distinct, current and hand out at least one reference.
+        let mut seen=std::collections::BTreeSet::new();
+        let preflight=pending.iter().all(|(address,count,_)|{
+            *count>0&&self.substrate.entities.regional_address_current(*address)
+                &&seen.insert(address.actor())
+        });
+        if !preflight{
+            log::warn!("local expiry ordered fallback: preflight refused {} queued listeners before write",pending.len());
+            return Some(std::mem::take(pending));
+        }
+        match self.substrate.entities.publish_regional_reference_expiry(pending,
+            |entity,plan|plan.apply(entity)){
+            Some(_)=>{pending.clear();None}
+            None=>{
+                // publish_regional_reference_expiry validates the whole batch
+                // before prepare_actor_edit or any row write; replay as ordered.
+                log::warn!("local expiry ordered fallback: publisher refused {} queued listeners before write",pending.len());
+                Some(std::mem::take(pending))
+            }
+        }
+    }
+
+    /// Replay a pre-write-refused prefix in the original listener order using
+    /// the single native ordered receiver body. Presence and entity_acts are
+    /// re-read after every receiver because an ordered callback may remove or
+    /// alter a later listener (the caller also re-reads the current barrier).
+    fn fallback_local_expiry(
+        &mut self,
+        failed: Vec<(crate::sim::entity_store::RegionalAddress,u8,LocalExpiryPlan)>,
+        expired_owner: Option<InternedId>,
+        context: &mut UninitContext<'_>,
+    ) {
+        let mut seen=std::collections::BTreeSet::new();
+        for (address,_handouts,plan) in failed {
+            let listener_id=address.actor();
+            if !seen.insert(listener_id) {continue;}
+            let facts=plan.facts;
+            let (present,entity_acts)=self.expiry_listener_present(listener_id,ObjectKind::Entity,facts.expired_id);
+            if !present {continue;}
+            if !entity_acts && !cfg!(any(test, feature = "test-support")) {continue;}
+            self.visit_ordered_entity_expiry(
+                listener_id,
+                facts.expired_id,
+                facts.expired_get_coords_cell,
+                facts.expired_object_alive,
+                facts.expired_health,
+                facts.expired_is_selling,
+                expired_owner,
+                facts.control,
+                context,
+            );
+        }
+    }
+}
+
 impl Simulation {
     /// What `listener` holds that its pointer-expiry forwards can change:
     /// `name` gets each id a field [`Self::notify_entity_pointer_expired`] or
@@ -613,18 +1267,7 @@ impl Simulation {
         // handed out mutably only when something changes: every hand-out
         // enters the store's touch logs, and most listeners hold no
         // reference to the expiring object.
-        let drops_contact =
-            control == PointerExpiryControl::Uninit && listener.has_live_contact_with(expired_id);
-        // `0x007077D8..0x007077E9`: CargoClass::Remove runs only when the
-        // `removed` argument is set, so a cloaking rider stays aboard.
-        let drops_passenger = control == PointerExpiryControl::Uninit
-            && listener
-                .passenger_role()
-                .cargo()
-                .is_some_and(|cargo| cargo.passengers().contains(&expired_id));
-        // `0x007077EE..0x007077FD`, after the radio and cargo, whatever the
-        // control: a child whose SpawnOwner (`+0x2D4`) expires forgets it.
-        let drops_spawn_owner = listener.seldom.spawn_owner_id.owner() == Some(expired_id);
+        let head=ExpiryHead::plan(listener,expired_id,control);
 
         // `TechnoClass::PointerExpired @ 0x007077C0`, the `allowClear` local
         // (`[ESP+0x24]`): it starts true and is cancelled only on the
@@ -668,37 +1311,8 @@ impl Simulation {
                 listener_id,
             );
         }
-        if (drops_contact || drops_passenger || drops_spawn_owner)
-            && let Some(listener) = self.substrate.entities.get_mut(listener_id)
-        {
-            // `RadioClass::PointerExpired @ 0x0065AAC0` nulls matching sparse
-            // slots in place, but ONLY on a nonzero control:
-            //
-            // ```
-            // 0065aac1 MOV EBX,[ESP+0xc]      ; EBX = the control argument
-            // 0065aae6 MOV EDX,[EAX + ECX*4]  ; slot
-            // 0065aaec CMP EDX,EDI            ; slot == expired ?
-            // 0065aaee JNZ 0065aafa
-            // 0065aaf0 TEST BL,BL             ; control
-            // 0065aaf2 JZ   0065aafa          ; control 0 skips the clear
-            // 0065aaf4 MOV dword ptr [EAX],0x0
-            // ```
-            //
-            // So `Detach_All(false)` — the dive — leaves radio contacts intact,
-            // and only UnInit breaks them. A diving submarine therefore keeps
-            // its naval-yard repair link and its transport link.
-            if drops_contact {
-                listener.clear_live_contact_with(expired_id);
-            }
-
-            // TechnoClass removes an expiring passenger from its CargoClass before
-            // clearing its target/archive/manager reference family.
-            if drops_passenger && let Some(cargo) = listener.passenger_role_mut().cargo_mut() {
-                let _ = cargo.disembark(expired_id);
-            }
-            if drops_spawn_owner {
-                listener.seldom.spawn_owner_id.forget();
-            }
+        if head.writes()&&let Some(listener)=self.substrate.entities.get_mut(listener_id){
+            head.apply(listener,expired_id);
         }
 
         if clears_current_target {
@@ -732,229 +1346,13 @@ impl Simulation {
         };
         // `+0x2B8` is cleared on an exact match under `allowClear` alone — the
         // same-owner exemption applies only to `+0x2B4`.
-        let clear_suspended_target = allow_clear
-            && matches!(
-                listener.seldom.suspended_attack_target.target(),
-                Some(TargetKind::Entity(id)) if id == expired_id
-            );
-        // Techno707AC2..707AD7 clears eight retained effect pointers on an
-        // exact match, including damage-Smoke+310. It precedes the control
-        // gate707AE7 and is independent of the target's sensor/owner guards.
-        let clear_damage_smoke =
-            listener.seldom.damage_smoke_system_id.system() == Some(expired_id);
-        let clear_fire_system = listener.seldom.fire_particle_system.system() == Some(expired_id);
-        let clear_spark_system = listener.seldom.spark_particle_system.system() == Some(expired_id);
-        let clear_railgun_system =
-            listener.seldom.railgun_particle_system.system() == Some(expired_id);
-        // A Building's natural `+0x30C` and destroy-smoke `+0x320` links are
-        // two more of those eight.
-        let clear_natural_system =
-            listener.building.natural_particle_system.system() == Some(expired_id);
-        let clear_destroy_smoke =
-            listener.building.destroy_smoke_particle_system.system() == Some(expired_id);
-        // Techno707AE7..707B03 clears ArchiveTarget+218 on control1. The
-        // later Foot4D99F1..4D99FC clears a still-matching archive on both
-        // controls, independent of sensors and same-owner target exemptions.
-        // Only Unit/Infantry/Aircraft inherit that additional Foot clear.
-        // Native execution: spatial_oracle/foot_archive_expiry.{json,md}.
-        let foot_receiver = matches!(
-            listener.category(),
-            EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-        );
-        let clear_archive_target = (control == PointerExpiryControl::Uninit || foot_receiver)
-            && listener.archive_target() == Some(TargetKind::Entity(expired_id));
-
-        // FootClass clears SuspendedNavCom first, then its current/aux target,
-        // and removes every matching queue entry. Cell targets are unaffected.
-        //
-        // `FootClass::PointerExpired @ 0x004D9960` carries its OWN copy of the
-        // `allowClear` Boolean, computed by a SECOND `SensorCountForHouse`
-        // call — `0x004D9A57 CALL 0x004870D0`, at the expiring object's
-        // `GetCoords` cell (`0x004D9A3D` vslot `+0x48`) for the RECEIVER's house
-        // (`param_1[0x87] + 0x30`) — under the same control-0 / nonnull /
-        // `+0x14` bit-0 guard as the Techno body. It gates the `+0x5A0`/`+0x5A4`
-        // PAIR clear below; the `+0x5A8` clear above it is unguarded. The two
-        // Booleans are equal in value because both read the receiver's house at
-        // the same cell, so the single `allow_clear` local models both.
-        let expired_nav = NavTargetRef::object(expired_id);
-        let clear_suspended_nav_com = listener.navigation.suspended_nav_com() == Some(expired_nav);
-        let current_nav_matches = listener.navigation.nav_com() == Some(expired_nav);
-        let retain_capture_nav = current_nav_matches
-            && listener.category().is_infantry()
-            && listener.seldom.removal_facts.occupier()
-            && listener_hot.mission().current().known()
-                == Some(crate::sim::mission::MissionType::Capture)
-            && expired_object_alive
-            && expired_health > 0
-            && !expired_is_selling;
-        //4D9A0F gates the pair on current NavCom identity;4D9ABD then
-        //clears both fields, irrespective of the auxiliary pointer's value.
-        let clear_nav_com = current_nav_matches && !retain_capture_nav && allow_clear;
-        let prune_nav_queue = listener.navigation.nav_queue().contains(&expired_nav);
-        // `0x004D9B43..0x004D9B95`: every navigation list entry naming the
-        // expiring object goes, before the NavQueue's.
-        let prune_nav_list = listener.navigation.nav_list().contains(&expired_nav);
-
-        // Techno707AE7..707AF5 clears private pending+500 only on control1.
-        // Non-destructive DetachAll(false) retains this independent entry;
-        // radio contact expiry owns the admitted visit.
-        let clear_dock =
-            control == PointerExpiryControl::Uninit && listener.pending_entry() == Some(expired_id);
-        // Aircraft PointerExpired clears its dock (`+0x6CC`) for either
-        // control (`0x0041B673..0x0041B67F`).
-        let clear_airfield = listener
-            .ammo()
-            .is_some_and(|ammo| ammo.dock() == Some(expired_id));
-
-        // Steam gamemd, TechnoPointerExpired7078B2..7078DB:
-        // Transporter+11C survives a live hull's ordinary Limbo announcement,
-        // for either control. Clear only on Object+90==0, exact Health==0 or
-        // ScenarioInit(A8E7AC)!=0 (`0x007078D5`). Negative live HP is not
-        // this zero test. VERA's carrier relation follows the same test.
-        let hull_gone = !expired_object_alive
-            || expired_health == 0
-            || object_placement_scope_active(self.object_placement_scope.depth());
-        let clear_transporter =
-            hull_gone && listener.passenger_role().transporter() == Some(expired_id);
-        let clear_passenger_role =
-            hull_gone && listener.passenger_role().inside_transport_id() == Some(expired_id);
-        let clear_c4_source = listener
-            .building
-            .pending_c4_detonation
-            .pending()
-            .as_ref()
-            .is_some_and(|pending| pending.source_entity_id() == Some(expired_id));
-        // `0x004D9AC9..0x004D9B43`, on either control: an attack-move's
-        // MegaTarget becomes a MegaDestination at its GetCoords cell, and its
-        // MegaDestination is dropped.
-        let expire_mega_pointer = listener.seldom.mega_mission.references(expired_id);
-        // Building44EA77 removes a charger for either control, irrespective
-        // of the base target exemptions. Only later AI changes the weapon latch.
-        let clear_tesla_charger = listener
-            .building
-            .tesla_charge
-            .chargers()
-            .contains(&expired_id);
-        // BuildingPointerExpired44EAB8..44EB02 removes a matching Occupant
-        // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
-        // It neither depends on removed/control nor rewrites the fire cursor.
-        let clear_occupant = listener.category().is_structure()
-            && object_placement_scope_active(self.object_placement_scope.depth())
-            && listener
-                .passenger_role()
-                .occupants()
-                .ids()
-                .contains(&expired_id);
-        // BuildingPointerExpired44E932..44E93A clears its owned child for
-        // either control, before that storage is physically removed.
-        let clear_spotlight = listener.category().is_structure()
-            && listener.building.building_light.light() == Some(expired_id);
-        if !(clear_suspended_target
-            || clear_fire_system
-            || clear_spark_system
-            || clear_railgun_system
-            || clear_natural_system
-            || clear_destroy_smoke
-            || clear_damage_smoke
-            || clear_archive_target
-            || clear_suspended_nav_com
-            || clear_nav_com
-            || prune_nav_list
-            || prune_nav_queue
-            || clear_dock
-            || clear_airfield
-            || clear_transporter
-            || clear_passenger_role
-            || clear_c4_source
-            || expire_mega_pointer
-            || clear_tesla_charger
-            || clear_spotlight
-            || clear_occupant)
-        {
-            return;
-        }
-
-        let listener = self
-            .substrate
-            .entities
-            .get_mut(listener_id)
-            .expect("expiry listener read above");
-        if clear_suspended_target {
-            listener.seldom.suspended_attack_target.clear();
-        }
-        if clear_damage_smoke {
-            listener.seldom.damage_smoke_system_id.forget();
-        }
-        if clear_fire_system {
-            listener.release_fire_particle_system();
-        }
-        if clear_spark_system {
-            listener.forget_spark_particle_system();
-        }
-        if clear_railgun_system {
-            listener.forget_railgun_particle_system();
-        }
-        if clear_natural_system {
-            listener.building.natural_particle_system.forget();
-        }
-        if clear_destroy_smoke {
-            listener.building.destroy_smoke_particle_system.forget();
-        }
-        if clear_archive_target {
-            listener.set_archive_target(None);
-        }
-        if clear_suspended_nav_com {
-            listener.navigation.clear_suspended_nav_com();
-        }
-        if clear_nav_com {
-            listener.navigation.expire_nav_com();
-        }
-        if prune_nav_list {
-            listener
-                .navigation
-                .retain_nav_list(|target| *target != expired_nav);
-        }
-        if prune_nav_queue {
-            listener
-                .navigation
-                .retain_nav_queue(|target| *target != expired_nav);
-        }
-        if clear_dock {
-            // `0x00707AF5`.
-            listener.expire_pending_entry(expired_id);
-        }
-        if clear_airfield {
-            let note = listener.note_names();
-            if let Some(ammo) = listener.ammo_mut() {
-                ammo.set_dock(None, note);
-            }
-        }
-        if clear_transporter {
-            listener.passenger_role_mut().clear_transporter();
-        }
-        if clear_passenger_role {
-            listener.passenger_role_mut().clear_carrier_relation();
-        }
-        if clear_c4_source {
-            listener.building.pending_c4_detonation.forget_source();
-        }
-        if expire_mega_pointer {
-            listener
-                .seldom
-                .mega_mission
-                .pointer_expired(expired_id, expired_get_coords_cell);
-        }
-        if clear_tesla_charger {
-            listener.building.tesla_charge.pointer_expired(expired_id);
-        }
-        if clear_spotlight {
-            listener.building.building_light.take();
-        }
-        if clear_occupant {
-            listener
-                .passenger_role_mut()
-                .occupants_mut()
-                .remove_expired(expired_id);
+        let tail=ExpiryTail::plan(listener,listener_hot,ExpiryFacts{
+            expired_id,expired_get_coords_cell,expired_object_alive,expired_health,expired_is_selling,
+            control,placement_active:object_placement_scope_active(self.object_placement_scope.depth()),
+        },allow_clear);
+        if tail.writes(){
+            let listener=self.substrate.entities.get_mut(listener_id).expect("expiry listener read above");
+            tail.apply(listener,expired_id,expired_get_coords_cell);
         }
     }
 
@@ -1244,21 +1642,18 @@ pub(crate) fn notify_anim_pointer_expired(
     // visiting just the entities the anim-holder index finds, ascending,
     // changes exactly what visiting every entity would.
     let holders = substrate.entities.take_anim_holders(expired_id);
-    for owner in holders {
-        if let Some(entity) = substrate.entities.get_mut(owner) {
-            // Techno's Anim callback710455 reaches Object5F6DA0.
-            entity.parachute_animation_expired(expired_id);
-            entity.emp_anim_pointer_expired(expired_id);
-            // Ares 10058770: only Ares code attaches an effect's Anim, so
-            // only a holder of this one writes its Ares part.
-            if entity
-                .attached_effect_anims()
-                .any(|anim| anim == expired_id)
-            {
-                entity.attached_effect_anim_expired(expired_id);
-            }
+    // The holder set is complete for this dedicated callback. A refused
+    // physical batch performs no hand-outs; execute the original ordered
+    // receivers in that case. The index removal above is shared by both.
+    let published = holders.len() > 1 && substrate.entities.regional_storage_enabled()
+        && holders.iter().map(|&id| substrate.entities.regional_address(id))
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|addresses| substrate.entities
+                .publish_regional_anim_expiry(&addresses, expired_id).is_some());
+    if !published {
+        for owner in holders {
+            substrate.entities.expire_held_anim_for(owner, expired_id);
         }
-        substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
     if crate::sim::live_read_check_enabled() {
@@ -1648,6 +2043,7 @@ impl Simulation {
         let listener_count = merged_listeners.as_ref().map_or(acting.len(), Vec::len);
         #[cfg(any(test, feature = "test-support"))]
         let listener_count = listeners.len();
+        let mut local_run=Vec::new();
         for listener_idx in 0..listener_count {
             #[cfg(any(test, feature = "test-support"))]
             let (listener_id, kind, found) = listeners[listener_idx];
@@ -1663,39 +2059,7 @@ impl Simulation {
             // moves to another store. An entity listener is read once, for
             // its presence and for whether it holds anything this expiry
             // changes.
-            let mut entity_acts = false;
-            let present = match kind {
-                ObjectKind::Entity => {
-                    self.substrate
-                        .entities
-                        .get_in_hot_slot(listener_id)
-                        .is_some_and(|(slot, listener)| {
-                            entity_acts = Self::entity_expiry_listener_acts(
-                                listener,
-                                self.substrate.entities.attack_target_at(slot),
-                                listener_id,
-                                expired_id,
-                                &self.substrate.spawn_managers,
-                            );
-                            true
-                        })
-                }
-                ObjectKind::Anim => self.substrate.anims.contains_key(listener_id),
-                ObjectKind::ParticleSystem => {
-                    self.substrate.particle_systems.contains_key(listener_id)
-                }
-                ObjectKind::Projectile => self.projectiles.get(listener_id).is_some(),
-                ObjectKind::Wave => self.waves.get(listener_id).is_some(),
-                ObjectKind::Terrain => self.terrain_objects.get(listener_id).is_some(),
-                ObjectKind::Smudge => self
-                    .map
-                    .smudge_grid
-                    .as_ref()
-                    .and_then(|grid| grid.object(listener_id))
-                    .is_some(),
-                // Not on the roster ([`ObjectKind`]'s pointer-expiry column).
-                ObjectKind::VoxelAnim | ObjectKind::Particle | ObjectKind::Spotlight => false,
-            };
+            let (mut present, mut entity_acts) = self.expiry_listener_present(listener_id, kind, expired_id);
             if !present {
                 continue;
             }
@@ -1705,6 +2069,26 @@ impl Simulation {
                 "listener {listener_id} came to hold {expired_id} during its expiry broadcast; \
                  production builds leave it out"
             );
+
+            // Queue only consecutive admitted entity visits. A different
+            // object kind, recursive receiver, RNG/target clear, or even a
+            // test-only pass-over visit ends the run BEFORE its callback.
+            let local=if kind==ObjectKind::Entity&&found&&entity_acts{
+                self.admit_local_expiry(listener_id,ExpiryFacts{
+                    expired_id,expired_get_coords_cell:expired_target_cell,expired_object_alive,
+                    expired_health,expired_is_selling,control,
+                    placement_active:object_placement_scope_active(self.object_placement_scope.depth()),
+                },&local_run)
+            }else{None};
+            if local.is_none() {
+                if let Some(failed)=self.flush_local_expiry(&mut local_run) {
+                    self.fallback_local_expiry(failed,expired_owner,&mut context);
+                    let (fresh_present,fresh_acts)=self.expiry_listener_present(listener_id,kind,expired_id);
+                    present=fresh_present;
+                    entity_acts=fresh_acts;
+                    if !present {continue;}
+                }
+            }
 
             #[cfg(any(test, feature = "test-support"))]
             if control == PointerExpiryControl::Uninit {
@@ -1759,6 +2143,13 @@ impl Simulation {
                 );
             }
 
+            if let Some(local)=local{
+                // This listener cannot change the expired object's traced
+                // liveness or any later recipient. Its exact native local
+                // edits and hand-outs are published together at the barrier.
+                local_run.push(local);
+                continue;
+            }
             if kind == ObjectKind::Entity {
                 // Most entity listeners hold nothing this expiry changes, and
                 // the game passes over them. Test builds visit them as well,
@@ -1774,7 +2165,7 @@ impl Simulation {
                         rng_cursors(&self.scenario_rng, &self.main_rng, &self.mapgen_rng),
                     )
                 });
-                self.notify_entity_pointer_expired(
+                self.visit_ordered_entity_expiry(
                     listener_id,
                     expired_id,
                     expired_target_cell,
@@ -1783,140 +2174,8 @@ impl Simulation {
                     expired_is_selling,
                     expired_owner,
                     control,
-                    context.rules(),
-                    context.effects(),
+                    &mut context,
                 );
-                // `TechnoClass::PointerExpired` forwards to the listener's
-                // SpawnManager: `0x00707B24 CALL 0x006B7C60`, gated only on
-                // `+0x2D0 != 0`. This is the only mechanism that drops a
-                // destroyed wing target, so without it a Carrier keeps sending
-                // its Hornets at a corpse. The forward sits OUTSIDE the control
-                // test, so it runs on a cloak dive as well as on UnInit. Ares
-                // 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910,
-                // hook 0x707B19) skips it for the manager's own owner unless
-                // it is removed, so a cloaking carrier keeps its spawns. The
-                // PointerExpired arm's tail runs here.
-                if !(context.rules.ares()
-                    && control == PointerExpiryControl::DetachAll
-                    && expired_id == listener_id)
-                    && let Some(tail) = crate::sim::spawn_manager::notify_pointer_expired(
-                        &mut self.substrate,
-                        &self.kamikaze,
-                        self.session.binary_frame(),
-                        listener_id,
-                        expired_id,
-                    )
-                {
-                    if tail == SpawnExpiryTail::KillAllSpawns {
-                        crate::sim::spawn_manager::kill_all_spawns_with_context(
-                            self,
-                            listener_id,
-                            UninitContext::new(context.rules()).with_effects(context.effects()),
-                        );
-                    }
-                    crate::sim::spawn_manager::clear_all_spawn_targets(
-                        self,
-                        listener_id,
-                        context.rules(),
-                        context.effects(),
-                    );
-                }
-                // The CaptureManager forward — `0x00707B14 CALL 0x00471F90` —
-                // sits inside the `if (control != 0)` block opened at
-                // `0x00707AE7`, so a dive leaves mind-control links alone while
-                // a death drops them. It changes nothing unless a node names
-                // the expiring object, so only then is the listener handed out.
-                if control == PointerExpiryControl::Uninit
-                    && self
-                        .substrate
-                        .entities
-                        .capture_manager(listener_id)
-                        .is_some_and(|manager| manager.victims().any(|victim| victim == expired_id))
-                {
-                    self.substrate
-                        .entities
-                        .update_capture_manager(listener_id, |manager| {
-                            manager.pointer_expired(expired_id);
-                        });
-                }
-                // The TemporalClass forward (`0x00707B34` -> `0x0071AB60`)
-                // follows, outside the control test like the SpawnManager's.
-                temporal_pointer_expired(
-                    &mut self.substrate,
-                    &mut self.houses,
-                    &mut self.power_states,
-                    listener_id,
-                    expired_id,
-                    context.rules(),
-                );
-                self.apply_call_follow_ups(context.rules(), context.effects());
-                airstrike_pointer_expired(
-                    &mut self.substrate,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.sound_events,
-                    &self.houses,
-                    &self.map,
-                    &self.super_weapons,
-                    listener_id,
-                    expired_id,
-                    context.rules(),
-                    context.effects(),
-                );
-                self.apply_call_follow_ups(context.rules(), context.effects());
-                // Then the Magnetron links (`0x00707B64..0x00707BAC`), also
-                // outside the control test.
-                self.locomotor_link_pointer_expired(
-                    listener_id,
-                    expired_id,
-                    context.rules(),
-                    context.registry(),
-                    context.effects(),
-                );
-                // Techno707BCE..707CA4 first-removes one candidate/paired
-                // score and one history occurrence, outside control/allowClear.
-                // This must precede the subclass Foot parasite forward.
-                if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
-                    entity
-                        .distributed_fire_references()
-                        .any(|id| id == expired_id)
-                }) {
-                    entity.distributed_fire_pointer_expired(expired_id);
-                }
-                // FootClass::PointerExpired 0x004D998C..0x004D99CD follows the
-                // Techno body: the parasite link and its forward.
-                if let Some(expiry) = foot_parasite_expiry(
-                    &mut self.substrate.entities,
-                    self.session.binary_frame(),
-                    listener_id,
-                    expired_id,
-                    control == PointerExpiryControl::Uninit,
-                    context.rules(),
-                ) {
-                    if let Some(eater) = expiry.eater {
-                        self.parasite_release(
-                            eater,
-                            ParasiteRelease::VictimExpired(expired_id),
-                            context.rules(),
-                            context.effects(),
-                        );
-                    }
-                    if expiry.unlinks {
-                        clear_parasite_eater(&mut self.substrate.entities, listener_id);
-                    }
-                }
-                // UnitClass::PointerExpired7446E0 runs the full Foot forward
-                // first, then clears matching +6C8 at7446FF for either control
-                // value. It leaves the independent +6D0 byte alone (gamemd).
-                if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
-                    entity.category().is_unit()
-                        && entity.unit_follower() == Some(expired_id)
-                }) {
-                    entity.set_unit_follower(None);
-                }
                 #[cfg(any(test, feature = "test-support"))]
                 if let Some(before) = passed_over {
                     assert_eq!(
@@ -2048,6 +2307,9 @@ impl Simulation {
                 );
             }
         }
+        if let Some(failed)=self.flush_local_expiry(&mut local_run) {
+            self.fallback_local_expiry(failed,expired_owner,&mut context);
+        }
         #[cfg(not(any(test, feature = "test-support")))]
         self.expiry_listeners.restore_reached_scratch(acting);
         // The kamikaze tracker's Remove (`0x00725972`) follows the listeners
@@ -2073,5 +2335,75 @@ impl Simulation {
                     stable_id: expired_id,
                 });
         }
+    }
+}
+
+
+#[cfg(all(test, tests_sim_world_c_o))]
+mod local_expiry_fallback_tests {
+    use super::*;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::arena_fixture::rival_arena;
+    use crate::sim::game_entity_state::GameEntity;
+
+    fn rules() -> RuleSet {
+        RuleSet::from_ini(&IniFile::from_str(
+            "[General]\n[Sides]\nGDI=Americans\nNod=Russians\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n\
+             [Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=100\nArmor=heavy\nSpeed=7\nSight=8\nPrimary=105mm\n\
+             [105mm]\nDamage=100\nROF=20\nRange=6\nProjectile=InvisibleLow\nSpeed=40\nWarhead=AP\n\
+             [InvisibleLow]\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )).expect("preflight rules")
+    }
+
+    #[test]
+    fn spatial_upgrade_expiry_flush_stale_batch_falls_back_ordered_without_write() {
+        let rules = rules();
+        let mut sim = rival_arena(&rules, 0xF2_0007);
+        let expired = sim.spawn_object("MTNK", "Americans", 10, 10, 0, &rules).unwrap();
+        let listener = sim.spawn_object("MTNK", "Russians", 12, 10, 0, &rules).unwrap();
+        let _ = sim.reveal(expired);
+        let _ = sim.reveal(listener);
+        let owner = sim.substrate.entities.get(expired).unwrap().owner();
+        {
+            let actor = sim.substrate.entities.get_mut(listener).unwrap();
+            actor.mark_live_contact_with(expired);
+            actor.set_archive_target(Some(TargetKind::Entity(expired)));
+            actor.set_unit_follower(Some(expired));
+        }
+        assert!(sim.substrate.entities.enable_regional_storage(11, false));
+        let facts = ExpiryFacts {
+            expired_id: expired,
+            expired_get_coords_cell: None,
+            expired_object_alive: true,
+            expired_health: 100,
+            expired_is_selling: false,
+            control: PointerExpiryControl::Uninit,
+            placement_active: false,
+        };
+        let entry = sim.admit_local_expiry(listener, facts, &[]).expect("admitted local expiry");
+        let mut pending = vec![entry];
+        // Invalidate the admitted address before flush: the publisher/preflight
+        // must refuse before any write and return the batch for ordered replay.
+        sim.substrate.entities.insert(GameEntity::test_default(9001, "MTNK", "Russians", 20, 20));
+        let before = crate::util::save_codec::serialize(&sim.substrate.entities).unwrap();
+        let notes = sim.substrate.entities.hand_outs();
+        let failed = sim.flush_local_expiry(&mut pending).expect("pre-write refusal returns batch");
+        assert!(pending.is_empty());
+        assert_eq!(failed.len(), 1);
+        assert_eq!(sim.substrate.entities.hand_outs(), notes);
+        assert_eq!(crate::util::save_codec::serialize(&sim.substrate.entities).unwrap(), before);
+        assert_eq!(sim.substrate.entities.regional_reference_expiry_evidence().writes, 0);
+        // Replaying the refused listener through the native ordered receiver
+        // body clears the same fields without a regional local publish.
+        let mut context = UninitContext::new(&rules);
+        sim.fallback_local_expiry(failed, Some(owner), &mut context);
+        let actor = sim.substrate.entities.get(listener).unwrap();
+        assert_eq!(actor.archive_target(), None);
+        assert_eq!(actor.unit_follower(), None);
+        assert_eq!(sim.substrate.entities.regional_reference_expiry_evidence().writes, 0);
     }
 }

@@ -279,6 +279,17 @@ fn log_note() -> String {
     }
 }
 
+/// An opt-in spatial developer preview has no valid server picture. Keep
+/// the local simulation frozen, but explain why instead of a silent black screen.
+/// Only interactive launches may wait for a dialog.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn report_spatial_preview_failure(error: &str) {
+    if FATAL_MESSAGES.load(Ordering::Acquire) {
+        show_error("Spatial Federation preview",
+            &format!("Server preview stopped. Local gameplay remains disabled. Return to the menu and check the server log.\n\n{error}"));
+    }
+}
+
 fn show_fatal(title: &str, message: &str) {
     if !FATAL_MESSAGES.load(Ordering::Acquire) || FATAL_MESSAGE_SHOWN.swap(true, Ordering::AcqRel) {
         return;

@@ -65,6 +65,8 @@ pub fn navigation_snapshot(
     for r in zones.bridge_records() {
         points.extend([r.endpoint_a, r.endpoint_b]);
     }
+    let classes=base.movement_classes();
+    let levels=base.levels();
     let cells: Vec<_> = points.into_iter().filter_map(|(x,y)| {
         let c = terrain.cell(x,y)?;
         let index = usize::from(y) * usize::from(zones.width()) + usize::from(x);
@@ -75,7 +77,7 @@ pub fn navigation_snapshot(
             "tile": c.final_tile_index, "subtile": c.final_sub_tile,
             "bridge_flags": c.bridge_facts.raw_flags,
             "overlay": overlays.unwrap().cell(x, y).overlay_id,
-            "cached_class": base.movement_classes()[index], "cached_height": base.levels()[index],
+            "cached_class": classes[index], "cached_height": levels[index],
             "base_id": cluster, "raw_row7": base.raw_zone_ids_by_row()[7].get(cluster as usize),
         }))
     }).collect();
@@ -84,7 +86,7 @@ pub fn navigation_snapshot(
         "origin": {"boundary":name,"tick":tick,"binary_frame":binary_frame},
         "width": zones.width(), "height": zones.height(),
         "native_size": base.native_bridge_source_size(),
-        "classes": base.movement_classes(), "levels": base.levels(), "records": records,
+        "classes": classes, "levels": levels, "records": records,
         "graphs": graphs,
         "live_cell_levels": terrain.cells().iter().map(|cell| cell.level).collect::<Vec<_>>(),
         "live_cell_slopes": terrain.cells().iter().map(|cell| cell.slope_type).collect::<Vec<_>>(),

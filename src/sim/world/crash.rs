@@ -1027,13 +1027,7 @@ impl Simulation {
         mut context: UninitContext<'_>,
     ) {
         loop {
-            let Some(passenger) = self
-                .substrate
-                .entities
-                .get_mut(transport)
-                .and_then(|entity| entity.passenger_role_mut().cargo_mut())
-                .and_then(|cargo| cargo.unload_first())
-                .map(|(passenger, _size)| passenger)
+            let Some(passenger) = crate::sim::passenger::pop_cargo_head(&mut self.substrate.entities, transport)
             else {
                 return;
             };

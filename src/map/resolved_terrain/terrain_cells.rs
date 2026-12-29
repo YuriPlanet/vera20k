@@ -430,6 +430,56 @@ impl TerrainCells {
         })
     }
 
+    pub(super) fn regional_summary(&self) -> Option<(u16, usize, usize)> {
+        self.cells.regional_summary()
+    }
+
+    pub(super) fn enable_regional_storage(&mut self, width: u16, height: u16, tile: u16) -> bool {
+        if self.loading.is_some() || self.shadow.is_some() {
+            return false;
+        }
+        if self.regional_summary().is_some() {
+            return self.cells.has_regional_layout(width, height, tile);
+        }
+        if usize::from(width).checked_mul(usize::from(height)) != Some(self.len())
+            || width == 0 || height == 0 || !(8..=512).contains(&tile)
+        {
+            return false;
+        }
+        // A completed compressed map must be materialized before claiming
+        // independent physical tile storage. The dense hot cache is derived.
+        self.refresh_hot();
+        self.thaw();
+        self.cells.enable_regional_storage(width, height, tile)
+    }
+
+    /// Publish already-computed local overlay projections at one barrier.
+    /// The hot column and summary stay with the ordered coordinator.
+    pub(super) fn publish_regional_projections<R>(
+        &mut self,
+        edits: Vec<(usize, ResolvedTerrainCell)>,
+        dispatch: impl FnOnce(Vec<crate::util::synced::RegionalChunkEdit<'_, ResolvedTerrainCell>>) -> R,
+    ) -> Option<R> {
+        if self.shadow.is_some() || self.picture.is_some() || self.regional_summary().is_none() {
+            return None;
+        }
+        let hot: Vec<_> = edits.iter().map(|(index, cell)| (*index, HotTerrainCell::of(cell))).collect();
+        let report = self.cells.publish_regional_unique(edits, dispatch)?;
+        if !hot.is_empty() {
+            self.recalc_noop_memo.clear();
+            for (index, cell) in hot {
+                if let Some(dst) = self.hot.get_mut(index) {
+                    *dst = cell;
+                }
+                self.summary.include(cell);
+            }
+            // Match the original shadow commit: unrelated pending direct
+            // edits remain pending until the native refresh boundary.
+            self.hot_fast_valid = !self.hot_all_dirty && self.hot_dirty_indices.is_empty();
+        }
+        Some(report)
+    }
+
     pub(super) fn is_picture(&self) -> bool {
         self.picture.is_some()
     }
@@ -1135,6 +1185,31 @@ mod tests {
         assert_eq!(copy[1].level, 3);
         assert_eq!(copy[599].level, 9, "another chunk was not copied");
         assert!(kept_after_sync(&mut live, 300));
+    }
+
+    #[test]
+    fn spatial_rect_terrain_picture_thaw_and_hot_mirror() {
+        let mut live = cells();
+        let mut picture = live.picture(300).unwrap();
+        let before = live.all().to_vec();
+        assert!(picture.enable_regional_storage(300, 2, 8));
+        assert!(!picture.is_picture());
+        assert_eq!(picture.regional_summary(), Some((8, 38, 600)));
+        assert_eq!(picture.all().to_vec(), before);
+        let mut mirror = TerrainCells::default();
+        picture.sync_into(&mut mirror);
+        // Same physical tile, different logical row: both cold and hot
+        // copies must cover the actual rectangular dirty tile.
+        picture.begin_shadow(300);
+        picture[300].level = 4;
+        assert!(picture.end_shadow());
+        mirror[8].level = 9;
+        picture.sync_into(&mut mirror);
+        assert_eq!(mirror[300].level, 4);
+        assert_eq!(mirror.hot_cell(300).level, 4);
+        assert_eq!(mirror[8].level, 9);
+        assert_eq!(mirror.hot_cell(8).level, 9);
+        assert_eq!(live[300].level, 0);
     }
 
     #[test]

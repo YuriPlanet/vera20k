@@ -30,14 +30,14 @@ enum HierarchyCellIndex {
 impl HierarchyCellIndex {
     fn zone(self, graph: &ZoneLevelGraph) -> ZoneId {
         match self {
-            Self::Represented(i) => graph.cell_zone_ids()[i],
+            Self::Represented(i) => graph.zone_at_index(i),
             Self::Padding(i) => graph.native_padding_zone(i),
         }
     }
 
     fn set_zone(self, graph: &mut ZoneLevelGraph, zone: ZoneId) {
         match self {
-            Self::Represented(i) => graph.cell_zone_ids_mut()[i] = zone,
+            Self::Represented(i) => graph.set_zone_at_index(i, zone),
             Self::Padding(i) => graph.set_native_padding_zone(i, zone),
         }
     }

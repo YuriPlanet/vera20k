@@ -159,6 +159,7 @@ tests-sim-world-t-z = []
 tests-sim-world-techno = []
 
 [dependencies]
+vera20k-spatial-core = { path = "../../../spatial/crates/core" }
 vera20k-util = { path = "../../util" }
 vera20k-assets = { path = "../../assets" }
 vera20k-rules = { path = "../../rules" }

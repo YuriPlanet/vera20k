@@ -3763,11 +3763,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("sim/combat/laser.rs", "construct", LASER),
         (
             "sim/pathfinding/zone_hierarchy.rs",
-            "cell_zone_ids_mut",
-            "the zone build writes a level's cell zone ids (zone_build/hierarchy.rs)",
-        ),
-        (
-            "sim/pathfinding/zone_hierarchy.rs",
             "levels_mut",
             "the zone build and bridge zone publication edit the levels; the handout drops \
              the precheck memo first",

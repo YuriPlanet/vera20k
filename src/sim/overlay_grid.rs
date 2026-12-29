@@ -249,7 +249,7 @@ pub struct OverlayGrid {
     /// Retained wall and Foot contribution to CellClass+0x122, one byte per
     /// cell. It is the sole wall authority, even when all zero: final wall
     /// identities are never scanned as a substitute.
-    retained_neighbor_counts: crate::util::synced::Synced<Vec<u8>>,
+    retained_neighbor_counts: crate::util::synced::SyncedBytePlane,
     /// Derived overlay-ID presence counts and bitmask for O(1) wall/crate
     /// checks. `None` after deserialization or `cell_mut_for_test` (answers
     /// conservatively `true`). Never serialized or hashed.
@@ -547,6 +547,22 @@ impl OverlayGrid {
         grid
     }
 
+    /// Rectangular physical overlay identity tiles, with canonical save and
+    /// presentation order. Presence and Dummy stay coordinator-owned.
+    pub fn enable_regional_storage(&mut self, tile: u16) -> bool {
+        let installed = self.cells.enable_regional_storage(self.width, self.height, tile);
+        let counts = self.retained_neighbor_counts.enable_regional_storage(self.width, self.height, tile);
+        installed || counts
+    }
+
+    pub fn regional_storage_summary(&self) -> Option<(u16, usize, usize)> {
+        self.cells.regional_summary()
+    }
+
+    pub fn neighbor_storage_summary(&self) -> Option<(u16, usize, usize)> {
+        self.retained_neighbor_counts.regional_summary()
+    }
+
     /// Read cell at (rx, ry). Returns default (no overlay) for out-of-bounds.
     /// Every cell in row-major order (`ry * width + rx`).
     #[inline]
@@ -629,7 +645,7 @@ impl OverlayGrid {
     /// Read the retained wall and Foot contribution plane. All-zero is
     /// authoritative and must not fall back to a final-identity scan.
     #[inline]
-    pub fn retained_neighbor_counts(&self) -> &[u8] {
+    pub fn retained_neighbor_counts(&self) -> &crate::util::synced::SyncedBytePlane {
         &self.retained_neighbor_counts
     }
 
@@ -2447,6 +2463,114 @@ impl OverlayGrid {
 #[cfg(all(test, tests_sim_bridge))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spatial_rect_overlay_storage_preserves_wire_receipts_and_bridge_flags() {
+        use crate::util::save_codec::{serialize, deserialize};
+        use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell, RealCellBridgeFlags0x1180};
+        use std::hash::{Hash, Hasher};
+        let mut grid = OverlayGrid::new(19, 11);
+        grid.place_overlay(0, 0, 1, 7);
+        grid.place_overlay(18, 10, 2, 3);
+        let mut expected = grid.clone();
+        let wire = serialize(&grid).unwrap();
+        let dirty = grid.pending_dirty_cells().to_vec();
+        assert!(grid.enable_regional_storage(8));
+        assert_eq!(grid.regional_storage_summary(), Some((8, 6, 209)));
+        assert_eq!(serialize(&grid).unwrap(), wire);
+        assert_eq!(grid.pending_dirty_cells(), dirty);
+        let restored: OverlayGrid = deserialize(&wire).unwrap();
+        assert_eq!(restored.cells(), grid.cells());
+        assert_eq!(restored.regional_storage_summary(), None);
+
+        let mut mirror = expected.clone();
+        grid.sync_into(&mut mirror);
+        grid.set_overlay_data(18, 10, 4);
+        expected.set_overlay_data(18, 10, 4);
+        grid.sync_into(&mut mirror);
+        assert_eq!(grid.cells(), expected.cells());
+        assert_eq!(mirror.cells(), grid.cells());
+        assert_eq!(serialize(&grid).unwrap(), serialize(&expected).unwrap());
+
+        let terrain = ResolvedTerrainGrid::from_cells(19, 11,
+            (0..209).map(|i| test_flat_cell(i % 19, i / 19)).collect());
+        let mut authority = terrain.capture_real_cell_bridge_flags_0x1180();
+        let dense = authority.clone();
+        assert!(authority.enable_regional_storage(8));
+        assert_eq!(authority.regional_storage_summary(), Some((8, 6, 209)));
+        assert_eq!(authority, dense);
+        let wire = serialize(&dense).unwrap();
+        assert_eq!(serialize(&authority).unwrap(), wire);
+        let restored: RealCellBridgeFlags0x1180 = deserialize(&wire).unwrap();
+        assert_eq!(restored, authority);
+        assert_eq!(restored.regional_storage_summary(), None);
+        let hash = |flags: &RealCellBridgeFlags0x1180| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            flags.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash(&dense), hash(&authority));
+        authority.set_allocated_cell(208, 0x1000);
+        let mut expected = dense;
+        expected.set_allocated_cell(208, 0x1000);
+        assert_eq!(authority, expected);
+        assert_eq!(hash(&authority), hash(&expected));
+    }
+
+    #[test]
+    fn spatial_rect_retained_neighbor_history_matches_native_and_mirror() {
+        use crate::map::resolved_terrain::test_flat_cell;
+        use crate::util::save_codec::{deserialize, serialize};
+        use std::hash::{Hash, Hasher};
+        let (w, h) = (19u16, 11u16);
+        let terrain = || {
+            let mut terrain = ResolvedTerrainGrid::from_cells(w, h,
+                (0..h).flat_map(|y| (0..w).map(move |x| test_flat_cell(x, y))).collect());
+            let allocated: Vec<_> = (0..h).flat_map(|y| (0..w).map(move |x| (x,y)))
+                .filter(|&coord| coord != (8, 4)).collect();
+            terrain.test_set_native_allocated_cells(&allocated);
+            terrain
+        };
+        let (dense_terrain, regional_terrain) = (terrain(), terrain());
+        let mut dense = OverlayGrid::new(w, h);
+        dense.seed_neighbor_counts_for_tests(255);
+        let mut regional = dense.clone();
+        let mut mirror = dense.clone();
+        let before = serialize(&dense).unwrap();
+        assert!(regional.enable_regional_storage(8));
+        assert_eq!(regional.neighbor_storage_summary(), Some((8, 6, 209)));
+        assert_eq!(serialize(&regional).unwrap(), before);
+        regional.sync_into(&mut mirror);
+        for (source, add) in [((7, 3), true), ((9, 4), true), ((0, 1), false),
+            ((-1, 0), true), ((18, 10), false), ((7, 3), false)] {
+            dense.adjust_foot_neighbor_source(Some(&dense_terrain), source, add);
+            regional.adjust_foot_neighbor_source(Some(&regional_terrain), source, add);
+            // Include both sides of the wall/Foot shared byte plane, with the
+            // wall epoch and native Dummy side effects preserved independently.
+            dense.adjust_retained_wall_neighbor_source(Some(&dense_terrain), 8, 3, add);
+            regional.adjust_retained_wall_neighbor_source(Some(&regional_terrain), 8, 3, add);
+            assert_eq!(dense.retained_neighbor_counts(), regional.retained_neighbor_counts());
+            assert_eq!(dense.blocker_plane_epoch(), regional.blocker_plane_epoch());
+            assert_eq!(dense.mutation_epoch, regional.mutation_epoch);
+            assert_eq!(dense_terrain.shared_cell_dummy().neighbor_count(), regional_terrain.shared_cell_dummy().neighbor_count());
+            assert_eq!(dense_terrain.dummy_cell_requested_coord(), regional_terrain.dummy_cell_requested_coord());
+            regional.sync_into(&mut mirror);
+            assert_eq!(mirror.retained_neighbor_counts(), dense.retained_neighbor_counts());
+        }
+        assert_ne!(serialize(&regional).unwrap(), before);
+        let wire = serialize(&dense).unwrap();
+        assert_eq!(serialize(&regional).unwrap(), wire);
+        let restored: OverlayGrid = deserialize(&wire).unwrap();
+        assert_eq!(restored.neighbor_storage_summary(), None);
+        assert_eq!(restored.retained_neighbor_counts(), regional.retained_neighbor_counts());
+        let hash = |grid: &OverlayGrid| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            grid.retained_neighbor_counts().hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&dense), hash(&regional));
+        assert_eq!(hash(&dense), hash(&restored));
+    }
 
     #[test]
     fn gsi_04_07_map_seeded_overlay_is_unowned() {

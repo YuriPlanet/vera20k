@@ -473,6 +473,9 @@ pub(crate) struct FrameHealthBatch {
 pub(crate) struct ObjectLayerPass {
     pub instances: Vec<SpriteInstance>,
     pub runs: Vec<ObjectDrawRun>,
+    /// Only the explicitly requested F1d building body; no per-actor census.
+    pub(super) trace_body: Option<(DrawId, u32)>,
+    pub(super) trace_body_drawn: std::sync::atomic::AtomicBool,
     /// Building6D9920 draws bases before rally6D4648. Base and later dynamic
     /// Display runs share one flat instance upload; each range draws once.
     pub building_base_runs: Vec<ObjectDrawRun>,
@@ -663,6 +666,14 @@ pub(crate) fn lower_object_instances(mut plan: PlannedObjects) -> [ObjectLayerPa
 pub(super) fn lower_object_instances_with_status(
     plan: &mut PlannedObjects,
     status: &mut dyn FnMut(DrawId) -> Option<TechnoExtras>,
+) -> [ObjectLayerPass; 5] {
+    lower_object_instances_with_status_traced(plan, status, None)
+}
+
+pub(super) fn lower_object_instances_with_status_traced(
+    plan: &mut PlannedObjects,
+    status: &mut dyn FnMut(DrawId) -> Option<TechnoExtras>,
+    trace_target: Option<DrawId>,
 ) -> [ObjectLayerPass; 5] {
     let PlannedObjects {
         objects: entries,
@@ -1051,12 +1062,18 @@ pub(super) fn lower_object_instances_with_status(
                     pieces.sort_by_key(|piece| building_piece_order(piece.kind));
                     for piece in pieces {
                         let overlay = piece.kind == BuildingPieceKind::PoweredOrActiveOverlay;
+                        let trace_body = trace_target == Some(owner) && key.0 == 2
+                            && piece.kind == BuildingPieceKind::Body
+                            && matches!(piece.target, ObjectTexture::ShpPage(_));
                         let piece = ObjectPieceInstance {
                             target: piece.target,
                             render_z: piece.policy.render_z,
                             instance: piece.instance,
                         };
                         let run = push_object_piece(lowered, owner, &piece);
+                        if trace_body && run.count == 1 {
+                            lowered.trace_body = Some((owner, run.start));
+                        }
                         // Building6D9920 ->43CEA0(...,0) draws43D290's base
                         // before rally6D4648. Display6D916C passes1 instead:
                         //43CEA0 dispatches only the voxel turret43DA80 there.

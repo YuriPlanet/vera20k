@@ -1901,6 +1901,13 @@ impl ResolvedTerrainGrid {
 
     /// Give a world rebuilt on the same map the cells of the recorded one.
     /// False when they are another map's.
+    ///
+    /// Native `ReplayCells` intentionally carries only `cells.len()` (no shape
+    /// or world identity) so the classic wire stays unchanged. This method
+    /// therefore cannot reject a same-length replay of a differently shaped
+    /// grid; spatial callers that need shape/world identity must validate
+    /// `spatial_core::terrain_snapshot::SpatialTerrainSnapshot` (or equivalent
+    /// snapshot identity) before applying this native replay.
     pub fn resume_replay_cells(&mut self, saved: &ReplayCells) -> bool {
         if self.cells.len() != saved.cells.len() {
             return false;
@@ -1911,6 +1918,16 @@ impl ResolvedTerrainGrid {
         self.cells.refresh_hot();
         self.zone_types_cleared_by_user_load = saved.zone_types_cleared_by_user_load;
         true
+    }
+
+    /// At a simulation ownership fence, install authoritative rectangular
+    /// cold-cell tiles. Canonical indices and the derived hot cache are unchanged.
+    pub fn enable_regional_storage(&mut self, tile: u16) -> bool {
+        self.cells.enable_regional_storage(self.width, self.height, tile)
+    }
+
+    pub fn regional_storage_summary(&self) -> Option<(u16, usize, usize)> {
+        self.cells.regional_summary()
     }
 
     /// Immutable cells in the grid's established storage order.

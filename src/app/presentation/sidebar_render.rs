@@ -91,7 +91,7 @@ pub fn advance_sidebar_credits(
     shell_rules: &crate::app::shell_rules::ShellRules,
     visits: u64,
 ) {
-    if visits == 0 {
+    if visits == 0 || match_state.sim_runtime.spatial_preview_active() {
         return;
     }
     let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
@@ -531,10 +531,23 @@ fn refresh_projection(
         sidebar.left_sw_bar_mut().clear_plan();
         return;
     };
+    // The latest verified remote header is independent of local actor/fog
+    // revision. Never fall back to the frozen local economy while attached.
+    let spatial = match_state.sim_runtime.spatial_preview_active();
+    let spatial_header = match_state.sim_runtime.spatial_sidebar_header().cloned();
+    if spatial && spatial_header.is_none() {
+        let sidebar = match_state.match_presentation.sidebar_mut();
+        sidebar.projection_mut().clear();
+        sidebar.left_sw_bar_mut().clear_plan();
+        sidebar.sw_sidebar_mut().entries.clear();
+        return;
+    }
     // A scenario's first projection seeds its strips from every building's
     // construction options (`UpdateConstructionOptions`), once: a query of
     // the live world, which waits for a pass that holds it.
-    let seed_additions = if match_state
+    let seed_additions = if spatial {
+        Vec::new()
+    } else if match_state
         .match_presentation
         .sidebar()
         .projection()
@@ -560,15 +573,16 @@ fn refresh_projection(
         .projection()
         .model
         .asked_types(&seed_additions);
-    match_state
-        .match_presentation
-        .effects_mut()
-        .frame_cache_mut()
-        .ask_sidebar_types(&match_state.sim_runtime, &asked);
-    match_state
-        .match_presentation
-        .ensure_frame(match_state.sim_runtime);
-    let inputs = {
+    if !spatial {
+        match_state.match_presentation.effects_mut().frame_cache_mut()
+            .ask_sidebar_types(&match_state.sim_runtime, &asked);
+    }
+    match_state.match_presentation.ensure_frame(match_state.sim_runtime);
+    let inputs = if let Some(header) = &spatial_header {
+        let Some(runtime) = match_state.sim_runtime.presentation() else { return; };
+        std::sync::Arc::new(crate::app::sidebar_projection::SidebarSimInputs::from_spatial(
+            &runtime.simulation, &runtime.resources.rules, header))
+    } else {
         let Some(frame) = match_state
             .match_presentation
             .frame(&match_state.sim_runtime)
@@ -600,7 +614,7 @@ fn refresh_projection(
     // Experimental Left Support Powers & Superweapons bar claims superweapons
     // into its unlimited multi-column left sidebar and hides them from right
     // Tab 1 (Defense) — restoring them immediately when toggled off.
-    let left_sw_active = !platform.capture.map_picture()
+    let left_sw_active = !spatial && !platform.capture.map_picture()
         && !platform.capture.running()
         && settings.effective_left_sw_bar();
     let left_sw_plan = crate::app::presentation::left_sw_bar::plan(
@@ -687,12 +701,18 @@ fn refresh_projection(
             .projection_mut()
             .model;
         model.set_cameo_columns(spec.columns());
-        let reconciled =
-            model.reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares());
+        let reconciled = if spatial {
+            let additions: Vec<_> = inputs.build_options.iter().map(|o| o.build_type()).collect();
+            model.reconcile_spatial_cameos(owner, &cameos, visible_rows, &additions, rules.ares())
+        } else {
+            model.reconcile_cameos(owner, &cameos, visible_rows, &seed_additions, rules.ares())
+        };
         model.set_observer_entries(inputs.observers.as_ref().map(Vec::len));
         model.set_cameo_frame(sim.session().binary_frame() as i32);
-        model.reconcile_factory_links(sim, owner);
-        model.advance_cameo_requests(sim, owner);
+        if !spatial {
+            model.reconcile_factory_links(sim, owner);
+            model.advance_cameo_requests(sim, owner);
+        }
         reconciled
     };
     {
@@ -704,7 +724,7 @@ fn refresh_projection(
         // Options refresh (`!reuse_sim_inputs`), drop any Defense-tab flash
         // that came only from ready superweapons while keeping a flash from a
         // completed Defense building waiting to be placed.
-        if left_sw_active
+        if !spatial && left_sw_active
             && !reuse_sim_inputs
             && presentation.sidebar().gadgets().tab_flashes[1].is_active()
             && let Some(frame) = presentation.frame(&match_state.sim_runtime)
@@ -717,7 +737,7 @@ fn refresh_projection(
             presentation.sidebar_mut().gadgets_mut().tab_flashes[1].stop();
         }
     }
-    if reconciled.build_inserted() {
+    if !spatial && reconciled.build_inserted() {
         crate::app::presentation::sidebar_actions::push_local_eva(
             &mut match_state.match_audio,
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
@@ -738,12 +758,12 @@ fn refresh_projection(
         );
     }
 
-    let display_credits = match_state
-        .match_presentation
-        .sidebar_mut()
-        .projection_mut()
-        .model
-        .displayed_credits_or_seed(&owner_name, inputs.credits);
+    let display_credits = if spatial {
+        inputs.credits
+    } else {
+        match_state.match_presentation.sidebar_mut().projection_mut()
+            .model.displayed_credits_or_seed(&owner_name, inputs.credits)
+    };
     let (
         tab_btn_size,
         repair_btn_size,
@@ -811,11 +831,11 @@ fn refresh_projection(
             &match_state.match_presentation,
             settings,
         ),
-        factory_scope: crate::app::input::per_factory::selected_factories(
-            &match_state.sim_runtime,
-            &match_state.input,
-            &crate::app::input::per_factory::factory_slots(&match_state.sim_runtime),
-        ),
+        factory_scope: if spatial { Vec::new() } else {
+            crate::app::input::per_factory::selected_factories(
+                &match_state.sim_runtime, &match_state.input,
+                &crate::app::input::per_factory::factory_slots(&match_state.sim_runtime))
+        },
     };
     // The gadget refresh runs this on every service pass, several per game
     // frame; while the inputs, strips and Factory links all hold, the view
@@ -1060,7 +1080,11 @@ fn build_view(
     }
     // The rebuilt view takes its drawn cameo state from the same projection
     // write as every later frame, so it is never built from other rules.
-    if let (Some(runtime), Some(frame)) = (
+    if match_state.sim_runtime.spatial_preview_active() {
+        if let Some(header) = match_state.sim_runtime.spatial_sidebar_header() {
+            crate::app::sidebar_projection::SidebarSimInputs::apply_spatial_draw_state(&mut view, header);
+        }
+    } else if let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
         match_state
             .match_presentation
@@ -1100,6 +1124,9 @@ fn build_view(
 /// RepaintSidebarFor2Frames 6A60E0 only set redraw flags and RedrawUntilFrame;
 /// VERA draws the sidebar every frame, so they have no port.
 pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'_>) {
+    // Remote drawn state was built from the verified header, not the
+    // local Factory projection. Republish owns updates in attach mode.
+    if match_state.sim_runtime.spatial_preview_active() { return; }
     let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };

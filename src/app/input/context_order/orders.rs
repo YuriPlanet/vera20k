@@ -728,7 +728,13 @@ pub(super) fn finish_order(
         // The local acknowledgement reads the resolved input order before
         // encoding. Only the native record enters the gameplay queue.
         let (mut encoded, feedback): (Vec<_>, Vec<_>) =
-            if let Some(sim) = bus.sim_runtime.runtime().map(|rt| &rt.simulation) {
+            if bus.sim_runtime.spatial_preview_active() {
+                // Spatial commands use the semantic queued envelope directly.
+                // Local record encoding may depend on state this draw-only
+                // preview intentionally does not simulate; do not let an
+                // encoding refusal become a silent dropped order.
+                (queued.clone(), queued)
+            } else if let Some(sim) = bus.sim_runtime.runtime().map(|rt| &rt.simulation) {
                 queued
                     .into_iter()
                     .filter_map(|envelope| {
@@ -755,7 +761,20 @@ pub(super) fn finish_order(
             });
         let mut accepted = true;
         if !encoded.is_empty() {
-            if let Some(sim) = bus
+            if bus.sim_runtime.spatial_preview_active() {
+                // The context-order path bypasses CommandBus.schedule and
+                // normally writes the encoded records straight into the local
+                // simulation. In spatial mode send the semantic request only;
+                // the server admits it and its next verified view is the
+                // execution evidence. Never claim a partial batch.
+                if feedback.len() != 1 {
+                    log::warn!("spatial context order needs exactly one command per click, got {}", feedback.len());
+                    accepted = false;
+                } else if let Err(message) = bus.sim_runtime.submit_spatial_order(&feedback[0].payload) {
+                    log::warn!("spatial context order was not submitted: {message}");
+                    accepted = false;
+                }
+            } else if let Some(sim) = bus
                 .sim_runtime
                 .write_sim(SimWrite::Command)
                 .map(|rt| &mut rt.simulation)

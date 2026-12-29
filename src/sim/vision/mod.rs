@@ -1132,6 +1132,44 @@ impl FogState {
             .get_or_insert_with(viewer, || OwnerVisibility::new(width, height));
     }
 
+    /// Display-only visibility for an explicitly frozen spatial preview.
+    pub fn reset_spatial_picture(&mut self, viewer: InternedId) {
+        let generation = self.view_generation;
+        *self = Self::new(self.width, self.height);
+        self.ensure_viewer(viewer);
+        self.view_generation = generation;
+        self.bump_view_generation();
+        self.refresh_radar(viewer);
+    }
+
+    pub fn update_spatial_picture(&mut self, viewer: InternedId, old: &[(u16, u16, bool)], new: &[(u16, u16, bool)]) {
+        if old == new { return; }
+        let next: BTreeMap<_, _> = new.iter().map(|&(x,y,v)| ((x,y),v)).collect();
+        let prior: BTreeMap<_, _> = old.iter().map(|&(x,y,v)| ((x,y),v)).collect();
+        let Some(vis) = self.by_owner.get_mut(&viewer) else { return; };
+        for &(x,y,_) in old {
+            if !next.contains_key(&(x,y)) && let Some(i) = vis.index(x,y) {
+                vis.shroud_knowledge[i] = ShroudKnowledge::default();
+                vis.set_ground_bits(i, 0);
+                vis.cells[i] = 0;
+            }
+        }
+        for &(x,y,visible) in new {
+            if prior.get(&(x,y)) == Some(&visible) { continue; }
+            if let Some(i) = vis.index(x,y) {
+                vis.shroud_knowledge[i] = ShroudKnowledge::default();
+                vis.shroud_knowledge[i].open_mapped();
+                vis.set_ground_bits(i, GROUND_VISIBLE | GROUND_OPEN);
+                if visible { vis.set_transient_visible(i); }
+                vis.cells[i] = FLAG_REVEALED | if visible { FLAG_VISIBLE } else { 0 };
+            }
+        }
+        vis.tracked.complete = false;
+        vis.tracked.transient.clear();
+        self.bump_view_generation();
+        self.refresh_radar(viewer);
+    }
+
     /// Native CellClass::FoggedObjects vectors, keyed by viewer and cell.
     pub fn fogged_object_cells(&self) -> &BTreeMap<(InternedId, u16, u16), Vec<FoggedObjectId>> {
         &self.fogged_object_cells

@@ -4075,6 +4075,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "ureq",
  "vera20k-app-leaf",
  "vera20k-audio",
  "vera20k-gui",
@@ -4593,6 +4594,7 @@ dependencies = [
 name = "vera20k-sim-base"
 version = "0.1.0"
 dependencies = [
+ "log",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -4600,6 +4602,7 @@ dependencies = [
  "vera20k-rules",
  "vera20k-sim-execution",
  "vera20k-sim-storage",
+ "vera20k-spatial-core",
  "vera20k-util",
  "vera20k-values",
 ]
@@ -4743,6 +4746,7 @@ dependencies = [
  "vera20k-map",
  "vera20k-rules",
  "vera20k-sim-base",
+ "vera20k-spatial-core",
  "vera20k-util",
 ]
 
@@ -4804,6 +4808,7 @@ dependencies = [
  "vera20k-sim-tracks",
  "vera20k-sim-world",
  "vera20k-skirmish-launch",
+ "vera20k-spatial-core",
  "vera20k-util",
  "vera20k-wasm-ext-abi",
  "wasm_sync",
@@ -4919,6 +4924,7 @@ dependencies = [
  "vera20k-sim-storage",
  "vera20k-sim-tracks",
  "vera20k-skirmish-launch",
+ "vera20k-spatial-core",
  "vera20k-util",
  "vera20k-wasm-ext-abi",
 ]
@@ -4935,6 +4941,10 @@ dependencies = [
  "vera20k-util",
  "vera20k-values",
 ]
+
+[[package]]
+name = "vera20k-spatial-core"
+version = "0.1.0"
 
 [[package]]
 name = "vera20k-ui"

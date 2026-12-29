@@ -55,8 +55,7 @@ impl EnterOrderCounter {
         order
     }
 
-    /// Next value that will be handed out.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Next value that will be handed out (read-only receiver preflight).
     pub(crate) const fn current(self) -> u64 {
         self.0
     }

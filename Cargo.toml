@@ -80,7 +80,8 @@ members = [
 ]
 # The Tauri desktop launcher keeps its own Cargo workspace and lockfile under
 # integrations/launcher/src-tauri so engine builds and CI do not pull in Tauri/WebKitGTK.
-exclude = ["integrations/launcher/src-tauri"]
+# The dependency-free Spatial core also has its own locked workspace.
+exclude = ["integrations/launcher/src-tauri", "spatial", "spatial/crates/core", "spatial/crates/upstream-adapter", "spatial/services/server"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
 default-members = [
     ".",

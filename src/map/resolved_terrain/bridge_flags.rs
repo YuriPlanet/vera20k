@@ -6,6 +6,89 @@ use super::*;
 
 const UNALLOCATED_REAL_CELL_BRIDGE_FLAGS: u16 = u16::MAX;
 
+/// Preserve Classic's contiguous hot hash path. Only an opted-in regional
+/// world moves its retained flag bytes into physical tile storage.
+#[derive(Debug, Clone)]
+enum BridgeFlagRows {
+    Dense(Vec<u16>),
+    Regional(crate::util::synced::ChunkedVec<u16>),
+}
+
+impl Default for BridgeFlagRows {
+    fn default() -> Self { Self::Dense(Vec::new()) }
+}
+
+impl BridgeFlagRows {
+    fn len(&self) -> usize {
+        match self { Self::Dense(rows) => rows.len(), Self::Regional(rows) => rows.len() }
+    }
+
+    fn get(&self, index: usize) -> Option<&u16> {
+        match self { Self::Dense(rows) => rows.get(index), Self::Regional(rows) => rows.get(index) }
+    }
+
+    fn get_mut(&mut self, index: usize) -> Option<&mut u16> {
+        match self { Self::Dense(rows) => rows.get_mut(index), Self::Regional(rows) => rows.get_mut(index) }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &u16> {
+        (0..self.len()).map(|i| self.get(i).expect("complete flag row"))
+    }
+
+    fn enable(&mut self, width: u16, height: u16, tile: u16) -> bool {
+        match self {
+            Self::Dense(rows) => {
+                if width == 0 || height == 0 || !(8..=512).contains(&tile)
+                    || usize::from(width).checked_mul(usize::from(height)) != Some(rows.len())
+                {
+                    return false;
+                }
+                let mut regional = crate::util::synced::ChunkedVec::from(rows.clone());
+                if !regional.enable_regional_storage(width, height, tile) {
+                    return false;
+                }
+                *self = Self::Regional(regional);
+                true
+            }
+            Self::Regional(rows) => rows.has_regional_layout(width, height, tile),
+        }
+    }
+
+    fn summary(&self) -> Option<(u16, usize, usize)> {
+        match self { Self::Dense(_) => None, Self::Regional(rows) => rows.regional_summary() }
+    }
+}
+
+impl PartialEq for BridgeFlagRows {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+impl Eq for BridgeFlagRows {}
+
+impl std::hash::Hash for BridgeFlagRows {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Dense(rows) => std::hash::Hash::hash(rows, state),
+            Self::Regional(rows) => std::hash::Hash::hash(rows, state),
+        }
+    }
+}
+
+impl serde::Serialize for BridgeFlagRows {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Dense(rows) => serde::Serialize::serialize(rows, serializer),
+            Self::Regional(rows) => serde::Serialize::serialize(rows, serializer),
+        }
+    }
+}
+impl<'de> serde::Deserialize<'de> for BridgeFlagRows {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <Vec<u16> as serde::Deserialize>::deserialize(deserializer).map(Self::Dense)
+    }
+}
+
 /// Serialized value authority for the exact `CellClass+0x140 & 0x1D80`
 /// subset of every allocated real cell.
 ///
@@ -20,7 +103,7 @@ const UNALLOCATED_REAL_CELL_BRIDGE_FLAGS: u16 = u16::MAX;
 pub struct RealCellBridgeFlags0x1180 {
     width: u16,
     height: u16,
-    flags_or_unallocated: Vec<u16>,
+    flags_or_unallocated: BridgeFlagRows,
 }
 
 impl RealCellBridgeFlags0x1180 {
@@ -38,11 +121,23 @@ impl RealCellBridgeFlags0x1180 {
                 }
             })
             .collect();
-        Self {
+        let mut flags = Self {
             width: grid.width,
             height: grid.height,
-            flags_or_unallocated,
+            flags_or_unallocated: BridgeFlagRows::Dense(flags_or_unallocated),
+        };
+        if let Some((tile, _, _)) = grid.regional_storage_summary() {
+            flags.enable_regional_storage(tile);
         }
+        flags
+    }
+
+    pub fn enable_regional_storage(&mut self, tile: u16) -> bool {
+        self.flags_or_unallocated.enable(self.width, self.height, tile)
+    }
+
+    pub fn regional_storage_summary(&self) -> Option<(u16, usize, usize)> {
+        self.flags_or_unallocated.summary()
     }
 
     fn matches_grid_shape(&self, grid: &ResolvedTerrainGrid) -> bool {
@@ -515,7 +610,7 @@ impl ResolvedTerrainGrid {
             }
         }
 
-        for (cell, &saved) in self.cells.iter_mut().zip(&authority.flags_or_unallocated) {
+        for (cell, &saved) in self.cells.iter_mut().zip(authority.flags_or_unallocated.iter()) {
             if saved != UNALLOCATED_REAL_CELL_BRIDGE_FLAGS {
                 cell.bridge_facts.raw_flags = (cell.bridge_facts.raw_flags
                     & !RETAINED_CELLCLASS_BRIDGE_FLAG_MASK)
@@ -581,5 +676,56 @@ mod tests {
         restored.write_native_cell_flags(lane, BRIDGE_FLAG_STRUCTURAL);
         assert_eq!(restored.corrected_high_bridge_deck_at(lane), Some(9));
         assert_eq!(restored.corrected_high_bridge_deck_at(anchor), Some(9));
+    }
+
+    #[test]
+    fn spatial_rect_upgrade_bridge_flags_partial_last_cell_serialization() {
+        let (width, height, tile) = (9u16, 10u16, 8u16);
+        let build = || test_grid(width, height, |rx, ry| test_flat_cell(rx, ry));
+        let mut dense = build();
+        for (coord, horizontal) in [((8, 9), true), ((8, 0), true), ((0, 9), false)] {
+            assert!(dense.apply_bridge_gap_flag_write(coord, horizontal).0.is_some());
+        }
+        let dense_bytes = save_codec::serialize(
+            &dense.capture_real_cell_bridge_flags_0x1180(),
+        )
+        .unwrap();
+        let mut regional = build();
+        for (coord, horizontal) in [((8, 9), true), ((8, 0), true), ((0, 9), false)] {
+            assert!(regional.apply_bridge_gap_flag_write(coord, horizontal).0.is_some());
+        }
+        assert!(regional.enable_regional_storage(tile));
+        let authority = regional.capture_real_cell_bridge_flags_0x1180();
+        assert_eq!(
+            authority.regional_storage_summary().map(|(tile, _, _)| tile),
+            Some(tile)
+        );
+        let bytes = save_codec::serialize(&authority).unwrap();
+        assert_eq!(bytes, dense_bytes);
+        let restored: RealCellBridgeFlags0x1180 = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored, authority);
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
+        let last_index = usize::from(height - 1) * usize::from(width) + usize::from(width - 1);
+        let before = regional.cell(8, 9).unwrap().bridge_facts.raw_flags;
+        let _ = regional.apply_bridge_gap_flag_write((8, 9), false);
+        assert_ne!(regional.cell(8, 9).unwrap().bridge_facts.raw_flags, before);
+        assert!(regional.restore_real_cell_bridge_flags_0x1180(&restored));
+        assert_eq!(regional.cell(8, 9).unwrap().bridge_facts.raw_flags, before);
+        assert_eq!(
+            regional.hot_cell(last_index).raw_flags & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK,
+            before & RETAINED_CELLCLASS_BRIDGE_FLAG_MASK
+        );
+        assert_eq!(
+            regional.capture_real_cell_bridge_flags_0x1180().regional_storage_summary().map(|(tile, _, _)| tile),
+            Some(tile)
+        );
+        let other = test_grid(10, height, |rx, ry| test_flat_cell(rx, ry));
+        let other_flags = other.capture_real_cell_bridge_flags_0x1180();
+        let snapshot = save_codec::serialize(&regional.capture_real_cell_bridge_flags_0x1180()).unwrap();
+        assert!(!regional.restore_real_cell_bridge_flags_0x1180(&other_flags));
+        assert_eq!(
+            save_codec::serialize(&regional.capture_real_cell_bridge_flags_0x1180()).unwrap(),
+            snapshot
+        );
     }
 }

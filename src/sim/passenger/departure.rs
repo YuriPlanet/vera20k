@@ -67,13 +67,8 @@ pub fn depart_cargo_head(
     attempt: impl FnOnce(&mut Simulation, u64, &mut FrameEffects<'_>) -> Result<(), DepartureFailure>,
     effects: &mut FrameEffects<'_>,
 ) -> Result<(), DepartureFailure> {
-    let transport = sim
-        .substrate
-        .entities
-        .get_mut(transport_id)
-        .ok_or(DepartureFailure::NoCargo)?;
-    let cargo = transport
-        .passenger_role_mut()
+    let cargo = super::native_passenger_role_mut(&mut sim.substrate.entities, transport_id)
+        .ok_or(DepartureFailure::NoCargo)?
         .cargo_mut()
         .ok_or(DepartureFailure::NoCargo)?;
     let removed = cargo.unload_first();

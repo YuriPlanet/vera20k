@@ -501,6 +501,24 @@ enum PureMove {
 mod stream;
 use stream::{Action, Decision, WIDTH};
 
+/// The original immediate native pose publication. Both the ordinary
+/// movement commit and the regional reference invoke this same kernel.
+/// It cannot publish a cell claim, a path request or a world callback.
+fn publish_local_pose(
+    entities: &mut EntityStore, slot: EntitySlot, id: u64,
+    step: &stream::GroundUpdate, binary_frame: u32,
+) -> bool {
+    let apply=|actor:&mut GameEntity,mut hot:crate::sim::entity_store::MovementHotMut<'_>| {
+        step.apply(GroundPoseMut::borrow(actor, hot.body_facing_mut()), binary_frame);
+    };
+    if entities.regional_storage_enabled() {
+        let Some(address)=entities.regional_address(id) else {return false;};
+        entities.with_regional_movement(address,address.region(),true,apply).is_some()
+    } else {
+        entities.edit_movement(slot,id,true,apply).is_some()
+    }
+}
+
 /// Ordered commits ahead of the current one whose mover record is prefetched.
 const COMMIT_AHEAD: usize = 4;
 
@@ -514,9 +532,461 @@ pub(crate) struct MovementScratch {
     claimed_vehicle_cells: LookupSet<(u16, u16)>,
 }
 
+/// A real native pose plan bound to its original candidate order and
+/// directory. It is single-use; only the coordinator may carry it across
+/// a quiescent ownership transition. No source mutation is allowed between
+/// prepare and consuming that source into RegionEntityOwners.
+pub(crate) struct RegionalPosePlan {
+    scratch: MovementScratch,
+    candidates: Vec<MoveCandidate>,
+    directory: crate::sim::world::spatial_contract::OwnerDirectory,
+    binary_frame: u32,
+}
+
+impl RegionalPosePlan {
+    pub(crate) fn prepare(
+        view: &ParallelMoveView<'_>, candidates: &[MoveCandidate],
+        directory: &crate::sim::world::spatial_contract::OwnerDirectory,
+        binary_frame: u32,
+    ) -> Result<Self, crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        let mut seen = std::collections::BTreeSet::new();
+        for candidate in candidates {
+            if !seen.insert(candidate.id) { return Err(ContractError::DuplicateActor); }
+            if directory.owner(candidate.id).is_none()
+                || view.entry.entities.slot_of(candidate.id) != Some(candidate.slot)
+            { return Err(ContractError::WrongWorkset); }
+        }
+        let mut scratch = MovementScratch::default();
+        scratch.plan(view, candidates);
+        Ok(Self { scratch, candidates: candidates.to_vec(),
+            directory: directory.clone(), binary_frame })
+    }
+
+    /// Serial mixed local/clean-walk reference. The occupancy grid remains
+    /// with the coordinator. No global slot-based reads may run while the
+    /// source store is split; preexisting hints are retired, and new crossing
+    /// entries carry no unqualified regional slot.
+    pub(crate) fn commit_walk_regions(
+        self, owners: &mut crate::sim::world::spatial_entity_owners::RegionEntityOwners,
+        occupancy: &mut OccupancyGrid,
+        hidden: &HiddenOccupationGrid,
+    ) -> Result<(usize,usize), crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        if owners.directory() != &self.directory { return Err(ContractError::WrongStamp); }
+        self.scratch.commit_local_and_walk_regions(
+            owners, occupancy, hidden, self.binary_frame, &self.candidates)
+    }
+
+    pub(crate) fn commit(
+        self, owners: &mut crate::sim::world::spatial_entity_owners::RegionEntityOwners,
+    ) -> Result<usize, crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        if owners.directory() != &self.directory { return Err(ContractError::WrongStamp); }
+        self.scratch.commit_pose_only_regions(owners, self.directory.epoch(),
+            self.binary_frame, &self.candidates, false).map(|r|r.writes)
+    }
+
+    pub(crate) fn commit_parallel(
+        self, owners: &mut crate::sim::world::spatial_entity_owners::RegionEntityOwners,
+    ) -> Result<crate::sim::world::spatial_entity_owners::RegionalLocalReport,
+        crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        if owners.directory() != &self.directory {return Err(ContractError::WrongStamp);}
+        self.scratch.commit_pose_only_regions(owners,self.directory.epoch(),
+            self.binary_frame,&self.candidates,true)
+    }
+}
+
+#[derive(Clone,Copy)]
+enum ClosedWalkWrite<'a> {
+    Local(&'a stream::GroundUpdate),
+    Crossing(&'a PureMove),
+}
+
+/// A deliberately narrow executable closure, computed from the current
+/// native admitted actions and actual source/destination cells, not from
+/// the observational dependency graph. No write before whole-set
+/// validation. Refusal falls back to the original ordered path.
+fn try_commit_closed_walk_phase(
+    pages:&[stream::Page],entities:&mut EntityStore,occupancy:&mut OccupancyGrid,
+    hidden:&HiddenOccupationGrid,binary_frame:u32,candidates:&mut [MoveCandidate],
+    rests:&mut u64,
+)->Option<()> {
+    let parallel=entities.regional_movement_parallel()?;
+    if occupancy.regional_summary().is_none()
+        || !pages.iter().any(|p|p.ordered.iter().any(|(_,update)|
+            matches!(update,PureMove::WalkCrossCell{..}))) {return None;}
+    let mut seen=std::collections::BTreeSet::new();
+    let mut all_ids=std::collections::BTreeSet::new();
+    if !candidates.iter().all(|c|all_ids.insert(c.id)){return None;}
+    let mut writes=Vec::new();
+    let mut actor_edits=Vec::new();
+    let mut claims=Vec::new();
+    let mut local_cells=Vec::new();
+    let mut skipped=Vec::new();
+    let mut cross_region=0usize;
+    for (page_idx,page) in pages.iter().enumerate() {
+        for &action in &page.actions {
+            let offset=match action {
+                Action::NotAdmitted(offset)|Action::Local(offset,_)|Action::Ordered(offset,_)=>offset,
+                _=>return None,
+            };
+            let idx=page_idx*WIDTH+usize::from(offset);
+            let candidate=*candidates.get(idx)?;
+            if !seen.insert(idx){return None;}
+            if matches!(action,Action::NotAdmitted(_)){
+                skipped.push(idx);continue;
+            }
+            if entities.slot_of(candidate.id)!=Some(candidate.slot){return None;}
+            let address=entities.regional_address(candidate.id)?;
+            let actor=entities.get(candidate.id)?;
+            let pos=(actor.position.rx(),actor.position.ry());
+            let (write,preserve)=match action {
+                Action::Local(_,i)=>{
+                    // Use only the already classified native pose kernel.
+                    // UnmarkLocal and separate Wait entries were refused.
+                    let step=page.local.get(usize::from(i))?;
+                    local_cells.push(pos);
+                    (ClosedWalkWrite::Local(step),true)
+                }
+                Action::Ordered(_,i)=>{
+                    let (slot,update)=page.ordered.get(usize::from(i))?;
+                    if *slot!=candidate.slot{return None;}
+                    let &PureMove::WalkCrossCell{old_cell,old_layer,new_cell,new_layer,
+                        new_pos,new_sub_cell,..}=update else {return None;};
+                    if old_cell!=pos || (new_pos.rx(),new_pos.ry())!=new_cell {return None;}
+                    let source=occupancy.regional_cell_owner(old_cell)?;
+                    let destination=occupancy.regional_cell_owner(new_cell)?;
+                    cross_region+=usize::from(source!=destination);
+                    claims.push(crate::sim::occupancy::ClosedWalkCell{
+                        actor:candidate.id,slot:candidate.slot,old_cell,old_layer,new_cell,new_layer,
+                        sub_cell:Some(new_sub_cell),
+                    });
+                    (ClosedWalkWrite::Crossing(update),
+                        hidden.entry_count()==0 || hidden.count(new_cell.0,new_cell.1)==0)
+                }
+                _=>unreachable!(),
+            };
+            actor_edits.push((address,preserve,writes.len()));
+            writes.push(write);
+        }
+    }
+    // No authorization from an empty observed dependency graph. The
+    // actual cell set must be complete, unique and still match occupancy.
+    if !occupancy.closed_walk_cells_valid(&claims){return None;}
+    let mut crossing_cells=std::collections::BTreeSet::new();
+    for claim in &claims {crossing_cells.insert(claim.old_cell);crossing_cells.insert(claim.new_cell);}
+    if local_cells.iter().any(|cell|crossing_cells.contains(cell)){return None;}
+    let actor=entities.publish_regional_movement_batch(&actor_edits,|entity,mut hot,payload|{
+        match writes[payload] {
+            ClosedWalkWrite::Local(step)=>step.apply(GroundPoseMut::borrow(entity,hot.body_facing_mut()),binary_frame),
+            ClosedWalkWrite::Crossing(update)=>apply_walk_crossing_actor(entity,hot,update),
+        }
+    })?;
+    // The actor-only kernels cannot alter the actual CellMap. No native
+    // observer, callback, RNG or other phase runs before the cell barrier.
+    // A failed invariant here is fail-stop, never a partial fallback.
+    let cell=occupancy.publish_closed_walk_cells_with_cohorts(&claims,parallel,entities.regional_cohort_schedule_mut())
+        .expect("preflighted closed walk cell workset");
+    for idx in skipped {candidates[idx].outcome=Motion::Skipped;}
+    for page in pages {*rests+=u64::from(page.rests);}
+    entities.record_closed_walk_publication(claims.len(),cross_region,actor,cell);
+    Some(())
+}
+
+
+#[derive(Clone,Copy)]
+enum ClosedTrackWrite<'a> {
+    Local(&'a stream::GroundUpdate),
+    Track(&'a TrackStep,Option<&'a TrackStart>),
+    Walk(&'a PureMove),
+    ReadyTail(&'a PureMove),
+}
+
+/// Current native unified movement admission and publication, not a future path
+/// lease. No arbitrary world callback can run in the three barriers.
+#[cfg(test)]
+fn try_commit_closed_track_phase(
+    pages:&[stream::Page],entities:&mut EntityStore,occupancy:&mut OccupancyGrid,
+    hidden:&HiddenOccupationGrid,raw:&mut RawCellOccupationGrid,
+    ares_form:bool,binary_frame:u32,candidates:&mut [MoveCandidate],rests:&mut u64,
+)->Option<()> {
+    try_commit_closed_route_phase(pages,entities,occupancy,hidden,raw,&mut None,
+        ares_form,binary_frame,candidates,rests)
+}
+
+fn try_commit_closed_route_phase(
+    pages:&[stream::Page],entities:&mut EntityStore,occupancy:&mut OccupancyGrid,
+    hidden:&HiddenOccupationGrid,raw:&mut RawCellOccupationGrid,
+    path_batch:&mut Option<PathBatch>,ares_form:bool,binary_frame:u32,candidates:&mut [MoveCandidate],rests:&mut u64,
+)->Option<()> {
+    use crate::sim::occupancy::{ClosedMovementCellEdit,ClosedTrackRawEdit,ClosedWalkCell};
+    let parallel=entities.regional_movement_parallel()?;
+    if occupancy.regional_summary().is_none() || raw.regional_summary().is_none()
+        || !pages.iter().any(|p|p.ordered.iter().any(|(_,u)|matches!(u,
+            PureMove::Track{..} | PureMove::TrackTail {
+                stop: TrackStop::Fresh { install_batched_path: true, .. }, ..
+            }))
+            || p.actions.iter().any(|a|matches!(a,Action::UnmarkLocal(..)))) {
+        return None;
+    }
+    let mut all_ids=std::collections::BTreeSet::new();
+    if !candidates.iter().all(|c|all_ids.insert(c.id)){return None;}
+    let mut seen=std::collections::BTreeSet::new();
+    let mut cell_actors=std::collections::BTreeMap::new();
+    let mut claim_cell=|cell,id| {
+        if let Some(old)=cell_actors.insert(cell,id) {old==id} else {true}
+    };
+    let mut writes=Vec::new();
+    let mut actor_edits=Vec::new();
+    let mut suspends=Vec::new();
+    let mut before=Vec::new();
+    let mut walks=0usize;
+    let mut unmarks=0usize;
+    let mut crossings=0usize;
+    let mut cell_edits=Vec::new();
+    let mut raw_edits=Vec::new();
+    let mut skipped=Vec::new();
+    let mut starts=0usize;
+    let mut route_ids=Vec::new();
+    let mut route_payloads=Vec::new();
+    let mut route_tails=0usize;
+    let mut seam=0usize;
+    let mut tracks=0usize;
+    for (page_idx,page) in pages.iter().enumerate() {
+        for &action in &page.actions {
+            let offset=match action {
+                Action::NotAdmitted(offset)|Action::Local(offset,_)|Action::UnmarkLocal(offset,_)|Action::Ordered(offset,_)=>offset,
+                _=>return None,
+            };
+            let idx=page_idx*WIDTH+usize::from(offset);
+            let c=*candidates.get(idx)?;
+            if !seen.insert(idx){return None;}
+            if matches!(action,Action::NotAdmitted(_)){skipped.push(idx);continue;}
+            if entities.slot_of(c.id)!=Some(c.slot){return None;}
+            let address=entities.regional_address(c.id)?;
+            let actor=entities.get(c.id)?;
+            let pos=(actor.position.rx(),actor.position.ry());
+            if !claim_cell(pos,c.id){return None;}
+            let (write,preserve,suspend)=match action {
+                Action::Local(_,i)=>{
+                    let step=page.local.get(usize::from(i))?;
+                    (ClosedTrackWrite::Local(step),true,false)
+                }
+                Action::UnmarkLocal(_,i)=>{
+                    let update=page.local.get(usize::from(i))?;
+                    let stream::GroundUpdate::Track(step)=update else {return None;};
+                    if step.crossing.is_some() || step.slope.is_some()
+                        || (step.new_pos.rx(),step.new_pos.ry())!=pos
+                        || (step.unmark_start.is_none() && step.unmark_handoff.is_none()) {
+                        return None;
+                    }
+                    // Native UnmarkLocal clears only the explicitly
+                    // named plane, even when the caller is Ares. It
+                    // does not consume the retained alternate plane.
+                    for (cell,layer) in step.unmark_start.into_iter().chain(step.unmark_handoff) {
+                        if !claim_cell(cell,c.id){return None;}
+                        raw_edits.push(ClosedTrackRawEdit{actor:c.id,cell,layer,put:false});
+                    }
+                    unmarks+=1;
+                    (ClosedTrackWrite::Local(update),true,step.unmark_start.is_some())
+                }
+                Action::Ordered(_,i)=>{
+                    let (slot,update)=page.ordered.get(usize::from(i))?;
+                    if *slot!=c.slot{return None;}
+                    if let &PureMove::WalkCrossCell{old_cell,old_layer,new_cell,new_layer,
+                        new_pos,new_sub_cell,..}=update {
+                        if old_cell!=pos || (new_pos.rx(),new_pos.ry())!=new_cell
+                            || !claim_cell(new_cell,c.id){return None;}
+                        let from=occupancy.regional_cell_owner(old_cell)?;
+                        let to=occupancy.regional_cell_owner(new_cell)?;
+                        seam+=usize::from(from!=to);
+                        crossings+=1;
+                        cell_edits.push(ClosedMovementCellEdit::Cross(ClosedWalkCell{actor:c.id,slot:c.slot,old_cell,old_layer,
+                            new_cell,new_layer,sub_cell:Some(new_sub_cell)}));
+                        walks+=1;
+                        let preserve=hidden.entry_count()==0 || hidden.count(new_cell.0,new_cell.1)==0;
+                        actor_edits.push((address,preserve,writes.len()));
+                        writes.push(ClosedTrackWrite::Walk(update));
+                        suspends.push(false);
+                        before.push(false);
+                        continue;
+                    }
+                    if let PureMove::TrackTail {
+                        latch, stop: TrackStop::Fresh { install_batched_path: true, .. }, ..
+                    } = update {
+                        if !verify_turn_complete_empty(occupancy,entities,c.slot,c.id,*latch) {
+                            return None;
+                        }
+                        if let Some(reorder)=closed_ready_route_source(entities,occupancy,path_batch.as_ref(),c.slot,c.id,pos)? {
+                            cell_edits.push(ClosedMovementCellEdit::Reorder(reorder));
+                        }
+                        route_ids.push(c.id);
+                        route_payloads.push(writes.len());
+                        route_tails+=1;
+                        actor_edits.push((address,true,writes.len()));
+                        writes.push(ClosedTrackWrite::ReadyTail(update));
+                        suspends.push(false);
+                        before.push(false);
+                        continue;
+                    }
+                    let PureMove::Track{step,start}=update else {return None;};
+                    // Retain exact native raw receiver ordering, including
+                    // the Ares retained plane.
+                    let mut alt=actor.ares_alt_occupation();
+                    if let Some(start)=start {
+                        if !verify_turn_complete_empty(occupancy,entities,c.slot,c.id,start.latch) {
+                            return None;
+                        }
+                        if start.install_batched_path {
+                            if let Some(reorder)=closed_ready_route_source(entities,occupancy,
+                                path_batch.as_ref(),c.slot,c.id,pos)? {
+                                cell_edits.push(ClosedMovementCellEdit::Reorder(reorder));
+                            }
+                            route_ids.push(c.id);
+                            route_payloads.push(writes.len());
+                        }
+                        for (at,layer) in [Some(start.claim_plane),start.handoff_plane,start.corner_cell]
+                            .into_iter().flatten() {
+                            if !claim_cell(at,c.id)
+                                || raw.bits_at(RawCellKey::Real(at.0,at.1),layer)
+                                    & (VEHICLE_OCCUPATION_BIT|0x1f)!=0 {return None;}
+                        }
+                        // Preserve native mark order: handoff before head.
+                        for (cell,layer) in start.handoff_plane.into_iter().chain([start.claim_plane]){
+                            raw_edits.push(ClosedTrackRawEdit{actor:c.id,cell,layer,put:true});
+                            if ares_form {alt=Some(layer==MovementLayer::Bridge);}
+                        }
+                        starts+=1;
+                    }
+                    for (cell,layer) in step.unmark_start.into_iter().chain(step.unmark_handoff) {
+                        if !claim_cell(cell,c.id) {return None;}
+                        let on_deck=layer==MovementLayer::Bridge;
+                        let (mut deck,mut ground)=(on_deck,!on_deck);
+                        if ares_form && let Some(last)=alt.take() {
+                            deck|=last;ground|=!last;
+                        }
+                        if deck {raw_edits.push(ClosedTrackRawEdit{actor:c.id,cell,layer:MovementLayer::Bridge,put:false});}
+                        if ground {raw_edits.push(ClosedTrackRawEdit{actor:c.id,cell,layer:MovementLayer::Ground,put:false});}
+                    }
+                    let preserve=if let Some(cross)=step.crossing {
+                        if cross.old_cell!=pos || (step.new_pos.rx(),step.new_pos.ry())!=cross.new_cell
+                            || !claim_cell(cross.new_cell,c.id){return None;}
+                        let from=occupancy.regional_cell_owner(cross.old_cell)?;
+                        let to=occupancy.regional_cell_owner(cross.new_cell)?;
+                        seam+=usize::from(from!=to);
+                        crossings+=1;
+                        cell_edits.push(ClosedMovementCellEdit::Cross(ClosedWalkCell{actor:c.id,slot:c.slot,old_cell:cross.old_cell,
+                            old_layer:cross.old_layer,new_cell:cross.new_cell,new_layer:cross.new_layer,
+                            sub_cell:actor.sub_cell()}));
+                        hidden.entry_count()==0 || hidden.count(cross.new_cell.0,cross.new_cell.1)==0
+                    } else {
+                        if (step.new_pos.rx(),step.new_pos.ry())!=pos {return None;}
+                        true
+                    };
+                    tracks+=1;
+                    (ClosedTrackWrite::Track(step,start.as_ref()),preserve,step.unmark_start.is_some())
+                }
+                _=>unreachable!(),
+            };
+            actor_edits.push((address,preserve,writes.len()));
+            writes.push(write);
+            suspends.push(suspend);
+            before.push(matches!(action,Action::UnmarkLocal(..)));
+        }
+    }
+    if tracks+unmarks+route_tails==0 || (crossings==0 && raw_edits.is_empty() && route_tails==0)
+        || !occupancy.closed_movement_cells_valid(&cell_edits)
+        || !raw.closed_track_raw_valid(&raw_edits) {return None;}
+    if !entities.regional_movement_batch_valid(&actor_edits){return None;}
+    // All store grants and claims have now been validated. Take actual
+    // ready answers canonically; no fallible admission after consumption.
+    let taken=super::path_batch::claim_closed_ready_routes(path_batch,&route_ids)?;
+    let routes:std::collections::BTreeMap<usize,Vec<i32>>=
+        route_payloads.into_iter().zip(taken).collect();
+    let marks=raw_edits.iter().filter(|e|e.put).count();
+    let clears=raw_edits.len()-marks;
+    let actor=entities.publish_regional_movement_batch_with_suspend_order(&actor_edits,&suspends,&before,|entity,mut hot,payload|{
+        match writes[payload] {
+            ClosedTrackWrite::Local(step)=>step.apply(GroundPoseMut::borrow(entity,hot.body_facing_mut()),binary_frame),
+            ClosedTrackWrite::Walk(update)=>apply_walk_crossing_actor(entity,hot,update),
+            ClosedTrackWrite::ReadyTail(update)=>{
+                let PureMove::TrackTail {
+                    slope, stop: TrackStop::Fresh { bridge_mismatch, .. }, ..
+                } = update else { unreachable!("validated ready-route tail") };
+                apply_ordered_track_pose(entity,hot,update,*slope,*bridge_mismatch,binary_frame,
+                    |entity,_| apply_batched_route_actor(entity,routes.get(&payload)
+                        .expect("claimed ready route"),binary_frame,BatchedPathInstall::FreshRoute));
+            }
+            ClosedTrackWrite::Track(step,start)=>{
+                if let Some(sampled)=step.slope {
+                    super::slope_transition::sample_process_entry(entity,hot.status().on_bridge(),sampled,binary_frame);
+                }
+                if let Some(start)=start {
+                    if let Some(latch)=start.latch && let Some(loco)=entity.locomotor.as_mut() {
+                        loco.store_track_turn_latched(step.family,latch);
+                    }
+                    if start.install_batched_path {
+                        apply_batched_route_actor(entity,routes.get(&payload)
+                            .expect("claimed ready route"),binary_frame,BatchedPathInstall::FreshRoute);
+                    }
+                    if start.bridge_mismatch {entity.seldom.runtime_bridge_transition.latch();}
+                    entity.navigation.path_runtime_mut().clear_scold_latch();
+                    entity.navigation.path_replay_mut().accept(start.accepted_cell,usize::from(start.consumed));
+                    if ares_form {
+                        for (_,layer) in start.handoff_plane.into_iter().chain([start.claim_plane]) {
+                            entity.mark_ares_alt_occupation(layer==MovementLayer::Bridge);
+                        }
+                    }
+                }
+                if step.unmark_start.is_some() {
+                    if ares_form {entity.take_ares_alt_occupation();}
+                    entity.navigation.path_runtime_mut().clear_blockage();
+                }
+                step.apply_motion(GroundPoseMut::borrow(entity,hot.body_facing_mut()),start);
+                if let Some(cross)=step.crossing {
+                    super::movement_bridge::apply_bridge_layer_state(&mut entity.locomotor,
+                        hot.on_bridge_mut(),cross.bridge_update);
+                }
+                if ares_form && step.unmark_handoff.is_some() {entity.take_ares_alt_occupation();}
+            }
+        }
+    }).expect("preflighted movement grants");
+    // All actor and raw/cell recipients were checked before the first
+    // native dirty write. No observer sees intermediate state.
+    let raw_report=if raw_edits.is_empty(){Default::default()}else{
+        raw.publish_closed_track_raw_with_cohorts(&raw_edits,parallel,entities.regional_cohort_schedule_mut())
+            .expect("preflighted track raw workset")
+    };
+    let (cell,reorder_report)=occupancy.publish_closed_movement_cells_with_cohorts(&cell_edits,parallel,entities.regional_cohort_schedule_mut())
+        .expect("preflighted track and ready-route cell workset");
+    for idx in skipped {candidates[idx].outcome=Motion::Skipped;}
+    for page in pages {*rests+=u64::from(page.rests);}
+    // Receipts describe completed publications, not merely admission.
+    if !routes.is_empty() {
+        entities.record_closed_ready_route_publication(routes.len(),route_tails,actor,cell,reorder_report);
+    }
+    if walks>0 || unmarks>0 {
+        entities.record_unified_movement_publication(walks,tracks,unmarks,marks,clears,
+            crossings,seam,actor,raw_report,cell);
+    } else if tracks>0 {
+        // Keep historical Track-only counters and their interpretation.
+        entities.record_closed_track_publication(tracks,starts,marks,clears,crossings,seam,actor,raw_report,cell);
+    }
+    Some(())
+}
+
 impl MovementScratch {
     pub(crate) fn plan(&mut self, view: &ParallelMoveView<'_>, candidates: &[MoveCandidate]) {
-        self.build_into(candidates, view.dummy, |idx| {
+        self.plan_configured(view, candidates, None);
+    }
+
+    pub(crate) fn plan_configured(
+        &mut self, view: &ParallelMoveView<'_>, candidates: &[MoveCandidate],
+        config: Option<crate::sim::world::spatial_compute::ComputeConfig>,
+    ) -> Option<crate::sim::world::spatial_compute::PlanReport> {
+        let compute = |idx: usize| {
             if let Some(ahead) = candidates.get(idx + 4) {
                 view.entry.entities.warm_at_slot(ahead.slot);
             }
@@ -527,7 +997,18 @@ impl MovementScratch {
                 .path_batch
                 .is_some_and(|batch| batch.in_file(candidate.id));
             compute_one_mover(view, candidate, in_file)
-        });
+        };
+        if let Some(config) = config {
+            Some(self.build_spatial_into(candidates, view.dummy, config, view.entry.entities.regional_cohort_schedule(), |idx| {
+                let c = candidates[idx];
+                view.entry.entities.get_at_slot(c.slot, c.id).map(|(slot, actor)|
+                    view.entry.entities.regional_owner_at(slot)
+                        .unwrap_or_else(|| config.region(actor.position.rx(), actor.position.ry())))
+            }, compute))
+        } else {
+            self.build_into(candidates, view.dummy, compute);
+            None
+        }
     }
 
     /// Publish poses, then order world callbacks and any conflicts found
@@ -546,13 +1027,26 @@ impl MovementScratch {
         binary_frame: u32,
         candidates: &mut [MoveCandidate],
     ) {
+        if try_commit_closed_walk_phase(&self.pages,entities,occupancy,hidden_occupation,
+            binary_frame,candidates,locomotor_rests).is_some()
+            || try_commit_closed_route_phase(&self.pages,entities,occupancy,hidden_occupation,
+                raw_cell_occupation,path_batch,ares_form,binary_frame,candidates,locomotor_rests).is_some() {
+            self.deferred.clear();
+            self.claimed_vehicle_cells.clear();
+            if let Some(batch)=path_batch {
+                batch.order_files(&mut self.deferred,|index|candidates[index].id);
+            }
+            return;
+        }
         let Self {
             pages,
             deferred,
             ground_edits,
             claimed_vehicle_cells,
         } = self;
-        let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits);
+        let pure_local_phase=entities.regional_storage_enabled() && pages.iter().all(|page|
+            page.actions.iter().all(|action| matches!(action,Action::Local(..)|Action::NotAdmitted(..))));
+        let mut local = GroundSteps::for_batch(entities, candidates.len(), ground_edits,pure_local_phase);
         deferred.clear();
         claimed_vehicle_cells.clear();
         for (page_idx, page) in pages.iter().enumerate() {
@@ -620,17 +1114,7 @@ impl MovementScratch {
                             );
                         } else {
                             let step = &page.local[usize::from(local_idx)];
-                            entities.edit_movement(
-                                candidate.slot,
-                                candidate.id,
-                                true,
-                                |actor, mut hot| {
-                                    step.apply(
-                                        GroundPoseMut::borrow(actor, hot.body_facing_mut()),
-                                        binary_frame,
-                                    );
-                                },
-                            );
+                            publish_local_pose(entities, candidate.slot, candidate.id, step, binary_frame);
                         }
                     }
                     Action::Ordered(offset, ordered_idx) => {
@@ -672,6 +1156,174 @@ impl MovementScratch {
         if let Some(batch) = path_batch {
             batch.order_files(deferred, |index| candidates[index].id);
         }
+    }
+
+    /// Execute the pose-only portion of a freshly planned native movement
+    /// phase against physical owners, at the same quiescent planning boundary.
+    ///
+    /// This first extraction accepts ONLY a complete plan with no cell,
+    /// occupancy, wait, deferred or ordered actions. Reject the whole plan
+    /// before any write otherwise. The supplied candidates must be the exact
+    /// ordered input to `plan`, and the stores must have just consumed the
+    /// unchanged planning source. No interleaved world mutation is supported.
+    /// Old source EntitySlots are never used for a regional write.
+    ///
+    /// This is a serial regional phase reference, not the full movement
+    /// phase: planning still read the ordinary world before ownership split,
+    /// and no running Simulation is re-entered with unrebound world caches.
+    fn commit_pose_only_regions(
+        self,
+        owners: &mut crate::sim::world::spatial_entity_owners::RegionEntityOwners,
+        epoch: crate::sim::world::spatial_contract::OwnershipEpoch,
+        binary_frame: u32,
+        candidates: &[MoveCandidate],
+        parallel: bool,
+    ) -> Result<crate::sim::world::spatial_entity_owners::RegionalLocalReport,
+        crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        use crate::sim::world::spatial_entity_owners::RegionalLocalReport;
+        if owners.directory().epoch() != epoch { return Err(ContractError::WrongStamp); }
+        if self.pages.len() != candidates.len().div_ceil(WIDTH) {
+            return Err(ContractError::WrongWorkset);
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        for candidate in candidates {
+            let region = owners.directory().owner(candidate.id).ok_or(ContractError::UnknownActor)?;
+            if !unique.insert(candidate.id) { return Err(ContractError::DuplicateActor); }
+            if !owners.region(region).is_some_and(|store| store.get(candidate.id).is_some()) {
+                return Err(ContractError::UnknownActor);
+            }
+        }
+        let mut planned = Vec::new();
+        let mut visited = std::collections::BTreeSet::new();
+        for (page_idx, page) in self.pages.iter().enumerate() {
+            if !page.ordered.is_empty() || page.rests != 0 {
+                return Err(ContractError::UnsupportedNativeState);
+            }
+            for &action in &page.actions {
+                let Action::Local(offset, local_idx) = action else {
+                    return Err(ContractError::UnsupportedNativeState);
+                };
+                let idx = page_idx * WIDTH + usize::from(offset);
+                if let Some(candidate) = candidates.get(idx)
+                    && let Some(step) = page.local.get(usize::from(local_idx))
+                    && visited.insert(idx)
+                {
+                    let owner = owners.directory().owner(candidate.id).expect("validated owner");
+                    planned.push((owner, candidate.id, step));
+                } else {
+                    return Err(ContractError::WrongWorkset);
+                }
+            }
+        }
+        // Every action below is an independent write to its own actor.
+        // Preserve order within each actual store; the ordinary ordered
+        // action path never enters this branch.
+        if parallel {
+            let mut jobs=std::collections::BTreeMap::<_,Vec<_>>::new();
+            for (region,id,step) in planned {jobs.entry(region).or_default().push((id,step));}
+            return owners.execute_disjoint_local_jobs(epoch,jobs,|store,id,step| {
+                let slot=store.slot_of(id).expect("validated owned actor");
+                assert!(publish_local_pose(store,slot,id,step,binary_frame));
+            });
+        }
+        let count = planned.len();
+        let mut regions=std::collections::BTreeMap::<_,usize>::new();
+        for (region, id, step) in planned {
+            let store = owners.local_pose_store(region, id).expect("validated local owner");
+            let slot = store.slot_of(id).expect("validated owned actor");
+            assert!(publish_local_pose(store, slot, id, step, binary_frame));
+            *regions.entry(region).or_default()+=1;
+        }
+        Ok(RegionalLocalReport {regions:regions.into_iter().collect(),writes:count,
+            threads:(count!=0) as usize,cross_region_overlap:false})
+    }
+
+    /// Accept only native Local and disjoint, clean WalkCrossCell actions.
+    /// Validate the entire workset and stable-ID occupancy before mutation.
+    /// This is deliberately not an admission algorithm for contested cells,
+    /// tracks, reservations, arrivals, Per_Cell_Process, or ownership migration.
+    fn commit_local_and_walk_regions(
+        self,
+        owners: &mut crate::sim::world::spatial_entity_owners::RegionEntityOwners,
+        occupancy: &mut OccupancyGrid,
+        hidden: &HiddenOccupationGrid,
+        binary_frame: u32,
+        candidates: &[MoveCandidate],
+    ) -> Result<(usize,usize), crate::sim::world::spatial_contract::ContractError> {
+        use crate::sim::world::spatial_contract::ContractError;
+        enum Write<'a> { Local(&'a stream::GroundUpdate), Walk(&'a PureMove) }
+        if self.pages.len() != candidates.len().div_ceil(WIDTH) {
+            return Err(ContractError::WrongWorkset);
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        for candidate in candidates {
+            let owner=owners.directory().owner(candidate.id).ok_or(ContractError::UnknownActor)?;
+            if !unique.insert(candidate.id) { return Err(ContractError::DuplicateActor); }
+            if !owners.region(owner).is_some_and(|store| store.contains(candidate.id)) {
+                return Err(ContractError::UnknownActor);
+            }
+        }
+        let mut planned = Vec::new();
+        let mut visited = std::collections::BTreeSet::new();
+        let mut crossing_cells = std::collections::BTreeSet::new();
+        for (page_idx,page) in self.pages.iter().enumerate() {
+            if page.rests != 0 { return Err(ContractError::UnsupportedNativeState); }
+            for &action in &page.actions {
+                let (offset,write) = match action {
+                    Action::Local(offset,i) => (offset,Write::Local(
+                        page.local.get(usize::from(i)).ok_or(ContractError::WrongWorkset)?)),
+                    Action::Ordered(offset,i) => {
+                        let (source_slot,update) = page.ordered.get(usize::from(i))
+                            .ok_or(ContractError::WrongWorkset)?;
+                        let candidate = candidates.get(page_idx*WIDTH+usize::from(offset))
+                            .ok_or(ContractError::WrongWorkset)?;
+                        if *source_slot != candidate.slot { return Err(ContractError::WrongWorkset); }
+                        (offset,Write::Walk(update))
+                    }
+                    _ => return Err(ContractError::UnsupportedNativeState),
+                };
+                let idx=page_idx*WIDTH+usize::from(offset);
+                let candidate=candidates.get(idx).ok_or(ContractError::WrongWorkset)?;
+                if !visited.insert(idx) { return Err(ContractError::WrongWorkset); }
+                let id=candidate.id;
+                let owner=owners.directory().owner(id).expect("validated owner");
+                if let Write::Walk(update) = &write {
+                    let PureMove::WalkCrossCell { old_cell,old_layer,new_cell,.. } = *update
+                        else { return Err(ContractError::UnsupportedNativeState); };
+                    // The phase has no occupancy conflict resolver yet.
+                    // Accept only disjoint source/destination cells and a
+                    // currently empty destination, with the exact source actor.
+                    let actor=owners.region(owner).and_then(|store|store.get(id))
+                        .ok_or(ContractError::UnknownActor)?;
+                    if (actor.position.rx(),actor.position.ry()) != *old_cell
+                        || !occupancy.get(old_cell.0,old_cell.1).is_some_and(|cell|
+                            cell.iter_layer(*old_layer).any(|occ|occ.entity_id==id))
+                        || occupancy.get(new_cell.0,new_cell.1).is_some_and(|cell|
+                            cell.iter().next().is_some())
+                        || !crossing_cells.insert(*old_cell)
+                        || !crossing_cells.insert(*new_cell)
+                    { return Err(ContractError::UnsupportedNativeState); }
+                }
+                planned.push((owner,id,write));
+            }
+        }
+        let (mut local,mut walks)=(0,0);
+        for (owner,id,write) in planned {
+            let store=owners.local_pose_store(owner,id).expect("validated local owner");
+            let slot=store.slot_of(id).expect("validated owned actor");
+            match write {
+                Write::Local(step) => {
+                    assert!(publish_local_pose(store,slot,id,step,binary_frame));
+                    local+=1;
+                }
+                Write::Walk(update) => {
+                    publish_walk_crossing(store,occupancy,hidden,id,slot,None,update);
+                    walks+=1;
+                }
+            }
+        }
+        Ok((local,walks))
     }
 
     pub(crate) fn deferred(&self) -> &[usize] {
@@ -2828,6 +3480,27 @@ fn verify_turn_complete_empty(
         .is_none_or(|list| list.iter_layer(layer).all(|occ| occ.entity_id == id))
 }
 
+/// The same native route installation source-list predicate. No file
+/// member bypasses its original ordered visit. A shared source embeds a
+/// real list edit; lack of a valid own member refuses the entire workset.
+fn closed_ready_route_source(
+    entities:&EntityStore,occupancy:&OccupancyGrid,path_batch:Option<&PathBatch>,
+    slot:EntitySlot,id:u64,pos:(u16,u16),
+)->Option<Option<crate::sim::occupancy::ClosedRouteReorder>> {
+    let batch=path_batch?;
+    if batch.in_file(id) || !super::path_batch::ready_route_available(Some(batch), id) {
+        return None;
+    }
+    let layer=if entities.status_at(slot).on_bridge(){MovementLayer::Bridge}else{MovementLayer::Ground};
+    if occupancy.get(pos.0,pos.1).is_some_and(|list|list.iter_layer(layer).nth(1).is_some()) {
+        let edit=crate::sim::occupancy::ClosedRouteReorder {
+            actor:id,slot,cell:pos,layer,sub_cell:entities.get(id)?.sub_cell(),
+        };
+        if !occupancy.closed_route_reorders_valid(&[edit]) {return None;}
+        Some(Some(edit))
+    }else{Some(None)}
+}
+
 fn install_batched_route(
     path_batch: &mut Option<PathBatch>,
     occupancy: &mut OccupancyGrid,
@@ -2868,22 +3541,140 @@ fn install_batched_route(
             CellListInsertion::PrependNonBuilding,
         );
     }
-    entity
-        .navigation
-        .path_replay_mut()
-        .install_directions(&directions, false);
-    entity
-        .navigation
-        .path_replay_mut()
-        .rebase((rx as i16, ry as i16));
-    if mode == BatchedPathInstall::FreshRoute {
-        let runtime = entity.navigation.path_runtime_mut();
-        runtime.start_movement(binary_frame, 0);
+    apply_batched_route_actor(entity,&directions,binary_frame,mode);
+}
+
+/// Shared native route installation kernel. The ordered receiver above
+/// handles Mark UP/DOWN inline; the closed lane separately publishes
+/// preflighted same-cell reorders and consumes the actual answer once.
+fn apply_batched_route_actor(entity:&mut GameEntity,directions:&[i32],
+    binary_frame:u32,mode:BatchedPathInstall) {
+    let (rx,ry)=(entity.position.rx(),entity.position.ry());
+    entity.navigation.path_replay_mut().install_directions(directions,false);
+    entity.navigation.path_replay_mut().rebase((rx as i16,ry as i16));
+    if mode==BatchedPathInstall::FreshRoute {
+        let runtime=entity.navigation.path_runtime_mut();
+        runtime.start_movement(binary_frame,0);
         runtime.reload_retries();
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Original native clean walking cell crossing. The coordinator owns the
+/// ordered Cell list edit; the actor store owns the pose. A regional slot
+/// must never be inserted into the ordinary global occupancy hint field.
+fn apply_walk_crossing_actor(
+    entity:&mut GameEntity,mut hot:crate::sim::entity_store::MovementHotMut<'_>,
+    update:&PureMove,
+) {
+    let &PureMove::WalkCrossCell{new_pos,new_facing,bridge_update,new_sub_cell,..}=update
+        else {unreachable!("walk crossing actor kernel");};
+    if let Some(loco) = entity.locomotor.as_mut() {
+        loco.begin_walk_motion();
+    }
+    entity.foot_speed.set_speed_fraction(SIM_ONE);
+    *hot.body_facing_mut() = new_facing;
+    entity.position = new_pos;
+    super::movement_bridge::apply_bridge_layer_state(
+        &mut entity.locomotor,
+        hot.on_bridge_mut(),
+        bridge_update,
+    );
+    entity.seldom.sub_cell.hold(new_sub_cell);
+    let runtime = entity.navigation.path_runtime_mut();
+    runtime.clear_blockage();
+    runtime.clear_scold_latch();
+}
+
+fn publish_walk_crossing(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    hidden_occupation: &HiddenOccupationGrid,
+    id: u64,
+    slot: EntitySlot,
+    occupancy_hint: Option<EntitySlot>,
+    update: &PureMove,
+) {
+    let &PureMove::WalkCrossCell {
+        old_cell, old_layer, new_cell, new_layer, new_sub_cell,..
+    } = update else { unreachable!("walk crossing receiver requires WalkCrossCell"); };
+    let cell_unhidden = hidden_occupation.entry_count() == 0
+        || hidden_occupation.count(new_cell.0, new_cell.1) == 0;
+    // This ordered native receiver has one actor and two real cell
+    // recipients. Resolve all three before the first authoritative write.
+    // No arbitrary callback or foreign worker runs between the grants.
+    let address=if entities.regional_storage_enabled() {
+        let address=entities.regional_address(id).expect("walk receiver actor owner");
+        assert!(entities.regional_address_current(address));
+        Some(address)
+    } else {None};
+    let owners=occupancy.regional_cell_owner(old_cell).map(|old_owner|
+        (old_owner,occupancy.regional_cell_owner(new_cell).expect("regional new cell")));
+    if let Some((old_owner,_))=owners {
+        assert!(occupancy.remove_on_layer_owned(old_owner,old_cell,id,old_layer));
+    } else {
+        occupancy.remove_on_layer(old_cell.0,old_cell.1,id,old_layer);
+    }
+    let apply=|entity:&mut GameEntity,hot:crate::sim::entity_store::MovementHotMut<'_>|
+        apply_walk_crossing_actor(entity,hot,update);
+    if let Some(address)=address {
+        entities.with_regional_movement(address,address.region(),cell_unhidden,apply)
+            .expect("current walk receiver actor");
+    } else {
+        entities.edit_movement(slot,id,cell_unhidden,apply);
+    }
+    if let Some((old_owner,new_owner))=owners {
+        assert!(occupancy.add_with_slot_owned(new_owner,new_cell,id,occupancy_hint,new_layer,
+            Some(new_sub_cell),CellListInsertion::PrependNonBuilding));
+        if old_owner!=new_owner {
+            log::debug!("spatial_ordered_walk_receiver actor={id} old_owner={old_owner:?} new_owner={new_owner:?} actual_rows=true");
+        }
+    } else {
+        occupancy.add_with_slot(new_cell.0,new_cell.1,id,occupancy_hint,new_layer,
+            Some(new_sub_cell),CellListInsertion::PrependNonBuilding);
+    }
+}
+
+/// The original ordered track pose kernel. The route receiver is the
+/// only difference between the ordinary and closed ready-route lanes.
+fn apply_ordered_track_pose(
+    entity: &mut GameEntity,
+    mut hot: crate::sim::entity_store::MovementHotMut<'_>,
+    update: &PureMove,
+    slope: Option<u8>,
+    bridge: bool,
+    binary_frame: u32,
+    install: impl FnOnce(&mut GameEntity, bool),
+) {
+    let on_bridge = hot.status().on_bridge();
+    if let Some(sampled) = slope {
+        super::slope_transition::sample_process_entry(entity,on_bridge,sampled,binary_frame);
+    }
+    install(entity,on_bridge);
+    if bridge {
+        entity.seldom.runtime_bridge_transition.latch();
+    }
+    update.apply_pose(GroundPoseMut::borrow(entity,hot.body_facing_mut()),binary_frame);
+}
+
+/// Every ordered variant that expects to consume a planner-verified answer.
+/// A refused closed phase must not let the ordered fallback publish a
+/// movement head against a now absent/claimed route.
+fn requires_ready_route(update: &PureMove) -> bool {
+    match update {
+        PureMove::WalkBlockedCode2 { route, .. }
+        | PureMove::TrackBlockedCode2 { route, .. } => route.install.is_some(),
+        PureMove::WalkFreshRetry { install_batched_path, .. }
+        | PureMove::WalkFreshAccept { install_batched_path, .. }
+        | PureMove::TrackFreshRetry { install_batched_path, .. }
+        | PureMove::TrackTail {
+            stop: TrackStop::Fresh { install_batched_path, .. }, ..
+        } => *install_batched_path,
+        PureMove::Track { start: Some(start), .. } => start.install_batched_path,
+        _ => false,
+    }
+}
+
 fn apply_pure_one(
     entities: &mut EntityStore,
     occupancy: &mut OccupancyGrid,
@@ -2900,6 +3691,11 @@ fn apply_pure_one(
     slot: EntitySlot,
     update: &PureMove,
 ) -> bool {
+    if requires_ready_route(update)
+        && !super::path_batch::ready_route_available(path_batch.as_ref(), id)
+    {
+        return false;
+    }
     let cell_unhidden = |cell: (u16, u16)| {
         hidden_occupation.entry_count() == 0 || hidden_occupation.count(cell.0, cell.1) == 0
     };
@@ -2963,43 +3759,9 @@ fn apply_pure_one(
         PureMove::WalkSameCell { .. } | PureMove::BlockedWait { .. } => {
             unreachable!("local steps and waits have their own movement streams")
         }
-        &PureMove::WalkCrossCell {
-            old_cell,
-            old_layer,
-            new_cell,
-            new_layer,
-            new_pos,
-            new_facing,
-            bridge_update,
-            new_sub_cell,
-        } => {
-            occupancy.remove_on_layer(old_cell.0, old_cell.1, id, old_layer);
-            entities.edit_movement(slot, id, cell_unhidden(new_cell), |entity, mut hot| {
-                if let Some(loco) = entity.locomotor.as_mut() {
-                    loco.begin_walk_motion();
-                }
-                entity.foot_speed.set_speed_fraction(SIM_ONE);
-                *hot.body_facing_mut() = new_facing;
-                entity.position = new_pos;
-                super::movement_bridge::apply_bridge_layer_state(
-                    &mut entity.locomotor,
-                    hot.on_bridge_mut(),
-                    bridge_update,
-                );
-                entity.seldom.sub_cell.hold(new_sub_cell);
-                let runtime = entity.navigation.path_runtime_mut();
-                runtime.clear_blockage();
-                runtime.clear_scold_latch();
-            });
-            occupancy.add_with_slot(
-                new_cell.0,
-                new_cell.1,
-                id,
-                Some(slot),
-                new_layer,
-                Some(new_sub_cell),
-                CellListInsertion::PrependNonBuilding,
-            );
+        PureMove::WalkCrossCell { .. } => {
+            publish_walk_crossing(entities, occupancy, hidden_occupation,
+                id, slot, Some(slot), update);
         }
         &PureMove::WalkBlockedCode2 {
             bridge_mismatch,
@@ -3212,35 +3974,15 @@ fn apply_pure_one(
             if !verify_turn_complete_empty(occupancy, entities, slot, id, latch) {
                 return false;
             }
-            entities.edit_movement(slot, id, true, |entity, mut hot| {
-                let on_bridge = hot.status().on_bridge();
-                if let Some(sampled) = slope {
-                    super::slope_transition::sample_process_entry(
-                        entity,
-                        on_bridge,
-                        sampled,
-                        binary_frame,
-                    );
-                }
-                if let Some(mode) = install {
-                    install_batched_route(
-                        path_batch,
-                        occupancy,
-                        entity,
-                        on_bridge,
-                        slot,
-                        id,
-                        binary_frame,
-                        mode,
-                    );
-                }
-                if bridge {
-                    entity.seldom.runtime_bridge_transition.latch();
-                }
-                update.apply_pose(
-                    GroundPoseMut::borrow(entity, hot.body_facing_mut()),
-                    binary_frame,
-                );
+            entities.edit_movement(slot, id, true, |entity, hot| {
+                apply_ordered_track_pose(entity,hot,update,slope,bridge,binary_frame,
+                    |entity,on_bridge| {
+                        if let Some(mode) = install {
+                            install_batched_route(
+                                path_batch,occupancy,entity,on_bridge,slot,id,binary_frame,mode,
+                            );
+                        }
+                    });
             });
             if let Some((asked, request)) = wait {
                 register_deferred(

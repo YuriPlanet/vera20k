@@ -339,10 +339,11 @@ impl<'a> HierarchyGate<'a> {
 
     #[inline]
     fn flat_zones_for(&self, width: u16, height: u16) -> Option<&'a [ZoneId]> {
+        let rows = self.route_zones.dense_zone_ids()?;
         (self.route_zones.width() == width
             && self.route_zones.height() == height
-            && self.route_zones.cell_zone_ids().len() == usize::from(width) * usize::from(height))
-        .then(|| self.route_zones.cell_zone_ids())
+            && rows.len() == usize::from(width) * usize::from(height))
+        .then_some(rows)
     }
 
     #[inline]
@@ -2143,7 +2144,7 @@ const DEFAULT_BLOCKED_CELL: PathCell = PathCell {
 /// `+0x1AC` answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathGrid {
-    cells: Vec<PathCell>,
+    cells: super::regional_plane::RegionalPlane<PathCell>,
     width: u16,
     height: u16,
     /// Per-cell terrain-object sub-cell occupation, already shifted into
@@ -2151,10 +2152,10 @@ pub struct PathGrid {
     /// sub-cell mask, not a whole-cell block, and only infantry read it.
     /// Empty when the grid was not built from resolved terrain; every cell then
     /// reads 0 and infantry fall back to `ground_walkable`.
-    terrain_object_cell_bits: Vec<u8>,
+    terrain_object_cell_bits: super::regional_plane::RegionalPlane<u8>,
     /// `ground_walkable` recomputed as if the cell held no terrain object.
     /// Same emptiness rule as `terrain_object_cell_bits`.
-    ground_walkable_without_terrain_object: Vec<bool>,
+    ground_walkable_without_terrain_object: super::regional_plane::RegionalPlane<bool>,
     /// Every cell's `ground_level` in cell order, kept by each cell writer,
     /// so sight's line of sight borrows the plane
     /// ([`Self::ground_height_grid`]) instead of copying it per reveal.
@@ -2187,6 +2188,26 @@ impl LayeredPathStep {
     pub fn path_height(self) -> i16 {
         self.path_height
     }
+}
+
+/// Separate actual physical planes; no inferred overlap across barriers.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct RegionalPathPublication{
+    pub changed_cells:usize,
+    pub cells:super::NavigationPlaneReport,
+    pub terrain_bits:super::NavigationPlaneReport,
+    pub walk_without:super::NavigationPlaneReport,
+}
+
+/// Detached value from the current resolved cell and live overlay. It
+/// contains no reference to the path bitmap, shared dummy or zone history.
+/// Only the owner of a still-current terrain view may publish this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedPathProjection {
+    coord: (u16, u16),
+    cell: PathCell,
+    bits: u8,
+    without_terrain: bool,
 }
 
 /// Shared scalar projection used during map construction and synchronous Recalc.
@@ -2321,15 +2342,100 @@ impl PathGrid {
             }
         }
         Self {
-            cells,
+            cells: cells.into(),
             width,
             height,
-            terrain_object_cell_bits,
-            ground_walkable_without_terrain_object,
+            terrain_object_cell_bits: terrain_object_cell_bits.into(),
+            ground_walkable_without_terrain_object: ground_walkable_without_terrain_object.into(),
             ground_levels,
             bridge_structural,
             structural_bridge_count,
         }
+    }
+
+    pub fn regional_storage_tile(&self)->Option<u16>{self.cells.tile()}
+
+    /// The three authoritative path-row planes may occupy physical tiles.
+    /// Contiguous sight and bridge bit planes are derived as before.
+    pub fn regional_storage_summary(&self)->Option<(usize,usize)>{self.cells.summary()}
+
+    pub fn enable_regional_storage(&mut self,tile:u16)->bool {
+        if self.cells.is_empty(){return false;}
+        assert!(self.cells.can_enable(self.width,self.height,tile));
+        assert!(self.terrain_object_cell_bits.is_empty()
+            || self.terrain_object_cell_bits.can_enable(self.width,self.height,tile));
+        assert!(self.ground_walkable_without_terrain_object.is_empty()
+            || self.ground_walkable_without_terrain_object.can_enable(self.width,self.height,tile));
+        let mut installed=self.cells.enable(self.width,self.height,tile);
+        if !self.terrain_object_cell_bits.is_empty(){
+            installed|=self.terrain_object_cell_bits.enable(self.width,self.height,tile);
+        }
+        if !self.ground_walkable_without_terrain_object.is_empty(){
+            installed|=self.ground_walkable_without_terrain_object.enable(self.width,self.height,tile);
+        }
+        installed
+    }
+
+    /// Keep the first native visit of an exact repeated projection; two
+    /// different answers for a cell are not a closed workset.
+    fn validated_regional_projections(&self,projections:&[ResolvedPathProjection])
+        ->Option<Vec<(usize,ResolvedPathProjection)>>{
+        let tile=self.regional_storage_tile()?;
+        if !self.terrain_object_cell_bits.is_empty()&&self.terrain_object_cell_bits.tile()!=Some(tile)
+            || !self.ground_walkable_without_terrain_object.is_empty()
+                &&self.ground_walkable_without_terrain_object.tile()!=Some(tile){
+            return None;
+        }
+        let mut seen=std::collections::BTreeMap::new();
+        let mut unique=Vec::new();
+        for &p in projections{
+            let(x,y)=p.coord;
+            if x>=self.width||y>=self.height{return None;}
+            let index=usize::from(y)*usize::from(self.width)+usize::from(x);
+            if let Some(previous)=seen.insert(index,p){
+                if previous!=p{return None;}
+            }else{unique.push((index,p));}
+        }
+        Some(unique)
+    }
+
+    pub fn regional_projections_valid(&self,projections:&[ResolvedPathProjection])->bool{
+        self.validated_regional_projections(projections).is_some()
+    }
+
+    /// Actual physical navigation writes; all coordinates and plane layouts
+    /// are checked before the derived bitmap or any row changes. This runs
+    /// only in a callback-free Recalc publication window.
+    pub fn publish_regional_projections(&mut self,projections:&[ResolvedPathProjection],
+        parallel:bool,schedule:&vera20k_sim_base::sim::regional_cohorts::RegionalCohortSchedule)
+        ->Option<RegionalPathPublication>{
+        let unique=self.validated_regional_projections(projections)?;
+        let mut cells=Vec::new();
+        let mut bits=Vec::new();
+        let mut without=Vec::new();
+        let mut changed_cells=0;
+        for(index,p)in unique{
+            let change_cell=self.cells[index]!=p.cell;
+            let change_bits=self.terrain_object_cell_bits.get(index).is_some_and(|v|*v!=p.bits);
+            let change_without=self.ground_walkable_without_terrain_object.get(index)
+                .is_some_and(|v|*v!=p.without_terrain);
+            changed_cells+=usize::from(change_cell||change_bits||change_without);
+            if change_cell{
+                self.store_cell_derived(index,p.cell);
+                cells.push((index,p.cell));
+            }
+            if change_bits{bits.push((index,p.bits));}
+            if change_without{without.push((index,p.without_terrain));}
+        }
+        let cells=self.cells.publish_unique(cells,parallel,schedule).expect("preflighted path cells");
+        let terrain_bits=if bits.is_empty(){Default::default()}else{
+            self.terrain_object_cell_bits.publish_unique(bits,parallel,schedule).expect("preflighted terrain bits")
+        };
+        let walk_without=if without.is_empty(){Default::default()}else{
+            self.ground_walkable_without_terrain_object.publish_unique(without,parallel,schedule)
+                .expect("preflighted walkability")
+        };
+        Some(RegionalPathPublication{changed_cells,cells,terrain_bits,walk_without})
     }
 
     #[inline]
@@ -2358,6 +2464,13 @@ impl PathGrid {
 
     /// Write the cell at `index` and the planes kept from it.
     fn store_cell(&mut self, index: usize, cell: PathCell) {
+        self.store_cell_derived(index,cell);
+        self.cells[index]=cell;
+    }
+
+    /// The contiguous sight/A* planes and bridge count still have one
+    /// coordinator owner. This is only their deterministic update.
+    fn store_cell_derived(&mut self,index:usize,cell:PathCell){
         self.ground_levels[index] = cell.ground_level;
         let bit = 1u64 << (index % 64);
         let word = &mut self.bridge_structural[index / 64];
@@ -2371,7 +2484,6 @@ impl PathGrid {
             *word &= !bit;
             self.structural_bridge_count -= 1;
         }
-        self.cells[index] = cell;
     }
 
     /// Whether A* selects the bridge closed list for the cell at `index`
@@ -2584,19 +2696,57 @@ impl PathGrid {
         if cell.rx >= self.width || cell.ry >= self.height {
             return false;
         }
-        let index = usize::from(cell.ry) * usize::from(self.width) + usize::from(cell.rx);
-        let (path_cell, bits, without_terrain) = project_terrain_path_cell(cell, overlays);
-        self.store_cell(index, path_cell);
+        self.store_resolved_projection(Self::project_resolved_cell(cell, overlays, structure_blocked))
+    }
+
+    /// Pure cell calculation, shared by the ordinary scalar and detached
+    /// regional Recalc paths. Structure presence is part of the value.
+    pub fn project_resolved_cell<O: BridgeOverlayLookup>(
+        cell: &crate::map::resolved_terrain::ResolvedTerrainCell,
+        overlays: Option<&O>,
+        structure_blocked: bool,
+    ) -> ResolvedPathProjection {
+        let (mut projected, bits, mut without_terrain) = project_terrain_path_cell(cell, overlays);
+        if structure_blocked {
+            projected.ground_walkable = false;
+            without_terrain = false;
+        }
+        ResolvedPathProjection {
+            coord: (cell.rx, cell.ry), cell: projected, bits, without_terrain,
+        }
+    }
+
+    /// One ordered coordinator store, including the shared structural
+    /// bitmap/count and optional infantry side planes. Workers never write
+    /// those planes, even when their coordinates lie in different chunks.
+    pub fn store_resolved_projection(&mut self, projected: ResolvedPathProjection) -> bool {
+        let (x, y) = projected.coord;
+        if x >= self.width || y >= self.height {
+            return false;
+        }
+        let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+        self.store_cell(index, projected.cell);
         if let Some(slot) = self.terrain_object_cell_bits.get_mut(index) {
-            *slot = bits;
+            *slot = projected.bits;
         }
         if let Some(slot) = self.ground_walkable_without_terrain_object.get_mut(index) {
-            *slot = without_terrain;
-        }
-        if structure_blocked {
-            self.block_structure_cell(cell.rx, cell.ry);
+            *slot = projected.without_terrain;
         }
         true
+    }
+
+    /// Read-only comparison with a detached projection. Recheck at commit
+    /// to retain an unchanged shared Arc and preserve repeated-cell no-ops.
+    pub fn resolved_projection_is_current(&self, projected: &ResolvedPathProjection) -> bool {
+        let (x, y) = projected.coord;
+        if x >= self.width || y >= self.height {
+            return false;
+        }
+        let index = usize::from(y) * usize::from(self.width) + usize::from(x);
+        self.cells[index] == projected.cell
+            && self.terrain_object_cell_bits.get(index).is_none_or(|old| *old == projected.bits)
+            && self.ground_walkable_without_terrain_object.get(index)
+                .is_none_or(|old| *old == projected.without_terrain)
     }
 
     /// Read-only counterpart of the one-cell publisher. Ordinary Enter/Exit
@@ -2610,21 +2760,7 @@ impl PathGrid {
         if cell.rx >= self.width || cell.ry >= self.height {
             return false;
         }
-        let index = usize::from(cell.ry) * usize::from(self.width) + usize::from(cell.rx);
-        let (mut projected, bits, mut without_terrain) = project_terrain_path_cell(cell, overlays);
-        if structure_blocked {
-            projected.ground_walkable = false;
-            without_terrain = false;
-        }
-        self.cells[index] == projected
-            && self
-                .terrain_object_cell_bits
-                .get(index)
-                .is_none_or(|old| *old == bits)
-            && self
-                .ground_walkable_without_terrain_object
-                .get(index)
-                .is_none_or(|old| *old == without_terrain)
+        self.resolved_projection_is_current(&Self::project_resolved_cell(cell, overlays, structure_blocked))
     }
 
     /// A marked structure closes ground movement even where terrain occupation

@@ -70,6 +70,7 @@ memory and streams responses without accumulating a transcript.
 | `build_options` | `build_options` with currently enabled types, their factory category and cost |
 | `placement` with `type_name`, `x`, `y` | `placement` with the simulation’s placement preview |
 | `cell` with `x`, `y` | `cell` with fog status and terrain level and native land type for revealed cells |
+| `view` with `rect` (`x`, `y`, `width`, `height`) | `view` with a bounded, read-only native presentation projection |
 | `order` with `order` | `queued` or `error` |
 | `quit`, or end of input | `finished` with a reason and the final observation |
 
@@ -78,7 +79,10 @@ Coordinates are map cells (`rx`, `ry`). Object IDs are scoped to the match.
 non-owned objects in currently visible cells. It can expose the actual type
 of a cloaked or disguised object in such a cell. The hash is a 16-digit hex
 string. Factory heads report `Building`, `Paused` or `Done`. Placement and
-cell reads leave the simulation tick unchanged.
+cell and view reads leave the simulation tick unchanged. The optional spatial
+server view uses decimal string object IDs; orders accept either canonical
+decimal strings or legacy numeric `u64` IDs. See the spatial server README
+for the experimental view scope and limitations.
 
 | Order action | Fields |
 | --- | --- |

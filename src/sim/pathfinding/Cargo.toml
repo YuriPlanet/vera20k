@@ -39,6 +39,7 @@ test-focus = []
 tests-sim-pathfinding = []
 
 [dependencies]
+vera20k-spatial-core = { path = "../../../spatial/crates/core" }
 vera20k-util = { path = "../../util" }
 vera20k-rules = { path = "../../rules" }
 vera20k-map = { path = "../../map" }

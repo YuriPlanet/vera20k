@@ -66,6 +66,7 @@ test-focus = []
 tests-sim-world = []
 
 [dependencies]
+vera20k-spatial-core = { path = "../../../spatial/crates/core" }
 vera20k-util = { path = "../../util" }
 vera20k-assets = { path = "../../assets" }
 vera20k-rules = { path = "../../rules" }

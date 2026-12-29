@@ -2207,10 +2207,11 @@ impl Simulation {
                                 &view, bullet_ids,
                             )
                         };
-                        crate::sim::combat::parallel_bullets::apply_pure_bullet_batch(
+                        crate::sim::combat::parallel_bullets::apply_pure_bullet_batch_with_cohorts(
                             &mut self.projectiles,
                             bullet_ids,
                             plans,
+                            self.substrate.entities.regional_cohort_schedule_mut(),
                         )
                     };
                     // Invalidate only for changes made since the workers
@@ -2596,6 +2597,32 @@ fn visit_full_turn(
 /// check, its turn (or pre/post-movement stage) and the turn's marks on the
 /// pass's `outcome`.
 fn visit_live_object(
+    sim: &mut Simulation,
+    stable_id: u64,
+    stage: TurnStage,
+    rules: &RuleSet,
+    object_ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    outcome: &mut LiveObjectPassOutcome,
+) -> Result<Option<SuspendedFoot>, super::FrameAdvanceError> {
+    #[cfg(all(test, tests_sim_world_p_s))]
+    if super::spatial_serial_partition::active() {
+        use super::spatial_serial_partition::{self, NativeTurnStage};
+        let phase = match stage {
+            TurnStage::Full => NativeTurnStage::Full,
+            TurnStage::PreMovement { .. } => NativeTurnStage::PreMovement,
+            TurnStage::PostMovement { .. } => NativeTurnStage::PostMovement,
+        };
+        let target = sim.substrate.entities.attack_target_of(stable_id)
+            .and_then(|target| target.object_id());
+        return spatial_serial_partition::route(
+            sim.session.tick(), sim.session.binary_frame(), stable_id, phase, target,
+            || visit_live_object_inner(sim, stable_id, stage, rules, object_ctx, outcome),
+        );
+    }
+    visit_live_object_inner(sim, stable_id, stage, rules, object_ctx, outcome)
+}
+
+fn visit_live_object_inner(
     sim: &mut Simulation,
     stable_id: u64,
     stage: TurnStage,

@@ -63,8 +63,8 @@ impl ZoneGrid {
         for bridge in &self.bridge_records {
             bridge.hash(&mut header);
         }
-        header.write(&base.movement_classes);
-        header.write(&base.levels);
+        header.write(base.movement_classes.canonical().as_ref());
+        header.write(base.levels.canonical().as_ref());
         // Keep the hierarchy in flight while other workers take the rows.
         // Each row's length in the header fixes its region boundaries.
         let mut parts = vec![Region::Graph(&self.hierarchy)];

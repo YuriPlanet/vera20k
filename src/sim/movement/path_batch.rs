@@ -1157,6 +1157,38 @@ pub(super) fn peek_ready_batched_route<'a>(
     (answer.key == key).then_some((slot.request, directions.as_slice()))
 }
 
+/// Availability of a route already verified by the native planner. A
+/// missing, claimed, failed or empty answer cannot authorize a commit.
+pub(super) fn ready_route_available(batch: Option<&PathBatch>, id: u64) -> bool {
+    batch
+        .and_then(|batch| batch.ready.get(&id))
+        .is_some_and(|slot| {
+            !slot.claimed
+                && slot.answer.as_ref().is_some_and(|answer| {
+                    answer.found.as_ref().is_ok_and(|directions| !directions.is_empty())
+                })
+        })
+}
+
+/// Preflight the ready answers already verified by the native planner.
+/// Do not consume a prefix when any recipient is missing or claimed.
+/// Caller must remain in the same native phase (no intervening callbacks).
+pub(super) fn claim_closed_ready_routes(
+    path_batch: &mut Option<PathBatch>,
+    ids: &[u64],
+) -> Option<Vec<Vec<i32>>> {
+    let mut seen = std::collections::BTreeSet::new();
+    if !ids.iter().all(|&id| {
+        seen.insert(id) && ready_route_available(path_batch.as_ref(), id)
+    }) {
+        return None;
+    }
+    Some(ids.iter().map(|&id| {
+        claim_and_take_ready_batched_route(path_batch, id)
+            .expect("preflighted native ready answer")
+    }).collect())
+}
+
 /// Deterministically claim and take the ready batched route verified by
 /// [`peek_ready_batched_route`].
 pub(super) fn claim_and_take_ready_batched_route(

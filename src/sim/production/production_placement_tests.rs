@@ -1900,3 +1900,38 @@ fn kratos_mobile_provider_joins_batched_build_area_and_respects_bounds() {
         "a mobile provider outside provider_bounds is not collected"
     );
 }
+
+/// The guard must survive admission and reject a replacement of the same
+/// Factory category/type. Ordinary PLACE would use the *new* completed object.
+#[test]
+fn spatial_guarded_place_refuses_replaced_product_at_native_receiver() {
+    let mut sim = placement_sim();
+    let rules = stock_power_contract_rules();
+    let grid = PathGrid::new(64, 64);
+    sim.session.set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    let owner = sim.interner.intern("Americans");
+    let ty = sim.interner.intern("GAPOWR");
+    sim.session.set_current_house_for_test(Some(owner));
+    sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    let first = super::complete_held_building_for_test(&mut sim, &rules, owner, ty);
+    assert!(sim.spatial_ready_product_matches(owner, ty, first, &rules));
+    assert!(sim.issue_spatial_guarded_place(owner, ty, first, (10, 12), &rules));
+    // Actual original native lifecycle consumes the first product before the
+    // queued guarded receiver. A new product of the SAME type is now ready.
+    assert!(place_building(&mut sim, &rules, "Americans", "GAPOWR", (12, 10), None));
+    let replacement = super::complete_held_building_for_test(&mut sim, &rules, owner, ty);
+    assert_ne!(first, replacement);
+    assert!(sim.spatial_ready_product_matches(owner, ty, replacement, &rules));
+    assert!(!sim.spatial_ready_product_matches(owner, ty, first, &rules));
+    let tick = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+    assert!(tick.frame_committed);
+    assert_eq!(tick.executed_commands, 1, "the stale queued receiver must actually be visited");
+    assert!(sim.spatial_ready_product_matches(owner, ty, replacement, &rules),
+        "stale queued PLACE consumed the replacement product");
+    // Positive control: original native placement can use that exact site.
+    assert!(place_building(&mut sim, &rules, "Americans", "GAPOWR", (10, 12), None));
+    assert!(sim.entities().get_with_hot(replacement).is_some_and(|(actor, hot)|
+        actor.position.rx() == 10 && actor.position.ry() == 12 && !hot.status().in_limbo()));
+    eprintln!("f1e_guarded_receiver_stale first={first} replacement={replacement} retained=true");
+}

@@ -315,8 +315,17 @@ pub trait FrameClient {
 /// re-enter a boundary that is already running: the handle is passed on as
 /// `&mut FrameEffects`, and [`Self::reborrow`] lends a narrower copy (a
 /// nested receiver context, a replay's own network owner) for one call.
+/// Diagnostic observations only. The caller publishes them after frame commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeDeployTraceEvent {
+    Receiver { ticket: u64, actor: u64, applied: bool },
+    Conversion { ticket: u64, actor: u64, result: u64, via_per_cell: bool },
+}
+
 #[derive(Default)]
 pub struct FrameEffects<'a> {
+    active_deploy_trace: Option<(u64, u64)>,
+    deploy_trace_observer: Option<&'a mut dyn FnMut(NativeDeployTraceEvent)>,
     hold_for_trigger_movie: bool,
     sound: Option<&'a mut dyn SoundBoundary>,
     tactical_radar: Option<&'a mut dyn TacticalRadarBoundary>,
@@ -354,6 +363,8 @@ impl<'a> FrameEffects<'a> {
 
     pub const fn empty() -> Self {
         Self {
+            active_deploy_trace: None,
+            deploy_trace_observer: None,
             hold_for_trigger_movie: false,
             sound: None,
             tactical_radar: None,
@@ -376,6 +387,8 @@ impl<'a> FrameEffects<'a> {
     /// holds by value, or what a caller narrows with a `with_*` for one call.
     pub fn reborrow(&mut self) -> FrameEffects<'_> {
         FrameEffects {
+            active_deploy_trace: self.active_deploy_trace,
+            deploy_trace_observer: self.deploy_trace_observer.as_deref_mut().map(|f| f as _),
             hold_for_trigger_movie: self.hold_for_trigger_movie,
             sound: self.sound.as_deref_mut().map(|b| b as _),
             tactical_radar: self.tactical_radar.as_deref_mut().map(|b| b as _),
@@ -600,6 +613,29 @@ impl<'a> FrameEffects<'a> {
         Self {
             before_logic: Some(boundary),
             ..self
+        }
+    }
+
+    pub fn with_native_deploy_trace(
+        self, observer: &'a mut dyn FnMut(NativeDeployTraceEvent),
+    ) -> Self {
+        Self { deploy_trace_observer: Some(observer), ..self }
+    }
+
+    pub(crate) fn replace_active_deploy_trace(
+        &mut self, active: Option<(u64, u64)>,
+    ) -> Option<(u64, u64)> {
+        std::mem::replace(&mut self.active_deploy_trace, active)
+    }
+
+    pub(crate) fn deploy_trace_ticket(&self, actor: u64) -> u64 {
+        self.active_deploy_trace.filter(|(_, id)| *id == actor)
+            .map_or(0, |(ticket, _)| ticket)
+    }
+
+    pub(crate) fn native_deploy_trace_event(&mut self, event: NativeDeployTraceEvent) {
+        if let Some(observer) = self.deploy_trace_observer.as_deref_mut() {
+            observer(event);
         }
     }
 

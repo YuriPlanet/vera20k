@@ -53,7 +53,7 @@ pub use vera20k_sim_base::sim::{
     ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{
-    cell_map, estimated_health, object_fall, sim_geo, stage,
+    cell_map, estimated_health, object_fall, regional_cohorts, sim_geo, stage,
 };
 pub(crate) use vera20k_sim_storage::sim::touch_log;
 pub use vera20k_sim_storage::sim::{paged_index, touch_log::Touched};
@@ -86,7 +86,7 @@ pub(crate) mod crew_survival; // building SpawnSurvivors and vehicle crew escape
 #[cfg(feature = "debug-tools")]
 pub mod debug_event_log;
 pub mod economy; // per-house wallet/storage/statistics value-type (production+economy substrate)
-pub use vera20k_sim_world::sim::entity_store;
+pub use vera20k_sim_world::sim::{SpatialRow, entity_store};
 #[cfg(all(test, tests_sim_c_g))]
 mod entity_store_world_tests;
 pub(crate) mod factory_owners;

@@ -4475,6 +4475,16 @@ impl App {
             .gpu
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        // Only an opt-in trace with an actual encoded body waits here.
+        // FrameSubmission::index waits for the completed hand-off (submit +
+        // present), not merely the queueing of the worker job.
+        if screen_page == ScreenPage::Battlefield
+            && hidden_run.is_none() && !state.platform.focus.window_hidden()
+            && let Some(actor) = game_render_output.as_ref().and_then(|r| r.spatial_trace_actor)
+            && submission.index().is_some()
+        {
+            state.match_state.sim_runtime.finish_spatial_trace_present(actor);
+        }
         crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
         if let Some(screen) = state.external_launch.screen() {

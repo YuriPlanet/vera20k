@@ -3243,6 +3243,45 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
+        self.deploy_mcv_impl(stable_id, rules, registry, frame_effects, 0, false)
+    }
+
+    /// Mission_Unload's initial attempt or retry. A retry can use only the
+    /// provenance captured at the actual native pending raise.
+    pub(crate) fn deploy_mcv_from_unload(
+        &mut self, stable_id: u64, rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let native_pending = self.substrate.entities.get(stable_id)
+            .is_some_and(|entity| entity.seldom.mcv_deploy_pending.is_pending());
+        let ticket = self.substrate.entities.mission(stable_id)
+            .map_or(0, |mission| mission.deploy_trace_ticket_for_attempt(native_pending));
+        self.deploy_mcv_impl(stable_id, rules, registry, frame_effects, ticket, false)
+    }
+
+    /// Per_Cell_Process's actual pending-deploy follow-up. Never guard the
+    /// gameplay call with diagnostic state: an untagged or retasked MCV still
+    /// executes exactly the same native Deploy as before.
+    pub(crate) fn deploy_mcv_from_per_cell(
+        &mut self, stable_id: u64, rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let native_pending = self.substrate.entities.get(stable_id)
+            .is_some_and(|entity| entity.seldom.mcv_deploy_pending.is_pending());
+        let ticket = if native_pending {
+            self.substrate.entities.mission(stable_id)
+                .map_or(0, |mission| mission.pending_deploy_trace_ticket())
+        } else { 0 };
+        self.deploy_mcv_impl(stable_id, rules, registry, frame_effects, ticket, true)
+    }
+
+    fn deploy_mcv_impl(
+        &mut self, stable_id: u64, rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>, trace_ticket: u64, via_per_cell: bool,
+    ) -> bool {
         // Native early exits on a NavCom (0x7393E4) or the locomotor's
         // Is_Moving (vt+0x10 at 0x00739405, 0x73940A) retain runtime +0x68C.
         // They must not attempt placement while stopping.
@@ -3476,8 +3515,12 @@ impl Simulation {
                 crate::sim::radio::RadioMessage::Break,
                 rules,
             );
-            if let Some(entity) = self.substrate.entities.get_mut(stable_id) {
+            // get_mut_with_mission uses the same actor-edit/wake policy as
+            // get_mut. The native flag write remains unconditional.
+            if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(stable_id) {
+                let was_pending = entity.seldom.mcv_deploy_pending.is_pending();
                 entity.seldom.mcv_deploy_pending.raise();
+                mission.note_deploy_trace_pending_raise(trace_ticket, was_pending);
             }
             return true;
         }
@@ -3953,6 +3996,11 @@ impl Simulation {
             });
         }
 
+        if trace_ticket != 0 && is_construction_yard {
+            frame_effects.native_deploy_trace_event(super::NativeDeployTraceEvent::Conversion {
+                ticket: trace_ticket, actor: stable_id, result: new_sid, via_per_cell,
+            });
+        }
         true
     }
 

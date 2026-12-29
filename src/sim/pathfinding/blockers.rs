@@ -1,6 +1,8 @@
 //! The search reads fixed and live neighbor counts without copying them.
 //! A source contributes the same cells on placement and removal.
 
+use crate::util::synced::SyncedBytePlane;
+
 /// A single cell contributes its eight neighbors. A building also
 /// contributes every cell of its foundation, including the origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,8 +91,22 @@ impl BlockerNeighborCounts {
         assert!(retained.is_none_or(|plane| plane.len() == self.counts.len()));
         BlockerView {
             fixed: self,
-            retained: retained.unwrap_or_default(),
+            retained: RetainedCounts::Slice(retained.unwrap_or_default()),
         }
+    }
+
+    /// Borrow the actual live byte owner; do not flatten regional rows for a search.
+    pub fn view_rows<'a>(&'a self, retained: Option<&'a SyncedBytePlane>) -> BlockerView<'a> {
+        assert!(retained.is_none_or(|plane| plane.len() == self.counts.len()));
+        BlockerView { fixed: self, retained: match retained {
+            Some(rows) => rows.dense().map_or(RetainedCounts::Rows(rows), RetainedCounts::Slice),
+            None => RetainedCounts::Slice(&[]),
+        } }
+    }
+
+    pub fn from_retained_rows(width: u16, height: u16, rows: &SyncedBytePlane) -> Self {
+        assert_eq!(rows.len(), usize::from(width) * usize::from(height));
+        Self { width, height, counts: rows.to_vec() }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -116,13 +132,24 @@ impl BlockerNeighborCounts {
 #[derive(Clone, Copy, Debug)]
 pub struct BlockerView<'a> {
     fixed: &'a BlockerNeighborCounts,
-    retained: &'a [u8],
+    retained: RetainedCounts<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum RetainedCounts<'a> { Slice(&'a [u8]), Rows(&'a SyncedBytePlane) }
+
+impl RetainedCounts<'_> {
+    #[inline]
+    fn at(self, index: usize) -> u8 {
+        match self { Self::Slice(rows) => rows.get(index), Self::Rows(rows) => rows.get(index) }
+            .copied().unwrap_or(0)
+    }
 }
 
 impl BlockerView<'_> {
     #[inline]
     pub(super) fn at_index(self, index: usize) -> u8 {
-        self.fixed.counts[index].wrapping_add(self.retained.get(index).copied().unwrap_or(0))
+        self.fixed.counts[index].wrapping_add(self.retained.at(index))
     }
 
     #[inline]
@@ -142,8 +169,8 @@ impl BlockerView<'_> {
     /// Independent copy for checks against a full rebuild.
     pub fn snapshot(self) -> BlockerNeighborCounts {
         let mut out = self.fixed.clone();
-        for (total, &extra) in out.counts.iter_mut().zip(self.retained) {
-            *total = total.wrapping_add(extra);
+        for (index, total) in out.counts.iter_mut().enumerate() {
+            *total = total.wrapping_add(self.retained.at(index));
         }
         out
     }

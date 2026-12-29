@@ -390,6 +390,16 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
     }
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ResolvedZoneAttribute{coord:(u16,u16),class:u8,level:u8}
+
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct RegionalZonePublication{
+    pub changed_cells:usize,
+    pub classes:super::NavigationPlaneReport,
+    pub levels:super::NavigationPlaneReport,
+}
+
 impl ZoneGrid {
     pub const fn width(&self) -> u16 {
         self.width
@@ -461,6 +471,7 @@ impl ZoneGrid {
         self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
         self.bridge_records = records.to_vec();
         self.pending_native_load = false;
+        if let Some(tile)=path.regional_storage_tile(){self.enable_regional_storage(tile);}
         Ok(())
     }
 
@@ -586,16 +597,19 @@ impl ZoneGrid {
         bounds: Option<crate::map::playfield::PlayfieldBounds>,
     ) -> Self {
         let source_size = native_bridge_source_size.or(self.native_bridge_source_size);
-        let base_topology = zone_build::rebuild_base_zone_topology(
-            self.base_topology.movement_classes.clone(),
-            self.base_topology.levels.clone(),
+        let mut base_topology = zone_build::rebuild_base_zone_topology(
+            self.base_topology.movement_classes.to_vec(),
+            self.base_topology.levels.to_vec(),
             terrain.terrain_deformation(),
             bridge_records,
             self.width,
             self.height,
             source_size,
         );
-        let hierarchy = zone_build::hierarchy::build_zone_hierarchy_with_query(
+        if let Some(tile)=path_grid.regional_storage_tile().or(self.regional_storage_tile()){
+            base_topology.enable_regional_attributes(self.width,self.height,tile);
+        }
+        let mut hierarchy = zone_build::hierarchy::build_zone_hierarchy_with_query(
             &base_topology,
             Some(terrain),
             bridge_records,
@@ -609,6 +623,9 @@ impl ZoneGrid {
                 )
             },
         );
+        if let Some(tile) = base_topology.regional_tile() {
+            hierarchy.enable_regional_zone_rows(self.width, self.height, tile);
+        }
         let bridge_redirect = zone_build::build_bridge_redirect(
             path_grid,
             Some(terrain),
@@ -641,7 +658,7 @@ impl ZoneGrid {
         native_bridge_source_size: Option<(i32, i32)>,
         query: Option<&mut dyn FnMut(i32, i32) -> bool>,
     ) -> Self {
-        let base_topology = zone_build::build_base_zone_topology(
+        let mut base_topology = zone_build::build_base_zone_topology(
             path_grid,
             terrain,
             bridge_records,
@@ -649,7 +666,10 @@ impl ZoneGrid {
             height,
             native_bridge_source_size,
         );
-        let hierarchy = if let Some(query) = query {
+        if let Some(tile)=path_grid.regional_storage_tile(){
+            base_topology.enable_regional_attributes(width,height,tile);
+        }
+        let mut hierarchy = if let Some(query) = query {
             zone_build::hierarchy::build_zone_hierarchy_with_query(
                 &base_topology,
                 Some(terrain),
@@ -667,6 +687,9 @@ impl ZoneGrid {
                 height,
             )
         };
+        if let Some(tile) = base_topology.regional_tile() {
+            hierarchy.enable_regional_zone_rows(width, height, tile);
+        }
         let bridge_redirect = zone_build::build_bridge_redirect(
             path_grid,
             Some(terrain),
@@ -1148,6 +1171,96 @@ impl ZoneGrid {
         Ok((0, 0))
     }
 
+    pub fn regional_storage_tile(&self)->Option<u16>{self.base_topology.regional_tile()}
+
+    pub fn regional_storage_summary(&self)->Option<(usize,usize)>{
+        self.regional_storage_tile()?;
+        self.base_topology.movement_classes.summary()
+    }
+
+    /// Layout changes do not change retained attributes or navigation
+    /// history. Represented hierarchy IDs use regional rows, but the graph's
+    /// records, edges, padding and native repair sequencing remain global.
+    pub fn enable_regional_storage(&mut self,tile:u16)->bool{
+        let attrs = self.base_topology.enable_regional_attributes(self.width,self.height,tile);
+        let ids = self.hierarchy.enable_regional_zone_rows(self.width,self.height,tile);
+        attrs || ids
+    }
+
+    pub fn project_base_attributes(terrain:&ResolvedTerrainGrid,coord:(u16,u16))
+        ->Option<ResolvedZoneAttribute>{
+        let cell=terrain.cell(coord.0,coord.1)?;
+        if (cell.rx,cell.ry)!=coord{return None;}
+        Some(ResolvedZoneAttribute{coord,class:cell.zone_type,level:cell.level})
+    }
+
+    fn validated_regional_attributes(&self,attributes:&[ResolvedZoneAttribute])
+        ->Option<Vec<(usize,ResolvedZoneAttribute)>>{
+        let mut seen=BTreeMap::new();
+        let mut unique=Vec::new();
+        for &a in attributes{
+            let(x,y)=a.coord;
+            if x>=self.width||y>=self.height{return None;}
+            let index=usize::from(y)*usize::from(self.width)+usize::from(x);
+            self.base_topology.movement_classes.get(index)?;
+            self.base_topology.levels.get(index)?;
+            if seen.insert(index,a).is_some(){return None;}
+            unique.push((index,a));
+        }
+        Some(unique)
+    }
+
+    pub fn regional_attributes_valid(&self,attributes:&[ResolvedZoneAttribute])->bool{
+        self.regional_storage_tile().is_some()&&self.validated_regional_attributes(attributes).is_some()
+    }
+
+    pub fn resolved_attribute_is_current(&self,a:&ResolvedZoneAttribute)->bool{
+        let (x,y)=a.coord;
+        if x>=self.width||y>=self.height{return false;}
+        let i=usize::from(y)*usize::from(self.width)+usize::from(x);
+        self.base_topology.movement_classes.get(i)==Some(&a.class)
+            &&self.base_topology.levels.get(i)==Some(&a.level)
+    }
+
+    /// Physical retained class and height publications. These are not zone
+    /// IDs or a local zone repair. Each changed original cell invalidates
+    /// the global history exactly once, as on the scalar path.
+    pub fn publish_regional_attributes(&mut self,attributes:&[ResolvedZoneAttribute],
+        parallel:bool,schedule:&vera20k_sim_base::sim::regional_cohorts::RegionalCohortSchedule)
+        ->Option<RegionalZonePublication>{
+        let unique=self.validated_regional_attributes(attributes)?;
+        let mut classes=Vec::new();
+        let mut levels=Vec::new();
+        let mut changed_cells=0;
+        for(i,a)in unique{
+            let class_changed=self.base_topology.movement_classes[i]!=a.class;
+            let level_changed=self.base_topology.levels[i]!=a.level;
+            if class_changed||level_changed{
+                changed_cells+=1;
+            }
+            if class_changed{classes.push((i,a.class));}
+            if level_changed{levels.push((i,a.level));}
+        }
+        // Both physical planes must pass the shared Spatial Core preflight
+        // before navigation history, rebuilt cache or either plane is touched.
+        let classes_ready=self.base_topology.movement_classes.preflight_unique(&classes);
+        let levels_ready=self.base_topology.levels.preflight_unique(&levels);
+        if !classes_ready||!levels_ready||self.base_topology.regional_tile().is_none(){
+            return None;
+        }
+        if changed_cells!=0{
+            self.invalidate_navigation_history();
+            self.rebuilt_unchanged=None;
+        }
+        // A post-preflight publish failure terminates this frame; there is no
+        // rollback or retry of a partially written transaction.
+        let classes=self.base_topology.movement_classes.publish_unique(classes,parallel,schedule)
+            .expect("preflighted retained classes; write failure terminates the frame");
+        let levels=self.base_topology.levels.publish_unique(levels,parallel,schedule)
+            .expect("preflighted retained levels; write failure terminates the frame");
+        Some(RegionalZonePublication{changed_cells,classes,levels})
+    }
+
     pub fn movement_classes_match(&self, terrain: &ResolvedTerrainGrid) -> bool {
         let base = &self.base_topology;
         base.movement_classes.len() == self.width as usize * self.height as usize
@@ -1285,8 +1398,11 @@ impl ZoneGrid {
         }
     }
 
-    pub fn replace_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
+    pub fn replace_hierarchy(&mut self, mut hierarchy: ZoneHierarchy) {
         self.invalidate_navigation_history();
+        if let Some(tile) = self.regional_storage_tile() {
+            hierarchy.enable_regional_zone_rows(self.width, self.height, tile);
+        }
         self.hierarchy = hierarchy;
         self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
     }
@@ -1302,18 +1418,23 @@ impl ZoneGrid {
         self.invalidate_navigation_history();
         let signed_levels = resolved_terrain.terrain_deformation();
         let same_records = self.bridge_records.as_slice() == bridge_records;
+        let tile = path_grid.regional_storage_tile().or(self.regional_storage_tile());
         if self.rebuilt_unchanged != Some(signed_levels) || !same_records {
             // Preserve all base IDs and row ordering produced by the regular
             // fill, including between successive segments of the same wall.
-            self.base_topology = zone_build::rebuild_base_zone_topology(
-                std::mem::take(&mut self.base_topology.movement_classes),
-                std::mem::take(&mut self.base_topology.levels),
+            let mut base_topology = zone_build::rebuild_base_zone_topology(
+                self.base_topology.movement_classes.to_vec(),
+                self.base_topology.levels.to_vec(),
                 signed_levels,
                 bridge_records,
                 self.width,
                 self.height,
                 self.native_bridge_source_size,
             );
+            if let Some(tile) = tile {
+                base_topology.enable_regional_attributes(self.width, self.height, tile);
+            }
+            self.base_topology = base_topology;
             for row in self.maps.values_mut() {
                 row.take();
             }
@@ -1348,9 +1469,7 @@ impl ZoneGrid {
     /// Replace the one shared route-selection hierarchy (test fixtures only).
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
-        self.invalidate_navigation_history();
-        self.hierarchy = hierarchy;
-        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
+        self.replace_hierarchy(hierarchy);
     }
 
     /// O(1) reachability check: can a unit with this movement zone reach `to`
@@ -1449,3 +1568,7 @@ pub fn terrain_from_zone_classes(
 #[cfg(all(test, tests_sim_pathfinding))]
 #[path = "zone_history_hash_tests.rs"]
 mod history_hash_tests;
+
+#[cfg(all(test, tests_sim_pathfinding))]
+#[path = "zone_upgrade_tests.rs"]
+mod upgrade_tests;

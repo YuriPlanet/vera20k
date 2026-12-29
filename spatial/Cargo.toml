@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/upstream-adapter", "services/server"]
+exclude = ["crates/core"]
+default-members = ["services/server"]
+
+[workspace.package]
+license = "GPL-3.0-only"

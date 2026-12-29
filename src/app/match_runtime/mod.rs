@@ -4,9 +4,11 @@
 pub(crate) use vera20k_app_match::app::match_runtime::audio_pump::movie_owns_the_audio_pump;
 pub(crate) use vera20k_app_match::app::match_runtime::{
     beacons, deferred_effects, hud_message, narrative_sync, network_match, network_quality,
-    scenario_exit, scenario_pause, session, sim_host, sim_tick, sound_dispatch, startup,
-    tactical_queries,
+    scenario_exit, scenario_pause, session, sim_host, sim_tick, sound_dispatch, spatial_replica,
+    startup, tactical_queries,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) use vera20k_app_match::app::match_runtime::spatial_connection;
 
 mod frame_effects;
 pub(crate) mod narrative_driver;

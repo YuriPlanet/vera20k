@@ -1,0 +1,11 @@
+[package]
+name = "vera20k-spatial-server"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+workspace = "../.."
+publish = false
+description = "Standalone native Spatial Federation diagnostic authority process"
+
+[dependencies]
+vera20k-spatial-upstream-adapter = { path = "../../crates/upstream-adapter" }

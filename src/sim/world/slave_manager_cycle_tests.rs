@@ -97,6 +97,37 @@ fn stop_on_a_slave_refinery_leaves_its_slaves_working() {
     assert_eq!(node_states(&s), nodes);
 }
 
+#[test]
+fn spatial_scope_native_slave_manager_cycle_matches_dense() {
+    use crate::sim::world::spatial_compute::{ComputeConfig,ComputeMode,with_regional_world_config_for_test};
+    let mut scenes=[refinery_with_slaves(3),refinery_with_slaves(3),refinery_with_slaves(3)];
+    let configs=[ComputeConfig::ORDINARY,
+        ComputeConfig{mode:ComputeMode::Serial,tile_side:8},
+        ComputeConfig{mode:ComputeMode::Parallel,tile_side:8}];
+    for _ in 0..21 {
+        for (i,s) in scenes.iter_mut().enumerate() {
+            with_regional_world_config_for_test(configs[i],||frame(s));
+        }
+        let dense=&scenes[0].scene.sim;
+        let hash=dense.state_hash();
+        let bytes=dense.native_side_records_bytes_for_test();
+        for peer in &scenes[1..] {
+            let sim=&peer.scene.sim;
+            assert_eq!(sim.session.tick(),dense.session.tick());
+            assert_eq!(sim.state_hash(),hash);
+            assert_eq!(sim.native_side_records_bytes_for_test(),bytes);
+            assert!(sim.regional_manager_owners_current());
+            assert!(sim.regional_manager_summary()[2].unwrap().1>0);
+            assert!(sim.regional_dependency_snapshot(8).manager_links>=3);
+        }
+    }
+    for s in &scenes {
+        assert_eq!(node_states(s),vec![SlaveState::Scanning;3]);
+        assert_eq!(manager_state(s),ManagerState::Working);
+    }
+    eprintln!("spatial_scope_native_slave_cycle frames=21 native_manager_links=true actual_side_bytes_equal=true all_frame_hashes_equal=true");
+}
+
 fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
     s.scene
         .sim

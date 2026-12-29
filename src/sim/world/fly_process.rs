@@ -1518,12 +1518,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) {
         let mut context = super::UninitContext::new(rules).with_effects(frame_effects);
-        while let Some((passenger, _)) = self
-            .substrate
-            .entities
-            .get_mut(id)
-            .and_then(|owner| owner.passenger_role_mut().cargo_mut())
-            .and_then(|cargo| cargo.unload_first())
+        while let Some((passenger, _)) = crate::sim::passenger::pop_cargo_head_with_size(&mut self.substrate.entities, id)
         {
             if is_evacuation_civilian(&self.substrate.entities, &self.interner, passenger, rules) {
                 let owner = self.substrate.entities.get(passenger).unwrap().owner();

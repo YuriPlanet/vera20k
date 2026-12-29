@@ -39,6 +39,9 @@ use vera20k_sim_storage::sim::slots::Slots;
 mod berserk;
 mod blocker_changes;
 mod classes;
+mod cohorts;
+mod regional_anim_expiry;
+mod regional_reference_expiry;
 mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
@@ -48,8 +51,13 @@ mod hot_status;
 pub mod hot_status_state;
 mod indexes;
 mod layout;
+pub use layout::SpatialRow;
 mod mut_views;
 mod records;
+mod regional_column;
+mod regional_transfer;
+mod regional_passengers;
+mod regional_turn;
 mod rest;
 mod rocking;
 mod turn;
@@ -62,6 +70,7 @@ pub use walks::LiveSlot;
 
 use components::HotComponents;
 pub use components::HotCore;
+pub use cohorts::{CohortDispatchReport, RegionalCohortEvidence, RegionalCohortSchedule};
 pub use components::HotMut;
 pub use components::HotRow;
 pub use components::MovementHotMut;
@@ -69,6 +78,93 @@ pub use ground_motion::{GroundPoseMut, GroundSteps};
 pub use hot_status::HotStatus;
 pub use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
+pub use regional_column::RegionKey;
+pub use regional_passengers::RegionalPassengerEvidence;
+pub use regional_turn::RegionalTurnEdit;
+pub use regional_transfer::{RegionalAddress, RegionalTransferEvidence, RegionalReceiverEvidence,
+    RegionalAirSlotEvidence, RegionalAirTrackerEvidence};
+
+/// Diagnostics only; never serialized or used for gameplay admission.
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub struct RegionalWriteEvidence {
+    pub phases:u64,
+    pub writes:u64,
+    pub multi_region_phases:u64,
+    pub max_threads:usize,
+    pub overlap_phases:u64,
+}
+
+/// Actual native closed walk phase publications; separate from pose-only
+/// and motion-timer evidence. Never saved/hashed, never used for admission.
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub struct RegionalClosedWalkEvidence {
+    pub batches:u64,
+    pub actor_writes:u64,
+    pub cell_writes:u64,
+    pub crossings:u64,
+    pub cross_region_walks:u64,
+    pub max_actor_regions:usize,
+    pub max_cell_regions:usize,
+    pub max_actor_threads:usize,
+    pub max_cell_threads:usize,
+    pub actor_overlap_phases:u64,
+    pub cell_overlap_phases:u64,
+}
+
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub struct RegionalClosedTrackEvidence {
+    pub batches:u64,
+    pub tracks:u64,
+    pub starts:u64,
+    pub raw_marks:u64,
+    pub raw_clears:u64,
+    pub crossings:u64,
+    pub seam_crossings:u64,
+    pub actor_writes:u64,
+    pub raw_writes:u64,
+    pub cell_writes:u64,
+    pub max_actor_regions:usize,
+    pub max_raw_regions:usize,
+    pub max_cell_regions:usize,
+    pub max_actor_threads:usize,
+    pub max_raw_threads:usize,
+    pub max_cell_threads:usize,
+    pub actor_overlap_phases:u64,
+    pub raw_overlap_phases:u64,
+    pub cell_overlap_phases:u64,
+}
+
+#[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+pub struct RegionalUnifiedMovementEvidence {
+    pub batches:u64,
+    pub mixed_batches:u64,
+    pub walks:u64,
+    pub tracks:u64,
+    pub unmarks:u64,
+    pub raw_marks:u64,
+    pub raw_clears:u64,
+    pub crossings:u64,
+    pub seam_crossings:u64,
+    pub actor_writes:u64,
+    pub raw_writes:u64,
+    pub cell_writes:u64,
+    pub max_actor_regions:usize,
+    pub max_raw_regions:usize,
+    pub max_cell_regions:usize,
+    pub max_actor_threads:usize,
+    pub max_raw_threads:usize,
+    pub max_cell_threads:usize,
+    pub actor_overlap_phases:u64,
+    pub raw_overlap_phases:u64,
+    pub cell_overlap_phases:u64,
+}
+
+#[derive(Debug,Clone,Copy)]
+pub enum RegionalMotionEdit {
+    AdvanceBody,
+    SoundCountdown(i32),
+}
+
 
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
@@ -139,7 +235,27 @@ struct Columns {
     indexes: indexes::Indexes,
     /// Records share the hot columns’ slot order. Movement, combat and team
     /// reads can address the actor without chasing an allocation per slot.
-    entities: Vec<Option<GameEntity>>,
+    entities: regional_column::Column<Option<GameEntity>>,
+    regional_storage: Option<regional_column::StorageConfig>,
+    regional_cohorts: RegionalCohortSchedule,
+    regional_writes: RegionalWriteEvidence,
+    regional_motion_writes: RegionalWriteEvidence,
+    regional_turn_writes: RegionalWriteEvidence,
+    regional_anim_expiry: RegionalWriteEvidence,
+    regional_reference_expiry: RegionalWriteEvidence,
+    regional_epoch: u64,
+    regional_transfer: RegionalTransferEvidence,
+    regional_receiver: RegionalReceiverEvidence,
+    regional_air_slots: RegionalAirSlotEvidence,
+    regional_air_tracker: RegionalAirTrackerEvidence,
+    regional_passengers: RegionalPassengerEvidence,
+    regional_closed_walk: RegionalClosedWalkEvidence,
+    regional_closed_track: RegionalClosedTrackEvidence,
+    regional_unified_movement: RegionalUnifiedMovementEvidence,
+    regional_closed_ready_routes: u64,
+    regional_closed_ready_route_tails: u64,
+    regional_closed_ready_route_reorders: u64,
+    regional_closed_ready_mixed_cell_batches: u64,
     /// VERA-only: each slot's owner, beside the records for walks that
     /// ask only whose an object is ([`EntityStore::owner_of`]). The entity's
     /// own owner is the source of truth: [`EntityStore::insert`] copies it
@@ -214,11 +330,13 @@ impl Clone for EntityStore {
     /// from the original says nothing certain about the copy's future, and with
     /// no slot written this pass.
     fn clone(&self) -> Self {
-        Self {
+        let mut cloned=Self {
             cols: self.cols.clone(),
             detached: self.detached,
             ..Self::default()
-        }
+        };
+        cloned.retire_regional_addresses();
+        cloned
     }
 }
 

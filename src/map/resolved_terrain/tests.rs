@@ -335,6 +335,89 @@ impl LoadCellRecalcEffects for LoadRecalcTestEffects {
 include!("recalc_native_tests.rs");
 include!("saved_terrain_tests.rs");
 
+#[test]
+fn spatial_rect_upgrade_terrain_replay_cells_regional_roundtrip() {
+    let (width, height) = (5u16, 3u16);
+    let cells = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let mut cell = test_flat_cell(x, y);
+            cell.tileset_index = Some((x + y) as u16);
+            cell.zone_type = (x % 4) as u8;
+            cell.land_type = (y % 3) as u8;
+            cell.filled_clear = x == width - 1;
+            cell.ground_walk_blocked = y == height - 1;
+            cell
+        })
+        .collect();
+    let mut grid = ResolvedTerrainGrid::from_cells(width, height, cells);
+    assert!(grid.enable_regional_storage(8));
+    let summary = grid.regional_storage_summary();
+    assert_eq!(summary.map(|(tile, _, _)| tile), Some(8));
+    let before: Vec<_> = grid.cells().iter().cloned().collect();
+    let before_hot: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("allocated hot cell"))
+        .collect();
+    assert_eq!(
+        before_hot,
+        (0..grid.cells().len())
+            .map(|index| grid.hot_cell(index))
+            .collect::<Vec<_>>()
+    );
+    let saved = grid.replay_cells();
+    let bytes = save_codec::serialize(&saved).unwrap();
+    let decoded: ReplayCells = save_codec::deserialize(&bytes).unwrap();
+    {
+        let cell = grid.cell_mut_for_test(width - 1, height - 1).unwrap();
+        cell.zone_type = 7;
+        cell.land_type = 9;
+        cell.tileset_index = Some(42);
+        cell.filled_clear = true;
+        cell.ground_walk_blocked = true;
+    }
+    assert_ne!(grid.cells().iter().cloned().collect::<Vec<_>>(), before);
+    let changed_hot = grid.hot_cell_at(width - 1, height - 1).expect("mutated hot cell");
+    assert_ne!(changed_hot, before_hot[before_hot.len() - 1]);
+    assert!(grid.resume_replay_cells(&decoded));
+    assert_eq!(grid.cells().iter().cloned().collect::<Vec<_>>(), before);
+    let restored_hot: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("restored hot cell"))
+        .collect();
+    assert_eq!(restored_hot, before_hot);
+    assert_eq!(
+        (0..grid.cells().len())
+            .map(|index| grid.hot_cell(index))
+            .collect::<Vec<_>>(),
+        before_hot
+    );
+    assert_eq!(grid.regional_storage_summary(), summary);
+    assert_eq!(grid.cells().len(), usize::from(width) * usize::from(height));
+    let other = ResolvedTerrainGrid::from_cells(
+        4,
+        3,
+        (0..3)
+            .flat_map(|y| (0..4).map(move |x| test_flat_cell(x, y)))
+            .collect(),
+    );
+    let wrong = other.replay_cells();
+    assert!(!grid.resume_replay_cells(&wrong));
+    assert_eq!(grid.cells().iter().cloned().collect::<Vec<_>>(), before);
+    let after_wrong_hot: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("hot cell after refused shape"))
+        .collect();
+    assert_eq!(after_wrong_hot, before_hot);
+    assert_eq!(
+        (0..grid.cells().len())
+            .map(|index| grid.hot_cell(index))
+            .collect::<Vec<_>>(),
+        before_hot
+    );
+    assert_eq!(grid.regional_storage_summary(), summary);
+}
+
 /// Land rows for the CliffBack fixtures: Clear and Road authored, every
 /// SpeedType at the 1.0 default, and Rock unauthored, so the CliffBack Rock
 /// takes the zero row: wheel-impassable, ground-blocked and unbuildable.
@@ -353,4 +436,202 @@ fn anim_cell(rx: u16, ry: u16, tile_index: i32, sub_tile: u8, z: u8) -> MapCell 
         sub_tile,
         z,
     }
+}
+
+/// 19x13 tile8 regional storage has six physical tiles (3 columns, 2 rows).
+/// Mutations cover both sides of every seam and the last row/column; the
+/// replay checks keep the native `ReplayCells` len-only wire contract and
+/// prove cold, hot and regional storage stay untouched on a wrong-length
+/// replay. A same-length 13x19 replay cannot be rejected by the native
+/// len-only wire; shape/world identity rejection belongs to
+/// `spatial_core::terrain_snapshot::SpatialTerrainSnapshot`.
+#[test]
+fn spatial_rect_upgrade_terrain_replay_cells_multi_tile_19x13_tile8() {
+    use crate::rules::terrain_rules::SpeedCostProfile;
+
+    const WIDTH: u16 = 19;
+    const HEIGHT: u16 = 13;
+    const TILE: u16 = 8;
+    const CELL_COUNT: usize = (WIDTH as usize) * (HEIGHT as usize);
+    const TILE_COUNT: usize = 6;
+    const TARGETS: [(u16, u16); 18] = [
+        (7, 4),
+        (8, 4),
+        (15, 10),
+        (16, 10),
+        (3, 7),
+        (3, 8),
+        (17, 7),
+        (0, 12),
+        (9, 12),
+        (17, 12),
+        (18, 0),
+        (18, 6),
+        (18, 11),
+        (0, 0),
+        (6, 6),
+        (14, 1),
+        (12, 9),
+        (18, 12),
+    ];
+
+    let index_of = |x: u16, y: u16| usize::from(y) * usize::from(WIDTH) + usize::from(x);
+    assert_eq!(index_of(18, 12), CELL_COUNT - 1);
+
+    let cells: Vec<ResolvedTerrainCell> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let mut cell = test_flat_cell(x, y);
+            cell.tileset_index = Some((x * 3 + y) as u16);
+            cell.filled_clear = (x + y) % 2 == 0;
+            cell.land_type = ((x + 2 * y) % 5) as u8;
+            cell.zone_type = ((x + 3 * y) % 8) as u8;
+            cell.ground_walk_blocked = (x * 5 + y) % 7 == 0;
+            cell.speed_costs = if (x + y) % 3 == 0 {
+                SpeedCostProfile::ZERO
+            } else {
+                SpeedCostProfile::default()
+            };
+            cell
+        })
+        .collect();
+    assert_eq!(cells.len(), CELL_COUNT);
+
+    let mut grid = ResolvedTerrainGrid::from_cells(WIDTH, HEIGHT, cells);
+    assert!(grid.enable_regional_storage(TILE));
+    let summary = grid.regional_storage_summary();
+    assert_eq!(summary, Some((TILE, TILE_COUNT, CELL_COUNT)));
+
+    let before_cells: Vec<ResolvedTerrainCell> = grid.cells().iter().cloned().collect();
+    let before_hot: Vec<HotTerrainCell> = (0..CELL_COUNT).map(|i| grid.hot_cell(i)).collect();
+    let before_hot_at: Vec<HotTerrainCell> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("allocated multi-tile hot cell"))
+        .collect();
+    assert_eq!(before_hot_at, before_hot);
+    for (index, cold) in before_cells.iter().enumerate() {
+        assert_eq!(before_hot[index], HotTerrainCell::of(cold));
+    }
+
+    let saved = grid.replay_cells();
+    let bytes = save_codec::serialize(&saved).expect("serialize multi-tile replay cells");
+    let decoded: ReplayCells =
+        save_codec::deserialize(&bytes).expect("deserialize multi-tile replay cells");
+
+    for &(x, y) in &TARGETS {
+        let index = index_of(x, y);
+        let cell = grid.cell_mut_for_test(x, y).expect("multi-tile target cell exists");
+        assert_eq!((cell.rx, cell.ry), (x, y));
+        cell.tileset_index = Some(300 + index as u16);
+        cell.filled_clear = !cell.filled_clear;
+        cell.land_type = (cell.land_type + 1) % 8;
+        cell.zone_type = (cell.zone_type + 1) % 8;
+        cell.ground_walk_blocked = !cell.ground_walk_blocked;
+        cell.speed_costs = if cell.speed_costs == SpeedCostProfile::ZERO {
+            SpeedCostProfile::default()
+        } else {
+            SpeedCostProfile::ZERO
+        };
+        assert_ne!(grid.cells()[index], before_cells[index]);
+        let changed_hot = grid.hot_cell(index);
+        assert_ne!(
+            changed_hot, before_hot[index],
+            "target {x},{y} hot must change"
+        );
+        assert_eq!(grid.hot_cell_at(x, y), Some(changed_hot));
+        assert_eq!(changed_hot, HotTerrainCell::of(&grid.cells()[index]));
+    }
+
+    let mutated_cells: Vec<ResolvedTerrainCell> = grid.cells().iter().cloned().collect();
+    assert_ne!(mutated_cells, before_cells);
+    let target_indices: Vec<usize> = TARGETS.iter().map(|&(x, y)| index_of(x, y)).collect();
+    for index in 0..CELL_COUNT {
+        let expected_cold = if target_indices.contains(&index) {
+            &mutated_cells[index]
+        } else {
+            &before_cells[index]
+        };
+        assert_eq!(grid.cells()[index], *expected_cold);
+        let hot = grid.hot_cell(index);
+        assert_eq!(hot, HotTerrainCell::of(expected_cold));
+        let x = (index % usize::from(WIDTH)) as u16;
+        let y = (index / usize::from(WIDTH)) as u16;
+        assert_eq!(grid.hot_cell_at(x, y), Some(hot));
+    }
+    assert_eq!(grid.regional_storage_summary(), summary);
+
+    let before_refresh_hot: Vec<HotTerrainCell> =
+        (0..CELL_COUNT).map(|i| grid.hot_cell(i)).collect();
+    grid.refresh_hot_cells();
+    let refreshed_hot: Vec<HotTerrainCell> = (0..CELL_COUNT).map(|i| grid.hot_cell(i)).collect();
+    assert_eq!(before_refresh_hot, refreshed_hot);
+    for (index, cold) in mutated_cells.iter().enumerate() {
+        assert_eq!(refreshed_hot[index], HotTerrainCell::of(cold));
+    }
+    let refreshed_hot_at: Vec<HotTerrainCell> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("refreshed hot cell"))
+        .collect();
+    assert_eq!(refreshed_hot_at, refreshed_hot);
+    assert_eq!(grid.regional_storage_summary(), summary);
+
+    // Wrong-length replays (shorter and longer) must be refused before any
+    // mutable access to cold storage, hot column or regional layout.
+    let wrong_short = ResolvedTerrainGrid::from_cells(
+        18,
+        13,
+        (0..13)
+            .flat_map(|y| (0..18).map(move |x| test_flat_cell(x, y)))
+            .collect(),
+    );
+    let wrong_long = ResolvedTerrainGrid::from_cells(
+        20,
+        13,
+        (0..13)
+            .flat_map(|y| (0..20).map(move |x| test_flat_cell(x, y)))
+            .collect(),
+    );
+    let writes_before_wrong = grid.cells().writes();
+    for wrong in [wrong_short.replay_cells(), wrong_long.replay_cells()] {
+        assert!(!grid.resume_replay_cells(&wrong));
+        assert_eq!(
+            grid.cells().iter().cloned().collect::<Vec<_>>(),
+            mutated_cells
+        );
+        assert_eq!(
+            (0..CELL_COUNT)
+                .map(|i| grid.hot_cell(i))
+                .collect::<Vec<_>>(),
+            refreshed_hot
+        );
+        assert_eq!(
+            (0..HEIGHT)
+                .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+                .map(|(x, y)| grid.hot_cell_at(x, y).expect("hot cell after refused replay"))
+                .collect::<Vec<_>>(),
+            refreshed_hot
+        );
+        assert_eq!(grid.regional_storage_summary(), summary);
+        assert_eq!(grid.cells().writes(), writes_before_wrong);
+        assert!(grid.enable_regional_storage(TILE));
+        assert_eq!(grid.cells().writes(), writes_before_wrong);
+    }
+
+    assert!(grid.resume_replay_cells(&decoded));
+    assert_eq!(
+        grid.cells().iter().cloned().collect::<Vec<_>>(),
+        before_cells
+    );
+    let restored_hot: Vec<HotTerrainCell> = (0..CELL_COUNT).map(|i| grid.hot_cell(i)).collect();
+    assert_eq!(restored_hot, before_hot);
+    let restored_hot_at: Vec<HotTerrainCell> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+        .map(|(x, y)| grid.hot_cell_at(x, y).expect("restored hot cell"))
+        .collect();
+    assert_eq!(restored_hot_at, before_hot);
+    for (index, cold) in grid.cells().iter().enumerate() {
+        assert_eq!(restored_hot[index], HotTerrainCell::of(cold));
+    }
+    assert_eq!(grid.regional_storage_summary(), summary);
+    assert_eq!(grid.cells().len(), CELL_COUNT);
 }
