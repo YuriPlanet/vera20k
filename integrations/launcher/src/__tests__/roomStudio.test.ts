@@ -448,6 +448,20 @@ describe('Host room settings', () => {
       await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
     });
 
+    it.each([true, false])('opens the room the player is in when they choose to spectate it (host: %s)', async (isHost) => {
+      Object.assign(app.state.online.room, { inRoom: true, isHost, channelId: 'test-room' });
+      app.state.online.liveChannels = [{ id: 'test-room', name: 'Test room', kind: 41, users: 2, max_users: 4 }] as any;
+      app.state.subTab = 'lobbies';
+      mocks.joinLobbyRoom.mockClear();
+      app.joinAsSpectator('test-room');
+      await flushAsync();
+      expect(app.state.subTab).toBe('room');
+      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+      const choices = mocks.sendLobbyCommand.mock.calls.filter(([operation]) => operation === 'choices').map(([, choice]) => choice);
+      expect(choices).toEqual(isHost ? [] : [expect.objectContaining({ observer: true })]);
+      app.state.online.liveChannels = [];
+    });
+
     it('sends settings that never reached the lobby before a start', async () => {
       app.state.online.room.readyMap.Tanya = true;
       let accept!: (reply: { events: never[] }) => void;
