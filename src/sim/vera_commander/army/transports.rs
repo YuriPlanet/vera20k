@@ -2801,7 +2801,7 @@ pub(super) fn hold_raid_targets(
     for id in state.raiders.keys().copied().collect::<Vec<_>>() {
         let Some(u) = view.unit(id) else { continue };
         if u.kind != Kind::Vehicle || u.in_team || u.docked || orders.held(id) { continue; }
-        if sim.entities().get(id).is_some_and(|e| e.chrono_warp_delay() > 0) {
+        if sim.entities().get(id).is_some_and(|e| e.chrono_warp_latch() || e.is_warping_in()) {
             orders.hold(id);
             continue;
         }
@@ -2975,4 +2975,35 @@ Factory=UnitType"
     assert!(substitute(&land, &profile("COPY")));
     assert!(!substitute(&land, &profile("SEA")));
     assert!(raid_value(&land, false) > raid_value(&land, true));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_raid_waits_only_for_the_live_warp() {
+    use crate::sim::superweapon::chronosphere_tests::{
+        SOURCE, charge_chronosphere, click, retail_world, step,
+    };
+    let Some((rules, mut sim, owner)) = retail_world() else { return };
+    let id = sim.spawn_object("MTNK", "Americans", SOURCE.0, SOURCE.1, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = ArmyState::default();
+    state.raiders.insert(id, 99);
+    charge_chronosphere(&mut sim, owner);
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", (40, 40));
+    for frame in 1..=80 {
+        step(&mut sim, &rules);
+        if !matches!(frame, 30 | 80) { continue; }
+        let mut view = View::read(&sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = SOURCE;
+        let mut orders = Orders::new(owner, 0, frame);
+        if frame == 80 {
+            sim.entity_mut_for_test(id).unwrap().set_chrono_warp_delay(60);
+        }
+        hold_raid_targets(&sim, &view, &profiles, &mut state, &mut orders);
+        assert_eq!(state.raiders.get(&id), Some(&99));
+        assert_eq!(orders.held(id), frame == 30);
+        assert_eq!(view.unit(id).unwrap().cell, if frame == 30 { SOURCE } else { (40, 40) });
+    }
 }
