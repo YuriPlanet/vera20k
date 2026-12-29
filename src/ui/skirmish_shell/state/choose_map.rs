@@ -1716,6 +1716,35 @@ mod tests {
     }
 
     #[test]
+    fn commanders_choice_offers_eight_player_ice_crossings_in_battle() {
+        let layout = compute_choose_map_modal_layout(800, 600);
+        let modes = stock_skirmish_modes();
+        let battle = crate::skirmish_modes::default_skirmish_mode(&modes).unwrap();
+        let mut ice = record_for("[8] Arctic Circle - Ice Crossings", &["standard"]);
+        ice.file_name = "8_Arctic_Circle_Ice_Crossings.yrm".into();
+        ice.player_capacity = 8;
+        let mut smaller = ice.clone();
+        smaller.player_capacity = 4;
+        let records = [smaller, ice];
+        let mut modal = ChooseMapModalState::open(
+            ChooseMapContext::Skirmish,
+            battle.id,
+            None,
+            &modes,
+            &records,
+            &layout,
+        );
+        modal.add_random_maps_row(&modes);
+        modal.add_favorites_row(Default::default());
+        modal.open_collections(None, &modes, &records, &layout);
+        assert_eq!(modal.selected_mode.id, CHOICE);
+        assert_eq!(modal.filtered_record_indices, [1]);
+        let selection = modal.accept_selection().unwrap();
+        assert_eq!(selection.record_index, Some(1));
+        assert_eq!(selection.mode.id, battle.id);
+    }
+
+    #[test]
     fn commanders_choice_filters_battlefields_and_preserves_playable_modes() {
         let layout = compute_choose_map_modal_layout(800, 600);
         let modes = stock_skirmish_modes();

@@ -12,6 +12,16 @@ Auf den Schneekarten von Firestorm war Eis zu sehen, das nachgibt. Eine schwere 
 
 **Arctic Circle 16 – Ice Passages** ist auch in Skirmish verfügbar. Seine 30 Startpositionen und Straßenbrücken stammen vom *Polarkreis 16*, hochgeladen von LingGuGu in die VERA-Kartenbibliothek. Die Eisvariante fügt jeder der drei zentralen Edelsteininseln eine Nord- und eine Südpassage sowie Kreuzungen an der Nordwest- und Südostflanke hinzu. Beide Karten funktionieren offline mit den Original-YR-Spieldaten. Das Windows-Installationsprogramm fügt das [Arctic map](../../data/Maps/Arctic_Circle_16_Ice_Passages.map) in `VERA20k/Maps` ein. Unter macOS und Linux kopiert das Spiel es beim ersten Start aus der App in den Ordner `Maps` des Profils. Sie können die Datei bearbeiten oder entfernen. Wählen Sie die Karte in Skirmish aus, um mit den Eisübergängen zu spielen. Die Karte aktiviert sie automatisch.
 
+Wählen Sie im Gefecht unter **Choose Map → Commander’s Choice** die Karte **Ice Crossings**.
+**Arctic Circle - Ice Crossings** behält die acht Startplätze, Brücken und
+Rohstoffvorkommen des Originals. Der See in der Mitte ist zugefroren und
+vier Eiswege verbinden die Ufer. Schwere Schiffe können Fahrrinnen brechen.
+Wenn diese wieder zufrieren, können Panzer auf dem dünnen Eis einbrechen.
+
+Ist die Originalkarte aus Yuri’s Revenge installiert, legt VERA einmalig
+`8_Arctic_Circle_Ice_Crossings.yrm` im Ordner `Maps` Ihres Profils an.
+Sie können die Variante bearbeiten oder löschen. Das Original bleibt spielbar.
+
 <a id="use-the-bundled-ice-in-a-map"></a>
 ## Benutze das gebündelte Eis in einer Karte
 
