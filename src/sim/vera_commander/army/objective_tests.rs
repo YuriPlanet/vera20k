@@ -28,7 +28,7 @@ impl Field {
              [TANK]\nCrusher=yes\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
-             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
+             [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
              [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
@@ -1808,6 +1808,7 @@ fn two_escorts_share_one_formation_move() {
 fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     let mut f = Field::new();
     let id = f.sim.spawn_object("RIFLE", "Russians", 11, 10, 0, &f.rules).unwrap();
+    let flyer = f.sim.spawn_object("JET", "Russians", 10, 12, 0, &f.rules).unwrap();
     let tank = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
     let miner = f.sim.spawn_object("MINER", "Russians", 13, 10, 0, &f.rules).unwrap();
     let other = f.sim.spawn_object("MINER", "Russians", 21, 10, 0, &f.rules).unwrap();
@@ -1823,6 +1824,9 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     };
     assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
     assert_eq!(decide(&v, true), None);
+    v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
+    assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
+    v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
     v.seen[0].invulnerable = true;
     assert_eq!(decide(&v, false), None);
     v.seen[0].invulnerable = false;

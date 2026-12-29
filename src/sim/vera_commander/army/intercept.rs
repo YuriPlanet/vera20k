@@ -5,6 +5,21 @@ fn crush(sim: &Simulation, rules: &RuleSet, tank: &Own, enemy: &Seen) -> bool {
     let Some(hull) = sim.interner().object_type(tank.type_id, rules) else {
         return false;
     };
+    let Some((victim, status)) = sim.entities().get_with_status(enemy.id) else {
+        return false;
+    };
+    let Some(terrain) = sim.resolved_terrain() else {
+        return false;
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::isolated(terrain);
+    if crate::sim::movement::air_movement::is_high_flying_in_query(
+        victim,
+        status,
+        &cells,
+        Some((rules, sim.interner())),
+    ) {
+        return false;
+    }
     let Some(unit) = sim.entities().get(tank.id) else {
         return false;
     };
@@ -13,6 +28,7 @@ fn crush(sim: &Simulation, rules: &RuleSet, tank: &Own, enemy: &Seen) -> bool {
 }
 
 fn covered(view: &View, profiles: &Profiles, hull: &Profile, enemy: &Seen) -> bool {
+    let mut small_arms = 0_i64;
     view.contacts().any(|guard| {
         if guard.id == enemy.id || guard.hp <= 0 {
             return false;
@@ -30,6 +46,14 @@ fn covered(view: &View, profiles: &Profiles, hull: &Profile, enemy: &Seen) -> bo
             .filter(|_| p.gunner)
             .and_then(|&id| profiles.part(Part::Gunner(guard.type_id, id)))
             .unwrap_or(p);
+        // A short drive through a group of riflemen is worthwhile.
+        // Sum their fire instead of treating one weak rifle as a turret.
+        if guard.kind == Kind::Infantry && guard.cargo.is_empty() {
+            if threatens(gun) {
+                small_arms += gun.rate_vs(hull).saturating_mul(45) / 1000;
+            }
+            return small_arms >= i64::from(hull.hp.max(1)) / 6;
+        }
         threatens(gun)
             || guard
                 .cargo
@@ -92,6 +116,9 @@ pub(super) fn local<'a>(
         let Some(target) = profiles.get(enemy.type_id) else {
             continue;
         };
+        if target.flies {
+            continue;
+        }
         let foot = enemy.kind != Kind::Harvester;
         if !foot && patrols >= 2 {
             continue;
@@ -147,6 +174,23 @@ pub(super) fn local<'a>(
                     orders.attack(state, &[tank], enemy);
                 } else {
                     // Approach a fixed point, so a miner returning home cannot tow a patrol away.
+                    if let Some(order) = state.orders.get(&tank.id)
+                        && order.kind == ATTACK_MOVE
+                        && view.frame.saturating_sub(order.frame) < 150
+                        && tank.mission == Some(MissionType::Move)
+                    {
+                        if distance_sq(decode_cell_key(order.target), enemy.cell) > 6 * 6 {
+                            continue;
+                        }
+                        orders.hold(tank.id);
+                        sent.push(tank);
+                        patrols += 1;
+                        remaining -= 1;
+                        if remaining == 0 {
+                            break;
+                        }
+                        continue;
+                    }
                     orders.attack_move(state, &[tank], enemy.cell);
                 }
             }
