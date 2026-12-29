@@ -1350,7 +1350,10 @@ impl ResolvedTerrainGrid {
         self.track_recalc_clean = Default::default();
         self.destroyable_cliff_catalog = None;
         self.deformation_catalog = None;
-        self.ice_catalog = None;
+        self.ice_catalog = self
+            .ice_catalog
+            .take()
+            .and_then(ice::IceCatalog::into_picture);
     }
 
     /// The placement pass needs the pre-placement terrain while it writes

@@ -1461,6 +1461,22 @@ impl RuleSet {
         self.phobos || self.fixes_original_bugs()
     }
 
+    /// Whether the slaves of a destroyed Slave Miner pass to the house the game
+    /// credits with the kill when no attacking object is left to name it:
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares, NPatch nor
+    /// Phobos fixes it. Natively FreeSlaves (`0x006B0AE0`) takes a killer and
+    /// a house, but the death arm (`0x0070205C..0x00702065`) passes no house
+    /// though the hit may name one (a Lightning Storm's its owner; a Psychic
+    /// Dominator's its own only by [`Self::books_dominator_kills_to_owner`]),
+    /// and neither removal of a dropped vehicle's landing calls it at all: the
+    /// cell it crushes (`0x0054CD6E`) and the dropped vehicle itself
+    /// (`0x00746381`) leave it to the Techno destructor, which knows no
+    /// killer. The slaves then go to the Civilian house.
+    #[inline]
+    pub fn credits_freed_slaves(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether an ordinary capture of a mind-controlled building ends the
     /// controller's link, as NPatch's fix (issue #2969): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`]. Natively
@@ -1480,6 +1496,21 @@ impl RuleSet {
     #[inline]
     pub fn capture_clears_stale_targets(&self) -> bool {
         self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether an attacker looking for a firing cell reads its own zone on the
+    /// bridge deck when the cell it is entering is the first one of a bridge:
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares, NPatch nor
+    /// Phobos fixes it. Natively `Approach_Target @ 0x004D5690` passes its
+    /// OnBridge byte to the zone lookup of its candidate cells
+    /// (`0x004D63D0`, `0x004D669E`) but asks Is_Moving_Onto_Bridge
+    /// (`0x004D6833`, `0x004D69A8`) for the rest of the search. While the
+    /// body is still on the bank that byte is false, so the zone is the one
+    /// of the river bed below the deck, every candidate fails and the unit
+    /// drops its target.
+    #[inline]
+    pub fn approach_reads_bridge_ahead(&self) -> bool {
+        self.fixes_original_bugs()
     }
 
     /// Whether every wall cell that a blast, a crusher or a sonic wave

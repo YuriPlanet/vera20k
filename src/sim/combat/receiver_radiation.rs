@@ -247,6 +247,100 @@ fn cell_radiation_groups<'r>(
     groups
 }
 
+/// The live sim interns radiation warheads on the first hit. Keep the same
+/// ids for known names and add any unseen ones to a private copy only.
+pub(crate) fn radiation_names<'a>(
+    names: &'a StringInterner,
+    radiation: &RadiationState,
+    rules: &RuleSet,
+) -> std::borrow::Cow<'a, StringInterner> {
+    let mut names = std::borrow::Cow::Borrowed(names);
+    let mut register = |wh: &WarheadType| {
+        if names.get(&wh.id).is_none() {
+            names.to_mut().intern(&wh.id);
+        }
+    };
+    if rules.phobos() {
+        for site in radiation.sites() {
+            let settings = effective_radiation(rules, site.rad_type());
+            if let Some(wh) = site_warhead(rules, settings.site_warhead) {
+                register(wh);
+            }
+        }
+    } else if let Some(wh) = rules.radiation_site_warhead() {
+        register(wh);
+    }
+    names
+}
+
+/// Test a future Foot position between damage pulses. Frame zero admits
+/// every enabled type's cadence, independent of when the planner runs.
+pub(crate) fn radiation_hazard(
+    radiation: &RadiationState,
+    rules: &RuleSet,
+    names: &StringInterner,
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (u16, u16),
+    hurts: impl Fn(&EntityDamageEvent) -> bool,
+) -> bool {
+    let harmful = |wh: &WarheadType, damage, site: Option<&crate::sim::radiation::RadSite>| {
+        let Some(unit) = entities.get(id) else {
+            return false;
+        };
+        let Some(ty) = names.object_type(unit.type_ref(), rules) else {
+            return false;
+        };
+        if unit.immunity_flags(ty, rules) & (1_i64 << (Radiation as u32)) != 0 {
+            return false;
+        }
+        let Some(wh_id) = names.get(&wh.id) else {
+            return false;
+        };
+        let hit = radiation_hit(
+            id,
+            damage,
+            site.and_then(|s| s.invoker()).unwrap_or(RAD_NO_ATTACKER),
+            site.and_then(|s| s.firing_house()),
+            wh_id,
+        );
+        let hit = receiver_call::prepare_infantry_receiver(&hit, entities, rules, names, terrain);
+        hurts(&hit)
+    };
+    if !rules.phobos() {
+        let level = radiation.damaging_level(cell, rules.radiation.level_max);
+        return level > 0
+            && rules.radiation_site_warhead().is_some_and(|wh| {
+                harmful(
+                    wh,
+                    scale_rad_level(level, rules.radiation.level_factor),
+                    None,
+                )
+            });
+    }
+    cell_radiation_groups(radiation, rules, 0, cell, false)
+        .into_iter()
+        .any(|group| {
+            let settings = group.effective;
+            let Some(wh) = site_warhead(rules, settings.site_warhead) else {
+                return false;
+            };
+            let mut remain = settings.level_max;
+            for (id, level) in group.sites {
+                let (used, damage) = rad_damage(level, remain, settings.level_factor);
+                if harmful(wh, damage, radiation.site(id)) {
+                    return true;
+                }
+                if used >= remain {
+                    break;
+                }
+                remain -= used;
+            }
+            false
+        })
+}
+
 /// One site's share of the damage, by the warhead of its type.
 struct SiteHit<'r> {
     warhead: &'r WarheadType,

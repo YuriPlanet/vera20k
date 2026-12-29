@@ -239,11 +239,9 @@ fn shared_campaign_waits_for_both_players_without_constructing_skirmish_houses()
     }
 }
 
-#[test]
-fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback() {
-    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, SessionMode};
-    let mut session = MatchSession::default();
-    session.enter_network(NetworkReturnContext::LanLobby);
+/// The load of a LAN match on `mp01t4.map`, as its host admits it.
+fn network_load(session: &mut crate::app::match_runtime::session::MatchSession) -> LoadingSession {
+    session.enter_network(crate::app::match_runtime::session::NetworkReturnContext::LanLobby);
     session
         .accept_network_setup(
             test_launch_session(LaunchCountry::America),
@@ -255,7 +253,14 @@ fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback(
     session.set_network_start_seed(77).unwrap();
     session.prepare_network_timing(2, || 0).unwrap();
     let startup = session.freeze_network_start(77, None).unwrap();
-    let loading = LoadingSession::from_request(LoadingRequest::network(startup));
+    LoadingSession::from_request(LoadingRequest::network(startup))
+}
+
+#[test]
+fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback() {
+    use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext, SessionMode};
+    let mut session = MatchSession::default();
+    let loading = network_load(&mut session);
     assert_eq!(
         loading.failure_policy(),
         LoadingFailurePolicy::RetryNetworkShell
@@ -266,6 +271,129 @@ fn failed_network_load_retries_its_shell_without_installing_an_offline_fallback(
     );
     assert_eq!(session.shell_mode(), Some(SessionMode::Lan));
     assert!(session.network_setup().is_none());
+}
+
+/// `outcome.failure` of the report on a load that failed, if it has one.
+fn reported(report: Option<NetworkQualityReport>) -> Option<serde_json::Value> {
+    let report = serde_json::to_value(report?).unwrap();
+    Some(report["outcome"]["failure"].clone())
+}
+
+/// The lobby hears which part of a match failed to load.
+#[test]
+fn a_failed_network_load_names_its_part() {
+    let load = |files: &[(&str, &[u8])]| {
+        let folder = crate::map::source::test_support::TestDirectory::new("failed-network-load");
+        for (name, bytes) in files {
+            folder.write(name, bytes);
+        }
+        let mut assets = crate::app::process_assets::ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+            false,
+        );
+        assets.return_from_loading(AssetManager::from_loose_root_for_test(folder.path()));
+        let session = network_load(&mut Default::default());
+        let policy = session.failure_policy();
+        let error = prepare_loading_session(
+            &mut assets,
+            &mut test_audio(),
+            &mut Default::default(),
+            None,
+            session,
+            true,
+            Some(folder.path().to_owned()),
+            None,
+        )
+        .err()
+        .expect("this match cannot load");
+        assert!(assets.is_available() && !assets.is_leased());
+        reported(failed_load_report(policy, &error, true, false)).expect("the lobby hears of it")
+    };
+    let rules: (&str, &[u8]) = ("rulesmd.ini", b"[General]\nBuildSpeed=.7\n");
+    let art: (&str, &[u8]) = ("artmd.ini", b"[Movies]\n");
+    assert_eq!(load(&[]), "load_rules");
+    assert_eq!(load(&[rules, art]), "load_map");
+    assert_eq!(load(&[rules, art, ("mp01t4.map", b"no map")]), "load_map");
+}
+
+/// Nothing failed here when another player left or the lobby ended the start.
+/// A match without a lobby has nobody to tell.
+#[test]
+fn only_a_match_that_failed_here_is_reported() {
+    use LoadingFailurePolicy::*;
+    let error = || anyhow::anyhow!("anything");
+    let heard = |policy, error: anyhow::Error, notify| {
+        reported(failed_load_report(policy, &error, notify, false))
+    };
+    assert_eq!(heard(RetryNetworkShell, error(), false), None);
+    assert_eq!(
+        heard(RetryNetworkShell, error(), true),
+        Some("load_other".into())
+    );
+    // The connection failed here, but its own line tells the player.
+    let lost = LoadPart::Network.failed(error());
+    assert_eq!(
+        heard(RetryNetworkShell, lost, false),
+        Some("load_network".into())
+    );
+    for policy in [
+        ReportNativeFailure,
+        RetryCampaignShell,
+        InstallGenericFallback,
+    ] {
+        assert_eq!(heard(policy, LoadPart::Map.failed(error()), true), None);
+    }
+}
+
+/// The others may have played on for long: this game could not come back.
+#[test]
+fn a_match_this_game_came_back_to_had_started() {
+    let started = |returning| {
+        let policy = LoadingFailurePolicy::RetryNetworkShell;
+        let error = LoadPart::Network.failed(anyhow::anyhow!("anything"));
+        let report = failed_load_report(policy, &error, true, returning).unwrap();
+        serde_json::to_value(report).unwrap()["outcome"]["started"].clone()
+    };
+    assert_eq!((started(false), started(true)), (false.into(), true.into()));
+}
+
+/// The lobby's tests read this file: it takes and names every one of these.
+#[test]
+fn the_lobby_knows_every_word_for_what_failed_here() {
+    use crate::app::shell_wol::live_service::http::session_id;
+    use crate::util::match_exit::{Ended, Stage};
+    // No session's: a bearer is 32 random bytes.
+    let token = &"A".repeat(43);
+    let of = |error: &anyhow::Error| {
+        failed_load_report(LoadingFailurePolicy::RetryNetworkShell, error, true, false).unwrap()
+    };
+    let error = || anyhow::anyhow!("anything");
+    let mut report = serde_json::to_value(of(&LoadPart::Map.failed(error()))).unwrap();
+    report["platform"] = "linux-x64".into();
+    let mut failures: Vec<_> = LoadPart::ALL
+        .into_iter()
+        .map(|part| reported(Some(of(&part.failed(error())))).unwrap())
+        .collect();
+    failures.push(reported(Some(of(&error()))).unwrap());
+    failures.push(GRAPHICS_LOST.into());
+    crate::test_fixture::assert_sent_json(
+        "tests/fixtures/lobby/why_games_fail.json",
+        &serde_json::json!({
+            "about": "How a game tells of an online match that failed on its side \
+                (docs/en/lobby-protocol.md): `report` is the `network_quality` of one \
+                that did not load, `failures` is every `outcome.failure` such reports \
+                give, and `match_exit` has the words of that command and the `session_id` \
+                it gives for a session's `token`. The game's test in \
+                src/app/loading/pump/tests.rs writes this file; a lobby takes all of it.",
+            "report": report,
+            "failures": failures,
+            "match_exit": {
+                "ended": Ended::ALL.map(Ended::word),
+                "during": Stage::ALL.map(Stage::word),
+                "session": { "token": token, "session_id": session_id(token) },
+            },
+        }),
+    );
 }
 
 struct TestClock(u32);
@@ -405,6 +533,7 @@ fn campaign_preparation_failure_retires_the_lease_with_shell_retry_policy() {
             .err()
             .expect("missing config fails before a scenario can install");
             assert!(err.to_string().contains("missing game config"));
+            assert_eq!(failure_code(&err), Some("load_assets"));
         }
         assert_eq!(
             loading.retire_failed(&mut startup, &mut assets, policy),

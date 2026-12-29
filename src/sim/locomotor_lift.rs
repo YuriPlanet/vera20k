@@ -956,6 +956,7 @@ impl Simulation {
                     context,
                 );
             }
+            self.free_slaves_before_fall_removal(victim, id, rules, effects);
             self.uninit_with_context(victim, UninitContext::new(rules).with_effects(effects));
         }
     }

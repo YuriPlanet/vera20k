@@ -130,6 +130,9 @@ pub(crate) struct StartupPopup {
     needs_redraw: bool,
     /// A second swapchain could not be created/used: keep the in-window card.
     fallback: bool,
+    /// Keeps the watchdog in `Phase::UserModal` while this dialog owns
+    /// presentation, and restores the previous phase when it closes.
+    modal_guard: Option<crate::util::observability::ModalGuard>,
 }
 
 impl StartupPopup {
@@ -161,6 +164,7 @@ impl StartupPopup {
     }
 
     pub(crate) fn close(&mut self) {
+        self.modal_guard = None;
         self.window = None;
         self.maximized = false;
         self.resize_drag = None;
@@ -261,10 +265,14 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
         window.set_outer_position(Position::Physical(PhysicalPosition::new(x, y)));
     }
     let size = window.inner_size();
+    // Recovery can open before the splash or the first game frame publishes
+    // the player's colour correction. Options stay closed while it is modal.
+    let color_vision = state.settings.color_vision_matrix();
     let surface = match state.renderer.gpu.create_modal_surface(
         window.clone(),
         size.width,
         size.height,
+        color_vision.is_some(),
     ) {
         Ok(Some(surface)) => surface,
         Ok(None) => {
@@ -278,6 +286,7 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
             return false;
         }
     };
+    state.renderer.gpu.set_color_vision_matrix(color_vision);
     let depth = state
         .renderer
         .gpu
@@ -300,6 +309,9 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
         return false;
     }
     window.set_cursor_visible(true);
+    // The main window stops drawing while this dialog is open; keep the
+    // watchdog from reporting that wait as a stalled main loop.
+    state.startup_popup.modal_guard = Some(crate::util::observability::ModalGuard::enter());
     // Hide the game window only after the dialog has a ready frame, so a
     // creation or presentation failure never leaves the player with no window.
     state.platform.window.set_visible(false);
@@ -419,6 +431,10 @@ fn render(state: &mut AppState) -> anyhow::Result<()> {
         state.startup_popup.pressed_control,
     );
     state.renderer.bit_font.set_noto(previous_noto);
+    state
+        .renderer
+        .gpu
+        .encode_color_vision(&mut encoder, &frame.texture);
     state.renderer.gpu.hand_off_frame(encoder, frame);
     log::debug!(
         "Startup recovery dialog drawn at {}x{} (scroll={:.0}/{:.0})",
@@ -979,5 +995,22 @@ mod tests {
         assert!(!query_maximized_after_resize(true, true));
         assert!(query_maximized_after_resize(true, false));
         assert!(query_maximized_after_resize(false, false));
+    }
+
+    #[test]
+    fn closing_the_popup_restores_the_background_phase() {
+        use crate::util::observability::{ModalGuard, Phase, current_phase, set_background_phase};
+
+        set_background_phase(Phase::Loading);
+        let mut popup = StartupPopup::default();
+        popup.modal_guard = Some(ModalGuard::enter());
+        // Background turns while the dialog owns presentation must not clear
+        // its UserModal marker.
+        set_background_phase(Phase::Idle);
+        assert_eq!(current_phase(), Phase::UserModal);
+
+        popup.close();
+        assert_eq!(current_phase(), Phase::Loading);
+        set_background_phase(Phase::Idle);
     }
 }
