@@ -329,7 +329,7 @@ pub(super) fn launch_warp(
         &sim.substrate.occupancy,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
-        landing_bounds(sim, rules),
+        landing_bounds(sim.playfield_bounds(), rules),
         sim.session.binary_frame(),
         rules,
         source,
@@ -638,7 +638,7 @@ fn arm_chrono_warp(
     let (mut cx, mut cy) = warp.destination_cell;
     if category.is_unit()
         && let Some(clamped) = clamp_unit_cell_into_playfield(
-            landing_bounds(sim, rules),
+            landing_bounds(sim.playfield_bounds(), rules),
             sim.map.resolved_terrain.as_ref(),
             (i32::from(cx), i32::from(cy)),
             claimed,
@@ -726,7 +726,7 @@ fn arm_chrono_warp(
         // negative coordinate truncates one cell high.
         let floor_cell = (destination.x.div_euclid(256), destination.y.div_euclid(256));
         if let Some(clamped) = clamp_unit_cell_into_playfield(
-            landing_bounds(sim, rules),
+            landing_bounds(sim.playfield_bounds(), rules),
             sim.map.resolved_terrain.as_ref(),
             floor_cell,
             claimed,
@@ -978,7 +978,7 @@ pub(super) fn ares_launch_warp(
         &sim.interner,
         &sim.house_alliances,
         sim.map.resolved_terrain.as_ref(),
-        landing_bounds(sim, rules),
+        landing_bounds(sim.playfield_bounds(), rules),
         sim.session.binary_frame(),
         rules,
         owner,
@@ -1768,7 +1768,7 @@ fn ares_arm_chrono_warp(
         z: here.z,
     };
     if let Some(clamped) = clamp_unit_cell_into_playfield(
-        landing_bounds(sim, rules),
+        landing_bounds(sim.playfield_bounds(), rules),
         sim.map.resolved_terrain.as_ref(),
         (i32::from(cx), i32::from(cy)),
         claimed,
@@ -2007,9 +2007,8 @@ fn initial_playfield_shift(
 
 /// The playfield a warped Foot is kept in; `None` where the match lands it
 /// outside, as the original does.
-fn landing_bounds(sim: &Simulation, rules: &RuleSet) -> Option<PlayfieldBounds> {
-    sim.playfield_bounds()
-        .filter(|_| rules.chronosphere_keeps_to_playfield())
+fn landing_bounds(playfield: Option<PlayfieldBounds>, rules: &RuleSet) -> Option<PlayfieldBounds> {
+    playfield.filter(|_| rules.chronosphere_keeps_to_playfield())
 }
 
 /// Shift a ChronoWarp `target` minimally inward when any warped Foot would
