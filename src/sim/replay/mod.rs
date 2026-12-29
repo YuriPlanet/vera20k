@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 mod player;
 pub use player::*;
+pub mod yrrp;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod archive;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

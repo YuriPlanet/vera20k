@@ -125,6 +125,7 @@ pub mod airstrike;
 pub mod airstrike_targets;
 pub mod attach_effect;
 pub mod building_select_bracket;
+pub mod cncnet_client;
 pub mod digital_display;
 pub mod insignia_type;
 pub mod invulnerability_rules;
