@@ -345,6 +345,46 @@ fn phobos_merge_caps_at_level_max_and_retains_integer_level() {
     assert_eq!(state.site_at(center).unwrap().duration(), 100);
 }
 
+/// The outer cells of a field show it: the center is at `RadLevelMax=` either
+/// way. The next decay sets every cell by the site's own level again.
+#[test]
+fn a_merged_field_adds_up_in_a_recording_until_its_next_decay() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let outer = (6, 4);
+    let mut levels = Vec::new();
+    for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+        let mut rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut state = RadiationState::default();
+        let level = |state: &RadiationState, cell| state.cell_site_levels(cell).next().unwrap().1;
+        detonate(
+            &mut state,
+            &rules,
+            det(4, 4, 60, 3, "Radiation", None, None),
+            0,
+        );
+        let first = level(&state, outer);
+        detonate(
+            &mut state,
+            &rules,
+            det(4, 4, 60, 3, "Radiation", None, None),
+            0,
+        );
+        let merged = level(&state, outer);
+        assert_eq!(state.site_at((4, 4)).unwrap().level(), 100);
+        assert_eq!(level(&state, (4, 4)), 100, "{client:?}");
+        for frame in 1..=11 {
+            state.tick_decay(frame, &rules, None, &mut Vec::new());
+        }
+        levels.push((first, merged, level(&state, outer)));
+    }
+    let (first, merged, decayed) = levels[0];
+    assert!(0 < first && first < merged && decayed < first + merged);
+    assert_eq!(levels[1], (first, first + merged, decayed));
+    assert_eq!(levels[2], levels[1]);
+}
+
 #[test]
 fn stock_radiation_stays_single_site_and_native_float_cells() {
     let rules = rules_from(GLOBALS);

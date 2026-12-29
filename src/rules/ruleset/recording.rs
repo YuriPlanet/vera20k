@@ -221,6 +221,15 @@ impl RuleSet {
         self.newer_phobos()
     }
 
+    /// Whether a second blast on a radiation field adds to every cell's old
+    /// level, up to `RadLevelMax=`, until the field's next decay. The clients'
+    /// Phobos means to take the old level away first, but reads the number of
+    /// decay steps from the low half of a double, which is 0 (hook at
+    /// `0x0065BC6E`, `0x0065BBB9`).
+    pub fn merged_radiation_keeps_old_levels(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.

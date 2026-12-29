@@ -1430,7 +1430,9 @@ impl RadiationState {
                 });
             }
             Some((id, merged)) => {
-                self.decrease_site_levels(id, terrain, &effective, phobos);
+                if !rules.merged_radiation_keeps_old_levels() {
+                    self.decrease_site_levels(id, terrain, &effective, phobos);
+                }
                 let site = self
                     .sites
                     .get_mut(&id)
