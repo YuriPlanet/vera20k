@@ -71,7 +71,16 @@ pub const DELIVERED_EVENTS: &[&str] = &[
     // then the local provisional OrderSucceeded extension (1056)
     "FireAllowed", "Retaliate", "DestinationSet", "CrushAllowed", "MissionChanged",
     "HarvestCell", "DeployAllowed", "Deployed", "Promoted", "ExperienceGained", "Cloaked",
-    "Decloaked", "OrderSucceeded",
+    "Decloaked", "OrderSucceeded", "OrderDispatched", "FactoryProductAbandoned",
+];
+
+/// Provisional StandardPlayer-only economic events after the unit-level
+/// decision-only block (1060, 1062..1065). Kept apart from
+/// [`DELIVERED_EVENTS`] so every existing 1000 + index number is unchanged.
+pub const STANDARD_PLAYER_EVENTS: &[(i32, &str)] = &[
+    (crate::triggers::EVENT_SOLD, "Sold"),
+    (crate::triggers::EVENT_SALE_REFUND, "SaleRefund"),
+    (crate::triggers::EVENT_REPAIR_TOGGLED, "RepairToggled"),
 ];
 
 /// An event kind's number by name, ASCII case-insensitive.
@@ -85,5 +94,11 @@ pub fn event_kind_id(name: &str) -> Option<i32> {
             .iter()
             .position(|n| n.eq_ignore_ascii_case(name))
             .map(|i| FIRST_DELIVERED_EVENT + i as i32)
+    })
+    .or_else(|| {
+        STANDARD_PLAYER_EVENTS
+            .iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(name))
+            .map(|&(id, _)| id)
     })
 }

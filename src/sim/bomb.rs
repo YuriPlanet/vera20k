@@ -261,6 +261,9 @@ fn within_bomb_sight(detector: DriveCoord, carrier: DriveCoord, range: i32) -> b
 pub(crate) struct BombBlast {
     /// The planter, or `RAD_NO_ATTACKER` once its pointer expired.
     source: u64,
+    /// Raw retained planter id when its pointer is still present (used for exact
+    /// own-seat BombExploded; None once forgotten).
+    planter: Option<u64>,
     /// The carrier's Location, which the blast, its anim and the hut's
     /// bridge all use (`0x00438775..0x0043879F`).
     location: ProjectileCoord,
@@ -1005,10 +1008,10 @@ impl Simulation {
             )
         };
         let location = object_location(entity, status.on_bridge(), resolved_terrain.as_ref());
+        let planter = bomb.planter();
         Some(BombBlast {
-            source: bomb
-                .planter()
-                .unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            source: planter.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
+            planter,
             location: ProjectileCoord::new(location.x, location.y, location.z),
             bridge_hut,
             damage,
@@ -1162,6 +1165,9 @@ impl Simulation {
             });
             return false;
         };
+        let event_meta = blast
+            .planter
+            .and_then(|planter| self.errand_effect_meta(rules, planter, carrier).map(|meta| (planter, meta)));
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
             self,
@@ -1174,7 +1180,7 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        receipt.bridge_state_changed
+        let bridge_changed = receipt.bridge_state_changed
             | self.bomb_blast_tail(
                 &blast,
                 carrier,
@@ -1182,7 +1188,18 @@ impl Simulation {
                 rules,
                 receipt.crit_active,
                 frame_effects,
-            )
+            );
+        if let Some((planter, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                frame_effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
+        bridge_changed
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,
@@ -1213,6 +1230,9 @@ impl Simulation {
             });
             return None;
         };
+        let event_meta = blast
+            .planter
+            .and_then(|planter| self.errand_effect_meta(rules, planter, carrier).map(|meta| (planter, meta)));
         let origin = blast.origin(&mut self.interner, warhead);
         let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,
@@ -1229,6 +1249,16 @@ impl Simulation {
         );
         effects.bridge_state_changed |=
             self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
+        if let Some((planter, meta)) = event_meta {
+            self.raise_errand_effect_event(
+                rules,
+                run.effects(),
+                vera20k_wasm_ext_abi::triggers::EVENT_BOMB_EXPLODED,
+                planter,
+                carrier,
+                meta,
+            );
+        }
         Some(effects)
     }
 

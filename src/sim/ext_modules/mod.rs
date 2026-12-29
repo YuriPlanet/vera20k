@@ -921,6 +921,7 @@ impl Host<'_, '_> {
             houses: self.sim.houses(),
             resolved_terrain: self.sim.resolved_terrain(),
             overlay_grid: self.sim.overlay_grid(),
+            path_grid: self.sim.path_grid(),
             zone_grid: self.sim.zone_grid(),
             power_states: self.sim.power_states(),
             super_weapons: self.sim.super_weapons(),
@@ -965,6 +966,8 @@ pub struct Reader<'a> {
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,
+    /// Current canonical ground path grid for safe placement previews.
+    pub(crate) path_grid: Option<&'a crate::sim::pathfinding::PathGrid>,
     pub(crate) zone_grid: Option<&'a crate::sim::pathfinding::zone_map::ZoneGrid>,
     pub(crate) power_states: &'a PowerStates,
     pub(crate) super_weapons: &'a std::collections::BTreeMap<
@@ -1244,7 +1247,18 @@ impl SimHost for Host<'_, '_> {
             return self.is_standard_player();
         }
         if table == vera20k_wasm_ext::triggers::TABLE_EVENT
-            && id == vera20k_wasm_ext::triggers::EVENT_ORDER_SUCCEEDED
+            && matches!(id, vera20k_wasm_ext::triggers::EVENT_ORDER_SUCCEEDED
+                | vera20k_wasm_ext::triggers::EVENT_ORDER_DISPATCHED
+                | vera20k_wasm_ext::triggers::EVENT_FACTORY_PRODUCT_ABANDONED
+                | vera20k_wasm_ext::triggers::EVENT_PRODUCTION_CANCELLED
+                | vera20k_wasm_ext::triggers::EVENT_SOLD
+                | vera20k_wasm_ext::triggers::EVENT_SALE_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_REPAIR_TOGGLED
+                | vera20k_wasm_ext::triggers::EVENT_GRINDER_REFUND
+                | vera20k_wasm_ext::triggers::EVENT_SUICIDE_DETONATED
+                | vera20k_wasm_ext::triggers::EVENT_BOMB_EXPLODED
+                | vera20k_wasm_ext::triggers::EVENT_C4_PLANTED
+                | vera20k_wasm_ext::triggers::EVENT_C4_EXPLODED)
         {
             return self.is_standard_player();
         }
@@ -1816,6 +1830,11 @@ const READABLE: &[&str] = &[
     "DoorOpen",
     "Animating",
     "ImageOverride",
+    // StandardPlayer public object observations: the live weapon a slot
+    // currently selects (dynamic gunner / occupant included) and an
+    // occupied building's garrison firing reach.
+    "ActiveWeapon",
+    "OccupiedReach",
     // Projectiles (projectiles.rs, appendix 7.4).
     "VX",
     "VY",
@@ -2235,8 +2254,19 @@ impl Reader<'_> {
     /// from the store's owner and category index; with a type, only from the
     /// categories that have a type of that name.
     fn find_objects(&self, query: &Query, cap: usize) -> Result<(FindPage, Status), Invalid> {
+        let mut super_weapon_query = false;
         let wanted = match decode_ref(query.type_ref)? {
             None => None,
+            Some(Ref::Type {
+                kind: NAME_SUPER_WEAPON,
+                ..
+            }) => {
+                // SuperWeapon TypeRef on an Objects query is a typed parameter
+                // for the append-only SuperAffected/SuperCaptureEligible
+                // properties, not an object type filter.
+                super_weapon_query = true;
+                None
+            }
             Some(reference) => {
                 let found = match reference {
                     Ref::Type {
@@ -2256,6 +2286,23 @@ impl Reader<'_> {
                 })?)
             }
         };
+        if super_weapon_query {
+            for clause in &query.clauses {
+                let allowed = match clause.subject {
+                    vera20k_wasm_ext::ClauseSubject::Property(prop) => matches!(
+                        property_name(prop),
+                        Some("SuperAffected" | "SuperCaptureEligible" | "Owner")
+                    ),
+                    _ => false,
+                };
+                if !allowed {
+                    return Err(Invalid(
+                        "SuperWeapon Objects query only supports SuperAffected/SuperCaptureEligible/Owner property clauses"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
         let owner = match query.owner {
             0 => None,
             owner => match self.house(owner)? {

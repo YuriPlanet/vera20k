@@ -599,11 +599,16 @@ pub(crate) fn settle_abandoned(
     {
         house.ai_production_mut().release_parallel(category, naval);
     }
+    let product_type = interner
+        .object_type(abandoned.type_id, rules)
+        .and_then(|object| rules.type_handle(&object.id))
+        .and_then(|handle| i32::try_from(handle.0).ok())
+        .unwrap_or(-1);
     let category = production
         .factories()
         .factory(holder)
         .map(|factory| factory.category());
-    if let Some(category) = category {
+    let refund = if let Some(category) = category {
         refund_abandoned(
             entities,
             interner,
@@ -612,8 +617,10 @@ pub(crate) fn settle_abandoned(
             owner_id,
             category,
             &abandoned,
-        );
-    }
+        )
+    } else {
+        None
+    };
     clear_abandoned_parallel_factory(
         interner,
         &mut *houses,
@@ -644,6 +651,10 @@ pub(crate) fn settle_abandoned(
     call_follow_ups.push(crate::sim::world::CallFollowUp::AbandonTail {
         holder,
         entity: abandoned.entity_id,
+        owner: owner_id,
+        refund,
+        balance: abandoned.balance,
+        product_type,
     });
 }
 
@@ -785,7 +796,7 @@ fn refund_abandoned(
     owner_id: InternedId,
     category: ProductionCategory,
     abandoned: &AbandonedObject,
-) {
+) -> Option<i32> {
     // FactoryClass::AbandonProduction4CA02E values the concrete held Techno
     // for its current owner;4CA040 still credits the Factory owner. Keep the
     // factory's concrete type family for identity-free registry fixtures.
@@ -806,11 +817,12 @@ fn refund_abandoned(
             |entity| (entity.owner(), entity_object_type(interner, entity, rules)),
         );
     let Some(object) = object else {
-        return;
+        return None;
     };
     let refund =
         cost_of(interner, &*houses, cost_owner, object, rules).wrapping_sub(abandoned.balance);
     crate::sim::credit_income::add_credits(&mut *houses, owner_id, refund);
+    Some(refund)
 }
 
 /// Native HouseAbandon selects either an indexed type or the wildcard -1

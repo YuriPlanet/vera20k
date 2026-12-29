@@ -2185,6 +2185,12 @@ pub(super) fn emit_admitted_fire(
         // its nested DeathWeapon and class death before FireAt returns NULL;
         // ordinary launch/GetROF/rearm/last-fire work is never reached.
         // Original execution: tools/spatial_oracle/suicide_fire.json.
+        let suicide_event = match snap.target {
+            TargetKind::Entity(target_id) => world
+                .errand_effect_meta(rules, snap.stable_id, target_id)
+                .map(|meta| (target_id, meta)),
+            _ => None,
+        };
         let c4 = world.interner.intern(&rules.bridge_warheads.c4_name);
         let event = EntityDamageEvent::direct_receiver(
             snap.stable_id,
@@ -2202,6 +2208,16 @@ pub(super) fn emit_admitted_fire(
         world
             .commit_direct_damage_receiver(rules, overlay_registry, event, effects)
             .retain_frame_notifications(&mut out.effects);
+        if let Some((target_id, meta)) = suicide_event {
+            world.raise_errand_effect_event(
+                rules,
+                effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_SUICIDE_DETONATED,
+                snap.stable_id,
+                target_id,
+                meta,
+            );
+        }
         return None;
     }
     match emission_stages::early_weapon_exits(

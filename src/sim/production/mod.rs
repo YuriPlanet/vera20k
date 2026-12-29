@@ -42,6 +42,7 @@ mod wall_placement;
 // Re-export everything so external code can still use `production::X`.
 pub use self::demand::{Demand, DemandQueue};
 pub use self::factory::ALL_FACTORY_KINDS;
+pub use self::factory_world::extra_factory_duration;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView,
@@ -85,7 +86,9 @@ pub use self::production_placement::{
     build_area_reach_cells, is_within_build_area, placement_preview_for_cheat_with_overlays,
     placement_preview_for_owner_with_overlays,
 };
-pub(crate) use self::production_placement::entity_provides_build_area_for_owner;
+pub(crate) use self::production_placement::{
+    cell_in_build_area_ring, entity_provides_build_area_for_owner,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::sim) use self::production_queue::house_for_test;
 pub use self::production_queue::{
@@ -97,7 +100,7 @@ pub use self::production_queue::{
     dispatch_production_changes_for_tests, publish_production_changes_for_tests,
 };
 pub(crate) use self::production_refinery::{building_free_unit_site, try_spawn_building_free_unit};
-pub(crate) use self::production_repair::toggle_repair;
+pub(crate) use self::production_repair::{RepairToggleSource, toggle_repair};
 pub use self::production_repair::{RepairControl, repair_remaining, repair_step_cost};
 pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
@@ -140,6 +143,7 @@ pub(crate) use self::can_build::{
     player_factory_for_new_order_among,
 };
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
+pub(crate) use self::can_build::same_primary_group;
 pub use self::can_build::{CanBuild, primary_factory_category, ready_cameo_factory};
 pub(crate) use self::can_build::{RequirementStatus, requirements_met};
 pub use self::can_build::{buildable_by_player, owns_prerequisites, prerequisite_on_map};

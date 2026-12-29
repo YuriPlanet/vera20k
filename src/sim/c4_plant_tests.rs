@@ -593,3 +593,86 @@ fn ares_a_veteran_c4_ability_plants_the_charge() {
         assert_eq!(charge.is_some(), planted, "rank {rank}");
     }
 }
+
+#[test]
+fn c4_plant_and_expiry_emit_exact_own_seat_errand_events() {
+    use crate::sim::ext_modules::SimExtModulesExt;
+    use crate::sim::ext_state::ModuleSource;
+    use crate::skirmish_launch::BotSeatPolicy;
+    use vera20k_wasm_ext::triggers::{
+        ACTION_MODULE, ActionDef, ActionTarget, EventDef, Repeat,
+        EVENT_C4_EXPLODED, EVENT_C4_PLANTED,
+    };
+    use vera20k_wasm_ext::{ActionParams, Status, TriggerDef};
+    let rules = rules();
+    let (mut sim, _) = arena(&rules);
+    let building = spawn(&mut sim, &rules, "GAPILE", "Americans", 16, 10);
+    let tanya = spawn(&mut sim, &rules, "TANY", "Russians", 15, 10);
+    let russians = sim.interner.get("Russians").expect("Russians");
+    for (x, y) in [(16, 10), (17, 10), (16, 11), (17, 11)] {
+        sim.fog_mut_for_test().mark_visible_for_owner(russians, x, y);
+    }
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer));
+    let source = ModuleSource::Bot(0);
+    sim.install_ext_module(&rules, source, &wat::parse_str("(module)").unwrap())
+        .expect("guest installs");
+    let recording = |kind, key| TriggerDef {
+        house: crate::sim::ext_state::house_ref(0),
+        repeat: Repeat::Repeating,
+        difficulty: 7,
+        flags: 0,
+        decide_key: -1,
+        events: vec![EventDef {
+            kind,
+            op: 0,
+            interval: 0,
+            id: 0,
+            value: 0,
+            clauses: Vec::new(),
+        }],
+        actions: vec![ActionDef {
+            kind: ACTION_MODULE,
+            target: ActionTarget::Subject,
+            params: ActionParams { id: key, ..ActionParams::default() },
+            text: String::new(),
+        }],
+    };
+    sim.with_module_host(&rules, source, |host| {
+        for (kind, key) in [(EVENT_C4_PLANTED, 981), (EVENT_C4_EXPLODED, 982)] {
+            assert_eq!(host.trigger_create(&recording(kind, key)).unwrap().1, Status::Ok);
+        }
+    });
+    stand_in(&mut sim, tanya, building);
+    let arrival = sim
+        .infantry_per_cell_c4(tanya, &rules, None, &mut FrameEffects::default())
+        .unwrap();
+    assert!(arrival.returns);
+    let count = sim.module_triggers_mut().prepare_delivery(source);
+    let records = sim.module_triggers_mut().take(source, count);
+    let planted = records
+        .iter()
+        .find(|r| r.kind == EVENT_C4_PLANTED)
+        .expect("C4Planted record");
+    assert_eq!(
+        (planted.subject, planted.other, planted.house, planted.cell, planted.value, planted.value2),
+        (tanya as i64, building as i64, crate::sim::ext_state::house_ref(0), crate::sim::ext_modules::cell_ref(16, 10), 0, 0)
+    );
+    assert!(planted.id >= 0);
+    let delay = rules.c4_delay_frames();
+    let frame = sim.session.binary_frame();
+    sim.session.set_binary_frame_for_test(frame.wrapping_add(delay as u32 + 1));
+    let mut effects = FrameEffects::empty();
+    sim.tick_pending_building_detonation(building, &rules, None, &mut effects);
+    let count = sim.module_triggers_mut().prepare_delivery(source);
+    let records = sim.module_triggers_mut().take(source, count);
+    let exploded = records
+        .iter()
+        .find(|r| r.kind == EVENT_C4_EXPLODED)
+        .expect("C4Exploded record");
+    assert_eq!(
+        (exploded.subject, exploded.other, exploded.house, exploded.cell, exploded.value, exploded.value2),
+        (tanya as i64, building as i64, crate::sim::ext_state::house_ref(0), crate::sim::ext_modules::cell_ref(16, 10), 0, 0)
+    );
+    assert_eq!(exploded.id, planted.id);
+}

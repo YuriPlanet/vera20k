@@ -238,12 +238,23 @@ impl Simulation {
             }
             let (flash, fuse) = (rules.c4_flash_frames(), rules.c4_delay_frames());
             self.substrate.flash_building(building, flash, frame);
+            let planted_meta = self.errand_effect_meta(rules, id, building);
             if let Some(target) = self.substrate.entities.get_mut(building) {
                 let note = target.note_names();
                 target
                     .building
                     .pending_c4_detonation
                     .plant(frame as i32, fuse, id, note);
+            }
+            if let Some(meta) = planted_meta {
+                self.raise_errand_effect_event(
+                    rules,
+                    effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_PLANTED,
+                    id,
+                    building,
+                    meta,
+                );
             }
         }
         if let Some(infantry) = self.substrate.entities.get_mut(id) {

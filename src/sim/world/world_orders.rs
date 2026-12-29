@@ -1590,6 +1590,64 @@ impl Simulation {
                 == Some(EntryClickAction::Enter)
     }
 
+    /// Module-authenticated entry click projection for one non-human seat:
+    /// same non-human/non-player-control/non-defeated gate and module-house
+    /// ControlProjection as `module_mobile_entry_admitted`. Read-only preview;
+    /// execution receivers still decide. Used by StandardPlayer own grinder
+    /// admission and other own-seat entry queries.
+    pub(crate) fn module_seat_entry_action(
+        &self,
+        owner: InternedId,
+        actor: u64,
+        target: u64,
+        base: EntryBaseAction,
+        rules: &RuleSet,
+    ) -> Option<EntryClickAction> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.entry_click_action_with(&control, actor, target, base, rules)
+    }
+
+    /// Module-authenticated engineer building action for one non-human seat
+    /// (same gate and module-house ControlProjection as module_seat_entry_action).
+    /// Read-only admission preview; does not issue Capture or consume an actor.
+    pub(crate) fn module_seat_engineer_building_action(
+        &self,
+        owner: InternedId,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> Option<EngineerBuildingAction> {
+        let house = self.houses.get(&owner)?;
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return None;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.engineer_building_action_with(&control, actor_id, target_id, rules)
+    }
+
+    /// Module-authenticated infiltrator building action for one non-human seat.
+    /// Read-only admission preview; still requires the real Capture order.
+    pub(crate) fn module_seat_infiltrator_building_action(
+        &self,
+        owner: InternedId,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        let Some(house) = self.houses.get(&owner) else {
+            return false;
+        };
+        if house.is_human() || house.player_control() || house.is_defeated() {
+            return false;
+        }
+        let control = ControlProjection::for_module_house(&self.session, &self.houses, owner);
+        self.infiltrator_building_action_with(&control, actor_id, target_id, rules)
+    }
+
     pub fn entry_click_action_with(
         &self,
         control: &ControlProjection<'_>,
@@ -3845,6 +3903,9 @@ impl Simulation {
                     rules,
                     building_id,
                 );
+                // Engineer repair stops paid repair through `toggle_repair`;
+                // raise its exact `RepairToggled` transition immediately.
+                self.drain_repair_toggles(rules, frame_effects);
             } else if capturable {
                 //519F44 re-reads the Building Tag and raises Entered again;
                 //do not deduplicate the earlier519B53 call.519F4F then reads
@@ -4133,6 +4194,18 @@ impl Simulation {
                 );
             // The building's event 1 the plant left.
             self.apply_call_follow_ups(rules, frame_effects);
+            if planted
+                && let Some(meta) = self.errand_effect_meta(rules, infantry_id, building_id)
+            {
+                self.raise_errand_effect_event(
+                    rules,
+                    frame_effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_PLANTED,
+                    infantry_id,
+                    building_id,
+                    meta,
+                );
+            }
             planted
         };
         if consumed {
@@ -4253,6 +4326,9 @@ impl Simulation {
         if !pending.timer().expired(self.session.binary_frame() as i32) || health <= 0 {
             return;
         }
+        let c4_event = pending
+            .source_entity_id()
+            .and_then(|planter| self.errand_effect_meta(rules, planter, building_id).map(|meta| (planter, meta)));
 
         if bridge_hut {
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(
@@ -4263,6 +4339,16 @@ impl Simulation {
             );
             if let Some(hut) = self.substrate.entities.get_mut_if_object_alive(building_id) {
                 hut.building.pending_c4_detonation.cancel();
+            }
+            if let Some((planter, meta)) = c4_event {
+                self.raise_errand_effect_event(
+                    rules,
+                    frame_effects,
+                    vera20k_wasm_ext_abi::triggers::EVENT_C4_EXPLODED,
+                    planter,
+                    building_id,
+                    meta,
+                );
             }
             return;
         }
@@ -4289,6 +4375,16 @@ impl Simulation {
             )],
             frame_effects,
         );
+        if let Some((planter, meta)) = c4_event {
+            self.raise_errand_effect_event(
+                rules,
+                frame_effects,
+                vera20k_wasm_ext_abi::triggers::EVENT_C4_EXPLODED,
+                planter,
+                building_id,
+                meta,
+            );
+        }
     }
 }
 

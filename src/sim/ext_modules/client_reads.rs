@@ -129,6 +129,11 @@ pub(super) const SEEN_OBJECT: &[&str] = &[
     "TintIntensity",
     "LaserTrailType",
     "ImageOverride",
+    // Public object observations (StandardPlayer, and the same seen rule
+    // for a client): a visible enemy's currently selected weapon and its
+    // occupied building's reach.
+    "ActiveWeapon",
+    "OccupiedReach",
 ];
 pub(super) const SIM_OBJECT: &[&str] = &["Team", "Tag"];
 /// Projectile properties (appendix 7.4): `seen` and `sim`; the rest `own`.
@@ -431,6 +436,7 @@ impl ClientView<'_> {
             houses: self.runtime.simulation.houses(),
             resolved_terrain: self.runtime.simulation.resolved_terrain(),
             overlay_grid: self.runtime.simulation.overlay_grid(),
+            path_grid: self.runtime.simulation.path_grid(),
             zone_grid: self.runtime.simulation.zone_grid(),
             power_states: self.runtime.simulation.power_states(),
             super_weapons: self.runtime.simulation.super_weapons(),
@@ -469,6 +475,7 @@ impl ClientView<'_> {
             house: self.me().index,
             object: None,
             placing: None,
+            super_weapon: None,
         }
     }
 

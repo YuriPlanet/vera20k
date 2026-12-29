@@ -1913,7 +1913,7 @@ pub fn build_area_reach_cells(obj: &ObjectType) -> i32 {
     obj.adjacent.saturating_add(1).saturating_add(span)
 }
 
-fn cell_in_build_area_ring(
+pub(crate) fn cell_in_build_area_ring(
     placed: (u16, u16, u16, u16),
     provider_cell: (u16, u16),
     adjacent: i32,

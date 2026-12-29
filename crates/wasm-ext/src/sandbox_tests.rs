@@ -401,7 +401,7 @@ fn client_drag_properties_follow_the_turret_properties() {
     // Standard-player observation properties append without moving existing IDs.
     assert_eq!(crate::property_id("BuildCost"), Some(252));
     assert_eq!(crate::property_id("VisibleBombAttachment"), Some(253));
-    assert_eq!(crate::PROPERTIES.len(), 303);
+    assert_eq!(crate::PROPERTIES.len(), 318);
 }
 
 #[test]

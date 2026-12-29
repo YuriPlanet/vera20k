@@ -94,6 +94,15 @@ impl Reader<'_> {
                 continue;
             }
             let reference = id as i64;
+            // A seat gate lists only the projectiles it can see (own,
+            // allied or over a cell in current sight); the public projectile
+            // find must not enumerate hidden enemy bullets.
+            if self.gate.is_some_and(|gate| !gate.lists(reference)) {
+                if !page.skip(reference) {
+                    break;
+                }
+                continue;
+            }
             if page.found.len() == cap || !page.examine(reference, query) {
                 break;
             }

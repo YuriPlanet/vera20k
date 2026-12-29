@@ -511,6 +511,58 @@ pub fn can_target_house(
     }
 }
 
+/// Read-only estimate of one stock direct-centre area receiver. No RNG,
+/// event dispatch, HP mutation or simulation clone. Mirrors native
+/// `stock_strike_damage_on_building` (AP022 combat/mod.rs:211): stock
+/// non-Ares only, positive damage, live non-limbo Structure, resolved
+/// warhead, then the shared `ReceiveDamage` receiver. The caller must
+/// establish that the target occupies the actual strike cell and that the
+/// warning is legitimately observed. Extension shields/area hooks are not
+/// certified; returns `None` for unsupported/mod/unknown input.
+pub(crate) fn stock_strike_damage_on_building(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    target: u64,
+    damage: i32,
+    warhead: &str,
+) -> Option<i32> {
+    if rules.ares() || rules.ares_form() || cfg!(feature = "phobos") || damage <= 0 {
+        return None;
+    }
+    let entity = sim.entities().get(target)?;
+    if entity.category() != crate::map::entities::EntityCategory::Structure
+        || !sim.entities().is_alive(target)
+        || sim.entities().in_limbo(target)
+    {
+        return None;
+    }
+    // Stock-only guarantee: never let hidden Wasm module modifiers or Phobos
+    // AttachEffect armor stages affect this prediction (the receiver would
+    // otherwise fold them into the defence divisors). Unsupported => None.
+    if entity.module_terms().is_some() || entity.phobos_armor_multiplier() != 1.0 {
+        return None;
+    }
+    let id = sim.interner().get(warhead)?;
+    let event = EntityDamageEvent::area(target, damage, 0, RAD_NO_ATTACKER, None, id);
+    let predicted = receiver_call::resolve_receive_damage(
+        &event,
+        sim.entities(),
+        rules,
+        sim.interner(),
+        sim.houses(),
+        sim.house_alliances(),
+        sim.session().no_damage(),
+        sim.session().tick(),
+        sim.resolved_terrain(),
+        None,
+    )?;
+    Some(if predicted.outcome.apply_object_damage {
+        predicted.outcome.hp_delta.max(0)
+    } else {
+        0
+    })
+}
+
 /// Preview a single receiver packet without mutating health or firing callbacks.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_packet(

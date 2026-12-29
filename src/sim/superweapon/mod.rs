@@ -151,6 +151,7 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits, NativeF64Bits};
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
+pub(crate) use protect::techno_affected;
 pub(crate) use targeting::ares_house_relation;
 #[cfg(any(test, feature = "test-support"))]
 pub use targeting::super_weapon_target_check;
@@ -1174,6 +1175,12 @@ impl SuperWeaponInstance {
     /// `SuperClass+0x62`, the Chronosphere's source cell.
     pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
+    }
+
+    /// Install a fixture source cell for ChronoSourceCell tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_chrono_cell_for_test(&mut self, cell: (u16, u16)) {
+        self.chrono_cell = cell;
     }
 
     /// `SuperClass+0x68`, the ChronoPlacement anim the Super holds.

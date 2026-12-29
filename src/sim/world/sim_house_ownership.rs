@@ -964,6 +964,11 @@ impl Simulation {
             rules,
             effects,
         );
+        let repair_before = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| entity.building.repairing.is_on());
         apply_owner_swap_and_house_counters(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -989,6 +994,18 @@ impl Simulation {
             rules,
             mind_control,
         );
+        // `BuildingClass::ChangeOwner` stops the repair byte silently
+        // (`+0x6E8 = 0`, 0x00448CE8). Raise the exact own/seat event when the
+        // owner swap actually switched it off (new owner at the write).
+        if repair_before {
+            self.raise_repair_toggled(
+                rules,
+                effects,
+                stable_id,
+                true,
+                crate::sim::production::RepairToggleSource::Capture as i64,
+            );
+        }
         self.finish_owner_change_tail(
             stable_id,
             old_owner,
