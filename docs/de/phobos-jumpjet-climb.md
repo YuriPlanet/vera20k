@@ -121,6 +121,9 @@ der Abschnitt fehlt. `Crash` und `NoWobbles` sind neue Labels, die das Original
 dort nie las, und `RotateOnCrash` sowie `AllowLayerDeviation` speisen die beiden
 Typ-Flags.
 
+Mit aktivem Phobos schaukelt ein Jumpjet unter EMP oder ohne sein
+Energiegebäude nicht mehr, wie mit `JumpjetNoWobbles=yes` (`0x0054D208`).
+
 Der Abschnitt prägt die Typvorgaben nur, wenn der Phobos-Schalter der Partie
 an ist. Bei ausgeschaltetem Schalter gelten gamemd-Konstruktorwerte; ein
 geändertes `[JumpjetControls]` ändert nur den separat gelesenen

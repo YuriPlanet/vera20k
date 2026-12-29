@@ -112,6 +112,9 @@ section is absent. `Crash` and `NoWobbles` are new labels the original never
 read there, and `RotateOnCrash` and `AllowLayerDeviation` feed the two type
 flags.
 
+With Phobos on, a Jumpjet under EMP or offline for want of its powering
+building stops bobbing, as with `JumpjetNoWobbles=yes` (`0x0054D208`).
+
 The section seeds type defaults only when the game's Phobos switch is on. With
 the switch off, gamemd's constructor seeds stay in force and an edited
 `[JumpjetControls]` changes only the separate stock `CruiseHeight` display

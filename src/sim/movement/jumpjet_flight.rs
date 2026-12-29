@@ -646,6 +646,9 @@ pub trait JumpjetFlightHost {
     // Seams the crash adds.
     /// Owner `+0x425`, the latch `FootClass::Crash @ 0x004DEBB0` raises.
     fn crashing(&self) -> bool;
+    /// Whether the owner is offline for want of its powering building or
+    /// under EMP.
+    fn owner_shut_down(&self) -> bool;
     /// Opt in only for a released lift still waiting for the crash latch.
     fn fix_stalled_drop(&self) -> bool {
         false
@@ -1033,7 +1036,10 @@ pub fn update_coordinates_and_altitude(
         && native_cell(destination[1]) == native_cell(location[1]);
 
     // Hover bob 0x0054D1FB..D23A, then the bobbed target height.
-    let bob = if hold_or_translate && !params.no_wobbles {
+    // Phobos `JumpjetLocomotionClass_MovementAI_EMPWobble` (`0x0054D208`)
+    // joins the `JumpjetNoWobbles=` arm, which also clears the phase.
+    let still = params.no_wobbles || (host.phobos() && host.owner_shut_down());
+    let bob = if hold_or_translate && !still {
         let step = X87Chop53::div(double(FIFTEEN), single(params.wobbles_bits))
             .and_then(|period| X87Chop53::div(double(TWO_PI), period))
             .unwrap_or_else(|_| zero());
@@ -2100,6 +2106,7 @@ mod tests {
         predict_height: bool,
         /// `[General] JumpjetClimbWithoutCutOut=`.
         without_cutout: bool,
+        shut_down: bool,
     }
 
     impl FixtureHost<'_> {
@@ -2319,6 +2326,9 @@ mod tests {
         fn crashing(&self) -> bool {
             false
         }
+        fn owner_shut_down(&self) -> bool {
+            self.shut_down
+        }
         fn in_bounds(&self, _cell: (i16, i16)) -> bool {
             true
         }
@@ -2433,6 +2443,7 @@ mod tests {
                 phobos: false,
                 predict_height: false,
                 without_cutout: false,
+                shut_down: false,
             };
             let expected = row["output"]["frames"].as_array().expect("frames");
             let mut phase = STATE_TRANSLATE;
@@ -2817,6 +2828,9 @@ mod tests {
             }
             self.landing_latched = false;
             true
+        }
+        fn owner_shut_down(&self) -> bool {
+            false
         }
         fn crashing(&self) -> bool {
             self.crashing
@@ -3365,6 +3379,7 @@ mod tests {
             phobos: false,
             predict_height: false,
             without_cutout: false,
+            shut_down: false,
         }
     }
 
@@ -3499,6 +3514,38 @@ mod tests {
             "the predicted 832-lepton cell should be climbed before arrival, got {}",
             host.location[2]
         );
+    }
+
+    /// Phobos `EMPWobble`: a shut-down owner takes the `JumpjetNoWobbles=`
+    /// arm, holding the bare target height and restarting the bob from zero.
+    #[test]
+    fn phobos_stops_the_bob_of_a_shut_down_jumpjet() {
+        for (phobos, shut_down, stopped) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let mut params = JumpjetFlightParams::default();
+            params.wobbles_bits = 0.15_f32.to_bits();
+            let mut host = edge_host(TrigTable::embedded(), vec![], vec![]);
+            host.phobos = phobos;
+            host.shut_down = shut_down;
+            let mut flight = eastbound_flight(0.0);
+            flight.bob_phase_bits = 0.5_f64.to_bits();
+            update_coordinates_and_altitude(
+                STATE_HOLD,
+                [896, 896, 0],
+                true,
+                &params,
+                &mut flight,
+                &mut host,
+            );
+            assert_eq!(
+                flight.bob_phase_bits == 0,
+                stopped,
+                "Phobos {phobos}, shut down {shut_down}"
+            );
+        }
     }
 
     /// Without the switch the same map keeps the one-cell reference and the

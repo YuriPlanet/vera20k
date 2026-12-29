@@ -101,6 +101,9 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 构造器自身值。`Crash` 和 `NoWobbles` 是原版从未在此读取的新标签，
 `RotateOnCrash` 和 `AllowLayerDeviation` 则供给两个类型标志。
 
+Phobos 开启时，受 EMP 影响或因缺少供能建筑而停机的 Jumpjet 不再上下浮动，
+等同于 `JumpjetNoWobbles=yes`（`0x0054D208`）。
+
 只有游戏的 Phobos 开关打开时，该段才作为类型默认值。开关关闭时，gamemd 的
 构造器种子继续生效；修改过的 `[JumpjetControls]` 只影响原版单独读取的
 `CruiseHeight` 显示阈值。
