@@ -9,6 +9,8 @@ pub(crate) use vera20k_app_match::app::match_runtime::{
 };
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_match::app::match_runtime::spatial_connection;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) use vera20k_app_match::app::match_runtime::spatial_io;
 
 mod frame_effects;
 pub(crate) mod narrative_driver;
