@@ -459,6 +459,36 @@ fn fourth_side_gets_its_sidebar_without_ares() {
     assert_eq!(super::ares_sidebar_config(&rules, 0), None);
 }
 
+/// One Ares key in a map turns Ares on without `ares.mix`, so no side's sidebar
+/// data is read. The first three sides draw the stock sidebar; asking for MIX
+/// index 0 instead failed the match load.
+#[test]
+fn a_map_key_alone_keeps_the_stock_sidebar() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[Sides]\nGDI=x\nNod=x\nThirdSide=x\nCivilian=x\nMutant=x\n\
+         [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[GUN]\nProjectileRange=8\n"),
+    );
+    let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert!(rules.ares());
+    for side in 0..3 {
+        assert_eq!(super::ares_sidebar_config(&rules, side), None, "{side}");
+    }
+    for side in 3..5 {
+        assert_eq!(
+            super::ares_sidebar_config(&rules, side),
+            Some((1, false)),
+            "{side}"
+        );
+    }
+}
+
 #[test]
 fn chrome_shelves_stay_within_8192_when_vertical_strip_would_overflow() {
     // Representative mix of 157 sidebar chrome pieces (including large panels
