@@ -1805,8 +1805,8 @@ pub use lobby::{
 };
 pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
-    install_online_transport, leave_failed_start, mark_online_restore, online_peer_round_trips,
-    online_restore, renew_online_relay,
+    install_online_transport, leave_closed_start, leave_failed_start, mark_online_restore,
+    online_peer_round_trips, online_restore, online_start_pending, renew_online_relay,
 };
 pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,
