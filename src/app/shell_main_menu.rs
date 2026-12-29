@@ -147,7 +147,7 @@ pub fn shell_error_card(
             let advice = match files.copy_game_to() {
                 Some(folder) => tr_fill(
                     "VERA:GameFilesAdviceCopy",
-                    &[("own_folder", &folder.display()), ("config", &config)],
+                    &[("own_folder", &folder.display())],
                 ),
                 None => tr_fill(
                     match windows {
@@ -1368,7 +1368,8 @@ mod status_error_tests {
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
-        assert!(text.contains("Copy vera20k.exe"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
+        assert!(text.contains("Or copy vera20k.exe"), "{text}");
 
         files.own_game_folder = Some("~/.local/share/VERA20k/ra2".into());
         let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
@@ -1377,7 +1378,7 @@ mod status_error_tests {
             text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
             "{text}"
         );
-        assert!(text.contains("VERA20k/VERA.INI"), "{text}");
+        assert!(text.contains("Change Game Folder"), "{text}");
     }
 
     #[test]

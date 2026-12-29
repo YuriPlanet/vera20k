@@ -1316,7 +1316,7 @@ pub(crate) fn notify_anim_pointer_expired(
         // A held Anim cannot be a Techno/terrain target or firer. The
         // expired RTTI is Anim4, so the Scalable Bullet arm stays off.
         projectiles
-            .pointer_expired(id, expired_id, ProjectileTarget::None, false)
+            .pointer_expired(id, expired_id, ProjectileTarget::None, false, false)
             .expect("indexed Bullet remains stored during Anim expiry");
     }
 }
@@ -2014,6 +2014,7 @@ impl Simulation {
                         expired_id,
                         projectile_replacement_target,
                         scalable_expiry_pending,
+                        context.rules().phobos() && control == PointerExpiryControl::DetachAll,
                     )
                     .expect("present Bullet subscriber");
                 scalable_expiry_pending = remaining;

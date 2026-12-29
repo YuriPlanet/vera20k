@@ -60,6 +60,10 @@ pub(crate) struct AppState {
     pub(crate) random: crate::app::process_random::ProcessRandom,
     /// The start-up splash and intro, and the status card.
     pub(crate) startup: crate::app::startup::Startup,
+    /// Desktop's own modal window for startup recovery/errors: drawn outside
+    /// the game window with the same GPU device; absent on mobile/browser.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) startup_popup: crate::app::startup_popup::StartupPopup,
     /// The process's exit while it waits on the network.
     pub(crate) exit: crate::app::process_exit::ProcessExit,
     /// What the process does about a lost graphics device.

@@ -708,6 +708,10 @@ impl Simulation {
                 // object pass; a limboed Ares initial payload is absent from
                 // the live walk, so this sweep is its only AutoDeath visit.
                 self.update_auto_death_objects_in_limbo(rules, effects);
+                if !self.map.ice_charges.is_empty() {
+                    frame.bridge_state_changed |=
+                        self.tick_ice_charges(rules, overlay_registry, effects);
+                }
                 Self::bomb_list_update(
                     &self.interner,
                     &mut self.substrate,

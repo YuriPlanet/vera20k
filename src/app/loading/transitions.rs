@@ -512,7 +512,7 @@ pub(crate) fn build_beacon_art(
         &match_state.sim_runtime,
         rules,
     );
-    let beacon_ares = rules.is_some_and(|rules| rules.ares());
+    let sidebar = match_state.match_presentation.atlases().sidebar_chrome();
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -540,7 +540,7 @@ pub(crate) fn build_beacon_art(
             &renderer.batch_renderer,
             assets,
             beacon_side,
-            beacon_ares,
+            sidebar,
             unit_palette.as_ref(),
             &ramps,
             crate::render::interface_picture::PictureSizes::Art(runtime.resources.rules.art()),

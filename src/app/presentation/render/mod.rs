@@ -2131,6 +2131,7 @@ fn upload_to_gpu(
     }
 
     // UI overlays
+    pool.upload("ice_charge_clocks", &ui.ice_charge_clocks);
     for (house, beacons) in ui.beacons.iter().enumerate() {
         pool.upload_page("beacons", house, beacons);
     }
