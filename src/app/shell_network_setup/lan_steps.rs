@@ -27,6 +27,61 @@ use crate::sim::world::Simulation;
 use crate::ui::shell::in_game_options_state::InGameOptionsState;
 use crate::util::config::GameConfig;
 
+/// Typed error carrying the user-facing refusal text from [`recheck_lan`] so
+/// map-transfer error handlers surface the compatibility reason instead of a
+/// generic scenario-not-found handoff error.
+#[derive(Debug)]
+pub struct LanAgreementMismatchNotice(pub String);
+
+impl std::fmt::Display for LanAgreementMismatchNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LanAgreementMismatchNotice {}
+
+/// Compare the host's Multi-Mod load order against the local Multi-Mod stack
+/// and return a clear room-chat system notice when they differ.
+pub fn mod_order_mismatch_message(
+    host_order: Option<&[String]>,
+    local_order: &[String],
+) -> Option<String> {
+    let host = host_order.unwrap_or(&[]);
+    if host.len() == local_order.len()
+        && host
+            .iter()
+            .zip(local_order.iter())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    {
+        return None;
+    }
+    let fmt_list = |list: &[String]| -> String {
+        if list.is_empty() {
+            "none".to_owned()
+        } else {
+            list.join(" -> ")
+        }
+    };
+    let mut host_sorted: Vec<String> = host.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut local_sorted: Vec<String> = local_order.iter().map(|s| s.to_ascii_lowercase()).collect();
+    host_sorted.sort();
+    local_sorted.sort();
+    if host_sorted == local_sorted {
+        Some(format!(
+            "Mod load order differs from host. Host: {}. Yours: {}. Match the Multi-Mod order in Mods and restart.",
+            fmt_list(host),
+            fmt_list(local_order),
+        ))
+    } else {
+        Some(format!(
+            "Enabled mods differ from host. Host: {}. Yours: {}.",
+            fmt_list(host),
+            fmt_list(local_order),
+        ))
+    }
+}
+
 /// Why a LAN guest's agreement recheck failed.
 pub enum LanRecheckError {
     /// The host's agreement is not admitted.
@@ -63,11 +118,24 @@ pub fn recheck_lan(
         error,
     })?;
     if expected != actual {
+        log::warn!(
+            "LAN selected-mode agreement mismatch: expected={} (version={}), actual={} (version={})",
+            expected.rules_digest,
+            expected.version,
+            actual.rules_digest,
+            actual.version,
+        );
+        agreement::log_rules_parts(session, process_assets);
+        let host_mod_order = service
+            .received_options_for_current_scope()
+            .and_then(|o| o.host_mod_order.as_deref());
+        let message = mod_order_mismatch_message(host_mod_order, mods.active_multi())
+            .unwrap_or_else(|| agreement::rules_differ_text(mods, process_assets));
         // VERA: say what this game changes. The build is the same: the join
         // refuses another, and so does `options::admit_host_room`.
         return Err(LanRecheckError::Refused {
-            message: agreement::rules_differ_text(mods, process_assets),
-            error: anyhow!("LAN selected-mode agreement mismatch"),
+            message: message.clone(),
+            error: LanAgreementMismatchNotice(message).into(),
         });
     }
     Ok(())
@@ -204,6 +272,10 @@ pub fn publish_lan_options(
     };
     let service = lan_service.as_ref().expect("LAN visit");
     let admissions = build_extended_admissions(service, session);
+    let host_mod_order = {
+        let order = service.local_mod_order();
+        (!order.is_empty()).then(|| order.to_vec())
+    };
     let payload = serde_json::to_vec(&ExtendedOptions {
         host_inis,
         agreement: agreement.clone(),
@@ -215,6 +287,7 @@ pub fn publish_lan_options(
             .as_ref()
             .filter(|protocol| !protocol.auto_ready())
             .map(|_| false),
+        host_mod_order,
     })?;
     let admitted = queue_payload(
         lan_service.as_mut(),
@@ -528,4 +601,37 @@ fn go_queued(protocol: &mut Option<NetworkSetupProtocol>) -> Result<()> {
         crate::app::match_runtime::frame_pacer::wall_clock_ms(),
     );
     super::mark_lan_go_packets_queued(protocol, now)
+}
+
+#[cfg(all(test, tests_app_online))]
+mod mod_order_notice_tests {
+    use super::mod_order_mismatch_message;
+
+    #[test]
+    fn matching_order_is_case_insensitive_and_silent() {
+        let host = vec!["dogs-of-war".into(), "Tailcat".into()];
+        let local = vec!["Dogs-Of-War".into(), "tailcat".into()];
+        assert_eq!(mod_order_mismatch_message(Some(&host), &local), None);
+        assert_eq!(mod_order_mismatch_message(None, &[]), None);
+    }
+
+    #[test]
+    fn swapped_order_reports_load_order_mismatch() {
+        let host = vec!["dogs-of-war".into(), "deezire20K".into(), "tailcat".into()];
+        let local = vec!["deezire20K".into(), "dogs-of-war".into(), "tailcat".into()];
+        let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
+        assert!(msg.contains("Mod load order differs from host"));
+        assert!(msg.contains("Host: dogs-of-war -> deezire20K -> tailcat"));
+        assert!(msg.contains("Yours: deezire20K -> dogs-of-war -> tailcat"));
+    }
+
+    #[test]
+    fn different_mod_set_reports_enabled_mods_differ() {
+        let host = vec!["dogs-of-war".into(), "tailcat".into()];
+        let local = vec!["tailcat".into()];
+        let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
+        assert!(msg.contains("Enabled mods differ from host"));
+        assert!(msg.contains("Host: dogs-of-war -> tailcat"));
+        assert!(msg.contains("Yours: tailcat"));
+    }
 }

@@ -40,26 +40,39 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat and fail the GO handoff.
+/// Say why in the dialog's chat and fail the GO handoff with that exact message.
 pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
-    let session_mode = state.match_state.session_mode();
-    let mut targets = state.frontend.chat_targets();
-    crate::app::shell_lan::append_chat(
-        &state.renderer,
-        &mut targets,
+    let should_append = state
+        .match_state
+        .lan_service
+        .as_mut()
+        .is_none_or(|service| service.remember_mod_mismatch_notice(message));
+    if should_append {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: message.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
+    let external = crate::app::shell_network_setup::fail_go_handoff_with_message(
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
         &mut state.dialogs,
-        &state.shell_layout,
-        &state.match_state.session,
-        session_mode,
-        crate::ui::lan_shell::LanChatLine {
-            text: message.encode_utf16().collect(),
-            color: u32::MAX,
-        },
+        &state.strings,
+        message.to_owned(),
     );
-    crate::app::online_driver::setup::fail_go(
-        state,
-        crate::app::shell_network_setup::GoFailure::Handoff,
-    );
+    if external {
+        App::fail_external_launch(state, message);
+    }
 }
 
 /// Recheck the agreement with the host; a refusal says why and fails GO.

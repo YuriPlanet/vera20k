@@ -217,6 +217,11 @@ pub struct LanService {
     /// Optional share address published by an active `[NetTransport]` mod
     /// (overrides the probed local LAN IP when present).
     transport_share_address: Option<String>,
+    /// Ordered Multi-Mod folder list active on this process (published in host
+    /// `ExtendedOptions` so guests can detect mod-order mismatches directly).
+    local_mod_order: Vec<String>,
+    /// Last mod-order mismatch notice surfaced in room chat (deduplicates revisions).
+    last_mod_mismatch_announced: Option<String>,
     /// Active pluggable Wasm `[NetTransport]` worker and channel bridge.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     net_transport: Option<NetTransportRuntime>,
@@ -320,6 +325,8 @@ impl LanService {
             force_query: false,
             deferred_setup: Default::default(),
             transport_share_address: None,
+            local_mod_order: Vec::new(),
+            last_mod_mismatch_announced: None,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             net_transport: None,
             kept_out: Vec::new(),
@@ -416,6 +423,22 @@ impl LanService {
             pending_notices: VecDeque::new(),
         });
         Ok(())
+    }
+
+    pub fn set_local_mod_order(&mut self, order: Vec<String>) {
+        self.local_mod_order = order;
+    }
+
+    pub fn local_mod_order(&self) -> &[String] {
+        &self.local_mod_order
+    }
+
+    pub fn remember_mod_mismatch_notice(&mut self, notice: &str) -> bool {
+        if self.last_mod_mismatch_announced.as_deref() == Some(notice) {
+            return false;
+        }
+        self.last_mod_mismatch_announced = Some(notice.to_owned());
+        true
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -1461,6 +1484,7 @@ impl LanService {
         self.automation_consent = Default::default();
         self.setup_agreement = None;
         self.received_options = None;
+        self.last_mod_mismatch_announced = None;
         self.join_nonce = None;
         self.admission_nonce = None;
         self.pending_admissions.clear();

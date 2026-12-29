@@ -771,6 +771,7 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
                 room: options::projected_room(&host_session, 1).unwrap(),
             },
             auto_ready: None,
+            host_mod_order: None,
         },
     });
     assert!(
