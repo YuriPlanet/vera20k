@@ -76,6 +76,15 @@ reference height from `CellClass::GetGroundHeight` rather than the building
 top. The unit then flies through the building's upper floors instead of over
 it, which can look like clipping.
 
+## First take-off
+
+With Phobos on, a Jumpjet that enters the map gives its flight heading the
+direction its body already faces (`0x007ECDB8`), so it takes off that way. The
+original starts every flight heading at east and turns the body there on the
+first take-off. It shows on flying infantry from a Barracks and on Jumpjets that
+a map places facing another way; a War Factory always sends its units out facing
+east.
+
 ## Crash rotation and layer
 
 `JumpjetRotateOnCrash=yes` is the stock behaviour: State 5 adds `0x2D00` to the

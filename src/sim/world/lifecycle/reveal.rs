@@ -616,6 +616,21 @@ impl Simulation {
                 LifecycleTestEvent::UnlimboBodyFacingSnapped,
             );
         }
+        // Phobos `JumpjetLocomotionClass_Unlimbo`: Foot::Unlimbo calls the
+        // locomotor's Unlimbo (`0x004D71A9`) once Techno's has succeeded.
+        // Natively that slot is empty and the locomotor keeps its link-time
+        // east. Nothing between the body snap and that call turns the body.
+        if context.rules().phobos()
+            && let Some(body) = self.substrate.entities.body_facing(stable_id)
+            && let Some(jumpjet) = self
+                .substrate
+                .entities
+                .get_mut(stable_id)
+                .and_then(|entity| entity.locomotor.as_mut())
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+        {
+            jumpjet.take_body_facing(body, self.session.binary_frame());
+        }
         // The barrel elevation writes follow the body snap (`0x006F6DC3`).
         if techno_alive_on_entry {
             Self::unlimbo_barrel_elevation(

@@ -82,6 +82,15 @@ ursprüngliche Referenzhöhe an `CellClass::GetGroundHeight` statt am Gebäudeda
 Die Einheit fliegt dann durch die oberen Gebäudestockwerke statt darüber,
 was wie ein Clipping aussehen kann.
 
+## Erster Start
+
+Mit aktivem Phobos übernimmt ein Jumpjet beim Betreten der Karte die Richtung
+seines Rumpfs als Flugrichtung (`0x007ECDB8`) und hebt in dieser Richtung ab.
+Im Original beginnt jede Flugrichtung im Osten; beim ersten Start dreht der
+Rumpf dorthin. Sichtbar ist das bei fliegender Infanterie aus der Kaserne und bei
+Jumpjets, die eine Karte in anderer Richtung platziert; eine Waffenfabrik
+schickt ihre Einheiten immer nach Osten hinaus.
+
 ## Absturzrotation und Ebene
 
 `JumpjetRotateOnCrash=yes` ist das ursprüngliche Verhalten: State 5 addiert
