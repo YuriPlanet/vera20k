@@ -140,6 +140,7 @@ fn unlimbo_z(
     use crate::sim::movement::ground_pose::ground_surface_z_at;
 
     let xy = crate::sim::movement::ground_pose::position_world_xy(&position);
+    let in_tube = entities.active_tube(stable_id).is_some();
     let (entity, status) = entities.get_with_status(stable_id)?;
     if entity.is_falling_down() {
         // Paradrop's Unlimbo coordinate is the drop coordinate, which
@@ -149,7 +150,7 @@ fn unlimbo_z(
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
     }
-    if entity.active_tube().is_some() {
+    if in_tube {
         return None;
     }
     let aircraft_type = (entity.category().is_aircraft())

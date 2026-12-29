@@ -144,6 +144,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
+- Trigger-Aktion 506: Ein Kartentrigger löst eine Superwaffe an einem Wegpunkt aus, auch für ein Haus, das sie nicht besitzt. Die Parameter sind die Nummer der Superwaffe, das Haus (`-1` ein zufälliger Spieler, `-2` das neutrale Haus, `-3` ein zufälliger menschlicher Spieler) und der Wegpunkt
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` für kriechende und nicht kriechende Infanterie)
 - [Sekundärfeuer-Sequenzen nur an Land](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` hält `SecondaryFire`/`SecondaryProne` vom Wasser)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` für jeden Gebäudetyp)
@@ -169,12 +170,14 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Überrollneigung und -verlangsamung](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` und `SkipCrushSlowdown`)
 - [Airburst, Splits und Shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` und `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` pro Sprengkopf und weltweit)
+- U-Boote, Delfine und Riesenkraken tauchen auch während eines Angriffs wieder ab: Eine Waffe mit `DecloakToFire=no` hält den Schützen weder beim Nachladen noch durch ein Ziel in Reichweite sichtbar. Das Boomer-U-Boot tut das mit seinen Torpedos. Ein Geschoss im Flug zählt weiter für einen Schützen, der sich inzwischen tarnt
 - [Screen-Shake nur lokal](phobos-local-screen-shake.md) (`ShakeIsLocal` pro Sprengkopf und weltweit)
 - [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
 - [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
 - [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
+- [Chrono-Legionäre in einer Kampffestung](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` reicht bis zum Rand eines Gebäudes statt bis zu seiner Mitte und lässt die Höhe außer Acht)
 - [Frachtflugzeug-Flag](phobos-is-a-loaner.md) (`IsALoaner` pro AircraftType ersetzt die Originalentscheidung bei UnLimbo)
 - [Airstrike flare](phobos-airstrike-flare.md) (`LaserTargetColor` und `AirstrikeLineColor` pro TechnoType und die Zeilentiefenkorrektur)
 - [AttachEffect](phobos-attach-effect.md) (`[AttachEffectTypes]` Katalog, Sprengkopf- und TechnoType-Anhängelisten, Stat-Multiplikatoren, Tönung, Ablegebedingungen, Waffen ablaufen/vergelten/reflektieren und die waffenseitigen Tore)

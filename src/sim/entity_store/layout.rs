@@ -11,6 +11,7 @@ use super::{Columns, EntityStore, GameEntity, HotRow};
 use crate::sim::combat::BerserkState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
+use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::util::sparse::Sparse;
 
 impl Columns {
@@ -25,6 +26,8 @@ impl Columns {
         self.voxel_recoil.reserve(additional);
         self.rocking.reserve(additional);
         self.berserk.reserve(additional);
+        self.low_bridge_tube_state.reserve(additional);
+        self.gattling.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -38,6 +41,8 @@ impl Columns {
         voxel_recoil: Option<Box<VoxelRecoil>>,
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
         berserk: BerserkState,
+        low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
+        gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -57,6 +62,8 @@ impl Columns {
         edit.write(&mut self.voxel_recoil, voxel_recoil);
         edit.write(&mut self.rocking, rocking);
         edit.write(&mut self.berserk, berserk);
+        edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
+        edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -84,6 +91,8 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
+        // No construction installs gattling; a fresh actor reads
+        // the sparse default.
         let (index, changed_owner) = self.cols.put(
             id,
             entity,
@@ -92,6 +101,8 @@ impl EntityStore {
             voxel_recoil,
             None,
             BerserkState::CALM,
+            None,
+            Sparse::EMPTY,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -125,6 +136,12 @@ impl EntityStore {
         // Reset berserk before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored berserk state.
         cols.berserk[slot] = BerserkState::CALM;
+        // Reset low-bridge tube state before any compaction can shift
+        // the hole, so a deferred hole never resurrects a stored state.
+        let _ = std::mem::replace(&mut cols.low_bridge_tube_state[slot], None);
+        // Reset gattling before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -152,6 +169,9 @@ impl EntityStore {
             cols.voxel_recoil[dest] = std::mem::take(&mut cols.voxel_recoil[src]);
             cols.rocking[dest] = std::mem::take(&mut cols.rocking[src]);
             cols.berserk[dest] = std::mem::take(&mut cols.berserk[src]);
+            cols.low_bridge_tube_state[dest] =
+                std::mem::take(&mut cols.low_bridge_tube_state[src]);
+            cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -164,6 +184,8 @@ impl EntityStore {
         cols.voxel_recoil.truncate(kept);
         cols.rocking.truncate(kept);
         cols.berserk.truncate(kept);
+        cols.low_bridge_tube_state.truncate(kept);
+        cols.gattling.truncate(kept);
     }
 }
 
@@ -187,6 +209,8 @@ impl serde::Serialize for EntityStore {
                     self.voxel_recoil_slot_at(slot).as_deref(),
                     self.rocking_at(slot),
                     self.berserk_at(slot),
+                    self.low_bridge_tube_slot_at(slot).as_deref(),
+                    self.gattling_sparse_at(slot),
                 ),
             )?;
         }
@@ -200,7 +224,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk) =
+            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling) =
                 wire.into_parts();
             store.cols.put(
                 id,
@@ -210,6 +234,8 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 voxel_recoil,
                 rocking,
                 berserk,
+                low_bridge_tube_state,
+                gattling,
             );
         }
         Ok(store)

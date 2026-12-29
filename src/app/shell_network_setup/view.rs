@@ -69,6 +69,7 @@ pub fn choice(
         SkirmishComboItem::SeatAction { action, .. } => action.code(),
         SkirmishComboItem::ProfileChoice(_)
         | SkirmishComboItem::CustomizeProfiles
+        | SkirmishComboItem::CopilotAutomation(_)
         | SkirmishComboItem::CopilotOff
         | SkirmishComboItem::CopilotChoice(_) => -1,
     };

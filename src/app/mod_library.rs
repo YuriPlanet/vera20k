@@ -17,7 +17,7 @@ use anyhow::Context;
 use crate::app::lobby_http::Catalog;
 use crate::app::mods::Listed;
 use crate::app::worker::Phase;
-use crate::util::mod_library::{LibraryMod, read_catalog};
+use crate::util::mod_library::{LibraryMod, PackageKind, read_catalog};
 use crate::util::time::{Duration, Instant};
 use crate::util::version::{GAME_VERSION, compare_versions, version_serves};
 
@@ -72,6 +72,8 @@ impl Standing {
 pub struct ModLibrary {
     phase: Phase<Vec<LibraryMod>>,
     mods: Vec<LibraryMod>,
+    bots: Vec<String>,
+    copilots: Vec<String>,
     open: bool,
     /// The folder last installed from here, which the Mods page then picks.
     added: Option<String>,
@@ -96,6 +98,47 @@ impl ModLibrary {
 
     pub fn mods(&self) -> &[LibraryMod] {
         &self.mods
+    }
+
+    pub fn refresh_modules(&mut self, settings: &Path) {
+        self.bots = crate::bot_files::list_wasm_files_in_dir(&settings.join("Bots"));
+        self.copilots = crate::bot_files::list_wasm_files_in_dir(&settings.join("Copilots"));
+    }
+
+    pub fn standing(&self, offered: &LibraryMod, installed: &[Listed]) -> Standing {
+        let files = match offered.kind {
+            PackageKind::Mod => return Standing::of(offered, installed),
+            PackageKind::Bot => &self.bots,
+            PackageKind::Copilot => &self.copilots,
+        };
+        let mut older = false;
+        for file in files {
+            let Some((name, version)) = file
+                .get(..file.len().saturating_sub(5))
+                .and_then(|stem| stem.rsplit_once(' '))
+            else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case(&offered.name)
+                && let Some(order) = compare_versions(version, &offered.version)
+            {
+                if order.is_ge() {
+                    return Standing::Installed;
+                }
+                older = true;
+            }
+        }
+        if offered
+            .needs
+            .as_deref()
+            .is_some_and(|v| !version_serves(GAME_VERSION, v))
+        {
+            Standing::Unplayable
+        } else if older {
+            Standing::Newer
+        } else {
+            Standing::Available
+        }
     }
 
     pub fn set_added(&mut self, folder: String) {
@@ -140,6 +183,7 @@ impl ModLibrary {
             Some(Ok(mods)) => {
                 log::info!("The mod library lists {} mods", mods.len());
                 self.mods = mods;
+                self.refresh_modules(cache);
             }
             Some(Err(error)) => log::info!("The mod library is unavailable: {error:#}"),
             None => return false,
@@ -204,6 +248,7 @@ mod tests {
 
     fn offered(version: &str, needs: Option<&str>) -> LibraryMod {
         LibraryMod {
+            kind: PackageKind::Mod,
             name: "Snow Rhino".into(),
             version: version.into(),
             author: None,
@@ -215,6 +260,28 @@ mod tests {
             byte_length: 1,
             installed_length: 1,
         }
+    }
+
+    #[test]
+    fn version_status_is_separate_for_mods_bots_and_copilots() {
+        let mut library = ModLibrary::default();
+        let mut item = offered("1.2", None);
+        item.kind = PackageKind::Bot;
+        item.file_name = "Snow Rhino 1.2.wasm".into();
+        let mods = [Listed::for_test("Snow Rhino", "2.0")];
+        assert_eq!(library.standing(&item, &mods), Standing::Available);
+        library.bots.push("snow rhino 1.1.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Newer);
+        item.kind = PackageKind::Copilot;
+        assert_eq!(library.standing(&item, &mods), Standing::Available);
+        library.copilots.push("Snow Rhino 1.2.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Installed);
+        item.kind = PackageKind::Bot;
+        item.needs = Some("999.0.0".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Unplayable);
+        item.needs = None;
+        library.bots.push("Snow Rhino 1.10.wasm".into());
+        assert_eq!(library.standing(&item, &mods), Standing::Installed);
     }
 
     #[test]

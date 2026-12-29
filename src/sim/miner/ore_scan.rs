@@ -889,6 +889,7 @@ pub(crate) fn harvest_reach(
     rules: &RuleSet,
     id: u64,
 ) -> Option<HarvestReach> {
+    let in_tube = entities.active_tube(id).is_some();
     let (entity, status) = entities.get_with_status(id)?;
     // `CDQ; AND EDX,0xFF; ADD; SAR 8` (`0x004DCF3E..0x004DCF5D`).
     let cell = crate::util::lepton::lepton_to_cell_packed;
@@ -899,7 +900,6 @@ pub(crate) fn harvest_reach(
     // ground lookups can stamp shared Dummy; caching OnBridge per scan loses
     // both the head-height decision and the query order.
     let current = ground_pose::position_world_coord(&entity.position);
-    let in_tube = entity.active_tube().is_some();
     let source_on_bridge = ground_pose::navigation_should_be_on_bridge(
         &cells,
         if in_tube { current } else { navigation },
@@ -1093,6 +1093,7 @@ mod tests {
             sim.substrate
                 .entities
                 .insert_with_hot_for_test(miner, miner_hot);
+            native::install_tube(&mut sim.substrate.entities, input, 1);
             sim.interner = crate::sim::intern::test_interner();
             let reach = harvest_reach(
                 &sim.substrate.entities,

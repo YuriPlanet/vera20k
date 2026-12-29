@@ -36,6 +36,7 @@ pub mod processed_type;
 mod ra2_base_defense;
 pub mod registry_state;
 mod type_projections;
+mod weather_control;
 
 use ares_house_state::{
     AresSideState, SideRegisteredTypes, default_curtain_modifiers, read_ares_type_ref,
@@ -318,6 +319,7 @@ struct RulesLayer {
 #[derive(Debug, Clone)]
 pub struct RulesLayerStack {
     layers: Vec<RulesLayer>,
+    pub(super) complete_weather_control: bool,
     /// The game is an Ares game (`rules::ares_switch`): it mounted `ares.mix`,
     /// or the player's Ares setting is On.
     ships_ares: bool,
@@ -362,6 +364,7 @@ pub(crate) fn phobos_art_image_swap_from_layers<'a>(
 impl RulesLayerStack {
     pub fn new(rulesmd: IniFile) -> Self {
         Self {
+            complete_weather_control: false,
             layers: vec![RulesLayer {
                 kind: RulesLayerKind::RulesMd,
                 ini: rulesmd,
@@ -738,6 +741,9 @@ impl RulesLayerStack {
             processor.rules_color_add.apply_pass(root);
         }
         if matches!(context, RulesProcessContext::ScenarioReset { .. }) {
+            if self.complete_weather_control {
+                self.register_damaged_weather_anims(&mut processor, fixed_art, fixed_sounds);
+            }
             // Read_Map4AD071 / RMG59A201: all Overlay types receive this
             // postpass after the incoming scenario's ordered Rules reads.
             processor.init_overlay_theater();

@@ -106,8 +106,8 @@ pub(super) fn team_follow_friendly_center(
     let Some(friendly) = best else {
         return (None, None);
     };
-    let zone = friendly
-        .active_tube()
+    let zone = entities
+        .active_tube(friendly.stable_id())
         .and_then(|state| terrain?.tube(state.tube_id()))
         .map_or(TeamTarget::Object(friendly.stable_id()), |tube| {
             // CalcCenter's Script10 arm resolves the exit at6EB17E.

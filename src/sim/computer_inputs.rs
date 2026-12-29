@@ -336,6 +336,10 @@ impl Simulation {
     /// Replace the controller but retain the seat. The game still consults
     /// its identity for economics, rule options and automatic responses.
     pub fn play_computer_inputs(&mut self) -> Result<()> {
+        self.play_computer_inputs_with_crate_entry(true)
+    }
+
+    pub fn play_computer_inputs_with_crate_entry(&mut self, enabled: bool) -> Result<()> {
         ensure!(
             self.computer_inputs.mode == Mode::Live,
             "controller already bound"
@@ -344,7 +348,7 @@ impl Simulation {
             if let Some(house) = self.houses.get_mut(&owner)
                 && house.plays_commander()
             {
-                house.use_recorded_commander(house.commander_last_stand());
+                house.start_recorded_commander(house.commander_last_stand(), enabled);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -374,7 +378,8 @@ impl Simulation {
                 "computer identity differs"
             );
             if let Some(active) = stance {
-                house.use_recorded_commander(active);
+                let crate_entry = fresh.houses[id].commander_allows_crate_entry();
+                house.start_recorded_commander(active, crate_entry);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -1251,7 +1256,7 @@ mod tests {
         sim.houses
             .get_mut(&owner)
             .unwrap()
-            .use_recorded_commander(false);
+            .start_recorded_commander(false, false);
         assert!(sim.houses[&owner].plays_commander());
         assert!(sim.houses[&owner].vera_commander().is_none());
         let mut rng = sim.scenario_rng.clone();
@@ -1283,6 +1288,7 @@ mod tests {
         next.resume_computers(&sim, &[Some(true)]).unwrap();
         assert!(next.houses[&owner].commander_last_stand());
         assert!(next.houses[&owner].vera_commander().is_none());
+        assert!(!next.houses[&owner].commander_allows_crate_entry());
     }
 
     #[test]

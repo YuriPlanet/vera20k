@@ -114,8 +114,8 @@ Launch
     │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
     │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
-    │   │   Open Mods Folder, Check Files, New Mod, Add Mod,
-    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download, Back
+    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download, Back;
+    │   │   Add Mod → import ZIPs or folders, or Make Your Own; Open Mods Folder
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
     │

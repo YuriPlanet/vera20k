@@ -122,8 +122,9 @@ pub(crate) fn infantry_ground_raw_marks(
     entities
         .values_of_category(crate::map::entities::EntityCategory::Infantry)
         .filter_map(|entity| {
+            let in_tube = entities.active_tube(entity.stable_id()).is_some();
             let (_, status) = entities.get_with_status(entity.stable_id())?;
-            if status.in_limbo() || entity.is_falling_down() || entity.active_tube().is_some() {
+            if status.in_limbo() || entity.is_falling_down() || in_tube {
                 return None;
             }
             let loco = entity.locomotor.as_ref()?;

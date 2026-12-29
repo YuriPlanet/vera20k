@@ -3,7 +3,6 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
-use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::combat::Health;
@@ -14,7 +13,6 @@ use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
@@ -490,14 +488,6 @@ pub struct Attachments {
     /// `locomotor_lift` owns.
     #[serde(default)]
     lift: Sparse<LocomotorLift>,
-    /// Gattling stage, value and report latch, owned by `combat::gattling`.
-    #[serde(default)]
-    gattling: Sparse<GattlingState>,
-    /// The retained map tunnel byte, cursor and target. Drawing and radio
-    /// test presence. [`GameEntity::active_tube`] applies the signed
-    /// movement gate. `movement::tube_movement` owns the payload.
-    #[serde(default)]
-    low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
     /// The chrono weapon's link and the erase chain aimed at this object,
     /// written only by `temporal`.
     #[serde(default)]
@@ -3088,8 +3078,6 @@ mod game_entity_pip_fill_entity;
 mod infantry_entity;
 #[path = "movement/teleport_movement_entity.rs"]
 mod movement_teleport_movement_entity;
-#[path = "movement/tube_movement_entity.rs"]
-mod movement_tube_movement_entity;
 #[path = "occupancy_entity.rs"]
 mod occupancy_entity;
 #[path = "temporal_entity.rs"]

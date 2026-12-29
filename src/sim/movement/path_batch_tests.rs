@@ -1313,11 +1313,13 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         },
     );
     let answer = |sim: &Simulation, id: u64, request| {
+        let active_tube = sim.substrate.entities.active_tube(id);
         deferred_path_request(
             sim.path_batch.as_ref(),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
             sim.substrate.entities.get(id).unwrap(),
+            active_tube,
             None,
             request,
             false,
@@ -1335,11 +1337,13 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     };
     // A worker can install a ready route and encounter a new blockage
     // on its very first step. It cannot consume that same route twice.
+    let infantry_active_tube = sim.substrate.entities.active_tube(infantry);
     let next = deferred_path_request(
         sim.path_batch.as_ref(),
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
         sim.substrate.entities.get(infantry).unwrap(),
+        infantry_active_tube,
         sim.substrate.entities.slot_of(infantry),
         CODE2,
         true,

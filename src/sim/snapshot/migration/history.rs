@@ -1363,6 +1363,24 @@ const HISTORY: &[Writer] = &[
         after: &[0xA8BF_2081, 0xEC49_47C1],
         adds: &[],
     },
+    // Older worlds have no timed charges planted on frozen terrain.
+    Writer {
+        layout: 0xB2CE_B846,
+        after: &[0xEC49_47C1],
+        adds: &[Fields("WorldMap", &["ice_charges"])],
+    },
+    // A shot already in flight in an older save has no explicit ice target.
+    Writer {
+        layout: 0xBCC8_2534,
+        after: &[0xB2CE_B846],
+        adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
+    // Merge saved unit assignments and ice charges.
+    Writer {
+        layout: 0xAE19_1FF5,
+        after: &[0xED77_ADE3, 0xBCC8_2534],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

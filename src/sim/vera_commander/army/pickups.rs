@@ -275,23 +275,37 @@ pub(super) fn dispatch_collectors<'a>(
             // A resumed Harvest means the previous detour was interrupted.
             state.orders.remove(&u.id);
         }
-        // A ground unit can finish the move one cell short. If the
-        // overlay is still live, walk through it to a legal cell beyond.
-        let beyond = if distance_sq(u.cell,cell)<=2 && !matches!(u.mission,Some(MissionType::Move))
-            && state.orders.get(&u.id).is_some_and(|o|o.kind==MOVE && o.target==cell_key(cell))
-        {
-            through(u.cell,cell).filter(|&c| reach_of(sim,profiles,u).is_some_and(|r|reaches(sim,r,c,0))
-                && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry)
-                && !view.contacts().any(|e|profiles.get(e.type_id).is_some_and(|p|
-                    distance_sq(c,e.cell)<=(p.ground_range.clamp(0,100)+1).pow(2)
-                    && profiles.get(u.type_id).is_some_and(|h|p.rate_vs(h)>0))))
-        }else{None};
-        orders.move_to_exact(state, u, beyond.unwrap_or(cell));
-        if let Some(c)=beyond
-            && let Some(o)=state.orders.get_mut(&u.id)
-            && o.kind==MOVE && o.target==cell_key(c)
-        {
-            o.target=cell_key(cell);
+        // The engine can finish a move next to a crate. On a coast
+        // the straight exit can be water. Try a forward diagonal too.
+        // Keep the live overlay as the objective during the crossing.
+        let adjacent = distance_sq(u.cell, cell) <= 2;
+        let underway = u.mission == Some(MissionType::Move) && state.orders.get(&u.id)
+            .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell))
+            && sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some());
+        if !(adjacent && underway) {
+            let retry = state.orders.get(&u.id)
+                .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell));
+            // Teleporters visit only their destination, never intermediate cells.
+            let blink = profiles.get(u.type_id).is_some_and(|p| p.teleport_move);
+            let exit = if adjacent && !blink && u.kind != Kind::Infantry && retry {
+                crossing(u.cell, cell, |c| {
+                    reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, c, 0))
+                        && !orders.blocks_ground_cell(c, u.kind == Kind::Infantry)
+                        && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p| {
+                            distance_sq(c, e.cell) <= (p.ground_range.clamp(0, 100) + 1).pow(2)
+                                && profiles.get(u.type_id).is_some_and(|h| p.rate_vs(h) > 0)
+                        }))
+                })
+            } else {
+                None
+            };
+            let dest = exit.unwrap_or(cell);
+            orders.move_to_exact(state, u, dest);
+            if let Some(o) = state.orders.get_mut(&u.id)
+                && o.kind == MOVE && o.target == cell_key(dest)
+            {
+                o.target = cell_key(cell);
+            }
         }
         orders.hold(u.id);
         sent.push(u.id);
@@ -313,14 +327,38 @@ pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profil
     }).take(2).count()
 }
 
-fn through(from:Cell,cell:Cell)->Option<Cell>{
-    let axis=|u:u16,v:u16|u16::try_from(2*i32::from(v)-i32::from(u)).ok();
-    Some((axis(from.0,cell.0)?,axis(from.1,cell.1)?))
+fn crossing(from: Cell, cell: Cell, legal: impl Fn(Cell) -> bool) -> Option<Cell> {
+    let dx = i32::from(cell.0) - i32::from(from.0);
+    let dy = i32::from(cell.1) - i32::from(from.1);
+    let mut best = None;
+    for x in -1..=1 {
+        for y in -1..=1 {
+            // At a corner the only traversable line can be along the
+            // bank. Step sideways only if that line has an open exit.
+            let dot = dx * x + dy * y;
+            if dot <= 0 && ((x == 0 && y == 0) || (x == -dx && y == -dy)) { continue; }
+            let (Ok(a), Ok(b)) = (u16::try_from(i32::from(cell.0) + x),
+                u16::try_from(i32::from(cell.1) + y)) else { continue };
+            if dot <= 0 {
+                let (Ok(cx), Ok(cy)) = (u16::try_from(i32::from(cell.0) - x),
+                    u16::try_from(i32::from(cell.1) - y)) else { continue };
+                if !legal((cx, cy)) || distance_sq(from, (a,b)) < 2 { continue; }
+            }
+            let key = (dot <= 0, (x - dx).abs() + (y - dy).abs(), (a, b));
+            if best.is_none_or(|old| key < old) && legal((a, b)) {
+                best = Some(key);
+            }
+        }
+    }
+    best.map(|(_, _, c)| c)
 }
 
-#[cfg(all(test,tests_sim_commander))]
+#[cfg(all(test, tests_sim_commander))]
 #[test]
-fn adjacent_crate_crossing_respects_map_edges(){
-    assert_eq!(through((93,131),(92,130)),Some((91,129)));
-    assert_eq!(through((1,1),(0,1)),None);
+fn adjacent_crate_crossing_respects_map_edges_and_blocked_exits() {
+    assert_eq!(crossing((93,131),(92,130), |_| true), Some((91,129)));
+    assert_eq!(crossing((1,1),(0,1), |_| true), Some((0,0)));
+    assert_eq!(crossing((10,9),(10,10), |c| c != (10,11)), Some((9,11)));
+    assert_eq!(crossing((10,9),(10,10), |c| c.1 <= 10), Some((9,10)));
+    assert_eq!(crossing((9,9),(10,10), |c| c.0 + c.1 <= 20), Some((9,11)));
 }

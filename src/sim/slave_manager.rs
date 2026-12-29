@@ -2683,6 +2683,40 @@ impl Simulation {
         }
     }
 
+    /// With [`RuleSet::credits_freed_slaves`], frees `victim`'s slaves just
+    /// before the landing of the dropped vehicle `falling` removes it without
+    /// damage (`0x0054CD6E`, `0x00746381`). They go to whom that landing
+    /// credits with the kill: the Magnetron, else the house recorded with the
+    /// drop (the Magnetron's own side if it has died since), else, for a
+    /// crushed `victim`, the vehicle itself (`0x0054CD1E..0x0054CD4F`).
+    pub(crate) fn free_slaves_before_fall_removal(
+        &mut self,
+        victim: u64,
+        falling: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.credits_freed_slaves() || self.substrate.slave_manager(victim).is_none() {
+            return;
+        }
+        let Some(vehicle) = self.substrate.entities.get(falling) else {
+            return;
+        };
+        let credit = &vehicle.seldom.drop_credit;
+        let house = credit.warped_by_house();
+        let killer = credit
+            .manipulated_by()
+            .or_else(|| (house.is_none() && victim != falling).then_some(falling));
+        self.free_slaves(
+            victim,
+            killer,
+            house,
+            rules,
+            Some(rules.overlay_registry()),
+            effects,
+        );
+    }
+
     /// FreeSlaves (`0x006B0AE0`, `killer`, `house`), last node first. Each
     /// slave loses its SlaveOwner. One inside (limbo) dies with its master:
     /// the kill is recorded for `killer` (`vt+0xE0`) and it is UnInit. One

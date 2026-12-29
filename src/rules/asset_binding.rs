@@ -13,7 +13,7 @@ use crate::rules::ares_switch;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::art_problems;
 use crate::rules::effect_asset_catalog::{
-    log_unbound_combat_explosion_roots, tolerant_anim_class_roots,
+    log_unbound_combat_explosion_roots, tolerant_anim_class_roots_for_load,
 };
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
@@ -114,7 +114,7 @@ pub fn bind_rules_asset_closure(
     let _ares_way = ares_switch::read_ares_way(rules.reads_ares_way());
     rules.bind_scheduler_anim_assets(roots, assets, theater_ext, theater_name);
     // The strict pass replaces the scheduler set; tolerant bindings must follow.
-    let tolerant_roots = tolerant_anim_class_roots(rules);
+    let tolerant_roots = tolerant_anim_class_roots_for_load(rules, terrain_phase);
     let unbound = rules.bind_anim_class_assets(&tolerant_roots, assets, theater_ext, theater_name);
     log_unbound_combat_explosion_roots(unbound);
     rules.bind_anim_class_assets(authored_anim_roots, assets, theater_ext, theater_name);

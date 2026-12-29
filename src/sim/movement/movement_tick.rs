@@ -155,11 +155,12 @@ pub struct FootPathRequest {
 /// reached, and only a Hover (Process `0x0051448A`) can still be short of its.
 pub(super) fn core_search_cells(
     actor: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     goal: crate::sim::components::DriveCoord,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> ((u16, u16), (u16, u16)) {
     let start = super::foot_path::coord_cell(
-        super::foot_coordinate::navigation_coordinate(actor, terrain)
+        super::foot_coordinate::navigation_coordinate(actor, active_tube, terrain)
             .expect("a path requester has its active locomotor"),
     );
     (
@@ -279,10 +280,11 @@ impl FootPathRequest {
     ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
         use super::movement_path::MovePathFailure;
         let snap = &self.visit.snap;
+        let active_tube = entities.active_tube(self.entity_id);
         let (actor, status) = entities
             .get_with_status(self.entity_id)
             .expect("live suspended mover");
-        let (mut start, goal) = core_search_cells(actor, goal, ctx.resolved_terrain);
+        let (mut start, goal) = core_search_cells(actor, active_tube, goal, ctx.resolved_terrain);
         if self.retain_head {
             // Run_AStar @ 0x004CBBA0 walks Find_Path's retained prefix
             // from the live navigation coordinate before starting at 42C900.

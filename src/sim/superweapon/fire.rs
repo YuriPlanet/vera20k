@@ -671,6 +671,7 @@ fn click_fire(
                 overlay_registry,
                 frame_effects,
                 payment,
+                false,
             );
         }
         return called_launch;
@@ -734,6 +735,7 @@ fn click_fire(
         overlay_registry,
         frame_effects,
         payment,
+        false,
     );
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
@@ -769,7 +771,66 @@ fn click_fire(
     true
 }
 
+/// Phobos `TActionExt::RunSuperWeaponAt`: the house's Super, granted or not,
+/// is made ready, launched at `cell` without the checks or the player tail of
+/// a click, and reset. Its recharge then goes on where it was. Only that is
+/// put back, so a Super that was ready has to wait for its timer to be read
+/// again.
+pub(crate) fn launch_from_trigger(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    index: usize,
+    cell: (u16, u16),
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    frame_effects: &mut FrameEffects<'_>,
+) {
+    let Some(name) = rules.super_weapon_order.get(index) else {
+        return;
+    };
+    let (Some(id), Some(sw)) = (sim.interner.get(name), rules.super_weapon(name)) else {
+        return;
+    };
+    let Some(instance) = sim.super_weapons.instance_mut(&owner, &id) else {
+        return;
+    };
+    let before = instance.clone();
+    // `SuperClass::SetReadiness @ 0x006CB820` writes `+0x6F` alone and does
+    // not ask for the grant.
+    instance.is_ready = true;
+    // What the launch hits can spring another such trigger.
+    let outer = sim.super_weapons.trigger_launch.replace((owner, id));
+    dispatch_launch(
+        sim,
+        rules,
+        owner,
+        id,
+        sw,
+        cell,
+        overlay_registry,
+        frame_effects,
+        Some((id, sw)),
+        true,
+    );
+    sim.super_weapons.trigger_launch = outer;
+    super::reset_super(
+        &sim.interner,
+        &sim.session,
+        &mut sim.substrate,
+        &mut sim.sound_events,
+        &mut sim.super_weapons,
+        rules,
+        owner,
+        name,
+    );
+    if let Some(instance) = sim.super_weapons.instance_mut(&owner, &id) {
+        instance.restore_recharge(before);
+    }
+}
+
 /// Keep launch callbacks and settlement in the same order for both timer paths.
+/// `trigger_launch` marks Phobos action 506, whose direct Ares `Launch`
+/// bypasses ClickFire's full-fee admission at settlement.
 fn dispatch_launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -780,6 +841,7 @@ fn dispatch_launch(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
     payment: Option<(InternedId, &SuperWeaponType)>,
+    trigger_launch: bool,
 ) {
     let launched_by = launch(
         sim,
@@ -803,13 +865,17 @@ fn dispatch_launch(
             .ares_flags()
             .has(crate::rules::superweapon_type::AresSuperWeaponFlags::NO_MONEY)
     {
-        super::money::transact(
-            &mut sim.sound_events,
-            &mut sim.houses,
-            owner,
-            money_type,
-            money_sw,
-        );
+        if trigger_launch {
+            super::money::transact_trigger_launch(&mut sim.houses, owner, money_sw);
+        } else {
+            super::money::transact(
+                &mut sim.sound_events,
+                &mut sim.houses,
+                owner,
+                money_type,
+                money_sw,
+            );
+        }
     }
     // An immediate module action can change the wallet. Notify listeners
     // after settling the accepted launch so they cannot invalidate its fee.
@@ -1392,7 +1458,7 @@ fn launch(
                 ) {
                     sim.apply_call_follow_ups(rules, frame_effects);
                 }
-                super::iron_curtain::finish_launch(&sim.interner, &sim.houses, walk);
+                super::iron_curtain::finish_curtain(&sim.interner, &sim.houses, walk);
             }
         }
         SuperWeaponKind::ForceShield => {
@@ -1586,6 +1652,7 @@ fn launch(
                 &mut sim.substrate.call_follow_ups,
                 &mut sim.sound_events,
                 &sim.map,
+                &sim.super_weapons,
                 rules,
                 owner,
                 sw_type_id,

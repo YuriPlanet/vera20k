@@ -28,6 +28,8 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.damage_fires(id),
                 store.rocking(id),
                 store.berserk(id),
+                store.low_bridge_tube_state(id),
+                store.gattling(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -3034,5 +3036,75 @@ mod dynamic_terrain_hash_tests {
             drawn
         );
         assert_ne!(hash(|cell| cell.level = 4), drawn);
+    }
+}
+
+mod low_bridge_tube_hash_tests {
+    use super::Simulation;
+    use crate::map::entities::EntityCategory;
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::combat::Health;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::game_entity::GameEntity;
+    use vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState;
+
+    fn make_sim_with_one_vehicle() -> Simulation {
+        let mut sim = Simulation::new();
+        let owner = sim.interner.intern("Americans");
+        let type_id = sim.interner.intern("HTNK");
+        let id = sim.next_stable_object_id();
+        sim.set_next_stable_object_id_for_test(sim.next_stable_object_id() + 1);
+        let e = GameEntity::new_at_frame_zero_for_test(
+            id,
+            10,
+            10,
+            0,
+            0,
+            owner,
+            Health::new(400),
+            type_id,
+            EntityCategory::Unit,
+            0,
+            5,
+            true,
+        );
+        sim.substrate.entities.insert_pair(e);
+        sim
+    }
+
+    #[test]
+    fn low_bridge_tube_none_vs_some_and_raw_above_gate_contribute_to_hash() {
+        // None vs Some(cursor: 0): the discriminant alone must diverge,
+        // exactly as the old Option<Box<…>> fold did.
+        let mut a = make_sim_with_one_vehicle();
+        let b = make_sim_with_one_vehicle();
+        assert_eq!(a.state_hash(), b.state_hash());
+        let id = a.substrate.entities.values().next().unwrap().stable_id();
+        a.substrate.entities.set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                DriveCoord::cell(1, 0, 0),
+            )),
+        );
+        assert_ne!(a.state_hash(), b.state_hash());
+
+        // Raw, not gated: a tube_id above the signed-byte gate is still
+        // folded unconditionally, and clearing it restores the hash.
+        let mut c = make_sim_with_one_vehicle();
+        let d = make_sim_with_one_vehicle();
+        let id = c.substrate.entities.values().next().unwrap().stable_id();
+        c.substrate.entities.set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(128),
+                0,
+                DriveCoord::cell(1, 0, 0),
+            )),
+        );
+        assert_ne!(c.state_hash(), d.state_hash());
+        c.substrate.entities.set_low_bridge_tube_state(id, None);
+        assert_eq!(c.state_hash(), d.state_hash());
     }
 }

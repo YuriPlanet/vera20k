@@ -33,8 +33,9 @@ def contents(source=SOURCE):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing or linked VERA20k Extended file: {name}")
         files[name] = path.read_bytes()
-    # Match the game's Make File List action for this flat, fixed set of
-    # files. It skips the display metadata, strings and the list itself.
+    # The mod's file list (docs/en/modding.md, "A mod's file list") for this
+    # flat, fixed set of files. It skips the display metadata, strings and the
+    # list itself.
     lines = ["VERA20K mod files 1"]
     for name in sorted(files, key=str.upper):
         if name not in {"mod.ini", "strings.ini"}:
