@@ -893,7 +893,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     ini.merge(&IniFile::from_str("[Countries]\n0=Americans\n1=Russians\n\
         [InfantryTypes]\n1=SCOUT\n2=PATROL\n\
         [SCOUT]\nStrength=90\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
-        [PATROL]\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
+        [PATROL]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
         [BuildingTypes]\n3=FACTORY\n[FACTORY]\nCost=2000\nStrength=900\nSpyable=yes\nFactory=UnitType\n"));
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = rival_arena_with_size(&rules, 3, 64);
@@ -970,7 +970,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
             &[(50, factory.cell, factory.type_id)],
             &mut vec![],
         );
-        let request = o.spy_cover.contains(&51);
+        let request = o.spy_cover.get(&51) == Some(&1);
         let danger = Dangers::new(view, &mem, &p, &[]);
         strike_air(
             &sim,
@@ -989,10 +989,37 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
         (
             request,
             s.orders.get(&1).map(|x| x.target),
-            s.spy_goals.get(&2).copied(),
+            o.groups()
+                .iter()
+                .flatten()
+                .find_map(|cmd| match cmd.payload {
+                    Command::CaptureBuilding {
+                        engineer_id: 2,
+                        target_building_id,
+                    } => Some(target_building_id),
+                    _ => None,
+                }),
         )
     };
     assert_eq!(decide(&v), (true, Some(51), None));
+    v.own[1].cell = (13, 30);
+    assert!(!decide(&v).0);
+    v.own[1].cell = (22, 30);
+    v.own[0].ammo_full = false;
+    assert!(!decide(&v).0);
+    v.own[0].ammo_full = true;
+    v.seen.push(Seen {
+        id: 54,
+        cell: (34, 32),
+        kind: Kind::Defense,
+        type_id: id("FLAK"),
+        ..factory.clone()
+    });
+    assert!(!decide(&v).0);
+    v.seen.pop();
+    v.seen[1].hp = 1000;
+    assert!(!decide(&v).0);
+    v.seen[1].hp = 100;
     v.seen.push(Seen { id: 53, ..sentry });
     assert!(!decide(&v).0);
     v.seen.pop();

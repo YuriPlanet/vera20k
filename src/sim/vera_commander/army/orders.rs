@@ -52,7 +52,7 @@ pub(crate) struct Orders<'a> {
     assigned_damage: BTreeMap<u64, i64>,
     /// Live requests from staged spies. Rebuilt every think, never an order
     /// to walk past a detector on the assumption a missile will hit.
-    pub(super) spy_cover: BTreeSet<u64>,
+    pub(super) spy_cover: BTreeMap<u64, u64>,
 }
 
 impl<'a> Orders<'a> {
@@ -66,7 +66,7 @@ impl<'a> Orders<'a> {
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
-            spy_cover: BTreeSet::new(),
+            spy_cover: BTreeMap::new(),
         }
     }
 
