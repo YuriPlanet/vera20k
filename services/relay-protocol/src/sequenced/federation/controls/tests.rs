@@ -9,6 +9,8 @@ const DELAY_MS: u64 = 88;
 // Each relay's process clock runs this far ahead of the one before.
 const CLOCK_STEP: u64 = 1000;
 
+type Loses = dyn FnMut(usize, usize, &[u8]) -> bool;
+
 /// One player on each of two or more linked relays: source `n` on relay `n`,
 /// relay 0 the coordinator.
 struct Linked {
@@ -18,7 +20,11 @@ struct Linked {
     addresses: Vec<SocketAddrV4>,
     wire: Vec<(u64, usize, usize, Vec<u8>)>,
     // Whether the link from one relay to another loses this packet.
-    loses: Box<dyn FnMut(usize, usize, &[u8]) -> bool>,
+    loses: Box<Loses>,
+    // Up to this much more delay, another for each packet, so they overtake
+    // each other.
+    jitter: u64,
+    seed: u32,
     now: u64,
 }
 
@@ -60,14 +66,16 @@ impl Linked {
             addresses,
             wire: Vec::new(),
             loses: Box::new(loses),
+            jitter: 0,
+            seed: 0x9e37_79b9,
             now: 0,
         };
-        for relay in 0..count {
+        for (relay, key) in keys.iter().enumerate() {
             let clock = game.clock(relay);
             let (server, player) = (&mut game.relays[relay], &mut game.players[relay]);
             player.set_federation(&roster).unwrap();
             connect(server, player, clock);
-            let cert = certificate(&keys[relay], (1 << count) - 1, 2000);
+            let cert = certificate(key, (1 << count) - 1, 2000);
             configure(server, player, &cert, clock);
         }
         while game.heads().iter().any(|&head| head < 45) {
@@ -124,8 +132,9 @@ impl Linked {
             if let Some(to) = to
                 && !(self.loses)(from, to, &datagram.bytes)
             {
+                let late = u64::from(random(&mut self.seed)) % (self.jitter + 1);
                 self.wire
-                    .push((self.now + DELAY_MS, from, to, datagram.bytes));
+                    .push((self.now + DELAY_MS + late, from, to, datagram.bytes));
             }
         }
     }
@@ -329,6 +338,22 @@ fn is_controls(bytes: &[u8]) -> bool {
     bytes[29] == CONTROLS_KIND
 }
 
+fn random(seed: &mut u32) -> u32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    *seed
+}
+
+/// A number the test and the harness's loss closure share.
+fn shared() -> (
+    std::rc::Rc<std::cell::Cell<u8>>,
+    std::rc::Rc<std::cell::Cell<u8>>,
+) {
+    let phase = std::rc::Rc::new(std::cell::Cell::new(0));
+    (phase.clone(), phase)
+}
+
 #[test]
 fn a_followers_player_sets_one_speed_on_every_relay() {
     let mut game = Linked::supporting(3);
@@ -497,9 +522,10 @@ fn every_relay_stops_and_resumes_at_one_frame() {
         heads.iter().all(|&head| head <= stop + 3),
         "no frame makes up for the pause: {heads:?} after {stop}"
     );
+    // The pause ends as the clock runs again; a frame merges one way later.
     game.run(1000);
     for head in game.heads() {
-        assert!((44..=49).contains(&(head - stop)), "{} frames", head - stop);
+        assert!((38..=42).contains(&(head - stop)), "{} frames", head - stop);
     }
     for relay in 0..3 {
         assert_eq!(
@@ -574,12 +600,7 @@ fn simultaneous_requests_are_decided_once() {
 #[test]
 fn lost_link_packets_only_delay_pause_and_speed() {
     let mut seed = 0x9e37_79b9_u32;
-    let mut game = Linked::losing(3, move |_, _, _| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed % 10 < 3
-    });
+    let mut game = Linked::losing(3, move |_, _, _| random(&mut seed) % 10 < 3);
     game.probe_all();
     game.run(2000);
     assert_eq!(game.speed_answered(1, 1, 30), None);
@@ -663,7 +684,7 @@ fn an_older_relay_in_the_match_turns_pause_and_speed_off() {
         // older relay is the coordinator.
         game.pause(asker, 1, 0, true);
         game.speed(asker, 1, 30);
-        for _ in 0..OLDER_RELAY_MS / 5 {
+        for _ in 0..2_000 {
             game.step(5);
         }
         assert_eq!(game.pause(asker, 0, 0, false).supported, 0, "then stops");
@@ -802,4 +823,195 @@ fn a_controls_packet_past_its_senders_part_is_refused() {
             game.relays[1].process_at(game.addresses[2], &packet.bytes, unix(clock), clock);
         assert_eq!(result.is_ok(), payload == good, "{payload:?}");
     }
+}
+
+/// Link packets that overtake each other change nothing: a new start may
+/// come before the resume, and a pause with the resume that ends it.
+#[test]
+fn link_packets_out_of_order_only_delay_pause_and_speed() {
+    let mut seed = 0x1234_5678_u32;
+    let mut game = Linked::losing(3, move |_, _, _| random(&mut seed) % 10 < 1);
+    game.jitter = 150;
+    game.probe_all();
+    game.run(2000);
+    let mut epoch = 0;
+    for round in 0..4 {
+        let (first, second) = (round % 3, (round + 1) % 3);
+        let id = game.pause(first, 0, 0, false).id + 1;
+        let speed = game.speed(first, 0, 0).1 + 1;
+        let rate = [30, 20, 15, 45][round];
+        assert_eq!(game.speed_answered(first, speed, rate), None);
+        epoch = game.pause_answered(first, id, epoch, true).epoch;
+        assert_eq!(epoch as usize, 2 * round + 1);
+        // As soon as the second player's own game shows the pause.
+        while game.room(second).pause_epoch != epoch {
+            game.run(1);
+        }
+        let id = game.pause(second, 0, 0, false).id + 1;
+        epoch = game.pause_answered(second, id, epoch, false).epoch;
+        assert_eq!(epoch as usize, 2 * round + 2);
+        for _ in 0..PAUSE_COOLDOWN_MS / 10 + 100 {
+            game.step(10);
+        }
+        game.assert_one_stream();
+    }
+    let heads = game.heads();
+    assert!(heads.iter().all(|head| head.abs_diff(heads[0]) <= 30));
+    for relay in 0..3 {
+        assert_eq!(game.pauses(relay).len(), 8);
+        let speeds = game.rates(relay, SPEED_EVENT);
+        assert_eq!(speeds, [(30, 0), (20, 1), (15, 2), (45, 0)]);
+    }
+}
+
+/// While another relay is out of reach, a resume still ends the pause for
+/// the players who hear of it, though no frame merges: their games then see a
+/// stalled match, which a player can leave. The match goes on once the relay
+/// is back.
+#[test]
+fn a_resume_ends_the_pause_while_another_relay_is_out_of_reach() {
+    for (relays, asker) in [(2, 0), (3, 0), (3, 1)] {
+        let out = relays - 1;
+        let (cut, lost) = shared();
+        let mut game = Linked::losing(relays, move |from, to, _| {
+            lost.get() == 1 && (from == out || to == out)
+        });
+        game.probe_all();
+        game.pause_answered(asker, 1, 0, true);
+        game.until(1000, |game| game.all(|room| room.paused_at.is_some()));
+        let stop = game.room(0).head;
+        cut.set(1);
+        game.run(1000);
+        let told = game.pause_answered(asker, 2, 1, false);
+        assert_eq!(told.epoch, 2);
+        game.run(1000);
+        for relay in 0..relays {
+            let room = game.room(relay);
+            assert_eq!(room.paused_at.is_some(), relay == out);
+            // The relay out of reach may have sealed a turn past the stop
+            // before it heard of the pause.
+            assert!((stop..=stop + 6).contains(&room.head), "{}", room.head);
+        }
+        let stalled = game.heads();
+        for _ in 0..200 {
+            game.step(100);
+        }
+        assert_eq!(game.heads(), stalled, "no frame merges without it");
+        cut.set(0);
+        game.run(2000);
+        let heads = game.heads();
+        assert!(heads.iter().all(|&head| head > stop + 800), "{heads:?}");
+        for relay in 0..relays {
+            assert_eq!(
+                game.pauses(relay),
+                [(stop, 1, true, asker as u8), (stop, 2, false, asker as u8)]
+            );
+        }
+        game.assert_one_stream();
+        game.assert_one_timeline();
+    }
+}
+
+/// A player who left during the pause is gone to the other relays' players
+/// too, not silent, though the departure waits for the resume.
+#[test]
+fn a_player_who_left_during_a_pause_is_not_called_silent() {
+    let mut game = Linked::supporting(2);
+    game.pause_answered(0, 1, 0, true);
+    game.until(1000, |game| game.all(|room| room.paused_at.is_some()));
+    game.leave(1);
+    for _ in 0..2 * SILENT_NOTICE_MS / 10 {
+        game.step(10);
+    }
+    let room = &game.relays[0].rooms[&ROOM];
+    let ordering = room.ordering.as_ref().unwrap();
+    assert_eq!(ordering.active, 3, "the departure has not merged");
+    assert_eq!(
+        ordering.silent_sources(room.federation.as_ref(), game.clock(0)),
+        0
+    );
+}
+
+/// Two current relays that cannot reach each other at first are not older
+/// ones: their games keep asking, and are offered both once the link is up.
+#[test]
+fn a_link_that_is_down_is_not_an_older_relay() {
+    let (phase, link) = shared();
+    let mut game = Linked::losing(3, move |from, to, bytes| {
+        from != 0 && to != 0 && (link.get() == 1 || link.get() == 0 && is_controls(bytes))
+    });
+    phase.set(1);
+    for relay in 0..3 {
+        game.pause(relay, 0, 0, false);
+        game.speed(relay, 0, 0);
+    }
+    for _ in 0..150 {
+        game.step(100);
+    }
+    assert_eq!(game.pause(1, 0, 0, false).supported, 2);
+    assert_eq!(game.speed(2, 0, 0).0, 4);
+    phase.set(2);
+    game.run(1000);
+    assert_eq!(game.pause(1, 0, 0, false).supported, 7);
+    assert_eq!(game.speed(2, 0, 0).0, 7);
+}
+
+/// The coordinator is lost after it answered a pause and before the pause
+/// itself arrived: the relay left alone decides that request again.
+#[test]
+fn an_answer_whose_entry_never_came_is_decided_by_the_relay_left() {
+    let (phase, link) = shared();
+    let mut game = Linked::losing(2, move |from, _, bytes| match link.get() {
+        0 => false,
+        1 => from == 0 && !is_controls(bytes),
+        _ => true,
+    });
+    game.probe_all();
+    phase.set(1);
+    game.pause(1, 1, 0, true);
+    game.run(400);
+    phase.set(2);
+    assert_eq!(game.pause(1, 1, 0, true).id, 0);
+    assert_eq!(game.room(1).controls.asked[1][PAUSES].answer.after, 1);
+    for _ in 0..=ABSENT_MS / 500 {
+        game.step(500);
+    }
+    let told = game.pause_answered(1, 1, 0, true);
+    assert_eq!(told.epoch, 1);
+    assert!(game.room(1).paused_at.is_some());
+    assert_eq!(game.pause_answered(1, 2, 1, false).epoch, 2);
+}
+
+/// A pause decided while a rate change is still scheduled stops after it, and
+/// a relay whose clock ran ahead keeps the turns it already sealed, with their
+/// commands, for after the pause.
+#[test]
+fn a_pause_follows_a_scheduled_rate_and_keeps_turns_sealed_past_it() {
+    let mut game = Linked::supporting(2);
+    let start = game.room(1).starts_at.unwrap();
+    game.room_mut(1).starts_at = Some(start - 400);
+    game.run(20);
+    game.submit(1);
+    game.run(80);
+    let clock = game.clock(0);
+    let coordinator = game.room(0).starts_at.unwrap();
+    game.room_mut(0)
+        .change_rate(30, 1, clock, coordinator, true);
+    game.pause(0, 1, 0, true);
+    game.until(1000, |game| game.all(|room| room.paused_at.is_some()));
+    game.run(500);
+    let stop = game.room(0).head;
+    assert_eq!(game.heads(), [stop; 2]);
+    assert!(game.room(1).sealed > stop, "it had sealed past the stop");
+    game.pause_answered(1, 1, 1, false);
+    game.run(2000);
+    for relay in 0..2 {
+        assert_eq!(game.rates(relay, RATE_EVENT), [(30, 1)]);
+        assert!(game.records(relay, RATE_EVENT)[0].0 < stop);
+        assert_eq!(game.records(relay, BATCH_EVENT).len(), 1);
+        assert_eq!(game.pauses(relay).len(), 2);
+        assert!(game.heads()[relay] > stop + 40);
+    }
+    game.assert_one_stream();
+    game.assert_one_timeline();
 }

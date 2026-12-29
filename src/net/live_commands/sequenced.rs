@@ -319,6 +319,7 @@ struct PauseRequest {
     expected_epoch: u64,
     paused: bool,
     narrative: bool,
+    first_sent: Option<u32>,
     last_sent: Option<u32>,
     acknowledged_epoch: Option<u64>,
 }
@@ -1315,6 +1316,7 @@ impl SequencedSession {
             expected_epoch: self.pause.epoch,
             paused,
             narrative,
+            first_sent: None,
             last_sent: None,
             acknowledged_epoch: None,
         });
@@ -1511,6 +1513,7 @@ impl SequencedSession {
                     .control_ordering_pause(request.id, request.expected_epoch, request.paused)
                     .is_ok()
             {
+                request.first_sent.get_or_insert(now);
                 request.last_sent = Some(now);
             }
         } else if !self.pause_refused
@@ -1987,6 +1990,19 @@ impl SequencedSession {
                     && self
                         .last_progress
                         .is_some_and(|(at, _)| now.wrapping_sub(at) > STALL_MS)))
+        {
+            return Some(super::NetworkRecoveryStatus::Reconnecting);
+        }
+        // A relay answers a resume within a round trip, or two when another
+        // relay decides it. Unanswered, the relay that decides is out of
+        // reach, and only this status lets the player leave the pause.
+        if self.pause.paused
+            && self.pause_request.as_ref().is_some_and(|request| {
+                !request.paused
+                    && request
+                        .first_sent
+                        .is_some_and(|at| now.wrapping_sub(at) > STALL_MS)
+            })
         {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
         }
@@ -3157,6 +3173,33 @@ mod stall_tests {
         );
         session.pause.paused = true;
         assert_eq!(session.recovery_status(1_000 + STALL_MS + 1, 40), None);
+    }
+
+    /// A paused player whose relay answers but cannot reach the one that
+    /// decides resumes: a resume unanswered for 5 seconds shows Reconnecting,
+    /// so Quit leaves. A pause unanswered as long holds nobody.
+    #[test]
+    fn an_unanswered_resume_is_reconnecting() {
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.pause.paused = true;
+        session.last_response = Some(1_000 + STALL_MS);
+        for paused in [false, true] {
+            session.pause_request = Some(PauseRequest {
+                id: 2,
+                expected_epoch: 1,
+                paused,
+                narrative: false,
+                first_sent: Some(1_000),
+                last_sent: Some(1_000 + STALL_MS),
+                acknowledged_epoch: None,
+            });
+            assert_eq!(session.recovery_status(1_000 + STALL_MS, 40), None);
+            assert_eq!(
+                session.recovery_status(1_000 + STALL_MS + 1, 40),
+                (!paused).then_some(super::super::NetworkRecoveryStatus::Reconnecting)
+            );
+        }
     }
 
     /// A game that stopped servicing the session for 20 s (a starved browser

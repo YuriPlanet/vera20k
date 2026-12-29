@@ -758,7 +758,10 @@ relay. Like a native lost connection, a removal for silence
 destroys the player's House and shows "connection lost"; a player who quits still
 leaves through EXIT. While Reconnecting, the relay cannot sequence that EXIT, so
 a confirmed Abort Mission returns to the shell once the relay has been silent for
-three seconds; the client's relay Leave, or else that silence, removes the player. Silence that long, explicit Leave, joining another online
+three seconds; the client's relay Leave, or else that silence, removes the player. A
+relay that answers counts as unreachable too once the running match's stream has
+stood still for five seconds, or a resume has gone unanswered that long, as
+when another relay of the match is out of reach. Silence that long, explicit Leave, joining another online
 match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
@@ -1631,8 +1634,8 @@ and continues from there without counting the stopped wall time. A connection
 watcher reconstructs the scenario services locally, without playing the clips
 or sending readiness, and follows the relay's sealed frontier. Frames already
 sealed before the pause remain available to watchers. If the relay cannot
-pause (for example, in a federated match or during its pause cooldown), the
-frontier can advance while the players are held.
+pause (for example, with an older relay among several or during its pause
+cooldown), the frontier can advance while the players are held.
 
 `MatchSession::NetworkPhase` owns the result vote and stage handoff. **Retry**
 reuses the current stage’s entry record. A route uses the carry-over captured

@@ -135,7 +135,8 @@ impl Federation {
         let failed = !closed
             && (self.peer_failed
                 || self.links.iter().any(|link| {
-                    let heard = link.heard_started.unwrap_or(start).max(start);
+                    // Not from the start where it was heard: a resume moves it.
+                    let heard = link.heard_started.unwrap_or(start);
                     now_ms.saturating_sub(heard) >= ABSENT_MS
                 }));
         if !closed && !failed {
@@ -302,6 +303,25 @@ mod tests {
                 ));
             }
         }
+    }
+
+    /// A resume moves the start later. The match still ends as void ten
+    /// minutes after the lost relay was last heard.
+    #[test]
+    fn a_resume_does_not_lengthen_a_lost_links_grace() {
+        let mut game = Match::new();
+        let cut = Some((0, 1));
+        for _ in 0..5 {
+            game.step(100_000, cut);
+            game.keep_players();
+        }
+        let room = game.servers[1].rooms.get_mut(&[5; 16]).unwrap();
+        let start = room.ordering.as_mut().unwrap().starts_at.as_mut().unwrap();
+        *start += 400_000;
+        game.step(99_999, cut);
+        assert!(game.servers[1].pending_federation_outcomes().is_empty());
+        game.step(1, cut);
+        assert_eq!(game.servers[1].pending_federation_outcomes().len(), 1);
     }
 
     #[test]

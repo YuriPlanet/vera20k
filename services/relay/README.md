@@ -449,18 +449,21 @@ coordinator keeps what it already sealed for after it. The coordinator sends the
 resume at once, moves its start later by the time the match stood plus the
 slowest link's round trip, and every FRAME packet carries that start. A follower
 takes it with the resume, exactly, where it otherwise only slews. The resume
-marker names the frame the match stopped at and opens the next one, so it
-reaches the players with the first frames played after it. A player who leaves
-during a pause departs in the stream after it. Once the playing masks show
-nobody left, the coordinator resumes by itself, so the stream ends. The relay
-left in a two-relay match that lost the other for 10 minutes decides for its own
-players from then on.
+marker names the frame the match stopped at and precedes the next one. Each
+relay appends it when the clock runs again, at that frame's due time, even
+while another relay is out of reach and no later frame can merge: its players
+then see a match that stands still, which they can leave, and not a pause. A
+player who leaves during a pause departs in the stream after it, but the
+playing masks keep the other relays from calling them silent. Once those masks
+show nobody left, the coordinator resumes by itself, so the stream ends. The
+relay left in a two-relay match that lost the other for 10 minutes decides for
+its own players from then on.
 
 An older relay sends no kind 6 and could not read these batches. With one in the
 match the coordinator therefore sends none, and nobody pauses it or changes its
-speed: each relay reports only its own players as supporting, and from 10
-seconds after the start nobody, on which their games stop asking. Such a match
-starts and plays on as before.
+speed: each relay reports only its own players as supporting, and nobody once it
+has 200 FRAME packets from a relay that never reported, on which their games
+stop asking. Such a match starts and plays on as before.
 
 The RAM hot cache retains 4,096 entries/2 MiB per room under a 64 MiB global
 budget. Across rooms, the relay evicts the oldest cached entry by its estimated

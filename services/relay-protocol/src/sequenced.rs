@@ -2372,10 +2372,9 @@ impl OrderingRoom {
         &mut self,
         federation: Option<&federation::Federation>,
         source: u8,
-        now_ms: u64,
     ) -> Vec<Vec<u8>> {
         let mut payload = vec![PAUSE_STATUS_EVENT];
-        let supported = self.supported_pause_sources(federation, now_ms);
+        let supported = self.supported_pause_sources(federation);
         payload.extend_from_slice(&supported.to_le_bytes());
         payload.extend_from_slice(&self.active.to_le_bytes());
         let id = if federation.is_some() {
@@ -2427,10 +2426,10 @@ impl OrderingRoom {
                 }
                 state.pause_supported = true;
                 self.withdraw_requests(source, true);
-                return Ok(self.pause_status(Some(federation), source, now_ms));
+                return Ok(self.pause_status(Some(federation), source));
             }
             state.pause_supported = true;
-            return Ok(self.pause_status(None, source, now_ms));
+            return Ok(self.pause_status(None, source));
         }
         let mut known = false;
         if let Some(previous) = state.pause_request {
@@ -2448,12 +2447,12 @@ impl OrderingRoom {
             } else if !known {
                 federation.controls_changed();
             }
-            return Ok(self.pause_status(Some(federation), source, now_ms));
+            return Ok(self.pause_status(Some(federation), source));
         }
         // Capability agreement belongs to the admitted match principals, not
         // short hop tickets. Each source advertises once its match started.
         if known
-            || self.supported_pause_sources(None, now_ms) & self.active != self.active
+            || self.supported_pause_sources(None) & self.active != self.active
             || self.starts_at.is_none_or(|start| start > now_ms)
             || request.expected_epoch != self.pause_epoch
             || request.paused == self.paused_at.is_some()
@@ -2462,7 +2461,7 @@ impl OrderingRoom {
                     .resumed_at
                     .is_some_and(|at| now_ms.saturating_sub(at) < PAUSE_COOLDOWN_MS))
         {
-            return Ok(self.pause_status(None, source, now_ms));
+            return Ok(self.pause_status(None, source));
         }
         if request.paused
             && let Some(journal) = self.journal.as_mut()
@@ -2474,7 +2473,7 @@ impl OrderingRoom {
         if self.storage_failed {
             return Ok(error(OrderError::StorageUnavailable, self.next_seq));
         }
-        Ok(self.pause_status(None, source, now_ms))
+        Ok(self.pause_status(None, source))
     }
 
     /// `[16][supported u32][active u32][request_id varint][refused u8]`
@@ -2485,10 +2484,9 @@ impl OrderingRoom {
         &mut self,
         federation: Option<&federation::Federation>,
         source: u8,
-        now_ms: u64,
     ) -> Vec<Vec<u8>> {
         let mut payload = vec![SPEED_STATUS_EVENT];
-        let supported = self.supported_speed_sources(federation, now_ms);
+        let supported = self.supported_speed_sources(federation);
         payload.extend_from_slice(&supported.to_le_bytes());
         payload.extend_from_slice(&self.active.to_le_bytes());
         let (id, refused) = if federation.is_some() {
@@ -2569,7 +2567,7 @@ impl OrderingRoom {
         if self.active & (1 << source) == 0 {
             return Ok(error(OrderError::Inactive, 0));
         }
-        let supported = self.supported_speed_sources(None, now_ms);
+        let supported = self.supported_speed_sources(None);
         let refused = self.speed_refusal(source, frames_per_second, supported, now_ms);
         let Some(state) = self.sources.get_mut(usize::from(source)) else {
             return Ok(error(OrderError::Inactive, 0));
@@ -2581,10 +2579,10 @@ impl OrderingRoom {
                 }
                 state.speed_supported = true;
                 self.withdraw_requests(source, false);
-                return Ok(self.speed_status(Some(federation), source, now_ms));
+                return Ok(self.speed_status(Some(federation), source));
             }
             state.speed_supported = true;
-            return Ok(self.speed_status(None, source, now_ms));
+            return Ok(self.speed_status(None, source));
         }
         let mut known = false;
         if let Some(previous) = state.speed_request {
@@ -2609,13 +2607,13 @@ impl OrderingRoom {
             } else if !known {
                 federation.controls_changed();
             }
-            return Ok(self.speed_status(Some(federation), source, now_ms));
+            return Ok(self.speed_status(Some(federation), source));
         }
         let Some(start) = self.starts_at.filter(|_| !known && refused.is_none()) else {
-            return Ok(self.speed_status(None, source, now_ms));
+            return Ok(self.speed_status(None, source));
         };
         if frames_per_second == self.pace.ceiling {
-            return Ok(self.speed_status(None, source, now_ms));
+            return Ok(self.speed_status(None, source));
         }
         if !self.reserve_markers(&[SPEED_ENTRY_BYTES]) {
             // Its retries get the status, which says it was not applied.
@@ -2642,7 +2640,7 @@ impl OrderingRoom {
         if let Some(state) = self.sources.get_mut(usize::from(source)) {
             state.speed_changed_at = Some(now_ms);
         }
-        Ok(self.speed_status(None, source, now_ms))
+        Ok(self.speed_status(None, source))
     }
 
     fn depart(&mut self, source: u8, now_ms: u64) {
@@ -2806,7 +2804,8 @@ impl OrderingRoom {
 
     /// VERA: active sources not heard from for `SILENT_NOTICE_MS` since the
     /// start, of those whose silence this relay knows: its own, and those of
-    /// federated relays that report their players' (README "Silence").
+    /// federated relays that report their players' (README "Silence"). One who
+    /// left another relay during a pause is still active here until it ends.
     pub(super) fn silent_sources(
         &self,
         federation: Option<&federation::Federation>,
@@ -2815,7 +2814,10 @@ impl OrderingRoom {
         if self.starts_at.is_none_or(|start| start > now_ms) {
             return 0;
         }
-        let known = self.local | federation.map_or(0, federation::Federation::reporting_silence);
+        let known = self.local
+            | federation.map_or(0, |federation| {
+                federation.reporting_silence() & federation.playing()
+            });
         (0..MAX_PEERS)
             .filter(|&source| {
                 self.active & known & (1 << source) != 0
@@ -3167,14 +3169,8 @@ impl OrderingRoom {
                 continue;
             }
             let frame = self.head + 1;
-            if let Some(source) = self.take_resume(frame) {
-                // The marker names the frame the match stopped at.
-                if self.append_pause(false, source, now_ms).is_err() {
-                    self.storage_failed = true;
-                }
-                if self.storage_failed {
-                    return;
-                }
+            if !self.merge_resume(now_ms) {
+                return;
             }
             let mut records = Vec::new();
             let mut controls = Vec::new();
@@ -3266,6 +3262,12 @@ impl OrderingRoom {
                     return;
                 }
             }
+        }
+        // The marker does not wait for its frame once the clock runs again:
+        // with another relay out of reach that frame never merges, and the
+        // players would be held in a pause they can neither end nor leave.
+        if federated && self.frame_due_ms(self.head) <= now_ms && !self.merge_resume(now_ms) {
+            return;
         }
         // A federated match's coordinator decides its rate from every
         // relay's reports; the others follow its rate entries.

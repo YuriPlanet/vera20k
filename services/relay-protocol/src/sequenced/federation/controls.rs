@@ -14,9 +14,9 @@ const CONTROLS_MS: u64 = 500;
 // A follower repeats an unanswered request this often, as its player's game
 // does.
 const ASK_MS: u64 = 100;
-// A relay in contact reports well within this of the start; one that has not
-// is an older one.
-const OLDER_RELAY_MS: u64 = 10_000;
+// A relay that sent this many FRAME packets, seconds of them, and no report is
+// an older one. One not heard at all may only be out of reach.
+const OLDER_RELAY_FRAMES: u32 = 200;
 /// The largest CONTROLS payload that fits one link datagram.
 const CONTROLS_CAPACITY: usize = MAX_DATAGRAM - LINK_HEADER - MAC_LEN;
 const PAUSE_ASK: u8 = 0;
@@ -111,6 +111,15 @@ impl Controls {
 
     fn asked(&mut self, source: u8, kind: usize) -> Option<&mut Asked> {
         self.asked.get_mut(usize::from(source))?.get_mut(kind)
+    }
+
+    /// The markers of one kind decided so far.
+    fn decided(&self, kind: usize) -> u64 {
+        if kind == PAUSES {
+            self.epoch
+        } else {
+            self.speeds
+        }
     }
 
     fn open(&self, source: usize, kind: usize, id: u64) -> bool {
@@ -210,6 +219,20 @@ impl Federation {
             .filter(|link| !link.lost)
             .map(|link| link.controls)
             .collect()
+    }
+
+    /// The other relays' players still in the match, as far as they report.
+    pub(in super::super) fn playing(&self) -> u32 {
+        self.links.iter().fold(0, |mask, link| {
+            mask | link.controls.map_or(link.sources, |link| link.playing)
+        })
+    }
+
+    /// Whether another relay is an older one, which reports no controls.
+    fn older_relay(&self) -> bool {
+        self.links
+            .iter()
+            .any(|link| !link.lost && link.frames_unreported >= OLDER_RELAY_FRAMES)
     }
 
     /// Send CONTROLS_KIND on the next pass.
@@ -363,7 +386,6 @@ impl OrderingRoom {
         federation: Option<&Federation>,
         supports: fn(&Source) -> bool,
         reported: fn(&LinkControls) -> u32,
-        now_ms: u64,
     ) -> u32 {
         let own = self.local_support(supports);
         let Some(federation) = federation else {
@@ -371,40 +393,25 @@ impl OrderingRoom {
         };
         match federation.linked_controls() {
             Some(links) => links.iter().fold(own, |mask, link| mask | reported(link)),
-            None if self
-                .starts_at
-                .is_none_or(|start| now_ms.saturating_sub(start) < OLDER_RELAY_MS) =>
-            {
-                own
-            }
-            None => 0,
+            None if federation.older_relay() => 0,
+            None => own,
         }
     }
 
-    pub(in super::super) fn supported_pause_sources(
-        &self,
-        federation: Option<&Federation>,
-        now_ms: u64,
-    ) -> u32 {
+    pub(in super::super) fn supported_pause_sources(&self, federation: Option<&Federation>) -> u32 {
         self.supporting(
             federation,
             |source| source.pause_supported,
             |link| link.pause,
-            now_ms,
         )
     }
 
     /// VERA: the sources whose games read Speed entries.
-    pub(in super::super) fn supported_speed_sources(
-        &self,
-        federation: Option<&Federation>,
-        now_ms: u64,
-    ) -> u32 {
+    pub(in super::super) fn supported_speed_sources(&self, federation: Option<&Federation>) -> u32 {
         self.supporting(
             federation,
             |source| source.speed_supported,
             |link| link.speed,
-            now_ms,
         )
     }
 
@@ -502,19 +509,20 @@ impl OrderingRoom {
         decide: impl FnOnce(&mut Self, &mut Federation) -> Option<SpeedRefusal>,
     ) {
         federation.controls_changed();
-        if self
-            .controls
-            .asked(source, kind)
-            .is_none_or(|asked| id <= asked.answer.id)
-        {
+        let decided = self.controls.decided(kind);
+        let Some(asked) = self.controls.asked(source, kind) else {
+            return;
+        };
+        if asked.answer.after > decided {
+            // The coordinator was lost between its answer and the entry, so
+            // the relay left alone decides that request itself.
+            asked.answer = Answer::default();
+        }
+        if id <= asked.answer.id {
             return;
         }
         let refused = decide(self, federation);
-        let after = if kind == PAUSES {
-            self.controls.epoch
-        } else {
-            self.controls.speeds
-        };
+        let after = self.controls.decided(kind);
         if let Some(asked) = self.controls.asked(source, kind) {
             asked.answered(Answer { id, after, refused });
         }
@@ -535,7 +543,7 @@ impl OrderingRoom {
             PAUSES,
             request.id,
             |room, federation| {
-                let supported = room.supported_pause_sources(Some(federation), now_ms);
+                let supported = room.supported_pause_sources(Some(federation));
                 if !room.all_take_part(federation, supported)
                     || room.active & (1 << source) == 0
                     || room.finished_at.is_some()
@@ -587,8 +595,7 @@ impl OrderingRoom {
     /// Every relay runs on from the frame the match stopped at. The start
     /// moves by the time it stood, plus the slowest link's round trip, by
     /// when the others have heard; their FRAME packets carry the new start.
-    /// The entry leaves at once, ahead of the next seal, and its marker opens
-    /// the next frame.
+    /// The entry leaves at once, ahead of the next seal.
     fn resume_all(&mut self, federation: &mut Federation, source: u8, now_ms: u64) {
         let (Some(stop), Some(start)) = (self.controls.stop, self.starts_at) else {
             return;
@@ -655,8 +662,8 @@ impl OrderingRoom {
 
     /// The coordinator decides `source`'s speed request, under a single
     /// relay's rules (`control_speed`). The change follows the first frame
-    /// no relay has sealed and no scheduled rate holds: two rate markers of
-    /// one frame would each be read against the other.
+    /// this relay has not sealed and no scheduled rate holds: two rate markers
+    /// of one frame would each be read against the other.
     pub(in super::super) fn decide_speed(
         &mut self,
         federation: &mut Federation,
@@ -666,7 +673,7 @@ impl OrderingRoom {
         now_ms: u64,
     ) {
         self.answer(federation, source, SPEEDS, id, |room, federation| {
-            let supported = room.supported_speed_sources(Some(federation), now_ms);
+            let supported = room.supported_speed_sources(Some(federation));
             let frame = room.sealed.max(room.pace.last_change().0).saturating_add(1);
             if room.finished_at.is_some()
                 || frame >= room.final_frame()
@@ -784,8 +791,18 @@ impl OrderingRoom {
         source < MAX_PEERS && self.certificate.sources_mask & (1 << source) != 0
     }
 
-    /// The source of the resume that opens `frame`, if one does.
-    pub(in super::super) fn take_resume(&mut self, frame: u32) -> Option<u8> {
+    /// Appends the marker of a resume that follows the head, if one does,
+    /// naming the frame the match stopped at. Returns whether storage holds.
+    pub(in super::super) fn merge_resume(&mut self, now_ms: u64) -> bool {
+        if let Some(source) = self.take_resume(self.head + 1)
+            && self.append_pause(false, source, now_ms).is_err()
+        {
+            self.storage_failed = true;
+        }
+        !self.storage_failed
+    }
+
+    fn take_resume(&mut self, frame: u32) -> Option<u8> {
         let entries = self.pending.get_mut(&frame)?;
         let position = entries
             .iter()

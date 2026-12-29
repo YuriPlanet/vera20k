@@ -15,8 +15,8 @@ use super::*;
 
 mod controls;
 mod outcome;
-use controls::{CONTROLS_KIND, LinkControls};
 pub(super) use controls::Controls;
+use controls::{CONTROLS_KIND, LinkControls};
 pub(super) use outcome::Terminal;
 pub use outcome::{FEDERATION_LOST, FederationOutcome};
 
@@ -172,10 +172,10 @@ fn wrap_tag(
     mac
 }
 
-/// The lobby's roster signing, for this crate's tests. Relay keys never
-/// reach clients; the coordinator is the first relay.
-#[cfg(test)]
-fn sign_federation_roster(
+/// The lobby's roster signing, for tests. Relay keys never reach clients; the
+/// coordinator is the first relay.
+#[cfg(any(test, feature = "test-support"))]
+pub fn sign_federation_roster(
     room: [u8; 16],
     relays: &[(SocketAddrV4, u32, &SecretKey)],
     link: &SecretKey,
@@ -246,6 +246,8 @@ struct Link {
     behind: u32,
     // Its players' part in pause and speed, unless it is an older relay.
     controls: Option<LinkControls>,
+    // FRAME packets heard before that.
+    frames_unreported: u32,
     sealed: u32,
     ready: u32,
     agreement: [u8; 32],
@@ -358,6 +360,7 @@ impl Federation {
                 reports_silence: false,
                 behind: 0,
                 controls: None,
+                frames_unreported: 0,
                 sealed: 0,
                 ready: 0,
                 agreement: [0; 32],
@@ -1067,6 +1070,9 @@ impl Federation {
             return Err(RelayError::Malformed);
         }
         let link = &mut self.links[position];
+        if link.controls.is_none() {
+            link.frames_unreported = link.frames_unreported.saturating_add(1);
+        }
         link.ready = read_u32(payload, 0)? & sources;
         let flags = payload[4];
         link.cancelled |= flags & CANCEL_START != 0;
