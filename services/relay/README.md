@@ -661,7 +661,9 @@ The place ends as it does during play: by 10 minutes of silence (`ABSENT_MS`),
 counted from the player's last packet, by a Leave, or by an admission with a
 newer lobby generation. A game that answers without ever becoming ready departs
 as lost 13 minutes after the others stopped waiting (`MISSING_LIMIT_MS`), so one
-that comes back in the last of the 10 minutes still has 3 to load.
+that comes back in the last of the 10 minutes still has 3 to load. That limit does
+not start again: a slow PC that crashes when it has answered for more than 3 of the
+13 minutes has less than 10 left to come back.
 
 A federated startup still ends for everyone, and so does one with two players.
 

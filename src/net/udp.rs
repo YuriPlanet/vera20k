@@ -1174,6 +1174,24 @@ impl LanUdpTransport {
         route.session.set_federation(roster).map_err(relay_io_error)
     }
 
+    /// Whether the relay starts the others without this game when it cannot
+    /// hear it, and keeps its place as during play (relay README "Missing
+    /// players"): one relay does with three or more players. Linked relays and
+    /// two players start together or not at all.
+    pub fn relay_keeps_place(&self) -> bool {
+        let io = self.lock();
+        io.relay.as_ref().is_some_and(|route| {
+            let players = route
+                .ordering_certificate
+                .as_deref()
+                .and_then(|bytes| OrderingCertificate::parse(bytes).ok())
+                .map_or(0, |certificate| certificate.sources_mask.count_ones());
+            players > 2
+                && !route.session.is_federated()
+                && route.session.watch_delay_seconds().is_none()
+        })
+    }
+
     pub fn ordering_certificate(&self) -> Option<Vec<u8>> {
         self.lock().relay.as_ref()?.ordering_certificate.clone()
     }

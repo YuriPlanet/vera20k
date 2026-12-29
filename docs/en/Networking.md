@@ -300,9 +300,11 @@ and tells the lobby and closes after the OK, or after 15 seconds without one. It
 with both because a room opens again once every player's game has finished. A player who
 has loaded and waits at the start reads why in the match's own box, which stays until the
 OK. With three or more players the start ends for all of them too: the others do not start
-one player short. Everyone can start or join another match without signing in again,
-except a player whose relay admission failed after the lobby had begun the match (below).
-The next match waits until the last one is left, normally well under a second and at most
+one player short. If they have already begun without that player, whose slow PC still
+loads, a failed load ends only that player's own place. Everyone can start or join
+another match without signing in again, except a player whose relay admission failed
+after the lobby had begun the match (below). The next match waits until the last one is
+left, normally well under a second and at most
 five. A slow load that goes on is no failure and ends nothing. A game that lost its
 graphics device or was coming back to a running match keeps its place. The relay's limits
 below remain for a game that is closed or crashes while it loads, and for matches between
@@ -457,9 +459,14 @@ loading within the relay's three-minute limit, the relay cancels the start.
 The single-source mode for watching AI is unaffected.
 Before the clock is scheduled, a player missing ordering status for three
 seconds retries the relay handshake. After a minute spent listening without
-status the game reports a connection failure. Status replies keep the wait
-open for a slow loader. Rejoining and playing keep their existing recovery
-windows.
+status the game reports a connection failure. In a match that keeps the
+player's seat (three or more players on one relay), time without any contact
+with the relay does not count: the loaded game shows Reconnecting and waits as
+it does during play, until the connection is back, the player quits or ten
+minutes have passed. It also enters such a match when the relay is out of reach
+as it finishes loading, which otherwise refuses the start. An older game gives
+up at either point. Status replies keep the wait open for a slow loader.
+Rejoining and playing keep their existing recovery windows.
 A relay keeps a startup closed for 24 hours after it was cancelled before any Ready
 reached that relay, or after the relay cleaned up its match, even once its room is
 gone: a player who arrives later gets the cancelled-start message (0.2.7 and 0.2.8,
@@ -739,8 +746,8 @@ in the message list while its state lasts; it comes and goes only once the
 state has held for a second, so a short dip adds no row. Once the relay has
 heard nothing from a player of a started match for 10 seconds, the other
 players read "<name> is not responding.", and "<name> is back." when it hears
-them again; watchers read neither. They read the same of a player their match
-began without, until that player's game has loaded. The relay
+them again; watchers read neither. The other players read the same of a player
+their match began without, until that player's game has loaded. The relay
 names silent players in each player's status (relay README "Silence"). A
 released game ignores the names. An older relay names nobody, so a game on it
 shows no such line; in a match spread over several relays, players homed on an

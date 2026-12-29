@@ -1507,7 +1507,7 @@ fn acknowledge_scenario_startup(
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
             let connected =
-                crate::app::lan_service::relay_connected(match_state.lan_service.as_ref());
+                crate::app::lan_service::relay_holds_place(match_state.lan_service.as_ref());
             let installed = crate::app::lan_service::install_gameplay(
                 platform.capture.running(),
                 config.game_config(),
