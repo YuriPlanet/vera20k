@@ -1056,6 +1056,120 @@ fn retail_missiles_keep_their_launch_coordinate_from_unlimbo() {
     }
 }
 
+/// Ares AircraftClass_Put_SpawnHigh (hook `0x414338`): a carrier's aircraft
+/// unlimbos at the height of the firing point. Without Ares it takes the
+/// floor, as any other aircraft inside the playfield does with either.
+#[test]
+fn retail_carrier_aircraft_keep_their_launch_height_with_ares() {
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art()
+    else {
+        return;
+    };
+    for ares in [false, true] {
+        rules.set_ares_for_test(ares);
+        for owner in ["CARRIER", "DEST"] {
+            let (mut sim, _, launches) = retail_launches(&rules, owner);
+            assert!(!launches.is_empty());
+            for (_, launch) in &launches {
+                assert_eq!(
+                    launch.missile_height,
+                    if ares { 10 } else { 0 },
+                    "{owner} Ares={ares}"
+                );
+            }
+            let plane = sim
+                .spawn_object_at_height("ORCA", "Russians", 14, 14, 0, 6, &rules)
+                .unwrap();
+            let (plane, status) = sim.substrate.entities.get_with_status(plane).unwrap();
+            let height = crate::sim::movement::air_movement::current_fly_height(
+                plane,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            );
+            assert_eq!(height, 0, "an aircraft no carrier launched, Ares={ares}");
+        }
+    }
+}
+
+/// The fixture's rules with the CARRIER's firing point 120 leptons up.
+fn high_muzzle_rules() -> RuleSet {
+    let art = crate::rules::ini_parser::IniFile::from_str(
+        "[CARRIER]\nVoxel=yes\nPrimaryFireFLH=280,0,120\n",
+    );
+    let ini = crate::sim::arena_fixture::clear_ground_ini(spawner_rules_text());
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+    rules
+}
+
+/// The same with rules of its own: the firing point's height and the spawn
+/// manager's 10 (`0x006B74B2`).
+#[test]
+fn a_spawned_aircraft_keeps_its_launch_height_with_ares() {
+    let mut rules = high_muzzle_rules();
+    for (ares, height) in [(false, 0), (true, 130)] {
+        rules.set_ares_for_test(ares);
+        let (_, _, launches) = retail_launches(&rules, "CARRIER");
+        assert!(!launches.is_empty());
+        for (_, launch) in &launches {
+            assert_eq!(launch.missile_height, height, "Ares={ares}");
+            assert_eq!(launch.missile_exact_z, Some(launch.owner.z + height));
+        }
+    }
+}
+
+/// In a running game that aircraft is first seen in the air with Ares; without,
+/// it starts from the ground.
+#[test]
+fn a_spawned_aircraft_flies_off_from_its_launch_height_with_ares() {
+    let mut rules = high_muzzle_rules();
+    for ares in [false, true] {
+        rules.set_ares_for_test(ares);
+        let mut sim = Simulation::new();
+        // A launch needs a real map size and playfield.
+        sim.session.set_map_width_for_test(65);
+        sim.session.set_map_height_for_test(65);
+        sim.install_resolved_terrain_for_new_map(
+            crate::map::resolved_terrain::test_flat_ground_grid(65),
+        );
+        sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+            theater: "TEMPERATE".into(),
+            fill: "Clear".into(),
+            level: 0,
+            width: 32,
+            height: 32,
+            local_left: 2,
+            local_top: 2,
+            local_width: 28,
+            local_height: 24,
+        });
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
+            .unwrap();
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        let first = (0..200).find_map(|_| {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let child = sim.substrate.spawn_manager(carrier).unwrap().slots()[0].spawn()?;
+            let (plane, status) = sim.substrate.entities.get_with_status(child)?;
+            (!status.in_limbo()).then(|| {
+                crate::sim::movement::air_movement::current_fly_height(
+                    plane,
+                    status.on_bridge(),
+                    sim.map.resolved_terrain.as_ref(),
+                )
+            })
+        });
+        let first = first.expect("the carrier launches an aircraft");
+        assert_eq!(first >= 90, ares, "Ares={ares}: first seen at {first}");
+    }
+}
+
 /// Ares 3.0 TechnoClass_PointerGotInvalid_SpawnCloakOwner (1004A910, hook
 /// 0x707B19): a live V3's own Detach_All no longer reaches its manager, so
 /// the docked missile stays.
