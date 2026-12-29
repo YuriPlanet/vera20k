@@ -212,6 +212,17 @@ impl NavigationCaches<'_> {
                 ZoneGrid::project_base_attributes(terrain,coords[i]).expect("validated real Cell")),
         );
         let (projected,zone_attributes):(Vec<_>,Vec<_>)=projected.into_iter().unzip();
+        // The retained Zone low-level receiver deliberately rejects any
+        // duplicate coordinate receipt. A caller batch may repeat the same
+        // unchanged terrain coordinate (idempotent Recalc receipt), so build
+        // the unique original-order set for the physical Zone publication.
+        // Path projections already deduplicate identical receipts internally.
+        let mut seen_coords = std::collections::BTreeSet::new();
+        let zone_attributes: Vec<_> = coords
+            .iter()
+            .zip(zone_attributes.into_iter())
+            .filter_map(|(&coord, attr)| seen_coords.insert(coord).then_some(attr))
+            .collect();
         // Both physical recipients must admit the complete set before
         // starting either publication. Unchanged Arcs stay shared.
         let physical=path.regional_storage_tile()==Some(tile)

@@ -1248,8 +1248,11 @@ impl ZoneGrid {
         if !classes_ready||!levels_ready||self.base_topology.regional_tile().is_none(){
             return None;
         }
+        // Preserve the scalar receiver's revision semantics exactly: each
+        // changed original cell advances the map revision once, not once per
+        // batch. The history digest is already retired by invalidation.
         if changed_cells!=0{
-            self.invalidate_navigation_history();
+            for _ in 0..changed_cells { self.invalidate_navigation_history(); }
             self.rebuilt_unchanged=None;
         }
         // A post-preflight publish failure terminates this frame; there is no
