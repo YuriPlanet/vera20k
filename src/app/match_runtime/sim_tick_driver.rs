@@ -1005,9 +1005,19 @@ fn service_spatial_preview(state: &mut AppState) -> bool {
             };
             let rt = state.match_state.sim_runtime.home_runtime().ok_or("missing preview world")?;
             let terrain = rt.simulation.resolved_terrain().ok_or("missing preview terrain")?;
-            Connection::new(address, &token, ExpectedWorld { map_source_sha256: source,
+            let mut connection = Connection::new(address, &token, ExpectedWorld { map_source_sha256: source,
                 rules_hash: format!("{:016x}", rt.resources.rules.simulation_config_hash()),
-                width: terrain.width(), height: terrain.height() })
+                width: terrain.width(), height: terrain.height() })?;
+            let viewer = rt.simulation.session().current_house().ok_or("missing preview viewer house")?;
+            let (roster, seat) = super::spatial_replica::local_roster(&rt.simulation, viewer)?;
+            connection.require_local_roster(roster, seat)?;
+            if let Some(session) = std::env::var_os("VERA20K_SPATIAL_PREVIEW_SESSION")
+                .and_then(|value| value.into_string().ok())
+                .filter(|value| !value.is_empty())
+            {
+                connection.require_session(&session)?;
+            }
+            Ok(connection)
         })();
         state.match_state.control.set_sandbox_full_visibility(false);
         if let Err(error) = state.match_state.sim_runtime.begin_spatial_preview(connection) {

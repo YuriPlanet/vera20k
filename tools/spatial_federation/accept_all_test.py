@@ -289,8 +289,8 @@ class PlanValidationTests(unittest.TestCase):
         self.assertTrue(any(g["kind"] == "gui" and g["run_status"] == "not_run" for g in gates))
         self.assertTrue(any(g["kind"] == "perf" and g["run_status"] == "not_run" for g in gates))
         by_id = {g["id"]: g for g in gates}
-        self.assertEqual(len(by_id["core-rust-spatial-core"]["full_test_name"]), 41)
-        self.assertIn("41 named spatial_ core gates", by_id["core-rust-spatial-core"]["expected"])
+        self.assertEqual(len(by_id["core-rust-spatial-core"]["full_test_name"]), 45)
+        self.assertIn("45 named spatial_ core gates", by_id["core-rust-spatial-core"]["expected"])
         for gate_id, name in (
             ("runtime-retail-air-flight-history",
              "sim::world::jumpjet_cruise::native_tests::spatial_air_slot_receiver_native_flight_history"),

@@ -377,6 +377,27 @@ impl HaloClosureCertificate {
         Self::from_reasons(book_id, grant_serial, stamp, owner, reasons)
     }
 
+    /// Production closure form: derive the required keys from the live
+    /// authorized grant's actual read set instead of a caller-supplied list.
+    /// An empty read set is never a closed certificate.
+    pub fn evaluate_authorized<T>(
+        book: &GrantBook,
+        authorization: &AccessAuthorization,
+        snapshot: &HaloSnapshot<T>,
+        atlas: &OwnerAtlas,
+    ) -> Self {
+        if authorization.reads().is_empty() {
+            return Self::from_reasons(
+                authorization.book_identity(),
+                authorization.serial(),
+                authorization.stamp(),
+                snapshot.owner(),
+                [ClosureReason::InvalidDependency],
+            );
+        }
+        Self::evaluate(book, authorization, snapshot, atlas, authorization.reads().iter())
+    }
+
     /// Issuing book identity recorded on this certificate.
     pub fn book_identity(&self) -> u64 { self.book_id }
     /// Grant serial recorded on this certificate.
@@ -643,6 +664,38 @@ mod tests {
             [present],
         );
         assert_eq!(stale.reasons(), [ClosureReason::StaleStamp].as_slice());
+    }
+
+    #[test]
+    fn spatial_halo_authorized_closure_uses_grant_reads_and_rejects_empty() {
+        let (atlas, r0, _r1, _object) = atlas_with_two_regions();
+        let epoch = atlas.epoch();
+        let stamp = AccessStamp::new(SessionId(8), 4, 0, 0, epoch, 1, 1);
+        let present = AccessKey::Cell(CellKey::new(18, 12));
+        let absent = AccessKey::Cell(CellKey::new(0, 0));
+        let mut snapshot = HaloSnapshot::new(&atlas, stamp, r0, 2).unwrap();
+        snapshot.insert(&atlas, present, None, 5u32).unwrap();
+
+        let (book, authorization) = authorized(&atlas, stamp, r0, AccessSet::from_keys([present]));
+        let closed = HaloClosureCertificate::evaluate_authorized(
+            &book, &authorization, &snapshot, &atlas,
+        );
+        assert!(closed.is_closed());
+        assert!(closed.validate_for(&book, &authorization).is_ok());
+
+        let (missing_book, missing_auth) = authorized(&atlas, stamp, r0, AccessSet::from_keys([absent]));
+        let missing = HaloClosureCertificate::evaluate_authorized(
+            &missing_book, &missing_auth, &snapshot, &atlas,
+        );
+        assert!(!missing.is_closed());
+        assert_eq!(missing.reasons(), [ClosureReason::MissingKey(absent)].as_slice());
+
+        let (empty_book, empty_auth) = authorized(&atlas, stamp, r0, AccessSet::new());
+        let empty = HaloClosureCertificate::evaluate_authorized(
+            &empty_book, &empty_auth, &snapshot, &atlas,
+        );
+        assert!(!empty.is_closed());
+        assert_eq!(empty.reasons(), [ClosureReason::InvalidDependency].as_slice());
     }
 
     #[test]

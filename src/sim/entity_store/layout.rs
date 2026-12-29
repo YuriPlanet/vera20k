@@ -28,9 +28,45 @@ pub struct SpatialRow {
 
 impl SpatialRow {
     /// Stable native actor id this complete row belongs to. Fields stay private
-    /// so callers can only move a row back through EntityStore::insert_spatial_row.
+    /// so callers can only move a row back through EntityStore::insert_spatial_row
+    /// or the checked row-transfer entry points.
     pub fn actor_id(&self) -> u64 {
         self.entity.stable_id()
+    }
+
+    /// Assemble one opaque row from the six authoritative row columns. Used by
+    /// the checked native row transfer take; no column is cloned or defaulted.
+    pub(super) fn from_parts(
+        entity: GameEntity,
+        hot: HotRow,
+        damage_fires: Sparse<DamageFires>,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
+        rocking: Option<Box<RockingState>>,
+        berserk: BerserkState,
+    ) -> Self {
+        Self { entity, hot, damage_fires, voxel_recoil, rocking, berserk }
+    }
+
+    /// Destructure the row by move for checked insertion. Every part is the
+    /// original stored value; nothing is copied, serialized or reconstructed.
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        GameEntity,
+        HotRow,
+        Sparse<DamageFires>,
+        Option<Box<VoxelRecoil>>,
+        Option<Box<RockingState>>,
+        BerserkState,
+    ) {
+        (
+            self.entity,
+            self.hot,
+            self.damage_fires,
+            self.voxel_recoil,
+            self.rocking,
+            self.berserk,
+        )
     }
 }
 
@@ -60,6 +96,26 @@ impl Columns {
         rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
         berserk: BerserkState,
     ) -> (usize, bool) {
+        let region = self.regional_storage.map_or((0, 0), |config|
+            config.region(entity.position.rx(), entity.position.ry()));
+        self.put_in_region(id, entity, hot, damage_fires, voxel_recoil, rocking, berserk, region)
+    }
+
+    /// Place a row at an explicit physical region. Ordinary insertion derives
+    /// the region from the actor's current cell; checked owner migration passes
+    /// the destination owner so the stored physical owner is the transfer
+    /// decision, not a silently re-derived position.
+    pub(super) fn put_in_region(
+        &mut self,
+        id: u64,
+        entity: GameEntity,
+        hot: HotRow,
+        damage_fires: Sparse<crate::sim::anim_class::damage_fire_state::DamageFires>,
+        voxel_recoil: Option<Box<VoxelRecoil>>,
+        rocking: Option<Box<crate::sim::rocking::rocking_state::RockingState>>,
+        berserk: BerserkState,
+        region: super::RegionKey,
+    ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
@@ -73,8 +129,6 @@ impl Columns {
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
-        let region = self.regional_storage.map_or((0, 0), |config|
-            config.region(entity.position.rx(), entity.position.ry()));
         self.hot.write(edit, region, hot);
         self.entities.write(edit, region, Some(entity));
         edit.write(&mut self.damage_fires, damage_fires);
@@ -194,6 +248,14 @@ impl EntityStore {
 
     /// Diagnostic only: validate that all authoritative hot columns follow
     /// the same real owner as the cold record, including vacant native slots.
+    /// Live rows currently held by one physical region in a regionalized
+    /// store. Used by checked row-transfer capacity preflight.
+    pub fn regional_live_rows(&self, region: super::RegionKey) -> usize {
+        if self.cols.regional_storage.is_none() { return 0; }
+        self.cols.entities.iter().enumerate().filter(|(slot, row)|
+            row.is_some() && self.cols.entities.region(*slot) == Some(region)).count()
+    }
+
     pub fn regional_storage_summary(&self)->Option<(usize,usize)> {
         self.cols.regional_storage?;
         let mut regions=std::collections::BTreeSet::new();

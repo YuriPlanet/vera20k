@@ -515,9 +515,10 @@ impl SimHost {
             _ => None,
         };
         if let Some(trace) = &trace { trace.generated(); }
-        let submitted = view.io.submit_with_trace(
-            super::spatial_io::Operation::Order(order),
+        let submitted = view.io.submit_admitted_order(
+            order,
             trace.as_ref().map(|trace| trace.wire()),
+            super::spatial_replica::OrderAdmission { client_order_id, observed_tick },
         ).map_err(|error| match error {
             super::spatial_io::SubmitError::Busy =>
                 "spatial input busy; wait for the outstanding operation receipt".to_owned(),
@@ -2224,5 +2225,56 @@ mod tests {
         host.install(Some(SimRuntime::from_simulation(Simulation::new())));
         assert!(!host.spatial_preview_active());
         assert!(host.write_sim(SimWrite::Command).is_some());
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn spatial_preview_failed_handshake_freezes_host_without_local_fallback() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use super::super::spatial_connection::Connection;
+        use super::super::spatial_io::SpatialIo;
+        use super::super::spatial_replica::{ExpectedWorld, Rect};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).unwrap();
+            let body = br#"{"error":"attach world mismatch"}"#;
+            write!(socket, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            socket.write_all(body).unwrap();
+        });
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+        let connection = Connection::new(address, &"a".repeat(64), ExpectedWorld {
+            map_source_sha256: "a".repeat(64), rules_hash: "b".repeat(16), width: 1, height: 1,
+        }).unwrap();
+        let io = SpatialIo::start(connection, Arc::new(|| {})).unwrap();
+        host.begin_spatial_preview_for_test(Ok(io)).unwrap();
+        let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut failure = None;
+        while Instant::now() < deadline {
+            if let Err(error) = host.service_spatial_preview(rect) {
+                failure = Some(error);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let failure = failure.expect("handshake failure must reach the host");
+        assert!(failure.contains("attach world mismatch"), "{failure}");
+        worker.join().unwrap();
+        assert!(host.spatial_preview_active());
+        assert_eq!(host.committed_tick(), 0);
+        for route in [SimWrite::Command, SimWrite::Debug, SimWrite::Lifecycle,
+            SimWrite::Tick, SimWrite::Network, SimWrite::Presentation, SimWrite::Rules] {
+            assert!(host.write_sim(route).is_none());
+        }
+        assert!(host.tick_parts().is_none());
+        assert!(host.lend_parts().is_none());
+        assert!(!host.lend(Box::new(|_| panic!("failed handshake must never run a local simulation job"))));
     }
 }

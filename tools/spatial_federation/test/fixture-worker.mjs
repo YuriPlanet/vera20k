@@ -7,9 +7,11 @@ let deployPending = false, deployed = false, traceTicket = 0;
 let traceResult = null;
 const mcvId = "18446744073709551615";
 const house = { name: "Home", credits: 10000, spent_credits: 0, power_output: 0, power_drain: 0 };
+const roster = [{ seat_index: 0, house_key: "Home", house_name: "Home", controller: "human", observer: false }];
+const seat = { house_key: "Home", house_name: "Home", observer: false, can_issue_orders: true };
 const mode = opt('--mode', 'normal');
 const limit = Number(opt('--max-ticks', '10000'));
-const obs = () => ({ tick, binary_frame: tick, state_hash: tick.toString(16).padStart(16, '0'), units: [], contacts: [], factories: [], ...(traceResult ? { trace_results: [traceResult] } : {}) });
+const obs = () => ({ tick, binary_frame: tick, state_hash: tick.toString(16).padStart(16, '0'), map_width: 512, map_height: 512, units: [], contacts: [], factories: [], ...(traceResult ? { trace_results: [traceResult] } : {}) });
 const emit = event => console.log(JSON.stringify(event));
 if (mode === 'hang') setInterval(() => {}, 1000);
 else {
@@ -38,7 +40,7 @@ else {
       const r = req.rect;
       const inside = r.x <= 1 && r.x + r.width > 1 && r.y <= 1 && r.y + r.height > 1;
       const actors = mode === 'deploy-view' && inside ? [{ id: deployed ? '9007199254740993' : mcvId, owner_key: 'Multi1', owner: 'Home', owned: true, type_name: deployed ? 'GACNST' : 'AMCV', category: deployed ? 'Structure' : 'Unit', x: 1, y: 1, world: [384,384,0], level: 0, facing: 0, health: 100 }] : [];
-      emit({ event: 'view', view: { schema: 'vera20k.spatial.view.v1', tick: tick + (mode === 'wrong-view' ? 1 : 0), binary_frame: tick, map_width: 512, map_height: 512, map_source_sha256: 'a'.repeat(64), rules_hash: 'b'.repeat(16), rect: req.rect, house, factories: [], build_options: deployed ? [{ type_name: "GAPOWR", category: "Building", cost: 800 }] : [], actors, cells: [], ...(traceResult ? { trace_results: [traceResult] } : {}) } });
+      emit({ event: 'view', view: { schema: 'vera20k.spatial.view.v1', tick: tick + (mode === 'wrong-view' ? 1 : 0), binary_frame: tick, map_width: 512, map_height: 512, map_source_sha256: 'a'.repeat(64), rules_hash: 'b'.repeat(16), rect: req.rect, house, factories: [], build_options: deployed ? [{ type_name: "GAPOWR", category: "Building", cost: 800 }] : [], roster, seat, actors, cells: [], ...(traceResult ? { trace_results: [traceResult] } : {}) } });
     } else if (req.cmd === 'placement_held') {
       // Protocol fixture only; these are not native placement results.
       emit({ event: 'placement_held', tick: tick + (mode === 'wrong-preview' ? 1 : 0),

@@ -255,3 +255,215 @@ test('placement query and product-bound order preserve exact wire identity', asy
   assert.deepEqual(await post(order), { event: 'queued', tick: 514, sequence: 1 });
   assert.deepEqual(seen, [query, order]);
 });
+
+const v2AttachRoster = [{ seat_index: 0, house_key: 'Home', house_name: 'Home', controller: 'human', observer: false }];
+const v2AttachSeat = { house_key: 'Home', house_name: 'Home', observer: false, can_issue_orders: true };
+function v2NativeView(tick, rect, actors = []) {
+  return { schema: 'vera20k.spatial.view.v1', tick, binary_frame: tick, map_width: 512, map_height: 512,
+    map_source_sha256: 'a'.repeat(64), rules_hash: 'b'.repeat(16), rect,
+    house: { name: 'Home', credits: 10000, spent_credits: 0, power_output: 0, power_drain: 0 },
+    factories: [], build_options: [], roster: v2AttachRoster, seat: v2AttachSeat, actors, cells: [] };
+}
+function v2MockClock({ actors = [], observation = {}, submitAdmitted = null } = {}) {
+  let seq = 0;
+  const clock = {
+    calls: [],
+    status() { return { phase: 'running', observation: { tick: 4, map_width: 512, map_height: 512, ...observation } }; },
+    async submit() { throw new Error('legacy submit not expected'); },
+    async captureView(rect) {
+      this.calls.push(rect);
+      const rows = rect.width === 1 && rect.height === 1 ? [] : actors;
+      return { views: [{ event: 'view', view: v2NativeView(4, rect, rows) }],
+        committed_revision: '4', committed_tick: '4', tick: 4, binary_frame: 4 };
+    },
+    async submitAdmitted(request, observedTick) {
+      this.admissionCalls.push({ request, observedTick });
+      if (submitAdmitted) return submitAdmitted(request, observedTick, this);
+      if (observedTick !== '4') return { event: 'error', fatal: false, message: 'stale observed tick' };
+      return { event: 'queued', tick: 4, sequence: ++seq };
+    },
+  };
+  clock.admissionCalls = [];
+  return clock;
+}
+
+test('v2 handshake binds exact session/roster/committed revision and view_v2 serves committed pages', async t => {
+  const backend = new NativeBackend(process.execPath, [fixture, '--mode', 'deploy-view'], { timeoutMs: 3000 });
+  const match = new MatchClock(backend, { intervalMs: 20 });
+  const { server, token, sessionId } = createGateway(match);
+  t.after(() => { match.stop(); server.close(); server.closeAllConnections(); });
+  await match.start();
+  await listenLoopback(server);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  assert.match(sessionId, /^[0-9a-f]{32}$/);
+  const hsResponse = await fetch(url + '/handshake', { method: 'POST', headers: auth, body: '{}' });
+  assert.equal(hsResponse.status, 200);
+  const hs = await hsResponse.json();
+  assert.equal(hs.schema, 'vera20k.spatial.attach.v1');
+  assert.equal(hs.view_schema, 'vera20k.spatial.view.v2');
+  assert.equal(hs.session_id, sessionId);
+  assert.equal(hs.map_source_sha256, 'a'.repeat(64)); assert.equal(hs.rules_hash, 'b'.repeat(16));
+  assert.equal(hs.map_width, 512); assert.equal(hs.map_height, 512);
+  assert.deepEqual(hs.roster, v2AttachRoster); assert.deepEqual(hs.seat, v2AttachSeat);
+  assert.match(hs.committed_revision, /^(0|[1-9]\d{0,15})$/); assert.match(hs.committed_tick, /^(0|[1-9]\d{0,15})$/);
+  const rect = { x: 0, y: 0, width: 4, height: 4 };
+  const missing = await fetch(url + '/view_v2', { method: 'POST', headers: auth, body: JSON.stringify({ rect, baseline: null }) });
+  assert.equal(missing.status, 403);
+  const headers = { ...auth, 'X-Spatial-Session': sessionId };
+  const response = await fetch(url + '/view_v2', { method: 'POST', headers, body: JSON.stringify({ rect, baseline: null }) });
+  assert.equal(response.status, 200);
+  const first = await response.json();
+  assert.equal(first.schema, 'vera20k.spatial.view.v2');
+  assert.equal(first.session_id, sessionId); assert.equal(first.page, 0); assert.equal(first.baseline, null);
+  assert.equal(first.header.roster[0].house_key, 'Home');
+  assert.equal(first.actors.upsert[0].id, '18446744073709551615');
+  assert.ok(BigInt(first.committed_tick) >= BigInt(hs.committed_tick));
+  assert.ok(BigInt(first.committed_revision) >= BigInt(hs.committed_revision));
+  const next = await (await fetch(url + '/view_v2', {
+    method: 'POST', headers, body: JSON.stringify({ rect, baseline: first.revision }),
+  })).json();
+  assert.equal(next.baseline, first.revision); assert.equal(next.revision, first.revision + 1);
+});
+
+test('view_v2 serves bounded 20k-row pages and rejects expired page requests with 409', async t => {
+  const rect = { x: 0, y: 0, width: 4, height: 4 };
+  const actors = Array.from({ length: 600 }, (_, i) => ({ id: (9007199254740993n + BigInt(i)).toString(),
+    owner_key: 'Home', owner: 'Home', owned: true, type_name: 'AMCV', category: 'Unit',
+    x: i % 4, y: Math.floor(i / 4) % 4, world: [0, 0, 0], level: 0, facing: 0, health: 100 }));
+  const clock = v2MockClock({ actors });
+  const { server, token, sessionId } = createGateway(clock, 't'.repeat(64), { sessionId: 'b'.repeat(32) });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await listenLoopback(server);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Spatial-Session': sessionId };
+  const hs = await (await fetch(url + '/handshake', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' })).json();
+  const first = await (await fetch(url + '/view_v2', { method: 'POST', headers, body: JSON.stringify({ rect, baseline: null }) })).json();
+  assert.equal(first.pages, 3);
+  const rows = [...first.actors.upsert];
+  for (let page = 1; page < first.pages; page++) {
+    const reply = await fetch(url + '/view_v2', { method: 'POST', headers, body: JSON.stringify({ revision: first.revision, page }) });
+    assert.equal(reply.status, 200);
+    const body = await reply.json();
+    assert.equal(body.page, page); assert.equal(body.header, undefined);
+    rows.push(...body.actors.upsert);
+  }
+  assert.equal(rows.length, 600); assert.equal(new Set(rows.map(r => r.id)).size, 600);
+  const missing = await fetch(url + '/view_v2', { method: 'POST', headers, body: JSON.stringify({ revision: 99, page: 0 }) });
+  assert.equal(missing.status, 409);
+  assert.match((await missing.json()).error, /expired/);
+});
+
+test('request_v2 returns one idempotent receipt, rejects conflicts, stale ticks, wrong sessions, and bounded replay', async t => {
+  const clock = v2MockClock({ submitAdmitted: async (request, observedTick) => {
+    await sleep(5);
+    if (observedTick !== '4') return { event: 'error', fatal: false, message: 'stale observed tick' };
+    if (request.cmd !== 'order') return { event: 'traced_queued', tick: 4, native_ticket: 'n1' };
+    return { event: 'queued', tick: 4, sequence: ++clock.seq };
+  } });
+  clock.seq = 0;
+  const { server, token, sessionId } = createGateway(clock, 't'.repeat(64), { sessionId: 'c'.repeat(32) });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await listenLoopback(server);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const base = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { ...base, 'X-Spatial-Session': sessionId };
+  await (await fetch(url + '/handshake', { method: 'POST', headers: base, body: '{}' })).json();
+  const post = async (body, useHeaders = headers) => fetch(url + '/request_v2', { method: 'POST', headers: useHeaders, body: JSON.stringify(body) });
+  const actor = '18446744073709551615';
+  const order = { action: 'move', unit: actor, x: 1, y: 2 };
+  const first = { order, client_order_id: '1', observed_tick: '4' };
+  const [a, b] = await Promise.all([post(first), post(first)]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.deepEqual(await a.json(), { event: 'queued', tick: 4, sequence: 1 });
+  assert.deepEqual(await b.json(), { event: 'queued', tick: 4, sequence: 1 });
+  assert.equal(clock.admissionCalls.length, 1, 'concurrent duplicate must share one native admission');
+  assert.deepEqual(await (await post(first)).json(), { event: 'queued', tick: 4, sequence: 1 });
+  assert.equal(clock.admissionCalls.length, 1);
+  const conflict = await post({ ...first, order: { ...order, x: 2 } });
+  assert.equal(conflict.status, 400); assert.match((await conflict.json()).error, /conflict/);
+  const stale = await post({ order: { action: 'stop', unit: actor }, client_order_id: '2', observed_tick: '3' });
+  assert.equal(stale.status, 200); assert.deepEqual(await stale.json(), { event: 'error', fatal: false, message: 'stale observed tick' });
+  const third = await post({ order: { action: 'stop', unit: actor }, client_order_id: '3', observed_tick: '4' });
+  assert.deepEqual(await third.json(), { event: 'queued', tick: 4, sequence: 2 });
+  assert.equal(clock.admissionCalls.length, 3);
+  assert.equal((await post(first, base)).status, 403);
+  assert.equal((await post({ ...first, client_order_id: '4' }, { ...headers, 'X-Spatial-Session': 'd'.repeat(32) })).status, 403);
+  assert.equal((await post({ ...first, client_order_id: 9 })).status, 400);
+  assert.equal((await post({ ...first, client_order_id: '5', order: { ...order, extra: 1 } })).status, 400);
+  assert.equal((await post({ ...first, client_order_id: '5', order: { ...order, unit: 123 } })).status, 400);
+});
+
+test('admission history is bounded without allowing an evicted client order ID to execute again', async t => {
+  const clock = v2MockClock({ submitAdmitted: async (request, observedTick) => {
+    if (observedTick !== '4') return { event: 'error', fatal: false, message: 'stale observed tick' };
+    return { event: 'queued', tick: 4, sequence: ++clock.seq };
+  } });
+  clock.seq = 0;
+  const { server, token, sessionId } = createGateway(clock, 't'.repeat(64), { sessionId: 'e'.repeat(32), maxAdmissions: 2 });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await listenLoopback(server);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const base = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { ...base, 'X-Spatial-Session': sessionId };
+  await (await fetch(url + '/handshake', { method: 'POST', headers: base, body: '{}' })).json();
+  const send = id => fetch(url + '/request_v2', { method: 'POST', headers, body: JSON.stringify({
+    order: { action: 'stop', unit: '42' }, client_order_id: String(id), observed_tick: '4' }) });
+  assert.equal((await send(10)).status, 200);
+  assert.equal((await send(11)).status, 200);
+  const third = await send(12); assert.equal(third.status, 200);
+  const calls = clock.admissionCalls.length;
+  const old = await send(10);
+  assert.equal(old.status, 400);
+  assert.match((await old.json()).error, /expired|replayed/);
+  assert.equal(clock.admissionCalls.length, calls, 'evicted identity must not reach native admission again');
+});
+
+test('request_v2 traced deploy emits one receipt and joins native commit in view_v2 outcomes', async t => {
+  const clock = v2MockClock();
+  clock.seq = 0;
+  clock.traceResults = null;
+  clock.captureView = async function(rect) {
+    const view = v2NativeView(4, rect, []);
+    if (this.traceResults) view.trace_results = this.traceResults;
+    return { views: [{ event: 'view', view }], committed_revision: '4', committed_tick: '4', tick: 4, binary_frame: 4 };
+  };
+  clock.submitAdmitted = async function(request, observedTick) {
+    this.admissionCalls.push({ request, observedTick });
+    if (request.cmd !== 'traced_deploy' || request.unit !== '18446744073709551615' || observedTick !== '4') {
+      return { event: 'error', fatal: false, message: 'fixture refused trace' };
+    }
+    this.traceResults = [{ native_ticket: 'n1', actor_id: '18446744073709551615',
+      result_actor_id: '9007199254740993', receiver_tick: '4', commit_tick: '4' }];
+    return { event: 'traced_queued', tick: 4, native_ticket: 'n1', sequence: ++this.seq };
+  };
+  const rows = [];
+  const { server, token, sessionId } = createGateway(clock, 't'.repeat(64), {
+    sessionId: 'f'.repeat(32), traceSession: 'run-test', traceSink: row => rows.push(row),
+  });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await listenLoopback(server);
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const base = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { ...base, 'X-Spatial-Session': sessionId };
+  await (await fetch(url + '/handshake', { method: 'POST', headers: base, body: '{}' })).json();
+  const trace = { session_id: 'run-test', trace_id: 't1', evidence_mode: 'fixture',
+    actor_id: '18446744073709551615', client_order_id: '1' };
+  const body = { order: { action: 'deploy', unit: trace.actor_id }, client_order_id: '1', observed_tick: '4', trace };
+  const first = await fetch(url + '/request_v2', { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { event: 'queued', tick: 4, sequence: 1 });
+  assert.equal(rows.length, 1); assert.equal(rows[0].event, 'server_order_queued');
+  assert.equal(rows[0].native_ticket, 'n1');
+  const duplicate = await fetch(url + '/request_v2', { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.deepEqual(await duplicate.json(), { event: 'queued', tick: 4, sequence: 1 });
+  assert.equal(rows.length, 1);
+  const page = await (await fetch(url + '/view_v2', { method: 'POST', headers, body: JSON.stringify({
+    rect: { x: 0, y: 0, width: 4, height: 4 }, baseline: null,
+  }) })).json();
+  assert.equal(page.trace_outcomes.length, 1);
+  assert.equal(page.trace_outcomes[0].trace_id, 't1');
+  assert.equal(page.trace_outcomes[0].native_ticket, 'n1');
+  assert.equal(page.trace_outcomes[0].sequence, '1');
+  assert.equal(rows.length, 2); assert.equal(rows[1].event, 'native_order_executed');
+});

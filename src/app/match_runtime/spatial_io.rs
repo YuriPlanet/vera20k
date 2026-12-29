@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use super::spatial_connection::Connection;
-use super::spatial_replica::{HoverRequest, Order, OrderReply, Rect, Replica};
+use super::spatial_replica::{HoverRequest, Order, OrderAdmission, OrderReply, Rect, Replica};
 
 pub enum Operation {
     View(Rect),
@@ -19,6 +19,7 @@ pub enum Operation {
 struct Work {
     operation: Operation,
     trace: Option<serde_json::Value>,
+    admission: Option<OrderAdmission>,
 }
 
 pub enum Completion {
@@ -56,7 +57,12 @@ impl SpatialIo {
             let result = match work.operation {
                 Operation::View(rect) => connection.poll(rect)
                     .map(|picture| Completion::View(Arc::new(picture.clone()))),
-                Operation::Order(order) => connection.issue_with_trace(&order, work.trace).map(Completion::Order),
+                Operation::Order(order) => match work.admission {
+                    Some(admission) => connection.issue_admitted(&order, work.trace, admission)
+                        .map(Completion::Order),
+                    None => connection.issue_with_trace(&order, work.trace)
+                        .map(Completion::Order),
+                },
                 Operation::Placement(request) => {
                     let preview = connection.query_held_placement(&request).unwrap_or_else(|error| {
                         log::warn!("spatial held preview refused: {error}");
@@ -120,14 +126,26 @@ impl SpatialIo {
     pub(super) fn submit_with_trace(
         &mut self, operation: Operation, trace: Option<serde_json::Value>,
     ) -> Result<(), SubmitError> {
+        self.submit_work(Work { operation, trace, admission: None })
+    }
+
+    /// Submit the desktop order path with an exact client admission identity.
+    /// The public Operation variant stays unchanged for test/input callers.
+    pub(super) fn submit_admitted_order(
+        &mut self, order: Order, trace: Option<serde_json::Value>, admission: OrderAdmission,
+    ) -> Result<(), SubmitError> {
+        self.submit_work(Work { operation: Operation::Order(order), trace, admission: Some(admission) })
+    }
+
+    fn submit_work(&mut self, work: Work) -> Result<(), SubmitError> {
         let sender = self.requests.as_ref().ok_or(SubmitError::Closed)?;
         if self.is_busy() { return Err(SubmitError::Busy); }
-        let order = matches!(&operation, Operation::Order(_));
-        let hover = matches!(&operation, Operation::Placement(_));
+        let order = matches!(&work.operation, Operation::Order(_));
+        let hover = matches!(&work.operation, Operation::Placement(_));
         if (order || hover) && !self.current {
             return Err(SubmitError::NoCurrentView);
         }
-        match sender.try_send(Work { operation, trace }) {
+        match sender.try_send(work) {
             Ok(()) => {
                 self.pending_order = Some(order);
                 // Require a new verified view after every order or poll. Old
@@ -163,7 +181,7 @@ impl SpatialIo {
                 self.current = true;
             }
             Completion::Placement { .. } => {}, // read-only; keep the verified view
-            Completion::Failed { uncertain_order: true, .. } => self.close(),
+            Completion::Failed { .. } => self.close(),
             _ => self.current = false,
         }
         Some(completion)
@@ -245,5 +263,23 @@ mod tests {
         assert!(matches!(next(&mut io), Completion::Failed { uncertain_order: true, .. }));
         assert!(io.is_closed());
         assert_eq!(io.submit(order()), Err(SubmitError::Closed));
+    }
+
+    #[test]
+    fn detach_failure_closes_transport_and_rejects_resubmission() {
+        let mut io = SpatialIo::spawn(|operation| match operation {
+            Operation::View(_) => Completion::Failed {
+                message: "connection detached".into(), uncertain_order: false,
+            },
+            Operation::Order(_) | Operation::Placement(_) => {
+                panic!("unexpected operation after detach")
+            }
+        }, Arc::new(|| {})).unwrap();
+        let view = || Operation::View(Rect { x: 0, y: 0, width: 1, height: 1 });
+        io.submit(view()).unwrap();
+        assert!(matches!(next(&mut io), Completion::Failed { uncertain_order: false, .. }));
+        assert!(io.is_closed());
+        assert!(io.picture().is_none());
+        assert_eq!(io.submit(view()), Err(SubmitError::Closed));
     }
 }

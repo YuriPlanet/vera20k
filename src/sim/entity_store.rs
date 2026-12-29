@@ -60,6 +60,7 @@ mod regional_passengers;
 mod regional_turn;
 mod rest;
 mod rocking;
+mod row_transfer;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -83,6 +84,8 @@ pub use regional_passengers::RegionalPassengerEvidence;
 pub use regional_turn::RegionalTurnEdit;
 pub use regional_transfer::{RegionalAddress, RegionalTransferEvidence, RegionalReceiverEvidence,
     RegionalAirSlotEvidence, RegionalAirTrackerEvidence};
+pub use row_transfer::{PreparedRowTransfer, RowHandle, RowInsertRefusal, RowStoreFence,
+    RowTransferError, RowTransferLimits, RowTransferReport, RowTransferRequest};
 
 /// Diagnostics only; never serialized or used for gameplay admission.
 #[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
@@ -244,6 +247,11 @@ struct Columns {
     regional_anim_expiry: RegionalWriteEvidence,
     regional_reference_expiry: RegionalWriteEvidence,
     regional_epoch: u64,
+    /// Monotonic native store mutation epoch. Bumped by every operation that
+    /// can replace, remove, relocate or compact rows (and by clone/install),
+    /// so prepared row transfers can reject stale store fences before write.
+    /// Never serialized or hashed.
+    store_epoch: u64,
     regional_transfer: RegionalTransferEvidence,
     regional_receiver: RegionalReceiverEvidence,
     regional_air_slots: RegionalAirSlotEvidence,

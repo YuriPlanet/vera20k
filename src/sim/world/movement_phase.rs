@@ -105,7 +105,7 @@ impl Simulation {
         };
         let config = self.spatial_compute_config();
         if let Some(report) = scratch.plan_configured(&view, candidates, config) {
-            crate::sim::world::spatial_compute::record(config.expect("spatial plan configuration"),
+            self.record_spatial_plan(config.expect("spatial plan configuration"),
                 self.session.binary_frame(), crate::sim::world::spatial_compute::Phase::Movement, report);
         }
         let arrival_inputs = self.map.arrival_inputs();

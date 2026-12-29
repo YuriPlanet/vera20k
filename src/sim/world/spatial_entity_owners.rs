@@ -3,9 +3,9 @@
 //! other world authorities, derived indexes and phase readers still need
 //! integration. Do not install this as a running Simulation's substrate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use crate::map::entities::EntityCategory;
-use crate::sim::entity_store::{EntitySlot, EntityStore, HotRow};
+use crate::sim::entity_store::{EntitySlot, EntityStore, HotRow, RowTransferError};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::{CellObjectMember, HiddenOccupationGrid, OccupancyGrid};
@@ -23,6 +23,14 @@ pub struct RegionalActorAddress {
 
 /// Actual completed writes in independently borrowed stores. Wall-clock
 /// overlap is not CPU accounting and is not assumed from the worker count.
+/// Completed real native row migration between persistent region stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionalRowMigrationReport {
+    pub epoch: OwnershipEpoch,
+    pub moved: usize,
+    pub actors: Vec<u64>,
+}
+
 #[derive(Debug)]
 pub struct RegionalLocalReport {
     pub regions: Vec<(RegionId,usize)>,
@@ -173,6 +181,142 @@ impl RegionEntityOwners {
         Ok(())
     }
 
+    /// Migrate native rows between the persistent per-region EntityStores.
+    /// Each moved row is the complete six-column `SpatialRow` taken and
+    /// inserted by move (entity, hot row, damage fires, voxel recoil, rocking
+    /// and berserk); no clone, serialization, UnInit or reconstruction occurs.
+    /// The full batch is preflighted before the first write: every store must
+    /// be quiescent, every actor must exist under its directory owner, IDs must
+    /// be unique and absent from the destinations, destinations must exist and
+    /// fit the caller-supplied capacity, and row handles must still match their
+    /// exact slot generation. Success advances the ownership epoch once, swaps
+    /// the OwnerDirectory only after all rows moved, and therefore retires
+    /// every old RegionalActorAddress via `resolve`/`address`. Rows are taken
+    /// and inserted in canonical ascending stable-ID order.
+    pub fn migrate_rows(
+        &mut self,
+        rows: &[vera20k_spatial_core::migration::RowMigration],
+        capacity: impl Fn(RegionId) -> usize,
+    ) -> Result<RegionalRowMigrationReport, RowTransferError> {
+        if rows.is_empty() { return Err(RowTransferError::EmptyBatch); }
+        for store in self.stores.values() {
+            if !store.spatial_rows_extractable() || store.regional_storage_enabled() {
+                return Err(RowTransferError::UnsupportedState);
+            }
+        }
+        let mut ordered: Vec<_> = rows.iter().collect();
+        ordered.sort_by_key(|row| row.actor_id);
+        let mut unique = BTreeSet::new();
+        for row in &ordered {
+            if row.actor_id == 0 { return Err(RowTransferError::InvalidActor); }
+            if !unique.insert(row.actor_id) { return Err(RowTransferError::DuplicateActor); }
+            if row.source == row.destination { return Err(RowTransferError::SameOwner); }
+            match self.directory.owner(row.actor_id) {
+                Some(owner) if owner == row.source => {}
+                Some(_) => return Err(RowTransferError::SourceOwnerMismatch),
+                None => return Err(RowTransferError::UnknownActor),
+            }
+            let source = self.stores.get(&row.source).ok_or(RowTransferError::InvalidOwner)?;
+            let destination = self.stores.get(&row.destination).ok_or(RowTransferError::InvalidOwner)?;
+            if !source.contains(row.actor_id) { return Err(RowTransferError::UnknownActor); }
+            if destination.contains(row.actor_id) { return Err(RowTransferError::DestinationConflict); }
+        }
+        let mut incoming: BTreeMap<RegionId, usize> = BTreeMap::new();
+        for row in &ordered { *incoming.entry(row.destination).or_default() += 1; }
+        for (&region, &count) in &incoming {
+            let store = self.stores.get(&region).ok_or(RowTransferError::InvalidOwner)?;
+            if store.len().saturating_add(count) > capacity(region) {
+                return Err(RowTransferError::InsufficientDestination);
+            }
+        }
+        let mut handles = Vec::with_capacity(ordered.len());
+        for row in &ordered {
+            let source = self.stores.get(&row.source).ok_or(RowTransferError::InvalidOwner)?;
+            let handle = source.row_handle(row.actor_id).ok_or(RowTransferError::UnknownActor)?;
+            if handle.region().is_some() { return Err(RowTransferError::InvalidOwner); }
+            source.validate_row_handle(handle)?;
+            handles.push(handle);
+        }
+        let next_epoch = OwnershipEpoch(
+            self.directory.epoch().0.checked_add(1).ok_or(RowTransferError::EpochExhausted)?,
+        );
+        if next_epoch.0 == 0 { return Err(RowTransferError::EpochExhausted); }
+        let mut owners: BTreeMap<u64, RegionId> = self.directory.actors().collect();
+        for row in &ordered { owners.insert(row.actor_id, row.destination); }
+        let directory = OwnerDirectory::new(next_epoch, self.directory.regions(), owners)
+            .map_err(|_| RowTransferError::InvalidOwner)?;
+        let mut moved = Vec::with_capacity(ordered.len());
+        for (row, &handle) in ordered.iter().zip(&handles) {
+            let source = self.stores.get_mut(&row.source).ok_or(RowTransferError::InvalidOwner)?;
+            let taken = source.take_spatial_row(handle).expect("preflighted regional row");
+            moved.push((row.destination, taken));
+        }
+        for (destination_region, row) in moved {
+            let destination = self.stores.get_mut(&destination_region).ok_or(RowTransferError::InvalidOwner)?;
+            destination.insert_transferred_row(row, None).expect("preflighted regional destination");
+        }
+        let sources: BTreeSet<RegionId> = ordered.iter().map(|row| row.source).collect();
+        for source in sources {
+            if let Some(store) = self.stores.get_mut(&source) { store.compact_if_needed(); }
+        }
+        self.directory = directory;
+        Ok(RegionalRowMigrationReport {
+            epoch: next_epoch,
+            moved: ordered.len(),
+            actors: ordered.iter().map(|row| row.actor_id).collect(),
+        })
+    }
+
+    /// Persistent live owner installation seam: at a quiescent native boundary
+    /// consume the live store's complete rows by move into per-region native
+    /// EntityStores. Any refusal restores the original live store untouched;
+    /// on success the live store is left empty, so only a coordinator that
+    /// redirects its readers to the returned owners may use this. No production
+    /// master-frame caller is wired yet.
+    pub fn install_live(
+        source: &mut EntityStore,
+        directory: OwnerDirectory,
+    ) -> Result<Self, ContractError> {
+        if !source.spatial_rows_extractable() {
+            return Err(ContractError::UnsupportedNativeState);
+        }
+        let taken = std::mem::take(source);
+        match Self::split(taken, directory) {
+            Ok(owners) => Ok(owners),
+            Err((restored, error)) => {
+                *source = restored;
+                Err(error)
+            }
+        }
+    }
+
+    /// Production rejoin seam matching `install_live`: move every per-region
+    /// store's complete rows back into an empty quiescent dense EntityStore by
+    /// move, without clone or serialization. Refuses before consuming any row
+    /// when the target is not empty, in a pass, or regionalized.
+    pub fn uninstall_into(self, target: &mut EntityStore) -> Result<(), ContractError> {
+        if !target.is_empty()
+            || !target.spatial_rows_extractable()
+            || target.regional_storage_enabled()
+            || self.stores.values().any(|store| !store.spatial_rows_extractable())
+            || self.stores.values().map(EntityStore::len).sum::<usize>()
+                != self.directory.actors().count()
+        {
+            return Err(ContractError::UnsupportedNativeState);
+        }
+        let mut unique = BTreeSet::new();
+        for store in self.stores.values() {
+            for (id, _, _) in store.iter_with_hot() {
+                if !unique.insert(id) { return Err(ContractError::WrongWorkset); }
+            }
+        }
+        for (_, store) in self.stores {
+            let rows = store.into_spatial_rows().expect("preflighted quiescent regional store");
+            for row in rows { target.insert_spatial_row(row); }
+        }
+        Ok(())
+    }
+
     /// A detached comparison owner, NOT a live commit or migration protocol.
     /// Recombine only at a quiescent boundary; all derived world readers must
     /// be rebuilt before use. Does not preserve source slot generations.
@@ -297,6 +441,10 @@ mod tests {
     use super::super::Simulation;
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
     use crate::sim::arena_fixture::rival_arena;
+    use crate::sim::combat::BerserkState;
+    use crate::sim::rocking::RockingState;
+    use crate::util::native_x87::NativeF32Bits;
+    use vera20k_spatial_core::migration::RowMigration;
 
     fn arena() -> (Simulation, u64, u64) {
         let rules = RuleSet::from_ini(&IniFile::from_str(
@@ -366,5 +514,142 @@ mod tests {
         assert!(source.contains(a) && source.contains(b));
         sim.substrate.entities = source;
         assert_eq!(sim.state_hash(), before);
+    }
+
+    fn saved(store: &EntityStore) -> Vec<u8> {
+        crate::util::save_codec::serialize(store).unwrap()
+    }
+
+    fn test_rocking() -> RockingState {
+        RockingState::from_native_for_test(
+            NativeF32Bits::from_bits(0.5f32.to_bits()),
+            NativeF32Bits::from_bits(0.0f32.to_bits()),
+            NativeF32Bits::from_bits(0.0f32.to_bits()),
+            NativeF32Bits::from_bits(0.0f32.to_bits()),
+        )
+    }
+
+    fn mark_side_state(sim: &mut Simulation, actor: u64) {
+        let entities = &mut sim.substrate.entities;
+        assert!(entities.set_rocking_for_test(actor, Some(test_rocking())));
+        assert!(entities.set_berserk_for_test(actor, BerserkState::for_test(true, 4)));
+        entities.fill_damage_fire_slot(actor, 1, 77);
+        entities.store_damage_fire_transition(actor, true);
+    }
+
+    #[test]
+    fn spatial_entity_owners_migrate_native_rows_atomically_and_retire_old_epoch() {
+        let (mut native, a, b) = arena();
+        mark_side_state(&mut native, a);
+        let baseline = saved(&native.substrate.entities);
+        let before = native.state_hash();
+        let r0 = RegionId(0);
+        let r1 = RegionId(1);
+        let dir = crate::sim::world::spatial_contract::propose_native_vertical_split(&native, OwnershipEpoch(1), 11).unwrap();
+        assert_eq!(dir.owner(a), Some(r0));
+        assert_eq!(dir.owner(b), Some(r1));
+        let source = std::mem::take(&mut native.substrate.entities);
+        let mut owners = RegionEntityOwners::split(source, dir).unwrap();
+        let old_a = owners.address(a).unwrap();
+        let old_b = owners.address(b).unwrap();
+        assert_eq!(old_a.region, r0);
+        assert_eq!(old_b.region, r1);
+        assert_eq!(owners.region(r0).unwrap().damage_fire_slot_id(a, 1), Some(77));
+        assert_eq!(owners.region(r0).unwrap().berserk(a), BerserkState::for_test(true, 4));
+        assert_eq!(owners.region(r0).unwrap().rocking_angles_native(a), [0.5, 0.0]);
+
+        // Every refusal leaves both region stores and the directory unchanged.
+        let r0_bytes = saved(owners.region(r0).unwrap());
+        let r1_bytes = saved(owners.region(r1).unwrap());
+        let refusals: [(RowMigration, RowTransferError); 6] = [
+            (RowMigration { actor_id: a, source: r0, destination: r0 }, RowTransferError::SameOwner),
+            (RowMigration { actor_id: a, source: r1, destination: r0 }, RowTransferError::SourceOwnerMismatch),
+            (RowMigration { actor_id: 999, source: r0, destination: r1 }, RowTransferError::UnknownActor),
+            (RowMigration { actor_id: a, source: r0, destination: RegionId(9) }, RowTransferError::InvalidOwner),
+            (RowMigration { actor_id: a, source: r0, destination: r1 }, RowTransferError::InsufficientDestination),
+            (RowMigration { actor_id: 0, source: r0, destination: r1 }, RowTransferError::InvalidActor),
+        ];
+        for (row, error) in refusals {
+            let capacity = |_region: RegionId| 1usize;
+            assert_eq!(owners.migrate_rows(&[row], capacity).unwrap_err(), error);
+            assert_eq!(owners.directory().epoch(), OwnershipEpoch(1));
+            assert_eq!(saved(owners.region(r0).unwrap()), r0_bytes);
+            assert_eq!(saved(owners.region(r1).unwrap()), r1_bytes);
+        }
+        let duplicate = [
+            RowMigration { actor_id: a, source: r0, destination: r1 },
+            RowMigration { actor_id: a, source: r0, destination: r1 },
+        ];
+        assert_eq!(owners.migrate_rows(&duplicate, |_| 4).unwrap_err(), RowTransferError::DuplicateActor);
+        assert_eq!(owners.migrate_rows(&[], |_| 4).unwrap_err(), RowTransferError::EmptyBatch);
+        assert_eq!(saved(owners.region(r0).unwrap()), r0_bytes);
+        assert_eq!(saved(owners.region(r1).unwrap()), r1_bytes);
+
+        let report = owners.migrate_rows(
+            &[RowMigration { actor_id: a, source: r0, destination: r1 }],
+            |region| if region == r1 { 2 } else { 1 },
+        ).unwrap();
+        assert_eq!(report.epoch, OwnershipEpoch(2));
+        assert_eq!(report.moved, 1);
+        assert_eq!(report.actors, vec![a]);
+        assert_eq!(owners.directory().epoch(), OwnershipEpoch(2));
+        assert_eq!(owners.directory().owner(a), Some(r1));
+        assert_eq!(owners.directory().owner(b), Some(r1));
+        assert!(owners.region(r0).unwrap().is_empty());
+        let mut expected_order = [a, b];
+        expected_order.sort_unstable();
+        assert_eq!(owners.region(r1).unwrap().keys_sorted(), expected_order.to_vec());
+        assert!(matches!(owners.resolve(old_a), Err(ContractError::WrongStamp)));
+        assert!(matches!(owners.resolve(old_b), Err(ContractError::WrongStamp)));
+        let moved = owners.address(a).unwrap();
+        assert_eq!(moved.region, r1);
+        assert_eq!(moved.epoch, OwnershipEpoch(2));
+        assert!(owners.resolve(moved).is_ok());
+        assert_eq!(owners.region(r1).unwrap().damage_fire_slot_id(a, 1), Some(77));
+        assert_eq!(owners.region(r1).unwrap().berserk(a), BerserkState::for_test(true, 4));
+        assert_eq!(owners.region(r1).unwrap().rocking_angles_native(a), [0.5, 0.0]);
+        let mut joined = EntityStore::new();
+        owners.uninstall_into(&mut joined).unwrap();
+        assert_eq!(saved(&joined), baseline);
+        assert_eq!(joined.keys_sorted(), {
+            let mut all = vec![a, b];
+            all.sort_unstable();
+            all
+        });
+        native.substrate.entities = joined;
+        assert_eq!(native.state_hash(), before);
+        eprintln!("spatial_entity_owners_migration moved=1 epoch=2 old_addresses_stale=true side_columns_moved=true canonical_bytes_equal=true native_hash_equal=true");
+    }
+
+    #[test]
+    fn spatial_entity_owners_live_install_and_uninstall_seam_preserves_bytes() {
+        let (mut native, a, b) = arena();
+        mark_side_state(&mut native, b);
+        let baseline = saved(&native.substrate.entities);
+        let dir = crate::sim::world::spatial_contract::propose_native_vertical_split(&native, OwnershipEpoch(3), 11).unwrap();
+        let owners = RegionEntityOwners::install_live(&mut native.substrate.entities, dir).unwrap();
+        assert!(native.substrate.entities.is_empty());
+        assert_eq!(owners.region(RegionId(0)).unwrap().keys_sorted(), vec![a]);
+        assert_eq!(owners.region(RegionId(1)).unwrap().keys_sorted(), vec![b]);
+        assert_eq!(owners.region(RegionId(1)).unwrap().damage_fire_slot_id(b, 1), Some(77));
+        owners.uninstall_into(&mut native.substrate.entities).unwrap();
+        assert_eq!(saved(&native.substrate.entities), baseline);
+        assert_eq!(native.substrate.entities.keys_sorted(), {
+            let mut all = vec![a, b];
+            all.sort_unstable();
+            all
+        });
+
+        // Refusal restores the live store byte-for-byte.
+        let (mut refused, a, b) = arena();
+        let before = saved(&refused.substrate.entities);
+        let partial = OwnerDirectory::new(OwnershipEpoch(1), [RegionId(0), RegionId(1)], [(a, RegionId(0))]).unwrap();
+        assert_eq!(
+            RegionEntityOwners::install_live(&mut refused.substrate.entities, partial).unwrap_err(),
+            ContractError::WrongWorkset,
+        );
+        assert_eq!(saved(&refused.substrate.entities), before);
+        assert!(refused.substrate.entities.contains(a) && refused.substrate.entities.contains(b));
+        eprintln!("spatial_entity_owners_live_seam install_empty_source=true uninstall_bytes_equal=true refusal_restores_source=true");
     }
 }

@@ -223,6 +223,7 @@
 
 mod sim_bench_audit;
 mod sim_bench_bots;
+mod sim_bench_f7;
 mod sim_bench_isolation;
 mod sim_bench_match;
 mod sim_bench_samples;
@@ -330,6 +331,24 @@ struct Args {
     countries: Vec<LaunchCountry>,
     teams: Vec<LaunchTeam>,
     frame_hashes: Option<PathBuf>,
+    /// `--spatial-mode`: the spatial compute mode for this process.
+    spatial_mode: Option<sim_bench_f7::BenchMode>,
+    /// `--spatial-tile`: spatial region tile side for serial/parallel.
+    spatial_tile: u16,
+    /// `--bench-jsonl`: strict `vera20k.bench.v1` profile output.
+    bench_jsonl: Option<PathBuf>,
+    /// `--bench-csv`: strict `vera20k.bench.v1` CSV profile output.
+    bench_csv: Option<PathBuf>,
+    /// `--bench-raw`: per-frame raw activity JSONL sidecar.
+    bench_raw: Option<PathBuf>,
+    /// `--bench-state`: native state hash and activity summary sidecar.
+    bench_state: Option<PathBuf>,
+    /// `--bench-meta`: run metadata JSON produced by the F7 driver.
+    bench_meta: Option<PathBuf>,
+    /// `--bench-profile-id`: profile id override written into metadata.
+    bench_profile_id: Option<String>,
+    /// `--bench-warmup`: measured-window start override (default: scenario warmup).
+    bench_warmup: Option<u64>,
     client_timing: bool,
     presentation_frame: bool,
     threads: Option<usize>,
@@ -402,6 +421,15 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         teams: Vec::new(),
         country: None,
         frame_hashes: None,
+        spatial_mode: None,
+        spatial_tile: sim_bench_f7::F7Options::default_tile(),
+        bench_jsonl: None,
+        bench_csv: None,
+        bench_raw: None,
+        bench_state: None,
+        bench_meta: None,
+        bench_profile_id: None,
+        bench_warmup: None,
         client_timing: false,
         presentation_frame: false,
         threads: None,
@@ -604,6 +632,27 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 )
             }
             "--frame-hashes" => args.frame_hashes = Some(PathBuf::from(value()?)),
+            "--spatial-mode" => args.spatial_mode = Some(sim_bench_f7::BenchMode::parse(&value()?)?),
+            "--spatial-tile" => {
+                let side = number(value()?)?;
+                if !(8..=512).contains(&side) {
+                    return Err("--spatial-tile must be between 8 and 512".into());
+                }
+                args.spatial_tile = side as u16;
+            }
+            "--bench-jsonl" => args.bench_jsonl = Some(PathBuf::from(value()?)),
+            "--bench-csv" => args.bench_csv = Some(PathBuf::from(value()?)),
+            "--bench-raw" => args.bench_raw = Some(PathBuf::from(value()?)),
+            "--bench-state" => args.bench_state = Some(PathBuf::from(value()?)),
+            "--bench-meta" => args.bench_meta = Some(PathBuf::from(value()?)),
+            "--bench-profile-id" => {
+                let id = value()?;
+                if id.trim().is_empty() {
+                    return Err("--bench-profile-id must be non-empty".into());
+                }
+                args.bench_profile_id = Some(id);
+            }
+            "--bench-warmup" => args.bench_warmup = Some(number(value()?)?),
             "--client-timing" => args.client_timing = true,
             "--serial-scans" => args.serial_scans = true,
             "--shared-stream" => args.shared_stream = true,
@@ -635,6 +684,25 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     }
     if args.frame_profile && !cfg!(feature = "telemetry") {
         return Err("--frame-profile needs a build with --features telemetry".to_string());
+    }
+    let bench_emitter = args.bench_jsonl.is_some()
+        || args.bench_csv.is_some()
+        || args.bench_raw.is_some()
+        || args.bench_state.is_some()
+        || args.bench_meta.is_some();
+    if (args.bench_jsonl.is_some() || args.bench_csv.is_some()) && args.bench_meta.is_none() {
+        return Err("--bench-jsonl/--bench-csv require --bench-meta <metadata.json>".into());
+    }
+    if args.bench_meta.is_some()
+        && args.bench_jsonl.is_none()
+        && args.bench_csv.is_none()
+        && args.bench_raw.is_none()
+        && args.bench_state.is_none()
+    {
+        return Err("--bench-meta needs --bench-jsonl, --bench-csv, --bench-raw or --bench-state".into());
+    }
+    if args.bench_warmup.is_some() && !bench_emitter {
+        return Err("--bench-warmup needs a --bench-* output".into());
     }
     if args.ra2_dir.as_os_str().is_empty() {
         return Err("--ra2-dir (or RA2_DIR) must name the retail install".to_string());
@@ -1117,6 +1185,8 @@ struct Bench<'a> {
     bots: Option<sim_bench_bots::BotWatch>,
     /// `--ai-report-dir`: structured AI match record and digest.
     ai_recorder: Option<vera20k_core::headless_scenario::ai_report::AiMatchRecorder>,
+    /// F7 native benchmark emitter (only with --bench-* outputs).
+    f7: Option<sim_bench_f7::F7Emitter>,
 }
 
 /// The Houses already reported defeated, and whether the match is decided.
@@ -1509,10 +1579,13 @@ impl Frames for Bench<'_> {
     }
 
     fn advance(&mut self, commands: &[CommandEnvelope]) -> Result<Option<u32>, String> {
-        let checksum = self
-            .runtime
-            .advance_frame_for_tooling(commands, self.tick_ms)
-            .map_err(|error| error.to_string())?;
+        let checksum = if let Some(f7) = self.f7.as_mut() {
+            f7.advance(&mut *self.runtime, commands, self.tick_ms)?
+        } else {
+            self.runtime
+                .advance_frame_for_tooling(commands, self.tick_ms)
+                .map_err(|error| error.to_string())?
+        };
         if self.keep_frame {
             // As the client's simulation host does when it lends a tick: the
             // world without its objects, with the local player's fog, replaces
@@ -1985,6 +2058,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--standard-bot N (with --bot N, repeatable)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] [--battle-audit] \
+                 [--spatial-mode ordinary|serial|parallel] [--spatial-tile 64] \
+                 [--bench-jsonl <new.jsonl>] [--bench-csv <new.csv>] [--bench-raw <new.jsonl>] \
+                 [--bench-state <new.json>] [--bench-meta <meta.json>] [--bench-profile-id ID] [--bench-warmup N] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks) [--verify-recording] [--save-checkpoint <new.json>] [--load-checkpoint <file.json>]] \
                  [--verify-replay-seeks <replay>] \
                  [--ai-report-dir <dir> (skirmish) [--ai-sample-every N]] \
@@ -2188,6 +2264,81 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         Plan::Skirmish | Plan::Battle(_) => computers,
     };
     let tick_ms = args.tick_ms();
+    let spatial_mode = args.spatial_mode.unwrap_or(sim_bench_f7::BenchMode::Ordinary);
+    let spatial_configured = args.spatial_mode.is_some()
+        || args.bench_jsonl.is_some()
+        || args.bench_csv.is_some()
+        || args.bench_raw.is_some()
+        || args.bench_state.is_some()
+        || args.bench_meta.is_some();
+    let emitter_requested = args.bench_jsonl.is_some()
+        || args.bench_csv.is_some()
+        || args.bench_raw.is_some()
+        || args.bench_state.is_some()
+        || args.bench_meta.is_some();
+    if spatial_configured {
+        scenario.runtime.simulation.set_spatial_compute_mode(
+            spatial_mode.compute_mode(),
+            args.spatial_tile,
+        )?;
+        let effective = scenario.runtime.simulation.spatial_compute_mode();
+        if effective.label() != spatial_mode.compute_mode().label() {
+            return Err(format!(
+                "spatial mode {} was not activated (effective {})",
+                spatial_mode.schema_label(),
+                effective.label()
+            ));
+        }
+        println!(
+            "spatial_mode={} spatial_effective_mode={} tile_side={}",
+            spatial_mode.schema_label(),
+            effective.label(),
+            args.spatial_tile
+        );
+    }
+    let f7_warmup = args.bench_warmup.unwrap_or(warmup);
+    let active_seats = scenario
+        .runtime
+        .simulation
+        .houses()
+        .order()
+        .iter()
+        .filter(|&&owner| {
+            scenario
+                .runtime
+                .simulation
+                .houses()
+                .get(&owner)
+                .is_some_and(|house| !house.multiplay_passive())
+        })
+        .count()
+        .max(1);
+    let f7_emitter = if emitter_requested {
+        let options = sim_bench_f7::F7Options {
+            spatial_mode: Some(spatial_mode),
+            spatial_tile: args.spatial_tile,
+            jsonl: args.bench_jsonl.clone(),
+            csv: args.bench_csv.clone(),
+            raw: args.bench_raw.clone(),
+            state: args.bench_state.clone(),
+            meta: args.bench_meta.clone(),
+            profile_id: args.bench_profile_id.clone(),
+        };
+        let config = sim_bench_f7::EmitterConfig {
+            options,
+            facts: sim_bench_f7::EngineFacts {
+                seed: args.seed,
+                seat_count: active_seats,
+                warmup: f7_warmup,
+                total_ticks: ticks,
+            },
+        };
+        let emitter = sim_bench_f7::F7Emitter::new(config)?;
+        emitter.configure_simulation(&mut scenario.runtime.simulation);
+        Some(emitter)
+    } else {
+        None
+    };
     let runtime = &mut scenario.runtime;
     let ai_recorder = if let Some(dir) = &args.ai_report_dir {
         use vera20k_core::headless_scenario::ai_report::{AiMatchRecorder, HouseMeta, MatchMeta};
@@ -2300,7 +2451,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         bots.observe(&mut runtime.simulation, 0, &mut std::io::stdout().lock())
             .map_err(|error| error.to_string())?;
     }
-    let (measured, frames, paths, copy, bots, ai_recorder) = {
+    let (measured, frames, paths, copy, bots, ai_recorder, f7) = {
         let mut bench = Bench {
             runtime: &mut *runtime,
             plan: &mut plan,
@@ -2313,6 +2464,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             watch: (args.watchers > 0).then(Watch::default),
             bots,
             ai_recorder,
+            f7: f7_emitter,
         };
         let (measured, frames) = run_frames(
             &mut bench,
@@ -2328,6 +2480,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             bench.copy_total,
             bench.bots,
             bench.ai_recorder,
+            bench.f7,
         )
     };
     if let Some(recorder) = ai_recorder {
@@ -2366,6 +2519,17 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         write_report_file(path, |out| frame_hashes(&measured, out))
     });
     report(&mut std::io::stdout().lock(), &measured, warmup).map_err(|error| error.to_string())?;
+    let f7_run_error = frames.as_ref().err().cloned().or_else(|| match &plan {
+        Plan::Battle(battle) => battle.verdict().err(),
+        _ => None,
+    });
+    let f7_result = match f7 {
+        Some(mut emitter) => emitter.finish(
+            &runtime.simulation,
+            f7_run_error.as_deref(),
+        ),
+        None => Ok(()),
+    };
     let copies = measured.times.len().saturating_sub(warmup);
     if args.presentation_frame && copies != 0 {
         println!(
@@ -2409,6 +2573,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     }
     frames?;
+    f7_result?;
     csv_written?;
     frame_hashes_written?;
     let final_hash = runtime.simulation.state_hash();

@@ -351,6 +351,44 @@ impl RegionalDependencySnapshot {
 }
 
 impl Simulation {
+    /// Install an explicit per-session spatial mode before tick zero. This
+    /// is the product opt-in used by native clients and the dedicated
+    /// server; `Ordinary`/classic leaves every legacy behavior untouched.
+    pub fn set_spatial_compute_mode(&mut self, mode: ComputeMode, tile_side: u16) -> Result<(), String> {
+        if mode == ComputeMode::Ordinary {
+            self.session_spatial = None;
+            return Ok(());
+        }
+        if !(8..=512).contains(&tile_side) {
+            return Err("spatial tile side must be between 8 and 512".into());
+        }
+        if self.session.tick() != 0 || self.session.binary_frame() != 0 {
+            return Err("spatial mode must be configured before the first tick".into());
+        }
+        if self.substrate.entities.regional_storage_enabled() {
+            return Err("spatial storage already installed".into());
+        }
+        self.session_spatial = Some(ComputeConfig { mode, tile_side });
+        Ok(())
+    }
+
+    pub fn spatial_compute_mode(&self) -> ComputeMode {
+        self.spatial_compute_config().map_or(ComputeMode::Ordinary, |config| config.mode)
+    }
+
+    /// Cumulative real native movement/combat planning evidence for this
+    /// session. Never saved, hashed, or used for gameplay admission.
+    pub fn spatial_compute_evidence(&self) -> ComputeEvidence {
+        self.spatial_compute_evidence
+    }
+
+    pub(crate) fn record_spatial_plan(
+        &mut self, config: ComputeConfig, frame: u32, phase: Phase, report: PlanReport,
+    ) {
+        record(config, frame, phase, report);
+        self.spatial_compute_evidence.record(phase, report);
+    }
+
     pub fn regional_world_columns_summary(&self)->[Option<(usize,usize)>;4] {
         [self.substrate.occupancy.regional_summary(),
          self.substrate.raw_cell_occupation.regional_summary(),
@@ -648,6 +686,9 @@ impl Simulation {
         if let Some(config) = TEST_SCOPE.with(|s| s.borrow().as_ref().map(|(c,_,_,_,_)| *c)) {
             return config.enabled();
         }
+        if let Some(config) = self.session_spatial {
+            return config.enabled();
+        }
         if self.session.game_mode() != crate::sim::scenario_session::ScenarioGameMode::Skirmish {
             return None;
         }
@@ -664,15 +705,19 @@ impl Simulation {
         #[cfg(not(any(test,feature="test-support")))]
         let scoped:Option<bool>=None;
         static REGIONAL:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
-        let enabled=scoped.unwrap_or_else(||*REGIONAL.get_or_init(||
-            match std::env::var("VERA20K_SPATIAL_STORAGE").as_deref() {
-                Ok("regional"|"migrating"|"regional-world")=>true,
-                Ok("dense"|"")|Err(_)=>false,
-                Ok(other)=>{
-                    log::error!("invalid VERA20K_SPATIAL_STORAGE={other:?}; regional storage not enabled");
-                    false
-                }
-            }));
+        let enabled = if self.session_spatial.is_some() {
+            true
+        } else {
+            scoped.unwrap_or_else(||*REGIONAL.get_or_init(||
+                match std::env::var("VERA20K_SPATIAL_STORAGE").as_deref() {
+                    Ok("regional"|"migrating"|"regional-world")=>true,
+                    Ok("dense"|"")|Err(_)=>false,
+                    Ok(other)=>{
+                        log::error!("invalid VERA20K_SPATIAL_STORAGE={other:?}; regional storage not enabled");
+                        false
+                    }
+                }))
+        };
         if !enabled {return;}
         if self.substrate.entities.enable_regional_storage(
             config.tile_side,config.mode==ComputeMode::Parallel)
@@ -683,6 +728,7 @@ impl Simulation {
         }
     }
     fn regional_world_requested(&self)->bool {
+        if self.session_spatial.is_some() { return true; }
         #[cfg(any(test,feature="test-support"))]
         if let Some(world)=TEST_SCOPE.with(|s|s.borrow().as_ref().map(|(_,_,_,_,world)|*world)) {
             return world;
@@ -853,8 +899,13 @@ impl Simulation {
         #[cfg(not(any(test,feature="test-support")))]
         let scoped:Option<bool>=None;
         static MIGRATING:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
-        if !scoped.unwrap_or_else(||*MIGRATING.get_or_init(||
-            std::env::var("VERA20K_SPATIAL_STORAGE").is_ok_and(|v|v=="migrating" || v=="regional-world"))) {return;}
+        let migrating = if self.session_spatial.is_some() {
+            true
+        } else {
+            scoped.unwrap_or_else(||*MIGRATING.get_or_init(||
+                std::env::var("VERA20K_SPATIAL_STORAGE").is_ok_and(|v|v=="migrating" || v=="regional-world")))
+        };
+        if !migrating {return;}
         let Some(terrain)=self.map.resolved_terrain.as_ref() else {return;};
         let (width,height)=(terrain.width(),terrain.height());
         self.substrate.entities.relocate_completed_frame(width,height);

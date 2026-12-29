@@ -131,7 +131,11 @@ impl FrameCoordinator {
         regions: impl IntoIterator<Item = RegionWork>,
     ) -> Result<(), RuntimeError> {
         if self.state == State::Poisoned { return Err(RuntimeError::Poisoned); }
-        if self.state != State::Idle && self.state != State::Finalized {
+        // A finalized frame must be published (which returns the
+        // coordinator to Idle) before another frame may begin. Starting a
+        // new frame in Finalized would overwrite the not-yet-published
+        // committed frame.
+        if self.state != State::Idle {
             return Err(RuntimeError::WrongState);
         }
         if key.session == 0 || key.epoch == 0 { return Err(RuntimeError::InvalidKey); }
@@ -363,5 +367,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(coordinator.state(), "collecting");
+    }
+
+    #[test]
+    fn spatial_runtime_begin_requires_publish_before_next_frame() {
+        let mut coordinator = FrameCoordinator::new();
+        let first = key(50);
+        coordinator.begin(first, ExecutionMode::RegionalSerial, [work(1, &[1])]).unwrap();
+        coordinator.accept(result(first, 1, &[1], &[1])).unwrap();
+        coordinator.finish_tail().unwrap();
+        assert_eq!(coordinator.state(), "finalized");
+        let next = FrameKey { execute_tick: 51, ..first };
+        assert_eq!(
+            coordinator.begin(next, ExecutionMode::RegionalSerial, [work(1, &[])]),
+            Err(RuntimeError::WrongState),
+        );
+        // The finalized frame is still intact and is the only frame that can
+        // be published; after publishing, exactly one new frame may begin.
+        assert_eq!(coordinator.publish().unwrap().key, first);
+        assert_eq!(coordinator.state(), "idle");
+        coordinator.begin(next, ExecutionMode::RegionalSerial, [work(1, &[])]).unwrap();
     }
 }

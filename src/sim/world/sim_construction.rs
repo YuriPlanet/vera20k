@@ -279,6 +279,8 @@ impl Simulation {
     pub(super) fn construct(session: ScenarioSession) -> Self {
         let seed = session.seed();
         let mut out = Self {
+            session_spatial: None,
+            spatial_compute_evidence: Default::default(),
             movement_pass_cache: Default::default(),
             reveal_viewers: Default::default(),
             civilian_house_memo: Default::default(),

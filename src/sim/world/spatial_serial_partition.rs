@@ -376,6 +376,143 @@ mod tests {
         }
     }
 
+    /// F2/G04 native per-session gate: one continuous map, two persistent
+    /// physical regions, combat across the seam and a second pair walking
+    /// across it, for more than 100 real completed native frames and three
+    /// seeds. The per-session `set_spatial_compute_mode` API is used; no
+    /// test scope or process environment switch participates.
+    #[test]
+    fn spatial_live_regions_three_way_full_frames() {
+        use super::super::spatial_compute::ComputeMode;
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\n\
+             [Sides]\nGDI=Americans\nNod=Russians\n\
+             [Countries]\n0=Americans\n1=Russians\n\
+             [Americans]\nSide=GDI\n\
+             [Russians]\nSide=Nod\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nStrength=10000\nArmor=heavy\nSpeed=7\nSight=8\nPrimary=105mm\n\
+             [105mm]\nDamage=2\nROF=20\nRange=6\nProjectile=InvisibleLow\nSpeed=40\nWarhead=AP\n\
+             [InvisibleLow]\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )).expect("per-session spatial gate rules");
+        for seed in [0xF2_1001u64, 0xF2_1002, 0xF2_1003] {
+            let scene = || {
+                let mut sim = rival_arena(&rules, seed);
+                sim.separate_turn_streams(true);
+                sim.input_delay_ticks = 0;
+                let a = sim.spawn_object("MTNK", "Americans", 10, 10, 0, &rules).unwrap();
+                let b = sim.spawn_object("MTNK", "Russians", 12, 10, 0, &rules).unwrap();
+                let c = sim.spawn_object("MTNK", "Americans", 9, 15, 0, &rules).unwrap();
+                let d = sim.spawn_object("MTNK", "Russians", 14, 15, 0, &rules).unwrap();
+                for id in [a, b, c, d] { let _ = sim.reveal(id); }
+                assert!(sim.rebuild_dynamic_navigation(&rules));
+                let owners = [a, b, c, d].map(|id| sim.substrate.entities.get(id).unwrap().owner());
+                for owner in owners { sim.houses.get_mut(&owner).unwrap().set_player_control_for_test(true); }
+                let order_tick = sim.session.tick() + 1;
+                sim.queue_command(CommandEnvelope::new(owners[0], order_tick,
+                    Command::Attack { attacker_id: a, target_id: b }));
+                sim.queue_command(CommandEnvelope::new(owners[1], order_tick,
+                    Command::Attack { attacker_id: b, target_id: a }));
+                sim.queue_command(CommandEnvelope::new(owners[2], order_tick,
+                    Command::Move { entity_id: c, target_rx: 13, target_ry: 15 }));
+                sim.queue_command(CommandEnvelope::new(owners[3], order_tick,
+                    Command::Move { entity_id: d, target_rx: 9, target_ry: 15 }));
+                (sim, [a, b, c, d])
+            };
+            let (mut worlds, ids) = {
+                let (o, oi) = scene();
+                let (s, si) = scene();
+                let (p, pi) = scene();
+                assert_eq!(oi, si); assert_eq!(oi, pi);
+                ([o, s, p], oi)
+            };
+            worlds[1].set_spatial_compute_mode(ComputeMode::Serial, 11).unwrap();
+            worlds[2].set_spatial_compute_mode(ComputeMode::Parallel, 11).unwrap();
+            assert_eq!(worlds[1].spatial_compute_mode(), ComputeMode::Serial);
+            assert_eq!(worlds[2].spatial_compute_mode(), ComputeMode::Parallel);
+            let grids = worlds.each_ref().map(|sim| path_grid_snapshot(&sim.map.path_grid));
+            let [a, b, c, d] = ids;
+            assert_eq!((health(&worlds[0], a), health(&worlds[0], b)), (Some(10000), Some(10000)));
+            let mut completed = 0usize;
+            for _ in 0..160 {
+                for (i, sim) in worlds.iter_mut().enumerate() {
+                    let due = sim.take_due_commands();
+                    let result = sim.advance_tick(&due, Some(&rules), grids[i].as_deref(), None, 67);
+                    assert!(result.frame_committed, "per-session spatial frame not committed");
+                }
+                completed += 1;
+                assert!(worlds[1].substrate.entities.regional_storage_enabled(),
+                    "serial per-session mode did not install regional storage at seed {seed:#x}: mode={:?}",
+                    worlds[1].spatial_compute_mode());
+                assert!(worlds[2].substrate.entities.regional_storage_enabled(),
+                    "parallel per-session mode did not install regional storage at seed {seed:#x}: mode={:?}",
+                    worlds[2].spatial_compute_mode());
+                for peer in &worlds[1..] {
+                    assert_eq!(worlds[0].session.tick(), peer.session.tick());
+                    assert_eq!(worlds[0].state_hash(), peer.state_hash(),
+                        "per-session spatial divergence at seed {seed:#x} frame {completed}");
+                    assert_eq!(crate::util::save_codec::serialize(&worlds[0].substrate.entities).unwrap(),
+                        crate::util::save_codec::serialize(&peer.substrate.entities).unwrap());
+                }
+            }
+            assert!(completed >= 100);
+            let final_state = worlds.each_ref().map(|sim| {
+                let entities = &sim.substrate.entities;
+                let pos = |id| { let e = entities.get(id).unwrap(); (e.position.rx(), e.position.ry(), entities.regional_owner(id)) };
+                (health(sim, a), health(sim, b), pos(c), pos(d),
+                 entities.regional_write_evidence(), entities.regional_motion_write_evidence(),
+                 entities.regional_turn_write_evidence(), entities.regional_transfer_evidence())
+            });
+            for state in &final_state {
+                assert!(state.0.unwrap() < 10000 || state.1.unwrap() < 10000,
+                    "cross-seam native combat did not damage a target across the seam at seed {seed:#x}: {state:?}");
+                assert!(state.0.unwrap() > 0 && state.1.unwrap() > 0,
+                    "combat fixture ended before 100 frames at seed {seed:#x}");
+            }
+            // C starts left of tile seam 11 and crosses to region x=1 (or
+            // further); D starts in region x=1 and must cross to x=0.
+            let c_start = (9u16, 15u16, Some((0, 1)));
+            let d_start = (14u16, 15u16, Some((1, 1)));
+            for state in &final_state[1..] {
+                assert_ne!(state.2, c_start, "moving tank C never crossed the seam at seed {seed:#x}: {state:?}");
+                assert_ne!(state.2.2, Some((0, 1)), "moving tank C kept its stale owner at seed {seed:#x}: {state:?}");
+                assert_ne!(state.3, d_start, "moving tank D never crossed the seam at seed {seed:#x}: {state:?}");
+                assert_ne!(state.3.2, Some((1, 1)), "moving tank D kept its stale owner at seed {seed:#x}: {state:?}");
+                assert_eq!(state.2.2, Some((state.2.0 / 11, state.2.1 / 11)));
+                assert_eq!(state.3.2, Some((state.3.0 / 11, state.3.1 / 11)));
+            }
+            // Serial and parallel use the same per-store evidence kinds; the
+            // serial run must never attest cross-thread overlap.
+            let serial_state = &final_state[1];
+            for ev in [serial_state.4, serial_state.5, serial_state.6] {
+                assert!(ev.max_threads <= 1 && ev.overlap_phases == 0, "serial overlap attestation: {ev:?}");
+            }
+            let parallel_state = &final_state[2];
+            assert!(parallel_state.4.max_threads >= 2 || parallel_state.5.max_threads >= 2
+                || parallel_state.6.max_threads >= 2,
+                "parallel native store used only one thread at seed {seed:#x}: {parallel_state:?}");
+            assert!(parallel_state.4.overlap_phases > 0 || parallel_state.5.overlap_phases > 0
+                || parallel_state.6.overlap_phases > 0,
+                "parallel native mutations never overlapped at seed {seed:#x}: {parallel_state:?}");
+            assert!(parallel_state.7.batches > 0 && parallel_state.7.moved > 0,
+                "persistent completed-frame owner migration did not publish at seed {seed:#x}: {parallel_state:?}");
+            let plans = worlds.each_ref().map(|sim| sim.spatial_compute_evidence());
+            assert_eq!((plans[0].movement_phases, plans[0].combat_phases), (0, 0));
+            for plan in &plans[1..] {
+                assert!(plan.movement_phases > 0 && plan.combat_phases > 0 && plan.candidates > 0,
+                    "per-session native planning evidence missing at seed {seed:#x}: {plan:?}");
+                assert!(plan.multi_region_phases > 0 && plan.max_regions >= 2,
+                    "per-session native planning never spanned two regions at seed {seed:#x}: {plan:?}");
+            }
+            assert_eq!((plans[1].max_threads, plans[1].cross_region_overlap_phases), (1, 0),
+                "serial per-session native planning ran concurrently: {:?}", plans[1]);
+            assert!(plans[2].max_threads >= 2 && plans[2].cross_region_overlap_phases > 0,
+                "parallel per-session native planning never overlapped: {:?}", plans[2]);
+            eprintln!("spatial_live_regions_three_way_full_frames seed={seed:#x} frames={completed} hash={} final={final_state:?}",
+                worlds[0].state_hash());
+        }
+    }
+
     #[test]
     fn spatial_transfer_live_projectile_crosses_and_reaches_native_receiver() {
         use super::super::spatial_compute::{
@@ -1290,7 +1427,7 @@ mod tests {
     #[test]
     fn spatial_upgrade_expiry_flush_before_recursive_ordered() {
         use crate::sim::combat::TargetKind;
-        use crate::sim::spawn_manager_state::SpawnManagerState;
+        use crate::sim::spawn_manager::SpawnManagerState;
         use super::super::lifecycle::{PointerExpiryControl,UninitContext};
         use super::super::spatial_compute::{ComputeConfig,ComputeMode,with_regional_cohort_config_for_test};
         let rules=rules();
@@ -1368,7 +1505,7 @@ mod tests {
             let scalar_delta=ordinary.substrate.entities.hand_outs()-notes;
             let (mut regional,id,peers)=scene();
             assert_eq!((id,&peers),(expired,&holders));
-            let delta=with_regional_cohort_config_for_test(ComputeConfig{mode:ComputeMode::Serial,tile_side:11},|| {
+            let (delta,_)=with_regional_cohort_config_for_test(ComputeConfig{mode:ComputeMode::Serial,tile_side:11},|| {
                 regional.prepare_regional_storage();
                 regional.prepare_regional_world();
                 let notes=regional.substrate.entities.hand_outs();

@@ -14,7 +14,9 @@ use crate::sim::production::{
 };
 use crate::sim::runtime::SimRuntime;
 use crate::sim::world::{FrameEffects, NativeDeployTraceEvent, Simulation, TickLane};
+pub use crate::sim::world::spatial_compute::ComputeMode;
 use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+use crate::skirmish_launch::expanded_roster::CheckedExpandedRoster;
 use crate::util::fixed_math::SIM_TICK_HZ;
 
 use super::command::{Order, Request};
@@ -23,6 +25,48 @@ use super::observe::{
 };
 
 const MAX_STEP: u32 = 4096;
+/// Default tile side used when a serial/parallel spatial mode is selected
+/// without an explicit --spatial-tile.
+pub const DEFAULT_SPATIAL_TILE_SIDE: u16 = 64;
+
+/// CLI spelling of the per-session spatial mode. Classic/ordinary is the
+/// unchanged legacy path.
+pub fn parse_spatial_mode(value: &str) -> Result<ComputeMode, String> {
+    match value {
+        "classic" | "ordinary" => Ok(ComputeMode::Ordinary),
+        "serial" => Ok(ComputeMode::Serial),
+        "parallel" => Ok(ComputeMode::Parallel),
+        _ => Err("--spatial-mode must be classic, ordinary, serial or parallel".into()),
+    }
+}
+
+/// CLI reader for --spatial-tile (8..=512).
+pub fn parse_spatial_tile(value: &str) -> Result<u16, String> {
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|tile| (8..=512).contains(tile))
+        .ok_or_else(|| "--spatial-tile must be between 8 and 512".into())
+}
+
+/// Combine --spatial-mode and an optional --spatial-tile into the session
+/// opt-in, refusing a tile on the classic path instead of ignoring it.
+pub fn resolve_spatial_options(
+    mode: ComputeMode,
+    tile: Option<u16>,
+) -> Result<(ComputeMode, u16), String> {
+    match (mode, tile) {
+        (ComputeMode::Ordinary, Some(_)) => {
+            Err("--spatial-tile requires --spatial-mode serial or parallel".into())
+        }
+        (mode, Some(tile)) if !(8..=512).contains(&tile) => {
+            let _ = mode;
+            Err("--spatial-tile must be between 8 and 512".into())
+        }
+        (mode, Some(tile)) => Ok((mode, tile)),
+        (mode, None) => Ok((mode, DEFAULT_SPATIAL_TILE_SIDE)),
+    }
+}
 const FACTORY_CATEGORIES: [ProductionCategory; 6] = [
     ProductionCategory::Building,
     ProductionCategory::Defense,
@@ -32,6 +76,7 @@ const FACTORY_CATEGORIES: [ProductionCategory; 6] = [
     ProductionCategory::Ship,
 ];
 
+#[derive(Debug)]
 pub struct SessionOptions {
     pub retail_dir: PathBuf,
     pub map: String,
@@ -44,11 +89,24 @@ pub struct SessionOptions {
     /// Bot seats (RFC 0001 6j): (opponent index in `opponents`, a bot file
     /// in the Bots folder, `bot_files::bots_dir`).
     pub bots: Vec<(usize, String)>,
+    /// Opt-in checked expanded roster (1 human + 0..=119 native AI). When set,
+    /// `opponents` must be empty and `spectate`/`bots` are refused; the legacy
+    /// opponent path stays untouched when this is `None`.
+    pub expanded_roster: Option<CheckedExpandedRoster>,
+    /// Per-session spatial execution opt-in installed before tick zero.
+    /// `ComputeMode::Ordinary` (default) keeps the classic path unchanged.
+    pub spatial_mode: ComputeMode,
+    /// Tile side for `Serial`/`Parallel` (8..=512); ignored for `Ordinary`.
+    pub spatial_tile: u16,
 }
 
 pub struct Session {
     runtime: SimRuntime,
     house: InternedId,
+    /// Set by any fatal native frame error. A poisoned session refuses all
+    /// further input, advance and state/view reads; only Quit/Eof can finish
+    /// it, so a partially written frame is never published as committed state.
+    poisoned: bool,
     max_ticks: Option<u64>,
     spectate: bool,
     map_source_sha256: Option<String>,
@@ -60,7 +118,26 @@ pub struct Session {
 
 impl Session {
     pub fn start(options: SessionOptions) -> Result<(Self, Event), String> {
-        let mut launch = headless_scenario::battle_session(&options.map, &options.opponents);
+        let mut launch = match (&options.expanded_roster, options.opponents.is_empty()) {
+            (Some(roster), true) => {
+                if options.spectate {
+                    return Err("expanded roster cannot be combined with --spectate".into());
+                }
+                if !options.bots.is_empty() {
+                    return Err("expanded roster cannot be combined with --bot".into());
+                }
+                roster.to_launch_session(&options.map)?
+            }
+            (Some(_), false) => {
+                return Err("expanded roster cannot be combined with --opponents".into());
+            }
+            (None, _) => {
+                if options.opponents.len() > crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT {
+                    return Err("more than 7 opponents requires an expanded roster file".into());
+                }
+                headless_scenario::battle_session(&options.map, &options.opponents)
+            }
+        };
         if options.spectate {
             if options.opponents.len() < 2 {
                 return Err("--spectate needs two opponents or more".into());
@@ -106,6 +183,7 @@ impl Session {
             _ => None,
         };
         let mut session = Self::from_runtime(loaded.runtime, house, options.max_ticks);
+        session.set_spatial_compute_mode(options.spatial_mode, options.spatial_tile)?;
         session.map_source_sha256 = map_source_sha256;
         session.spectate = options.spectate;
         let ready = Event::Ready {
@@ -115,6 +193,22 @@ impl Session {
             observation: session.observe(),
         };
         Ok((session, ready))
+    }
+
+    /// Install the per-session spatial execution mode before tick zero.
+    /// `ComputeMode::Ordinary` restores the classic path. Fails if called
+    /// after the first native tick or for a tile outside 8..=512.
+    pub fn set_spatial_compute_mode(
+        &mut self,
+        mode: ComputeMode,
+        tile_side: u16,
+    ) -> Result<(), String> {
+        self.runtime.simulation.set_spatial_compute_mode(mode, tile_side)
+    }
+
+    /// The installed per-session spatial mode (Ordinary when classic).
+    pub fn spatial_compute_mode(&self) -> ComputeMode {
+        self.runtime.simulation.spatial_compute_mode()
     }
 
     /// A session over a runtime the caller built, for a match loaded some
@@ -136,6 +230,7 @@ impl Session {
         Self {
             runtime,
             house,
+            poisoned: false,
             max_ticks,
             spectate: false,
             map_source_sha256: None,
@@ -165,6 +260,15 @@ impl Session {
     }
 
     pub fn handle(&mut self, request: Request) -> Event {
+        if self.poisoned {
+            if let Request::Quit = request {
+                return self.finish(FinishReason::Quit);
+            }
+            return Event::Error {
+                message: "session poisoned by an earlier fatal native frame; reopen a new session".into(),
+                fatal: true,
+            };
+        }
         let result = match request {
             Request::State => {
                 return Event::State {
@@ -351,6 +455,7 @@ impl Session {
             } {
                 Ok(frame) => frame,
                 Err(error) => {
+                    self.poisoned = true;
                     return Event::Error {
                         message: error.to_string(),
                         fatal: true,
@@ -358,6 +463,7 @@ impl Session {
                 }
             };
             if frame.network_waiting || frame.network_failure.is_some() || frame.outcome_waiting {
+                self.poisoned = true;
                 return Event::Error {
                     message: "headless skirmish suspended its frame".into(),
                     fatal: true,

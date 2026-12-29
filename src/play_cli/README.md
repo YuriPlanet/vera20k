@@ -34,6 +34,77 @@ and `finished` reports the final state hash:
 "$play_bin" --map Dustbowl.mmx --opponents 2 --spectate --bot 1=bots/rush.wasm --bot 2=bots/armor.wasm
 ```
 
+
+## Expanded roster (opt-in)
+
+`--roster-file FILE` starts from a version-1 JSON expanded roster instead of
+`--opponents`. It admits exactly one human seat and 0–119 native AI seats
+(120 total), each mapped to its unique native Skirmish player row and native
+House: the human is row/House 0, AI seat `i` is row/House `i+1`
+(`Computer<i+1>`), followed by Neutral/Special and six reserved House slots
+inside the 128-slot House space. It is a separate document and never changes
+the legacy `--opponents 0..7` flags, their errors, Classic defaults or wire.
+
+```json
+{
+  "version": 1,
+  "human": {
+    "seat": "human",
+    "controller": "human",
+    "country": "America",
+    "start": 0
+  },
+  "ai": [
+    {
+      "seat": "ai-1",
+      "controller": "ai",
+      "difficulty": "normal",
+      "country": "Russia",
+      "start": 1
+    }
+  ]
+}
+```
+
+- `version` must be `1`.
+- `seat` is a unique key of 1–64 ASCII bytes (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`);
+  uniqueness is ASCII case-insensitive.
+- `controller` is `human` for the human seat and `ai` for every AI seat.
+  Observers, spectating dummies and bot/mod-AI controllers are refused.
+- `difficulty` is required for an AI seat (`easy`, `normal`, `hard`, `vera`)
+  and forbidden on the human seat. The resulting Houses keep the real native
+  AI controller (Original for Easy/Normal/Hard, Adaptive for Vera).
+- `country` accepts a stock country name (`America`, `Korea`, `France`,
+  `Germany`, `GreatBritain`, `Libya`, `Iraq`, `Cuba`, `Russia`, `Yuri`) or
+  index 0–9. Other countries are refused by version 1.
+- `start` is an explicit waypoint index. Seat starts must be unique and cover
+  `0..seat_count-1`; the map must author those starts (for example
+  `python -m tools.scale_map wide.map --size 512 --starts 120`). No random or
+  out-of-range start is silently reassigned.
+- Optional `color` (0–7) and `team` (0–14) are checked. Defaults leave teams
+  unset and reuse the retail colour palette (human 0, AI cycles 1–7), because
+  120 distinct lobby colours do not exist.
+
+The file is read from the path given after `--roster-file` (relative paths
+resolve from the process working directory) and is bounded to 256 KiB.
+`--roster-file` cannot be combined with `--opponents`, `--difficulty`,
+`--spectate` or `--bot`; those legacy flags keep their old behavior and
+errors. Startup validates the checked seats, counts and native launch rows
+before the map loads. The same checked launch builder is used by the spatial
+server (`vera20k-spatial-server --roster-file FILE`).
+
+## Spatial compute (opt-in)
+
+`--spatial-mode classic|ordinary|serial|parallel` and
+`--spatial-tile 8..512` opt the session into per-session spatial execution
+before the first tick. `classic`/`ordinary` is the unchanged default;
+`serial` and `parallel` use tile side 64 unless `--spatial-tile` is given.
+`--spatial-tile` is refused on the classic path instead of being ignored.
+The spatial server exposes the same flags. The legacy `VERA20K_SPATIAL_*`
+environment variables remain independent development switches; an explicit
+per-session flag takes the product path through
+`Simulation::set_spatial_compute_mode`.
+
 ## Agent protocol
 
 Read the `ready` event and check its `schema` (`vera20k.play.v1`). Its

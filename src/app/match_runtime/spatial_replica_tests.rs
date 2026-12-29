@@ -85,57 +85,6 @@ fn wire_rejects_numeric_and_noncanonical_ids_and_bounds() {
     assert!(apply(&mut replica,bad).is_err()); assert_eq!(replica,Replica::default());
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-#[test]
-fn transport_does_not_retry_uncertain_deploy() {
-    use super::super::spatial_connection::Connection;
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::time::Duration;
-
-    fn read_request(stream: &mut TcpStream) -> (String, Value) {
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut reader = BufReader::new(stream);
-        let mut first = String::new(); reader.read_line(&mut first).unwrap();
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            assert!(reader.read_line(&mut line).unwrap() > 0);
-            if line == "\r\n" { break; }
-            if let Some((name, value)) = line.split_once(':') {
-                if name.eq_ignore_ascii_case("content-length") {
-                    length = Some(value.trim().parse::<usize>().unwrap());
-                }
-            }
-        }
-        let mut bytes = vec![0; length.unwrap()]; reader.read_exact(&mut bytes).unwrap();
-        (first, serde_json::from_slice(&bytes).unwrap())
-    }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let worker = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let (first, body) = read_request(&mut socket);
-        assert!(first.starts_with("POST /view ")); assert_eq!(body["baseline"], Value::Null);
-        let bytes = serde_json::to_vec(&picture()).unwrap();
-        write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len()).unwrap();
-        socket.write_all(&bytes).unwrap(); drop(socket);
-        let (mut socket, _) = listener.accept().unwrap();
-        let (first, body) = read_request(&mut socket);
-        assert!(first.starts_with("POST /request "));
-        assert_eq!(body["order"]["unit"],json!("18446744073709551615"));
-        // Simulate a server that received an order but lost its response.
-        drop(socket);
-    });
-    let mut client = Connection::new(address, &"a".repeat(64), expected()).unwrap();
-    let order = Order::Deploy { unit: ActorId(u64::MAX) };
-    assert!(client.issue(&order).is_err()); assert!(!client.order_uncertain());
-    client.poll(rect()).unwrap();
-    assert!(client.issue(&order).is_err()); assert!(client.order_uncertain());
-    assert!(client.issue(&order).unwrap_err().contains("previous order outcome"));
-    worker.join().unwrap();
-}
-
 #[test]
 fn native_orders_preserve_server_ids_and_reject_local_only_commands() {
     use crate::sim::command::Command;
@@ -349,4 +298,372 @@ fn spatial_held_hover_coalesces_and_rejects_old_generation_even_after_return() {
     assert!(mailbox.preview().is_some());
     assert!(mailbox.invalidate());
     assert!(mailbox.preview().is_none());
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod transport_v2_tests {
+    use super::*;
+    use super::super::super::spatial_connection::Connection;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    const SESSION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn roster_json() -> Value {
+        json!([{"seat_index": 0, "house_key": "Home", "house_name": "Home",
+            "controller": "human", "observer": false}])
+    }
+
+    fn seat_json() -> Value {
+        json!({"house_key": "Home", "house_name": "Home", "observer": false, "can_issue_orders": true})
+    }
+
+    fn handshake_json() -> Value {
+        json!({
+            "schema": ATTACH_SCHEMA, "view_schema": VIEW_V2_SCHEMA, "session_id": SESSION,
+            "map_source_sha256": "a".repeat(64), "rules_hash": "b".repeat(16),
+            "map_width": 512, "map_height": 512,
+            "committed_revision": "0", "committed_tick": "0",
+            "roster": roster_json(), "seat": seat_json(),
+        })
+    }
+
+    fn page_json(
+        revision: u64, baseline: Option<u64>, pages: u32, page: u32, tick: u64,
+        committed_revision: &str, committed_tick: &str, actors_upsert: Value,
+        actors_remove: Value, include_header: bool,
+    ) -> Value {
+        let mut page = json!({
+            "schema": VIEW_V2_SCHEMA, "session_id": SESSION,
+            "revision": revision, "baseline": baseline, "page": page, "pages": pages,
+            "committed_revision": committed_revision, "committed_tick": committed_tick,
+            "tick": tick, "binary_frame": tick, "rect": rect(),
+            "actors": {"upsert": actors_upsert, "remove": actors_remove},
+            "cells": {"upsert": [], "remove": []},
+        });
+        if include_header {
+            page["header"] = json!({
+                "map_source_sha256": "a".repeat(64), "rules_hash": "b".repeat(16),
+                "map_width": 512, "map_height": 512,
+                "house": {"name": "Home", "credits": 10000, "spent_credits": 0,
+                    "power_output": 0, "power_drain": 0},
+                "factories": [], "build_options": [],
+                "roster": roster_json(), "seat": seat_json(),
+            });
+        }
+        page
+    }
+
+    fn read_request(stream: &mut TcpStream) -> (String, Value) {
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let mut length = None;
+        let mut session = None;
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" { break; }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+                if name.eq_ignore_ascii_case("x-spatial-session") {
+                    session = Some(value.trim().to_owned());
+                }
+            }
+        }
+        let mut bytes = vec![0; length.unwrap()];
+        reader.read_exact(&mut bytes).unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        (format!("{first}\n{}", session.unwrap_or_default()), body)
+    }
+
+    fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
+        let bytes = serde_json::to_vec(body).unwrap();
+        write!(stream, "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        stream.write_all(&bytes).unwrap();
+    }
+
+    #[test]
+    fn transport_binds_handshake_and_pages_and_never_retries_an_uncertain_order() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /handshake ")); assert_eq!(body, json!({}));
+            respond(&mut socket, 200, &handshake_json()); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /view_v2 "));
+            assert!(first.contains(SESSION), "view request must send the pinned session header");
+            assert_eq!(body["rect"], json!(rect())); assert_eq!(body["baseline"], Value::Null);
+            let page = page_json(1, None, 1, 0, 0, "0", "0",
+                json!([actor("18446744073709551615", 0, 100)]), json!([]), true);
+            respond(&mut socket, 200, &page); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /request_v2 "));
+            assert!(first.contains(SESSION));
+            assert_eq!(body["order"]["action"], "deploy");
+            assert_eq!(body["order"]["unit"], "18446744073709551615");
+            assert_eq!(body["client_order_id"], "1");
+            assert_eq!(body["observed_tick"], "0");
+            // Simulate a server that received an order but lost its response.
+            drop(socket);
+        });
+        let mut client = Connection::new(address, &"a".repeat(64), expected()).unwrap();
+        assert!(client.issue(&Order::Deploy { unit: ActorId(u64::MAX) }).is_err());
+        assert!(!client.order_uncertain());
+        client.poll(rect()).unwrap();
+        assert_eq!(client.handshake().unwrap().session_id, SESSION);
+        let order = Order::Deploy { unit: ActorId(u64::MAX) };
+        assert!(client.issue_admitted(&order, None, OrderAdmission {
+            client_order_id: 1, observed_tick: 0,
+        }).is_err());
+        assert!(client.order_uncertain());
+        assert!(client.issue_admitted(&order, None, OrderAdmission {
+            client_order_id: 2, observed_tick: 0,
+        }).unwrap_err().contains("previous order outcome"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn lost_page_requests_one_keyframe_and_keeps_the_previous_picture_until_apply() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = read_request(&mut socket);
+            respond(&mut socket, 200, &handshake_json()); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /view_v2 ")); assert_eq!(body["baseline"], Value::Null);
+            let page = page_json(1, None, 1, 0, 0, "0", "0",
+                json!([actor("1", 0, 100)]), json!([]), true);
+            respond(&mut socket, 200, &page); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /view_v2 ")); assert_eq!(body["baseline"], 1);
+            let page = page_json(2, Some(1), 2, 0, 0, "0", "0", json!([]), json!([]), true);
+            respond(&mut socket, 200, &page); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /view_v2 "));
+            assert_eq!(body["revision"], 2); assert_eq!(body["page"], 1);
+            respond(&mut socket, 409, &json!({"error": "view snapshot expired; request keyframe"})); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let (first, body) = read_request(&mut socket);
+            assert!(first.starts_with("POST /view_v2 ")); assert_eq!(body["baseline"], Value::Null);
+            let page = page_json(3, None, 1, 0, 0, "0", "0",
+                json!([actor("2", 1, 75)]), json!([]), true);
+            respond(&mut socket, 200, &page); drop(socket);
+        });
+        let mut client = Connection::new(address, &"a".repeat(64), expected()).unwrap();
+        client.poll(rect()).unwrap();
+        assert!(client.replica().actors().contains_key(&ActorId(1)));
+        client.poll(rect()).unwrap();
+        assert_eq!(client.replica().baseline(), Some(3));
+        assert!(client.replica().actors().contains_key(&ActorId(2)));
+        assert!(!client.replica().actors().contains_key(&ActorId(1)));
+        worker.join().unwrap();
+    }
+
+    fn handshake_probe(
+        mut mutate: impl FnMut(&mut Value) + Send + 'static,
+        configure: impl FnOnce(&mut Connection),
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut mutate = mutate;
+            let (mut socket, _) = listener.accept().unwrap();
+            let (_, _) = read_request(&mut socket);
+            let mut hs = handshake_json();
+            mutate(&mut hs);
+            respond(&mut socket, 200, &hs); drop(socket);
+        });
+        let mut client = Connection::new(address, &"a".repeat(64), expected()).unwrap();
+        configure(&mut client);
+        let error = client.poll(rect()).unwrap_err();
+        worker.join().unwrap();
+        error
+    }
+
+    #[test]
+    fn handshake_rejects_wrong_world_session_roster_and_missing_roster() {
+        assert!(handshake_probe(|hs| { hs["map_source_sha256"] = json!("c".repeat(64)); }, |_| {})
+            .contains("attach handshake"));
+        assert!(handshake_probe(|hs| { hs["rules_hash"] = json!("c".repeat(16)); }, |_| {})
+            .contains("attach handshake"));
+        assert!(handshake_probe(|hs| { hs["map_width"] = json!(256); }, |_| {})
+            .contains("attach handshake"));
+        assert!(handshake_probe(|_| {}, |client| {
+            client.require_session("cccccccccccccccccccccccccccccccc").unwrap();
+        }).contains("attach handshake"));
+        assert!(handshake_probe(|hs| { hs["roster"][0]["house_key"] = json!("Other"); }, |client| {
+            let (roster, seat) = local_roster_from_names();
+            client.require_local_roster(roster, seat).unwrap();
+        }).contains("attach handshake"));
+        assert!(handshake_probe(|hs| { hs["roster"] = json!([]); }, |_| {})
+            .contains("attach handshake"));
+        assert!(handshake_probe(|hs| { hs["seat"]["house_key"] = json!("Other"); }, |_| {})
+            .contains("attach handshake"));
+    }
+
+    fn local_roster_from_names() -> (Vec<RosterEntry>, SeatCapability) {
+        (vec![RosterEntry { seat_index: 0, house_key: "Home".into(), house_name: "Home".into(),
+            controller: SeatController::Human, observer: false }],
+         SeatCapability { house_key: "Home".into(), house_name: "Home".into(),
+            observer: false, can_issue_orders: true })
+    }
+
+    #[test]
+    fn observer_seat_handshake_is_read_only_and_rejects_orders_before_transport() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = read_request(&mut socket);
+            let mut hs = handshake_json();
+            hs["roster"][0]["controller"] = json!("observer");
+            hs["roster"][0]["observer"] = json!(true);
+            hs["seat"]["observer"] = json!(true);
+            hs["seat"]["can_issue_orders"] = json!(false);
+            respond(&mut socket, 200, &hs); drop(socket);
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = read_request(&mut socket);
+            let page = page_json(1, None, 1, 0, 0, "0", "0", json!([]), json!([]), true);
+            let mut page = page;
+            page["header"]["roster"] = hs["roster"].clone();
+            page["header"]["seat"] = hs["seat"].clone();
+            respond(&mut socket, 200, &page); drop(socket);
+        });
+        let mut client = Connection::new(address, &"a".repeat(64), expected()).unwrap();
+        client.poll(rect()).unwrap();
+        let err = client.issue_admitted(&Order::Stop { unit: ActorId(1) }, None, OrderAdmission {
+            client_order_id: 1, observed_tick: 0,
+        }).unwrap_err();
+        assert!(err.contains("viewer seat cannot issue orders"), "{err}");
+        worker.join().unwrap();
+    }
+}
+
+fn attached_patch(
+    revision: u64, baseline: Option<u64>, tick: u64, committed_revision: &str,
+    committed_tick: &str, actors_upsert: Value, cells_upsert: Value,
+) -> Value {
+    let mut value = patch(revision, baseline, actors_upsert, cells_upsert);
+    value["tick"] = json!(tick);
+    value["binary_frame"] = json!(tick);
+    value["committed_revision"] = json!(committed_revision);
+    value["committed_tick"] = json!(committed_tick);
+    value["roster"] = json!([{"seat_index": 0, "house_key": "Home", "house_name": "Home",
+        "controller": "human", "observer": false}]);
+    value["seat"] = json!({"house_key": "Home", "house_name": "Home",
+        "observer": false, "can_issue_orders": true});
+    value
+}
+
+#[test]
+fn attached_committed_revision_and_fog_invariants_fail_atomically() {
+    let mut replica = Replica::default();
+    apply(&mut replica, attached_patch(1, None, 2, "1", "2",
+        json!({"upsert": [actor("9007199254740993", 0, 100)], "remove": []}),
+        json!({"upsert": [cell(0)], "remove": []}))).unwrap();
+    assert_eq!(replica.committed_revision(), Some(1));
+    let old = replica.clone();
+    let rect = rect();
+    // Advancing tick without advancing committed revision is rejected.
+    let bad = attached_patch(2, Some(1), 3, "1", "3",
+        json!({"upsert": [], "remove": []}), json!({"upsert": [], "remove": []}));
+    assert!(replica.apply(&expected(), rect, serde_json::from_value(bad).unwrap()).is_err());
+    assert_eq!(replica, old);
+    // Same tick with a changed committed revision is rejected.
+    let bad = attached_patch(2, Some(1), 2, "2", "2",
+        json!({"upsert": [], "remove": []}), json!({"upsert": [], "remove": []}));
+    assert!(replica.apply(&expected(), rect, serde_json::from_value(bad).unwrap()).is_err());
+    assert_eq!(replica, old);
+    // Invalid roster/seat and fog leaks are rejected before any row changes.
+    let mut bad = attached_patch(2, Some(1), 3, "2", "3",
+        json!({"upsert": [actor("42", 0, 50)], "remove": []}), json!({"upsert": [], "remove": []}));
+    bad["seat"]["house_key"] = json!("Other");
+    assert!(replica.apply(&expected(), rect, serde_json::from_value(bad).unwrap()).is_err());
+    assert_eq!(replica, old);
+    let bad = attached_patch(2, Some(1), 3, "2", "3",
+        json!({"upsert": [], "remove": []}),
+        json!({"upsert": [{"x":1,"y":0,"revealed":false,"visible":true,"level":null,"land_type":null,"overlay":null}], "remove": []}));
+    assert!(replica.apply(&expected(), rect, serde_json::from_value(bad).unwrap()).is_err());
+    assert_eq!(replica, old);
+    let bad = attached_patch(2, Some(1), 3, "2", "3",
+        json!({"upsert": [], "remove": []}),
+        json!({"upsert": [{"x":1,"y":0,"revealed":false,"visible":false,"level":1,"land_type":0,"overlay":null}], "remove": []}));
+    assert!(replica.apply(&expected(), rect, serde_json::from_value(bad).unwrap()).is_err());
+    assert_eq!(replica, old);
+    let good = attached_patch(2, Some(1), 3, "2", "3",
+        json!({"upsert": [], "remove": []}),
+        json!({"upsert": [{"x":1,"y":0,"revealed":false,"visible":false,"level":null,"land_type":null,"overlay":null}], "remove": []}));
+    apply(&mut replica, good).unwrap();
+    assert_eq!(replica.committed_revision(), Some(2));
+}
+
+#[test]
+fn dense_20k_roster_replica_apply_is_not_truncated_by_legacy_4096_limit() {
+    let width = 128u16;
+    let height = 128u16;
+    let rect_big = Rect { x: 0, y: 0, width, height };
+    let expected = ExpectedWorld { map_source_sha256: "a".repeat(64), rules_hash: "b".repeat(16), width, height };
+    let mut rows = Vec::with_capacity(20_000);
+    for i in 0..20_000u64 {
+        let id = 9_007_199_254_740_993u64 + i;
+        let x = ((i % 120) as u16) % width;
+        rows.push(actor(&id.to_string(), x, 100));
+    }
+    let value = json!({
+        "schema": SCHEMA, "map_source_sha256": "a".repeat(64), "rules_hash": "b".repeat(16),
+        "map_width": width, "map_height": height, "rect": rect_big,
+        "revision": 1, "baseline": null, "tick": 2, "binary_frame": 2,
+        "committed_revision": "1", "committed_tick": "2",
+        "roster": [{"seat_index": 0, "house_key": "Home", "house_name": "Home",
+            "controller": "human", "observer": false}],
+        "seat": {"house_key": "Home", "house_name": "Home", "observer": false, "can_issue_orders": true},
+        "house": {"name": "Home", "credits": 10000, "spent_credits": 0, "power_output": 0, "power_drain": 0},
+        "factories": [], "build_options": [],
+        "actors": {"upsert": rows, "remove": []},
+        "cells": {"upsert": [], "remove": []},
+    });
+    let mut replica = Replica::default();
+    replica.apply(&expected, rect_big, serde_json::from_value(value).unwrap()).unwrap();
+    assert_eq!(replica.actors().len(), 20_000);
+    assert!(replica.actors().contains_key(&ActorId(9_007_199_254_740_993)));
+    assert!(replica.actors().contains_key(&ActorId(9_007_199_254_740_993 + 19_999)));
+}
+
+#[test]
+fn local_roster_driver_matches_the_view_projection_and_keeps_observer_read_only() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::world::Simulation;
+    let mut sim = Simulation::new();
+    let alpha = sim.intern("Alpha");
+    let bravo = sim.intern("Bravo");
+    let observer = sim.intern("Observer");
+    sim.register_house(HouseState::new(alpha, 0, None, true, 0, 10));
+    sim.register_house(HouseState::new(bravo, 0, None, false, 0, 10));
+    sim.register_house(HouseState::new(observer, 0, None, false, 0, 10));
+    sim.session_mut_for_test().install_observer_houses_for_test(vec![observer]);
+    let (roster, seat) = local_roster(&sim, alpha).unwrap();
+    assert_eq!(roster.len(), 3);
+    assert_eq!(roster[0].controller, SeatController::Human);
+    assert_eq!(roster[1].controller, SeatController::Ai);
+    assert_eq!(roster[2].controller, SeatController::Observer);
+    assert!(roster[2].observer);
+    assert_eq!(seat.house_key, "Alpha");
+    assert!(seat.can_issue_orders);
+    let (_, observer_seat) = local_roster(&sim, observer).unwrap();
+    assert!(observer_seat.observer && !observer_seat.can_issue_orders);
+    let unknown = sim.intern("Unknown");
+    assert!(local_roster(&sim, unknown).is_err());
 }

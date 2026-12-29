@@ -73,6 +73,8 @@ impl Simulation {
         let mut picture = None;
         let capture = || {
             picture = Some(Self {
+                session_spatial: None,
+                spatial_compute_evidence: Default::default(),
                 interner: Default::default(),
                 type_tech_levels: self.type_tech_levels.clone(),
                 building_upgrade_art_names: self.building_upgrade_art_names.clone(),

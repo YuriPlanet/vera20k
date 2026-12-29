@@ -11,7 +11,7 @@ use crate::sim::world::Simulation;
 use super::command::{Order, Request};
 use super::observe::Event;
 use super::protocol::{self, Outcome};
-use super::session::Session;
+use super::session::{ComputeMode, DEFAULT_SPATIAL_TILE_SIDE, Session};
 
 /// A session over an empty match with one local house.
 fn session() -> Session {
@@ -264,6 +264,9 @@ fn skipping_frame_hashes_leaves_the_observations_unchanged() {
             max_ticks: None,
             spectate: true,
             bots: Vec::new(),
+            expanded_roster: None,
+            spatial_mode: ComputeMode::Ordinary,
+            spatial_tile: DEFAULT_SPATIAL_TILE_SIDE,
         })
         .expect("the retail skirmish starts")
         .0
@@ -367,6 +370,8 @@ fn traced_native_deploy_preserves_frame_hash_and_links_real_conversion() {
         retail_dir: retail_dir.clone(), map: map.clone(), seed: 24301,
         opponents: vec![(LaunchCountry::Russia, AiDifficulty::Hard)],
         max_ticks: None, spectate: false, bots: Vec::new(),
+        expanded_roster: None, spatial_mode: ComputeMode::Ordinary,
+        spatial_tile: DEFAULT_SPATIAL_TILE_SIDE,
     }).expect("retail skirmish starts").0;
     let mut plain = start();
     let mut traced = start();
@@ -474,6 +479,8 @@ fn native_powerplant_ready_fixture() -> (Session, super::observe::Observation) {
         retail_dir, map, seed: 24301,
         opponents: vec![(LaunchCountry::Russia, AiDifficulty::Hard)],
         max_ticks: None, spectate: false, bots: Vec::new(),
+        expanded_roster: None, spatial_mode: ComputeMode::Ordinary,
+        spatial_tile: DEFAULT_SPATIAL_TILE_SIDE,
     }).expect("retail skirmish starts").0;
     let state = |session: &mut Session, request| {
         let Event::State { observation } = session.handle(request) else {
@@ -1146,6 +1153,8 @@ fn spatial_retail_three_way_on_game_stack(regional:bool,migrate:bool,world:bool)
         retail_dir:retail_dir.clone(),map:map.clone(),seed:24301,
         opponents:vec![(LaunchCountry::Russia,AiDifficulty::Hard)],
         max_ticks:None,spectate:false,bots:Vec::new(),
+        expanded_roster:None,spatial_mode:ComputeMode::Ordinary,
+        spatial_tile:DEFAULT_SPATIAL_TILE_SIDE,
     }).expect("actual skirmish starts").0;
     let mut index=0usize;
     let mut start_session=|| {
@@ -1174,6 +1183,16 @@ fn spatial_retail_three_way_on_game_stack(regional:bool,migrate:bool,world:bool)
         ComputeConfig{mode:ComputeMode::Serial,tile_side:tile},
         ComputeConfig{mode:ComputeMode::Parallel,tile_side:tile},
     ];
+    if world {
+        // Exercise the production per-session opt-in path rather than the
+        // test-only scoped planner switch: no environment variable and no
+        // TEST_SCOPE participates in the three-way retail run below.
+        for i in 1..=2 {
+            sessions[i]
+                .set_spatial_compute_mode(configs[i].mode, tile)
+                .expect("install per-session spatial mode");
+        }
+    }
     let mut evidence=[ComputeEvidence::default();3];
     eprintln!("spatial_retail_startup stage=initial_state_begin");
     let mut states=sessions.each_mut().map(|session|f1e_chain_state(session,Request::State));
@@ -1219,19 +1238,25 @@ fn spatial_retail_three_way_on_game_stack(regional:bool,migrate:bool,world:bool)
                 eprintln!("spatial_retail_startup stage=first_tick_begin index={i} mode={:?}",configs[i].mode);
             }
             let advance=|| f1e_chain_state(&mut sessions[i],Request::Tick{ticks:1});
-            let (ob,report)=if world {
-                with_regional_world_config_for_test(configs[i],advance)
-            } else if migrate {
-                with_migrating_config_for_test(configs[i],advance)
-            } else if regional {
-                with_regional_config_for_test(configs[i],advance)
+            let ob = if world {
+                advance()
             } else {
-                with_config_for_test(configs[i],advance)
+                let (ob,report)=if migrate {
+                    with_migrating_config_for_test(configs[i],advance)
+                } else if regional {
+                    with_regional_config_for_test(configs[i],advance)
+                } else {
+                    with_config_for_test(configs[i],advance)
+                };
+                evidence[i].add(report);
+                ob
             };
+            if world {
+                evidence[i]=sessions[i].sim().spatial_compute_evidence();
+            }
             if frames==0 {
                 eprintln!("spatial_retail_startup stage=first_tick_ready index={i} tick={}",ob.tick);
             }
-            evidence[i].add(report);
             states[i]=ob;
             let entities=sessions[i].sim().entities();
             assert_eq!(entities.regional_storage_enabled(),regional && i!=0);
@@ -1498,4 +1523,313 @@ fn spatial_retail_three_way_on_game_stack(regional:bool,migrate:bool,world:bool)
                 configs[i].mode.label());
         }
     }
+}
+
+/// Build a version-1 expanded-roster JSON document for tests.
+fn expanded_roster_json(ai_count: usize) -> String {
+    let difficulties = ["easy", "normal", "hard", "vera"];
+    let mut ai = Vec::new();
+    for index in 0..ai_count {
+        ai.push(serde_json::json!({
+            "seat": format!("ai-{}", index + 1),
+            "controller": "ai",
+            "difficulty": difficulties[index % difficulties.len()],
+            "country": (index % 10) as u16,
+            "start": index + 1,
+        }));
+    }
+    serde_json::json!({
+        "version": 1,
+        "human": {
+            "seat": "human",
+            "controller": "human",
+            "country": "America",
+            "start": 0,
+        },
+        "ai": ai,
+    })
+    .to_string()
+}
+
+fn temp_roster_path(label: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "vera20k-play-roster-{label}-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ))
+}
+
+#[test]
+fn expanded_roster_json_builds_checked_native_launch_for_120_seats() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::skirmish_launch::{
+        AiDifficulty, LaunchStartPosition, LaunchTeam, SKIRMISH_AI_SLOT_COUNT,
+        SKIRMISH_HOUSE_SLOT_COUNT, SKIRMISH_MAX_SLOT_COUNT,
+    };
+    assert_eq!(SKIRMISH_MAX_SLOT_COUNT, 120);
+    assert_eq!(SKIRMISH_AI_SLOT_COUNT, 7);
+    assert_eq!(SKIRMISH_HOUSE_SLOT_COUNT, 128);
+
+    let roster = super::parse_expanded_roster_json(&expanded_roster_json(119))
+        .expect("120-seat roster checks");
+    assert_eq!(roster.len(), 120);
+    assert_eq!(roster.ai().count(), 119);
+    assert_eq!(roster.human().unwrap().seat_key, "human");
+    assert_eq!(roster.human().unwrap().raw_slot_index, 0);
+    assert_eq!(roster.human().unwrap().native_house_key, "Player");
+    let last = roster.seats.last().unwrap();
+    assert_eq!(last.seat_key, "ai-119");
+    assert_eq!(last.raw_slot_index, 119);
+    assert_eq!(last.native_house_index, 119);
+    assert_eq!(last.native_house_key, "Computer119");
+    assert_eq!(last.start_position, 119);
+    assert_eq!(last.country_index, 8);
+    assert_eq!(last.difficulty, Some(AiDifficulty::Hard));
+
+    // High-index seats 8/31/32/63/64/119 keep their distinct native identities.
+    for (seat_index, expected_key) in [
+        (8usize, "Computer8"),
+        (31, "Computer31"),
+        (32, "Computer32"),
+        (63, "Computer63"),
+        (64, "Computer64"),
+        (119, "Computer119"),
+    ] {
+        let seat = &roster.seats[seat_index];
+        assert_eq!(seat.raw_slot_index as usize, seat_index);
+        assert_eq!(seat.native_house_index as usize, seat_index);
+        assert_eq!(seat.native_house_key, expected_key);
+        assert_eq!(seat.start_position as usize, seat_index);
+        assert_eq!(seat.seat_key, format!("ai-{seat_index}"));
+        assert_eq!(seat.controller, super::SeatController::Ai);
+        assert_eq!(seat.difficulty, Some([
+            AiDifficulty::Easy,
+            AiDifficulty::Normal,
+            AiDifficulty::Hard,
+            AiDifficulty::Vera,
+        ][(seat_index - 1) % 4]));
+    }
+
+    let launch = roster.to_launch_session("wide.map").expect("real native launch");
+    assert_eq!(launch.humans.len(), 1);
+    assert_eq!(launch.humans[0].raw_slot_index, Some(0));
+    assert_eq!(launch.humans[0].slot.start_position, LaunchStartPosition::Position(0));
+    assert_eq!(launch.humans[0].slot.team, LaunchTeam::None);
+    assert_eq!(launch.local_player_index, 0);
+    assert_eq!(launch.opponents.len(), 119);
+    assert_eq!(launch.ai_player_count, 119);
+    for (index, opponent) in launch.opponents.iter().enumerate() {
+        assert_eq!(opponent.raw_slot_index, (index + 1) as u8);
+        assert_eq!(opponent.start_position, LaunchStartPosition::Position((index + 1) as u8));
+        assert_eq!(opponent.country.raw_index(), (index % 10) as u16);
+        assert_eq!(opponent.country_random, false);
+        assert_eq!(opponent.color_random, false);
+        assert_eq!(opponent.color_index, (index % 7) as u8 + 1);
+        assert_eq!(opponent.team, LaunchTeam::None);
+    }
+    assert_eq!(launch.computer_profile(&launch.opponents[0]), AiProfile::Original);
+    assert_eq!(launch.computer_profile(&launch.opponents[2]), AiProfile::Original);
+    assert_eq!(launch.computer_profile(&launch.opponents[3]), AiProfile::Adaptive);
+    let houses = launch.pre_fill_house_roster();
+    assert_eq!(houses.created_house_count(), 1 + 119 + 2);
+    assert_eq!(houses.nonobserver_human_count(), 1);
+    assert_eq!(houses.required_start_count(launch.ai_player_count), 120);
+    assert!(launch.house_roster_is_consistent());
+    assert_eq!(120 + 2 + 6, SKIRMISH_HOUSE_SLOT_COUNT);
+
+    for total in [1usize, 2, 8, 16, 32, 64, 120] {
+        let roster = super::parse_expanded_roster_json(&expanded_roster_json(total - 1)).unwrap();
+        let launch = roster.to_launch_session("ladder.map").unwrap();
+        assert_eq!(roster.len(), total);
+        assert_eq!(launch.opponents.len(), total - 1);
+        assert_eq!(launch.ai_player_count, (total - 1) as i32);
+        assert_eq!(launch.pre_fill_house_roster().created_house_count(), total + 2);
+        assert_eq!(launch.required_start_count(), total);
+    }
+}
+
+#[test]
+fn expanded_roster_rejects_invalid_documents_and_corrupt_plans() {
+    use crate::skirmish_launch::LaunchTeam;
+    let check = |json: &str| super::parse_expanded_roster_json(json);
+
+    // Duplicate seat key and duplicate start position.
+    let duplicate_key = expanded_roster_json(2).replace("\"ai-2\"", "\"ai-1\"");
+    assert!(check(&duplicate_key).unwrap_err().contains("duplicate seat key"));
+    let duplicate_start = expanded_roster_json(2).replace("\"start\":2", "\"start\":1");
+    assert!(check(&duplicate_start).unwrap_err().contains("duplicate start position"));
+
+    // Over 120 total seats / more than 119 AI (House tail would collide).
+    assert!(check(&expanded_roster_json(120))
+        .unwrap_err()
+        .contains("at most 119 AI seats"));
+
+    // Bad countries, starts, controllers and difficulties.
+    for bad_country in ["\"Atlantis\"", "10", "65535", "-1"] {
+        let json = expanded_roster_json(1).replace("\"country\":0", &format!("\"country\":{bad_country}"));
+        assert!(check(&json).is_err(), "{json}");
+    }
+    let start_120 = expanded_roster_json(1).replace("\"start\":1", "\"start\":120");
+    assert!(check(&start_120).unwrap_err().contains("start"));
+    let start_oob = expanded_roster_json(1).replace("\"start\":1", "\"start\":5");
+    assert!(check(&start_oob).unwrap_err().contains("start"));
+    let observer = expanded_roster_json(1).replace("\"controller\":\"ai\"", "\"controller\":\"observer\"");
+    assert!(check(&observer).is_err());
+    let human_ai_controller = expanded_roster_json(1).replace("\"controller\":\"human\"", "\"controller\":\"ai\"");
+    assert!(check(&human_ai_controller).unwrap_err().contains("human seat"));
+    let missing_difficulty = expanded_roster_json(1).replace("\"difficulty\":\"easy\",", "");
+    assert!(check(&missing_difficulty).unwrap_err().contains("requires a difficulty"));
+    let bad_difficulty = expanded_roster_json(1).replace("\"easy\"", "\"brutal\"");
+    assert!(check(&bad_difficulty).is_err());
+    let bad_version = expanded_roster_json(1).replace("\"version\":1", "\"version\":2");
+    assert!(check(&bad_version).unwrap_err().contains("unsupported expanded roster version"));
+    let unknown_field = expanded_roster_json(1).replace("\"version\":1", "\"version\":1,\"extra\":true");
+    assert!(check(&unknown_field).is_err());
+    let bad_color = expanded_roster_json(1).replace("\"start\":0", "\"color\":8,\"start\":0");
+    assert!(check(&bad_color).unwrap_err().contains("color"));
+    let bad_team = expanded_roster_json(1).replace("\"start\":0", "\"team\":15,\"start\":0");
+    assert!(check(&bad_team).unwrap_err().contains("team"));
+
+    // A forged checked plan with duplicate native House identity is refused.
+    let mut tampered = super::parse_expanded_roster_json(&expanded_roster_json(2)).unwrap();
+    tampered.seats[1].native_house_index = 0;
+    assert!(tampered.validate().unwrap_err().contains("duplicate native House index"));
+    assert!(tampered.to_launch_session("x.map").is_err());
+    let mut tampered = super::parse_expanded_roster_json(&expanded_roster_json(2)).unwrap();
+    tampered.seats[1].native_house_key = "Player".into();
+    assert!(tampered.validate().unwrap_err().contains("duplicate native House key"));
+
+    // File loader: valid, malformed, huge and missing files fail closed.
+    let path = temp_roster_path("valid");
+    std::fs::write(&path, expanded_roster_json(119)).unwrap();
+    let loaded = super::load_expanded_roster_file(&path).unwrap();
+    assert_eq!(loaded.len(), 120);
+    std::fs::write(&path, "{not json").unwrap();
+    assert!(super::load_expanded_roster_file(&path).is_err());
+    std::fs::write(&path, " ".repeat(256 * 1024 + 1)).unwrap();
+    assert!(super::load_expanded_roster_file(&path).unwrap_err().contains("exceeds"));
+    let _ = std::fs::remove_file(&path);
+    assert!(super::load_expanded_roster_file(&path).is_err());
+
+    // Advertised explicit fields survive to the launch.
+    let mut document: serde_json::Value = serde_json::from_str(&expanded_roster_json(2)).unwrap();
+    document["human"]["color"] = serde_json::json!(3);
+    document["human"]["team"] = serde_json::json!(2);
+    document["ai"][0]["color"] = serde_json::json!(4);
+    document["ai"][0]["team"] = serde_json::json!(2);
+    let roster = super::parse_expanded_roster_json(&document.to_string()).unwrap();
+    let launch = roster.to_launch_session("teams.map").unwrap();
+    assert_eq!(launch.humans[0].slot.color_index, 3);
+    assert_eq!(launch.humans[0].slot.team, LaunchTeam::Team(2));
+    assert_eq!(launch.opponents[0].color_index, 4);
+    assert_eq!(launch.opponents[0].team, LaunchTeam::Team(2));
+}
+
+#[test]
+fn expanded_roster_session_start_refuses_legacy_conflicts_before_map_loading() {
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+    let roster = super::parse_expanded_roster_json(&expanded_roster_json(1)).unwrap();
+    let base = |roster: Option<super::CheckedExpandedRoster>| super::session::SessionOptions {
+        retail_dir: std::path::PathBuf::from("missing-retail"),
+        map: "missing.map".into(),
+        seed: 0,
+        opponents: Vec::new(),
+        max_ticks: None,
+        spectate: false,
+        bots: Vec::new(),
+        expanded_roster: roster,
+        spatial_mode: ComputeMode::Ordinary,
+        spatial_tile: DEFAULT_SPATIAL_TILE_SIDE,
+    };
+
+    let mut options = base(Some(roster.clone()));
+    options.opponents = vec![(LaunchCountry::Russia, AiDifficulty::Normal)];
+    let error = Session::start(options).err().expect("legacy conflict is refused");
+    assert!(error.contains("cannot be combined with --opponents"), "{error}");
+
+    let mut options = base(Some(roster.clone()));
+    options.spectate = true;
+    let error = Session::start(options).err().expect("spectate conflict is refused");
+    assert!(error.contains("cannot be combined with --spectate"), "{error}");
+
+    let mut options = base(Some(roster));
+    options.bots.push((0, "bot.wasm".into()));
+    let error = Session::start(options).err().expect("bot conflict is refused");
+    assert!(error.contains("cannot be combined with --bot"), "{error}");
+
+    let mut options = base(None);
+    options.opponents = (0..8)
+        .map(|index| (LaunchCountry::ALL[index % 10], AiDifficulty::Normal))
+        .collect();
+    let error = Session::start(options).err().expect("over-seven legacy path is refused");
+    assert!(
+        error.contains("more than 7 opponents requires an expanded roster file"),
+        "{error}"
+    );
+}
+
+#[test]
+fn legacy_battle_session_keeps_its_seven_opponent_shape() {
+    use crate::skirmish_launch::{
+        AiDifficulty, LaunchCountry, LaunchStartPosition, battle_session,
+    };
+    for count in 0..=7 {
+        let pairs: Vec<_> = (0..count)
+            .map(|index| (LaunchCountry::ALL[index], AiDifficulty::Normal))
+            .collect();
+        let launch = battle_session("legacy.map", &pairs);
+        assert_eq!(launch.humans.len(), 1);
+        assert_eq!(launch.humans[0].slot.start_position, LaunchStartPosition::Auto);
+        assert_eq!(launch.opponents.len(), count);
+        assert_eq!(launch.ai_player_count, count as i32);
+        for (index, opponent) in launch.opponents.iter().enumerate() {
+            assert_eq!(opponent.raw_slot_index, (index + 1) as u8);
+            assert_eq!(opponent.color_index, (index + 1) as u8);
+            assert_eq!(opponent.start_position, LaunchStartPosition::Auto);
+        }
+        // The historical eight-row constructor floor stays for <=8 seats.
+        assert_eq!(launch.pre_fill_house_roster().ai_slots().len(), 8);
+    }
+}
+
+#[test]
+fn spatial_mode_and_tile_are_checked_and_configured_before_any_tick() {
+    let mut session = session();
+    assert_eq!(session.spatial_compute_mode(), ComputeMode::Ordinary);
+    session.set_spatial_compute_mode(ComputeMode::Serial, 16).unwrap();
+    assert_eq!(session.spatial_compute_mode(), ComputeMode::Serial);
+    session.set_spatial_compute_mode(ComputeMode::Parallel, 8).unwrap();
+    assert_eq!(session.spatial_compute_mode(), ComputeMode::Parallel);
+    assert!(session
+        .set_spatial_compute_mode(ComputeMode::Parallel, 7)
+        .unwrap_err()
+        .contains("spatial tile side"));
+    assert_eq!(session.spatial_compute_mode(), ComputeMode::Parallel);
+    session.set_spatial_compute_mode(ComputeMode::Parallel, 512).unwrap();
+    session.set_spatial_compute_mode(ComputeMode::Serial, 513).unwrap_err();
+    session.set_spatial_compute_mode(ComputeMode::Ordinary, 64).unwrap();
+    assert_eq!(session.spatial_compute_mode(), ComputeMode::Ordinary);
+
+    assert_eq!(super::parse_spatial_mode("classic").unwrap(), ComputeMode::Ordinary);
+    assert_eq!(super::parse_spatial_mode("ordinary").unwrap(), ComputeMode::Ordinary);
+    assert_eq!(super::parse_spatial_mode("serial").unwrap(), ComputeMode::Serial);
+    assert_eq!(super::parse_spatial_mode("parallel").unwrap(), ComputeMode::Parallel);
+    assert!(super::parse_spatial_mode("bogus").is_err());
+    assert_eq!(super::parse_spatial_tile("8").unwrap(), 8);
+    assert_eq!(super::parse_spatial_tile("512").unwrap(), 512);
+    for bad in ["7", "513", "65536", "x"] {
+        assert!(super::parse_spatial_tile(bad).is_err(), "{bad}");
+    }
+    assert!(super::resolve_spatial_options(ComputeMode::Ordinary, Some(16)).is_err());
+    assert_eq!(
+        super::resolve_spatial_options(ComputeMode::Serial, None).unwrap(),
+        (ComputeMode::Serial, DEFAULT_SPATIAL_TILE_SIDE)
+    );
+    assert_eq!(
+        super::resolve_spatial_options(ComputeMode::Parallel, Some(32)).unwrap(),
+        (ComputeMode::Parallel, 32)
+    );
 }

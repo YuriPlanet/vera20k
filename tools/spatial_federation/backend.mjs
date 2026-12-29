@@ -7,6 +7,44 @@ import { StringDecoder } from 'node:string_decoder';
 const MAX_LINE = 8 * 1024 * 1024;
 const MAX_REQUEST = 64 * 1024;
 const SCHEMA = 'vera20k.play.v1';
+const MAX_CAPTURE_TILES = 128;
+const MAX_CAPTURE_REQUESTS = 256;
+const MAX_VIEWPORT_CELLS = 16_384;
+const TILE_SIDE = 64;
+
+function validCaptureRect(rect, width, height) {
+  return rect && Object.keys(rect).length === 4 &&
+    ['x', 'y', 'width', 'height'].every(k => Number.isSafeInteger(rect[k]) && rect[k] >= 0) &&
+    rect.width > 0 && rect.height > 0 && rect.width * rect.height <= MAX_VIEWPORT_CELLS &&
+    rect.x + rect.width <= width && rect.y + rect.height <= height;
+}
+
+function splitTile(rect) {
+  if (rect.width > 1 && rect.height > 1) {
+    const w = Math.floor(rect.width / 2), h = Math.floor(rect.height / 2);
+    return [
+      { x: rect.x, y: rect.y, width: w, height: h },
+      { x: rect.x + w, y: rect.y, width: rect.width - w, height: h },
+      { x: rect.x, y: rect.y + h, width: w, height: rect.height - h },
+      { x: rect.x + w, y: rect.y + h, width: rect.width - w, height: rect.height - h },
+    ];
+  }
+  if (rect.width > 1 && rect.width >= rect.height) {
+    const first = Math.floor(rect.width / 2);
+    return [
+      { ...rect, width: first },
+      { ...rect, x: rect.x + first, width: rect.width - first },
+    ];
+  }
+  if (rect.height > 1) {
+    const first = Math.floor(rect.height / 2);
+    return [
+      { ...rect, height: first },
+      { ...rect, y: rect.y + first, height: rect.height - first },
+    ];
+  }
+  return null;
+}
 
 // JSONL uses u64 IDs. This temporary JS adapter fails closed rather than
 // silently rounding an ID; the future Rust wire must preserve all 64 bits.
@@ -111,7 +149,7 @@ export function parseNativeJson(text) {
 // the cached committed observation never steps the native simulation.
 export class MatchClock {
   #backend; #queue = []; #timer; #running = false; #interval; #ticks; #limit;
-  #state; #phase = 'starting'; #error; #sequence = 0; #finishReason;
+  #state; #phase = 'starting'; #error; #sequence = 0; #finishReason; #committedRevision = 0;
   constructor(backend, { ticks = 3, intervalMs = 1000 / 15, maxQueue = 64 } = {}) {
     if (!Number.isInteger(ticks) || ticks < 1 || ticks > 45 || !Number.isFinite(intervalMs) || intervalMs < 1 ||
         !Number.isInteger(maxQueue) || maxQueue < 1) throw new Error('invalid clock configuration');
@@ -127,13 +165,76 @@ export class MatchClock {
   }
   status() {
     if (this.#phase === 'running' && this.#backend.fault) this.#fail(this.#backend.fault);
-    return { phase: this.#phase, error: this.#error, finish_reason: this.#finishReason, observation: this.#state };
+    return { phase: this.#phase, error: this.#error, finish_reason: this.#finishReason,
+      observation: this.#state, committed_revision: this.#committedRevision };
   }
   submit(request) {
     if (this.#phase !== 'running') return Promise.reject(new Error('match is not running'));
     if (!request || !['order', 'traced_deploy', 'build_options', 'placement', 'placement_held', 'cell', 'view'].includes(request.cmd)) return Promise.reject(new Error('unsupported client request'));
     if (this.#queue.length >= this.#limit) return Promise.reject(new Error('command queue full'));
     return new Promise((resolve, reject) => this.#queue.push({ request, resolve, reject }));
+  }
+  // Admission receipts are bound to the exact committed tick the client
+  // observed. The check runs in the same serialized clock work as the native
+  // request, so a tick advancing while the request waits cannot admit a stale order.
+  submitAdmitted(request, observedTick) {
+    if (this.#phase !== 'running') return Promise.reject(new Error('match is not running'));
+    if (!request || !['order', 'traced_deploy'].includes(request.cmd)) return Promise.reject(new Error('unsupported admitted client request'));
+    if (typeof observedTick !== 'string' || !/^(0|[1-9]\d{0,15})$/.test(observedTick) || BigInt(observedTick) > 0x1fffffffffffffn) {
+      return Promise.reject(new Error('invalid observed tick'));
+    }
+    if (this.#queue.length >= this.#limit) return Promise.reject(new Error('command queue full'));
+    return new Promise((resolve, reject) => this.#queue.push({ request, resolve, reject, observedTick }));
+  }
+  // One immutable native snapshot across bounded tiles, without ticking the
+  // authoritative clock between tile queries. Native actor-budget refusals
+  // subdivide the tile; an indivisible 1x1 refusal fails closed.
+  captureView(rect) {
+    if (this.#phase !== 'running') return Promise.reject(new Error('match is not running'));
+    const width = this.#state?.map_width, height = this.#state?.map_height;
+    if (!validCaptureRect(rect, width, height)) return Promise.reject(new Error('invalid view rectangle'));
+    if (this.#queue.length >= this.#limit) return Promise.reject(new Error('command queue full'));
+    return new Promise((resolve, reject) => this.#queue.push({ capture: rect, resolve, reject }));
+  }
+  async #capture(rect) {
+    const width = this.#state.map_width, height = this.#state.map_height;
+    if (!validCaptureRect(rect, width, height)) throw new Error('invalid view rectangle');
+    const pending = [];
+    for (let y = rect.y; y < rect.y + rect.height; y += TILE_SIDE) {
+      for (let x = rect.x; x < rect.x + rect.width; x += TILE_SIDE) {
+        pending.push({ x, y, width: Math.min(TILE_SIDE, rect.x + rect.width - x),
+          height: Math.min(TILE_SIDE, rect.y + rect.height - y) });
+      }
+    }
+    if (pending.length > MAX_CAPTURE_TILES) throw new Error('view viewport exceeds bounded tile count');
+    const views = [];
+    let requests = 0;
+    while (pending.length) {
+      if (++requests > MAX_CAPTURE_REQUESTS) throw new Error('view snapshot exceeds bounded native requests');
+      const tile = pending.shift();
+      const event = await this.#backend.request({ cmd: 'view', rect: tile });
+      if (event?.event === 'error' && event.fatal === false) {
+        if (/actor budget exceeded/i.test(String(event.message ?? ''))) {
+          const split = splitTile(tile);
+          if (!split) return { error: 'dense actor budget exceeded in a single cell' };
+          if (pending.length + views.length + split.length > MAX_CAPTURE_TILES) {
+            throw new Error('view snapshot exceeds bounded tile count');
+          }
+          pending.unshift(...split);
+          continue;
+        }
+        return { error: String(event.message ?? 'native view refused') };
+      }
+      if (event?.event !== 'view' || event.view?.tick !== this.#state.tick ||
+          !event.view?.rect || ['x', 'y', 'width', 'height'].some(k => event.view.rect[k] !== tile[k])) {
+        throw new Error('invalid native view snapshot receipt');
+      }
+      views.push(event);
+    }
+    return { views, committed_revision: String(this.#committedRevision),
+      committed_tick: String(this.#state.tick), tick: this.#state.tick,
+      binary_frame: this.#state.binary_frame,
+      trace_results: views[0]?.view?.trace_results };
   }
   #schedule(delay) { this.#timer = setTimeout(() => { void this.#cycle(); }, delay); }
   #fail(error) {
@@ -155,6 +256,17 @@ export class MatchClock {
       for (let i = 0; i < count && this.#phase === 'running'; i++) {
         const item = this.#queue.shift();
         try {
+          if (item.capture) {
+            const result = await this.#capture(item.capture);
+            if (this.#phase !== 'running') throw new Error('match stopped');
+            item.resolve(result);
+            continue;
+          }
+          if (item.observedTick !== undefined &&
+              BigInt(item.observedTick) !== BigInt(this.#state.tick)) {
+            item.resolve({ event: 'error', fatal: false, message: 'stale observed tick' });
+            continue;
+          }
           const event = await this.#backend.request(item.request);
           if (this.#phase !== 'running') throw new Error('match stopped');
           const expected = { order: 'queued', traced_deploy: 'traced_queued', build_options: 'build_options', placement: 'placement', placement_held: 'placement_held', cell: 'cell', view: 'view' }[item.request.cmd];
@@ -177,6 +289,7 @@ export class MatchClock {
       const advance = next.tick - this.#state.tick;
       if (advance < 0 || advance > this.#ticks || (event.event === 'state' && advance !== this.#ticks)) throw new Error('native tick receipt out of range');
       this.#state = next;
+      if (event.event === 'state' || advance > 0) this.#committedRevision++;
       if (event.event === 'finished') {
         this.#finishReason = event.reason; this.#phase = 'finished'; this.#shutdown(new Error('match finished'));
       }

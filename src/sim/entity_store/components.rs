@@ -566,6 +566,20 @@ impl HotComponents {
         }
     }
 
+    /// Take the complete hot row at `slot` and leave the default row in
+    /// every hot column. Checked row transfer uses this instead of dropping
+    /// the hot state; no slot index shifts and no record is reconstructed.
+    pub(super) fn take_row(&mut self, slot: usize) -> HotRow {
+        let row = self.row(slot);
+        let cleared = HotRow::default();
+        self.core[slot] = cleared.core;
+        self.aux[slot] = cleared.aux;
+        self.events[slot] = cleared.events;
+        self.missions[slot] = cleared.mission;
+        self.selected[slot] = cleared.selected;
+        row
+    }
+
     pub(super) fn move_row(&mut self, src: usize, dest: usize) {
         self.core[dest] = self.core[src];
         self.aux[dest] = self.aux[src];

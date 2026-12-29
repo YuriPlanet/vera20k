@@ -34,6 +34,10 @@ pub enum AtlasError {
     StaleGeneration,
     UnchangedOwner,
     RegionHasObjects,
+    /// Native stable object ID zero is reserved and cannot be attached.
+    InvalidStableId,
+    /// The native stable object ID is already attached to this atlas.
+    DuplicateObject,
 }
 
 /// Canonical physical tile coordinate in the atlas layout.
@@ -62,8 +66,10 @@ impl CellKey {
     }
 }
 
-/// Globally allocated stable object identity. Native numeric IDs and slots are
-/// never used as this identity.
+/// Globally allocated or attached native stable object identity. Transient
+/// native slots and arbitrary numeric IDs are never used as this identity;
+/// the native EntityStore stable_id may be attached directly through
+/// [`OwnerAtlas::attach_native_object`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StableObjectId(pub u64);
 
@@ -347,6 +353,37 @@ impl OwnerAtlas {
         (object.generation == key.generation).then_some(object.version)
     }
 
+    /// Current typed generation key for an attached native stable object ID.
+    pub fn object_key(&self, id: StableObjectId) -> Option<ObjectKey> {
+        self.object_owners.get(&id).map(|object| ObjectKey::new(id, object.generation))
+    }
+
+    /// Attach an existing native stable object ID (for example the stable_id
+    /// of a native EntityStore row) without allocating a second identity.
+    /// Zero is reserved; duplicates and invalid owners are refused before any
+    /// version changes. Subsequent `spawn_object` allocations skip attached IDs.
+    pub fn attach_native_object(
+        &mut self,
+        fence: VersionFence,
+        stable_id: StableObjectId,
+        owner: ObjectOwner,
+    ) -> Result<ObjectKey, AtlasError> {
+        self.check_fence(fence)?;
+        self.check_object_owner(owner)?;
+        if stable_id.0 == 0 {
+            return Err(AtlasError::InvalidStableId);
+        }
+        if self.object_owners.contains_key(&stable_id) {
+            return Err(AtlasError::DuplicateObject);
+        }
+        let topology = bump(self.versions.topology)?;
+        let object_directory = bump(self.versions.object_directory)?;
+        self.object_owners.insert(stable_id, OwnedObject { owner, generation: 1, version: 1 });
+        self.versions.topology = topology;
+        self.versions.object_directory = object_directory;
+        Ok(ObjectKey::new(stable_id, 1))
+    }
+
     /// Capture the current `(epoch, topology, layout)` version capability.
     ///
     /// This performs no frame-quiescence check. The coordinator must call it
@@ -394,19 +431,21 @@ impl OwnerAtlas {
     ) -> Result<ObjectKey, AtlasError> {
         self.check_fence(fence)?;
         self.check_object_owner(owner)?;
-        let raw_id = self.next_object_id.ok_or(AtlasError::ObjectIdExhausted)?;
-        let next_object_id = raw_id.checked_add(1);
-        let topology = bump(self.versions.topology)?;
-        let object_directory = bump(self.versions.object_directory)?;
-        let id = StableObjectId(raw_id);
-        if self.object_owners.contains_key(&id) {
-            return Err(AtlasError::ObjectIdExhausted);
+        let mut raw_id = self.next_object_id.ok_or(AtlasError::ObjectIdExhausted)?;
+        loop {
+            let id = StableObjectId(raw_id);
+            if !self.object_owners.contains_key(&id) {
+                let next_object_id = raw_id.checked_add(1);
+                let topology = bump(self.versions.topology)?;
+                let object_directory = bump(self.versions.object_directory)?;
+                self.next_object_id = next_object_id;
+                self.object_owners.insert(id, OwnedObject { owner, generation: 1, version: 1 });
+                self.versions.topology = topology;
+                self.versions.object_directory = object_directory;
+                return Ok(ObjectKey::new(id, 1));
+            }
+            raw_id = raw_id.checked_add(1).ok_or(AtlasError::ObjectIdExhausted)?;
         }
-        self.next_object_id = next_object_id;
-        self.object_owners.insert(id, OwnedObject { owner, generation: 1, version: 1 });
-        self.versions.topology = topology;
-        self.versions.object_directory = object_directory;
-        Ok(ObjectKey::new(id, 1))
     }
 
     pub fn remove_object(&mut self, fence: VersionFence, key: ObjectKey) -> Result<(), AtlasError> {
@@ -684,5 +723,63 @@ mod tests {
             Err(AtlasError::EpochOverflow)
         );
         assert_eq!(atlas, before);
+    }
+
+    #[test]
+    fn spatial_atlas_attaches_native_stable_ids_and_transitions_generations() {
+        let r0 = RegionId(0);
+        let r1 = RegionId(1);
+        let layout = TileLayout::new(16, 16, 8).unwrap();
+        let assignments: Vec<(ChunkKey, RegionId)> = layout
+            .chunks()
+            .map(|chunk| (chunk, if chunk == ChunkKey::new(1, 0) { r1 } else { r0 }))
+            .collect();
+        let mut atlas = OwnerAtlas::new(OwnershipEpoch(3), layout, [r0, r1], assignments).unwrap();
+        let fence = atlas.version_fence();
+        let native_a = atlas
+            .attach_native_object(fence, StableObjectId(18), ObjectOwner::Region(r0))
+            .unwrap();
+        assert_eq!(native_a, ObjectKey::new(StableObjectId(18), 1));
+        let fence = atlas.version_fence();
+        let native_b = atlas
+            .attach_native_object(fence, StableObjectId(33), ObjectOwner::Region(r1))
+            .unwrap();
+        assert_eq!(atlas.object_key(StableObjectId(18)), Some(native_a));
+        assert_eq!(atlas.resolve_object(native_a), Ok(ObjectOwner::Region(r0)));
+        assert_eq!(atlas.resolve_object(native_b), Ok(ObjectOwner::Region(r1)));
+        // Duplicate, reserved zero and unknown owner are refused without mutation.
+        let before = atlas.clone();
+        let fence = atlas.version_fence();
+        assert_eq!(
+            atlas.attach_native_object(fence, StableObjectId(18), ObjectOwner::Region(r0)),
+            Err(AtlasError::DuplicateObject)
+        );
+        assert_eq!(
+            atlas.attach_native_object(fence, StableObjectId(0), ObjectOwner::Region(r0)),
+            Err(AtlasError::InvalidStableId)
+        );
+        assert_eq!(
+            atlas.attach_native_object(fence, StableObjectId(7), ObjectOwner::Region(RegionId(9))),
+            Err(AtlasError::UnknownRegion)
+        );
+        assert_eq!(atlas, before);
+        // A native owner transition advances the atlas generation only; the
+        // native stable ID is preserved and the old key is stale.
+        let fence = atlas.version_fence();
+        let moved = atlas
+            .transition_object(fence, native_a, ObjectOwner::Region(r1))
+            .unwrap();
+        assert_eq!(moved, ObjectKey::new(StableObjectId(18), 2));
+        assert_eq!(atlas.resolve_object(native_a), Err(AtlasError::StaleGeneration));
+        assert_eq!(atlas.resolve_object(moved), Ok(ObjectOwner::Region(r1)));
+        // Fresh allocation skips an attached native ID so no second identity collides.
+        let fence = atlas.version_fence();
+        atlas
+            .attach_native_object(fence, StableObjectId(1), ObjectOwner::Region(r0))
+            .unwrap();
+        let fence = atlas.version_fence();
+        let allocated = atlas.spawn_object(fence, ObjectOwner::Region(r0)).unwrap();
+        assert_eq!(allocated, ObjectKey::new(StableObjectId(2), 1));
+        assert_eq!(atlas.object_key(StableObjectId(1)), Some(ObjectKey::new(StableObjectId(1), 1)));
     }
 }

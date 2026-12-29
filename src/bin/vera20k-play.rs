@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use vera20k_core::play_cli::protocol::{self, Outcome};
-use vera20k_core::play_cli::{Session, SessionOptions};
+use vera20k_core::play_cli::{
+    ComputeMode, DEFAULT_SPATIAL_TILE_SIDE, Session, SessionOptions, load_expanded_roster_file,
+    parse_spatial_mode, parse_spatial_tile, resolve_spatial_options,
+};
 use vera20k_core::skirmish_launch::{AiDifficulty, LaunchCountry};
 use vera20k_core::util::config::GameConfig;
 
@@ -22,13 +25,20 @@ const USAGE: &str = "\
 Usage: vera20k-play [--ra2-dir DIR] [--map NAME_OR_PATH] [--script FILE]
                     [--opponents 0..7] [--difficulty easy|normal|hard|vera]
                     [--seed NUMBER] [--max-ticks NUMBER] [--spectate]
-                    [--bot N=FILE]...
+                    [--bot N=FILE]... [--roster-file FILE]
+                    [--spatial-mode classic|ordinary|serial|parallel]
+                    [--spatial-tile 8..512]
 
 Play a headless skirmish over JSON Lines. See src/play_cli/README.md.
 Defaults: Dustbowl.mmx, one normal opponent, seed 0, standard input.
 --spectate watches two or more opponents play each other.
 --bot N=FILE has bot module FILE (a .wasm file) play opponent N (1..7);
 every bot file must be in one folder.
+--roster-file FILE starts a checked version-1 JSON expanded roster (1 human +
+0..119 AI, at most 120 seats); it cannot be combined with --opponents,
+--difficulty, --spectate or --bot.
+--spatial-mode/--spatial-tile opt into per-session spatial compute
+(serial or parallel, tile 8..512); classic/ordinary is the unchanged default.
 Retail files: --ra2-dir, RA2_DIR, or [Paths] GameDir in VERA.INI.
 ";
 
@@ -43,6 +53,9 @@ struct Args {
     spectate: bool,
     /// (opponent index, bot file path).
     bots: Vec<(usize, PathBuf)>,
+    roster_file: Option<PathBuf>,
+    spatial_mode: ComputeMode,
+    spatial_tile: u16,
 }
 
 fn main() -> ExitCode {
@@ -72,7 +85,13 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         max_ticks: None,
         spectate: false,
         bots: Vec::new(),
+        roster_file: None,
+        spatial_mode: ComputeMode::Ordinary,
+        spatial_tile: DEFAULT_SPATIAL_TILE_SIDE,
     };
+    let mut opponents_seen = false;
+    let mut difficulty_seen = false;
+    let mut spatial_tile: Option<u16> = None;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let mut next_value = || {
@@ -82,6 +101,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         match flag.as_str() {
             "--ra2-dir" => options.retail_dir = Some(next_value()?.into()),
             "--spectate" => options.spectate = true,
+            "--roster-file" => {
+                let value = next_value()?;
+                if value.is_empty() {
+                    return Err("--roster-file must not be empty".into());
+                }
+                options.roster_file = Some(value.into());
+            }
+            "--spatial-mode" => options.spatial_mode = parse_spatial_mode(next_value()?)?,
+            "--spatial-tile" => spatial_tile = Some(parse_spatial_tile(next_value()?)?),
             "--bot" => {
                 let value = next_value()?;
                 let (opponent, file) = value
@@ -94,6 +122,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "--map" => options.map = next_value()?.clone(),
             "--script" => options.script = Some(next_value()?.into()),
             "--opponents" => {
+                opponents_seen = true;
                 options.opponents = next_value()?
                     .parse()
                     .ok()
@@ -101,6 +130,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     .ok_or("--opponents must be between 0 and 7")?;
             }
             "--difficulty" => {
+                difficulty_seen = true;
                 options.difficulty = match next_value()?.as_str() {
                     "easy" => AiDifficulty::Easy,
                     "normal" => AiDifficulty::Normal,
@@ -132,6 +162,24 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             _ => return Err(format!("unknown option {flag}. Use --help for options.")),
         }
     }
+    if options.roster_file.is_some() {
+        if opponents_seen {
+            return Err("--roster-file cannot be combined with --opponents".into());
+        }
+        if difficulty_seen {
+            return Err("--roster-file cannot be combined with --difficulty".into());
+        }
+        if options.spectate {
+            return Err("--roster-file cannot be combined with --spectate".into());
+        }
+        if !options.bots.is_empty() {
+            return Err("--roster-file cannot be combined with --bot".into());
+        }
+    }
+    let (spatial_mode, spatial_tile) =
+        resolve_spatial_options(options.spatial_mode, spatial_tile)?;
+    options.spatial_mode = spatial_mode;
+    options.spatial_tile = spatial_tile;
     Ok(options)
 }
 
@@ -177,17 +225,29 @@ fn run(args: Args) -> Result<bool, String> {
         bots.push((*opponent, name.to_owned()));
     }
     vera20k_core::bot_files::set_bots_dir(folder);
+    let expanded_roster = match &args.roster_file {
+        Some(path) => Some(load_expanded_roster_file(path)?),
+        None => None,
+    };
+    let opponents = if expanded_roster.is_some() {
+        Vec::new()
+    } else {
+        COUNTRIES[..args.opponents]
+            .iter()
+            .map(|&country| (country, args.difficulty))
+            .collect()
+    };
     let (mut session, ready) = Session::start(SessionOptions {
         retail_dir,
         map: args.map,
         seed: args.seed,
-        opponents: COUNTRIES[..args.opponents]
-            .iter()
-            .map(|&country| (country, args.difficulty))
-            .collect(),
+        opponents,
         max_ticks: args.max_ticks,
         spectate: args.spectate,
         bots,
+        expanded_roster,
+        spatial_mode: args.spatial_mode,
+        spatial_tile: args.spatial_tile,
     })?;
     let stdout = io::stdout();
     let mut output = stdout.lock();

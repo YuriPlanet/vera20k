@@ -27,7 +27,7 @@ impl Simulation {
                 let report = crate::sim::combat::parallel_fire::compute_post_move_and_turn_spatial_into(
                     &post_view, candidates, changes, config,
                 );
-                crate::sim::world::spatial_compute::record(config, self.session.binary_frame(),
+                self.record_spatial_plan(config, self.session.binary_frame(),
                     crate::sim::world::spatial_compute::Phase::Combat, report);
             } else {
                 crate::sim::combat::parallel_fire::compute_post_move_and_turn_batch_into(

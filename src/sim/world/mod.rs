@@ -987,6 +987,15 @@ fn every_frame() -> Option<std::num::NonZeroU64> {
 /// world.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Simulation {
+    /// Per-session opt-in spatial execution policy. `None` keeps the
+    /// classic path (and, for development fixtures, the legacy env/test
+    /// switches). Never saved or hashed; installed before the first tick.
+    #[serde(skip, default)]
+    pub(crate) session_spatial: Option<spatial_compute::ComputeConfig>,
+    /// Per-session cumulative native planner evidence. Diagnostics only; never
+    /// saved, hashed, or used for gameplay admission.
+    #[serde(skip, default)]
+    pub(crate) spatial_compute_evidence: spatial_compute::ComputeEvidence,
     /// String interner for owner/type_ref — zero-cost ID clones instead of heap Strings.
     pub(crate) interner: crate::sim::intern::StringInterner,
     /// Runtime TechnoType+634 writes; RuleSet remains the frozen read projection.

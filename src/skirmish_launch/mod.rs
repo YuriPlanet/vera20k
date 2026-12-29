@@ -14,6 +14,9 @@ use crate::sim::game_options::{GameOptions, RoomBans};
 use crate::sim::rng::SimRng;
 use crate::skirmish_modes::SkirmishGameMode;
 
+/// Opt-in checked expanded roster (1 human + 0..=119 native AI, max 120).
+pub mod expanded_roster;
+
 // The mode every fixed developer and capture launch selects, the skirmish
 // modes' own.
 pub use crate::skirmish_modes::BATTLE_MODE_ID;

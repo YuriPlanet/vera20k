@@ -99,3 +99,69 @@ test('held foundation query rejects a response stamped at a different native tic
     type_name: 'GAPOWR', x: 85, y: 28 }), /invalid native command receipt/);
   assert.equal(match.status().phase, 'faulted');
 });
+
+function captureFixture() {
+  let tick = 0;
+  const obs = () => ({ tick, binary_frame: tick, state_hash: tick.toString(16).padStart(16, '0'), map_width: 256, map_height: 256, units: [], contacts: [], factories: [] });
+  const requests = [];
+  const backend = {
+    fault: undefined, requests, stop() {},
+    ready: Promise.resolve({ event: 'ready', schema: 'vera20k.play.v1', map: 'test.map', seed: 0, observation: obs() }),
+    async request(req) {
+      requests.push(req);
+      if (req.cmd === 'tick') { tick += req.ticks; return { event: 'state', observation: obs() }; }
+      if (req.cmd === 'view') {
+        if (req.rect.width > 16) return { event: 'error', fatal: false, message: 'view actor budget exceeded; use a smaller rectangle' };
+        return { event: 'view', view: { schema: 'vera20k.spatial.view.v1', tick, binary_frame: tick,
+          map_width: 256, map_height: 256, map_source_sha256: 'a'.repeat(64), rules_hash: 'b'.repeat(16),
+          rect: req.rect, house: { name: 'Home' }, factories: [], build_options: [], roster: [], seat: null,
+          actors: [], cells: [] } };
+      }
+      if (req.cmd === 'order') return { event: 'queued', tick };
+      throw new Error('unexpected fixture request');
+    },
+  };
+  return { backend, requests };
+}
+
+test('captureView subdivides actor-budget refusals at one committed clock snapshot', async t => {
+  const { backend, requests } = captureFixture();
+  const match = new MatchClock(backend, { intervalMs: 20, ticks: 1 });
+  t.after(() => match.stop());
+  await match.start(); await sleep(20);
+  const snapshot = await match.captureView({ x: 0, y: 0, width: 32, height: 32 });
+  assert.equal(snapshot.error, undefined);
+  assert.equal(snapshot.views.length, 4);
+  assert.ok(snapshot.views.every(event => event.view.rect.width === 16 && event.view.rect.height === 16));
+  assert.ok(snapshot.views.every(event => event.view.tick === snapshot.tick));
+  assert.equal(snapshot.committed_tick, String(snapshot.tick));
+  assert.match(snapshot.committed_revision, /^(0|[1-9]\d{0,15})$/);
+  const tileRequests = requests.filter(req => req.cmd === 'view');
+  assert.equal(tileRequests.length, 5);
+  assert.ok(tileRequests.some(req => req.rect.width === 32 && req.rect.height === 32));
+});
+
+test('dense single-cell actor refusal stays nonfatal and asks the caller to fail closed', async t => {
+  const { backend } = captureFixture();
+  backend.request = async req => {
+    if (req.cmd === 'view') return { event: 'error', fatal: false, message: 'view actor budget exceeded; use a smaller rectangle' };
+    if (req.cmd === 'tick') return { event: 'state', observation: { tick: 0, binary_frame: 0, state_hash: '0'.repeat(16), map_width: 256, map_height: 256, units: [], contacts: [], factories: [] } };
+    throw new Error('unexpected fixture request');
+  };
+  const match = new MatchClock(backend, { intervalMs: 20, ticks: 1 });
+  t.after(() => match.stop());
+  await match.start();
+  const result = await match.captureView({ x: 0, y: 0, width: 1, height: 1 });
+  assert.match(result.error, /dense actor budget/);
+  assert.notEqual(match.status().phase, 'faulted');
+});
+
+test('submitAdmitted rejects a stale observed tick before native admission', async t => {
+  const { backend, requests } = captureFixture();
+  const match = new MatchClock(backend, { intervalMs: 20, ticks: 1 });
+  t.after(() => match.stop());
+  await match.start(); await until(() => match.status().observation.tick >= 1);
+  const reply = await match.submitAdmitted({ cmd: 'order', order: { action: 'stop', unit: '1' } }, '999999');
+  assert.deepEqual(reply, { event: 'error', fatal: false, message: 'stale observed tick' });
+  assert.equal(requests.filter(req => req.cmd === 'order').length, 0);
+});

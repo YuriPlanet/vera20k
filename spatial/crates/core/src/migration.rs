@@ -91,10 +91,7 @@ pub fn prepare_migration(
         return Err(MigrationError::IncompleteSideState);
     }
     let mut seen = BTreeSet::new();
-    let mut order = BTreeSet::new();
-    for id in &batch.logic_order {
-        if !order.insert(*id) { return Err(MigrationError::WrongLogicOrder); }
-    }
+    let mut order: BTreeSet<u64> = batch.logic_order.iter().copied().collect();
     for row in &batch.rows {
         if row.actor_id == 0 || !seen.insert(row.actor_id) { return Err(MigrationError::DuplicateActor); }
         if row.source == row.destination { return Err(MigrationError::SameOwner); }
@@ -105,7 +102,9 @@ pub fn prepare_migration(
         }
         if !order.remove(&row.actor_id) { return Err(MigrationError::WrongLogicOrder); }
     }
-    if !order.is_empty() { return Err(MigrationError::WrongLogicOrder); }
+    if !order.is_empty() || batch.logic_order.len() != seen.len() {
+        return Err(MigrationError::WrongLogicOrder);
+    }
     let next = current_epoch.0.checked_add(1).ok_or(MigrationError::EpochOverflow)?;
     let mut owners = current_owners.clone();
     for row in &batch.rows { owners.insert(row.actor_id, row.destination); }

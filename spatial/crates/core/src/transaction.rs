@@ -513,6 +513,57 @@ impl TxCoordinator {
         Ok(())
     }
 
+    /// Apply-time preflight against the live atlas. A stale reservation or
+    /// expected resource version refuses before the native callback runs and
+    /// leaves the transaction Prepared and abortable (no write, no poison).
+    /// Production native callers must use this form rather than `apply`.
+    pub fn apply_checked<F>(&mut self, atlas: &OwnerAtlas, run: F) -> Result<(), TxError>
+    where
+        F: FnOnce(&TxIntent) -> Result<TxReceipt, TxError>,
+    {
+        if self.poisoned {
+            return Err(TxError::Poisoned);
+        }
+        self.validate_reservation_against_atlas(atlas)?;
+        self.apply(run)
+    }
+
+    fn validate_reservation_against_atlas(&self, atlas: &OwnerAtlas) -> Result<(), TxError> {
+        let active = self.active.as_ref().ok_or(TxError::NoActiveTx)?;
+        let reservation = active.reservation.as_ref().ok_or(TxError::InvalidTransition)?;
+        if atlas.epoch() != self.epoch || reservation.stamp.epoch != self.epoch {
+            return Err(TxError::StaleEpoch);
+        }
+        let versions = atlas.versions();
+        if versions.topology() != reservation.topology
+            || versions.layout() != reservation.layout
+            || versions.object_directory() != reservation.object_directory
+        {
+            return Err(TxError::StaleVersion);
+        }
+        validate_intent_against_atlas(&active.intent, atlas)?;
+        for (key, expected) in active.intent.expected_versions() {
+            let current = match key {
+                AccessKey::Object(object) => {
+                    atlas.object_version(*object).ok_or(TxError::StaleVersion)?
+                }
+                AccessKey::Footprint(footprint) => {
+                    atlas.object_version(footprint.object).ok_or(TxError::StaleVersion)?
+                }
+                AccessKey::Cell(cell) => {
+                    let chunk = atlas.layout().chunk_of_cell(*cell)
+                        .map_err(|_| TxError::UnknownCell)?;
+                    atlas.tile_version(chunk).ok_or(TxError::StaleVersion)?
+                }
+                _ => continue,
+            };
+            if current != *expected {
+                return Err(TxError::StaleVersion);
+            }
+        }
+        Ok(())
+    }
+
     /// Finalize an Applying transaction exactly once and return its receipt.
     pub fn finalize(&mut self) -> Result<TxReceipt, TxError> {
         if self.poisoned {
@@ -833,6 +884,43 @@ mod tests {
             NativeState { hp: 7, funds: 95, history: vec!["damage"], spawned: 1 }
         );
         assert_eq!(coordinator.committed(), CommittedFrame { frame: 1, view: 1 });
+    }
+
+    #[test]
+    fn spatial_tx_apply_checked_refuses_stale_atlas_before_native_callback() {
+        use std::cell::Cell;
+        let (mut atlas, _r0, obj, stamp, session) = setup();
+        let key = AccessKey::Object(obj);
+        let mut work = WorkSet::new();
+        work.insert(WorkKey::new(1, obj, WorkStage(5), 0)).unwrap();
+        let mut expected = BTreeMap::new();
+        expected.insert(key, atlas.object_version(obj).unwrap());
+        let intent = intent_for(&atlas, stamp, 1, 0, obj, &work, expected);
+        let mut coordinator = TxCoordinator::new(session, atlas.epoch()).unwrap();
+        coordinator.begin(intent).unwrap();
+        coordinator.prepare(&atlas, |_| -> Result<(), TxError> { Ok(()) }).unwrap();
+        // Atlas changes after prepare: the old intent must not reach the
+        // real native callback or write anything.
+        atlas
+            .transition_object(atlas.version_fence(), obj, ObjectOwner::Global)
+            .unwrap();
+        let called = Cell::new(false);
+        let result = coordinator.apply_checked(&atlas, |intent| -> Result<TxReceipt, TxError> {
+            called.set(true);
+            Ok(TxReceipt::new(
+                intent.id(),
+                intent.stamp(),
+                intent.work().clone(),
+                intent.reads().clone(),
+                intent.writes().clone(),
+            ))
+        });
+        assert_eq!(result, Err(TxError::StaleVersion));
+        assert!(!called.get(), "stale native callback executed");
+        assert_eq!(coordinator.active_state(), Some(TxState::Prepared));
+        assert!(!coordinator.poisoned());
+        coordinator.abort_before_write().unwrap();
+        assert_eq!(coordinator.active_state(), None);
     }
 
     #[test]

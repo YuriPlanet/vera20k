@@ -152,6 +152,10 @@ impl EntityStore {
     }
 
     pub(super) fn retire_regional_addresses(&mut self) {
+        // Every structural row mutation advances the store generation, even in
+        // dense stores and even when no regional addresses were issued. This
+        // retires prepared row-transfer store fences before they can write.
+        self.cols.store_epoch=self.cols.store_epoch.wrapping_add(1);
         if self.regional_storage_enabled() {
             self.cols.regional_epoch=NEXT_EPOCH.fetch_update(Ordering::Relaxed,Ordering::Relaxed,
                 |n|n.checked_add(1)).expect("regional ownership epoch exhausted");
