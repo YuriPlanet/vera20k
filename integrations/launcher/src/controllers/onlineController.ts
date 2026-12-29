@@ -1615,10 +1615,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     returnToLobby(match);
   }
 
+  /** The player may have moved on to another room or search already. */
+  const movedOn = () =>
+    state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
+
   function returnToLobby(match: ResumableMatchInfo | null = null): void {
-    // The player may have moved on to another room or search already.
-    const movedOn = () =>
-      state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
     if (!state.online.connected || movedOn()) return;
     const returning = { rejected: false };
     returningToLobby = returning;
@@ -2071,6 +2072,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     let roomLiveDirty = false;
     let checkQuickMatch = false;
     let leftQuickMatch = false;
+    let leftRoom = false;
+    let roomClosed = false;
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
@@ -2561,13 +2564,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             'warning'
           );
         } else if (wasInRoom) {
-          showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+          roomClosed = true;
         }
-        if (wasInRoom && state.online.connected) {
-          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-            .then((r) => applyLobbyEvents(r))
-            .catch(() => {});
-        }
+        if (wasInRoom) leftRoom = true;
         structuralDirty = true;
       } else if (ev.kind === 'watch_kicked') {
         const banned = Boolean(p.banned);
@@ -3163,8 +3162,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (pendingHostPublish !== 'none' && state.online.room.inRoom && state.online.room.isHost) {
       void publishHostOptions(pendingHostPublish === 'upload');
     }
-    // Later events can have put the player in another room.
-    if (leftQuickMatch) returnToLobby();
+    // Later events can have put the player in another room: joining one leaves the last.
+    if ((leftQuickMatch || leftRoom) && !movedOn()) {
+      if (roomClosed) showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+      returnToLobby();
+    }
     if (roomLiveDirty || structuralDirty) notices.observe();
     if (checkQuickMatch) maybeAutoStartQuickMatch();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);

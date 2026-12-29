@@ -462,6 +462,25 @@ describe('Host room settings', () => {
       app.state.online.liveChannels = [];
     });
 
+    it.each([
+      ['another room', 'joined', { id: 'next-room', name: 'Next room', kind: 41, max_users: 4 }],
+      ['a room of their own', 'created', { id: 'next-room', name: 'Next room', kind: 41, max_users: 4 }],
+      ['the Quick Match search', 'joined', { name: 'Lob_40_0', kind: 40 }],
+      ['nowhere, as the room has closed', 'channel_left', null],
+      ['nowhere, as the host has kicked them', 'kicked', null],
+    ])('returns a player to the public lobby only if they left for %s', async (_where, kind, channel) => {
+      const rm = app.state.online.room;
+      const left = { sequence: ++sequence, kind: 'channel_left', payload: {} };
+      const next = { sequence: ++sequence, kind, payload: { channel, members: rm.members } };
+      app.applyLobbyEvents({ cursor: sequence, events: kind === 'kicked' ? [next, left] : channel ? [left, next] : [left] });
+      await flushAsync();
+      const joins = mocks.sendLobbyCommand.mock.calls.filter(([operation]) => operation === 'join');
+      expect(joins).toEqual(channel ? [] : [['join', { channel: 'Lob_41_2', key: '' }]]);
+      expect(toasts().includes('Room closed')).toBe(kind === 'channel_left');
+      expect(rm.channelName).toBe(channel?.kind === 41 ? 'Next room' : '');
+      expect(app.state.online.qm.inQueue).toBe(channel?.kind === 40);
+    });
+
     it('sends settings that never reached the lobby before a start', async () => {
       app.state.online.room.readyMap.Tanya = true;
       let accept!: (reply: { events: never[] }) => void;
