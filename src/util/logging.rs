@@ -208,8 +208,50 @@ pub fn close_file_logger_for_restart() {
     drop(held.take());
 }
 
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub fn close_file_logger_for_restart() {}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn format_final_log_line(level: Level, target: &str, message: &str) -> String {
+    let target = canonical_target(target);
+    format_log_line(
+        level,
+        &current_thread_name(),
+        &target,
+        message,
+        SystemTime::now(),
+        crate::util::observability::monotonic_millis(),
+        crate::util::observability::log_context(),
+    )
+}
+
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+fn append_final_log_line(path: &Path, line: &str) -> io::Result<()> {
+    let mut file = crate::util::crash::open_append_plain_file(path, true)?;
+    file.write_all(line.as_bytes())?;
+    file.flush()
+}
+
+/// Record a restart outcome after [`close_file_logger_for_restart`] stopped
+/// the writer thread. Normal `log::` macros would enqueue into a queue that
+/// no longer has a reader, so append the final record directly to the live
+/// log file instead (falling back to stderr when there is no file logger).
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn log_after_file_writer_stop(level: Level, target: &str, message: &str) {
+    let line = format_final_log_line(level, target, message);
+    let written = LOG_FILE
+        .get()
+        .is_some_and(|path| append_final_log_line(path, &line).is_ok());
+    if !written {
+        let _ = io::stderr().lock().write_all(line.as_bytes());
+    }
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+pub fn log_after_file_writer_stop(_level: Level, _target: &str, _message: &str) {}
+
 #[cfg(windows)]
-fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
     Ok(strip_verbatim_prefix(std::fs::canonicalize(log_dir)?))
 }
 
@@ -241,7 +283,7 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
     Ok(log_dir.to_path_buf())
 }
 
@@ -2868,6 +2910,29 @@ mod tests {
         let second = crate::util::single_instance::acquire_log_lock(dir.path())
             .expect("a restart child can take the lock after the parent releases it");
         drop(second);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn final_restart_log_line_is_appended_after_writer_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ra2.log");
+        std::fs::write(&path, "existing\n").unwrap();
+        let line = super::format_final_log_line(
+            Level::Warn,
+            "vera20k_app_leaf::app::restart",
+            "Could not start VERA20k again: denied",
+        );
+        super::append_final_log_line(&path, &line).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("existing\n"));
+        let last = text.lines().last().unwrap();
+        assert!(last.contains(" W "), "{last}");
+        assert!(last.contains("vera20k::app::restart]"), "{last}");
+        assert!(
+            last.ends_with("] Could not start VERA20k again: denied"),
+            "{last}"
+        );
     }
 
     #[cfg(windows)]

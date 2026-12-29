@@ -374,7 +374,6 @@ pub(crate) fn append_text_file(crash_dir: &Path, name: &str, content: &[u8]) -> 
     file.flush()
 }
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn read_text_file(crash_dir: &Path, name: &str) -> io::Result<String> {
     if !is_plain_dir(crash_dir) {
         return Err(io::Error::new(
@@ -1202,6 +1201,7 @@ fn write_report_locked(runtime: &Runtime, event: &str, dump_status: &str, panic_
 
 /// Remember the live run's system-event completion fields so a later report
 /// rebuild for the same run keeps them. Call while holding `report_lock`.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) fn record_live_system_events(collection: &str, summary: &str) {
     if let Some(runtime) = RUNTIME.get() {
         let mut recorded = runtime

@@ -94,10 +94,17 @@ pub fn start_again(restart: Restart) {
         Ok(child)
     });
     match started {
-        Ok(_) => log::info!("Starting VERA20k again"),
-        Err(error) => log::warn!("Could not start VERA20k again: {error}"),
+        Ok(_) => crate::util::logging::log_after_file_writer_stop(
+            log::Level::Info,
+            module_path!(),
+            "Starting VERA20k again",
+        ),
+        Err(error) => crate::util::logging::log_after_file_writer_stop(
+            log::Level::Warn,
+            module_path!(),
+            &format!("Could not start VERA20k again: {error}"),
+        ),
     }
-    log::logger().flush();
 }
 
 /// Relaunch with the unrelated arguments intact. Only drop the switch that

@@ -100,6 +100,7 @@ pub fn try_export_cli(args: &[OsString]) -> Option<i32> {
     let log_dir = std::env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
         .join("logs");
+    let log_dir = crate::util::logging::canonical_log_dir(&log_dir).unwrap_or(log_dir);
     let options = ExportOptions {
         include_replay: parsed.include_replay,
         include_dumps: !parsed.no_dumps,
