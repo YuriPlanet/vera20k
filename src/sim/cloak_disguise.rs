@@ -112,7 +112,10 @@ pub(crate) fn vera_recognizes_motion_or_fire(
     vera_reads_stationary_disguises(house, human, source, ty)
         && source.active_disguise().is_some_and(|d| {
             d.blink_remaining(frame) > 0
-                || crate::sim::movement::motion_query::is_moving(source) == Some(true)
+                // No store here: `blocks_landing` only affects Fly, and
+                // the guard above requires `is_unit()` (Unit, never
+                // Aircraft), so `false` preserves the old behaviour.
+                || crate::sim::movement::motion_query::is_moving(source, false) == Some(true)
         })
 }
 

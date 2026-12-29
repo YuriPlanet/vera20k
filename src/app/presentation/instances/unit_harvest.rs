@@ -341,7 +341,7 @@ mod tests {
         assert!(!draws(&sim), "driving between cells");
         let unit = sim.entity_mut_for_test(id).unwrap();
         unit.foot_speed.set_speed_fraction(SIM_ZERO);
-        assert_eq!(motion_query::is_moving(unit), Some(true));
+        assert_eq!(motion_query::is_moving(unit, false), Some(true));
         let (unit, hot) = sim.entities().get_with_hot(id).unwrap();
         assert!(!motion_query::is_moving_now(
             unit,

@@ -743,8 +743,14 @@ fn shot_at_a_crossing_airship(veteran: bool) -> (f64, ProjectileCoord, u32) {
             continue;
         };
         let actor = duel.sim.substrate.entities.get(airship).unwrap();
+        let blocks_landing = duel
+            .sim
+            .substrate
+            .entities
+            .flight_attitude(airship)
+            .blocks_landing();
         assert_eq!(
-            crate::sim::movement::motion_query::is_moving(actor),
+            crate::sim::movement::motion_query::is_moving(actor, blocks_landing),
             Some(true),
             "{}",
             duel.actor_state(airship)

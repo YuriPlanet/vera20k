@@ -962,7 +962,7 @@ impl ObjectRecord {
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
                 // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
-                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
+                    && crate::sim::movement::motion_query::is_moving(entity, false) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
