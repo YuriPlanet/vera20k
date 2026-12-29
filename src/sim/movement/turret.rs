@@ -101,17 +101,9 @@ pub struct UnitFacingUpdate {
     /// A Wasm module's turret terms (`ext_state::modifiers`): the turret
     /// stays within their limit of the hull.
     pub held: Option<crate::sim::ext_state::modifiers::ModuleTurret>,
-    /// Facing_Update did not run ([`facing_update_halted`]): the turret and
-    /// its latch keep what they have.
+    /// Facing_Update did not run: the turret and its latch keep what they
+    /// have.
     pub halted: bool,
-}
-
-/// Phobos `UnitClass_UpdateRotation_TurretFacing_EMP` (hook `0x00736990`)
-/// skips the whole of Facing_Update for a unit that is Deactivated (a Robot
-/// Tank without its Control Center) or under EMP. gamemd turns its turret
-/// back to the hull all the same.
-fn facing_update_halted(phobos: bool, offline: bool, under_emp: bool) -> bool {
-    phobos && (offline || under_emp)
 }
 
 /// `UnitClass::Facing_Update @ 0x00736990` — verified this session by
@@ -227,7 +219,6 @@ pub(crate) fn facing_update_at_slot(
 ) -> UnitFacingUpdate {
     if facing_update_halted(
         rules.phobos(),
-        entity_store.status_at(slot).is_offline(),
         entity.is_under_emp(entity_store.unit_death_counter_at(slot)),
     ) {
         return UnitFacingUpdate {
@@ -254,6 +245,14 @@ pub(crate) fn facing_update_at_slot(
         interner,
         binary_frame,
     )
+}
+
+/// Phobos `UnitClass_UpdateRotation_TurretFacing_EMP` (hook `0x00736990`)
+/// skips the whole of Facing_Update for a unit under EMP. gamemd turns its
+/// turret back to the hull all the same, and so does Phobos for one that is
+/// only Deactivated (a Robot Tank without its Control Center).
+fn facing_update_halted(phobos: bool, under_emp: bool) -> bool {
+    phobos && under_emp
 }
 
 fn facing_update_with_hot(
@@ -696,13 +695,10 @@ mod halted_tests {
     use crate::sim::movement::FacingClass;
 
     #[test]
-    fn only_phobos_halts_an_offline_or_emp_struck_unit() {
-        for (offline, under_emp) in [(false, false), (false, true), (true, false), (true, true)] {
-            assert!(!facing_update_halted(false, offline, under_emp));
-            assert_eq!(
-                facing_update_halted(true, offline, under_emp),
-                offline || under_emp
-            );
+    fn only_phobos_halts_an_emp_struck_unit() {
+        for under_emp in [false, true] {
+            assert!(!facing_update_halted(false, under_emp));
+            assert_eq!(facing_update_halted(true, under_emp), under_emp);
         }
     }
 
@@ -783,10 +779,11 @@ mod halted_tests {
     }
 
     #[test]
-    fn a_powerless_tanks_turret_stays_where_it_points_with_phobos() {
-        for offline in [true, false] {
-            assert_eq!(turret_after(false, offline, 120), [0, 0]);
-            assert_eq!(turret_after(true, offline, 120), [0x4000, 0]);
-        }
+    fn an_emp_struck_tanks_turret_stays_where_it_points_with_phobos() {
+        assert_eq!(turret_after(false, false, 120), [0, 0]);
+        assert_eq!(turret_after(true, false, 120), [0x4000, 0]);
+        // Lost power alone holds no turret.
+        assert_eq!(turret_after(false, true, 120), [0, 0]);
+        assert_eq!(turret_after(true, true, 120), [0, 0]);
     }
 }
