@@ -91,9 +91,10 @@ const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
 /// The same after a press on a row the run does not play and on Use This
 /// Mod: the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
-/// The same after a press on a mod's row and on Check Files, once the files
-/// are read: what the check found, over the page.
-const CHECKPOINT_MODS_CHECK_FILES: &str = "mods-check-files";
+/// The same after a press on No mod's row and on Add Mod: its box, with
+/// nothing chosen to add.
+const CHECKPOINT_MODS_ADD_MOD: &str = "mods-add-mod";
+/// Then a press on Make Your Own: what the box says of the new mod.
 const CHECKPOINT_MODS_NEW_MOD: &str = "mods-new-mod";
 const CHECKPOINT_CAMPAIGN_0X94_STEADY: &str = "campaign-0x94-steady";
 const CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT: &str = "campaign-0x94-slider-left";
@@ -168,7 +169,7 @@ const OPTIONS_0XD5_HOVER_CHECKPOINTS: [(&str, Category, (i32, i32)); 3] = [
     (
         "options-0xd5-hover-tooltips",
         Category::Interface,
-        (160, 250),
+        (160, 226),
     ),
     ("options-0xd5-hover-music", Category::Audio, (200, 141)),
 ];
@@ -341,8 +342,9 @@ pub enum ShellCaptureCheckpoint {
     ModsSteady,
     /// The Mods page's restart question, after a row and Use This Mod.
     ModsRestartQuestion,
-    /// The Mods page's Check Files answer, after a mod's row and Check Files.
-    ModsCheckFiles,
+    /// Add Mod's box over the Mods page.
+    ModsAddMod,
+    /// The new mod's box, after Add Mod and Make Your Own.
     ModsNewMod,
     /// Main Menu -> Options -> Mods -> Get Mods.
     GetMods(movies::GetModsTarget),
@@ -779,7 +781,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
-            CHECKPOINT_MODS_CHECK_FILES => Ok(Self::ModsCheckFiles),
+            CHECKPOINT_MODS_ADD_MOD => Ok(Self::ModsAddMod),
             CHECKPOINT_MODS_NEW_MOD => Ok(Self::ModsNewMod),
             CHECKPOINT_CAMPAIGN_0X94_STEADY => Ok(Self::Campaign0x94Steady),
             CHECKPOINT_CAMPAIGN_0X94_SLIDER_LEFT => Ok(Self::Campaign0x94SliderLeft),
@@ -988,7 +990,7 @@ impl ShellCaptureCheckpoint {
             Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
-            Self::ModsCheckFiles => CHECKPOINT_MODS_CHECK_FILES,
+            Self::ModsAddMod => CHECKPOINT_MODS_ADD_MOD,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
             Self::CampaignCatalogFirstLive(_) => "campaign-client-row",
@@ -1261,11 +1263,11 @@ impl ShellCaptureCheckpoint {
             Self::ModsRestartQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Use,
             },
-            Self::ModsCheckFiles => movies::MoviesTarget::Mods {
-                press: movies::ModsPress::Check,
+            Self::ModsAddMod => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Add,
             },
             Self::ModsNewMod => movies::MoviesTarget::Mods {
-                press: movies::ModsPress::New,
+                press: movies::ModsPress::MakeOwn,
             },
             Self::Campaign0x94Steady => movies::MoviesTarget::Campaign0x94 {
                 press: None,
@@ -1488,15 +1490,15 @@ pub(crate) struct LiveOnlineConfig {
 pub(crate) enum LiveLanTransport {
     ProductionBroadcast,
     Explicit {
-        bind: std::net::SocketAddrV4,
-        peer: std::net::SocketAddrV4,
+        bind: std::net::SocketAddr,
+        peer: std::net::SocketAddr,
     },
 }
 
 impl LiveLanTransport {
     pub(crate) fn explicit_endpoints(
         self,
-    ) -> Option<(std::net::SocketAddrV4, std::net::SocketAddrV4)> {
+    ) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
         match self {
             Self::ProductionBroadcast => None,
             Self::Explicit { bind, peer } => Some((bind, peer)),
@@ -1720,15 +1722,15 @@ where
             "--lan-bind" => set_once(
                 &mut lan_bind,
                 next_utf8(&mut args, "value after --lan-bind")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-bind requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-bind requires an IP address and port")?,
                 "--lan-bind",
             )?,
             "--lan-peer" => set_once(
                 &mut lan_peer,
                 next_utf8(&mut args, "value after --lan-peer")?
-                    .parse::<std::net::SocketAddrV4>()
-                    .context("--lan-peer requires an IPv4 address and port")?,
+                    .parse::<std::net::SocketAddr>()
+                    .context("--lan-peer requires an IP address and port")?,
                 "--lan-peer",
             )?,
             "--lan-map" => set_once(
@@ -2259,15 +2261,20 @@ where
                 "--lan-bind needs a nonzero port with room for alternate port+2"
             );
             ensure!(
-                !bind.ip().is_broadcast() && !bind.ip().is_multicast(),
+                !matches!(bind.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
+                    && !bind.ip().is_multicast(),
                 "--lan-bind is not a unicast bind address"
             );
             ensure!(
                 peer.port() != 0
                     && !peer.ip().is_unspecified()
-                    && !peer.ip().is_broadcast()
+                    && !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
                     && !peer.ip().is_multicast(),
-                "--lan-peer needs a unicast IPv4 endpoint"
+                "--lan-peer needs a unicast endpoint"
+            );
+            ensure!(
+                bind.ip().is_unspecified() || bind.is_ipv4() == peer.is_ipv4(),
+                "--lan-peer must use the address family of the explicit bind"
             );
             ensure!(
                 peer != bind && !(peer.ip() == bind.ip() && peer.port() == bind.port() + 2),

@@ -1314,16 +1314,21 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     let mut entity = GameEntity::test_default(entity_id, "MTNK", "Americans", 5, 7);
     entity.position.set_z_for_test(3);
     entity.position.set_exact_z_leptons_for_test(Some(-37));
-    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(9),
-        2,
-        DriveCoord {
-            x: 1_536,
-            y: 2_048,
-            z: -19,
-        },
-    )));
     sim.substrate.entities.insert(entity);
+    sim.substrate
+        .entities
+        .set_low_bridge_tube_state(
+            entity_id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(9),
+                2,
+                DriveCoord {
+                    x: 1_536,
+                    y: 2_048,
+                    z: -19,
+                },
+            )),
+        );
     let status = sim
         .substrate
         .entities
@@ -1362,8 +1367,11 @@ fn gsi_04_15_active_tube_detachment_and_exact_z_roundtrip_hash() {
     assert_eq!(restored_entity.position.z(), 3);
     assert_eq!(restored_entity.position.exact_z_leptons(), Some(-37));
     assert_eq!(
-        restored_entity.low_bridge_tube_state(),
-        Some(&LowBridgeTubeMovementState::for_test(
+        restored
+            .substrate
+            .entities
+            .low_bridge_tube_state(entity_id),
+        Some(LowBridgeTubeMovementState::for_test(
             TubeId(9),
             2,
             DriveCoord {

@@ -1099,7 +1099,10 @@ fn temporal_owner_weapon<'r>(
     }
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        entity, hot.mission(), object,
+        entities.gattling(attacker).stage(),
+    );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,

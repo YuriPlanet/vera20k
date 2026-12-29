@@ -6,9 +6,9 @@ map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
-([Ground materials](#ground-materials)). gamemd has nothing like it. It
-is off by default; off, or without a pack, the game draws the original
-picture, byte for byte.
+([Ground materials](#ground-materials)). The pack is off by default.
+Without an active pack the game uses the original art, including the
+[automatic sidebar filtering](#hd-sidebar).
 
 It only touches the battlefield and the sidebar. Health bars, timers,
 messages, tooltips, menus and the cursor keep their original pictures.
@@ -304,14 +304,23 @@ theirs too (`bridge` and `bridge_shadow` in `manifest.tsv`).
 
 ## HD sidebar
 
-With HD art on and the smooth sidebar (`[VERA] SmoothSidebar=`) drawing
-at 2x, 3x or 4x, each cameo and sidebar frame piece the pack's `sidebar`
-folder has a picture for draws from it instead of the xBR copy
-(`render::sidebar_smoothing`): `<hash>.png`, 4x the piece, the hash being
-`hd_art::frame_hash` of its size and RGBA, resampled to the draw scale. The
-names baked into the cameos stay sharp blocks, as before. The copy is made
-again when the sidebar's scale changes or HD art is turned on or off. Large (150%) draws its surfaces at 3x while the HD sidebar is on and
-shows them at half in the frame (`SidebarFrame::with_whole_draw_scale`), so
-it takes the HD pictures as well; XL draws at 2x as before.
+The sidebar and bottom command bar use the original artwork automatically.
+Sidebar size and game zoom together determine the displayed size. At 100%
+the game adds a little local contrast. At 150% it draws the original
+art directly, without filtering. At 200% and above the frame, buttons and
+build icons blend 60% of the original pixel colour with 40% of the xBR
+result. The original lettering stays intact. HD Radar has its own setting
+and keeps its 3x terrain grid at 150% without filtering the bars.
+
+Other fractional sizes use the next whole scale, up to 4x or the GPU's
+texture limit. The game caches the filtered art until its scale or the active
+pack changes. Zooming the battlefield with the mouse wheel leaves the bars alone.
+
+With HD art on, a matching picture in the pack's `sidebar` folder replaces
+the filtered piece. Each `<hash>.png` is 4x the original size. The game
+resamples it to the draw scale. The hash comes from `hd_art::frame_hash` of
+the original size and RGBA. Missing pictures keep the pack's 40% xBR fallback.
+At 100% game zoom, the pack draws Normal at 2x and Large at 3x, then halves
+them. Extra Large draws at 2x and shows the pixels directly.
 `VERA20K_HD_DUMP_SIDEBAR=<folder>` writes each piece the pack lacks as
 `<hash>.rgba` for an offline upscaler.

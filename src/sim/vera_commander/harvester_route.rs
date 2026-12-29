@@ -1302,6 +1302,13 @@ pub(super) fn route(
                 Command::Move{entity_id:id,target_rx:to.0,target_ry:to.1})]);
             continue;
         }
+        // Shelter wins, but routine ore routing must not cancel a crate detour.
+        if adaptive && groups.iter().flatten().any(|order| {
+            matches!(order.payload, Command::Move { entity_id, .. } if entity_id == id)
+        }) {
+            routes.trips.remove(&id);
+            continue;
+        }
         let harvesting = harvester.own.mission == Some(MissionType::Harvest);
         if harvesting
             && harvester.state == Some(MinerState::SearchOre)

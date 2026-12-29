@@ -489,6 +489,11 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         }
         if !status.cell_marked()
             || entity.passenger_role().is_inside_transport()
+            // A death can take an object that is still marked off its list
+            // (`OccupancyGrid::bypass_expired`).
+            || entities
+                .core_of(entity.stable_id())
+                .is_some_and(|core| core.health().current() == 0)
             // A Jumpjet's hold and cruise (states 2 and 3) move it with
             // no Mark pair (0x0054D0FF..0x0054D134), so one flown onto a
             // cliff answers Ground with no list entry, in gamemd too.

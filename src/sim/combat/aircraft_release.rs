@@ -60,7 +60,12 @@ fn select_shot_against<'r>(
         rules,
         entity,
         obj,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,
@@ -246,10 +251,11 @@ fn strike_answers(
             subject.rules,
             subject.firer,
             subject.obj,
-            &combat_weapon::attacker_facts(
+            &combat_weapon::attacker_facts_with_gattling_stage(
                 subject.firer,
                 subject.entities.mission_at(slot),
                 subject.obj,
+                subject.entities.gattling_at(slot).stage(),
             ),
             subject.target.as_ref(),
             subject.entities,

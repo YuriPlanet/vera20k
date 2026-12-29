@@ -311,7 +311,8 @@ fn match_clone_class_admits(rules:&RuleSet,obj:&crate::rules::object_type::Objec
     let bit=match production_category_for_object(obj) {
         ProductionCategory::Vehicle=>P::CLONE_LAND,
         ProductionCategory::Infantry if !obj.vehicle_thief && !obj.jumpjet && !obj.teleporter=>P::CLONE_INFANTRY,
-        ProductionCategory::Ship if obj.speed_type==crate::rules::locomotor_type::SpeedType::Float=>P::CLONE_NAVAL,
+        ProductionCategory::Ship if rules.general.ice.naval_production_speed(obj)
+            == crate::rules::locomotor_type::SpeedType::Float => P::CLONE_NAVAL,
         // Only aircraft accounted for by the native PadAircraft limit, with
         // explicit dock types. Unbound aircraft qualification is deferred.
         ProductionCategory::Aircraft if obj.airport_bound && !obj.dock.is_empty()
@@ -731,7 +732,7 @@ pub fn exit_produced_object(
             rules,
             producer_id,
             stable_id,
-            product_type.speed_type,
+            rules.general.ice.naval_production_speed(product_type),
             match_free_copy,
             overlay_registry,
             effects,

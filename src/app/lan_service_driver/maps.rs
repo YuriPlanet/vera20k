@@ -1,6 +1,6 @@
 //! Setup-dialog driver for [`crate::app::lan_service::maps::Transfers`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow};
 
@@ -228,7 +228,7 @@ pub(super) fn receive(
     game_config: Option<&crate::util::config::GameConfig>,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    source: SocketAddrV4,
+    source: SocketAddr,
     bytes: &[u8],
 ) -> Result<()> {
     let (scope, admitted_host, mut maps) = {

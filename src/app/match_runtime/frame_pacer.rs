@@ -1472,6 +1472,9 @@ impl LocalFramePacer {
     /// Give the newly committed picture its own interval. Local frames use
     /// the timer Main_Tick armed before Logic; online frames use their
     /// existing playout deadline, even if a whole turn arrived at once.
+    /// `ticks` is how many of these intervals pass before the next frame: more
+    /// than one in a slowed replay, zero when a tick runs several frames and
+    /// the picture should not be smoothed.
     pub fn commit_motion_frame(
         &mut self,
         native_frame: u32,
@@ -1481,6 +1484,7 @@ impl LocalFramePacer {
         picture_interval: Duration,
         now: Instant,
         wall_ms: u64,
+        ticks: u32,
     ) {
         let interval = if sequenced {
             self.online
@@ -1523,6 +1527,10 @@ impl LocalFramePacer {
         // alternate between this pose and one a full tick ahead. The 90 TPS
         // preset alternates between intervals differing by one millisecond.
         self.motion_frame = interval
+            .map(|span| MotionInterval {
+                duration: span.duration.saturating_mul(ticks),
+                ..span
+            })
             .filter(|span| {
                 let continuous = self.motion_frame.is_some_and(|(previous, old)| {
                     previous == native_frame
@@ -1697,7 +1705,7 @@ mod tests {
         pacer.record_admitted_frame(0);
         pacer.record_frame_cost(2 * FRAME_BUCKET, true);
         assert!(pacer.should_admit(32, 1, None, false));
-        pacer.commit_motion_frame(7, 1, None, false, FRAME_BUCKET, now, 32);
+        pacer.commit_motion_frame(7, 1, None, false, FRAME_BUCKET, now, 32, 1);
         let span = pacer.motion_interval(8).unwrap();
         assert_eq!(span.fraction(now + FRAME_BUCKET), 0.5);
         assert_eq!(span.fraction(now + 3 * FRAME_BUCKET), 1.0);
@@ -1705,7 +1713,7 @@ mod tests {
         assert_eq!(pacer.last_frame_start(32), Some(0));
         assert!(pacer.should_admit(32, 1, None, false));
 
-        pacer.commit_motion_frame(8, 1, None, false, FRAME_BUCKET, now, 800);
+        pacer.commit_motion_frame(8, 1, None, false, FRAME_BUCKET, now, 800, 1);
         assert_eq!(pacer.motion_interval(9).unwrap().duration, 4 * FRAME_BUCKET);
         pacer.reset_for_immediate_frame();
         assert!(pacer.motion_interval(9).is_none());
@@ -1717,11 +1725,11 @@ mod tests {
         let mut pacer = LocalFramePacer::new();
         pacer.record_admitted_frame(0);
         pacer.record_frame_cost(2 * FRAME_BUCKET, true);
-        pacer.commit_motion_frame(2, 2, None, false, FRAME_BUCKET, now, 8);
+        pacer.commit_motion_frame(2, 2, None, false, FRAME_BUCKET, now, 8, 1);
         assert_eq!(pacer.motion_interval(3).unwrap().fraction(now), 0.25);
-        pacer.commit_motion_frame(3, 1, Some(25), false, FRAME_BUCKET, now, 80);
+        pacer.commit_motion_frame(3, 1, Some(25), false, FRAME_BUCKET, now, 80, 1);
         assert_eq!(pacer.motion_interval(4).unwrap().fraction(now), 1.0);
-        pacer.commit_motion_frame(4, 0, None, false, FRAME_BUCKET, now, 120);
+        pacer.commit_motion_frame(4, 0, None, false, FRAME_BUCKET, now, 120, 1);
         assert!(pacer.motion_interval(5).is_none());
     }
 

@@ -23,16 +23,28 @@
     target_os = "macos",
     target_os = "android"
 ))]
-pub use download::{Body, prepare};
+pub use download::{Body, PreparedModule, prepare, prepare_module};
 
 /// The largest mod the game installs, packed or not.
 const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// The longest text the game keeps of a `mod.ini` line.
 const TEXT_LIMIT: usize = 300;
 
-/// One mod the library offers: what its `mod.ini` says of it, and its ZIP.
+/// Older catalogs only offered ZIP mods. Other file kinds must be explicit.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PackageKind {
+    #[default]
+    Mod,
+    Bot,
+    Copilot,
+}
+
+/// A mod ZIP or a single sandboxed WebAssembly module.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct LibraryMod {
+    #[serde(default)]
+    pub kind: PackageKind,
     pub name: String,
     pub version: String,
     pub author: Option<String>,
@@ -40,7 +52,7 @@ pub struct LibraryMod {
     pub terms: Option<String>,
     /// The oldest VERA20k that plays it.
     pub needs: Option<String>,
-    /// The ZIP's name. Without `.zip` it is the name of the mod's folder.
+    /// ZIP mods use the stem as their folder. Modules keep the complete file name.
     pub file_name: String,
     /// The ZIP's SHA-256 in lower-case hex, which is its name on the server.
     pub sha256: String,
@@ -54,6 +66,30 @@ impl LibraryMod {
         format!("{} {}", self.name, self.version)
     }
 
+    fn valid_file(&self) -> bool {
+        if self.kind == PackageKind::Mod {
+            return self.file_name.to_ascii_lowercase().ends_with(".zip");
+        }
+        // One portable file directly under Bots/ or Copilots/. A new
+        // version has its own name so updating cannot replace a chosen guest.
+        self.file_name.len() <= 64
+            && self
+                .name
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && self
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b'_'))
+            && self.name.trim() == self.name
+            && self.version.trim() == self.version
+            && crate::util::version::version_parts(&self.version).is_some()
+            && self.file_name == format!("{}.wasm", self.title())
+            && self.byte_length == self.installed_length
+            && (8..=8 * 1024 * 1024).contains(&self.byte_length)
+    }
+
     fn is_sound(&self) -> bool {
         let line = |text: &str| {
             !text.trim().is_empty()
@@ -64,7 +100,7 @@ impl LibraryMod {
         line(&self.name)
             && line(&self.version)
             && optional.into_iter().flatten().all(|text| line(text))
-            && self.file_name.to_ascii_lowercase().ends_with(".zip")
+            && self.valid_file()
             && self.sha256.len() == 64
             && (self.sha256.bytes()).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
             && (1..=MAX_BYTES).contains(&self.byte_length)
@@ -102,7 +138,7 @@ mod download {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::Duration;
 
-    use super::LibraryMod;
+    use super::{LibraryMod, PackageKind};
     use crate::util::mod_package::{ModImport, PreparedModImport, discard_abandoned};
     use crate::util::sha256::{Sha256, digest_hex};
 
@@ -129,7 +165,62 @@ mod download {
         pub bytes: Box<dyn Read>,
     }
 
-    /// Bring `offered` to `mods_dir` and unpack it there, ready to install.
+    /// Kept private until the download dialog accepts the result.
+    #[derive(Debug)]
+    pub struct PreparedModule {
+        staged: tempfile::TempPath,
+        target: std::path::PathBuf,
+    }
+
+    impl PreparedModule {
+        /// Let the engine check the exact file without exposing it to the selectors.
+        pub fn bytes(&self) -> io::Result<Vec<u8>> {
+            fs::read(&self.staged)
+        }
+
+        pub fn install(self) -> io::Result<()> {
+            self.staged
+                .persist_noclobber(self.target)
+                .map_err(|e| e.error)
+        }
+    }
+
+    pub fn prepare_module(
+        offered: &LibraryMod,
+        settings: &Path,
+        received: &AtomicU64,
+        stop: &AtomicBool,
+        open: impl FnMut(u64) -> io::Result<Body>,
+    ) -> io::Result<PreparedModule> {
+        let folder = match offered.kind {
+            PackageKind::Bot => "Bots",
+            PackageKind::Copilot => "Copilots",
+            PackageKind::Mod => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        if !offered.is_sound() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let dir = settings.join(folder);
+        fs::create_dir_all(&dir)?;
+        if crate::util::file_system::is_link(&fs::symlink_metadata(&dir)?) {
+            return Err(io::Error::other("The AI folder is a link."));
+        }
+        let target = dir.join(&offered.file_name);
+        let staged = tempfile::NamedTempFile::new_in(&dir)?.into_temp_path();
+        download(offered, &staged, received, stop, open, PAUSE)?;
+        let mut header = [0; 8];
+        File::open(&staged)?.read_exact(&mut header)?;
+        if header != *b"\0asm\x01\0\0\0" {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Expected a WebAssembly module.",
+            ));
+        }
+        check_stop(stop)?;
+        Ok(PreparedModule { staged, target })
+    }
+
+    /// Bring the selected ZIP to the mods folder, ready to install.
     /// `open` asks the server for the file from a byte on; its `NotFound` ends
     /// the download, any other error is tried again. `received` counts the
     /// bytes on disk. `stop` ends it with `Interrupted`, and a connection that
@@ -142,6 +233,9 @@ mod download {
         stop: &AtomicBool,
         open: impl FnMut(u64) -> io::Result<Body>,
     ) -> io::Result<PreparedModImport> {
+        if offered.kind != PackageKind::Mod || !offered.is_sound() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         fs::create_dir_all(mods_dir)?;
         let _lock = lock(mods_dir, stop)?;
         let archive = mods_dir.join(format!("{PARTIAL}{}", offered.sha256));
@@ -384,6 +478,7 @@ mod download {
 
         fn offer(bytes: &[u8]) -> LibraryMod {
             LibraryMod {
+                kind: PackageKind::Mod,
                 name: "Snow Rhino".into(),
                 version: "1.2".into(),
                 author: None,
@@ -417,6 +512,53 @@ mod download {
                     rest[..count.min(rest.len())].to_vec(),
                 ))),
             }
+        }
+
+        #[test]
+        fn module_downloads_are_verified_separate_and_never_overwrite_a_choice() {
+            let dir = tempfile::tempdir().unwrap();
+            let bytes = b"\0asm\x01\0\0\0";
+            let mut guest = offer(bytes);
+            guest.file_name = format!("{}.wasm", guest.title());
+            guest.installed_length = guest.byte_length;
+            let received = AtomicU64::new(0);
+            let stop = AtomicBool::new(false);
+            let fetch = |offer: &LibraryMod| {
+                prepare_module(offer, dir.path(), &received, &stop, |from| {
+                    Ok(Body {
+                        from,
+                        bytes: Box::new(io::Cursor::new(bytes)),
+                    })
+                })
+            };
+            for (kind, subdir) in [
+                (PackageKind::Bot, "Bots"),
+                (PackageKind::Copilot, "Copilots"),
+            ] {
+                guest.kind = kind;
+                let target = dir.path().join(subdir).join(&guest.file_name);
+                let staged = fetch(&guest).unwrap();
+                assert!(!target.exists());
+                assert_eq!(staged.bytes().unwrap(), bytes);
+                drop(staged);
+                assert!(!target.exists(), "cancelling the dialog must not install");
+                fetch(&guest).unwrap().install().unwrap();
+                assert_eq!(fs::read(&target).unwrap(), bytes);
+                fs::write(&target, b"preserve").unwrap();
+                assert!(fetch(&guest).unwrap().install().is_err());
+                assert_eq!(fs::read(target).unwrap(), b"preserve");
+            }
+            assert!(!dir.path().join("Mods").exists());
+            guest.sha256 = "0".repeat(64);
+            assert_eq!(
+                fetch(&guest).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            guest.file_name = "../outside.wasm".into();
+            assert_eq!(
+                fetch(&guest).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
         }
 
         #[test]
@@ -620,6 +762,35 @@ mod download {
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_entries_require_an_explicit_role_and_a_safe_versioned_file() {
+        let base = serde_json::json!({
+            "name":"Helper", "version":"1.0", "file_name":"Helper 1.0.wasm",
+            "sha256": "a".repeat(64), "byte_length": 9, "installed_length": 9
+        });
+        let mut bot = base.clone();
+        bot["kind"] = "bot".into();
+        let with = |key: &str, value: serde_json::Value| {
+            let mut entry = bot.clone();
+            entry[key] = value;
+            entry
+        };
+        let mut too_big = bot.clone();
+        too_big["byte_length"] = (8 * 1024 * 1024 + 1).into();
+        too_big["installed_length"] = too_big["byte_length"].clone();
+        let body = serde_json::json!({"mods": [
+            base, bot, with("kind", "copilot".into()), with("kind", "mod".into()),
+            with("kind", "other".into()), with("file_name", "Helper 1.0.zip".into()),
+            with("file_name", "../Helper 1.0.wasm".into()), with("version", "2".into()),
+            with("installed_length", 8.into()), too_big
+        ]});
+        let entries = read_catalog(body.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            [PackageKind::Bot, PackageKind::Copilot]
+        );
+    }
 
     #[test]
     fn the_catalog_lists_what_this_game_can_use() {

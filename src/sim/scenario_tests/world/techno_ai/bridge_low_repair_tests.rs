@@ -261,7 +261,7 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
             !actor_status.on_bridge(),
             "low road must not create raised-deck occupation"
         );
-        assert!(actor.low_bridge_tube_state().is_none());
+        assert!(runtime.simulation.entities().low_bridge_tube_state(fv).is_none());
         crossed_gap |= (114..=116).contains(&actor.position.rx()) && actor.position.ry() == 59;
         if (actor.position.rx(), actor.position.ry()) == (115, 63)
             && crate::sim::movement::motion_query::is_moving(&actor) != Some(true)

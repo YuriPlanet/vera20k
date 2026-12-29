@@ -1632,9 +1632,8 @@ pub(crate) fn ensure_current_sidebar_chrome(
 }
 
 /// Keep VERA's smooth sidebar (`render::sidebar_smoothing`) at this frame's
-/// draw scale, or drop its copies when the option is off, the sidebar draws
-/// at its own pixels, or the scale is not a whole one (xBR has no 1.5x).
-/// HD art (`render::hd_switch`) turns it on too: its HD pictures come through it.
+/// draw scale. Native art gets contrast only. Reference captures retain
+/// the original pixels unless they request smoothing or HD art.
 pub(crate) fn prepare_smooth_sidebar(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -1644,10 +1643,16 @@ pub(crate) fn prepare_smooth_sidebar(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) {
-    let hd_art = crate::app::presentation::sidebar_surface::hd_art_on(settings).0;
-    let scale = (settings.draws_smooth_sidebar(platform.capture.choices()) || hd_art)
+    use crate::app::presentation::sidebar_surface;
+
+    let hd_art = sidebar_surface::hd_art_on(settings).0;
+    let stock = sidebar_surface::filter_stock_sidebar(
+        platform.capture.choices(),
+        sidebar_surface::touch_hud_active(),
+    );
+    let scale = (stock || hd_art)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
@@ -1656,7 +1661,7 @@ pub(crate) fn prepare_smooth_sidebar(
             )
             .draw_scale()
         })
-        .filter(|scale| *scale >= 2.0 && scale.fract() == 0.0)
+        .filter(|scale| *scale >= 1.0 && scale.fract() == 0.0)
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
         &match_state.sim_runtime,

@@ -1,6 +1,6 @@
 //! LAN lobby semantic request and event vocabulary (`Layer::Match`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use crate::ui::lan_shell::{LanGameRow, LanPlayerRow, LanSelectionChange};
 
@@ -23,7 +23,7 @@ pub enum LanServiceRequest {
     },
     /// VERA's Direct Connect: join the resolved endpoint without discovery.
     DirectJoin {
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         observe: bool,
     },
     CancelJoin {

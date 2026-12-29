@@ -411,7 +411,7 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
-                | ShellMessageBoxPurpose::ModFiles(_)
+                | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
             || self.is_android_mods_box()
@@ -497,6 +497,7 @@ pub enum ShellMessageBoxPurpose {
     UpdateCheck,
     Notice,
     ModRestart(Option<String>),
+    MultiModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",
@@ -513,19 +514,10 @@ pub enum ShellMessageBoxPurpose {
     ModAddChoice(String),
     #[cfg(target_os = "android")]
     ModExportChoice(String),
-    ModFiles(ModFilesBox),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     ModMade(std::path::PathBuf),
     #[cfg(target_os = "android")]
     ModNotice,
     #[cfg(target_os = "android")]
     ModDelete(String),
-}
-
-/// The boxes of the Mods page's Check Files, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModFilesBox {
-    Reading,
-    Found,
-    Offer,
 }

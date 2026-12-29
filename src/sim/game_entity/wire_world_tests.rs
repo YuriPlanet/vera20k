@@ -16,12 +16,14 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             None,
             crate::sim::combat::BerserkState::CALM,
+            None,
+            &Sparse::EMPTY,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -105,9 +107,12 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
                 !entity.attachments().lift_is_stored_for_test(),
                 "{label}: lift unstored"
             );
-            assert!(!entity.gattling_is_stored(), "{label}: gattling unstored");
             assert!(
-                entity.low_bridge_tube_state().is_none(),
+                !entities.gattling_is_stored(entity.stable_id()),
+                "{label}: gattling unstored"
+            );
+            assert!(
+                entities.low_bridge_tube_state(entity.stable_id()).is_none(),
                 "{label}: tube none"
             );
             assert!(!entity.temporal_is_stored(), "{label}: temporal unstored");

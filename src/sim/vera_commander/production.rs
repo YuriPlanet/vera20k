@@ -970,7 +970,7 @@ pub(crate) fn plan_with_roster(
         let has_factory = match kind {
             UnitChoiceKind::Unit => factories.war_factories > 0,
             UnitChoiceKind::NavalUnit => {
-                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast)
+                factories.naval_yards > 0 && (situation.naval_reach || situation.ferry || raid_coast || situation.transports_wanted > 0)
             }
             UnitChoiceKind::Infantry => factories.barracks > 0,
             UnitChoiceKind::Aircraft => factories.airfields > 0,

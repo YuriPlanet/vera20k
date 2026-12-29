@@ -47,6 +47,13 @@ impl IceTiles {
         self.ice.contains(&tile)
     }
 
+    /// On maps with staged regrowth, the third family's zero-neighbour
+    /// piece denotes thin ice. Smoothing writes the base for zero open
+    /// sides, so it never creates this piece. It already has ice terrain.
+    pub fn thin_ice_tile(self) -> i32 {
+        self.ice[2].wrapping_add(1)
+    }
+
     /// Offset 0x10, cracked ice.
     pub fn is_cracked(self, tile: i32) -> bool {
         self.ice.iter().any(|&base| tile == base.wrapping_add(0x10))
@@ -67,6 +74,12 @@ impl IceTiles {
     /// (Update_Ice's and Edge 0x51fb30's range).
     pub fn is_edge_piece(self, tile: i32) -> bool {
         self.any_window(tile, 0x11, ICE_SET_TILES)
+    }
+
+    /// Solid ice and mixed ice/water tiles. Only the last tile in
+    /// each family shows open water across the whole diamond.
+    pub fn has_ice_cover(self, tile: i32) -> bool {
+        self.any_window(tile, 0, ICE_SET_TILES - 1)
     }
 
     /// `[WaterSet, WaterSet+14)`.
@@ -242,6 +255,21 @@ impl ResolvedTerrainGrid {
     /// theater with all three ice families. None keeps every ice path off.
     pub fn ice_tiles(&self) -> Option<IceTiles> {
         self.ice_catalog.as_ref().map(|catalog| catalog.tiles)
+    }
+
+    /// A ship can cut the destination or one connecting cell when
+    /// moving diagonally. Even an arrival in water can need the latter.
+    /// The ordered movement pass chooses the free side of a corner.
+    pub fn ship_step_touches_ice(&self, from: (u16, u16), to: (u16, u16)) -> bool {
+        let Some(tiles) = self.ice_tiles() else {
+            return false;
+        };
+        let frozen =
+            |x: u16, y: u16| tiles.is_smoothed_family(self.ice_tile_at((x as i16, y as i16)));
+        frozen(to.0, to.1)
+            || (from.0.abs_diff(to.0) == 1
+                && from.1.abs_diff(to.1) == 1
+                && (frozen(from.0, to.1) || frozen(to.0, from.1)))
     }
 
     /// Tiles the ice chain may write at runtime, for the atlas pre-load;

@@ -1710,7 +1710,10 @@ fn leader_refusal(view: &TeamPrepView<'_>, leader: u64, target: u64) -> Option<b
             rules,
             shooter,
             object,
-            &combat_weapon::attacker_facts(shooter, *shooter_mission, object),
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                shooter, *shooter_mission, object,
+                view.entities.gattling(shooter.stable_id()).stage(),
+            ),
             Some(&kind),
             view.entities,
             view.terrain_objects,

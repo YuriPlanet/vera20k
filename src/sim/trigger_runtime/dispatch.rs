@@ -789,10 +789,10 @@ impl Simulation {
                         )
                         .ok()?,
                     );
+                    let in_tube = self.substrate.entities.active_tube(actor).is_some();
                     let (entity, status) = self.substrate.entities.get_with_status(actor)?;
                     let current =
                         crate::sim::movement::ground_pose::position_world_coord(&entity.position);
-                    let in_tube = entity.active_tube().is_some();
                     let head = if in_tube {
                         current
                     } else {

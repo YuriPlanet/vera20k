@@ -1342,6 +1342,15 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
     // Older commanders start without pending bomber flight paths and launcher progress.
     Writer {
         layout: 0xC7CC_1547,
@@ -1349,6 +1358,12 @@ const HISTORY: &[Writer] = &[
         adds: &[
             Fields("ArmyState", &["barrage", "barrage_retry", "sortie_progress", "bomb_runs"]),
         ],
+    },
+    // Merge bomber flight plans with stacked rules modules.
+    Writer {
+        layout: 0x95EA_F39C,
+        after: &[0xEC49_47C1, 0xC7CC_1547],
+        adds: &[],
     },
 ];
 

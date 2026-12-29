@@ -129,13 +129,14 @@ impl PassScratchState {
 fn tube_active(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
 ) -> bool {
     !status.is_dying()
         && matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Infantry
         )
-        && entity.active_tube().is_some()
+        && active_tube.is_some()
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -938,7 +939,13 @@ impl Simulation {
             .substrate
             .entities
             .get_with_status(stable_id)
-            .is_some_and(|(entity, status)| tube_active(entity, status))
+            .is_some_and(|(entity, status)| {
+                tube_active(
+                    entity,
+                    status,
+                    self.substrate.entities.active_tube(stable_id),
+                )
+            })
         {
             return self
                 .tube_object_turn(
@@ -1651,6 +1658,7 @@ impl Simulation {
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
+        self.substrate.occupancy.clear_expired_links();
         // Bind types and refresh the map before any worker takes a
         // read-only view. No new names or cell changes land during planning.
         self.interner.cover_types(rules);
@@ -2789,7 +2797,12 @@ impl Simulation {
                         let quiet = sim.substrate.entities.is_quiet_at(slot);
                         let status = sim.substrate.entities.status_at(slot);
                         (
-                            !quiet && tube_active(entity, status),
+                            !quiet
+                                && tube_active(
+                                    entity,
+                                    status,
+                                    sim.substrate.entities.active_tube_at(slot),
+                                ),
                             entity.category().is_structure(),
                             quiet,
                         )
