@@ -481,11 +481,13 @@ impl LoadingRequest {
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
         {
+            let super_weapons = session.options.super_weapons;
             let additions = |map: &str| {
                 crate::app::mod_additions::MapAdditions::client_mode(
                     asset_manager,
                     map,
                     &session.mode,
+                    super_weapons,
                 )
                 .map_err(anyhow::Error::msg)
             };
@@ -497,6 +499,7 @@ impl LoadingRequest {
                     asset_manager,
                     name,
                     &session.mode,
+                    super_weapons,
                     &loaded.map_data().ini,
                     map_additions,
                     expected,
