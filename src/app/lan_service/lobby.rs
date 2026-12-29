@@ -32,7 +32,9 @@ pub fn direct_target(mut address: SocketAddr) -> Option<SocketAddr> {
 
 pub(super) fn same_lan_route(a: SocketAddr, b: SocketAddr) -> bool {
     match (a, b) {
-        (SocketAddr::V4(_), SocketAddr::V4(_)) => true,
+        (SocketAddr::V4(_), SocketAddr::V4(_)) => {
+            crate::net::udp::is_virtual_net_addr(a) == crate::net::udp::is_virtual_net_addr(b)
+        }
         (SocketAddr::V6(a), SocketAddr::V6(b)) => a.scope_id() == b.scope_id(),
         _ => false,
     }

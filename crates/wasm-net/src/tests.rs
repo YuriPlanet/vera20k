@@ -21,11 +21,121 @@ fn policy_blocks_loopback_by_default() {
     assert!(!policy.check_host("sub.localhost"));
     assert!(!policy.check_host("127.0.0.1"));
     assert!(!policy.check_host("[::1]"));
+    assert!(!policy.check_host("[::ffff:127.0.0.1]"));
+    assert!(!policy.check_host("0.0.0.0"));
+    assert!(!policy.check_host("[::]"));
+    assert!(!policy.check_addr("[::ffff:127.0.0.1]:443".parse().unwrap()));
+    assert!(!policy.check_addr("0.0.0.0:443".parse().unwrap()));
+    assert!(!policy.check_addr("[::]:443".parse().unwrap()));
     assert!(policy.check_host("derp.example.com"));
     assert!(policy.check_host("203.0.113.10"));
-    assert!(policy::consent_matches(Some("abc123"), "ABC123"));
-    assert!(!policy::consent_matches(Some("abc123"), "def456"));
-    assert!(!policy::consent_matches(None, "abc123"));
+    assert!(policy.check_addr("203.0.113.10:443".parse().unwrap()));
+}
+
+#[test]
+fn enforces_max_linear_memory_bytes_limit() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (import "vera:net@1.0" "net_report_status" (func $report (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "grow_denied")
+            (func (export "vera_net_host_start") (param i32 i32) (result i32)
+                ;; Attempt to grow by 16 pages (1 MiB) under a 256 KiB cap -> must return -1.
+                (if (i32.eq (memory.grow (i32.const 16)) (i32.const -1))
+                    (then (drop (call $report (i32.const -12) (i32.const 0) (i32.const 11))))
+                )
+                (i32.const 0)
+            )
+            (func (export "vera_net_poll") (param i64) (result i32) (i32.const 0))
+        )"#,
+    )
+    .unwrap();
+
+    let policy = NetPolicy {
+        max_linear_memory_bytes: 256 * 1024,
+        ..NetPolicy::default()
+    };
+    let mut handle = NetTransportHandle::spawn(wasm, policy).unwrap();
+    handle.start_host(1234, 1236).unwrap();
+
+    let mut saw_denied = false;
+    for _ in 0..200 {
+        if matches!(handle.status(), NetTransportStatus::Error(ref m) if m == "grow_denied") {
+            saw_denied = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_denied, "expected memory.grow denial, got {:?}", handle.status());
+    handle.stop();
+}
+
+#[test]
+fn stop_interrupts_infinite_wasm_loop_promptly() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (memory (export "memory") 1)
+            (func (export "vera_net_poll") (param i64) (result i32)
+                (loop $spin (br $spin))
+                (i32.const 0)
+            )
+        )"#,
+    )
+    .unwrap();
+
+    let mut handle = NetTransportHandle::spawn(wasm, NetPolicy::default()).unwrap();
+    thread::sleep(Duration::from_millis(25));
+    let started = Instant::now();
+    handle.stop();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "epoch interruption should terminate infinite Wasm loop promptly (took {:?})",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn rehosting_resets_stale_share_address_to_bootstrapping() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (import "vera:net@1.0" "net_set_share_address" (func $set_addr (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (global $calls (mut i32) (i32.const 0))
+            (data (i32.const 0) "ovTESTADDR1")
+            (func (export "vera_net_host_start") (param i32 i32) (result i32)
+                (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
+                (if (i32.eq (global.get $calls) (i32.const 1))
+                    (then (drop (call $set_addr (i32.const 0) (i32.const 11))))
+                )
+                (i32.const 0)
+            )
+            (func (export "vera_net_poll") (param i64) (result i32) (i32.const 0))
+        )"#,
+    )
+    .unwrap();
+
+    let mut handle = NetTransportHandle::spawn(wasm, NetPolicy::default()).unwrap();
+    handle.start_host(1234, 1236).unwrap();
+    for _ in 0..200 {
+        if handle.share_address().as_deref() == Some("ovTESTADDR1") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(handle.share_address().as_deref(), Some("ovTESTADDR1"));
+
+    // Second start_host must clear the stale Ready address back to Bootstrapping.
+    handle.start_host(1234, 1236).unwrap();
+    let mut reset = false;
+    for _ in 0..200 {
+        if matches!(handle.status(), NetTransportStatus::Bootstrapping) {
+            reset = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(reset, "expected Bootstrapping on re-host, got {:?}", handle.status());
+    handle.stop();
 }
 
 #[test]
@@ -36,7 +146,7 @@ fn synthetic_transport_publishes_share_address_and_echoes_datagrams() {
             (import "vera:net@1.0" "game_poll_outbound" (func $poll_out (param i32 i32 i32) (result i32)))
             (import "vera:net@1.0" "game_deliver_datagram" (func $deliver (param i32 i32 i32 i32 i32) (result i32)))
             (memory (export "memory") 1)
-            (data (i32.const 0) "tcomFwTESTADDR")
+            (data (i32.const 0) "ovTESTADDR0001")
             (func (export "vera_net_init") (result i32) (i32.const 0))
             (func (export "vera_net_host_start") (param i32 i32) (result i32)
                 (call $set_addr (i32.const 0) (i32.const 14))
@@ -66,7 +176,7 @@ fn synthetic_transport_publishes_share_address_and_echoes_datagrams() {
 
     let mut ready = false;
     for _ in 0..100 {
-        if handle.share_address().as_deref() == Some("tcomFwTESTADDR") {
+        if handle.share_address().as_deref() == Some("ovTESTADDR0001") {
             ready = true;
             break;
         }
@@ -79,7 +189,7 @@ fn synthetic_transport_publishes_share_address_and_echoes_datagrams() {
         peer,
         src_port: 1234,
         dst_port: 1234,
-        payload: b"hello-tailcat".to_vec(),
+        payload: b"hello-overlay".to_vec(),
     }));
 
     let mut echoed = None;
@@ -92,7 +202,7 @@ fn synthetic_transport_publishes_share_address_and_echoes_datagrams() {
     }
     let echoed = echoed.expect("expected echoed virtual datagram");
     assert_eq!(echoed.peer, peer);
-    assert_eq!(echoed.payload, b"hello-tailcat");
+    assert_eq!(echoed.payload, b"hello-overlay");
 
     handle.stop();
 }

@@ -14,6 +14,7 @@ log = "0.4"
 wasmparser = "0.245"
 
 [target.'cfg(not(any(target_os = "wasi", target_os = "horizon", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
+getrandom = { version = "=0.3.4" }
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

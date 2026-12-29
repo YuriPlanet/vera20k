@@ -5013,6 +5013,7 @@ dependencies = [
 name = "vera20k-wasm-net"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "log",
  "wasmparser 0.245.1",
  "wasmtime",

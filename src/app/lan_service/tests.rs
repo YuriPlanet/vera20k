@@ -565,6 +565,38 @@ fn virtual_net_guest_queries_missing_host_and_uses_unicast_loading_progress() {
 }
 
 #[test]
+fn same_lan_route_rejects_mixed_lan_and_virtual_ipv4() {
+    let lan_a = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 10), DEFAULT_LAN_PORT));
+    let lan_b = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 20), DEFAULT_LAN_PORT));
+    let vip_a = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let vip_b = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 2), DEFAULT_LAN_PORT));
+    assert!(lobby::same_lan_route(lan_a, lan_b));
+    assert!(lobby::same_lan_route(vip_a, vip_b));
+    assert!(!lobby::same_lan_route(lan_a, vip_a));
+    assert!(!lobby::same_lan_route(vip_b, lan_b));
+}
+
+#[test]
+fn failed_transport_load_never_falls_back_to_local_lan_ip() {
+    let mut service = service();
+    let decl = crate::assets::mod_definition::NetTransportDecl {
+        module: "net.wasm".into(),
+        name: "OverlayNet".into(),
+        address_prefix: Some("ov".into()),
+    };
+    service.note_transport_load_error(decl, "corrupt module\x07\nline2".into());
+    assert!(service.has_net_transport());
+    assert_eq!(
+        service.lan_share_address(),
+        None,
+        "must never fall back to local LAN IP when a NetTransport is declared"
+    );
+    let status = service.transport_status_message().unwrap();
+    assert!(status.contains("OverlayNet error: corrupt module"));
+    assert!(!status.chars().any(char::is_control));
+}
+
+#[test]
 #[ignore = "live two-peer LanService E2E over Mods/tailcat/net.wasm"]
 fn live_two_peer_lan_service_over_tailcat_e2e() {
     use std::path::PathBuf;

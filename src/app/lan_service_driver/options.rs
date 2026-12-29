@@ -272,10 +272,6 @@ fn receive_host_options(
     }
     state.match_state.lan_service.as_mut().ok_or_else(closed_visit)?
         .invalidate_guest_automation_scope(scope);
-    let mod_mismatch = crate::app::shell_network_setup::mod_order_mismatch_message(
-        options.host_mod_order.as_deref(),
-        state.frontend.mods.active_multi(),
-    );
     state
         .match_state
         .lan_service
@@ -285,27 +281,5 @@ fn receive_host_options(
             scope,
             envelope: options,
         });
-    if let Some(notice) = mod_mismatch
-        && state
-            .match_state
-            .lan_service
-            .as_mut()
-            .is_some_and(|service| service.remember_mod_mismatch_notice(&notice))
-    {
-        let session_mode = state.match_state.session_mode();
-        let mut targets = state.frontend.chat_targets();
-        crate::app::shell_lan::append_room_chat(
-            &state.renderer,
-            &mut targets,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &state.match_state.session,
-            session_mode,
-            crate::ui::lan_shell::LanChatLine {
-                text: notice.encode_utf16().collect(),
-                color: u32::MAX,
-            },
-        );
-    }
     Ok(())
 }

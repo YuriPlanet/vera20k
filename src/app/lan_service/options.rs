@@ -344,6 +344,17 @@ pub fn admit_host_room(
         options.admissions.len() <= NETWORK_PLAYER_SLOT_COUNT,
         "too many LAN admission proofs"
     );
+    if let Some(mod_order) = options.host_mod_order.as_ref() {
+        ensure!(
+            mod_order.len() <= crate::util::multi_mod_manifest::MAX_MOD_LAYERS
+                && mod_order.iter().all(|name| {
+                    !name.is_empty()
+                        && name.len() <= 64
+                        && !name.chars().any(char::is_control)
+                }),
+            "invalid LAN host mod order"
+        );
+    }
     let mut endpoints = std::collections::BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for admission in &options.admissions {

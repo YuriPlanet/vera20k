@@ -8,13 +8,53 @@
 pub mod abi;
 pub mod policy;
 
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
+use std::io;
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
+use std::io::{Read, Write};
+use std::net::Ipv4Addr;
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
+use std::net::{Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::{self, JoinHandle};
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
+use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
+use std::thread;
+use std::thread::JoinHandle;
+#[cfg(not(any(
+    target_os = "wasi",
+    target_os = "horizon",
+    all(target_arch = "wasm32", target_os = "unknown")
+)))]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use policy::NetPolicy;
@@ -298,6 +338,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
             drop(wasm_bytes);
             struct HostState {
                 policy: NetPolicy,
+                limits: wasmtime::StoreLimits,
                 next_handle: i32,
                 udp: HashMap<i32, UdpSocket>,
                 tcp: HashMap<i32, TcpStream>,
@@ -534,7 +575,20 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     if state.open_sockets() >= state.policy.max_open_sockets {
                         return abi::errno::EMFILE;
                     }
-                    let Ok(stream) = TcpStream::connect((host, port as u16)) else {
+                    let Ok(addrs) = (host, port as u16).to_socket_addrs() else {
+                        return abi::errno::ECONNRESET;
+                    };
+                    let mut validated = Vec::new();
+                    for addr in addrs {
+                        if !state.policy.check_addr(addr) {
+                            return abi::errno::EACCES;
+                        }
+                        validated.push(addr);
+                    }
+                    let Some(target) = validated.first().copied() else {
+                        return abi::errno::ECONNRESET;
+                    };
+                    let Ok(stream) = TcpStream::connect_timeout(&target, Duration::from_secs(10)) else {
                         return abi::errno::ECONNRESET;
                     };
                     let _ = stream.set_nonblocking(true);
@@ -593,6 +647,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 abi::NET_IMPORT_MODULE,
                 "tcp_write",
                 |mut caller: Caller<'_, HostState>, handle: i32, data_ptr: i32, data_len: i32| -> i32 {
+                    if data_len < 0 || data_len as usize > 256 * 1024 {
+                        return abi::errno::EINVAL;
+                    }
                     let Some(data) = read_mem(&mut caller, data_ptr, data_len) else {
                         return abi::errno::EINVAL;
                     };
@@ -794,16 +851,8 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                         return 28;
                     }
                     let mut buf = vec![0u8; len as usize];
-                    let seed = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_nanos() as u64)
-                        .unwrap_or(1);
-                    let mut x = seed ^ 0x9E37_79B9_7F4A_7C15;
-                    for byte in &mut buf {
-                        x ^= x << 13;
-                        x ^= x >> 7;
-                        x ^= x << 17;
-                        *byte = x as u8;
+                    if getrandom::fill(&mut buf).is_err() {
+                        return 29; // EIO
                     }
                     if write_mem(&mut caller, ptr, &buf) { 0 } else { 21 }
                 },
@@ -843,16 +892,28 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     if fd != 1 && fd != 2 {
                         return 8; // EBADF
                     }
+                    if !(0..=64).contains(&iovs_len) {
+                        return 28; // EINVAL
+                    }
                     let mut total = 0usize;
                     let mut line = Vec::new();
-                    for i in 0..iovs_len.max(0) as usize {
-                        let Some(hdr) = read_mem(&mut caller, iovs + (i * 8) as i32, 8) else {
+                    for i in 0..iovs_len as usize {
+                        let Some(off) = i.checked_mul(8).and_then(|o| i32::try_from(o).ok()) else {
+                            return 21;
+                        };
+                        let Some(entry_ptr) = iovs.checked_add(off) else {
+                            return 21;
+                        };
+                        let Some(hdr) = read_mem(&mut caller, entry_ptr, 8) else {
                             return 21;
                         };
                         let base = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as i32;
                         let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as i32;
+                        if len < 0 || len as usize > 64 * 1024 {
+                            return 28;
+                        }
                         if let Some(chunk) = read_mem(&mut caller, base, len) {
-                            total += chunk.len();
+                            total = total.saturating_add(chunk.len());
                             if line.len() < policy::MAX_LOG_LINE_BYTES {
                                 let keep = chunk.len().min(policy::MAX_LOG_LINE_BYTES - line.len());
                                 line.extend_from_slice(&chunk[..keep]);
@@ -872,9 +933,11 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
             let _ = linker.func_wrap(
                 abi::WASI_PREVIEW1_MODULE,
                 "poll_oneoff",
-                |_caller: Caller<'_, HostState>, _in: i32, _out: i32, _nsub: i32, nevents: i32| -> i32 {
+                |mut caller: Caller<'_, HostState>, _in: i32, _out: i32, _nsub: i32, nevents: i32| -> i32 {
                     thread::sleep(Duration::from_millis(1));
-                    let _ = nevents;
+                    if nevents > 0 && !write_mem(&mut caller, nevents, &0u32.to_le_bytes()) {
+                        return 21;
+                    }
                     0
                 },
             );
@@ -911,8 +974,12 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
             let _ = linker.func_wrap(abi::WASI_PREVIEW1_MODULE, "path_unlink_file", |_c: Caller<'_, HostState>, _fd: i32, _p: i32, _pl: i32| -> i32 { 44 });
             let _ = linker.func_wrap(abi::WASI_PREVIEW1_MODULE, "sock_shutdown", |_c: Caller<'_, HostState>, _fd: i32, _how: i32| -> i32 { 8 });
 
+            let limits = wasmtime::StoreLimitsBuilder::new()
+                .memory_size(policy.max_linear_memory_bytes)
+                .build();
             let host_state = HostState {
                 policy,
+                limits,
                 next_handle: 1,
                 udp: HashMap::new(),
                 tcp: HashMap::new(),
@@ -926,8 +993,15 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 stop_flag: stop_worker.clone(),
             };
             let mut store = Store::new(&engine, host_state);
-            store.set_epoch_deadline(1_000_000);
-            store.epoch_deadline_trap();
+            store.limiter(|state| &mut state.limits);
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_callback(|store| {
+                if store.data().stop_flag.load(Ordering::Acquire) {
+                    Err(wasmtime::Error::msg("net transport stopped"))
+                } else {
+                    Ok(wasmtime::UpdateDeadline::Continue(1))
+                }
+            });
 
             let instance = match linker.instantiate(&mut store, &module) {
                 Ok(inst) => inst,
@@ -989,9 +1063,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                             primary_port,
                             alternate_port,
                         } => {
-                            if let Ok(mut st) = status_worker.lock()
-                                && matches!(*st, NetTransportStatus::Idle)
-                            {
+                            if let Ok(mut st) = status_worker.lock() {
                                 *st = NetTransportStatus::Bootstrapping;
                             }
                             if let Some(f) = &host_start {
@@ -1023,7 +1095,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                                             let wrote = instance
                                                 .get_memory(&mut store, "memory")
                                                 .and_then(|mem| {
-                                                    let dst = mem.data_mut(&mut store).get_mut(ptr as usize..ptr as usize + bytes.len())?;
+                                                    let start = ptr as usize;
+                                                    let end = start.checked_add(bytes.len())?;
+                                                    let dst = mem.data_mut(&mut store).get_mut(start..end)?;
                                                     dst.copy_from_slice(bytes);
                                                     Some(())
                                                 })

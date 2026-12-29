@@ -88,6 +88,11 @@ const CLIPBOARD_SUPPORTED: bool =
 const JOIN_TIMEOUT: Duration = Duration::from_millis(600 * 16);
 /// Upper bound on the off-thread OS name resolution for Direct Connect.
 const DIRECT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on `[NetTransport]` cold-start compile + connect bootstrap.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+const TRANSPORT_CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
+/// Maximum UTF-8 bytes accepted from clipboard paste into Direct Connect.
+const MAX_CLIPBOARD_ADDRESS_BYTES: usize = 2048;
 const RESERVED_LABELS: [&str; 8] = [
     "GUI:Open",
     "GUI:Closed",
@@ -496,14 +501,13 @@ pub fn open_lan_lobby(
                     Ok(bytes) => {
                         if let Err(err) = service.attach_net_transport(decl.clone(), bytes) {
                             log::warn!("NetTransport '{}' failed to load: {err}", decl.name);
+                            service.note_transport_load_error(decl, err);
                         }
                     }
                     Err(err) => {
-                        log::warn!(
-                            "NetTransport '{}' could not read {}: {err}",
-                            decl.name,
-                            path.display()
-                        );
+                        let msg = format!("could not read {}: {err}", path.display());
+                        log::warn!("NetTransport '{}': {msg}", decl.name);
+                        service.note_transport_load_error(decl, msg);
                     }
                 }
             }
@@ -779,14 +783,18 @@ fn direct_connect_spec(
 }
 
 /// Extract the first non-empty line from clipboard text for the Direct Connect
-/// address field, stripping control characters.
+/// address field, stripping control characters and bounding total byte length.
 fn sanitize_clipboard_address(raw: &str) -> Option<String> {
     raw.lines()
         .map(|line| {
-            line.trim()
-                .chars()
-                .filter(|ch| !ch.is_control())
-                .collect::<String>()
+            let mut out = String::new();
+            for ch in line.trim().chars().filter(|ch| !ch.is_control()) {
+                if out.len() + ch.len_utf8() > MAX_CLIPBOARD_ADDRESS_BYTES {
+                    break;
+                }
+                out.push(ch);
+            }
+            out
         })
         .find(|line| !line.is_empty())
 }
@@ -1781,7 +1789,7 @@ fn close_direct_connect_box_with_service(
         if std::thread::Builder::new()
             .name("lan-transport-connect".into())
             .spawn(move || {
-                let mapped = match connect_rx.recv_timeout(DIRECT_RESOLVE_TIMEOUT) {
+                let mapped = match connect_rx.recv_timeout(TRANSPORT_CONNECT_TIMEOUT) {
                     Ok(Ok(ip)) => Ok(SocketAddr::from((ip, crate::net::udp::DEFAULT_LAN_PORT))),
                     _ => Err("VERA:DirectConnectInvalid"),
                 };
@@ -1802,7 +1810,7 @@ fn close_direct_connect_box_with_service(
             return;
         }
         runtime.direct_resolve = Some(rx);
-        runtime.direct_resolve_expires = Some(Instant::now() + DIRECT_RESOLVE_TIMEOUT);
+        runtime.direct_resolve_expires = Some(Instant::now() + TRANSPORT_CONNECT_TIMEOUT);
         runtime.lobby.set_enabled(false);
         return;
     }
@@ -3140,5 +3148,10 @@ mod direct_connect_tests {
         assert!(should_auto_select_transport("tcomFwABC123", Some("tc")));
         assert!(!should_auto_select_transport("192.168.1.42", Some("tc")));
         assert!(!should_auto_select_transport("tcomFwABC123", None));
+        let huge = "a".repeat(MAX_CLIPBOARD_ADDRESS_BYTES + 500);
+        assert_eq!(
+            sanitize_clipboard_address(&huge).unwrap().len(),
+            MAX_CLIPBOARD_ADDRESS_BYTES
+        );
     }
 }

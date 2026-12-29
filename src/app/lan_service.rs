@@ -225,6 +225,13 @@ pub struct LanService {
     /// Active pluggable Wasm `[NetTransport]` worker and channel bridge.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     net_transport: Option<NetTransportRuntime>,
+    /// Declared `[NetTransport]` metadata remembered even if loading failed,
+    /// so Copy Address never falls back to exposing the host's local LAN IP.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    declared_transport: Option<crate::assets::mod_definition::NetTransportDecl>,
+    /// Sanitized load error when a declared `[NetTransport]` failed to start.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    transport_load_error: Option<String>,
     /// VERA-only: who the host kicked and may not rejoin yet.
     kept_out: Vec<KeptOut>,
     /// A direct spawn launch (docs/en/spawn.md): the launcher admitted the
@@ -329,6 +336,10 @@ impl LanService {
             last_mod_mismatch_announced: None,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             net_transport: None,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            declared_transport: None,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            transport_load_error: None,
             kept_out: Vec::new(),
             preadmitted: false,
             setup_generation: 0,
@@ -360,11 +371,12 @@ impl LanService {
     /// address (never falling back to the local LAN IP).
     pub fn lan_share_address(&self) -> Option<String> {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        if let Some(rt) = self.net_transport.as_ref() {
-            return rt
-                .handle
-                .share_address()
-                .or_else(|| self.transport_share_address.clone());
+        if self.has_net_transport() {
+            return self.net_transport.as_ref().and_then(|rt| {
+                rt.handle
+                    .share_address()
+                    .or_else(|| self.transport_share_address.clone())
+            });
         }
         if let Some(addr) = &self.transport_share_address {
             return Some(addr.clone());
@@ -378,17 +390,42 @@ impl LanService {
     /// active and not yet ready (never contains the share address).
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn transport_status_message(&self) -> Option<String> {
-        let rt = self.net_transport.as_ref()?;
-        match rt.handle.status() {
-            vera20k_wasm_net::NetTransportStatus::Ready { .. } => None,
-            vera20k_wasm_net::NetTransportStatus::Error(err) => {
-                Some(format!("{} error: {err}", rt.decl.name))
-            }
-            vera20k_wasm_net::NetTransportStatus::Idle
-            | vera20k_wasm_net::NetTransportStatus::Bootstrapping => {
-                Some(format!("Preparing {} address...", rt.decl.name))
-            }
+        if let Some(rt) = self.net_transport.as_ref() {
+            return match rt.handle.status() {
+                vera20k_wasm_net::NetTransportStatus::Ready { .. } => None,
+                vera20k_wasm_net::NetTransportStatus::Error(err) => Some(format!(
+                    "{} error: {}",
+                    rt.decl.name,
+                    sanitize_transport_status(&err)
+                )),
+                vera20k_wasm_net::NetTransportStatus::Idle
+                | vera20k_wasm_net::NetTransportStatus::Bootstrapping => {
+                    Some(format!("Preparing {} address...", rt.decl.name))
+                }
+            };
         }
+        let decl = self.declared_transport.as_ref()?;
+        let err = self
+            .transport_load_error
+            .as_deref()
+            .unwrap_or("transport failed to load");
+        Some(format!(
+            "{} error: {}",
+            decl.name,
+            sanitize_transport_status(err)
+        ))
+    }
+
+    /// Records a declared `[NetTransport]` whose module failed to load so
+    /// stream-safe Copy Address never falls back to the local LAN IP.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn note_transport_load_error(
+        &mut self,
+        decl: crate::assets::mod_definition::NetTransportDecl,
+        error: String,
+    ) {
+        self.declared_transport = Some(decl);
+        self.transport_load_error = Some(sanitize_transport_status(&error));
     }
 
     /// Sets or clears the active `[NetTransport]` mod's share address.
@@ -415,6 +452,8 @@ impl LanService {
         if let Some(transport) = self.transport.as_mut() {
             transport.attach_virtual_bridge(bridge);
         }
+        self.declared_transport = Some(decl.clone());
+        self.transport_load_error = None;
         self.net_transport = Some(NetTransportRuntime {
             decl,
             handle,
@@ -443,12 +482,15 @@ impl LanService {
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn has_net_transport(&self) -> bool {
-        self.net_transport.is_some()
+        self.net_transport.is_some() || self.declared_transport.is_some()
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn net_transport_decl(&self) -> Option<&crate::assets::mod_definition::NetTransportDecl> {
-        self.net_transport.as_ref().map(|rt| &rt.decl)
+        self.net_transport
+            .as_ref()
+            .map(|rt| &rt.decl)
+            .or(self.declared_transport.as_ref())
     }
 
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -509,12 +551,13 @@ impl LanService {
                     rt.decl.name
                 ));
             }
-        } else if let vera20k_wasm_net::NetTransportStatus::Error(err) = rt.handle.status()
-            && rt.last_error_announced.as_deref() != Some(err.as_str())
-        {
-            rt.last_error_announced = Some(err.clone());
-            rt.pending_notices
-                .push_back(format!("{} error: {err}", rt.decl.name));
+        } else if let vera20k_wasm_net::NetTransportStatus::Error(err) = rt.handle.status() {
+            let safe = sanitize_transport_status(&err);
+            if rt.last_error_announced.as_deref() != Some(safe.as_str()) {
+                rt.last_error_announced = Some(safe.clone());
+                rt.pending_notices
+                    .push_back(format!("{} error: {safe}", rt.decl.name));
+            }
         }
     }
 
@@ -2432,6 +2475,23 @@ fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
         return None;
     }
     Some(Ipv4Addr::from(address | hosts))
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn sanitize_transport_status(raw: &str) -> String {
+    const MAX_STATUS_CHARS: usize = 160;
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() <= MAX_STATUS_CHARS {
+        trimmed.to_owned()
+    } else {
+        let mut out: String = trimmed.chars().take(MAX_STATUS_CHARS).collect();
+        out.push_str("...");
+        out
+    }
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

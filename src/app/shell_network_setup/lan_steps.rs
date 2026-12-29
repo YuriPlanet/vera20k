@@ -42,12 +42,28 @@ impl std::fmt::Display for LanAgreementMismatchNotice {
 impl std::error::Error for LanAgreementMismatchNotice {}
 
 /// Compare the host's Multi-Mod load order against the local Multi-Mod stack
-/// and return a clear room-chat system notice when they differ.
+/// and return a clear room-chat system notice when they differ (called only
+/// after `MultiplayerAgreement` itself has already failed).
 pub fn mod_order_mismatch_message(
     host_order: Option<&[String]>,
     local_order: &[String],
 ) -> Option<String> {
-    let host = host_order.unwrap_or(&[]);
+    let fmt_list = |list: &[String]| -> String {
+        if list.is_empty() {
+            "none".to_owned()
+        } else {
+            list.join(" -> ")
+        }
+    };
+    let Some(host) = host_order else {
+        if local_order.is_empty() {
+            return None;
+        }
+        return Some(format!(
+            "Your Multi-Mod stack differs from the host's mod setup. Yours: {}.",
+            fmt_list(local_order),
+        ));
+    };
     if host.len() == local_order.len()
         && host
             .iter()
@@ -56,13 +72,6 @@ pub fn mod_order_mismatch_message(
     {
         return None;
     }
-    let fmt_list = |list: &[String]| -> String {
-        if list.is_empty() {
-            "none".to_owned()
-        } else {
-            list.join(" -> ")
-        }
-    };
     let mut host_sorted: Vec<String> = host.iter().map(|s| s.to_ascii_lowercase()).collect();
     let mut local_sorted: Vec<String> = local_order.iter().map(|s| s.to_ascii_lowercase()).collect();
     host_sorted.sort();
@@ -609,29 +618,37 @@ mod mod_order_notice_tests {
 
     #[test]
     fn matching_order_is_case_insensitive_and_silent() {
-        let host = vec!["dogs-of-war".into(), "Tailcat".into()];
-        let local = vec!["Dogs-Of-War".into(), "tailcat".into()];
+        let host = vec!["mod-a".into(), "OverlayNet".into()];
+        let local = vec!["Mod-A".into(), "overlaynet".into()];
         assert_eq!(mod_order_mismatch_message(Some(&host), &local), None);
         assert_eq!(mod_order_mismatch_message(None, &[]), None);
     }
 
     #[test]
     fn swapped_order_reports_load_order_mismatch() {
-        let host = vec!["dogs-of-war".into(), "deezire20K".into(), "tailcat".into()];
-        let local = vec!["deezire20K".into(), "dogs-of-war".into(), "tailcat".into()];
+        let host = vec!["mod-a".into(), "mod-b".into(), "overlay".into()];
+        let local = vec!["mod-b".into(), "mod-a".into(), "overlay".into()];
         let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
         assert!(msg.contains("Mod load order differs from host"));
-        assert!(msg.contains("Host: dogs-of-war -> deezire20K -> tailcat"));
-        assert!(msg.contains("Yours: deezire20K -> dogs-of-war -> tailcat"));
+        assert!(msg.contains("Host: mod-a -> mod-b -> overlay"));
+        assert!(msg.contains("Yours: mod-b -> mod-a -> overlay"));
     }
 
     #[test]
     fn different_mod_set_reports_enabled_mods_differ() {
-        let host = vec!["dogs-of-war".into(), "tailcat".into()];
-        let local = vec!["tailcat".into()];
+        let host = vec!["mod-a".into(), "overlay".into()];
+        let local = vec!["overlay".into()];
         let msg = mod_order_mismatch_message(Some(&host), &local).unwrap();
         assert!(msg.contains("Enabled mods differ from host"));
-        assert!(msg.contains("Host: dogs-of-war -> tailcat"));
-        assert!(msg.contains("Yours: tailcat"));
+        assert!(msg.contains("Host: mod-a -> overlay"));
+        assert!(msg.contains("Yours: overlay"));
+    }
+
+    #[test]
+    fn single_mod_host_vs_multimod_guest_does_not_claim_host_none() {
+        let local = vec!["mod-a".into(), "overlay".into()];
+        let msg = mod_order_mismatch_message(None, &local).unwrap();
+        assert!(msg.contains("Your Multi-Mod stack differs from the host's mod setup"));
+        assert!(!msg.contains("Host: none"));
     }
 }

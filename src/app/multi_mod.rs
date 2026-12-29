@@ -1251,13 +1251,44 @@ fn stage_stack(
     // 3. Stage general files & subdirectories in load order.
     let mut name_index: HashMap<PathBuf, PathBuf> = HashMap::new();
     for (mod_idx, source) in sources.iter().enumerate() {
-        // Pure `[NetTransport]` mods (no gameplay loading declarations or Wasm
-        // gameplay modules) only contribute their declared transport `.wasm`
-        // file so dev `src/`/`scripts/` folders never pollute `mod_files` digests.
+        // Pure `[NetTransport]` mods (no gameplay loading declarations, no Wasm
+        // gameplay modules, and no loose gameplay files like `.ini`/`.mix`)
+        // only contribute their declared transport `.wasm` file so dev
+        // `src/`/`scripts/` folders never pollute `mod_files` digests.
+        let has_loose_gameplay_file = source
+            .definition
+            .net_transport
+            .as_ref()
+            .is_some_and(|transport| {
+                case_insensitive_path::native_listing(&source.dir)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .any(|entry| {
+                        if !file_system::is_file(&entry) {
+                            return false;
+                        }
+                        let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+                            return false;
+                        };
+                        if left_by_a_system(name)
+                            || name.eq_ignore_ascii_case(&transport.module)
+                            || crate::app::mod_files::uncompared(name)
+                        {
+                            return false;
+                        }
+                        let lower = name.to_ascii_lowercase();
+                        !matches!(
+                            lower.rsplit_once('.').map(|(_, ext)| ext),
+                            Some("md" | "txt" | "pdf" | "png" | "jpg" | "jpeg" | "webp" | "ico")
+                        ) && lower != "license"
+                            && lower != ".gitignore"
+                    })
+            });
         let is_pure_net_transport = source.definition.net_transport.is_some()
             && !source.definition.declares_loading()
             && !rules_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
-            && !ui_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx);
+            && !ui_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
+            && !has_loose_gameplay_file;
         if is_pure_net_transport
             && let Some(transport) = source.definition.net_transport.as_ref()
         {

@@ -429,17 +429,16 @@ impl SocketSet {
     }
 
     fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
-        if is_virtual_net_addr(endpoint) {
+        if is_virtual_net_addr(endpoint)
+            && let Some(bridge) = self.virtual_bridge.as_ref()
+        {
             let SocketAddr::V4(v4) = endpoint else {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             };
-            let Some(bridge) = self.virtual_bridge.as_ref() else {
-                return Err(io::Error::new(
-                    io::ErrorKind::NetworkUnreachable,
-                    "no virtual network transport is attached",
-                ));
-            };
-            let src_port = self.local_addr().map(|addr| addr.port()).unwrap_or(DEFAULT_LAN_PORT);
+            let src_port = self
+                .local_addr()
+                .map(|addr| addr.port())
+                .unwrap_or(DEFAULT_LAN_PORT);
             let packet = VirtualPacket {
                 peer: *v4.ip(),
                 src_port,
@@ -453,7 +452,7 @@ impl SocketSet {
     }
 
     fn take_error_for(&self, endpoint: SocketAddr) -> io::Result<Option<io::Error>> {
-        if is_virtual_net_addr(endpoint) {
+        if is_virtual_net_addr(endpoint) && self.virtual_bridge.is_some() {
             return Ok(None);
         }
         match self.socket_for(endpoint) {
@@ -3164,5 +3163,12 @@ mod close_tests {
         assert_eq!(pkt.dst_port, DEFAULT_LAN_PORT);
         assert_eq!(pkt.payload, b"ping");
         wire.detach_virtual_bridge();
+        // Without a virtual bridge attached, 10.200.0.0/16 must fall through to OS UDP
+        // rather than failing with NetworkUnreachable.
+        let err = wire.lock().primary.send_to(b"os", peer);
+        assert!(
+            !matches!(&err, Err(e) if e.kind() == io::ErrorKind::NetworkUnreachable),
+            "detached 10.200.0.0/16 must not be rejected as virtual: {err:?}"
+        );
     }
 }
