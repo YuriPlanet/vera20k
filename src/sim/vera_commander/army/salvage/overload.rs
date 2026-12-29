@@ -16,7 +16,7 @@ fn viable_shot(
     a: &Own,
     b: &Own,
     pursue: bool,
-) -> Option<crate::sim::commander_bridge::FriendlyShot> {
+) -> Option<(i32, i32)> {
     if a.id == b.id || b.airborne {
         return None;
     }
@@ -37,13 +37,15 @@ fn viable_shot(
         return None;
     }
     let shot = crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor)?;
-    if shot.damage <= 0 || !shot.covers(sim, b.id) {
-        return None;
-    }
+    // Keep a shielded pair available, but never credit damage until
+    // the shot can land. A pursuing helper may still be out of range.
+    let damage = if b.invulnerable { 0 } else {
+        shot.ground_damage(sim, rules, a.id, b.id)?
+    };
     let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
-    (d >= i64::from(shot.min_range.max(0)).pow(2)
-        && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2)))
-    .then_some(shot)
+    let in_range = shot.range < 0 || d <= i64::from(shot.range).pow(2);
+    (d >= i64::from(shot.min_range.max(0)).pow(2) && (pursue || in_range))
+        .then_some((shot.spread_sq, if in_range { damage } else { 0 }))
 }
 
 pub(super) fn resolve(
@@ -141,7 +143,7 @@ pub(super) fn resolve(
             {
                 continue;
             }
-            let Some((target, shot)) = targets
+            let Some((target, (_, amount))) = targets
                 .iter()
                 .copied()
                 .filter_map(|b| Some((b, viable_shot(sim, rules, profiles, actor, b, captive)?)))
@@ -154,7 +156,7 @@ pub(super) fn resolve(
                     active.insert(b.id);
                 })
                 .filter(|(b, shot)| {
-                    let spread = shot.spread_sq;
+                    let spread = shot.0;
                     !occupied.contains(&b.cell)
                         && !b.invulnerable
                         && (spread == 0
@@ -168,7 +170,7 @@ pub(super) fn resolve(
                 continue;
             };
             let damage = committed.entry(target.id).or_default();
-            *damage = damage.saturating_add(shot.damage);
+            *damage = damage.saturating_add(amount);
             if sim.entities().attack_target_of(actor.id)
                 != Some(TargetKind::Cell(target.cell.0, target.cell.1))
             {

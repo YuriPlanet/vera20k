@@ -1672,23 +1672,21 @@ pub fn can_pay_for_repair(
     })
 }
 
-pub struct FriendlyShot {
+pub struct FriendlyShot<'a> {
     pub sonic: bool,
     pub raw: i32,
     pub damage: i32,
     pub spread_sq: i32,
-    spread_leptons: i64,
+    warhead: &'a crate::rules::warhead_type::WarheadType,
     pub min_range: i32,
     pub range: i32,
 }
 
-impl FriendlyShot {
+impl FriendlyShot<'_> {
     /// Forced fire aims at the cell, not the object. Use the same impact
     /// coordinates and distance cutoff as the ground damage receiver.
-    pub fn covers(&self, sim: &Simulation, id: u64) -> bool {
-        let Some((unit, status)) = sim.entities().get_with_status(id) else {
-            return false;
-        };
+    pub fn ground_damage(&self, sim: &Simulation, rules: &RuleSet, source: u64, id: u64) -> Option<i32> {
+        let (unit, status) = sim.entities().get_with_status(id)?;
         let terrain = sim.map.resolved_terrain.as_ref();
         let aim = crate::sim::projectile::cell_target_coord(
             terrain, unit.position.rx(), unit.position.ry(),
@@ -1697,19 +1695,35 @@ impl FriendlyShot {
         let distance = crate::util::native_x87::distance_3d_leptons(
             [aim.x, aim.y, aim.z], [at.x, at.y, at.z],
         );
-        i64::from(distance) <= self.spread_leptons
+        let wh = self.warhead;
+        let target = sim.interner().object_type(unit.type_ref(), rules)?;
+        let shooter = sim.entities().get(source)?;
+        if target.immune || unit.effect_unkillable()
+            || (target.type_immune && unit.owner() == shooter.owner()
+                && unit.type_ref() == shooter.type_ref())
+            || i64::from(distance) > crate::sim::combat::cell_spread::splash_threshold_leptons(wh.cell_spread_f64)
+        {
+            return None;
+        }
+        // A never-fired weapon need not have an interned warhead yet.
+        let amount = crate::sim::combat::damage::kernel::apply_warhead_damage(
+            self.raw, wh.cell_spread_f64, wh.percent_at_max_f64,
+            wh.interaction(target.armor_id()).multiplier(), distance,
+            sim.session().no_damage(), rules.combat_damage.max_damage,
+        );
+        (amount > 0).then_some(amount)
     }
 }
 
 /// Use the actual weapon selected for the ground cell. A secondary
 /// weapon that can damage the captive might not fire on a cell order.
-pub fn friendly_shot(
+pub fn friendly_shot<'a>(
     sim: &Simulation,
-    rules: &RuleSet,
+    rules: &'a RuleSet,
     id: u64,
     cell: (u16, u16),
     armor: usize,
-) -> Option<FriendlyShot> {
+) -> Option<FriendlyShot<'a>> {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let entities = sim.entities();
     let Some(actor) = entities.get(id) else {
@@ -1752,7 +1766,7 @@ pub fn friendly_shot(
         sonic: wh.sonic,
         raw: w.damage,
         damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
-        spread_leptons: crate::sim::combat::cell_spread::splash_threshold_leptons(wh.cell_spread_f64),
+        warhead: wh,
         spread_sq: { let radius=wh.cell_spread_f64.max(0.0); (radius*radius).floor() as i32 },
         min_range: w.minimum_range_leptons,
         range: w.range_leptons,
