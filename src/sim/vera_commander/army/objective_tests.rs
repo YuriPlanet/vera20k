@@ -16,11 +16,11 @@ impl Field {
         let rules = RuleSet::from_ini(&clear_ground_ini(
             "[Countries]\n0=Americans\n1=Russians\n\
              [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Warheads]\n0=AP\n1=HardOnly\n[HardOnly]\nVerses=0%,0%,0%,0%,0%,100%,0%,0%,0%,0%,0%\n[HardGun]\nDamage=60\nROF=40\nRange=5\nWarhead=HardOnly\nProjectile=SHELL\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
              [Gun]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=SHELL\n[SHELL]\nAG=yes\n\
              [Flak]\nDamage=60\nROF=40\nRange=5\nWarhead=AP\nProjectile=AA\n[AA]\nAA=yes\nAG=no\n\
              [Arty]\nDamage=90\nROF=100\nRange=12\nMinimumRange=5\nWarhead=AP\nProjectile=SHELL\n\
-             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n5=LAUNCHER\n6=SCREEN\n7=SWITCH\n8=SWAP\n\
+             [VehicleTypes]\n0=TANK\n1=SCOUT\n2=MINER\n3=SCHP\n4=ARTYTRUCK\n5=LAUNCHER\n6=SCREEN\n7=SWITCH\n8=SWAP\n9=PLATED\n[PLATED]\nStrength=300\nCost=900\nSpeed=7\nArmor=heavy\nPrimary=Gun\n\
              [SWITCH]\nStrength=200\nSpeed=5\nGunner=yes\nPassengers=1\nTurretCount=2\nWeaponCount=2\nWeapon1=Gun\nWeapon2=Arty\n\
              [SWAP]\nStrength=200\nSpeed=5\nGunner=yes\nPassengers=1\nTurretCount=2\nWeaponCount=2\nWeapon1=Arty\nWeapon2=Gun\n\
              [LAUNCHER]\nStrength=600\nCost=1500\nSpeed=5\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Arty\n\
@@ -31,7 +31,7 @@ impl Field {
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
              [InfantryTypes]\n0=RIFLE\n[RIFLE]\nIFVMode=1\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
-             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
+             [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n6=SENTRY\n[SENTRY]\nIsBaseDefense=yes\nStrength=500\nCost=1000\nPrimary=HardGun\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
              [PLANT]\nStrength=600\nCost=600\nPower=100\n\
@@ -413,8 +413,10 @@ fn escorts_stay_with_the_launcher_and_engage_a_rusher() {
             &mut state, &mut orders, &group);
         escorts::advance(&f.sim, &view, &f.profiles, &mut state, &mut orders, &group, &firing, (21, 10));
         orders.attack_move(&mut state, &group, (21,10));
-        assert!(orders.held(2) && orders.held(3) && !orders.held(4));
-        assert_eq!(state.orders[&4].kind, ATTACK_MOVE);
+        // A blocked shot at the tower must not release the third guard
+        // to attack-move into the tower. The rusher can still be hit.
+        assert!(orders.held(2) && orders.held(3) && orders.held(4));
+        assert!(!state.orders.contains_key(&4));
         if rush { assert_eq!(state.orders[&2].target, 56); }
         else { assert!(!state.orders.contains_key(&2)); }
     }
@@ -1296,6 +1298,45 @@ fn a_screen_never_enters_tower_range_while_the_gun_bombards() {
     for guard in [81, 82] {
         assert!(orders.held(guard));
         assert!(!state.orders.contains_key(&guard));
+    }
+}
+
+#[test]
+fn only_the_gun_moves_up_to_range_against_a_tower() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    let tower = f.sim.spawn_object("SENTRY", "Russians", 24, 10, 0, &f.rules).unwrap();
+    let (mut view, mut state) = f.wave(vec![f.enemy(tower, "SENTRY", (24, 10), 500)]);
+    let plated = |id| Own { type_id: f.key("PLATED"), ..f.tank(id) };
+    let sentry = f.profiles.get(f.key("SENTRY")).unwrap();
+    assert_eq!(sentry.rate_vs(f.profiles.get(gun.type_id).unwrap()), 0);
+    assert!(sentry.rate_vs(f.profiles.get(f.key("PLATED")).unwrap()) > 0);
+    view.own = vec![gun, plated(80), plated(81), plated(82)];
+    state.wave = vec![id, 80, 81, 82];
+    let orders = f.decide(&view, &mut state);
+    assert_eq!(state.orders[&id].kind, MOVE);
+    assert_eq!(decode_cell_key(state.orders[&id].target), (12, 10));
+    for guard in [80, 81, 82] {
+        assert!(orders.held(guard));
+        assert!(!state.orders.contains_key(&guard));
+    }
+}
+
+#[test]
+fn a_blind_spot_at_a_tower_never_releases_the_escort_to_charge() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    let tower = f.sim.spawn_object("SENTRY", "Russians", 13, 10, 0, &f.rules).unwrap();
+    let (mut view, mut state) = f.wave(vec![f.enemy(tower, "SENTRY", (13, 10), 500)]);
+    view.own = vec![gun, Own { type_id: f.key("PLATED"), ..f.tank(80) }];
+    state.wave = vec![id, 80];
+    let orders = f.decide(&view, &mut state);
+    for actor in [id, 80] {
+        assert!(orders.held(actor));
+        assert_eq!(state.orders[&actor].kind, MOVE);
+        assert!(distance_sq(decode_cell_key(state.orders[&actor].target), (13, 10)) > 25);
     }
 }
 

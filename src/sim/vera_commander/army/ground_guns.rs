@@ -55,7 +55,7 @@ impl FixedFire {
         if !self.covers(u.cell) {
             return None;
         }
-        step(sim, profiles, orders, u, gun, 0, &self.0, true)
+        step(sim, profiles, orders, u, gun, 0, &self.0, Step::Withdraw)
     }
 }
 
@@ -99,6 +99,13 @@ fn exposure(at: Cell, threats: &[Threat]) -> i32 {
         .sum()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Advance,
+    Withdraw,
+    Reposition,
+}
+
 // Take a short, reachable step. A retreat must reduce exposure, and a
 // forward step must not open fire for a new defender. Prefer a firing
 // position over a longer withdrawal that also loses our own shot.
@@ -114,7 +121,7 @@ fn step(
     target: Cell,
     range: i32,
     threats: &[Threat],
-    retreat: bool,
+    movement: Step,
 ) -> Option<Cell> {
     let reach = reach_of(sim, profiles, unit)?;
     let map = sim.zone_grid()?.map_for(reach.zone())?;
@@ -142,7 +149,7 @@ fn step(
             let d = distance_sq(cell, target);
             // With equal reach there is no safe firing ring. Permit just
             // the final step into a duel, never into overlapping fire.
-            let duel = !retreat
+            let duel = movement == Step::Advance
                 && ready
                 && risk > 0
                 && d <= range.saturating_pow(2)
@@ -150,8 +157,13 @@ fn step(
                     (t.at == target && t.range <= range)
                         || distance_sq(cell, t.at) > t.range.saturating_pow(2)
                 });
-            if (retreat && risk >= start) || (!retreat && ((!duel && risk != 0) || d >= gap)) {
-                continue;
+            match movement {
+                Step::Withdraw if risk >= start => continue,
+                Step::Advance if (!duel && risk != 0) || d >= gap => continue,
+                Step::Reposition if risk != 0 || d <= gap || d > range.saturating_pow(2) => {
+                    continue;
+                }
+                _ => {}
             }
             if !reach.stands(map, x, y)
                 || orders.blocks_ground_cell(cell, false)
@@ -159,9 +171,13 @@ fn step(
             {
                 continue;
             }
-            let margin = d.saturating_sub(range.saturating_pow(2)).max(0);
+            let margin = if movement == Step::Reposition {
+                range.saturating_pow(2) - d
+            } else {
+                d.saturating_sub(range.saturating_pow(2)).max(0)
+            };
             let key = (
-                if !retreat && margin > 0 {
+                if movement == Step::Advance && margin > 0 {
                     i32::MAX
                 } else {
                     risk
@@ -196,12 +212,13 @@ pub(super) fn direct(
     use tactics::Siege;
     let mut threats = Vec::new();
     let mut incoming = None;
+    let mut interceptor = None;
     // A threat wins even when it is a building. Otherwise choose a unit,
     // then the shortest distance, with the stable ID breaking ties.
     type Priority = (bool, bool, i32, u64);
     let mut shot: Option<(Priority, &Seen, FireError, bool)> = None;
     let mut next = None;
-    let mut blocked = false;
+    let mut blocked = None;
     let mut covered = false;
     let mut fixed = false;
     let range = gun.ground_range;
@@ -243,7 +260,6 @@ pub(super) fn direct(
                 FireError::Illegal | FireError::Cant | FireError::Cloaked
             );
             if active || riders > 0 {
-                fixed |= e.kind.building() && d <= near;
                 threats.push(Threat {
                     at: e.cell,
                     range: if active { their_range } else { riders },
@@ -251,18 +267,32 @@ pub(super) fn direct(
             }
             danger = (riders > 0 && d <= riders.saturating_pow(2))
                 || (active && tactics::in_firing_position(sim, rules, e.id, unit.id));
-            if danger && incoming.is_none_or(|old| (d, e.cell, e.kind.building()) < old) {
-                incoming = Some((d, e.cell, e.kind.building()));
+            if danger {
+                let key = (d, e.cell);
+                if incoming.is_none_or(|old| key < old) {
+                    incoming = Some(key);
+                }
+                if !e.kind.building() && interceptor.is_none_or(|old| key < old) {
+                    interceptor = Some(key);
+                }
             }
         }
         if e.invulnerable || d > near || gun.rate_vs(p) <= 0 {
             continue;
         }
-        fixed |= e.kind.building() && (occupied || their_range > 0);
+        // The escort can wear different armor. A tower that cannot hurt
+        // this gun can still kill a tank ordered past it.
+        let emplacement = e.kind.building() && (occupied || p.ground_range > 0);
+        fixed |= emplacement;
         let err = sim.selected_weapon_fire_error(rules, unit.id, TargetKind::Entity(e.id), true);
         let in_position = tactics::in_firing_position(sim, rules, unit.id, e.id);
         if !in_position {
-            blocked |= occupied && d <= range.saturating_pow(2);
+            if emplacement
+                && d <= range.saturating_pow(2)
+                && blocked.is_none_or(|old| (d, e.cell) < old)
+            {
+                blocked = Some((d, e.cell));
+            }
             if d > range.saturating_pow(2)
                 && goal.is_some_and(|goal| forward(unit.cell, goal, e.cell))
                 && orders.needs_fire(e)
@@ -297,23 +327,28 @@ pub(super) fn direct(
     }
     // A ready gun gets the first shot. During rearm, or when the threatening
     // unit cannot be hit, use that time to get behind the screen.
-    if let Some((_, at, stationary)) = incoming
+    if let Some((_, at)) = incoming
         && shot.is_none_or(|(key, _, err, _)| key.0 || err == FireError::Rearm)
-        && let Some(cell) = step(sim, profiles, orders, unit, at, range, &threats, true)
+        && let Some(cell) = step(
+            sim,
+            profiles,
+            orders,
+            unit,
+            at,
+            range,
+            &threats,
+            Step::Withdraw,
+        )
     {
         orders.move_to_exact(state, unit, cell);
         orders.hold(unit.id);
-        return Some(if stationary {
-            Siege::Bombarding
-        } else {
-            Siege::Screen(at)
-        });
+        return Some(interceptor.map_or(Siege::Bombarding, |(_, at)| Siege::Screen(at)));
     }
     if let Some((_, enemy, _, occupied)) = shot {
         orders.attack(state, &[unit], enemy);
         tactics::record_siege_damage(sim, profiles, orders, unit, gun, enemy);
         orders.hold(unit.id);
-        return Some(if let Some((_, at, false)) = incoming {
+        return Some(if let Some((_, at)) = interceptor {
             Siege::Screen(at)
         } else if fixed || occupied {
             Siege::Bombarding
@@ -324,6 +359,8 @@ pub(super) fn direct(
     // An explicit attack can chase after a contact leaves range. Drop
     // it without reserving the gun against a fresh alarm or march.
     if goal.is_none()
+        && blocked.is_none()
+        && incoming.is_none()
         && !covered
         && state
             .orders
@@ -335,14 +372,45 @@ pub(super) fn direct(
     }
     // Inside the minimum range, wait behind cover if no reachable
     // withdrawal tile exists. Never send the escort in as a substitute.
-    if blocked || (incoming.is_some() && shot.is_none()) {
-        covered = true;
+    if let Some((_, at)) = blocked
+        && incoming.is_none()
+        && !covered
+        && let Some(cell) = step(
+            sim,
+            profiles,
+            orders,
+            unit,
+            at,
+            range,
+            &threats,
+            Step::Reposition,
+        )
+    {
+        orders.move_to_exact(state, unit, cell);
+        orders.hold(unit.id);
+        return Some(Siege::Bombarding);
     }
+    covered |= blocked.is_some() || incoming.is_some();
     if !covered && let Some((_, at)) = next {
-        if let Some(cell) = step(sim, profiles, orders, unit, at, range, &threats, false) {
+        if let Some(cell) = step(
+            sim,
+            profiles,
+            orders,
+            unit,
+            at,
+            range,
+            &threats,
+            Step::Advance,
+        ) {
             orders.move_to_exact(state, unit, cell);
             orders.hold(unit.id);
-            return Some(Siege::Approach);
+            // Approach a fixed position with the gun. Do not release a
+            // third of its screen to march past it into the defenders.
+            return Some(if fixed {
+                Siege::Bombarding
+            } else {
+                Siege::Approach
+            });
         }
         covered = true;
     }
