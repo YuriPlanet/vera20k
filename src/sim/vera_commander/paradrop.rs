@@ -183,6 +183,43 @@ fn enemy_target(
             .iter()
             .filter(|(_, object)| !object.lost && view.enemies.contains(&object.owner))
     };
+    let exposed = |cell| {
+        let mut escort = 0_i64;
+        for (_, other) in known() {
+            let Some(profile) = profiles.get(other.type_id) else {
+                continue;
+            };
+            let d = distance_sq(other.cell, cell);
+            if profile.hits_air() && (d <= CLEAR_CELLS * CLEAR_CELLS
+                || openings && d <= profile.air_range.clamp(0, 64).pow(2)) {
+                return None;
+            }
+            if openings && profile.occupy_fire && !other.cargo.is_empty()
+                && d <= CLEAR_CELLS * CLEAR_CELLS
+            {
+                return None;
+            }
+            if other.building
+                && (profile.kind == Kind::Defense || openings && profile.hits_ground())
+                && i64::from(d)
+                    <= i64::from(profile.ground_range.max(0))
+                        .saturating_add(1)
+                        .saturating_pow(2)
+            {
+                return None;
+            }
+            if !other.building
+                && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
+                && d <= ESCORT_CELLS * ESCORT_CELLS
+            {
+                escort += i64::from(profile.cost);
+            }
+        }
+        if escort >= ESCORT_WORTH {
+            return None;
+        }
+        Some(escort)
+    };
     // Behind the enemy's lines, beside its attack.
     if army.mode == Mode::Advance
         && let Some(target) = army.target
@@ -200,7 +237,10 @@ fn enemy_target(
                     .get(other.type_id)
                     .is_some_and(|profile| profile.hits_air())
         });
-        if near && air_clear {
+        if near && air_clear && (!openings || (view.enemies.contains(&object.owner)
+            && profiles.get(object.type_id).is_some_and(|p| !p.naval)
+            && exposed(object.cell).is_some()))
+        {
             return Some((object.cell, "behind the enemy lines its attack hits"));
         }
     }
@@ -218,40 +258,7 @@ fn enemy_target(
             }
         })
         .filter_map(|(&id, target)| {
-            let mut escort = 0_i64;
-            for (_, other) in known() {
-                let Some(profile) = profiles.get(other.type_id) else {
-                    continue;
-                };
-                let d = distance_sq(other.cell, target.cell);
-                if profile.hits_air() && (d <= CLEAR_CELLS * CLEAR_CELLS
-                    || openings && d <= profile.air_range.clamp(0, 64).pow(2)) {
-                    return None;
-                }
-                if openings && profile.occupy_fire && !other.cargo.is_empty()
-                    && d <= CLEAR_CELLS * CLEAR_CELLS
-                {
-                    return None;
-                }
-                if other.building
-                    && profile.kind == Kind::Defense
-                    && i64::from(d)
-                        <= i64::from(profile.ground_range.max(0))
-                            .saturating_add(1)
-                            .saturating_pow(2)
-                {
-                    return None;
-                }
-                if !other.building
-                    && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
-                    && d <= ESCORT_CELLS * ESCORT_CELLS
-                {
-                    escort += i64::from(profile.cost);
-                }
-            }
-            if escort >= ESCORT_WORTH {
-                return None;
-            }
+            let escort = exposed(target.cell)?;
             let value = if openings {
                 let p = profiles.get(target.type_id)?;
                 i64::from(p.cost.max(1)) + if p.construction_yard { 1000 } else { 0 }
