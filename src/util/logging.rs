@@ -48,8 +48,11 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 static PANIC_ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Only the first panic writes the retail-compatible root `except.txt`.
 static FIRST_PANIC_CLAIMED: AtomicBool = AtomicBool::new(false);
-/// Held for the lifetime of the process once the main game takes `ra2.lock`.
-static LOG_INSTANCE_LOCK: OnceLock<crate::util::single_instance::LogLock> = OnceLock::new();
+/// Held by the main game once it takes `ra2.lock`; cleared before a restart
+/// spawns the next copy.
+static LOG_INSTANCE_LOCK: Mutex<Option<crate::util::single_instance::LogLock>> = Mutex::new(None);
+/// The active file writer, stopped before a restart releases the lock.
+static FILE_WRITER: OnceLock<Arc<LineWriter>> = OnceLock::new();
 /// The file [`init_file_logger`] opened, for messages that point the player
 /// at it.
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
@@ -89,10 +92,11 @@ pub fn init_file_logger(
     };
     log_dir.push("logs");
     fs::create_dir_all(&log_dir)?;
+    let log_dir = canonical_log_dir(&log_dir).unwrap_or(log_dir);
 
     if take_instance_lock {
         let lock = crate::util::single_instance::acquire_log_lock(&log_dir)?;
-        if LOG_INSTANCE_LOCK.set(lock).is_err() {
+        if hold_instance_lock(lock).is_err() {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "VERA20k is already running",
@@ -164,7 +168,7 @@ pub fn init_file_logger(
 
     // Suppress wgpu_hal's per-frame "Suboptimal present" warnings which
     // flood the log (~100K+ lines per session on AMD Vulkan).
-    install("info,wgpu_hal=error", Destination::File(writer))
+    install("info,wgpu_hal=error", Destination::File(Arc::new(writer)))
         .map_err(|error| io::Error::other(error.to_string()))?;
 
     let _ = LOG_FILE.set(log_path.clone());
@@ -173,6 +177,72 @@ pub fn init_file_logger(
     }
     crate::util::crash::breadcrumb("startup/logging_ready", 0);
     Ok(log_path)
+}
+
+/// Put a freshly acquired lock under the process-wide gate.
+fn hold_instance_lock(lock: crate::util::single_instance::LogLock) -> io::Result<()> {
+    let mut held = LOG_INSTANCE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "VERA20k is already running",
+        ));
+    }
+    *held = Some(lock);
+    Ok(())
+}
+
+/// Stop the file writer and release `logs/ra2.lock` before the restart spawns
+/// the next copy. The old process stays alive until `finish` returns; without
+/// releasing here the child would refuse startup as a second game instance.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub fn close_file_logger_for_restart() {
+    if let Some(writer) = FILE_WRITER.get() {
+        writer.stop();
+    }
+    let mut held = LOG_INSTANCE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    drop(held.take());
+}
+
+#[cfg(windows)]
+fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
+    Ok(strip_verbatim_prefix(std::fs::canonicalize(log_dir)?))
+}
+
+/// Keep log paths as ordinary drive/UNC paths when short enough, while
+/// retaining `\\?\` for long paths that the raw Win32 directory walk needs.
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let Some(rest) = wide.strip_prefix(&[92, 92, 63, 92]) else {
+        return path;
+    };
+    let (prefix, rest): (&[u16], &[u16]) = if rest.starts_with(&[85, 78, 67, 92]) {
+        (&[92, 92], &rest[4..])
+    } else if rest.len() >= 2 && matches!(rest[0], 0x41..=0x5a | 0x61..=0x7a) && rest[1] == 58 {
+        (&[], rest)
+    } else {
+        return path;
+    };
+    let mut simplified = Vec::with_capacity(prefix.len() + rest.len());
+    simplified.extend_from_slice(prefix);
+    simplified.extend_from_slice(rest);
+    if simplified.len() < 240 {
+        PathBuf::from(OsString::from_wide(&simplified))
+    } else {
+        path
+    }
+}
+
+#[cfg(not(windows))]
+fn canonical_log_dir(log_dir: &Path) -> io::Result<PathBuf> {
+    Ok(log_dir.to_path_buf())
 }
 
 /// Only an unlocked `ra2` run is a capture harness: it gets a fresh stream
@@ -511,6 +581,9 @@ fn install(default_filter: &str, destination: Destination) -> Result<(), log::Se
         }
         return Err(error);
     }
+    if let Destination::File(writer) = &logger.destination {
+        let _ = FILE_WRITER.set(Arc::clone(writer));
+    }
     log::set_max_level(max_level);
     Ok(())
 }
@@ -540,7 +613,7 @@ enum Destination {
     /// process-wide logger's `&self` from every thread, the simulation thread
     /// included, and a file write on the caller's thread stalls whichever
     /// thread logged.
-    File(LineWriter),
+    File(Arc<LineWriter>),
     /// Browser/embedded bounded ring plus console callback.
     Memory(MemorySink),
 }
@@ -2779,5 +2852,47 @@ mod tests {
         assert_eq!(ring.bytes(), 0);
         assert_eq!(ring.line_count(), 0);
         assert!(ring.text().is_empty());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn close_file_logger_for_restart_releases_the_instance_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = crate::util::single_instance::acquire_log_lock(dir.path()).unwrap();
+        super::hold_instance_lock(first).unwrap();
+        assert!(
+            crate::util::single_instance::acquire_log_lock(dir.path()).is_err(),
+            "a second copy must still see the held lock"
+        );
+        super::close_file_logger_for_restart();
+        let second = crate::util::single_instance::acquire_log_lock(dir.path())
+            .expect("a restart child can take the lock after the parent releases it");
+        drop(second);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_log_dir_resolves_a_junction_to_plain_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("real-logs");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.path().join("linked-logs");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+        std::fs::write(target.join("probe.txt"), b"probe").unwrap();
+        assert!(
+            crate::util::file_system::regular_file(&link.join("probe.txt")).is_err(),
+            "anchored open must reject a junction parent path itself"
+        );
+        let canonical = super::canonical_log_dir(&link).unwrap();
+        assert!(!canonical.to_string_lossy().starts_with(r"\\?\"));
+        let file = crate::util::file_system::regular_file(&canonical.join("probe.txt"))
+            .expect("resolved log directory opens through plain directories");
+        assert_eq!(file.metadata().unwrap().len(), 5);
     }
 }

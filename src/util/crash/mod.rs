@@ -18,7 +18,7 @@ mod breadcrumbs;
 pub mod history;
 #[cfg(any(unix, test))]
 pub mod minidump;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "horizon")))]
 mod unix;
 #[cfg(windows)]
 mod windows;
@@ -475,6 +475,9 @@ struct Runtime {
     /// Serializes `report.txt` updates from the panic/crash path and the
     /// background system-event collector.
     report_lock: Mutex<()>,
+    /// Live system-event completion already appended to this run's report;
+    /// kept so rebuilding the report (clean exit, later refresh) keeps it.
+    live_system_events: Mutex<Option<(String, String)>>,
 }
 
 /// Result of opening the current run's logging/session state.
@@ -1088,10 +1091,29 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     let mut report = String::new();
-    let system_events = if is_plain_file(&runtime.crash_dir.join("system.txt")) {
-        "written (see system.txt)"
-    } else {
-        "pending (collected on next startup when available)"
+    let live_system_events = runtime
+        .live_system_events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let system_events = match read_text_file(&runtime.crash_dir, "system.txt") {
+        Ok(text) => {
+            if text.lines().any(|line| line.trim() == "status=ok") {
+                "written (see system.txt)"
+            } else {
+                "unavailable (see system.txt)"
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match live_system_events.as_ref() {
+                Some((collection, _)) if collection.starts_with("written") => {
+                    "written (see system.txt)"
+                }
+                Some((collection, _)) if collection.starts_with("unavailable") => "unavailable",
+                _ => "pending (collected on next startup when available)",
+            }
+        }
+        Err(_) => "unavailable (see system.txt)",
     };
     let status = match event {
         "running" => "running",
@@ -1147,6 +1169,14 @@ fn build_report(runtime: &Runtime, event: &str, dump_status: &str, panic_summary
         }
     }
     report.push_str(&format!("panic_files={}\n", panics.join(",")));
+    if let Some((collection, summary)) = &live_system_events {
+        report.push_str("system_collection=");
+        report.push_str(collection);
+        report.push('\n');
+        report.push_str("system_summary=");
+        report.push_str(summary);
+        report.push('\n');
+    }
     report
 }
 
@@ -1168,6 +1198,18 @@ fn write_report_locked(runtime: &Runtime, event: &str, dump_status: &str, panic_
     }
     let report = build_report(runtime, event, dump_status, panic_summary);
     let _ = write_plain_file(&path, report.as_bytes(), true);
+}
+
+/// Remember the live run's system-event completion fields so a later report
+/// rebuild for the same run keeps them. Call while holding `report_lock`.
+pub(crate) fn record_live_system_events(collection: &str, summary: &str) {
+    if let Some(runtime) = RUNTIME.get() {
+        let mut recorded = runtime
+            .live_system_events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *recorded = Some((collection.to_owned(), summary.to_owned()));
+    }
 }
 
 /// Run `action` while holding the current run's report lock, so a panic report
@@ -1365,7 +1407,7 @@ impl Runtime {
         // A normal exit must not leave the armed minidump template behind;
         // after this point a late fatal signal reports dump_status=unavailable.
         breadcrumb("run/clean_exit", 0);
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "horizon")))]
         unix::discard_pending_dump();
         self.write_session(true);
         // Record the clean exit in this run's report so diagnostics exported
@@ -1390,15 +1432,12 @@ impl Runtime {
 /// Numeric OS thread id for panic filenames and signal reports.
 pub fn current_tid() -> u64 {
     #[cfg(windows)]
-    {
-        return windows::current_tid();
-    }
-    #[cfg(unix)]
-    {
-        return unix::current_tid();
-    }
-    #[allow(unreachable_code)]
-    0
+    let tid = windows::current_tid();
+    #[cfg(all(unix, not(target_os = "horizon")))]
+    let tid = unix::current_tid();
+    #[cfg(not(any(windows, all(unix, not(target_os = "horizon")))))]
+    let tid = std::process::id() as u64;
+    tid
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1551,6 +1590,7 @@ fn start_in_with(
         clean_marked: AtomicBool::new(false),
         persist_lock: Mutex::new(()),
         report_lock: Mutex::new(()),
+        live_system_events: Mutex::new(None),
     };
     runtime.write_meta();
     refresh_report(&runtime, "running", "pending", "");
@@ -2033,14 +2073,14 @@ pub fn install_native_handlers(show_dialog: bool) {
     if !runtime.crash_dir_writable() {
         return;
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "horizon")))]
     {
         let _ = show_dialog;
         unix::install(&runtime.crash_dir);
     }
     #[cfg(windows)]
     windows::install(&runtime.crash_dir, show_dialog);
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(any(windows, all(unix, not(target_os = "horizon")))))]
     let _ = (runtime, show_dialog);
 }
 
@@ -3174,5 +3214,28 @@ mod tests {
         assert!(reason.contains("skipped_run_limit"));
         assert!(reason.contains("bytes budget"));
         fs::remove_dir_all(bytes_dir).unwrap();
+    }
+
+    #[test]
+    fn rebuilt_report_keeps_live_system_events_and_marks_unavailable_status() {
+        let dir = temp_log_dir("system-events-rebuild");
+        let log_path = dir.join("ra2.log");
+        let (runtime, _start) = start_in(&dir, "ra2", "ra2", &log_path, SystemTime::now());
+        write_plain_file(
+            &runtime.crash_dir.join("system.txt"),
+            b"VERA20k system events\nstatus=unavailable\nreason=access denied\n",
+            true,
+        )
+        .unwrap();
+        runtime.live_system_events.lock().unwrap().replace((
+            "unavailable reason=access denied".to_owned(),
+            "access denied".to_owned(),
+        ));
+        let report = build_report(&runtime, "clean-exit", "not-needed", "");
+        assert!(report.contains("system_events=unavailable (see system.txt)"));
+        assert!(!report.contains("system_events=written"));
+        assert!(report.contains("system_collection=unavailable reason=access denied\n"));
+        assert!(report.contains("system_summary=access denied\n"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

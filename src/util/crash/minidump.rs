@@ -36,7 +36,7 @@ const MDMP_SIGNATURE: u32 = 0x504d_444d;
 const MINIDUMP_VERSION: u32 = 0xa793;
 const MODULE_NAME_CHARS: usize = 512;
 const CONTEXT_AMD64_FULL: u32 = 0x0010_000b;
-const CONTEXT_ARM64_FULL: u32 = 0x0040_000b;
+const CONTEXT_ARM64_FULL: u32 = 0x0040_0007;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Architecture {
@@ -428,6 +428,11 @@ mod tests {
             pc: 0x1_0000_0088,
             pstate: 0x6000_0000,
         });
+        assert_eq!(
+            u32::from_le_bytes(context[0..4].try_into().unwrap()),
+            0x0040_0007,
+            "Windows SDK CONTEXT_FULL_ARM64 is Control|Integer|FloatingPoint"
+        );
         bytes[layout.context_rva as usize..layout.context_rva as usize + ARM64_CONTEXT_SIZE]
             .copy_from_slice(&context);
 

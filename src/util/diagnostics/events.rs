@@ -197,6 +197,7 @@ fn append_report_lines(crash_dir: &Path, status: &str, summary: &str) {
     let collection = status
         .strip_prefix("system_events=")
         .unwrap_or(status.as_str());
+    crate::util::crash::record_live_system_events(collection, &summary);
     let mut text = String::with_capacity(collection.len() + summary.len() + 40);
     text.push_str("system_collection=");
     text.push_str(collection);
@@ -769,6 +770,7 @@ fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
         &["qe", "System", &filter, "/f:xml", "/rd:true", "/c:200"],
         QUERY_TIMEOUT,
         4 * 1024 * 1024,
+        false,
     )?;
     if !result.success {
         let detail = result.stderr.trim();
@@ -787,9 +789,11 @@ fn query_wevtutil(query: &str) -> Result<SystemEventBatch, String> {
     Ok(SystemEventBatch {
         source: "wevtutil-xml".to_owned(),
         events,
-        truncated: false,
+        truncated: result.truncated,
         time_zone: "UTC",
-        note: None,
+        note: result
+            .truncated
+            .then(|| "wevtutil output exceeded 4 MiB; kept the newest events".to_owned()),
     })
 }
 
@@ -814,6 +818,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
         ],
         QUERY_TIMEOUT,
         4 * 1024 * 1024,
+        true,
     );
     match journal {
         Ok(result) if result.success => {
@@ -822,9 +827,11 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
             Ok(SystemEventBatch {
                 source: "journalctl-kernel".to_owned(),
                 events,
-                truncated,
+                truncated: truncated || result.truncated,
                 time_zone: "UTC",
-                note: None,
+                note: result
+                    .truncated
+                    .then(|| "journalctl output exceeded 4 MiB; kept the newest tail".to_owned()),
             })
         }
         journal_result => {
@@ -927,7 +934,7 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
         eventMessage CONTAINS[c] \"GPU\" OR eventMessage CONTAINS[c] \"Metal\" OR \
         eventMessage CONTAINS[c] \"NVRM\")";
     let args = macos_log_show_args(&utc_start, &utc_end, predicate, true);
-    let first = run_command(&program, &args, QUERY_TIMEOUT, 4 * 1024 * 1024);
+    let first = run_command(&program, &args, QUERY_TIMEOUT, 4 * 1024 * 1024, true);
     let (result, time_zone, note) = match first {
         Ok(result) if result.success => (result, "UTC", None),
         _ => {
@@ -945,7 +952,13 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
                 );
             };
             let fallback_args = macos_log_show_args(&local_start, &local_end, predicate, false);
-            let fallback = run_command(&program, &fallback_args, QUERY_TIMEOUT, 4 * 1024 * 1024)?;
+            let fallback = run_command(
+                &program,
+                &fallback_args,
+                QUERY_TIMEOUT,
+                4 * 1024 * 1024,
+                true,
+            )?;
             (
                 fallback,
                 "local",
@@ -966,12 +979,19 @@ fn query_platform(start: u64, end: u64) -> Result<SystemEventBatch, String> {
     }
     let events = filter_event_lines(&result.stdout);
     let (events, truncated) = tail_events(events, EVENT_LIMIT);
+    let output_truncated = result.truncated;
     Ok(SystemEventBatch {
         source: "macos-log-show".to_owned(),
         events,
-        truncated,
+        truncated: truncated || output_truncated,
         time_zone,
-        note,
+        note: match (note, output_truncated) {
+            (Some(note), true) => Some(format!(
+                "{note}; log show output exceeded 4 MiB; kept the newest tail"
+            )),
+            (None, true) => Some("log show output exceeded 4 MiB; kept the newest tail".to_owned()),
+            (note, false) => note,
+        },
     })
 }
 
@@ -980,6 +1000,8 @@ struct CommandOutput {
     success: bool,
     stdout: String,
     stderr: String,
+    /// The captured stdout exceeded the byte cap (head or tail was dropped).
+    truncated: bool,
 }
 
 #[cfg(windows)]
@@ -1146,14 +1168,31 @@ fn decode_command_output(bytes: &[u8]) -> String {
 fn read_capped_chunks<R: std::io::Read>(
     mut reader: R,
     limit: usize,
+    keep_tail: bool,
+    truncated: &AtomicBool,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
 ) {
     let mut total = 0usize;
     let mut buffer = [0u8; 8192];
+    let mut tail = std::collections::VecDeque::new();
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
+                if keep_tail {
+                    // Chronological platform logs keep the newest bytes: drop
+                    // from the front instead of discarding everything past the
+                    // cap and losing the events closest to the crash.
+                    if count > limit {
+                        truncated.store(true, Ordering::Relaxed);
+                    }
+                    tail.extend(buffer[..count].iter().copied());
+                    if tail.len() > limit {
+                        tail.drain(..tail.len() - limit);
+                        truncated.store(true, Ordering::Relaxed);
+                    }
+                    continue;
+                }
                 if total < limit {
                     let keep = (limit - total).min(count);
                     if sender.send(buffer[..keep].to_vec()).is_err() {
@@ -1162,6 +1201,11 @@ fn read_capped_chunks<R: std::io::Read>(
                         break;
                     }
                     total += keep;
+                    if keep < count {
+                        truncated.store(true, Ordering::Relaxed);
+                    }
+                } else if count > 0 {
+                    truncated.store(true, Ordering::Relaxed);
                 }
                 // Keep reading past the cap so a child never blocks on a full
                 // pipe while `try_wait` waits for it to exit.
@@ -1170,13 +1214,25 @@ fn read_capped_chunks<R: std::io::Read>(
             Err(_) => break,
         }
     }
+    if keep_tail {
+        let _ = sender.send(tail.into_iter().collect());
+    }
 }
 
 #[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 fn read_capped<R: std::io::Read>(reader: R, limit: usize) -> Vec<u8> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    read_capped_chunks(reader, limit, sender);
+    read_capped_chunks(reader, limit, false, &AtomicBool::new(false), sender);
     receiver.into_iter().flatten().collect()
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+fn read_capped_tail<R: std::io::Read>(reader: R, limit: usize) -> (Vec<u8>, bool) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let truncated = AtomicBool::new(false);
+    read_capped_chunks(reader, limit, true, &truncated, sender);
+    let output = receiver.into_iter().flatten().collect();
+    (output, truncated.load(Ordering::Relaxed))
 }
 
 #[cfg(windows)]
@@ -1295,6 +1351,7 @@ fn run_command(
     args: &[&str],
     timeout: Duration,
     max_bytes: usize,
+    keep_tail: bool,
 ) -> Result<CommandOutput, String> {
     use std::process::{Command, Stdio};
 
@@ -1361,11 +1418,21 @@ fn run_command(
         .ok_or_else(|| format!("{program} stderr was not captured"))?;
     let (stdout_tx, stdout_rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let (stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let stdout_truncated = std::sync::Arc::new(AtomicBool::new(false));
+    let stderr_truncated = std::sync::Arc::new(AtomicBool::new(false));
+    let stdout_flag = std::sync::Arc::clone(&stdout_truncated);
+    let stderr_flag = std::sync::Arc::clone(&stderr_truncated);
     let _stdout_reader = std::thread::spawn(move || {
-        read_capped_chunks(stdout_pipe, max_bytes, stdout_tx);
+        read_capped_chunks(stdout_pipe, max_bytes, keep_tail, &stdout_flag, stdout_tx);
     });
     let _stderr_reader = std::thread::spawn(move || {
-        read_capped_chunks(stderr_pipe, max_bytes.min(64 * 1024), stderr_tx);
+        read_capped_chunks(
+            stderr_pipe,
+            max_bytes.min(64 * 1024),
+            false,
+            &stderr_flag,
+            stderr_tx,
+        );
     });
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
@@ -1407,6 +1474,7 @@ fn run_command(
         success: status.success(),
         stdout: decode_command_output(&stdout),
         stderr: decode_command_output(&stderr),
+        truncated: stdout_truncated.load(Ordering::Relaxed),
     })
 }
 
@@ -1798,6 +1866,17 @@ mod tests {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
+    fn tail_capped_reader_keeps_the_newest_bytes_and_reports_truncation() {
+        let (output, truncated) = read_capped_tail(std::io::Cursor::new(b"0123456789"), 4);
+        assert_eq!(output, b"6789");
+        assert!(truncated);
+        let (output, truncated) = read_capped_tail(std::io::Cursor::new(b"0123456789"), 100);
+        assert_eq!(output, b"0123456789");
+        assert!(!truncated);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
     fn command_keeps_output_when_a_grandchild_holds_the_pipe() {
         let args: Vec<&str> = if cfg!(windows) {
             vec!["/C", "echo done & start /B ping -n 4 127.0.0.1"]
@@ -1806,7 +1885,7 @@ mod tests {
         };
         let program = if cfg!(windows) { "cmd" } else { "sh" };
         let started = Instant::now();
-        let output = run_command(program, &args, Duration::from_secs(5), 4096)
+        let output = run_command(program, &args, Duration::from_secs(5), 4096, false)
             .expect("direct child exits without waiting for the grandchild");
         assert!(output.stdout.contains("done"), "stdout={:?}", output.stdout);
         assert!(

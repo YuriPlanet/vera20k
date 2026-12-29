@@ -595,11 +595,13 @@ fn is_text_path(path: &Path) -> bool {
 }
 
 fn is_non_symlink_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_file() && !crate::util::file_system::is_link(&meta))
 }
 
 fn is_non_symlink_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_dir() && !crate::util::file_system::is_link(&meta))
 }
 
 fn modified_time(path: &Path) -> SystemTime {
@@ -946,7 +948,7 @@ fn collect_crash_tree(
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
+        if crate::util::file_system::is_link(&meta) {
             continue;
         }
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -996,7 +998,7 @@ fn confined_replay_path(game_root: &Path, reference: &str) -> Option<(PathBuf, S
     }
     let mut path = game_root.join("replays");
     let root_meta = std::fs::symlink_metadata(&path).ok()?;
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+    if crate::util::file_system::is_link(&root_meta) || !root_meta.is_dir() {
         return None;
     }
     let mut relative = String::from("replays");
@@ -1012,7 +1014,7 @@ fn confined_replay_path(game_root: &Path, reference: &str) -> Option<(PathBuf, S
         relative.push('/');
         relative.push_str(text);
         let meta = std::fs::symlink_metadata(&path).ok()?;
-        if meta.file_type().is_symlink() {
+        if crate::util::file_system::is_link(&meta) {
             return None;
         }
         if components.peek().is_some() {
@@ -3162,5 +3164,77 @@ relay_grant=grant-123 launch_ticket=ticket-456 token=abc123&x=1\n\
         let error = export_diagnostics(&linked_log_dir, None, ExportOptions::default())
             .expect_err("symlinked log directory must be refused");
         assert!(error.contains("symbolic link"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_skips_windows_junctions_instead_of_failing_the_package() {
+        fn junction(link: &Path, target: &Path) {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let log_dir = temp.path().join("logs");
+        let run = log_dir.join("crashes").join("real-run");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(
+            run.join("report.txt"),
+            "status=crash\nevent=native-crash\nreal report\n",
+        )
+        .unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "JUNCTION-OUTSIDE-SECRET\n").unwrap();
+        std::fs::write(
+            outside.join("report.txt"),
+            "status=crash\nevent=native-crash\nOUTSIDE-CRASH-SECRET\n",
+        )
+        .unwrap();
+        let nested_link = run.join("linked");
+        let crash_link = log_dir.join("crashes").join("outside-run");
+        junction(&nested_link, &outside);
+        junction(&crash_link, &outside);
+
+        let report = export_diagnostics(
+            &log_dir,
+            Some(&temp.path().join("out")),
+            ExportOptions {
+                include_replay: true,
+                include_dumps: true,
+            },
+        )
+        .expect("junctions inside the log tree must not fail the whole export");
+        assert!(
+            report
+                .files
+                .iter()
+                .any(|file| file == "crashes/real-run/report.txt"),
+            "real crash report missing: {:?}",
+            report.files
+        );
+        assert!(
+            !report
+                .files
+                .iter()
+                .any(|file| file.starts_with("crashes/outside-run") || file.contains("/linked/")),
+            "junction targets must not be exported: {:?}",
+            report.files
+        );
+        for file in &report.files {
+            let bytes = archive_bytes(&report.exported_to, file);
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                !text.contains("JUNCTION-OUTSIDE-SECRET") && !text.contains("OUTSIDE-CRASH-SECRET"),
+                "junction target leaked through {file}"
+            );
+        }
+        let _ = std::fs::remove_dir(&nested_link);
+        let _ = std::fs::remove_dir(&crash_link);
     }
 }

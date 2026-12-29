@@ -590,6 +590,7 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // diagnostic-mode switch; none reaches simulation state.
                 "util/crash/mod.rs",
                 "util/crash/windows.rs",
+                "util/diagnostics/events.rs",
                 "util/diagnostics/export.rs",
                 "util/diagnostics/mode.rs",
                 "util/logging.rs",

@@ -466,11 +466,22 @@ pub(crate) fn replace_regular_from_stage(
 }
 
 #[cfg(all(
-    not(unix),
     not(windows),
+    not(all(unix, not(target_os = "horizon"))),
     not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
 ))]
 fn open_anchored(path: &std::path::Path, mode: AnchoredOpen) -> std::io::Result<std::fs::File> {
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        if !metadata.is_file() || is_link(&metadata) {
+            if matches!(mode, AnchoredOpen::CreateNew { .. }) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{} already exists", path.display()),
+                ));
+            }
+            return Err(not_regular_file(path));
+        }
+    }
     let mut options = std::fs::OpenOptions::new();
     match mode {
         AnchoredOpen::Read => {
