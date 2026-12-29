@@ -219,6 +219,26 @@ pub(crate) fn enqueue_selected<'k>(
     };
     let type_id = obj.id.as_str();
     let owner_id = sim.interner.intern_key(owner.into());
+    if rules.checks_prerequisites_at_start()
+        && super::can_build::can_build(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.production,
+            &sim.session,
+            &sim.debug_tools,
+            &sim.houses,
+            &sim.trigger_runtime,
+            &sim.ext_modules,
+            rules,
+            owner_id,
+            obj,
+            false,
+            true,
+        ) != super::can_build::CanBuild::Yes
+    {
+        return Err(CommandRefusal::Prerequisite);
+    }
     // HouseBegin4FA41C clears the local prediction gate before FindFactory
     // can refuse. This fact leaves the cameo request itself with its strip
     // owner. Native: tools/sidebar_oracle/pending_production.md.
@@ -293,6 +313,13 @@ pub(crate) fn enqueue_selected<'k>(
     if let Some((active, suspended)) = sim.production.factories().active_object(owner_id, category)
         && active == type_interned
         && suspended
+        && !(rules.queues_behind_a_finished_unit()
+            && !building
+            && sim
+                .production
+                .factories()
+                .view(owner_id, category)
+                .is_some_and(|factory| factory.complete_object().is_some()))
     {
         //4FA5A8/+70 bypasses construction even at stage54. Resume4C9EA0
         // then refuses a complete product, but House ignores its AL and
@@ -1085,6 +1112,36 @@ pub(super) fn start_next_queued(
             call_follow_ups
                 .push(crate::sim::world::CallFollowUp::BeginProduction { owner, selection });
         }
+    }
+}
+
+/// Starts the entry its queue just gave up for production
+/// ([`crate::sim::world::CallFollowUp::BeginProduction`]). A refused one is
+/// lost, and only [`RuleSet::skips_refused_queue_entries`] tries the next.
+pub(crate) fn begin_queued(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    selection: super::ProductionSelection,
+    effects: &mut FrameEffects<'_>,
+) {
+    let mut next = Some(selection);
+    while let Some(selection) = next {
+        if enqueue_selected(sim, rules, owner, selection, effects, true).is_ok()
+            || !rules.skips_refused_queue_entries()
+        {
+            return;
+        }
+        next = selection.category(rules).and_then(|category| {
+            let type_id = sim
+                .production
+                .edit_factories()
+                .start_next_queued(owner, category)?;
+            let object =
+                sim.interner
+                    .object_type_in_category(type_id, category.object_category(), rules)?;
+            super::ProductionSelection::for_type(rules, object)
+        });
     }
 }
 

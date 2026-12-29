@@ -388,6 +388,43 @@ pub(crate) fn cycle_active_producer_for_owner_category<'k>(
         )
 }
 
+/// Lets every player's finished units leave their factories: one per kind of
+/// factory, players in turn. A unit that cannot leave stays for the next frame.
+pub(crate) fn let_finished_units_leave(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    overlay_registry: Option<&OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) {
+    use super::ProductionCategory::{Aircraft, Infantry, Ship, Vehicle};
+    let players: Vec<_> = sim
+        .houses
+        .order()
+        .iter()
+        .copied()
+        .filter(|owner| sim.houses[owner].is_human())
+        .collect();
+    for owner in players {
+        for category in [Infantry, Vehicle, Ship, Aircraft] {
+            let finished = sim
+                .production
+                .factories()
+                .view(owner, category)
+                .is_some_and(|factory| factory.complete_object().is_some());
+            if finished {
+                let _ = place_production_with_overlays(
+                    sim,
+                    rules,
+                    owner,
+                    ProductionPlacement::Mobile { category },
+                    overlay_registry,
+                    effects,
+                );
+            }
+        }
+    }
+}
+
 /// One HouseClass::Place_Production4FB0E0 owner. A building PLACE uses
 /// its clicked type/cell; mobile type_index=-1 resolves the current category
 /// head when the queued event executes, not the object held when Strip issued it.
@@ -622,7 +659,7 @@ pub fn place_production_with_overlays<'k>(
                 effects,
             );
             super::production_queue::finish_match_clone(sim,rules,clone_ticket,overlay_registry,effects);
-        } else if is_building {
+        } else if is_building || rules.keeps_units_that_cannot_leave() {
             // House4FB5BA returns immediately for a refused building
             // exit (RTTI6). The completed product stays paid and held;
             // only refused mobile products enter the refund tail.

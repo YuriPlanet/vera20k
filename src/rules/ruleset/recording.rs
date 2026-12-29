@@ -36,6 +36,60 @@ impl RuleSet {
         self.recorded_with(CncnetClient::V9_5_4)
     }
 
+    /// Whether a player's finished soldier, vehicle, ship or aircraft leaves
+    /// the factory in the frame it is done, as the CnCNet client's hook at
+    /// `0x0055B68D` makes it. Its recordings hold no order for that.
+    pub fn finished_units_leave_by_themselves(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a finished unit that cannot leave stays in its factory and
+    /// tries again. The original refunds it (`0x004FB595`).
+    pub fn keeps_units_that_cannot_leave(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether an order for one more of the unit that waits, finished, in its
+    /// factory joins the queue. The original drops it (`0x004FA5A8`).
+    pub fn queues_behind_a_finished_unit(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether production checks a type's prerequisites again before it
+    /// starts one, a queued one included (`0x004FA35D`).
+    pub fn checks_prerequisites_at_start(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a queue goes on with its next entry when the first is refused,
+    /// as the 9.5.4 client's hook at `0x004CA5A0` makes it. In the original
+    /// the rest of the queue then waits for ever.
+    pub fn skips_refused_queue_entries(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether an enemy's unit in front of a war factory leaves its door
+    /// free, as the client's hook at `0x0044DE27` has it. The original waits
+    /// for any unit.
+    pub fn enemies_do_not_hold_the_door(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a unit told to enter something while it leaves its war factory
+    /// lets go of the factory outside it (`0x0073A7E0`). The original keeps
+    /// the two tied, and the factory shut. The 9.5.4 client waits while the
+    /// unit has `more_stops` to make.
+    pub fn entering_unit_frees_its_factory(&self, more_stops: bool) -> bool {
+        self.recorded_with(CncnetClient::V9_5_3)
+            || (self.recorded_with(CncnetClient::V9_5_4) && !more_stops)
+    }
+
+    /// Whether a building's free unit is also tried around the foundation
+    /// before it is refunded (`0x00446E71`).
+    pub fn places_free_units_around_the_building(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// `Some` when the client's start of a match spends object IDs the
     /// original's own start does not: as many as one more pass of houses and
     /// cells takes before the map's own rules are read, this many more, and a

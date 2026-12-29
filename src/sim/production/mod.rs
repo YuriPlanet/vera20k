@@ -59,6 +59,7 @@ pub use self::factory_lifecycle::enqueue_by_type;
 pub(crate) use self::factory_lifecycle::enqueue_selected;
 pub(crate) use self::factory_lifecycle::production_selection;
 pub(crate) use self::factory_lifecycle::settle_abandoned;
+pub(crate) use self::factory_lifecycle::begin_queued;
 pub use self::factory_lifecycle::ready_building_entity_for_owner;
 pub use self::factory_lifecycle::ProductionCancellation;
 #[cfg(any(test, feature = "test-support"))]
@@ -79,6 +80,7 @@ pub(crate) use self::per_factory::{
     suspend_at_factory,
 };
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
+pub(crate) use self::production_placement::let_finished_units_leave;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
     BuildAreaProviders, build_area_foundation_cells, build_area_origin_cells_from_providers,
@@ -214,6 +216,9 @@ mod manual_primary_tests;
 
 #[cfg(all(test, tests_sim_production))]
 mod native_event_tests;
+
+#[cfg(all(test, tests_sim_production))]
+mod recorded_factory_tests;
 
 #[cfg(all(test, tests_sim_production))]
 mod typed_identity_tests;

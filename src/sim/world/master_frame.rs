@@ -1072,6 +1072,9 @@ impl Simulation {
                         .fixes_original_bugs()
                         .then_some(&self.substrate.entities),
                 );
+                if rules.finished_units_leave_by_themselves() {
+                    production::let_finished_units_leave(self, rules, overlay_registry, effects);
+                }
                 if rules.general.per_factory_queues {
                     production::publish_completed_per_factory_buildings(self, rules);
                     production::deliver_completed_per_factory_mobiles(

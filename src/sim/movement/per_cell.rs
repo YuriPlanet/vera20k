@@ -1265,6 +1265,29 @@ impl Simulation {
         };
         let mission = hot.mission().effective().known();
         if mission == Some(MissionType::Enter)
+            && nav_techno.is_none()
+            && rules.entering_unit_frees_its_factory(!unit.navigation.nav_list().is_empty())
+            && let Some(factory) = unit.seldom.radio_contacts.slot(0)
+            && self.is_weapons_factory(factory, rules)
+        {
+            let position = position_world_coord(&unit.position);
+            let above = self.substrate.occupancy.first_building_on_layer(
+                (position.x / 256) as u16,
+                (position.y / 256) as u16,
+                MovementLayer::Ground,
+            );
+            if above != Some(factory) {
+                crate::sim::radio::transmit_to_contact(
+                    self,
+                    id,
+                    crate::sim::radio::RadioMessage::RequestClearance,
+                    rules,
+                    effects,
+                );
+            }
+            return;
+        }
+        if mission == Some(MissionType::Enter)
             && (nav_techno.is_none() || nav_techno == unit.seldom.radio_contacts.slot(0))
         {
             return;

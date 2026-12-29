@@ -1210,7 +1210,7 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
                 .set_current_for_test(MissionId::from_known(MissionType::Guard), 0);
             id
         };
-        spawn(&mut sim, 15, 15);
+        let head = spawn(&mut sim, 15, 15);
         let east = spawn(&mut sim, 16, 15);
         let north = spawn(&mut sim, 15, 14);
         let producer = sim.next_stable_object_id();
@@ -1219,7 +1219,7 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
             y: 15 * 256 + 1,
             z: 0,
         };
-        assert!(super::clear_factory_exit_bib(
+        let blocker = super::clear_factory_exit_bib(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
@@ -1228,7 +1228,8 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
             producer,
             track,
             &rules,
-        ));
+        );
+        assert_eq!(blocker, Some(head));
         // The world caller's drain: the head's Scatters, then the
         // neighbours' pass.
         sim.apply_call_follow_ups_for_test(&rules);
@@ -1251,6 +1252,67 @@ fn a_busy_factory_exit_pushes_its_neighbours_away_from_the_head() {
                 sim.substrate.entities.mission(id).unwrap().queued(),
                 MissionId::from_known(MissionType::Move)
             );
+        }
+    }
+}
+
+/// A unit in the way of a war factory that opens its door: in a recorded match
+/// an enemy's no longer keeps the factory waiting. The player's own does.
+#[test]
+fn a_recorded_enemy_does_not_hold_the_factory_door() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::mission::MissionType;
+    use crate::sim::world::FrameEffects;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let clients = [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)];
+    for client in clients {
+        for (blocker, owner) in [
+            ("HTNK", "Russians"),
+            ("E2", "Russians"),
+            ("MTNK", "Americans"),
+        ] {
+            let mut rules = retail.rules.clone();
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 7, 48);
+            intern_rule_type_ids(&mut sim.interner, &rules);
+            resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+            let factory = sim
+                .spawn_object("GAWEAP", "Americans", 20, 20, 0, &rules)
+                .unwrap();
+            let at = &sim.substrate.entities.get(factory).unwrap().position;
+            let at = crate::sim::movement::ground_pose::position_world_coord(at);
+            let head = factory_exit_track_coordinate(at, rules.object("GAWEAP").unwrap());
+            let (x, y) = ((head.x / 256) as u16, (head.y / 256) as u16);
+            // Units drive over this Cell of the foundation, but none is placed
+            // there.
+            let id = sim.spawn_object(blocker, owner, 30, 30, 0, &rules).unwrap();
+            let ground = crate::sim::movement::locomotor::MovementLayer::Ground;
+            let first = crate::sim::occupancy::CellListInsertion::PrependNonBuilding;
+            sim.substrate.occupancy.remove(30, 30, id);
+            sim.substrate.occupancy.add(x, y, id, ground, None, first);
+            let mission = sim
+                .substrate
+                .entities
+                .mission_mut_for_test(factory)
+                .unwrap();
+            mission.set_current_for_test(MissionId::from_known(MissionType::Unload), 0);
+            mission.set_handler_state(1);
+            let mut ctx = ObjectAiCtx {
+                effects: FrameEffects::default(),
+                overlay_registry: None,
+            };
+            let _ = mission_unload(&mut sim, factory, &rules, &mut ctx);
+            let state = sim
+                .substrate
+                .entities
+                .mission(factory)
+                .unwrap()
+                .handler_state();
+            let free = client.is_some() && owner == "Russians";
+            assert_eq!(state, 1 + u32::from(free), "{client:?} {blocker} {owner}");
         }
     }
 }

@@ -636,6 +636,70 @@ fn per_cell_factory_clearance_starts_a_slave_miners_hunt() {
     assert_eq!(unit.navigation.nav_com(), None, "no archive destination");
 }
 
+/// A unit on Enter outside its war factory: the 9.5.3 client frees the factory
+/// at once, the 9.5.4 one unless the unit has another stop. Without a
+/// recording, still above the factory or bound for it, the two stay tied.
+#[test]
+fn a_recorded_unit_on_enter_frees_its_war_factory() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::game_entity::NameNote;
+    use crate::sim::mission::{MissionId, MissionType};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Case {
+        Outside,
+        MoreStops,
+        Above,
+        Bound,
+    }
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        for case in [Case::Outside, Case::MoreStops, Case::Above, Case::Bound] {
+            let (mut sim, mut rules) = factory_per_cell_fixture(true, false, "");
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let enter = MissionId::from_known(MissionType::Enter);
+            sim.substrate
+                .entities
+                .mission_mut_for_test(1)
+                .unwrap()
+                .set_current_for_test(enter, 0);
+            if case != Case::Above {
+                sim.substrate.occupancy.remove(10, 10, 2);
+            }
+            let unit = sim.substrate.entities.get_mut(1).unwrap();
+            if case == Case::MoreStops {
+                let stop = NavTargetRef::Object { id: 2 };
+                unit.navigation
+                    .queue_nav_list(stop, false, NameNote::fixture());
+            }
+            let bound = NavTargetRef::Object { id: 2 };
+            unit.navigation
+                .set_nav_com_for_test((case == Case::Bound).then_some(bound));
+            sim.per_cell_process(
+                1,
+                super::super::PerCellReason::Arrival,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+            let freed = match case {
+                Case::Outside => client.is_some(),
+                Case::MoreStops => client == Some(V9_5_3),
+                Case::Above | Case::Bound => false,
+            };
+            let sent: Vec<_> = crate::sim::radio::take_transmit_log()
+                .iter()
+                .map(|send| send.msg)
+                .collect();
+            assert_eq!(sent.contains(&8), freed, "{client:?} {case:?}");
+            let unit = sim.substrate.entities.get(1).unwrap();
+            assert_eq!(unit.seldom.tether.partner().is_none(), freed);
+        }
+    }
+}
+
 /// Original Drive4B1F97..RET4 joins PerCell739EC0, radio21, StopMoving4DF0D0
 /// and Foot vt5044DB9B0. The selected armed Enter tail queues Guard after
 /// DOCK_NOW queues Sleep. This comparison includes the actual intermediate

@@ -2206,13 +2206,12 @@ impl Simulation {
                     self.object_placement_scope.close(bracket);
                 }
                 CallFollowUp::BeginProduction { owner, selection } => {
-                    let _ = crate::sim::production::enqueue_selected(
+                    crate::sim::production::begin_queued(
                         self,
                         rules,
                         owner,
                         selection,
                         frame_effects,
-                        true,
                     );
                 }
                 CallFollowUp::FirestormState {

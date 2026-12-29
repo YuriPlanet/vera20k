@@ -230,6 +230,12 @@ pub(crate) fn try_spawn_building_free_unit(
         }
     }
 
+    if rules.places_free_units_around_the_building()
+        && place_free_unit_around(sim, free_unit_id, &site, rules, overlay_registry, effects)
+    {
+        return true;
+    }
+
     // gamemd refunds before uninitializing the constructed UnitClass.
     let refund = refund_free_unit(&sim.session, &mut sim.houses, rules, owner, free_unit_type);
     sim.uninit_with_context(
@@ -249,6 +255,116 @@ pub(crate) fn try_spawn_building_free_unit(
         ),
     );
     false
+}
+
+/// Tries the free unit on every cell of [`foundation_rings`], as the CnCNet
+/// client's `Bugfixes.FreeUnitPlacement` does.
+fn place_free_unit_around(
+    sim: &mut Simulation,
+    free_unit_id: u64,
+    site: &FreeUnitSite,
+    rules: &RuleSet,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    effects: &mut FrameEffects<'_>,
+) -> bool {
+    let corner = (site.rx, site.ry);
+    let Some(unit) = sim
+        .substrate
+        .entities
+        .get(free_unit_id)
+        .and_then(|unit| sim.object_type(unit.type_ref(), rules))
+    else {
+        return false;
+    };
+    let (Some(terrain), Some(zones)) = (&sim.map.resolved_terrain, &sim.map.zone_grid) else {
+        return false;
+    };
+    let args = crate::sim::cell_rect::CellPassabilityArgs {
+        speed_type: unit.speed_type,
+        ignore_infantry: false,
+        ignore_vehicles: false,
+        zone: zones.get_zone_id_native(terrain, corner, unit.movement_zone, false),
+        movement_zone: unit.movement_zone,
+        level: None,
+        is_bridge: false,
+    };
+    foundation_rings(corner, site.width, site.height).any(|(x, y)| {
+        let occupation = &sim.substrate.raw_cell_occupation;
+        free_unit_ground_clear(&sim.map, occupation, sim.playfield_bounds(), (x, y), args)
+            && try_place_free_unit(
+                sim,
+                free_unit_id,
+                x,
+                y,
+                FREE_UNIT_FACING_FALLBACK,
+                rules,
+                overlay_registry,
+                effects,
+            )
+    })
+}
+
+/// The cells around a foundation at `(x, y)`: six rings, each from its cell
+/// nearest to the building's centre, equal ones by row and column.
+fn foundation_rings(
+    (x, y): (u16, u16),
+    width: u16,
+    height: u16,
+) -> impl Iterator<Item = (u16, u16)> {
+    let (x, y, w, h) = (
+        i32::from(x),
+        i32::from(y),
+        i32::from(width),
+        i32::from(height),
+    );
+    let center = (x + w / 2, y + h / 2);
+    (1..=6).flat_map(move |r| {
+        let (left, right, top, bottom) = (x - r, x + w - 1 + r, y - r, y + h - 1 + r);
+        let mut cells = Vec::new();
+        for row in top..=bottom {
+            if row == top || row == bottom {
+                cells.extend((left..=right).map(|col| (col, row)));
+            } else {
+                cells.extend([(left, row), (right, row)]);
+            }
+        }
+        cells.sort_by_key(|&(cx, cy)| {
+            i64::from(cx - center.0).pow(2) + i64::from(cy - center.1).pow(2)
+        });
+        cells
+            .into_iter()
+            .filter_map(|(cx, cy)| Some((cx.try_into().ok()?, cy.try_into().ok()?)))
+    })
+}
+
+/// Whether the free unit's kind may stand on `(x, y)` and drive off it.
+fn free_unit_ground_clear(
+    map: &crate::sim::world::WorldMap,
+    occupation: &RawCellOccupationGrid,
+    playfield: Option<PlayfieldBounds>,
+    (x, y): (u16, u16),
+    args: crate::sim::cell_rect::CellPassabilityArgs,
+) -> bool {
+    use crate::sim::cell_rect::{cell_passability_map, check_cell_passability};
+    use crate::sim::sim_geo::{CellRef, cell_is_in_playfield_height_aware};
+
+    let terrain = map.resolved_terrain.as_ref();
+    let Some(cell) = terrain.and_then(|t| t.cell(x, y)) else {
+        return false;
+    };
+    cell_is_in_playfield_height_aware((x.into(), y.into()), playfield, terrain)
+        && !cell.bridge_facts.has_structural_bridge()
+        && check_cell_passability(
+            &CellRef::Real(cell),
+            args,
+            &cell_passability_map(
+                occupation,
+                map.zone_grid.as_ref(),
+                terrain,
+                map.overlay_grid.as_ref(),
+            ),
+        )
+        .admits()
 }
 
 fn free_unit_refund_warning(
@@ -435,5 +551,187 @@ mod tests {
         assert_eq!(FREE_UNIT_FALLBACK_ATTEMPTS.len(), 2);
         assert!(FREE_UNIT_FALLBACK_ATTEMPTS[0].reject_any_overlay);
         assert!(!FREE_UNIT_FALLBACK_ATTEMPTS[1].reject_any_overlay);
+    }
+}
+
+#[cfg(all(test, tests_sim_production))]
+mod recorded_free_unit {
+    use super::*;
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::occupancy::RawCellKey::Real;
+
+    /// Every cell of six rings around a 4x3 foundation, in the client's order.
+    #[test]
+    fn the_rings_around_a_foundation_run_from_its_centre() {
+        let cells: Vec<_> = foundation_rings((20, 20), 4, 3).collect();
+        assert_eq!(&cells[..3], &[(22, 19), (24, 21), (22, 23)]);
+        let mut expected = Vec::new();
+        for y in 14i32..=28 {
+            for x in 14i32..=29 {
+                let r = (20 - x).max(x - 23).max(20 - y).max(y - 22);
+                if r > 0 {
+                    expected.push((r, (x - 22).pow(2) + (y - 21).pow(2), y as u16, x as u16));
+                }
+            }
+        }
+        expected.sort();
+        assert_eq!(
+            cells,
+            expected
+                .into_iter()
+                .map(|(_, _, y, x)| (x, y))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(foundation_rings((0, 0), 1, 1).count(), 48);
+    }
+
+    /// The free miner when its own cell and the nearby search's are refused:
+    /// a recorded match tries the rings, any other refunds it.
+    #[test]
+    fn a_recorded_refinery_finds_its_miner_a_cell_around_it() {
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
+            "[VehicleTypes]\n0=CAR\n1=MINER\n[CAR]\nStrength=200\nSpeed=6\n[MINER]\nCost=800\nStrength=300\nSpeed=6\nHarvester=yes\nStorage=4\n[BuildingTypes]\n0=REF\n[REF]\nStrength=500\nFoundation=4x3\nFreeUnit=MINER\n"
+        )).unwrap();
+        let cases = ["primary", "nearby", "first", "last", "outside", "bounds"];
+        for (case, recorded) in cases
+            .into_iter()
+            .flat_map(|case| [(case, false), (case, true)])
+        {
+            let recording = RecordingRules::new(CncnetClient::V9_5_3);
+            rules.set_recording_for_test(recorded.then_some(recording));
+            let mut sim = rival_arena_with_size(&rules, 123, 40);
+            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            sim.resolve_type_handles(&rules);
+            let owner = sim.interner.get("Americans").unwrap();
+            let site = FreeUnitSite {
+                owner,
+                building_type: sim.interner.intern("REF"),
+                rx: 20,
+                ry: 20,
+                width: 4,
+                height: 3,
+            };
+            if case != "primary" {
+                sim.spawn_object("CAR", "Russians", 22, 22, 0, &rules)
+                    .unwrap();
+            }
+            if !matches!(case, "primary" | "nearby") {
+                // Listed vehicles with their occupation bit already moved away.
+                for (x, y) in [(20, 20), (22, 19)] {
+                    sim.spawn_object("CAR", "Russians", x, y, 0, &rules)
+                        .unwrap();
+                    sim.substrate
+                        .raw_cell_occupation
+                        .clear_ground_at(Real(x, y), 255);
+                }
+                sim.map
+                    .resolved_terrain
+                    .as_mut()
+                    .unwrap()
+                    .cell_mut_for_test(24, 21)
+                    .unwrap()
+                    .bridge_facts
+                    .raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+                // The south cell is in a different ground zone. The east cell
+                // has a bridge. Both precede the first valid south-east cell.
+                let zones = sim
+                    .map
+                    .zone_grid
+                    .as_mut()
+                    .unwrap()
+                    .base_topology_mut_for_test();
+                zones.zone_ids_mut_for_test()[23 * 40 + 22] = 2;
+                for row in zones.raw_zone_ids_by_row_mut_for_test().iter_mut() {
+                    *row = vec![1, 1, 2];
+                }
+                let zone = |p| {
+                    sim.map.zone_grid.as_ref().unwrap().get_zone_id_native(
+                        sim.map.resolved_terrain.as_ref().unwrap(),
+                        p,
+                        rules.object("MINER").unwrap().movement_zone,
+                        false,
+                    )
+                };
+                assert_eq!((zone((20, 20)), zone((22, 23))), (Some(1), Some(2)));
+                for (x, y) in foundation_rings((20, 20), 4, 3) {
+                    if !matches!((x, y), (22, 19) | (24, 21) | (22, 23))
+                        && !(case == "first" && (x, y) == (23, 23))
+                        && !(case == "last" && (x, y) == (29, 28))
+                    {
+                        sim.substrate
+                            .raw_cell_occupation
+                            .mark_ground_at(Real(x, y), 0x40);
+                    }
+                }
+            }
+            if case == "bounds" {
+                sim.substrate
+                    .raw_cell_occupation
+                    .clear_ground_at(Real(23, 23), 255);
+                sim.set_playfield_bounds_for_test(None);
+            }
+            let before = sim.scenario_rng.index_b();
+            let count = sim.substrate.entities.len();
+            let ok = try_spawn_building_free_unit(
+                &mut sim,
+                &rules,
+                site,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let draws = sim.scenario_rng.index_b() - before;
+            let credits = sim.houses[&owner].economy().credits();
+            let units: Vec<_> = sim
+                .substrate
+                .entities
+                .iter_sorted()
+                .filter(|(_, u)| u.owner() == owner)
+                .map(|(id, u)| {
+                    (
+                        id,
+                        u.position.rx(),
+                        u.position.ry(),
+                        sim.substrate.entities.body_facing_byte(id, 0),
+                    )
+                })
+                .collect();
+            let expected = match case {
+                "primary" => Some((22, 22, 0xc0)),
+                "nearby" => Some((20, 20, 0xa0)),
+                "first" if recorded => Some((23, 23, 0xa0)),
+                "last" if recorded => Some((29, 28, 0xa0)),
+                _ => None,
+            };
+            assert_eq!(ok, expected.is_some());
+            assert_eq!(sim.substrate.entities.len(), count + 1);
+            assert_eq!(draws, 1);
+            assert_eq!(units.len(), 1);
+            let (id, rx, ry, dir) = units[0];
+            let (_, status) = sim.substrate.entities.get_with_status(id).unwrap();
+            assert_eq!(status.in_limbo(), !ok);
+            assert_eq!(status.cell_marked(), ok);
+            assert_eq!(sim.substrate.pending_delete.contains_object(&id), !ok);
+            let listed = sim.substrate.occupancy.listed_layer(rx, ry, id);
+            assert_eq!(listed.is_some(), ok);
+            if let Some((x, y, facing)) = expected {
+                assert_eq!(credits, 0);
+
+                assert_eq!((rx, ry, dir), (x, y, Some(facing)));
+                assert_eq!(
+                    sim.substrate
+                        .entities
+                        .mission(id)
+                        .unwrap()
+                        .effective()
+                        .known(),
+                    Some(MissionType::Harvest)
+                );
+            } else {
+                assert_eq!(credits, 800);
+                assert_eq!((rx, ry), (0, 0));
+            }
+        }
     }
 }

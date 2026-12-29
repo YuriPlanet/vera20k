@@ -870,7 +870,7 @@ fn mission_factory_unload(
             //Draw-dirty and activation sound remain presentation dependencies.
         }
         1 => {
-            let busy = clear_factory_exit_bib(
+            let blocker = clear_factory_exit_bib(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
                 &mut sim.substrate.call_follow_ups,
@@ -880,8 +880,18 @@ fn mission_factory_unload(
                 track,
                 rules,
             );
+            let free = blocker.is_none_or(|blocker| {
+                rules.enemies_do_not_hold_the_door()
+                    && sim.substrate.entities.get(blocker).is_some_and(|blocker| {
+                        !sim.house_alliances.is_allied(
+                            &sim.interner,
+                            entity.owner(),
+                            blocker.owner(),
+                        )
+                    })
+            });
             sim.apply_call_follow_ups(rules, &mut ctx.effects);
-            if !busy {
+            if free {
                 //44DE3C: no synchronous early fallthrough into state2.
                 sim.substrate
                     .entities
@@ -1046,11 +1056,9 @@ fn clear_factory_exit_bib(
     producer: u64,
     track: crate::sim::components::DriveCoord,
     rules: &RuleSet,
-) -> bool {
+) -> Option<u64> {
     let head = ((track.x / 256) as i16, (track.y / 256) as i16);
-    let Some(cell) = exit_bib_busy(occupancy, entities, producer, head) else {
-        return false;
-    };
+    let (blocker, cell) = exit_bib_busy(occupancy, entities, producer, head)?;
     scatter_cell_objects(
         occupancy,
         entities,
@@ -1064,7 +1072,7 @@ fn clear_factory_exit_bib(
         rules,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
-    true
+    Some(blocker)
 }
 
 /// The bib clear's test of one Cell (`0x0044956B`, `0x0044963A`): its
@@ -1076,7 +1084,7 @@ fn exit_bib_busy(
     entities: &crate::sim::entity_store::EntityStore,
     producer: u64,
     (x, y): (i16, i16),
-) -> Option<(u16, u16)> {
+) -> Option<(u64, (u16, u16))> {
     let cell = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
     nearest_cell_object(
         occupancy,
@@ -1085,7 +1093,7 @@ fn exit_bib_busy(
         crate::sim::movement::locomotor::MovementLayer::Ground,
         Some(producer),
     )
-    .map(|_| cell)
+    .map(|object| (object, cell))
 }
 
 /// Scatter one neighbour of `cell` (direction `(dx, dy)`) away from the head
@@ -1103,7 +1111,7 @@ pub(crate) fn scatter_exit_bib_neighbour(
     rules: &RuleSet,
 ) -> bool {
     let head = (cell.0 as i16, cell.1 as i16);
-    let Some(neighbour) = exit_bib_busy(
+    let Some((_, neighbour)) = exit_bib_busy(
         occupancy,
         entities,
         producer,
