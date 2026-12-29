@@ -401,9 +401,14 @@ pub struct LiveService {
     finish_decided: Option<Instant>,
     /// docs/en/spawn.md: every opponent left before the local player did.
     finish_opponents_left: bool,
-    /// The lobby match's network report (`network_quality`), kept as its
-    /// transport returned, for its `finish`.
+    /// The match's network report (`network_quality`), kept as its transport
+    /// returned, for its `finish`.
     network_quality: Option<Value>,
+    /// Whether the match's service is VERA's lobby, as it is for a launcher's
+    /// match in one of its rooms too. The lobby takes that report and refuses
+    /// `opponents_left`, which is for a launcher's own game service
+    /// (docs/en/spawn.md).
+    vera_lobby: bool,
     /// Time to connect to the relay. A spawned match can override it with
     /// `[Relay] AdmissionTimeout`. Peer timing has its own deadline.
     relay_timeout: Duration,
