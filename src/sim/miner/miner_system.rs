@@ -1875,6 +1875,7 @@ fn handle_return(
         map.overlay_grid.as_ref(),
         session.binary_frame(),
         rules,
+        id,
         bay,
     ) {
         Some(cell) => {
@@ -1925,10 +1926,10 @@ const STAGING_MIN_CELLS: i32 = 3;
 
 /// `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20` as Mission_Harvest
 /// state 2 calls it at `0x0073ED75`: seeded at the dock's NW cell
-/// (`Location / 256`) plus the low words of art `QueueingCell=`, with
-/// SpeedType Wheel, no zone, MovementZone Normal, bridges allowed, no height
-/// or occupancy check and no target cell (frame-modulo pick). `None` is the
-/// (0, 0) no-cell answer.
+/// (`Location / 256`) plus the low words of art `QueueingCell=`, for the
+/// movement [`refinery_staging_passability`] gives, bridges allowed, no
+/// height or occupancy check and no target cell (frame-modulo pick). `None`
+/// is the (0, 0) no-cell answer.
 fn refinery_staging_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1943,10 +1944,20 @@ fn refinery_staging_cell(
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
     rules: &RuleSet,
+    miner: u64,
     bay: u64,
 ) -> Option<(u16, u16)> {
-    use crate::rules::locomotor_type::SpeedType;
-    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
+    use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint};
+    let (mover, status) = entities.get_with_status(miner)?;
+    let mover_type = interner.object_type(mover.type_ref(), rules)?;
+    let passability = refinery_staging_passability(rules.phobos(), mover_type, || {
+        zone_grid?.get_zone_id_native(
+            terrain?,
+            (mover.position.rx(), mover.position.ry()),
+            mover_type.movement_zone,
+            status.on_bridge(),
+        )
+    });
     let building = entities.get(bay)?;
     let queueing = interner
         .object_type(building.type_ref(), rules)
@@ -1968,17 +1979,38 @@ fn refinery_staging_cell(
         overlays,
         binary_frame,
         seed,
-        NearbyArgs::plain(
-            PassabilityArgs {
-                speed_type: SpeedType::Wheel,
-                required_zone_id: None,
-                movement_zone: MovementZone::Normal,
-                bridge_aware_zone: false,
-            },
-            NearbyFootprint::SINGLE,
-        ),
+        NearbyArgs::plain(passability, NearbyFootprint::SINGLE),
     )
     .filter(|&cell| cell != (0, 0))
+}
+
+/// The movement the staging cell must admit. gamemd pushes SpeedType Wheel,
+/// MovementZone Normal and no zone for every miner
+/// (`0x0073ED56..0x0073ED5E`). Phobos (`UnitClass_Mission_Harvest_PathfindingFix`,
+/// `0x0073ED66`) puts the miner's own types there and the zone it stands in,
+/// except for a `Teleporter=`.
+fn refinery_staging_passability(
+    phobos: bool,
+    miner: &crate::rules::object_type::ObjectType,
+    own_zone: impl FnOnce() -> Option<u32>,
+) -> crate::sim::find_nearby_cell::PassabilityArgs {
+    use crate::rules::locomotor_type::SpeedType;
+    use crate::sim::find_nearby_cell::PassabilityArgs;
+    if phobos && !miner.teleporter {
+        PassabilityArgs {
+            speed_type: miner.speed_type,
+            required_zone_id: own_zone(),
+            movement_zone: miner.movement_zone,
+            bridge_aware_zone: false,
+        }
+    } else {
+        PassabilityArgs {
+            speed_type: SpeedType::Wheel,
+            required_zone_id: None,
+            movement_zone: MovementZone::Normal,
+            bridge_aware_zone: false,
+        }
+    }
 }
 
 /// Mission_Harvest state 3 (`0x0073EE8A`): `Queue_Mission(Enter, 0); return
@@ -2723,4 +2755,35 @@ pub(crate) fn effective_purifier_count(
     let table = rules.general.ai_virtual_purifiers;
     let virtual_count = table[house.difficulty().table_index()];
     real.wrapping_add(virtual_count)
+}
+
+#[cfg(all(test, tests_sim_h_o))]
+mod refinery_staging_tests {
+    use super::refinery_staging_passability;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::locomotor_type::{MovementZone, SpeedType};
+    use crate::rules::object_type::{ObjectCategory, ObjectType};
+
+    #[test]
+    fn only_phobos_gives_a_driving_miner_its_own_movement() {
+        let ini = IniFile::from_str("[HARV]\nMovementZone=Crusher\n");
+        let mut miner = ObjectType::from_ini_section(
+            "HARV",
+            ini.section("HARV").unwrap(),
+            ObjectCategory::Vehicle,
+        );
+        miner.speed_type = SpeedType::Track;
+        for (phobos, teleporter) in [(false, false), (false, true), (true, true)] {
+            miner.teleporter = teleporter;
+            let args = refinery_staging_passability(phobos, &miner, || panic!("zone read"));
+            assert_eq!(args.speed_type, SpeedType::Wheel);
+            assert_eq!(args.movement_zone, MovementZone::Normal);
+            assert_eq!(args.required_zone_id, None);
+        }
+        miner.teleporter = false;
+        let args = refinery_staging_passability(true, &miner, || Some(7));
+        assert_eq!(args.speed_type, SpeedType::Track);
+        assert_eq!(args.movement_zone, MovementZone::Crusher);
+        assert_eq!(args.required_zone_id, Some(7));
+    }
 }
