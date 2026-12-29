@@ -494,6 +494,64 @@ fn money_crate_draws_once_pays_the_owner_and_sounds() {
     );
 }
 
+/// A crate's cell keeps the attributes it had when the crate is picked up; both
+/// recorded clients recalculate it at once, but not its zone. An overlay that
+/// is no longer a crate image stays, and so does its cell.
+#[test]
+fn a_recording_recalculates_the_cell_of_a_picked_up_crate() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::rules::terrain_rules::LandType;
+    let at = (CELL.0 as u16, CELL.1 as u16);
+    for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+        for removable in [true, false] {
+            let (mut sim, mut rules, registry, _owner, actor) = multiplayer_fixture(0);
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            if !removable {
+                rules.crate_rules.wood_crate_img = None;
+            }
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            let cell = terrain.cell_mut_for_test(at.0, at.1).unwrap();
+            let fresh = cell.land_type;
+            let stale = LandType::Water.as_index();
+            assert_ne!(fresh, stale);
+            cell.land_type = stale;
+            cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+            assert!(sim.rebuild_dynamic_navigation(&rules));
+            let zones = |sim: &Simulation| {
+                sim.zone_grid()
+                    .unwrap()
+                    .maps_for_test()
+                    .map(|(_, map)| map.zone_ids_slice().to_vec())
+                    .collect::<Vec<_>>()
+            };
+            let before = zones(&sim);
+            assert!(pickup_crate(
+                &mut sim,
+                &rules,
+                &registry,
+                CELL,
+                actor,
+                &mut crate::sim::world::FrameEffects::default()
+            ));
+            assert_eq!(overlay_at(&sim, CELL).is_none(), removable);
+            let updated = removable && client.is_some();
+            let cell = sim.resolved_terrain().unwrap().cell(at.0, at.1).unwrap();
+            assert_eq!(
+                cell.land_type,
+                if updated { fresh } else { stale },
+                "{client:?}, removable {removable}"
+            );
+            assert_eq!(
+                sim.map.dynamic_terrain_cells.get(&at).is_some(),
+                updated,
+                "{client:?}, removable {removable}"
+            );
+            assert_eq!(zones(&sim), before);
+        }
+    }
+}
+
 /// `0x00481D86..0x00481DB3`: outside game mode 0 with the lobby Crates option
 /// the pickup's removal is followed by one random replacement.
 #[test]

@@ -30,6 +30,9 @@ pub trait BridgePublicationHost {
     fn write_anchor(&mut self, cell: Self::Cell, anchor: Option<Self::Cell>);
     /// Literal +44=-1, without an implicit Recalc or zone callback.
     fn clear_overlay(&mut self, cell: Self::Cell);
+    /// After the damaged EW state, or (`removed`) after the overlay went: the
+    /// writes a CnCNet client follows with an update of the cell's zones.
+    fn bridge_damage_written(&mut self, _cell: Self::Cell, _removed: bool) {}
     /// VERA's corrected deck level, without GetCell's shared-Dummy stamp.
     fn corrected_deck_at(&self, coord: CellCoord) -> Option<i16>;
     fn fallout(&mut self, cell: Self::Cell, corrected_deck_level: Option<i16>);
@@ -209,6 +212,10 @@ pub fn advance_body_at_anchor<H: BridgePublicationHost>(
     let (first, second, collapse) = match state {
         0..=5 | 9..=14 => {
             host.write_state(anchor, if state <= 8 { 6 } else { 15 });
+            // 572101 and 5777FC, before either ramp reads the state.
+            if axis == Axis::EW {
+                host.bridge_damage_written(anchor, false);
+            }
             (Some(Phase::DamageA), Some(Phase::DamageB), false)
         }
         6 | 15 => (Some(Phase::CollapseA), Some(Phase::CollapseB), true),
@@ -226,6 +233,8 @@ pub fn advance_body_at_anchor<H: BridgePublicationHost>(
         set_bridge_direction(host, anchor, setter_direction, false);
         host.write_state(anchor, 0);
         host.clear_overlay(anchor);
+        // 57779F, 5778BB and, for both wooden axes, 5721C2.
+        host.bridge_damage_written(anchor, true);
         host.rim(input, family);
         host.zones(host.coord(anchor));
     }

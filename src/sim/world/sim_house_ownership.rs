@@ -1458,7 +1458,11 @@ impl Simulation {
         //the owner store. PlaceDown's Cell discovery therefore observes the
         //old House and can dirty its radar as well as its power.
         let mut mark_context = UninitContext::new(rules).with_effects(effects);
-        if on_map {
+        let stays_in_tunnel = |entities: &EntityStore| {
+            rules.owner_change_keeps_tunnel_units_off_map()
+                && entities.low_bridge_tube_state(stable_id).is_some()
+        };
+        if on_map && !stays_in_tunnel(&self.substrate.entities) {
             unmark_entity_remove(
                 self.playfield_bounds(),
                 &mut self.substrate,
@@ -1486,7 +1490,7 @@ impl Simulation {
             rules,
             mark_context.effects(),
         );
-        if on_map {
+        if on_map && !stays_in_tunnel(&self.substrate.entities) {
             // Test composite: `Simulation::mark_entity_put`.
             if let super::lifecycle::MarkPut::Building(put) = begin_mark_entity_put(
                 self.playfield_bounds(),

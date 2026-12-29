@@ -332,6 +332,13 @@ impl BridgePublicationHost for LivePublication<'_> {
             &mut self.frame_effects,
         );
     }
+    fn bridge_damage_written(&mut self, cell: Cell, removed: bool) {
+        if self.rules.bridge_damage_updates_zones()
+            && let Err(error) = self.refresh_damaged_bridge_cell(cell, removed)
+        {
+            log::error!("bridge damage at {cell:?} could not update navigation: {error}");
+        }
+    }
     fn radar(&mut self, cell: Cell) {
         let (x, y) = self.coord(cell);
         self.sim.dirty_cells.mark_radar([(x as u16, y as u16)]);
@@ -368,7 +375,11 @@ impl BridgePublicationHost for LivePublication<'_> {
             self.write_state(target, next);
             if next == 0 {
                 self.clear_overlay(target);
+                self.bridge_damage_written(target, true);
                 self.radar(target);
+            } else if axis == Axis::EW && matches!(phase, Phase::DamageA | Phase::DamageB) {
+                // 56F712..56F82B and 572C02..572D1B; the NS stores have no hook.
+                self.bridge_damage_written(target, false);
             }
         }
         if let Err(error) =

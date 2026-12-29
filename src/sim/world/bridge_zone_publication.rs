@@ -1,7 +1,8 @@
 //! Live bridge connections for collapse (56DAE0) and repair (56DB70).
 use super::*;
 use crate::sim::pathfinding::zone_incremental::{
-    ZoneBatchHost, recalculate_zone_batch, repair_zone_hierarchy_around_cell,
+    PackedZoneCoord, ZoneBatchHost, ZoneRepairKind, recalculate_zone_batch, repair_zone_cell,
+    repair_zone_hierarchy_around_cell,
 };
 
 impl LivePublication<'_> {
@@ -10,6 +11,43 @@ impl LivePublication<'_> {
     pub(super) fn recalculate_bridge_zones(&mut self, cells: &[CellCoord]) -> Result<(), String> {
         recalculate_zone_batch(self, cells)
     }
+    /// The recorded client's update of a bridge cell: Recalc at its own level,
+    /// then 56D460 (`removed`) or 56D5A0, and 584550 in both.
+    pub(super) fn refresh_damaged_bridge_cell(
+        &mut self,
+        cell: Cell,
+        removed: bool,
+    ) -> Result<(), String> {
+        let Cell::Real(_) = cell else {
+            return Ok(());
+        };
+        self.recalc_cell(cell, -1)?;
+        let (x, y) = self.coord(cell);
+        let map = &mut self.sim.map;
+        let (Some(zones), Some(path), Some(terrain), Some(bridges)) = (
+            map.zone_grid.as_mut(),
+            map.path_grid.as_deref(),
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+        ) else {
+            return Err("bridge has no live navigation".into());
+        };
+        repair_zone_cell(
+            zones,
+            PackedZoneCoord::new(x, y),
+            if removed {
+                ZoneRepairKind::AssignOrphaned
+            } else {
+                ZoneRepairKind::MergeAdjacent
+            },
+            path,
+            self.sim.playfield_bounds,
+            terrain,
+            bridges.endpoint_records(),
+        );
+        Ok(())
+    }
+
     /// MapClass::InvalidateBridgeZones (56DAE0) removes each active record's
     /// links before clearing it. The span requests 56C510 only on a change.
     pub(super) fn invalidate_bridge_zones(&mut self, query: CellCoord) -> Result<(), String> {

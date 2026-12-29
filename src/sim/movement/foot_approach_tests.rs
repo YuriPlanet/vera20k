@@ -746,6 +746,115 @@ fn stop_when_in_range_stops_a_moving_mover_and_keeps_its_target() {
 
 /// `0x4D5A1A` sends an in-range mover outside the playfield to the NavQueue
 /// arm instead of the epilogue, so the stop hook at `0x4D5A34` never runs.
+/// A tank at the west end of a high bridge over a river, about to drive onto
+/// it with an enemy beyond the far bank as its Target. The original compares
+/// its firing cells with the river below the deck, finds none and drops the
+/// Target; both recorded clients look from the deck and find one.
+#[test]
+fn a_recording_keeps_the_target_of_a_tank_driving_onto_a_bridge() {
+    use crate::map::bridge_facts::{
+        BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
+    };
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::bridge_state::BridgeRuntimeState;
+    use crate::sim::movement::track_process::TrackFamily;
+
+    let river = 9..15u16;
+    let search = |client: Option<CncnetClient>, batch: bool| {
+        let mut rules = tank_rules();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D669E);
+        let water = (0..32).flat_map(|y| river.clone().map(move |x| (x, y)));
+        crate::sim::arena_fixture::flood(&mut sim, &rules, 32, water);
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
+        terrain.test_set_high_bridge_set_starts(Some(100), None);
+        for (x, y) in (0..32).flat_map(|y| (0..32).map(move |x| (x, y))) {
+            let cell = terrain.cell_mut_for_test(x, y).unwrap();
+            let over_water = river.contains(&x);
+            cell.level = if over_water { 0 } else { 4 };
+            if y != 10 || !(8..16).contains(&x) {
+                continue;
+            }
+            cell.bridge_facts.raw_flags = BRIDGE_FLAG_TRANSITION;
+            cell.bridge_transition = true;
+            cell.bridge_walkable = true;
+            cell.bridge_deck_level = 4;
+            if over_water {
+                cell.bridge_facts.raw_flags |= BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_DIRECTION_ZERO;
+                cell.has_bridge_deck = true;
+            } else {
+                cell.final_tile_index = 106;
+                cell.final_sub_tile = 4;
+            }
+        }
+        let bridges = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 300);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        sim.map.bridge_state = Some(bridges);
+        assert!(sim.rebuild_dynamic_navigation(&rules));
+
+        let mut tank = |owner, x| {
+            sim.spawn_object_at_height("TANK", owner, x, 10, 64, 4, &rules)
+                .unwrap()
+        };
+        let (tank, enemy) = (tank("Americans", 8), tank("Russians", 24));
+        let entities = &mut sim.substrate.entities;
+        let drive = entities.get_mut(tank).unwrap().locomotor.as_mut().unwrap();
+        assert!(drive.ensure_installed_track_state());
+        let deck = DriveCoord::cell(9, 10, 416);
+        assert!(drive.store_track_head(TrackFamily::Drive, Some(deck)));
+        assert!(drive.store_track_valid(TrackFamily::Drive, true));
+        entities
+            .attack_target_mut_for_test(tank)
+            .unwrap()
+            .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+        entities
+            .mission_mut_for_test(tank)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+        assert!(!entities.status(tank).unwrap().on_bridge());
+        if batch {
+            sim.batch_path_searches();
+            answer_batched_approaches(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &*sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.trigger_runtime,
+                sim.path_batch.is_some(),
+                &mut sim.approach_threat_memos,
+                &mut sim.approach_batch,
+                &rules,
+                None,
+                &[tank],
+                &[0],
+            );
+            assert!(!sim.approach_batch.is_empty(), "the batch answers the tank");
+        }
+        sim.approach_target(tank, &rules, None, &mut FrameEffects::default());
+        let target = sim.substrate.entities.attack_target_of(tank);
+        let actor = sim.substrate.entities.get(tank).unwrap();
+        (target.is_some(), actor.navigation.nav_com())
+    };
+    for batch in [false, true] {
+        assert!(!search(None, batch).0, "batch {batch}");
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            let (kept, goal) = search(Some(client), batch);
+            let far = matches!(goal, Some(NavTargetRef::Cell { rx, .. }) if (15..24).contains(&rx));
+            assert!(kept && far, "{client:?}, batch {batch}: {kept}, {goal:?}");
+        }
+    }
+}
+
 #[test]
 fn stop_when_in_range_skips_a_mover_outside_the_playfield() {
     let queued = NavTargetRef::cell(10, 8);

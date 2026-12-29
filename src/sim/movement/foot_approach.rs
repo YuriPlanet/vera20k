@@ -1833,6 +1833,14 @@ impl Simulation {
                 actor_in_tube,
             )
         };
+        let actor_on_bridge = deck_ahead_in_recording(
+            &self.substrate.entities,
+            self.map.resolved_terrain.as_ref(),
+            id,
+            source,
+            rules,
+        )
+        .unwrap_or(actor_on_bridge);
         let memo_key =
             ApproachThreatMemoCache::path_key(&self.houses, owner, approach_movement_zone, coeff);
         // Lazily hoisted once per ring search on first candidate that reaches
@@ -2808,6 +2816,29 @@ fn build_approach_key(
     })
 }
 
+/// Whether the unit is on, or driving onto, a bridge deck, for a recording
+/// that reads the source zone of its search there
+/// ([`RuleSet::approach_searches_from_deck_ahead`]); `None` in other matches.
+fn deck_ahead_in_recording(
+    entities: &EntityStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    source: DriveCoord,
+    rules: &RuleSet,
+) -> Option<bool> {
+    if !rules.approach_searches_from_deck_ahead() {
+        return None;
+    }
+    super::ground_pose::navigation_should_be_on_bridge(
+        &NativeCellQuery::canonical(terrain?),
+        foot_navigation_coordinate(entities, terrain, id).ok()?,
+        source,
+        entities.on_bridge(id),
+        entities.active_tube(id).is_some(),
+    )
+    .ok()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_foot_approach_readonly(
     playfield_bounds: Option<PlayfieldBounds>,
@@ -3105,6 +3136,17 @@ fn plan_foot_approach_readonly(
         actor_status.on_bridge(),
         Some(&cells),
     )?;
+    let source_zone = if rules.approach_searches_from_deck_ahead() {
+        zones.get_zone_id_native_in_query(
+            terrain,
+            (start.0 as u16, start.1 as u16),
+            approach_movement_zone,
+            source_bridge,
+            Some(&cells),
+        )?
+    } else {
+        source_zone
+    };
     let coeff = actor
         .navigation
         .path_threat_coefficient_for_team(teams.member_avoids_threats(id));

@@ -1795,6 +1795,68 @@ mod tests {
         (sim, rules)
     }
 
+    /// `TechnoClass::ChangeOwner` marks a unit off its cell and back on
+    /// (`0x00701674`, `0x00701691`), a unit in a tunnel too, which was on none.
+    /// The 9.5.4 client leaves that one alone, whatever its tunnel's number.
+    #[test]
+    fn a_recorded_client_keeps_a_captured_unit_in_its_tunnel_or_not() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        let new = Some(CncnetClient::V9_5_4);
+        for client in [None, Some(CncnetClient::V9_5_3), new] {
+            for (tube, marked) in [
+                (None, true),
+                (Some(0), false),
+                (Some(200), false),
+                (Some(0), true),
+            ] {
+                let (mut sim, mut rules) = if marked {
+                    unit_driving_into(2)
+                } else {
+                    unit_at_tube_end()
+                };
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                if let Some(tube) = tube {
+                    sim.substrate.entities.set_low_bridge_tube_state(
+                        1,
+                        Some(LowBridgeTubeMovementState::for_test(
+                            TubeId(tube),
+                            2,
+                            DriveCoord::cell(2, 0, 0),
+                        )),
+                    );
+                }
+                sim.substrate
+                    .entities
+                    .cached_spatial_threat_mut_for_test(1)
+                    .unwrap()
+                    .withdraw();
+                let russians = sim.interner.intern("Russians");
+                sim.houses
+                    .register(crate::sim::house_state::HouseState::new(
+                        russians, 1, None, true, 0, 10,
+                    ));
+                sim.change_owner_with_rules(
+                    1,
+                    russians,
+                    &rules,
+                    None,
+                    &mut FrameEffects::default(),
+                );
+                assert_eq!(sim.substrate.entities.get(1).unwrap().owner(), russians);
+                let on_cell = marked || client != new;
+                assert_eq!(
+                    (
+                        sim.substrate.entities.status(1).unwrap().cell_marked(),
+                        vehicle_bits(&sim.substrate.raw_cell_occupation, 2) != 0,
+                    ),
+                    (on_cell, on_cell),
+                    "{client:?}, tunnel {tube:?}, marked {marked}"
+                );
+            }
+        }
+    }
+
     /// The Unit exit (`0x00735FA1..0x007360AA`): SetLocation at the exit
     /// Cell's centre (`0x00735FEC`), Mark(DOWN) lists it with its raw
     /// vehicle bit (`0x00735FFF`; `+0x6B6` held), the `+0x68B` latch

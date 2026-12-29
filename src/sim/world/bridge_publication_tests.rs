@@ -12,14 +12,14 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
 
+const RULES: &str = "\
+[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
+[CombatDamage]\nC4Warhead=Super\n[Warheads]\n0=Super\n\
+[Super]\nInfDeath=2\nPenetratesBunker=yes\n\
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+
 fn rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(
-        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
-         [CombatDamage]\nC4Warhead=Super\n[Warheads]\n0=Super\n\
-         [Super]\nInfDeath=2\nPenetratesBunker=yes\n\
-         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap()
+    RuleSet::from_ini(&IniFile::from_str(RULES)).unwrap()
 }
 
 fn world(rules: &RuleSet, anchor_state: u8) -> Simulation {
@@ -251,6 +251,192 @@ fn wooden_body_damage_collapses_through_the_live_publication_host() {
     );
     assert_eq!(flags(&sim, cell) & 0x100, 0);
     assert_eq!(flags(&sim, body) & 0x100, 0);
+}
+
+/// [`rules`] with the overlay types bridges use, which Recalc looks up.
+fn recalc_rules() -> RuleSet {
+    let types: String = (0..=255).map(|id| format!("{id}=OVER{id}\n")).collect();
+    RuleSet::from_ini(&IniFile::from_str(&format!(
+        "{RULES}[Clear]\nFoot=100%\nTrack=100%\nWheel=100%\n[OverlayTypes]\n{types}"
+    )))
+    .unwrap()
+}
+
+/// A bridge cell whose passability is out of date when it is damaged, and when
+/// it falls. The original leaves its attributes and its zone as they are; both
+/// recorded clients bring both up to date on the spot, over either family.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_recording_updates_the_zone_of_a_damaged_bridge_cell() {
+    use crate::map::resolved_terrain::zone_class;
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::rules::recording_rules::RecordingRules;
+    let mut rules = recalc_rules();
+    for overlay in [25, 0xed] {
+        for state in [9, 15] {
+            for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let stamp = if overlay == 25 {
+                    BridgeStampFamily::Nesw
+                } else {
+                    BridgeStampFamily::Nwse
+                };
+                let mut sim = family_world(&rules, state, overlay, stamp, 0);
+                let fresh = {
+                    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                    crate::map::resolved_terrain::install_clear_test_catalog(terrain, 0);
+                    let cell = terrain.cell_mut_for_test(4, 4).unwrap();
+                    let fresh = (cell.land_type, cell.zone_type);
+                    cell.land_type = crate::rules::terrain_rules::LandType::Rock.as_index();
+                    cell.zone_type = zone_class::IMPASSABLE;
+                    cell.ground_walk_blocked = true;
+                    fresh
+                };
+                assert!(sim.rebuild_dynamic_navigation(&rules));
+                let look = |sim: &Simulation| {
+                    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+                    let cell = terrain.cell(4, 4).unwrap();
+                    let zone = |at| {
+                        sim.map.zone_grid.as_ref().unwrap().get_zone_id_native(
+                            terrain,
+                            at,
+                            MovementZone::Normal,
+                            false,
+                        )
+                    };
+                    (
+                        (cell.land_type, cell.zone_type),
+                        zone((4, 4)) == zone((4, 7)),
+                    )
+                };
+                let stale = look(&sim);
+                assert!(stale.0 != fresh && !stale.1);
+                let hit = event(&mut sim, (4, 4));
+                let fell = apply_bridge_damage_events(&mut sim, &rules, &[hit]);
+                assert_eq!(fell, state == 15);
+                assert_eq!(
+                    look(&sim),
+                    if client.is_some() {
+                        (fresh, true)
+                    } else {
+                        stale
+                    },
+                    "overlay {overlay}, state {state}, {client:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Which writes the recorded clients follow with the update: no damage to a
+/// north-south bridge, and of the edge cleanup only the concrete one.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_recording_updates_only_the_bridge_cells_its_client_does() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    const STALE: u8 = 5;
+    #[derive(Clone, Copy, Debug)]
+    enum Write {
+        Body,
+        Side(Axis, Phase),
+        Rim,
+    }
+    use {Axis::*, Phase::*, Write::*};
+    let mut rules = recalc_rules();
+    for (write, state, concrete, wooden) in [
+        (Body, 0, false, false),
+        (Body, 6, true, true),
+        (Body, 9, true, true),
+        (Body, 15, true, true),
+        (Side(NS, DamageA), 0, false, false),
+        (Side(NS, DamageB), 4, false, false),
+        (Side(EW, DamageA), 9, true, true),
+        (Side(EW, DamageB), 14, true, true),
+        (Side(NS, CollapseA), 8, true, true),
+        (Side(EW, CollapseB), 17, true, true),
+        (Side(EW, CollapseA), 9, false, false),
+        (Rim, 9, true, false),
+    ] {
+        for (family, overlay, updated) in
+            [(Family::High, 25, concrete), (Family::Low, 0xed, wooden)]
+        {
+            for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let mut sim = family_world(&rules, state, overlay, BridgeStampFamily::Nesw, 0);
+                crate::map::resolved_terrain::install_clear_test_catalog(
+                    sim.map.resolved_terrain.as_mut().unwrap(),
+                    0,
+                );
+                assert!(sim.rebuild_dynamic_navigation(&rules));
+                let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                terrain.cell_mut_for_test(4, 4).unwrap().land_type = STALE;
+                let mut host = host(&mut sim, &rules);
+                let cell = host.lookup((4, 4));
+                match write {
+                    Body => {
+                        publication::advance_body_at_anchor(&mut host, (4, 4), cell, family);
+                    }
+                    // South of the cell it is asked for.
+                    Side(axis, phase) => host.perpendicular((4, 3), axis, phase, 4, family),
+                    Rim => host.clear_rim_cell(cell, family),
+                }
+                assert_ne!(host.state(cell), state, "{write:?} {state}");
+                let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+                assert_eq!(
+                    terrain.cell(4, 4).unwrap().land_type != STALE,
+                    updated && client.is_some(),
+                    "{write:?}, state {state}, {family:?}, {client:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The update's zone half on a water map, where its two forms differ: a damaged
+/// cell takes the zone of the water beside it (`0x0056D5A0`); a removed one finds
+/// no ground there (`0x0056D460`), and all zones are counted again.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_recording_counts_the_zones_again_when_a_deck_over_water_goes() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    const WRONG: u32 = 77;
+    let mut rules = recalc_rules();
+    for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        for removed in [false, true] {
+            let mut sim = family_world(&rules, 9, 25, BridgeStampFamily::Nesw, 0);
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            crate::map::resolved_terrain::install_water_repair_test_catalog(terrain);
+            let water = crate::rules::terrain_rules::LandType::Water.as_index();
+            for cell in terrain.cells_mut_for_test() {
+                cell.final_tile_index = 1;
+                cell.land_type = water;
+                cell.base_land_type = water;
+                cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+            }
+            assert!(sim.rebuild_dynamic_navigation(&rules));
+            let zones = sim.map.zone_grid.as_mut().unwrap();
+            let far = 8 * usize::from(zones.width()) + 8;
+            let ids = zones.base_topology_mut_for_test().zone_ids_mut_for_test();
+            let right = std::mem::replace(&mut ids[far], WRONG);
+            let mut host = host(&mut sim, &rules);
+            let cell = host.lookup((4, 4));
+            // Without the deck's overlay the cell is water in both forms.
+            host.clear_overlay(cell);
+            host.bridge_damage_written(cell, removed);
+            let zones = sim.map.zone_grid.as_mut().unwrap();
+            let ids = zones.base_topology_mut_for_test().zone_ids_mut_for_test();
+            let counted = removed && client.is_some();
+            assert_eq!(
+                ids[far] != WRONG,
+                counted,
+                "{client:?}, removed {removed}, zone {right}"
+            );
+        }
+    }
 }
 
 #[cfg(tests_sim_world_a_b)]

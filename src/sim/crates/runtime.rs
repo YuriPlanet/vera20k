@@ -208,6 +208,72 @@ pub(super) fn remove_pickup_crate(
     clear_crate_overlay_fields(&mut *overlay_grid, cell_ref)
 }
 
+/// The map cell at `cell` when it holds an overlay that a crate's removal may
+/// take, for a match that updates the cell then
+/// ([`RuleSet::crate_removal_updates_cell`]).
+pub(super) fn crate_cell_to_update(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    map: &WorldMap,
+    rules: &RuleSet,
+    cell: (i16, i16),
+) -> Option<(u16, u16)> {
+    if !rules.crate_removal_updates_cell()
+        || !map_cell_in_bounds(playfield_bounds, playfield_size_height, cell)
+    {
+        return None;
+    }
+    let overlays = map.overlay_grid.as_ref()?;
+    let at = resolve_crate_mark_cell(
+        playfield_bounds,
+        playfield_size_height,
+        map.resolved_terrain.as_ref(),
+        &map.shared_cell_dummy,
+        Some(overlays),
+        cell,
+    );
+    match at {
+        CrateMarkCellRef::Real(rx, ry) => overlays.cell(rx, ry).overlay_id.map(|_| (rx, ry)),
+        CrateMarkCellRef::Dummy(_) => None,
+    }
+}
+
+/// Recalc of `cell` ([`crate_cell_to_update`]) if its crate's overlay went,
+/// before a new crate is placed. The zones stay as they are.
+pub(super) fn update_cleared_crate_cell(
+    playfield_bounds: Option<PlayfieldBounds>,
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    map: &mut WorldMap,
+    rules: &RuleSet,
+    registry: &OverlayTypeRegistry,
+    cell: Option<(u16, u16)>,
+) {
+    if let Some((rx, ry)) = cell
+        && let Some(overlays) = map.overlay_grid.as_mut()
+        && overlays.cell(rx, ry).overlay_id.is_none()
+        && let Some(terrain) = map.resolved_terrain.as_mut()
+    {
+        overlays.recalculate_runtime_cell(terrain, registry, (rx, ry));
+        if let Some(cell) = terrain.cell(rx, ry) {
+            map.dynamic_terrain_cells.record(cell);
+        }
+        crate::sim::world::publish_recalculated_cells(
+            playfield_bounds,
+            &substrate.entities,
+            interner,
+            &mut map.zone_grid,
+            &mut map.path_grid,
+            &mut map.structure_navigation_cells,
+            map.resolved_terrain.as_ref(),
+            map.bridge_state.as_ref(),
+            map.overlay_grid.as_ref(),
+            rules,
+            &[(rx, ry)],
+        );
+    }
+}
+
 /// Exact `Rules+0xF8`/`+0xFC`/`+0x100` pointer identity, expressed over the
 /// OverlayType ids those three `RulesClass` image pointers resolve to. A rules
 /// image that names no live OverlayType is a null pointer natively and can
@@ -316,6 +382,13 @@ pub(crate) fn tick_crate_regeneration(
             continue;
         }
         result.expired = result.expired.wrapping_add(1);
+        let crate_cell = crate_cell_to_update(
+            playfield_bounds,
+            playfield_size_height,
+            map,
+            rules,
+            (slot.cell_x, slot.cell_y),
+        );
         clear_crate_slot(
             playfield_bounds,
             playfield_size_height,
@@ -328,6 +401,15 @@ pub(crate) fn tick_crate_regeneration(
             overlay_registry,
             index,
             current_frame,
+        );
+        update_cleared_crate_cell(
+            playfield_bounds,
+            substrate,
+            interner,
+            map,
+            rules,
+            overlay_registry,
+            crate_cell,
         );
         match place_one_random_crate(
             playfield_bounds,
@@ -373,6 +455,104 @@ mod tests {
     use crate::sim::crates::state::CrateSlot;
 
     use super::super::tests::{crate_ruleset, sim_with_grid};
+
+    /// A crate whose overlay turned the ground to water runs out of time, and
+    /// the next one's first draw is the same cell. The original still finds
+    /// water there and puts the water image down; both recorded clients gave
+    /// the cell its own land back before.
+    #[test]
+    fn a_recording_recalculates_a_cell_before_the_next_crate() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::recording_rules::RecordingRules;
+        use crate::rules::terrain_rules::LandType;
+        let ini = IniFile::from_str(
+            "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+             [CrateRules]\nCrateImg=WCRATE\nWoodCrateImg=WOOD\nWaterCrateImg=WCRATE\n\
+             [OverlayTypes]\n0=WCRATE\n1=WOOD\n[WOOD]\nCrate=yes\nLand=Rough\n\
+             [WCRATE]\nCrate=yes\nLand=Water\n\
+             [Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\n\
+             [Rough]\nFoot=100%\nTrack=80%\nWheel=50%\nFloat=0%\n",
+        );
+        let registry = OverlayTypeRegistry::from_ini(&ini, None);
+        let rough = LandType::Rough.as_index();
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let mut sim = sim_with_grid(17);
+            let mut terrain = sim.map.resolved_terrain.take().unwrap();
+            terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+            let cell = terrain.cell_mut_for_test(15, 15).unwrap();
+            cell.land_type = rough;
+            cell.base_land_type = rough;
+            cell.speed_costs = rules.terrain_rules.row(LandType::Rough).speed_costs;
+            cell.base_speed_costs = cell.speed_costs;
+            sim.install_resolved_terrain_for_new_map(terrain);
+            sim.session.set_game_mode(
+                crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+            );
+            let grid = sim.map.overlay_grid.as_mut().unwrap();
+            grid.place_overlay(15, 15, 0, 10);
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            grid.recalculate_runtime_cell(terrain, &registry, (15, 15));
+            assert_eq!(
+                terrain.cell(15, 15).unwrap().land_type,
+                LandType::Water.as_index()
+            );
+            assert!(sim.rebuild_dynamic_navigation(&rules));
+            *sim.crate_authority_mut_for_test().slot_mut_for_test(0) = CrateSlot {
+                cell_x: 15,
+                cell_y: 15,
+                start_frame: 0,
+                duration: 0,
+                aux: 0,
+            };
+            let frame = super::super::crate_random_frame(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+            )
+            .unwrap();
+            let seed = (0..100_000)
+                .find(|&seed| {
+                    super::super::draw_crate_candidate(&mut SimRng::new(seed), frame) == (15, 15)
+                })
+                .unwrap();
+            sim.scenario_rng = SimRng::new(seed);
+            let regeneration = tick_crate_regeneration(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &sim.debug_tools,
+                &mut sim.object_placement_scope,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.load_objects,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.lighting_sources,
+                &mut sim.projectiles,
+                &sim.houses,
+                &mut sim.map,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                &rules,
+                &registry,
+            )
+            .unwrap();
+            assert_eq!((regeneration.expired, regeneration.visible), (1, 1));
+            let grid = sim.map.overlay_grid.as_ref().unwrap();
+            assert_eq!(
+                grid.cell(15, 15).overlay_id,
+                Some(if client.is_some() { 1 } else { 0 }),
+                "{client:?}"
+            );
+        }
+    }
 
     #[test]
     fn user_load_retains_removed_crate_land_without_resetting_snapshots() {

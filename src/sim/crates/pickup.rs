@@ -38,7 +38,7 @@
 //! (guards, selection, removal and the Speed arm).
 
 use super::effects::{self, Multiplier, UnitCrateOutcome};
-use super::runtime::remove_pickup_crate;
+use super::runtime::{crate_cell_to_update, remove_pickup_crate, update_cleared_crate_cell};
 use super::{ForcedPostPrecheckFailure, place_one_random_crate, read_crate_mark_fields};
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::entities::EntityCategory;
@@ -654,6 +654,13 @@ pub(crate) fn pickup_crate(
         // statistics block (`0x00749020`). VERA runs no mode-4 session.
     }
     // `0x00481D86`: removal, then the replacement crate.
+    let crate_cell = crate_cell_to_update(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &sim.map,
+        rules,
+        cell,
+    );
     let _ = remove_pickup_crate(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
@@ -666,6 +673,15 @@ pub(crate) fn pickup_crate(
         rules,
         registry,
         cell,
+    );
+    update_cleared_crate_cell(
+        sim.playfield_bounds(),
+        &sim.substrate,
+        &sim.interner,
+        &mut sim.map,
+        rules,
+        registry,
+        crate_cell,
     );
     if policy.uses_match_crates() && sim.session.game_options().crates {
         if let Err(error) = place_one_random_crate(

@@ -257,6 +257,85 @@ fn bridge_rim_stock_damage_events_match_original_body_perpendicular_and_cleanup(
     }
 }
 
+/// The cells both recorded clients recalculate that the original does not:
+/// each one whose overlay goes and each EW cell that takes a damaged state.
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_recording_recalculates_the_bridge_cells_its_client_does() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use std::collections::BTreeSet;
+    const STALE: u8 = 5;
+    let input: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/bridge_rim_stock_inputs.json",
+    ))
+    .unwrap();
+    let original: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/bridge_rim_body.json",
+    ))
+    .unwrap();
+    let mut rules = recalc_rules();
+    let (mut removed, mut damaged) = (0, 0);
+    for case in original["cases"].as_array().unwrap() {
+        let mut runs =
+            [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)].map(|client| {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let mut sim = stock_world(&rules, &input);
+                crate::map::resolved_terrain::install_clear_test_catalog(
+                    sim.map.resolved_terrain.as_mut().unwrap(),
+                    0,
+                );
+                case["hits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|hit| {
+                        let coord: (u16, u16) =
+                            serde_json::from_value(hit["input"].clone()).unwrap();
+                        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+                        for cell in terrain.cells_mut_for_test() {
+                            cell.land_type = STALE;
+                        }
+                        let level = terrain.cell(coord.0, coord.1).unwrap().level;
+                        let mut damage = event(&mut sim, coord);
+                        damage.impact_z_leptons = 416 + 104 * i32::from(level);
+                        apply_bridge_damage_events(&mut sim, &rules, &[damage]);
+                        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+                        let cells = terrain.cells().iter();
+                        cells
+                            .filter(|cell| cell.land_type != STALE)
+                            .map(|cell| (cell.rx, cell.ry))
+                            .collect::<BTreeSet<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            });
+        assert_eq!(runs[1], runs[2], "{}: both clients", case["name"]);
+        for (index, hit) in case["hits"].as_array().unwrap().iter().enumerate() {
+            let plain = std::mem::take(&mut runs[0][index]);
+            let client = std::mem::take(&mut runs[1][index]);
+            let mut wanted = plain;
+            for change in hit["changes"].as_array().unwrap() {
+                let coord = serde_json::from_value(change["after"]["coord"].clone()).unwrap();
+                let (old, new) = (&change["before"], &change["after"]);
+                if old["overlay"] != -1 && new["overlay"] == -1 {
+                    removed += 1;
+                    wanted.insert(coord);
+                } else if (13..=15).contains(&new["state"].as_u64().unwrap())
+                    && old["state"] != new["state"]
+                {
+                    damaged += 1;
+                    wanted.insert(coord);
+                }
+            }
+            assert_eq!(client, wanted, "{} hit {}", case["name"], hit["input"]);
+        }
+    }
+    assert!(
+        removed > 0 && damaged > 0,
+        "{removed} removed, {damaged} damaged"
+    );
+}
+
 #[cfg(tests_sim_world_a_b)]
 #[test]
 fn bridge_rim_middle_section_fallout_and_restored_navigation() {

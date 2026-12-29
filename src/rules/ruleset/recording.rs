@@ -235,6 +235,36 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a bridge cell that is damaged or loses its deck gets its
+    /// passability and zones at once, as both clients' hooks after these
+    /// writes do (`0x0056EFF2`..`0x005778BB`). The original leaves them until
+    /// something else recalculates the cell.
+    pub fn bridge_damage_updates_zones(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a cell gets its own terrain back with the removal of its crate,
+    /// as both clients' hooks at `0x004A1BEF` and `0x0056C1DA` have it. The
+    /// original keeps the land type of the crate's overlay.
+    pub fn crate_removal_updates_cell(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a unit driving onto a bridge looks for a firing cell from the
+    /// zone of the deck, as both clients' hooks at `0x004D63D0` and
+    /// `0x004D669E` have it. The original takes the ground's below the deck
+    /// and drops the target.
+    pub fn approach_searches_from_deck_ahead(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a unit that changes owner inside a tunnel stays off the map, as
+    /// the 9.5.4 client's hooks at `0x00701664` and `0x00701681` keep it. The
+    /// original marks it on the cell above.
+    pub fn owner_change_keeps_tunnel_units_off_map(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
     /// Whether the end of a match flags only this computer's own player, as
     /// the original does (`0x004FC680`). VERA flags every player, which would
     /// refuse a recorded self-destruct of the opponent afterwards.

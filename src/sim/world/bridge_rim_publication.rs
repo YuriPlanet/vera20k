@@ -34,15 +34,30 @@ pub(super) fn update(publication: &mut LivePublication<'_>, input: RimCoord, fam
             publication,
             tiles,
             bounds,
+            family,
         },
         input,
     );
+}
+
+impl LivePublication<'_> {
+    /// The cleanup's writes for one cell. A CnCNet client follows those of the
+    /// concrete family (`0x00576721`) with an update of the cell's zones.
+    pub(super) fn clear_rim_cell(&mut self, cell: Cell, family: Family) {
+        self.write_state(cell, 0);
+        self.clear_overlay(cell);
+        if family == Family::High {
+            self.bridge_damage_written(cell, true);
+        }
+        self.radar(cell);
+    }
 }
 
 struct LiveRim<'a, 'world> {
     publication: &'a mut LivePublication<'world>,
     tiles: HighBridgeRimTiles,
     bounds: RimBounds,
+    family: Family,
 }
 
 impl HighBridgeRimHost for LiveRim<'_, '_> {
@@ -79,9 +94,7 @@ impl HighBridgeRimHost for LiveRim<'_, '_> {
         publication::set_bridge_direction(self.publication, cell, direction, false);
     }
     fn clear_overlay_and_mark_radar(&mut self, cell: Cell) {
-        self.publication.write_state(cell, 0);
-        self.publication.clear_overlay(cell);
-        self.publication.radar(cell);
+        self.publication.clear_rim_cell(cell, self.family);
     }
     fn notify_span(&mut self, first: RimCoord, end: RimCoord) {
         rim::notify_span_cells(self, first, end);
