@@ -230,6 +230,7 @@ pub fn apply_action(
     sim_runtime_rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
+    clipboard: &mut crate::app::os_clipboard::OsClipboard,
     action: SetupAction,
 ) -> SetupActionOutcome {
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
@@ -631,6 +632,29 @@ pub fn apply_action(
             if let Some(ui) = multiplayer_setup.as_mut() {
                 ui.show_game_options(open);
             }
+            Ok(())
+        }
+        SetupAction::CopyAddress => {
+            let copied = lan_service
+                .as_ref()
+                .and_then(LanService::lan_share_address)
+                .is_some_and(|addr| clipboard.copy_text(&addr));
+            let key = if copied {
+                "VERA:AddressCopied"
+            } else {
+                "VERA:ClipboardUnavailable"
+            };
+            super::room_notice(
+                renderer,
+                route,
+                multiplayer_setup,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                &crate::i18n::tr(key),
+            );
             Ok(())
         }
         SetupAction::Lobby => {

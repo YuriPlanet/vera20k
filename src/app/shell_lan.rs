@@ -68,9 +68,13 @@ pub const CANCEL: u16 = 2;
 pub const ROOM_PLAYERS: u16 = 0x7F20;
 /// The Max players caption beside it.
 pub const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
-/// VERA's Direct Connect box's address edit and its caption.
+/// VERA's Direct Connect box's address edit, its caption and clipboard paste button.
 pub const DIRECT_CONNECT_ADDRESS: u16 = 0x7F24;
 pub const DIRECT_CONNECT_ADDRESS_CAPTION: u16 = 0x7F25;
+pub const DIRECT_CONNECT_FROM_CLIPBOARD: u16 = 0x7F26;
+/// Whether OS clipboard import/export is available on this target.
+const CLIPBOARD_SUPPORTED: bool =
+    cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux"));
 // Native CDTimerClass uses timeGetTime()/16, including the 600-bucket join
 // timer AC0230/AC0238 armed by005DF410. It is independent of simulation ticks.
 const JOIN_TIMEOUT: Duration = Duration::from_millis(600 * 16);
@@ -704,7 +708,53 @@ fn direct_connect_spec() -> NodeSpec {
         align,
     );
     let edit = NodeSpec::new(NodeKind::Edit).id(DIRECT_CONNECT_ADDRESS.into());
-    box_spec(&[OK, CANCEL]).child(edit).child(caption)
+    let spec = box_spec(&[OK, CANCEL]).child(edit).child(caption);
+    if CLIPBOARD_SUPPORTED {
+        spec.child(
+            NodeSpec::new(NodeKind::Button)
+                .id(DIRECT_CONNECT_FROM_CLIPBOARD.into())
+                .label("VERA:FromClipboard")
+                .tooltip("VERA:FromClipboardTooltip"),
+        )
+    } else {
+        spec
+    }
+}
+
+/// Extract the first non-empty line from clipboard text for the Direct Connect
+/// address field, stripping control characters.
+fn sanitize_clipboard_address(raw: &str) -> Option<String> {
+    raw.lines()
+        .map(|line| {
+            line.trim()
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .collect::<String>()
+        })
+        .find(|line| !line.is_empty())
+}
+
+fn paste_direct_connect_address(
+    clipboard: &mut crate::app::os_clipboard::OsClipboard,
+    dialogs: &mut DialogController,
+) {
+    let Some(text) = clipboard
+        .text()
+        .as_deref()
+        .and_then(sanitize_clipboard_address)
+    else {
+        return;
+    };
+    dialogs.set_text(MODAL, DIRECT_CONNECT_ADDRESS, &text);
+    if let Some(root) = dialogs.root_in(MODAL)
+        && let Some(edit) = dialogs.gui().find_id(root, DIRECT_CONNECT_ADDRESS.into())
+    {
+        let mut state = dialogs.gui().edit_state(edit).unwrap_or_default();
+        let len = state.units.len();
+        state.caret = len;
+        let _ = dialogs.gui_mut().set_edit_state(edit, &state);
+    }
+    dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
 }
 
 /// Pushes the box `0xCE` with its widgets over BB, which lets go of the
@@ -1847,6 +1897,7 @@ pub fn sync_gui(
             ROOM_PLAYERS_CAPTION => Some(create.room.players_label),
             DIRECT_CONNECT_ADDRESS => Some(direct.address),
             DIRECT_CONNECT_ADDRESS_CAPTION => Some(direct.address_label),
+            DIRECT_CONNECT_FROM_CLIPBOARD => Some(direct.from_clipboard),
             _ => None,
         });
         if let Some(edit) = gui.find_id(boxed, DIRECT_CONNECT_ADDRESS.into()) {
@@ -2052,6 +2103,8 @@ enum Work<'a> {
     CloseCreate(bool),
     /// The Direct Connect box's OK (`true`) or Cancel.
     CloseDirectConnect(bool),
+    /// Paste clipboard text into the Direct Connect address field for review.
+    PasteDirectConnect,
     /// The OS resolver's answer for a confirmed Direct Connect address.
     DirectResolve(Result<SocketAddr, &'static str>),
     /// A notice's OK.
@@ -2064,9 +2117,93 @@ enum Work<'a> {
     Play(UiSounds),
 }
 
+enum PlatformAccess<'a> {
+    Shared(&'a PlatformState),
+    Mutable(&'a mut PlatformState),
+}
+
+impl PlatformAccess<'_> {
+    fn as_ref(&self) -> &PlatformState {
+        match self {
+            Self::Shared(p) => p,
+            Self::Mutable(p) => p,
+        }
+    }
+
+    fn clipboard_mut(&mut self) -> Option<&mut crate::app::os_clipboard::OsClipboard> {
+        match self {
+            Self::Shared(_) => None,
+            Self::Mutable(p) => Some(&mut p.clipboard),
+        }
+    }
+}
+
 /// Run one input through BB and return what the host does, in order.
 pub fn input(
     platform: &PlatformState,
+    renderer: &RendererState,
+    targets: ChatTargets<'_>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    strings: &Strings,
+    surface: &LanSurface,
+    input: LanInput<'_>,
+) -> LanOutput {
+    input_inner(
+        PlatformAccess::Shared(platform),
+        renderer,
+        targets,
+        multiplayer_shell_runtime,
+        room_prefs,
+        dialogs,
+        shell_layout,
+        lan_service,
+        session,
+        strings,
+        surface,
+        input,
+    )
+}
+
+/// Same as [`input`], with OS clipboard access for Direct Connect paste.
+#[allow(clippy::too_many_arguments)]
+pub fn input_with_clipboard(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    targets: ChatTargets<'_>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    strings: &Strings,
+    surface: &LanSurface,
+    input: LanInput<'_>,
+) -> LanOutput {
+    input_inner(
+        PlatformAccess::Mutable(platform),
+        renderer,
+        targets,
+        multiplayer_shell_runtime,
+        room_prefs,
+        dialogs,
+        shell_layout,
+        lan_service,
+        session,
+        strings,
+        surface,
+        input,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn input_inner(
+    mut platform: PlatformAccess<'_>,
     renderer: &RendererState,
     targets: ChatTargets<'_>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -2117,7 +2254,7 @@ pub fn input(
             sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
             // VERA's send key: a platform without Enter sends from the chat box.
             if pressed
-                && platform.touch_send()
+                && platform.as_ref().touch_send()
                 && touch_send_rect(&layout(&renderer.gpu, shell_layout.wide()), dialogs)
                     .is_some_and(|rect| rect.contains(x, y))
             {
@@ -2248,6 +2385,11 @@ pub fn input(
                         page::PageEvent::Activated(OK | CANCEL) if direct_connect => {
                             Work::CloseDirectConnect(event == page::PageEvent::Activated(OK))
                         }
+                        page::PageEvent::Activated(DIRECT_CONNECT_FROM_CLIPBOARD)
+                            if direct_connect =>
+                        {
+                            Work::PasteDirectConnect
+                        }
                         page::PageEvent::Activated(OK) => Work::Acknowledge,
                         page::PageEvent::Activated(id)
                         | page::PageEvent::Toggled(id @ (OBSERVER_TOGGLE | OBSERVER_IMAGE), _) => {
@@ -2272,7 +2414,7 @@ pub fn input(
             Work::Command(id) => {
                 let mut sounds = UiSounds::default();
                 let step = lobby_command(
-                    platform,
+                    platform.as_ref(),
                     renderer,
                     &surface.screen,
                     &mut ChatTargets {
@@ -2298,7 +2440,7 @@ pub fn input(
             Work::Action(action) => {
                 let mut sounds = UiSounds::default();
                 let step = dispatch(
-                    platform,
+                    platform.as_ref(),
                     renderer,
                     &surface.screen,
                     &mut ChatTargets {
@@ -2346,6 +2488,11 @@ pub fn input(
                 strings,
                 confirmed,
             ),
+            Work::PasteDirectConnect => {
+                if let Some(cb) = platform.clipboard_mut() {
+                    paste_direct_connect_address(cb, dialogs);
+                }
+            }
             Work::DirectResolve(result) => apply_direct_target(
                 renderer,
                 &surface.screen,
@@ -2802,5 +2949,19 @@ mod direct_connect_tests {
         assert!(runtime.direct_resolve_expires.is_none());
         assert!(runtime.lobby.enabled);
         assert!(leaves_escape(Some(&runtime)));
+    }
+
+    #[test]
+    fn sanitize_clipboard_address_takes_first_non_empty_line() {
+        assert_eq!(sanitize_clipboard_address(""), None);
+        assert_eq!(sanitize_clipboard_address("  \r\n\t "), None);
+        assert_eq!(
+            sanitize_clipboard_address("  192.168.1.42  \nextra line"),
+            Some("192.168.1.42".into())
+        );
+        assert_eq!(
+            sanitize_clipboard_address("\n\r\t tcomFwABC123\x07\r\nsecond"),
+            Some("tcomFwABC123".into())
+        );
     }
 }

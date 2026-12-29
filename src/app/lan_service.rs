@@ -11,7 +11,7 @@
 //! in `crate::app::lan_service_driver` (`Layer::Entry`).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::app::match_protocol::network_setup::NetworkSetupRequest;
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
@@ -337,6 +337,15 @@ impl LanService {
 
     pub fn has_transport(&self) -> bool {
         self.transport.is_some()
+    }
+
+    /// Address shared by the LAN host's **Copy Address** button. Never shown
+    /// onscreen. Uses the active transport mod's share address when present;
+    /// otherwise probes the OS route table for the primary local address.
+    pub fn lan_share_address(&self) -> Option<String> {
+        let port = self.transport.as_ref()?.primary_port()?;
+        let ip = probe_local_ip();
+        Some(format_share_address(ip, port))
     }
 
     pub fn pop_global_received(&mut self) -> Option<GlobalMessage> {
@@ -2199,6 +2208,38 @@ pub(crate) fn loading_test_pair() -> (
     )
 }
 
+/// Non-transmitting OS route probe for the host's primary local address.
+/// No packets are sent on the wire; falls back to loopback if unrouted.
+fn probe_local_ip() -> IpAddr {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        for (bind, target) in [
+            ("0.0.0.0:0", "1.1.1.1:80"),
+            ("[::]:0", "[2606:4700:4700::1111]:80"),
+        ] {
+            if let Ok(socket) = std::net::UdpSocket::bind(bind)
+                && socket.connect(target).is_ok()
+                && let Ok(local) = socket.local_addr()
+            {
+                let ip = local.ip();
+                if !ip.is_unspecified() {
+                    return ip;
+                }
+            }
+        }
+    }
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+/// Formats a host share address, omitting the port when it is the default LAN port.
+fn format_share_address(ip: IpAddr, port: u16) -> String {
+    if port == DEFAULT_LAN_PORT {
+        ip.to_string()
+    } else {
+        SocketAddr::new(ip, port).to_string()
+    }
+}
+
 #[cfg(any(target_os = "horizon", all(test, tests_app_services)))]
 fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
     fn parse_quad(text: &[u8]) -> Option<Ipv4Addr> {
@@ -2222,3 +2263,29 @@ fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
 
 #[cfg(all(test, tests_app_services))]
 mod tests;
+
+#[cfg(all(test, tests_app_services))]
+mod share_address_tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn format_share_address_omits_default_port_only() {
+        assert_eq!(
+            format_share_address(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), DEFAULT_LAN_PORT),
+            "192.168.1.42"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), 2345),
+            "192.168.1.42:2345"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), DEFAULT_LAN_PORT),
+            "2001:db8::1"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 2345),
+            "[2001:db8::1]:2345"
+        );
+    }
+}

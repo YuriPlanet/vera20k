@@ -887,6 +887,15 @@ impl LanUdpTransport {
         self.write(|io| &io.global, |io| &mut io.global)
     }
 
+    /// The primary UDP socket's bound local port, if available.
+    pub fn primary_port(&self) -> Option<u16> {
+        self.lock()
+            .primary
+            .local_addr()
+            .ok()
+            .map(|addr| addr.port())
+    }
+
     /// Send a last notification on the current LAN scope or relay route
     /// before its owner resets the match. Unlike waking the I/O worker, this
     /// returns after each socket write has been attempted.
