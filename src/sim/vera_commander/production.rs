@@ -1142,6 +1142,9 @@ pub(crate) fn plan_with_roster(
             if matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
                 && !situation.land_reach
                 && !(prep && profile.chrono_striker)
+                && !(tuning.next_gen && profile.teleport_move && profile.speed > 0
+                    && crate::sim::commander_bridge::lab_infantry(rules,object)
+                    && super::model::raid_weapon(object,rules).is_some())
                 && !crosses_water(profile)
                 && (!situation.ferry || situation.ferry_full)
                 && army.value > home_army_most(situation)

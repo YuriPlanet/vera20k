@@ -1304,11 +1304,12 @@ fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
         )
     };
     let id = index(&rules, ObjectCategory::Infantry, "RAIDER");
-    let list = |s: &Simulation| {
+    let list = |s: &Simulation, land_reach| {
         let view = View::read(s, &rules, &profiles, owner, false, false).unwrap();
         let factories = Factories::of(&view, &profiles, &rules, s);
         let situation = Situation {
-            land_reach: true,
+            land_reach,
+            stranded_army: 1,
             enemy: enemy(s, &profiles, "E1", 12),
             ..Default::default()
         };
@@ -1327,12 +1328,15 @@ fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
         .0
         .infantry
     };
-    assert!(!list(&sim).contains(&id));
+    assert!(!list(&sim, true).contains(&id));
     steal_lab(
         sim.houses_mut_for_test().get_mut(&owner).unwrap(),
         rules.object("LAB").unwrap(),
     );
-    assert_eq!(list(&sim).first(), Some(&id));
+    assert_eq!(list(&sim, true).first(), Some(&id));
+    let mut island = sim.clone();
+    island.spawn_object("GOOD", "Russians", 15, 14, 0, &rules).unwrap();
+    assert_eq!(list(&island, false).first(), Some(&id));
     let mut cloned = sim.clone();
     cloned
         .spawn_object("CLONE", "Russians", 18, 18, 0, &rules)
@@ -1349,7 +1353,7 @@ fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
         }
     }
     assert!(!room(&sim, "RAIDER"));
-    assert!(!list(&sim).contains(&id));
+    assert!(!list(&sim, true).contains(&id));
     assert!(room(&sim, "ORDINARY") && room(&sim, "AGENT"));
 }
 

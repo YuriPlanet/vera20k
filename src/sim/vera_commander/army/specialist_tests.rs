@@ -185,3 +185,64 @@ fn retail_teleporter_dodges_a_live_round() {
         }
     }
 }
+
+#[test]
+fn retail_controller_uses_a_live_link_against_the_other_tank() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    for name in ["PTROOP", "YURIPR"] {
+        let mut sim = rival_arena(rules, 37);
+        let grid = flat_arena(&mut sim, rules);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        let unit = sim
+            .spawn_object(name, "Americans", 9, 16, 0, rules)
+            .unwrap();
+        let first = sim
+            .spawn_object("MTNK", "Russians", 15, 16, 0, rules)
+            .unwrap();
+        let other = sim
+            .spawn_object("MTNK", "Russians", 15, 17, 0, rules)
+            .unwrap();
+        let profiles = Profiles::new(sim.interner(), rules);
+        let mut state = ArmyState::default();
+        let mut linked = false;
+        for f in 0..60 {
+            if f % 3 == 0 {
+                let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+                let mut orders = Orders::new(owner, sim.session().tick(), f);
+                act(
+                    &sim,
+                    rules,
+                    &v,
+                    &profiles,
+                    &mut state,
+                    &mut orders,
+                    &mut BTreeSet::new(),
+                );
+                for e in orders.into_groups().into_iter().flatten() {
+                    if matches!(e.payload,Command::Attack{attacker_id,target_id} if attacker_id==first && target_id==other)
+                    {
+                        assert!(v.unit(first).is_some());
+                        assert!(
+                            sim.entities()
+                                .get(unit)
+                                .unwrap()
+                                .capture_manager()
+                                .unwrap()
+                                .has_any()
+                        );
+                        linked = true;
+                    }
+                    assert!(sim.apply_command("Americans", &e.payload, Some(rules)));
+                }
+            }
+            sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+        }
+        assert!(linked);
+    }
+}

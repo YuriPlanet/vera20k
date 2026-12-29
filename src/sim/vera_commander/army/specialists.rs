@@ -146,46 +146,63 @@ struct Risk {
 
 /// A walking infantryman does not project the range of his deployed
 /// weapon. Use the actual rank and posture on this decision.
-fn threats(
+pub(super) fn threats(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     us: &Profile,
 ) -> Vec<(Tile, i32, bool, bool, i64)> {
-    use crate::sim::combat::combat_weapon::{primary_for_tier, secondary_for_tier};
-    view.contacts()
-        .filter_map(|e| {
-            let p = profiles.get(e.type_id)?;
-            let rate = p.rate_vs(us);
+    use crate::sim::combat::combat_weapon::weapon_for_index;
+    let mut fire = Vec::new();
+    for e in view.contacts() {
+        let Some(hull) = profiles.get(e.type_id) else {
+            continue;
+        };
+        let primary = e
+            .cargo
+            .first()
+            .filter(|_| hull.gunner)
+            .and_then(|&id| profiles.part(Part::Gunner(e.type_id, id)))
+            .unwrap_or(hull);
+        let riders = e
+            .cargo
+            .iter()
+            .filter(|_| hull.occupy_fire || hull.open_topped)
+            .filter_map(|&id| profiles.part(Part::Rider(e.type_id, id)));
+        for gun in std::iter::once(primary).chain(riders) {
+            let rate = gun.rate_vs(us);
             if rate <= 0 {
-                return None;
+                continue;
             }
-            let mut range = p.ground_range;
-            if p.kind == Kind::Infantry
-                && p.deploys
+            let mut range = gun.ground_range;
+            if e.kind == Kind::Infantry
+                && gun.deploys
                 && let Some(live) = sim.entities().get(e.id)
                 && let Some(ty) = sim.interner().object_type(e.type_id, rules)
+                && let Some(weapon) = weapon_for_index(
+                    ty,
+                    live.veterancy.rank(),
+                    i32::from(live.infantry_deploy_doing()),
+                )
+                && let Some(w) = weapon.weapon_id.and_then(|id| rules.weapon(id))
             {
-                let weapon = if live.infantry_deploy_doing() {
-                    secondary_for_tier(ty, live.veterancy.rank())
-                } else {
-                    primary_for_tier(ty, live.veterancy.rank())
-                };
-                if let Some(w) = weapon.and_then(|name| rules.weapon(name)) {
-                    range = w.range_leptons.saturating_add(255) / 256;
-                }
+                range = w.range_leptons.saturating_add(255) / 256;
             }
-            (range > 0).then_some((
-                e.cell,
+            if range > 0 {
                 // Leave a tile for foundation and infantry subcell offsets.
-                (range.min(64) + i32::from(e.kind.building())).pow(2),
-                e.kind.building(),
-                e.kind != Kind::Infantry,
-                rate.min(100000),
-            ))
-        })
-        .collect()
+                let radius = range.min(64) + i32::from(e.kind.building());
+                fire.push((
+                    e.cell,
+                    radius.pow(2),
+                    e.kind.building(),
+                    e.kind != Kind::Infantry,
+                    rate.min(100000),
+                ));
+            }
+        }
+    }
+    fire
 }
 
 fn risk(threats: &[(Tile, i32, bool, bool, i64)], cell: Tile) -> Risk {
@@ -300,10 +317,19 @@ pub(super) fn act(
                 if reserved.contains(&c.id) || orders.held(id) || insertion::reserved(state, id) {
                     continue;
                 }
-                let Some(gun) = profiles.get(c.type_id) else {
+                let Some(gun) = fighting_profile(profiles, c) else {
                     continue;
                 };
-                if gun.speed <= 0 || gun.naval || gun.flies || !gun.hits_ground() {
+                if gun.speed <= 0
+                    || gun.naval
+                    || gun.flies
+                    || !gun.hits_ground()
+                    || gun.repairs()
+                    || matches!(c.mission, Some(MissionType::Enter))
+                    || state.boarding.contains_key(&id)
+                    || state.boarding.values().any(|&(to, _)| to == id)
+                    || (gun.open_topped && (c.passengers as i32) < gun.passengers)
+                {
                     continue;
                 }
                 // Use the newly acquired weapon against its own line. Never
@@ -354,6 +380,14 @@ pub(super) fn act(
                         && distance_sq(u.cell, e.cell) <= (range + 4).pow(2)
                         && can_link(sim, rules, u.id, e.id);
                 }
+                // A post covering every possible firing tile must not
+                // shield an unrelated exposed objective from selection.
+                if e.kind == Kind::Infantry
+                    && danger(e.cell).fixed
+                    && !disk(e.cell, range.min(12)).any(|c| !danger(c).fixed && valid(c))
+                {
+                    return false;
+                }
                 if e.kind.building() && danger(e.cell).fixed {
                     return false;
                 }
@@ -366,7 +400,11 @@ pub(super) fn act(
                 let d = distance_sq(u.cell, e.cell);
                 let cost = profiles.get(e.type_id).map_or(0, |q| q.cost.max(0));
                 (
-                    d > range * range,
+                    if !controller && e.kind.building() {
+                        d > range * range || !tactics::in_firing_position(sim, rules, u.id, e.id)
+                    } else {
+                        d > range * range
+                    },
                     !controller && e.kind.building(),
                     if controller || wh.ivan_bomb { -cost } else { 0 },
                     d,
@@ -418,10 +456,17 @@ pub(super) fn act(
         }
         // Never chase an infantry target through armor or a tower. Take a
         // legal shot from the current tile before changing position.
+        use crate::sim::combat::{TargetKind, fire_error::FireError};
         if let Some(e) = target
             && blast == 0
             && !planted
-            && (controller || here.incoming == 0 || (e.kind == Kind::Infantry && can_trade(here)))
+            && (here.incoming == 0
+                || (!controller && e.kind == Kind::Infantry && can_trade(here))
+                || (controller
+                    && matches!(
+                        sim.selected_weapon_fire_error(rules, u.id, TargetKind::Entity(e.id), true),
+                        FireError::Ok | FireError::Facing | FireError::Rotating
+                    )))
             && ready
         {
             if raider {
@@ -449,7 +494,11 @@ pub(super) fn act(
             let retreat = ring(u.cell, step as i16)
                 .chain(ring(u.cell, short as i16))
                 .chain([toward(u.cell, view.base_center, step)])
-                .filter(|&c| valid(c) && distance_sq(c, u.cell) > blast.pow(2))
+                .filter(|&c| {
+                    valid(c)
+                        && distance_sq(c, u.cell) > blast.pow(2)
+                        && (blast == 0 || aimed_blast(sim, rules, u.id, c) == 0)
+                })
                 .map(|c| {
                     (
                         danger(c),

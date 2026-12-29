@@ -1109,6 +1109,21 @@ fn occupied_post(f: &mut Field, x: u16) -> (Own, Seen) {
 }
 
 #[test]
+fn a_spy_raider_counts_the_occupant_even_when_the_building_has_no_weapon() {
+    let mut f = Field::new();
+    let (gun, mut post) = occupied_post(&mut f, 21);
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    let us = f.profiles.get(f.key("RIFLE")).unwrap();
+    let sees_fire = |v: &View| specialists::threats(&f.sim, &f.rules, v, &f.profiles, us)
+        .into_iter().any(|(_, _, fixed, _, damage)| fixed && damage > 0);
+    let cargo = std::mem::take(&mut post.cargo);
+    view.seen.push(post);
+    assert!(!sees_fire(&view));
+    view.seen.last_mut().unwrap().cargo = cargo;
+    assert!(sees_fire(&view));
+}
+
+#[test]
 fn an_occupied_post_keeps_the_column_behind_its_battery() {
     let mut f = Field::new();
     let trailing = f
