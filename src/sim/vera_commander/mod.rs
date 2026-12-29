@@ -1487,7 +1487,20 @@ fn think_with_cache(
         && !tuning.turtle && !slave_miner_economy
         && (money >= 3000 || (transports > 0 && money >= 1500)))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
-    let island_mcv = island_site.and_then(|_| house_mcv(sim, rules, owner));
+    // Match the land queue's first legal expansion MCV. The owner list
+    // can start with an unavailable or differently sized vehicle.
+    let island_mcv = island_site.and_then(|_| {
+        use crate::sim::ai_unit_choice::UnitChoiceKind;
+        profiles.production_candidates(UnitChoiceKind::Unit).iter().find_map(|&(_, id, slot)| {
+            let profile = profiles.profile_at(slot);
+            if profile.kind != model::Kind::Mcv {
+                return None;
+            }
+            let ty = sim.interner().object_type(id, rules)?;
+            (roster.can_build(sim, rules, ty) && (!tuning.next_gen || !national::skip(rules, ty, profile)))
+                .then_some(ty)
+        }).or_else(|| house_mcv(sim, rules, owner))
+    });
     let island = island_mcv.is_some();
     let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
         ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
@@ -1621,7 +1634,7 @@ fn think_with_cache(
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
         ferry: ferry || need_lift || flank_lift,
-        island_load: i32::from(need_lift),
+        island_load: island_mcv.filter(|_| need_lift).and_then(|mcv| sim.interner().get(&mcv.id)),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
             let load = if transports > 0 {

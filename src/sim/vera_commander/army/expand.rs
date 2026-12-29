@@ -627,7 +627,21 @@ pub(crate) fn coastal_mcv_site(
 #[derive(Clone, Copy)]
 pub(super) enum OreRoute {
     Land(Option<Reach>),
+    Landed(Reach),
     Ferry { home: Reach, hover: Reach, through_walls: Option<Reach> },
+}
+
+// Once the craft leaves, the MCV's own land component identifies a
+// landing. A mainland yard or rival across the water still cannot serve it.
+fn ground_route(sim: &Simulation, view: &View, profiles: &Profiles, reach: Option<Reach>) -> OreRoute {
+    if let Some(r) = reach {
+        let mut yards = view.own.iter().filter(|u|
+            profiles.get(u.type_id).is_some_and(|p| p.construction_yard)).peekable();
+        if yards.peek().is_some() && !yards.any(|u| reaches(sim, r, u.cell, 4)) {
+            return OreRoute::Landed(r);
+        }
+    }
+    OreRoute::Land(reach)
 }
 
 /// Finds the best safe, reachable remote ore field and returns a deployable
@@ -677,6 +691,12 @@ pub(super) fn expansion_ore_site(
         // must not hide a separate island, or count as serving one.
         let reach = match route {
             OreRoute::Land(reach) => reach,
+            OreRoute::Landed(r) => {
+                if !reaches(sim, r, ore_cell, 0) {
+                    continue;
+                }
+                Some(r)
+            }
             OreRoute::Ferry { home, hover, through_walls } => {
                 let Some(land) = reach_at(sim, MovementZone::Normal, ore_cell) else { continue };
                 if land == home || through_walls.is_some_and(|r| reaches(sim, r, ore_cell, 0))
@@ -706,14 +726,15 @@ pub(super) fn expansion_ore_site(
             obj.building
                 && distance < EXPAND_ENEMY_CLEARANCE * EXPAND_ENEMY_CLEARANCE
                 && (matches!(route, OreRoute::Land(_))
-                    || (!obj.lost && (distance <= 12 * 12
-                        || reach.is_some_and(|r| reaches(sim, r, obj.cell, 3)))))
+                    || (!obj.lost && reach.is_some_and(|r| reaches(sim, r, obj.cell, 3))))
         });
         if enemy_near {
             continue;
         }
         let home_d = distance_sq(ore_cell, view.base_center);
-        if let Some(enemy) = enemy_home {
+        if let Some(enemy) = enemy_home
+            && matches!(route, OreRoute::Land(_))
+        {
             let enemy_d = distance_sq(ore_cell, enemy);
             if i64::from(home_d) * 3 > i64::from(enemy_d) * 4 {
                 continue;
@@ -749,10 +770,11 @@ pub(super) fn expansion_ore_site(
         if let Some(site) =
             yard_site(sim, rules, reach, mcv_id, building_ty, ore_cell, 4..=10, refinery)
         {
-            if let OreRoute::Ferry { hover, .. } = route
-                && (!reaches(sim, hover, site, 0)
+            if !matches!(route, OreRoute::Land(_))
+                && (matches!(route, OreRoute::Ferry { hover, .. } if !reaches(sim, hover, site, 0))
                     || !reach.is_some_and(|r| reaches(sim, r, site, 0))
-                    || view.seen.iter().any(|e| e.kind.fights() && distance_sq(e.cell, site) <= 144))
+                    || view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
+                        && distance_sq(e.cell, site) <= 144))
             {
                 continue;
             }
@@ -807,7 +829,7 @@ pub(crate) fn arriving(
             memory,
             rules,
             state,
-            OreRoute::Land(reach),
+            ground_route(sim, view, profiles, reach),
             Some(unit.id),
             yard,
             enemy,
@@ -1143,7 +1165,7 @@ pub(super) fn manage_mcv(
     let mcvs: Vec<&Own> = view
         .own
         .iter()
-        .filter(|object| object.kind == Kind::Mcv && !object.in_team && !orders.held(object.id))
+        .filter(|object| object.kind == Kind::Mcv && !object.in_team && !object.docked && !orders.held(object.id))
         .collect();
     let naval_yards = view
         .own
@@ -1269,7 +1291,7 @@ pub(super) fn manage_mcv(
                 memory,
                 rules,
                 state,
-                OreRoute::Land(reach),
+                ground_route(sim, view, profiles, reach),
                 Some(mcv.id),
                 building_ty,
                 enemy_home,

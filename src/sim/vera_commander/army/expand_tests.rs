@@ -710,6 +710,13 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
         let site = island_ore::site(&sim, &rules, &view, &state.memory, &state.army);
         assert_eq!(site.is_some(), split == Split::Channel, "{split:?} {site:?}");
         let Some(goal) = site else { continue };
+        let landed = super::reach_at(&sim, MovementZone::Normal, goal);
+        let route = super::ground_route(&sim, &view, &profiles, landed);
+        assert!(matches!(route, super::OreRoute::Landed(_)));
+        assert_eq!(super::expansion_ore_site(
+            &sim, &view, &state.memory, &rules, &state.army, route, None,
+            super::house_yard_type(&sim, &rules, &view).unwrap(), Some((44, 10)),
+        ), Some(goal), "unloading must preserve a site with refinery room");
         let mcv = sim.spawn_object("SMCV", "Russians", 18, 28, 0, &rules).unwrap();
         let ship = sim.spawn_object("FERRY", "Russians", 20, 28, 0, &rules).unwrap();
         let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();

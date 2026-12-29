@@ -185,13 +185,19 @@ pub(super) fn reserve(
     let goal = site(sim, rules, view, memory, state)?;
     let passenger = sim.interner().object_type(kind, rules)?;
     let pickup_radius = if mcv.is_some() { 2 } else { 4 };
+    // A craft crossing its own shipyard can temporarily have neither a
+    // boardable cell nor a valid movement zone. Keep the rendezvous while
+    // it sails through. Actual loading still needs the engine's approval.
+    let sailing = |s: &Own| reach_of(sim, profiles, s).or_else(|| {
+        zone(sim, profiles.get(s.type_id)?.zone, s.cell)
+    });
     let available = ships
         .iter()
         .copied()
         .filter(|s| {
             profiles.get(s.type_id).zip(sim.interner().object_type(s.type_id, rules))
                 .is_some_and(|(p, ship)| carries(rules, p, ship, passenger))
-                && reach_of(sim, profiles, s)
+                && sailing(s)
                     .is_some_and(|r| reaches(sim, r, pickup, pickup_radius) && reaches(sim, r, goal, 0))
         })
         .collect::<Vec<_>>();
@@ -201,7 +207,6 @@ pub(super) fn reserve(
         .filter(|s| s.passengers == 0
             && state.tech_ride.is_none_or(|ride| ride.carrier != s.id)
             && !state.trips.iter().any(|t| t.transport == s.id))
-        .filter(|s| mcv.is_none_or(|unit| sim.can_enter_transport(rules, unit.id, s.id)))
         .min_by_key(|s| (distance_sq(s.cell, pickup), s.id));
     let Some(ship) = ship else {
         if let Some(unit) = mcv
@@ -214,10 +219,12 @@ pub(super) fn reserve(
         return None;
     };
     let Some(mcv) = mcv else { return Some(ship.id) };
-    if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36 {
+    if reaches(sim, home, ship.cell, 0) && distance_sq(ship.cell, mcv.cell) <= 36
+        && sim.can_enter_transport(rules, mcv.id, ship.id)
+    {
         orders.enter(state, &[mcv], ship.id);
     } else {
-        let pickup = reach_cell(sim, reach_of(sim, profiles, ship)?, mcv.cell, pickup_radius)?;
+        let pickup = reach_cell(sim, sailing(ship)?, mcv.cell, pickup_radius)?;
         orders.move_to_exact(state, ship, pickup);
     }
     orders.hold(mcv.id);
