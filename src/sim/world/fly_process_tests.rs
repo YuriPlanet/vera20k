@@ -1357,6 +1357,46 @@ fn no_landing_suppresses_the_landing_trigger_for_extended_aircraft() {
     }
 }
 
+/// Phobos `0x4CF3F9`: in the last 768 leptons of a cruise the level is the
+/// destination's height over the ground, less the deck when the aircraft is
+/// in the destination's cell and that cell has a bridge.
+#[test]
+fn a_cruise_onto_a_bridge_cell_drops_the_deck_height_with_phobos() {
+    for (dx, dy, height, bridge, cruise, phobos, expected) in [
+        (0, 0, 900, true, true, false, 900),
+        (0, 0, 900, true, true, true, 484),
+        (0, 0, 416, true, true, true, 0),
+        (0, 0, 415, true, true, true, 415),
+        (0, 0, 900, false, true, true, 900),
+        (128, 0, 900, true, true, true, 900),
+        (0, 128, 900, true, true, true, 900),
+        (768, 0, 900, true, true, true, 1500),
+        (0, 0, 900, true, false, true, 1500),
+    ] {
+        // Speed 0 keeps the aircraft at the middle of (60, 64).
+        let (mut sim, mut rules) = fixture(&serde_json::json!({
+            "destination": [15488 + dx, 16512 + dy, height],
+            "cruise": cruise, "locked": true, "ini_speed": 0,
+        }));
+        rules.set_phobos_for_test(phobos);
+        install_common_raw_terrain(&mut sim, 128, 128, 0, bridge.then_some((60, 64)));
+        sim.tick_air_movement_with_cell_lists_one(
+            AIRCRAFT,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+        let aircraft = sim.substrate.entities.get(AIRCRAFT).unwrap();
+        let fly = aircraft.locomotor.as_ref().unwrap().fly_runtime().unwrap();
+        assert_eq!(
+            fly.target_height(),
+            expected,
+            "({dx}, {dy}) height {height} bridge {bridge} cruise {cruise} Phobos {phobos}"
+        );
+    }
+}
+
 #[test]
 fn landing_coordinate_uses_ninth_contact() {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
