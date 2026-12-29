@@ -1646,7 +1646,7 @@ impl SpriteAtlas {
             max_dim,
             |[width, height]| {
                 let size = [width, height].map(|side| GROWTH_PAGE_SIZE.max(side).min(max_dim));
-                let page = first_new + sizes.len();
+let page = first_new + sizes.len();
                 sizes.push(size);
                 (page, size)
             },
