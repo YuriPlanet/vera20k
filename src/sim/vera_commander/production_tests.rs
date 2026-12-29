@@ -1328,7 +1328,7 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
 fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
     let (rules, mut sim, owner) = arena_with(
         12000,
-        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n[InfantryTypes]\n1=RIDER\n2=MECHANIC\n[RIDER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=2\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n[InfantryTypes]\n1=RIDER\n2=MECHANIC\n3=SMALLER\n[SMALLER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[RIDER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=2\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
          [MECHANIC]\nEngineer=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
          [GAWEAP]\nSpyable=yes\nCapturable=yes\n\
          [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=VAN\n\
@@ -1382,6 +1382,10 @@ fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
     };
     assert_eq!(request(&sim, true), None);
     assert_eq!(request(&sim, false).as_deref(), Some("VAN"));
+    sim.spawn_object("VAN", "Russians", 9, 9, 0, &rules).unwrap();
+    let guard = sim.spawn_object("CHEAP","Americans",15,10,0,&rules).unwrap();
+    assert_eq!(request(&sim,true).as_deref(),Some("ROOMY"));
+    sim.despawn_entity_for_test(guard);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
     assert_eq!(request(&sim, false), None);
     assert_eq!(request(&sim, true).as_deref(), Some("ROOMY"));

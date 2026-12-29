@@ -81,27 +81,26 @@ pub(crate) fn request_carrier(
     let house = sim.houses().get(&v.owner)?;
     let money = crate::sim::credit_income::available_money(sim.houses(), v.owner);
     let foot = infantry_reach_near(sim, v.base_center)?;
-    let riders: Vec<_> = p
+    // The ordinary infantry order picks the first legal type. A cheaper
+    // alternative cannot make an incompatible carrier a useful purchase.
+    let (rider, fare) = p
         .production_candidates(UnitChoiceKind::Infantry)
         .iter()
-        .filter_map(|&(_, id, idx)| {
+        .find_map(|&(_, id, idx)| {
             let ty = p.profile_at(idx);
-            if !(if spy {
+            let eligible = if spy {
                 ty.spy
             } else {
                 ty.kind == Kind::Engineer
-            }) {
+            };
+            if !eligible {
                 return None;
             }
             let object = sim.interner().object_type(id, rules)?;
-            roster
-                .can_build(sim, rules, object)
-                .then(|| (id, sim.cost_of(v.owner, object, rules)))
-        })
-        .collect();
-    if riders.is_empty() {
-        return None;
-    }
+            (!super::super::national::skip(rules, object, ty)
+                && roster.can_build(sim, rules, object))
+            .then(|| (id, sim.cost_of(v.owner, object, rules)))
+        })?;
     let mut best = None;
     for &(_, id, idx) in p.production_candidates(UnitChoiceKind::Unit) {
         let ty = p.profile_at(idx);
@@ -111,14 +110,11 @@ pub(crate) fn request_carrier(
         let Some(obj) = sim.interner().object_type(id, rules) else {
             continue;
         };
-        let Some(fare) = riders
-            .iter()
-            .filter(|&&(rider, _)| tech_rides::accepts(sim, rules, id, rider))
-            .map(|&(_, cost)| cost)
-            .min()
-        else {
+        if super::super::national::skip(rules, obj, ty)
+            || !tech_rides::accepts(sim, rules, id, rider)
+        {
             continue;
-        };
+        }
         let price = sim.cost_of(v.owner, obj, rules);
         let owned = owns_or_ordered(house, sim.production(), obj, id);
         if !owned
@@ -181,16 +177,16 @@ pub(crate) fn request_carrier(
             if drop_site(zones, v, p, v.base_center, e, reach).is_none() {
                 continue;
             }
-            if owned {
-                return None;
-            }
-            if best.is_none_or(|(cost, _)| price < cost) {
-                best = Some((price, id));
+            // Rank the route before the price. A car at home cannot
+            // cover a channel or displace a safe flight past a screen.
+            let rank = (spy && !ty.flies, !owned, price);
+            if best.is_none_or(|(old, _)| rank < old) {
+                best = Some((rank, (!owned).then_some(id)));
             }
             break;
         }
     }
-    best.map(|(_, id)| id)
+    best.and_then(|(_, id)| id)
 }
 
 fn screened(v: &View, p: &Profiles, from: Cell, to: Cell) -> bool {
@@ -1421,6 +1417,17 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
                 .is_some_and(|cargo| cargo.passengers().contains(&eng));
     };
     assert!(boarded && unload && !sim.entities().in_limbo(eng));
+    let cell = |id| {
+        let pos = &sim.entities().get(id).unwrap().position;
+        (pos.rx(), pos.ry())
+    };
+    assert!(
+        distance_sq(cell(eng), cell(plant)) < distance_sq(cell(car), cell(plant)),
+        "engineer {:?}, carrier {:?}, plant {:?}",
+        cell(eng),
+        cell(car),
+        cell(plant)
+    );
     assert!(state.insertions[0].captor.is_some());
 
     // A house transfer also marks the structure captured. It must not
