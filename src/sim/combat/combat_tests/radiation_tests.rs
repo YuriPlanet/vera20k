@@ -726,8 +726,9 @@ fn phobos_detonate_warhead_with_zero_cell_spread_still_hits_the_target() {
     );
 }
 
-/// Deploys a Desolator, lets its field fade below a third of `RadLevel`, and
-/// returns the field's level after the shot that follows.
+/// Deploys a Desolator, lets its field fade below a third of `RadLevel` (with
+/// Phobos on, out completely), and returns the field's level after the shot
+/// that follows.
 fn deployed_desolator_refire_level(phobos: bool) -> i32 {
     let art = IniFile::from_str(
         "[DESO]\nSequence=DesoFixture\n[DesoFixture]\nDeployed=100,1,0\nDeployedFire=100,3,0\n",
@@ -819,9 +820,32 @@ fn deployed_desolator_refire_level(phobos: bool) -> i32 {
     let site = sim.radiation.site_at((10, 10)).expect("site still alive");
     assert!(crate::sim::radiation::RadiationState::current_site_level(site) < 500 / 3);
 
-    // Gate reopens → fires again and merges the site back up.
-    let events = guard_visit(&mut sim, 341);
-    assert_eq!(events.len(), 1, "gate reopens below one third");
+    // Below a third the original's gate reopens. Phobos's stays closed for as
+    // long as any level is left.
+    if phobos {
+        assert_eq!(guard_visit(&mut sim, 341).len(), 0, "closed below a third");
+        let mut deltas = Vec::new();
+        for frame in 342..=499 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        let site = sim.radiation.site_at((10, 10)).expect("site still alive");
+        let left = crate::sim::radiation::RadiationState::current_site_level(site);
+        assert!((1..10).contains(&left), "{left}");
+        assert_eq!(
+            guard_visit(&mut sim, 500).len(),
+            0,
+            "closed at level {left}"
+        );
+        for frame in 501..=600 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        assert!(
+            sim.radiation.site_at((10, 10)).is_none(),
+            "the field is gone"
+        );
+    }
+    let events = guard_visit(&mut sim, 601);
+    assert_eq!(events.len(), 1, "the gate reopens");
     let site = sim.radiation.site_at((10, 10)).expect("merged site");
     assert_eq!(sim.radiation.sites_at((10, 10)).count(), 1);
     site.level()
@@ -836,11 +860,11 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
 }
 
 #[test]
-fn deployed_desolator_refire_restores_a_faded_phobos_field() {
+fn deployed_desolator_under_phobos_refires_once_its_field_is_gone() {
     assert_eq!(
         deployed_desolator_refire_level(true),
         500,
-        "the refire tops the faded field up to RadLevelMax"
+        "a new field at the weapon's full level"
     );
 }
 

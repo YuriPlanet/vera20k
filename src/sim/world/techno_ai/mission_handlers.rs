@@ -1028,7 +1028,17 @@ fn dispatch_deployed_infantry_guard_shim(
         weapon.weapon.rad_type.as_deref(),
         rules,
     );
-    let fired = if level < weapon.weapon.rad_level / 3 {
+    // Phobos replaces the original's test from `0x005213B4`, ahead of
+    // `0x005213CB..0x005213E1`, which work out the third of the weapon's
+    // RadLevel. Its own comparison reads the register the third would be in, so
+    // that part never holds, and only its other one, no level left, fires. In
+    // CnCNet recordings a deployed Desolator waits until its field is gone.
+    let fire = if rules.phobos() {
+        level == 0
+    } else {
+        level < weapon.weapon.rad_level / 3
+    };
+    let fired = if fire {
         try_direct_deployed_radiation_fire(sim, id, rules, ctx, object, target, bridge_changed)
     } else {
         false

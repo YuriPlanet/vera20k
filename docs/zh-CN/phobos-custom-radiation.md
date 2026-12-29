@@ -51,7 +51,7 @@ RadHasInvoker=false                ; 布尔
 
 绑定类型掌管辐射区的生命周期（`RadDurationMultiple`）、衰减节奏（`RadLevelDelay`）、光照（`RadLightDelay`、`RadLightFactor`、`RadTintFactor`、`RadColor`）、创建时的等级钳制（`min(RadLevel, RadLevelMax)`），以及 Foot 承受的伤害：各单元格的等级按绑定类型分组，每种类型的辐射区通过该类型自己的 `RadSiteWarhead`，施加 `min(level, RadLevelMax 的剩余份额) × RadLevelFactor`。`UseGlobalRadApplicationDelay` 为 false 时，各类型用自己的 `RadApplicationDelay` 为其辐射区把关，而不是共享的全局门槛。未列名的 `RadSiteWarhead` 会按 Phobos 的构造默认值分配一个 `Damage=0`、无效果的弹头，因此拼写错误不会继承真正的 `[Radiation]` 弹头，辐射区也仍能解析到有效类型句柄。
 
-第二次起爆只有在中心、范围、绑定类型和发射者都一致时才会并入现有辐射区；否则即使中心相同也会成为独立辐射区。每个单元格按辐射区各保留一份整数贡献，因此同一格的同类型多个来源会相加，不同类型则分别结算伤害。并入时增加 `min(RadLevel, RadLevelMax - 辐射区剩余等级)`，因此对已衰减的辐射区再次起爆会将其补回到上限。部署后的辐射工兵在剩余等级低于其武器 `RadLevel` 的三分之一时就会这样做。这与原版不同：原版会把同一中心的每次起爆都并入一个辐射区，单元格总值再乘以一次全局 `RadLevelFactor`；依赖该行为的 mod 可能需要重新调整数值。每个辐射区的贡献会进入模拟状态哈希和存档。中心落在图外的起爆不会创建辐射区，也不会消耗辐射区 ID，与原生建站前的 `MapClass::IsWithinUsableArea` / `TryGetCellAt` 检查一致。
+第二次起爆只有在中心、范围、绑定类型和发射者都一致时才会并入现有辐射区；否则即使中心相同也会成为独立辐射区。每个单元格按辐射区各保留一份整数贡献，因此同一格的同类型多个来源会相加，不同类型则分别结算伤害。并入时增加 `min(RadLevel, RadLevelMax - 辐射区剩余等级)`，因此对已衰减的辐射区再次起爆会将其补回到上限。部署后的辐射工兵要等自己的辐射区完全消失才会再次开火，而不是像原版那样在低于其武器 `RadLevel` 的三分之一时开火。这与原版不同：原版会把同一中心的每次起爆都并入一个辐射区，单元格总值再乘以一次全局 `RadLevelFactor`；依赖该行为的 mod 可能需要重新调整数值。每个辐射区的贡献会进入模拟状态哈希和存档。中心落在图外的起爆不会创建辐射区，也不会消耗辐射区 ID，与原生建站前的 `MapClass::IsWithinUsableArea` / `TryGetCellAt` 检查一致。
 
 `RadColor` 经辐射区的光照进入战场，而启用 Phobos 开关后地形不再参与。原版 `RadSiteClass::Activate` 在 `Scenario+1258 == SNOW1`（`RadSite65B5EA..65B684`）时把红、蓝通道替换为有符号 -128，因此原版辐射区在雪地地图上颜色取自地形。Phobos 从不运行那段代码：它用 `RadSiteExt::CreateLight` 替换整个激活过程，只按绑定类型的 `RadColor` 着色——三个通道都算，`min((1000 * channel / 255) * RadTintFactor, 2000)`——`Ext/RadSite` 里没有任何地形判断。因此 `RadColor=255,0,255` 的类型在任何场景（包括雪地）都是紫色；未启用该开关的游戏保留原版替换。
 

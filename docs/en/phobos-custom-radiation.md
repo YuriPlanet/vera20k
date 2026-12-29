@@ -80,7 +80,8 @@ the same center. Each cell keeps one integer contribution per site, so two
 sources of the same type at one cell sum there while different types are
 damaged separately. A merge adds `min(RadLevel, RadLevelMax - what is left of
 the site)`, so a shot on a faded field refreshes it up to the cap. A deployed
-Desolator does this once less than a third of its weapon's `RadLevel` is left.
+Desolator only fires again once its field is gone, not at a third of the
+weapon's `RadLevel` as in the original.
 This differs from retail, which adds every detonation at a
 center into one site and whose cell total then passes through one global
 `RadLevelFactor`; where a mod relies on that, its numbers may need retuning.
