@@ -1426,7 +1426,7 @@ already know, so nothing new is exchanged; this version's `LobbyChangeIniRoots` 
 names RA2 Mode with the INI files. An older game reads no RA2 Mode and plays
 Yuri's Revenge; it has another build and is refused by the build check first.
 
-Until VERARULES.INI was retired for [New Mod](modding.md#start-a-new-mod), `host_rules`
+Until VERARULES.INI was retired for [new mods](modding.md#start-a-new-mod), `host_rules`
 also carried the host's file as `personal_rules`. This version never sends it, and
 refuses a room or a replay whose `host_rules` still has it: an older host's room is
 refused at the build check before that, and an older replay plays without it and fails

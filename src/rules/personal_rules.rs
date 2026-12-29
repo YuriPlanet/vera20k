@@ -5,8 +5,8 @@
 //! Pathfinding is chosen independently in skirmish and in each room.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
-//! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
-//! tells a player whose file still holds changes.
+//! it was retired for mods of the player's own (docs/en/modding.md);
+//! `persistence::rules_profile` tells a player whose file still holds changes.
 //!
 //! Compose before the existing Rules readers rather than adding a Process pass:
 //! another pass can reset omitted fields and repeat native postprocessing.

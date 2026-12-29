@@ -1,8 +1,9 @@
 //! VERA's Mods page, opened by the Mods button of Options; gamemd has none.
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
 //! folder with the original game first, what the selected one says of itself,
-//! and Use This Mod, Check Files, New Mod, Get Mods, Add Mod, Open Mods Folder
-//! and Back (docs/en/modding.md).
+//! and Use This Mod, Get Mods, Add Mod, Open Mods Folder and Back
+//! (docs/en/modding.md). Only what a player needs stands here: making a mod
+//! starts in Add Mod's box (`app::shell_mod_import`).
 //!
 //! The rows and the choice belong to `app::mods`; this is the page's shape,
 //! which Get Mods ([`crate::ui::get_mods_shell`]) shares.
@@ -18,14 +19,7 @@ pub const DIALOG: DialogResourceId = DialogResourceId(0x7E02);
 pub const USE: u16 = 0x7E31;
 pub const OPEN_FOLDER: u16 = 0x7E32;
 pub const BACK: u16 = 0x7E33;
-pub const CHECK: u16 = 0x7E34;
-pub const NEW: u16 = 0x7E35;
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
+/// Opens Add Mod's box, where the game can import a mod.
 pub const ADD: u16 = 0x7E36;
 /// Opens Get Mods, in the desktop game.
 pub const GET: u16 = 0x7E47;
@@ -67,9 +61,9 @@ pub const PROMPT_TEXT: u16 = 0x7E46;
 // Get Mods shares this layout and uses 0x7E48 for Download.
 pub const WARNING_TEXT: u16 = 0x7E4A;
 
-/// Android: New Mod's and Rename Mod's name dialog, a page dialog rather than
-/// a message box so the edit keeps its text and focus across frames. Hidden
-/// until one of them opens it (`app::shell_mods`).
+/// Android: the name dialog of a new mod and of Rename Mod, a page dialog
+/// rather than a message box so the edit keeps its text and focus across
+/// frames. Hidden until one of them opens it (`app::shell_mods`).
 #[cfg(target_os = "android")]
 pub const NAME_EDIT: u16 = 0x7E62;
 #[cfg(target_os = "android")]
@@ -185,27 +179,23 @@ fn name_dialog_nodes() -> [NodeSpec; 3] {
 #[cfg(target_os = "android")]
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
-    MenuPageButtonSpec::new(CHECK, 149, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 176, "VERA:ModNew", "VERA:ModNewHelp"),
-    MenuPageButtonSpec::new(ADD, 203, "VERA:ModAdd", "VERA:ModAddHelp"),
-    MenuPageButtonSpec::new(OPEN_FOLDER, 230, "VERA:ModExport", "VERA:ModExportHelp"),
-    MenuPageButtonSpec::new(RENAME, 257, "VERA:ModRename", "VERA:ModRenameHelp"),
-    MenuPageButtonSpec::new(DELETE, 284, "VERA:ModDelete", "VERA:ModDeleteHelp"),
-    MenuPageButtonSpec::new(PIN, 311, "VERA:ModPin", "VERA:ModPinHelp"),
+    MenuPageButtonSpec::new(ADD, 149, "VERA:ModAdd", "VERA:ModAddHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 176, "VERA:ModExport", "VERA:ModExportHelp"),
+    MenuPageButtonSpec::new(RENAME, 203, "VERA:ModRename", "VERA:ModRenameHelp"),
+    MenuPageButtonSpec::new(DELETE, 230, "VERA:ModDelete", "VERA:ModDeleteHelp"),
+    MenuPageButtonSpec::new(PIN, 257, "VERA:ModPin", "VERA:ModPinHelp"),
 ];
 
 #[cfg(not(target_os = "android"))]
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
-    MenuPageButtonSpec::new(CHECK, 149, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 176, "VERA:ModNew", "VERA:ModNewHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(GET, 203, "VERA:GetMods", "VERA:GetModsHelp"),
+    MenuPageButtonSpec::new(GET, 149, "VERA:GetMods", "VERA:GetModsHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(ADD, 230, "VERA:ModAdd", "VERA:ModAddHelp"),
+    MenuPageButtonSpec::new(ADD, 176, "VERA:ModAdd", "VERA:ModAddHelp"),
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
-        257,
+        203,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
@@ -226,9 +216,7 @@ pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
     MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
     MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
-    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
-    MenuPageButtonSpec::new(OPEN_FOLDER, 284, "VERA:ModExport", "VERA:ModExportHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 230, "VERA:ModExport", "VERA:ModExportHelp"),
 ];
 
 #[cfg(not(target_os = "android"))]
@@ -237,21 +225,19 @@ pub const MULTI_ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(MULTI_TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
     MenuPageButtonSpec::new(MULTI_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
     MenuPageButtonSpec::new(MULTI_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
-    MenuPageButtonSpec::new(CHECK, 230, "VERA:ModCheck", "VERA:ModCheckHelp"),
-    MenuPageButtonSpec::new(NEW, 257, "VERA:ModNew", "VERA:ModNewHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(GET, 284, "VERA:GetMods", "VERA:GetModsHelp"),
+    MenuPageButtonSpec::new(GET, 230, "VERA:GetMods", "VERA:GetModsHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
-        311,
+        257,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
-        284,
+        230,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
@@ -264,17 +250,13 @@ pub const MULTI_PAGE: MenuPageSpec = MenuPageSpec {
     back: MenuPageButtonSpec::new(BACK, 346, "GUI:Back", "STT:MsnDltButtonBack").returning(-1),
 };
 
-/// Whether the button column of a retail-size window holds the page. In a
-/// window too short for it, this page and Get Mods are the 800x600 ones scaled
-/// down.
+/// Whether the button column of a retail-size window holds the page in either
+/// mode. In a window too short for it, this page and Get Mods are the 800x600
+/// ones scaled down. One answer for both modes: the pages' slides ask it too,
+/// and do not know the mode.
 pub fn retail_column_fits(screen_w: i32, screen_h: i32) -> bool {
-    retail_column_fits_for(screen_w, screen_h, false)
-}
-
-/// [`retail_column_fits`] for single-mod (`false`) or Multi-Mod (`true`).
-pub fn retail_column_fits_for(screen_w: i32, screen_h: i32, multi_mod: bool) -> bool {
-    let spec = if multi_mod { &MULTI_PAGE } else { &PAGE };
-    right_panel_rects(screen_w, screen_h).tile_count > spec.stacked.len() as i32
+    let buttons = PAGE.stacked.len().max(MULTI_PAGE.stacked.len());
+    right_panel_rects(screen_w, screen_h).tile_count > buttons as i32
 }
 
 /// Where the page's own parts go, left of the right panel.
@@ -496,7 +478,7 @@ mod tests {
         }
         assert_eq!(
             compute_layout(800, 600).page.button_rect(OPEN_FOLDER),
-            Some(RectPx::new(644, 409, 156, 42))
+            Some(RectPx::new(644, 325, 156, 42))
         );
     }
 
