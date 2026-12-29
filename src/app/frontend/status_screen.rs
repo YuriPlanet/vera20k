@@ -351,6 +351,24 @@ fn push_rounded_rect(out: &mut Vec<SpriteInstance>, rect: RectPx, radius: i32, c
     push_rounded_rect_alpha(out, rect, radius, color, 1.0);
 }
 
+/// Coverage (0..=1) of one corner pixel of a quarter circle of `radius`
+/// centred at `(radius, radius)`, by 4x4 supersampling.
+fn corner_coverage(radius: i32, column: i32, row: i32) -> f32 {
+    const SAMPLES: i32 = 4;
+    let r = radius as f32;
+    let mut inside = 0;
+    for sy in 0..SAMPLES {
+        let y = row as f32 + (sy as f32 + 0.5) / SAMPLES as f32 - r;
+        for sx in 0..SAMPLES {
+            let x = column as f32 + (sx as f32 + 0.5) / SAMPLES as f32 - r;
+            if x * x + y * y <= r * r {
+                inside += 1;
+            }
+        }
+    }
+    inside as f32 / (SAMPLES * SAMPLES) as f32
+}
+
 fn push_rounded_rect_alpha(
     out: &mut Vec<SpriteInstance>,
     rect: RectPx,
@@ -362,25 +380,48 @@ fn push_rounded_rect_alpha(
         return;
     }
     let radius = radius.max(0).min(rect.w / 2).min(rect.h / 2);
-    if radius <= 1 {
+    if radius == 0 {
         push_rect_alpha(out, rect, color, alpha);
         return;
     }
-    let r = radius as f32;
-    let mut span = |y: i32, edge_offset: i32| {
-        let dy = r - edge_offset as f32 - 0.5;
-        let inset = (r - (r * r - dy * dy).max(0.0).sqrt()).round() as i32;
-        let inset = inset.clamp(0, radius);
-        push_rect_alpha(
-            out,
-            RectPx::new(rect.x + inset, y, rect.w - inset * 2, 1),
-            color,
-            alpha,
-        );
+    // The corner arcs are antialiased per pixel; the straight middle spans
+    // stay solid rectangles, so a rounded corner costs only its r*r pixels.
+    let mut row = |edge: i32, y: i32| {
+        let mut first_full = radius;
+        let mut coverage = vec![0.0f32; radius as usize];
+        for column in 0..radius {
+            let c = corner_coverage(radius, column, edge);
+            coverage[column as usize] = c;
+            if c >= 1.0 {
+                first_full = column;
+                break;
+            }
+        }
+        // Columns after the first fully covered pixel are part of the solid
+        // span (which includes the middle of the row).
+        let span_x = rect.x + first_full;
+        let span_w = rect.w - first_full * 2;
+        if span_w > 0 {
+            push_rect_alpha(out, RectPx::new(span_x, y, span_w, 1), color, alpha);
+        }
+        let partial = first_full.min(radius);
+        for column in 0..partial {
+            let c = coverage[column as usize];
+            if c <= 0.0 {
+                continue;
+            }
+            push_rect_alpha(out, RectPx::new(rect.x + column, y, 1, 1), color, alpha * c);
+            push_rect_alpha(
+                out,
+                RectPx::new(rect.x + rect.w - 1 - column, y, 1, 1),
+                color,
+                alpha * c,
+            );
+        }
     };
     for edge in 0..radius {
-        span(rect.y + edge, edge);
-        span(rect.y + rect.h - 1 - edge, edge);
+        row(edge, rect.y + edge);
+        row(edge, rect.y + rect.h - 1 - edge);
     }
     let middle = rect.h - radius * 2;
     if middle > 0 {
@@ -1056,9 +1097,10 @@ fn push_centered_text(
     }
 }
 
-/// One rotated square (diamond) centered at `(cx, cy)`. Its edge is at
-/// `side / 2` from the center, so shrinking `side` by `2 t` makes a border `t`
-/// pixels thick.
+/// One diamond centered at `(cx, cy)`. Its inradius is `side / 2` (the
+/// distance from the center to each edge), so shrinking `side` by `2 t` makes
+/// a border `t` pixels thick. The four diagonal edges are antialiased with
+/// 4x4 pixel coverage; each scanline's interior stays one solid rectangle.
 fn push_diamond(
     out: &mut Vec<SpriteInstance>,
     cx: f32,
@@ -1067,21 +1109,63 @@ fn push_diamond(
     color: [f32; 3],
     alpha: f32,
 ) {
-    if side <= 0.0 || alpha <= 0.0 {
+    if !side.is_finite() || side <= 0.0 || alpha <= 0.0 {
         return;
     }
-    const C: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    out.push(SpriteInstance {
-        position: [cx, cy - side * C],
-        size: [side, side],
-        uv_origin: [0.0; 2],
-        uv_size: [1.0; 2],
-        depth: SHAPE_DEPTH,
-        tint: color,
-        alpha,
-        affine: [C - 1.0, -C, C, C - 1.0],
-        ..Default::default()
-    });
+    const SAMPLES: i32 = 4;
+    let half_diagonal = side * std::f32::consts::FRAC_1_SQRT_2;
+    let top = (cy - half_diagonal).floor() as i32;
+    let bottom = (cy + half_diagonal).ceil() as i32;
+    let contains = |x: f32, y: f32| (x - cx).abs() + (y - cy).abs() <= half_diagonal;
+    for y in top..bottom {
+        let py = y as f32;
+        let vmin = if cy >= py && cy <= py + 1.0 {
+            0.0
+        } else {
+            (py - cy).abs().min((py + 1.0 - cy).abs())
+        };
+        let vmax = (py - cy).abs().max((py + 1.0 - cy).abs());
+        let full_allowance = half_diagonal - vmax;
+        let full = if full_allowance > 0.0 {
+            let left = (cx - full_allowance).ceil() as i32;
+            let right = ((cx + full_allowance).floor() as i32) - 1;
+            (left <= right).then_some((left, right))
+        } else {
+            None
+        };
+        if let Some((left, right)) = full {
+            push_rect_alpha(out, RectPx::new(left, y, right - left + 1, 1), color, alpha);
+        }
+        let reach = half_diagonal - vmin;
+        if reach <= 0.0 {
+            continue;
+        }
+        let scan_left = (cx - reach).floor() as i32;
+        let scan_right = (cx + reach).ceil() as i32 - 1;
+        for x in scan_left..=scan_right {
+            if full.is_some_and(|(left, right)| x >= left && x <= right) {
+                continue;
+            }
+            let mut inside = 0;
+            for sy in 0..SAMPLES {
+                let sample_y = y as f32 + (sy as f32 + 0.5) / SAMPLES as f32;
+                for sx in 0..SAMPLES {
+                    let sample_x = x as f32 + (sx as f32 + 0.5) / SAMPLES as f32;
+                    if contains(sample_x, sample_y) {
+                        inside += 1;
+                    }
+                }
+            }
+            if inside > 0 {
+                push_rect_alpha(
+                    out,
+                    RectPx::new(x, y, 1, 1),
+                    color,
+                    alpha * (inside as f32 / (SAMPLES * SAMPLES) as f32),
+                );
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1581,36 +1665,70 @@ pub fn startup_dialog_background(width: u32, height: u32) -> Vec<u8> {
     let red = rgb(181, 44, 34);
     let gold = rgb(215, 170, 84);
     let mut rgba = vec![0u8; w * h * 4];
-    for y in 0..h {
+    let base_pixel = [
+        (base[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (base[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (base[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+        255,
+    ];
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&base_pixel);
+    }
+    let body_start = (layout.titlebar_h.max(0) as usize).min(h);
+    if body_start >= h {
+        return rgba;
+    }
+    // Precompute the horizontal radial terms once per column: most corners
+    // of the window are well outside one or both glows, so the sqrt and mix
+    // are skipped wherever the clamped alpha is already zero.
+    let red_dx2: Vec<f32> = (0..w)
+        .map(|x| {
+            let dx = (x as f32 + 0.5 - red_center.0) / red_radii.0;
+            dx * dx
+        })
+        .collect();
+    let gold_dx2: Vec<f32> = (0..w)
+        .map(|x| {
+            let dx = (x as f32 + 0.5 - gold_center.0) / gold_radii.0;
+            dx * dx
+        })
+        .collect();
+    let grid_cols: Vec<bool> = (0..w)
+        .map(|x| x >= 1 && (x as i32 - 1) % grid == 0)
+        .collect();
+    let red_cutoff = 0.66f32 * 0.66f32;
+    let gold_cutoff = 0.70f32 * 0.70f32;
+    for y in body_start..h {
+        let py = y as f32 + 0.5;
+        let red_dy = (py - red_center.1) / red_radii.1;
+        let red_dy2 = red_dy * red_dy;
+        let gold_dy = (py - gold_center.1) / gold_radii.1;
+        let gold_dy2 = gold_dy * gold_dy;
+        let row_grid = (y as i32 - layout.titlebar_h) % grid == 0;
+        let row = y * w * 4;
         for x in 0..w {
             let mut color = base;
-            if y as f32 >= body_y {
-                let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
-                let radial = |center: (f32, f32), radii: (f32, f32)| {
-                    let dx = (px - center.0) / radii.0;
-                    let dy = (py - center.1) / radii.1;
-                    (dx * dx + dy * dy).sqrt()
-                };
-                let t = radial(red_center, red_radii);
+            let red_q = red_dx2[x] + red_dy2;
+            if red_q < red_cutoff {
+                let t = red_q.sqrt();
                 let a = (0.18 * (1.0 - t / 0.66)).clamp(0.0, 0.18);
                 color = mix(color, red, a);
-                let t = radial(gold_center, gold_radii);
+            }
+            let gold_q = gold_dx2[x] + gold_dy2;
+            if gold_q < gold_cutoff {
+                let t = gold_q.sqrt();
                 let a = (0.055 * (1.0 - t / 0.70)).clamp(0.0, 0.055);
                 color = mix(color, gold, a);
-                // background-origin is the padding box: one pixel inside the
-                // frame on the left, below the command bar on the top.
-                let bx = x as i32 - 1;
-                let by = y as i32 - layout.titlebar_h;
-                if bx >= 0 && by >= 0 && (bx % grid == 0 || by % grid == 0) {
-                    color = mix(color, gold, 0.035);
-                }
             }
-            let index = (y * w + x) * 4;
+            // background-origin is the padding box: one pixel inside the
+            // frame on the left, below the command bar on the top.
+            if x >= 1 && (row_grid || grid_cols[x]) {
+                color = mix(color, gold, 0.035);
+            }
+            let index = row + x * 4;
             rgba[index] = (color[0] * 255.0).round().clamp(0.0, 255.0) as u8;
             rgba[index + 1] = (color[1] * 255.0).round().clamp(0.0, 255.0) as u8;
             rgba[index + 2] = (color[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-            rgba[index + 3] = 255;
         }
     }
     rgba
@@ -2452,7 +2570,7 @@ mod tests {
     #[test]
     fn startup_dialog_buttons_are_right_aligned_and_never_overlap() {
         let font = crate::render::bit_font::tests::make_test_font(&[], 3);
-        let all_labels: Vec<String> = ["Retry", "Open Game Folder", "Quit"]
+        let all_labels: Vec<String> = ["Retry", "Change Game Folder", "Quit"]
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -2639,5 +2757,53 @@ mod tests {
             [Action::ChangeGameFolder]
         );
         assert_eq!(buttons.actions_for_close(), [Action::Quit]);
+    }
+
+    #[test]
+    fn startup_dialog_shapes_antialias_corners_and_diamond_edges() {
+        let mut rounded = Vec::new();
+        push_rounded_rect(&mut rounded, RectPx::new(10, 20, 24, 24), 4, [1.0; 3]);
+        assert!(
+            rounded
+                .iter()
+                .any(|shape| shape.position == [10.0, 20.0] && shape.size == [1.0, 1.0])
+                == false
+        );
+        let partial_corners = rounded
+            .iter()
+            .filter(|shape| {
+                shape.size == [1.0, 1.0]
+                    && shape.position[0] >= 10.0
+                    && shape.position[0] < 14.0
+                    && shape.position[1] >= 20.0
+                    && shape.position[1] < 24.0
+                    && shape.alpha > 0.0
+                    && shape.alpha < 1.0
+            })
+            .count();
+        assert!(partial_corners > 0);
+        let rounded_area: f32 = rounded
+            .iter()
+            .map(|shape| shape.size[0] * shape.size[1] * shape.alpha)
+            .sum();
+        let expected_rounded = 24.0 * 24.0 - (4.0 - std::f32::consts::PI) * 16.0;
+        assert!((rounded_area - expected_rounded).abs() < 2.0);
+
+        let mut diamond = Vec::new();
+        push_diamond(&mut diamond, 40.0, 40.0, 20.0, [1.0; 3], 1.0);
+        assert!(
+            diamond
+                .iter()
+                .any(|shape| shape.size == [1.0, 1.0] && shape.alpha > 0.0 && shape.alpha < 1.0)
+        );
+        let diamond_area: f32 = diamond
+            .iter()
+            .map(|shape| shape.size[0] * shape.size[1] * shape.alpha)
+            .sum();
+        let expected_diamond = 20.0 * 20.0;
+        assert!(
+            (diamond_area - expected_diamond).abs() < expected_diamond * 0.03,
+            "diamond area {diamond_area} differs from {expected_diamond}"
+        );
     }
 }

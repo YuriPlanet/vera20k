@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vera20k_gui::InputEvent;
-use winit::dpi::{LogicalSize, PhysicalPosition, Position};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize, Position};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -37,10 +37,25 @@ const DIALOG_TITLE: &str = "VERA20K";
 const DIALOG_DEFAULT_SIZE: (f64, f64) = (660.0, 556.0);
 const DIALOG_MIN_SIZE: (f64, f64) = (520.0, 420.0);
 
+/// Window-edge resize driven by cursor movement on platforms whose
+/// `drag_resize_window` is unavailable (macOS).
+#[derive(Clone, Copy)]
+struct ResizeDrag {
+    direction: ResizeDirection,
+    start_cursor: (f32, f32),
+    start_origin: (i32, i32),
+    start_size: (u32, u32),
+}
+
 #[derive(Default)]
 pub(crate) struct StartupPopup {
     /// The recovery dialog's own winit window, while it is open.
     window: Option<Arc<Window>>,
+    /// Cached maximised state: querying `Window::is_maximized` on every mouse
+    /// move is costly on macOS, where it temporarily rewrites the style mask.
+    maximized: bool,
+    /// Active manual edge resize, when the platform cannot start a native one.
+    resize_drag: Option<ResizeDrag>,
     /// Its swapchain on the game's GPU device.
     surface: Option<ModalSurface>,
     /// Depth target matching `depth_size`; the passthrough pipeline still
@@ -94,6 +109,8 @@ impl StartupPopup {
 
     pub(crate) fn close(&mut self) {
         self.window = None;
+        self.maximized = false;
+        self.resize_drag = None;
         self.surface = None;
         self.depth = None;
         self.depth_size = (0, 0);
@@ -158,8 +175,8 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
         .with_resizable(true)
         .with_decorations(false)
         .with_theme(Some(winit::window::Theme::Dark))
-        .with_visible(true)
-        .with_active(true);
+        .with_visible(false)
+        .with_active(false);
     let window = match event_loop.create_window(attrs) {
         Ok(window) => Arc::new(window),
         Err(error) => {
@@ -205,13 +222,28 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
     state.startup_popup.surface = Some(surface);
     state.startup_popup.depth = Some(depth);
     state.startup_popup.depth_size = (size.width.max(1), size.height.max(1));
+    state.startup_popup.maximized = false;
+    state.startup_popup.resize_drag = None;
     state.startup_popup.cursor = (-1.0, -1.0);
     state.startup_popup.needs_redraw = true;
+    // Draw one frame off-screen before the dialog shows: the backdrop build,
+    // depth target and text shaping are ready, and the first visible frame
+    // does not flash an unpainted surface. On platforms that refuse frames
+    // for a hidden window the render simply schedules another redraw.
+    if let Err(error) = render(state) {
+        log::warn!("Startup recovery dialog could not prepare its first frame: {error:#}");
+        return false;
+    }
     window.set_cursor_visible(true);
-    // Hide the game window only after the dialog exists, so a creation
-    // failure never leaves the player with no window at all.
+    // Hide the game window only after the dialog has a ready frame, so a
+    // creation or presentation failure never leaves the player with no window.
     state.platform.window.set_visible(false);
+    window.set_visible(true);
     window.focus_window();
+    // The window may have received its first frame while hidden; ask the drive
+    // loop for one visible frame as well.
+    state.startup_popup.needs_redraw = true;
+    window.request_redraw();
     true
 }
 
@@ -259,7 +291,7 @@ fn render(state: &mut AppState) -> anyhow::Result<()> {
         &state.process_assets,
     );
     let buttons = status_screen::shell_error_buttons(&state.startup, &state.process_assets);
-    let Some(surface) = state.startup_popup.surface.as_ref() else {
+    let Some(surface) = state.startup_popup.surface.as_mut() else {
         return Ok(());
     };
     let Some(frame) = state.renderer.gpu.acquire_modal_frame(surface)? else {
@@ -477,8 +509,8 @@ fn resize_direction(size: (u32, u32), cursor: (f32, f32)) -> Option<ResizeDirect
     }
 }
 
-fn refresh_cursor(window: &Window, cursor: (f32, f32)) {
-    let icon = if !window.is_maximized() {
+fn refresh_cursor(window: &Window, cursor: (f32, f32), maximized: bool) {
+    let icon = if !maximized {
         match resize_direction(window.inner_size().into(), cursor) {
             Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,
             Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
@@ -492,6 +524,20 @@ fn refresh_cursor(window: &Window, cursor: (f32, f32)) {
     window.set_cursor(icon);
 }
 
+fn toggle_maximize(window: &Window, popup: &mut StartupPopup) {
+    let maximized = !popup.maximized;
+    popup.maximized = maximized;
+    popup.resize_drag = None;
+    window.set_maximized(maximized);
+    popup.needs_redraw = true;
+    if maximized {
+        window.set_cursor(CursorIcon::Default);
+    } else {
+        refresh_cursor(window, popup.cursor, false);
+    }
+    window.request_redraw();
+}
+
 fn begin_window_drag(window: &Window) {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
@@ -501,15 +547,60 @@ fn begin_window_drag(window: &Window) {
     let _ = window;
 }
 
-fn begin_window_resize(window: &Window, direction: ResizeDirection) {
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+/// Start a native edge resize. Returns false when the platform cannot do one
+/// (macOS ignores `drag_resize_window`), so the caller drives it manually.
+fn begin_window_resize(window: &Window, direction: ResizeDirection) -> bool {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "macos")))]
     {
-        let _ = window.drag_resize_window(direction);
+        window.drag_resize_window(direction).is_ok()
     }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "macos"))]
     {
         let _ = (window, direction);
+        false
     }
+}
+
+fn manual_resize(window: &Window, drag: ResizeDrag, cursor: (f32, f32)) {
+    let dx = (cursor.0 - drag.start_cursor.0).round() as i32;
+    let dy = (cursor.1 - drag.start_cursor.1).round() as i32;
+    let scale = window.scale_factor();
+    let min_width = (DIALOG_MIN_SIZE.0 * scale).round() as i32;
+    let min_height = (DIALOG_MIN_SIZE.1 * scale).round() as i32;
+    let start_width = drag.start_size.0 as i32;
+    let start_height = drag.start_size.1 as i32;
+    let mut x = drag.start_origin.0;
+    let mut y = drag.start_origin.1;
+    let mut width = start_width;
+    let mut height = start_height;
+    if matches!(
+        drag.direction,
+        ResizeDirection::East | ResizeDirection::NorthEast | ResizeDirection::SouthEast
+    ) {
+        width = (width + dx).max(min_width);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::West | ResizeDirection::NorthWest | ResizeDirection::SouthWest
+    ) {
+        width = (width - dx).max(min_width);
+        x = drag.start_origin.0 + (start_width - width);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::South | ResizeDirection::SouthWest | ResizeDirection::SouthEast
+    ) {
+        height = (height + dy).max(min_height);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::North | ResizeDirection::NorthWest | ResizeDirection::NorthEast
+    ) {
+        height = (height - dy).max(min_height);
+        y = drag.start_origin.1 + (start_height - height);
+    }
+    window.set_outer_position(Position::Physical(PhysicalPosition::new(x, y)));
+    let _ = window.request_inner_size(PhysicalSize::new(width as u32, height as u32));
 }
 
 fn activate_control(control: TitleControl, state: &mut AppState, event_loop: &ActiveEventLoop) {
@@ -527,10 +618,7 @@ fn activate_control(control: TitleControl, state: &mut AppState, event_loop: &Ac
             let Some(window) = state.startup_popup.window.clone() else {
                 return;
             };
-            let maximized = window.is_maximized();
-            window.set_maximized(!maximized);
-            state.startup_popup.needs_redraw = true;
-            window.request_redraw();
+            toggle_maximize(&window, &mut state.startup_popup);
         }
     }
 }
@@ -559,25 +647,41 @@ pub(crate) fn handle_window_event(
             }
         }
         WindowEvent::Resized(_) => {
+            #[cfg(not(target_os = "macos"))]
+            {
+                state.startup_popup.maximized = window.is_maximized();
+            }
             state.startup_popup.needs_redraw = true;
             window.request_redraw();
         }
         WindowEvent::CursorMoved { position, .. } => {
-            state.startup_popup.cursor = (position.x as f32, position.y as f32);
-            refresh_cursor(&window, state.startup_popup.cursor);
+            let cursor = (position.x as f32, position.y as f32);
+            state.startup_popup.cursor = cursor;
+            if let Some(drag) = state.startup_popup.resize_drag {
+                manual_resize(&window, drag, cursor);
+            } else {
+                refresh_cursor(&window, cursor, state.startup_popup.maximized);
+            }
             state.startup_popup.needs_redraw = true;
             window.request_redraw();
         }
         WindowEvent::CursorLeft { .. } => {
+            if state.startup_popup.resize_drag.is_some() {
+                return true;
+            }
             state.startup_popup.cursor = (-1.0, -1.0);
             window.set_cursor(CursorIcon::Default);
             state.startup_popup.needs_redraw = true;
             window.request_redraw();
         }
         WindowEvent::Focused(false) => {
-            if state.startup_popup.pointer_down || state.startup_popup.pressed_control.is_some() {
+            if state.startup_popup.pointer_down
+                || state.startup_popup.pressed_control.is_some()
+                || state.startup_popup.resize_drag.is_some()
+            {
                 state.startup_popup.pointer_down = false;
                 state.startup_popup.pressed_control = None;
+                state.startup_popup.resize_drag = None;
                 state.startup_popup.needs_redraw = true;
                 window.request_redraw();
             }
@@ -608,15 +712,29 @@ pub(crate) fn handle_window_event(
                 ElementState::Pressed => {
                     if state.startup_popup.pointer_down
                         || state.startup_popup.pressed_control.is_some()
+                        || state.startup_popup.resize_drag.is_some()
                     {
                         return true;
                     }
                     // Edge resize first: the outer pixels belong to the frame,
                     // not to the title bar or the report.
-                    if !window.is_maximized()
+                    if !state.startup_popup.maximized
                         && let Some(direction) = resize_direction(size, cursor)
                     {
-                        begin_window_resize(&window, direction);
+                        if !begin_window_resize(&window, direction) {
+                            let origin = window
+                                .outer_position()
+                                .unwrap_or(PhysicalPosition::new(0, 0));
+                            let inner = window.inner_size();
+                            state.startup_popup.resize_drag = Some(ResizeDrag {
+                                direction,
+                                start_cursor: cursor,
+                                start_origin: (origin.x, origin.y),
+                                start_size: (inner.width, inner.height),
+                            });
+                            state.startup_popup.needs_redraw = true;
+                            window.request_redraw();
+                        }
                         return true;
                     }
                     if let Some(control) = control_at(size, cursor) {
@@ -644,8 +762,7 @@ pub(crate) fn handle_window_event(
                                 });
                         state.startup_popup.last_title_press = Some((now, cursor.0, cursor.1));
                         if double_click {
-                            let maximized = window.is_maximized();
-                            window.set_maximized(!maximized);
+                            toggle_maximize(&window, &mut state.startup_popup);
                             state.startup_popup.last_title_press = None;
                             state.startup_popup.needs_redraw = true;
                             window.request_redraw();
@@ -669,6 +786,11 @@ pub(crate) fn handle_window_event(
                     }
                 }
                 ElementState::Released => {
+                    if state.startup_popup.resize_drag.take().is_some() {
+                        state.startup_popup.needs_redraw = true;
+                        window.request_redraw();
+                        return true;
+                    }
                     if let Some(pressed) = state.startup_popup.pressed_control.take() {
                         if control_at(size, cursor) == Some(pressed) {
                             activate_control(pressed, state, event_loop);

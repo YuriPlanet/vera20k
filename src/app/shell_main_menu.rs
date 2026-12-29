@@ -147,7 +147,7 @@ pub fn shell_error_card(
             let advice = match files.copy_game_to() {
                 Some(folder) => tr_fill(
                     "VERA:GameFilesAdviceCopy",
-                    &[("own_folder", &folder.display()), ("config", &config)],
+                    &[("own_folder", &folder.display())],
                 ),
                 None => tr_fill(
                     match windows {

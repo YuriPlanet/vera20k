@@ -172,8 +172,9 @@ impl GpuFrame {
 pub struct ModalSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    /// Keeps the winit window alive as long as its swapchain exists.
-    _window: Arc<Window>,
+    /// The winit window backing the swapchain, kept so a lost surface can be
+    /// rebuilt with `Instance::create_surface`.
+    window: Arc<Window>,
 }
 
 /// Derived render target for an explicitly hidden diagnostic window.
@@ -849,18 +850,27 @@ impl GpuContext {
             .create_surface(window.clone())
             .context("create startup dialog surface")?;
         let caps = surface.get_capabilities(&self.adapter);
-        if caps.formats.is_empty() || !caps.formats.contains(&self.surface_format) {
+        if caps.formats.is_empty()
+            || !caps.formats.contains(&self.surface_format)
+            || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        {
             return Ok(None);
         }
         let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             wgpu::CompositeAlphaMode::Opaque
         } else {
-            caps.alpha_modes[0]
+            let Some(&mode) = caps.alpha_modes.first() else {
+                return Ok(None);
+            };
+            mode
         };
         let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
             wgpu::PresentMode::Fifo
         } else {
-            caps.present_modes[0]
+            let Some(&mode) = caps.present_modes.first() else {
+                return Ok(None);
+            };
+            mode
         };
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -877,7 +887,7 @@ impl GpuContext {
         Ok(Some(ModalSurface {
             surface,
             config,
-            _window: window,
+            window,
         }))
     }
 
@@ -893,11 +903,16 @@ impl GpuContext {
     }
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    pub fn acquire_modal_frame(&self, modal: &ModalSurface) -> Result<Option<GpuFrame>> {
+    pub fn acquire_modal_frame(&self, modal: &mut ModalSurface) -> Result<Option<GpuFrame>> {
         self.handoff.waiter().wait();
         acquire_with_recovery(|recovery| {
             if recovery.is_some() {
-                modal.surface.configure(&self.device, &modal.config);
+                let surface = self
+                    .instance
+                    .create_surface(modal.window.clone())
+                    .context("recreate startup dialog surface")?;
+                surface.configure(&self.device, &modal.config);
+                modal.surface = surface;
             }
             Ok(modal.surface.get_current_texture())
         })
