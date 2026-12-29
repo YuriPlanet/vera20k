@@ -1504,6 +1504,7 @@ pub(super) fn foot_core_search(
     // returned overlay stays alive through the finishing passes and is
     // discarded on success or failure before FootMark1.
     let mover_peer = super::path_markers::bridge_marker_peer(entities, id, rules, interner);
+    let terrain_object_on = |cell| terrain_objects.id_at(cell).is_some();
     let marker_context = super::path_markers::DeferredBridgeMarker {
         mover_id: id,
         mover: mover_peer.as_ref(),
@@ -1513,7 +1514,7 @@ pub(super) fn foot_core_search(
         terrain: resolved_terrain,
         playfield_bounds,
     }
-    .reading(entities, raw_occupation);
+    .reading(entities, raw_occupation, &terrain_object_on);
     let (actor, actor_status) = entities.get_with_status(id).expect("live path requester");
     let body_facing_current = entities.body_facing_current(id, frame).unwrap_or(0);
     let own_cell = (actor.position.rx(), actor.position.ry());
@@ -2838,6 +2839,7 @@ pub fn foot_path_zone_precheck(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
+    let active_tube = entities.active_tube(id);
     let (actor, core, mission) = entities
         .get_with_core_and_mission(id)
         .ok_or("missing Foot precheck actor")?;
@@ -2850,6 +2852,7 @@ pub fn foot_path_zone_precheck(
         zone_grid,
         terrain,
         id,
+        active_tube,
         actor,
         core.status(),
         *mission,
@@ -2869,6 +2872,7 @@ pub(super) fn precheck_for_actor(
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     actor: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     mission: crate::sim::mission::MissionCom,
@@ -2892,6 +2896,7 @@ pub(super) fn precheck_for_actor(
         zone_grid,
         terrain,
         id,
+        active_tube,
         actor,
         status,
         mission,
@@ -2916,6 +2921,7 @@ pub(crate) fn foot_can_reach_navigation_cell(
     destination: DriveCoord,
     rules: &RuleSet,
 ) -> Result<bool, String> {
+    let active_tube = entities.active_tube(id);
     let (actor, core, mission) = entities
         .get_with_core_and_mission(id)
         .ok_or("missing Foot navigation reachability actor")?;
@@ -2930,6 +2936,7 @@ pub(crate) fn foot_can_reach_navigation_cell(
         zone_grid,
         resolved_terrain,
         id,
+        active_tube,
         actor,
         core.status(),
         *mission,
@@ -2948,6 +2955,7 @@ fn actor_can_reach_navigation_cell(
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     actor: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
     mission: crate::sim::mission::MissionCom,
@@ -2955,7 +2963,7 @@ fn actor_can_reach_navigation_cell(
     destination: DriveCoord,
 ) -> Result<bool, String> {
     let destination = coord_cell(destination);
-    let source = super::foot_coordinate::navigation_coordinate(actor, resolved_terrain)?;
+    let source = super::foot_coordinate::navigation_coordinate(actor, active_tube, resolved_terrain)?;
     let allow_destination_fringe = actor_allows_outside_playfield(
         playfield_bounds,
         actor,
@@ -2981,7 +2989,7 @@ fn actor_can_reach_navigation_cell(
         source,
         ground_pose::position_world_coord(&actor.position),
         status.on_bridge(),
-        actor.active_tube().is_some(),
+        active_tube.is_some(),
     )?;
     zones
         .can_reach_native(

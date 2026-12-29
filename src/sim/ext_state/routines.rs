@@ -842,7 +842,10 @@ fn weapon_reach_against(
         rules,
         attacker,
         attacker_obj,
-        &combat_weapon::attacker_facts(attacker, mission, attacker_obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            attacker, mission, attacker_obj,
+            entities.gattling(attacker_id).stage(),
+        ),
         Some(&TargetKind::Entity(target_id)),
         entities,
         terrain_objects,

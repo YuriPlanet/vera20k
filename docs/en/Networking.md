@@ -290,6 +290,23 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
+Once the lobby has begun the match, a game that cannot start, load or install it ends
+the start for everybody within seconds. It tells the other games over the relay at once,
+several times, and leaves the relay a quarter of a second later
+(`LanUdpTransport::abandon_start`). They stop loading, or keep the message until they do
+load, go back to the lobby with "The match was canceled…" and report `start_cancelled`.
+A launched game that still loads has no lobby to go back to: it shows that line in a box,
+and tells the lobby and closes after the OK, or after 15 seconds without one. It waits
+with both because a room opens again once every player's game has finished. A player who
+has loaded and waits at the start reads why in the match's own box, which stays until the
+OK. With three or more players the start ends for all of them too: the others do not start
+one player short. Everyone can start or join another match without signing in again,
+except a player whose relay admission failed after the lobby had begun the match (below).
+The next match waits until the last one is left, normally well under a second and at most
+five. A slow load that goes on is no failure and ends nothing. A game that lost its
+graphics device or was coming back to a running match keeps its place. The relay's limits
+below remain for a game that is closed or crashes while it loads, and for matches between
+older games.
 A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not
@@ -570,7 +587,7 @@ in all. History packs encode each record relative to the previous one and decode
 alone. The receiving client rebuilds the same canonical records, so journal,
 replay and federation are unchanged.
 
-In a match played through one relay, any player
+In a match played through relays, any player
 can use the Pause key or Options' **Pause All Players** / **Resume All Players**
 button, or type `/pause` or `/resume` as a whole line in match chat. Such a line
 goes out as chat to its recipients like any other, so they read who asked; in a
@@ -588,9 +605,13 @@ running; accepted gameplay inputs wait for their assigned frames after resume.
 Opening Options alone remains local. After a resume nobody can pause again for
 30 seconds. Confirming Leave resumes as needed until the queued EXIT executes.
 Shared paused time is excluded from the score-screen duration.
-A direct LAN match and a match spread over several relays cannot pause.
+A match spread over several relays pauses the same way: its first relay decides
+for all, every relay stops after the same frame, and the match runs on once each
+has heard of the resume, a few tenths of a second after it was asked for. While
+relays are being updated, a match that still has an older one among several
+cannot pause. A direct LAN match cannot pause.
 
-In a match played through one relay, any player still in it can set the match's
+In a match played through relays, any player still in it can set the match's
 game speed for everyone from the Esc menu: the Game Speed slider on Game
 Controls, the page the menu opens on, runs from Slowest up to the speed the
 lobby set. In gamemd the same slider sends the GAMESPEED event for every change
@@ -607,8 +628,9 @@ refuses a change sooner than 10 seconds after that player's last, or while the
 match is paused, and their game says why in a line. The slowdown below still
 works under it: it slows the match below the speed set and raises it back to
 that speed, never faster. The slider shows only once the relay says every
-player's game takes speed changes, and stays hidden in a match spread over
-several relays, which never changes speed; a direct LAN match keeps native
+player's game takes speed changes. In a match spread over several relays the
+first one decides for all, and the slider stays hidden while an older relay is
+among them; a direct LAN match keeps native
 GAMESPEED, whose line now names a sender too. These matches have no
 Connection and Speed pair on the Game Options page (FF's): the relay reads
 neither. All players and watchers run one build ([build check](#build-check)),
@@ -753,7 +775,10 @@ relay. Like a native lost connection, a removal for silence
 destroys the player's House and shows "connection lost"; a player who quits still
 leaves through EXIT. While Reconnecting, the relay cannot sequence that EXIT, so
 a confirmed Abort Mission returns to the shell once the relay has been silent for
-three seconds; the client's relay Leave, or else that silence, removes the player. Silence that long, explicit Leave, joining another online
+three seconds; the client's relay Leave, or else that silence, removes the player. A
+relay that answers counts as unreachable too once the running match's stream has
+stood still for five seconds, or a resume has gone unanswered that long, as
+when another relay of the match is out of reach. Silence that long, explicit Leave, joining another online
 match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
@@ -1426,7 +1451,7 @@ already know, so nothing new is exchanged; this version's `LobbyChangeIniRoots` 
 names RA2 Mode with the INI files. An older game reads no RA2 Mode and plays
 Yuri's Revenge; it has another build and is refused by the build check first.
 
-Until VERARULES.INI was retired for [New Mod](modding.md#start-a-new-mod), `host_rules`
+Until VERARULES.INI was retired for [new mods](modding.md#start-a-new-mod), `host_rules`
 also carried the host's file as `personal_rules`. This version never sends it, and
 refuses a room or a replay whose `host_rules` still has it: an older host's room is
 refused at the build check before that, and an older replay plays without it and fails
@@ -1626,8 +1651,8 @@ and continues from there without counting the stopped wall time. A connection
 watcher reconstructs the scenario services locally, without playing the clips
 or sending readiness, and follows the relay's sealed frontier. Frames already
 sealed before the pause remain available to watchers. If the relay cannot
-pause (for example, in a federated match or during its pause cooldown), the
-frontier can advance while the players are held.
+pause (for example, with an older relay among several or during its pause
+cooldown), the frontier can advance while the players are held.
 
 `MatchSession::NetworkPhase` owns the result vote and stage handoff. **Retry**
 reuses the current stage’s entry record. A route uses the carry-over captured

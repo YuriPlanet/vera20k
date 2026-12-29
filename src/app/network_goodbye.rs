@@ -27,6 +27,8 @@ impl App {
         if state.exit.saying_goodbye() {
             return true;
         }
+        // Before the goodbye's `finish`, which may go unanswered.
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
         // External launches report and leave through docs/en/spawn.md's path.
         // For a live spawned online match, closing the window finishes the match
         // (and returns relay transport) before exit so the lobby never leaves

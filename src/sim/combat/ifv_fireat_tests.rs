@@ -167,10 +167,11 @@ fn empty_fv_two_shot_fireat_matches_native_muzzles_ids_rearm_and_rng() {
             &rules,
             firer,
             fv_type,
-            &super::combat_weapon::attacker_facts(
+            &super::combat_weapon::attacker_facts_with_gattling_stage(
                 firer,
                 world.substrate.entities.mission(firer_id).unwrap(),
                 fv_type,
+                world.substrate.entities.gattling(firer_id).stage(),
             ),
             Some(&super::combat_weapon::cell_target_facts(
                 target_cell[0].as_u64().unwrap() as u16,

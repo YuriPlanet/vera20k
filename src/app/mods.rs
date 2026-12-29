@@ -74,7 +74,7 @@ impl ModSwitch {
 /// Android: the file in a mod's folder that carries its stable id, so a
 /// launcher shortcut keeps working when the folder is renamed. The activity
 /// and the Android crate read the same name (`VeraActivity`,
-/// `android/src/lib.rs`). A dot-file: Check Files and a mod's digest skip it
+/// `android/src/lib.rs`). A dot-file: a mod's digest skips it
 /// ([`left_by_a_system`]).
 #[cfg(any(target_os = "android", test))]
 const MOD_ID_FILE: &str = ".vera20k-mod-id";
@@ -210,8 +210,6 @@ pub struct Mods {
     page: Option<Vec<Listed>>,
     /// The Get Mods page's own list.
     library: crate::app::mod_library::ModLibrary,
-    /// The page's Check Files, from its button to its last box.
-    files_check: Option<crate::app::mod_files::PageCheck>,
     /// Android: the page's name dialog while it is up (`App::open_name_dialog`).
     #[cfg(target_os = "android")]
     name_dialog: Option<NameDialog>,
@@ -396,14 +394,6 @@ impl Mods {
         &mut self.library
     }
 
-    pub fn take_files_check(&mut self) -> Option<crate::app::mod_files::PageCheck> {
-        self.files_check.take()
-    }
-
-    pub fn set_files_check(&mut self, check: Option<crate::app::mod_files::PageCheck>) {
-        self.files_check = check;
-    }
-
     #[cfg(target_os = "android")]
     pub fn name_dialog(&self) -> Option<&NameDialog> {
         self.name_dialog.as_ref()
@@ -516,27 +506,6 @@ impl Mods {
         let row = self.page.as_ref()?.get(selected?)?;
         let settled = self.in_use(row) && self.kept_is(row);
         (row.needs.is_none() && !settled).then_some(row)
-    }
-
-    /// Whether the Mods page's `selected` row is a mod, which has files for
-    /// Check Files to read; the original game's row has none.
-    pub fn picked_is_mod(&self, selected: Option<usize>) -> bool {
-        self.page
-            .as_ref()
-            .and_then(|page| page.get(selected?))
-            .is_some_and(|row| row.folder.is_some())
-    }
-
-    /// That mod: the name its row shows, and its folder while it is still
-    /// in `Mods`.
-    pub fn picked_mod(
-        &self,
-        paths: &PathsConfig,
-        selected: Option<usize>,
-    ) -> Option<(String, Option<PathBuf>)> {
-        let row = self.page.as_ref()?.get(selected?)?;
-        let dir = find_folder(&paths.mods_dir(), row.folder.as_deref()?).map(|(_, dir)| dir);
-        Some((row.title().into_owned(), dir))
     }
 }
 

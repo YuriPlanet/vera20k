@@ -689,6 +689,27 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   // A rejected map selection may be repaired by a seat edit. Keep its upload
   // until the lobby accepts settings for that same room and local file.
   let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
+  /** The settings as the lobby last sent them, on which every player reports. */
+  let announcedOptions: Record<string, unknown> | null = null;
+  /** The lobby's number for those settings, or for the entry into a room that has
+   * sent none yet. Settings with a lower number were overtaken on the way. */
+  let announcedAt = 0;
+
+  let publishing: Promise<unknown> = Promise.resolve();
+  /** Send settings once those before them have arrived. Older settings that
+   * arrive last would stay in the room, and without a player who has joined
+   * since, the lobby would tell nobody. A lost request takes 15 seconds to
+   * fail, so it holds up the next settings for three at most. */
+  function sendHostOptions(options: Record<string, unknown>, publication: { sent: boolean }, current: () => boolean) {
+    const sent = publishing.then(() => {
+      publication.sent = current();
+      return publication.sent ? sendLobbyCommand('options', { options }) : null;
+    });
+    publishing = publishing.then(() =>
+      Promise.race([sent.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))])
+    );
+    return sent;
+  }
 
   /** Send the room's own map to the lobby. A failed upload stays pending, so
    * the next accepted settings or the room's Retry button sends it again. */
@@ -727,6 +748,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     await uploadPendingMap();
   }
 
+  const mapDigestOf = (options: Record<string, unknown>) =>
+    String(((options.map_metadata || {}) as Record<string, unknown>).source_sha256 || '').toLowerCase();
+
   async function publishHostOptions(
     uploadMapIfNeeded = false,
     publishOpts?: { omitAutoReady?: boolean }
@@ -739,6 +763,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (!pendingHostUpload?.current()) pendingHostUpload = null;
     if (uploadMapIfNeeded && target.mapPath && !target.isOfficialTarget) pendingHostUpload ??= target;
     const upload = pendingHostUpload;
+    const publication = (rm.unpublished = { sent: false });
+    if (uploadMapIfNeeded) {
+      // The host has picked a map. A report still under way would put the old one back.
+      latestSync++;
+      rm.localSync = null;
+    }
     try {
       const probe = await ensureHostMapProbed(target);
       if (!target.current()) return;
@@ -754,15 +784,27 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     const accepted = state.online.room.hostOptions;
     state.online.room.hostOptions = payload;
     try {
-      let res: Awaited<ReturnType<typeof sendLobbyCommand>>;
+      let res: Awaited<ReturnType<typeof sendHostOptions>>;
       try {
-        res = await sendLobbyCommand('options', { options: payload });
+        res = await sendHostOptions(payload, publication, target.current);
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
         throw err;
       }
+      if (!res) return;
+      if (rm.unpublished === publication) rm.unpublished = null;
       applyLobbyEvents(res);
+      // The lobby sends out only settings that changed. The host still has to
+      // report on the ones this publication found there, such as a reopened room's.
+      // A report on settings with another map would put that map back.
+      const me = state.online.nickname || state.user.name;
+      const checked = rm.localSync ? rm.localSync === 'syncing' || rm.localSync === 'downloading' : rm.mapStatusMap[me] === 1;
+      if (!rm.unpublished && rm.hostOptions === payload && announcedOptions && !checked &&
+        mapDigestOf(announcedOptions) === mapDigestOf(payload)) {
+        rm.hostOptions = announcedOptions;
+        void syncGuestMapAndReady(rm.revision, announcedOptions, true);
+      }
       if (upload && pendingHostUpload === upload) await uploadPendingMap();
     } catch (err) {
       showToast(String(err), 'warning');
@@ -848,7 +890,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     };
     progress('syncing');
     const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const launch = (hostOptions.launch || {}) as Record<string, unknown>;
     const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
     const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
@@ -1118,7 +1160,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (displayName) {
       r.mapId = guessFeaturedMapId(displayName);
     }
-    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const targetSha = mapDigestOf(hostOptions);
     const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
     const nextOfficialMap =
       Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
@@ -1419,6 +1461,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       return;
     }
 
+    // Without the settings the lobby never got, the players have nothing to report on.
+    if (rm.unpublished && !rm.isQuickMatch) {
+      await publishHostOptions(false);
+      if (!rm.unpublished) showToast(playText('startAgain'), 'info');
+      return;
+    }
+
     // The lobby refuses a start until every player has reported ready, also
     // when their launchers do it for them.
     if (!rm.isQuickMatch) {
@@ -1431,6 +1480,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             member.name.toLowerCase() === 'matchbot' || accounted.has(member.name.toLowerCase())
         );
       if (!everyoneReady) {
+        // A report may have been missed. The reply to any command brings unread news.
+        void sendLobbyCommand('ping', {}).then(applyLobbyEvents).catch(() => {});
         showToast(
           L(
             'Wait for all players to ready up before starting.',
@@ -1465,6 +1516,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
 
     rm.startPending = true;
     applyLiveTickDomPatches({ roomLiveDirty: true });
+    let revision = rm.revision;
     try {
       const probed = checkedHostMap(await ensureHostMapProbed());
       const room = roomForProbe(rm.hostOptions);
@@ -1479,9 +1531,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         ...r.seats.filter((s) => !s.isAi).map((s) => s.name),
         ...r.spectators.map((sp) => sp.name),
       ];
+      revision = rm.revision;
       const res = await sendLobbyCommand('start', {
         users,
-        revision: rm.revision,
+        revision,
         version: reported.version,
         rules_digest: reported.rulesDigest,
         ...officialRulesFields(agreement),
@@ -1497,8 +1550,12 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         rm.startSuppressedAutoReady = false;
         void publishHostOptions(false);
       }
-      showToast(String(err), 'warning');
       applyLiveTickDomPatches({ roomLiveDirty: true });
+      if (!state.online.connected) return; // The lost sign-in has its own notice.
+      // The launcher has caught up with the room by now, and so may the reports have.
+      const roomChanged = String(err).includes('(stale_revision)');
+      if (roomChanged && rm.isQuickMatch && rm.revision !== revision) maybeAutoStartQuickMatch();
+      else showToast(roomChanged && !rm.isQuickMatch ? playText('startAgain') : String(err), 'warning');
     }
   }
 
@@ -2119,7 +2176,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             rm.roomEdition = 'yr';
             if (ev.kind === 'created' || ev.kind === 'joined') {
               rm.officialRuleset = null;
+              rm.revision = 0;
               rm.hostOptions = null;
+              announcedOptions = null;
+              announcedAt = ev.sequence ?? 0;
               rm.roomProbe = null;
               rm.autoReady = true;
               if (ev.kind === 'joined' || (!rm.isQuickMatch && rm.seedFromHostOptions)) {
@@ -2538,9 +2598,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         );
         structuralDirty = true;
       } else if (ev.kind === 'options') {
-        const rev = Number(p.revision ?? 0);
-        const optsObj = (p.options || {}) as Record<string, unknown>;
         const rm = state.online.room;
+        const rev = Number(p.revision ?? 0);
+        const sentAt = ev.sequence ?? announcedAt;
+        if (sentAt < announcedAt) continue; // Overtaken by newer settings or by the next room.
+        const optsObj = (p.options || {}) as Record<string, unknown>;
+        announcedOptions = optsObj;
+        announcedAt = sentAt;
         rm.officialRuleset =
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)
@@ -2557,11 +2621,13 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             const hName = String(h.name || '').toLowerCase();
             return Boolean(hName) && !memberSet.has(hName);
           });
-        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans)) {
+        if (rm.isHost && (pendingHostPublish !== 'none' || hasDepartedHumans || rm.unpublished?.sent === false)) {
           // Do not let a stale pre-match or pre-mutation `options` echo resurrect departed
-          // players onto the host's live roster before the host's own publish lands.
+          // players onto the host's live roster, or take back what the host has changed
+          // since, before the host's own publish lands.
           rm.revision = rev;
           state.activeRoom.revision = rev;
+          resetRoomReports(rm, true);
           structuralDirty = true;
           continue;
         }
@@ -2580,6 +2646,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           const isObs = Boolean(p.observer);
           const slot = (p.slot || {}) as Record<string, unknown>;
           if (from) {
+            // The player stays unready until the lobby sends new settings. With another
+            // seed they are new even if the choice is taken back before they go out.
+            if (!state.online.room.isQuickMatch) state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
             if (isObs) {
               const wasSeated = state.activeRoom.seats.some((s) => s.name === from);
               state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== from);
@@ -3256,6 +3325,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       state.online.pendingLadderNames.clear();
       requestLadderForNames(ladderSeed);
     } else if (!status.connected) {
+      if (status.error) showToast(playText('signedOut'), 'warning');
       initialSnapshotSeq += 1;
       state.online.initialSnapshotPending = false;
       invalidatePendingBotTakeover();

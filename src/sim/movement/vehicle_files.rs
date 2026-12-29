@@ -179,7 +179,7 @@ impl Entry {
         grid: &PathGrid,
     ) -> Option<usize> {
         if !self.matches(entities, actor)
-            || actor.active_tube().is_some()
+            || entities.active_tube(actor.stable_id()).is_some()
             || self.files.crossing_open(grid)
         {
             return None;

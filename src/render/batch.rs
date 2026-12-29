@@ -25,7 +25,11 @@ pub const BATCH_SHADER: &str = include_str!("batch_shader.wgsl");
 
 /// WGSL shader with per-pixel Z-depth output via @builtin(frag_depth).
 /// Samples a parallel R8 depth atlas to compute per-pixel terrain depth.
-pub const ZDEPTH_SHADER: &str = include_str!("zdepth_shader.wgsl");
+pub const ZDEPTH_SHADER: &str = concat!(
+    include_str!("zdepth_shader.wgsl"),
+    "\n",
+    include_str!("ice.wgsl"),
+);
 
 /// WGSL of the ground draw with HD art's materials over the tile's own colour
 /// (`render::hd_ground`): the Z-depth shader with `ground_over` called where

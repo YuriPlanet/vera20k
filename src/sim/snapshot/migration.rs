@@ -130,9 +130,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
         GameSnapshot::validate_admitted(&mut decoded)?;
         let resources = decoded.require_player_resources()?;
         if preamble.layout == V0_3_8_AND_0_3_9 {
-            for (id, entity) in decoded.sim.entities().iter_sorted() {
-                if let Some(transit) = entity.low_bridge_tube_state()
-                    && !valid_old_transit(*transit, resources.terrain())
+            for (id, _entity) in decoded.sim.entities().iter_sorted() {
+                if let Some(transit) = decoded.sim.entities().low_bridge_tube_state(id)
+                    && !valid_old_transit(transit, resources.terrain())
                 {
                     return Err(MigrationError::InvalidTunnelTransit(id));
                 }

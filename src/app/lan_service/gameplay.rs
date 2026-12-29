@@ -13,6 +13,13 @@ use crate::util::config::GameConfig;
 
 use super::{LanService, direct, gameplay_connections};
 
+/// Whether this start's relay has answered lately. A LAN start has none.
+pub fn relay_connected(service: Option<&LanService>) -> bool {
+    service
+        .and_then(|service| service.transport.as_ref())
+        .is_some_and(LanUdpTransport::relay_ready)
+}
+
 /// Session697B70 binds source nodes to the actual constructed House table.
 /// The same physical transport used for discovery/loading enters the command
 /// owner; no private peer is inferred from a colour or UI row.
@@ -35,10 +42,7 @@ pub fn install_gameplay(
     }
     if session_mode == SessionMode::Wol {
         anyhow::ensure!(
-            lan_service
-                .as_ref()
-                .and_then(|service| service.transport.as_ref())
-                .is_some_and(LanUdpTransport::relay_ready),
+            relay_connected(lan_service.as_ref()),
             "online startup requires a connected relay"
         );
     }
@@ -293,12 +297,12 @@ pub fn install_gameplay(
             .ok_or_else(|| anyhow::anyhow!("LAN gameplay lost its transport"))?
             .set_lan_scope(scope)?;
     }
-    let mut transport = lan_service
+    let owner = &mut lan_service
         .as_mut()
         .ok_or_else(super::closed_visit)?
-        .transport
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("LAN startup transport is already owned by a match"))?;
+        .transport;
+    let taken = || anyhow::anyhow!("LAN startup transport is already owned by a match");
+    let transport = owner.as_mut().ok_or_else(taken)?;
     *transport.connections_mut() = connections;
     // MainPrepareSession52EA18/52EA4F selects these after CreateConnections.
     // Keep validation above transactional: a failed binding retains the socket.
@@ -310,7 +314,7 @@ pub fn install_gameplay(
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.
-    let mut live = LiveCommandSession::new(
+    let begin = LiveCommandSession::prepare(
         agreement,
         transport,
         local_house,
@@ -319,6 +323,7 @@ pub fn install_gameplay(
         mode,
         ordering_clock,
     )?;
+    let mut live = owner.take().map(begin).ok_or_else(taken)?;
     if let Some(bytes)=selected_automation_guest {
         live.install_local_automation_guest(bytes).map_err(|e|anyhow::anyhow!("Local automation guest: {e:?}"))?;
     }

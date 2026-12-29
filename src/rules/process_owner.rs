@@ -262,6 +262,7 @@ impl NativeRulesRegistryOwner {
 #[derive(Debug)]
 pub struct NativeRulesProcessOwner {
     pub sources: NativeRulesSourceSnapshot,
+    legacy_weather_control: bool,
     /// `None` exists only while an in-place transition is executing. Every
     /// ordinary return, including a failed Process/RuleSet parse, restores it.
     pub registry: Option<NativeRulesRegistryOwner>,
@@ -396,6 +397,12 @@ impl NativeScenarioRulesLoad {
 }
 
 impl NativeRulesProcessOwner {
+    /// Reproduce the animation registry of recordings made before the
+    /// damaged Weather Control effects were loaded.
+    pub fn use_legacy_weather_control(&mut self, legacy: bool) {
+        self.legacy_weather_control = legacy;
+    }
+
     /// Enter native cold startup from the already-selected INI snapshots, for
     /// the game this thread reads (`ares_switch::ares_way`: it ships
     /// `ares.mix` exactly when the thread reads the Ares way) with the Ares
@@ -473,6 +480,7 @@ impl NativeRulesProcessOwner {
         let cold_trace = sources.cold_registry()?;
         Ok(Self {
             sources,
+            legacy_weather_control: false,
             registry: Some(NativeRulesRegistryOwner::BeforeReset(cold_trace)),
         })
     }
@@ -1592,6 +1600,7 @@ impl NativeRulesProcessOwner {
         skip_mode: bool,
     ) -> RulesLayerStack {
         let mut layers = self.startup_layers(langrule);
+        layers.complete_weather_control = !self.sources.mod_rules && !self.legacy_weather_control;
         if !skip_mode && let Some(mode) = mode_rules_override {
             layers.push(RulesLayerKind::GameMode, mode.clone());
         }

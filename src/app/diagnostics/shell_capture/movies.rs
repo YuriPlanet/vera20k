@@ -72,11 +72,11 @@ pub(super) enum ModsPress {
     Nothing,
     /// A row the run does not play, then Use This Mod.
     Use,
-    /// A mod's row, then Check Files.
-    Check,
-    /// New Mod, which makes a folder in the run's `Mods`: run it from a
-    /// settings folder of its own.
-    New,
+    /// No mod's row, which asks nothing first, then Add Mod.
+    Add,
+    /// The same, then Make Your Own, which makes a folder in the run's
+    /// `Mods`: run it from a settings folder of its own.
+    MakeOwn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,11 +381,10 @@ impl MoviesCapture {
             && frontend.chrome.slide_active_shell() == Some(kind)
     }
 
-    /// Through the page's own pointer handlers: a press on the first row in
-    /// view that the run does not play and can, then on Use This Mod, which
-    /// asks.
     /// The Mods page's row and button for `press`, through the ordinary
-    /// pointer handlers. Check Files then waits for its reading thread.
+    /// pointer handlers: Use This Mod for the first row in view that the run
+    /// does not play and can, Add Mod for No mod's row, and then Make Your Own
+    /// in its box.
     fn press_mod_row_and(host: &mut dyn ShellCaptureHost, press: ModsPress) -> Result<()> {
         let (row, button) = {
             let owners = host.owners();
@@ -400,76 +399,52 @@ impl MoviesCapture {
                 crate::ui::mods_shell::DIALOG,
             )
             .context("the Mods page has no list")?;
+            let adds = matches!(press, ModsPress::Add | ModsPress::MakeOwn);
             // The list opens with the row in use in view: pick from what shows.
-            // New Mod needs no row.
-            let row = (press != ModsPress::New)
-                .then(|| {
-                    page.iter()
-                        .skip(view.top)
-                        .take(geometry.visible_rows)
-                        .position(|row| match press {
-                            ModsPress::Check => row.folder.is_some(),
-                            _ => !mods.in_use(row) && row.needs.is_none(),
-                        })
-                        .map(|visible| geometry.row(visible))
-                        .context("the Mods list shows no row to pick")
+            let row = page
+                .iter()
+                .skip(view.top)
+                .take(geometry.visible_rows)
+                .position(|row| match adds {
+                    true => row.folder.is_none(),
+                    false => !mods.in_use(row) && row.needs.is_none(),
                 })
-                .transpose()?;
+                .map(|visible| geometry.row(visible))
+                .context("the Mods list shows no row to pick")?;
             let button = layout
                 .page
-                .button_rect(match press {
-                    ModsPress::Check => crate::ui::mods_shell::CHECK,
-                    ModsPress::New => crate::ui::mods_shell::NEW,
-                    _ => crate::ui::mods_shell::USE,
+                .button_rect(match adds {
+                    true => crate::ui::mods_shell::ADD,
+                    false => crate::ui::mods_shell::USE,
                 })
                 .context("the Mods page lacks the button to press")?;
             (row, button)
         };
-        for rect in row.into_iter().chain([button]) {
-            host.owners_mut().match_state.input.set_cursor_position(
-                (rect.x + rect.w / 2) as f32,
-                (rect.y + rect.h / 2) as f32,
-            );
-            entry::handle_mods_mouse(host, Some(true));
-            entry::handle_mods_mouse(host, Some(false));
-        }
+        get_mods::press(host, row);
+        get_mods::press(host, button);
         ensure!(
             host.owners().frontend.main_menu.shell_message_box().is_some(),
             "the Mods page's button opened no box"
         );
-        if press == ModsPress::Check {
-            use crate::app::frontend::frontend_owners::{ModFilesBox, ShellMessageBoxPurpose};
-            let reading = |host: &dyn ShellCaptureHost| {
-                host.owners()
-                    .frontend
-                    .main_menu
-                    .shell_message_box()
-                    .is_some_and(|open| {
-                        matches!(
-                            open.purpose,
-                            ShellMessageBoxPurpose::ModFiles(ModFilesBox::Reading)
-                        )
-                    })
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if press == ModsPress::MakeOwn {
+            let rect = {
+                let owners = host.owners();
+                let open = (owners.frontend.main_menu.shell_message_box())
+                    .context("Add Mod opened no box")?;
+                crate::app::frontend::shell_layout::shell_box_parts(
+                    &owners.renderer.gpu,
+                    &open.shell_box,
+                )
+                .rect_of(crate::app::shell_mod_import::MAKE_OWN)
+                .context("Add Mod's box lacks Make Your Own")?
             };
-            let started = std::time::Instant::now();
-            while reading(host) && started.elapsed() < std::time::Duration::from_secs(60) {
-                {
-                    let owners = host.owners_mut();
-                    crate::app::shell_mods::poll_mod_files(
-                        &owners.platform.window,
-                        owners.renderer,
-                        owners.shell_art,
-                        owners.frontend.main_menu,
-                        owners.frontend.mods,
-                        owners.dialogs,
-                        owners.process_assets,
-                        owners.strings,
-                        owners.settings,
-                    );
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            ensure!(!reading(host), "Check Files did not answer in a minute");
+            host.owners_mut()
+                .match_state
+                .input
+                .set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
+            entry::handle_shell_message_box_mouse(host, true);
+            entry::handle_shell_message_box_mouse(host, false);
         }
         Ok(())
     }
@@ -1786,7 +1761,7 @@ impl MoviesCapture {
             (Phase::Mods, PresentedShell::Mods) => {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
                     if let MoviesTarget::Mods {
-                        press: press @ (ModsPress::Use | ModsPress::Check | ModsPress::New),
+                        press: press @ (ModsPress::Use | ModsPress::Add | ModsPress::MakeOwn),
                     } = self.target
                     {
                         Self::press_mod_row_and(host, press)?;
@@ -2418,7 +2393,7 @@ impl MoviesCapture {
         let heading_settled = match self.target {
             // The box covers the page's statics.
             MoviesTarget::Mods {
-                press: ModsPress::Use | ModsPress::Check | ModsPress::New,
+                press: ModsPress::Use | ModsPress::Add | ModsPress::MakeOwn,
             }
             | MoviesTarget::GetMods(GetModsTarget::Downloading | GetModsTarget::Downloaded) => true,
             MoviesTarget::Page0x101

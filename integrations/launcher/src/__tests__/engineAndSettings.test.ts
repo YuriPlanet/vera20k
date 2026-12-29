@@ -874,6 +874,23 @@ describe('Engine lifecycle, Settings, Updates, Deep Links & Discord RPC', () => 
     expect(document.getElementById('modal-root')!.classList.contains('hidden')).toBe(false);
     app.closeModal();
 
+    // 3b. An invite to the room the player is in opens it, and leaves its settings alone
+    app.state.pendingDeepLink = null;
+    app.state.online.connected = true;
+    Object.assign(app.state.online.room, { inRoom: true, channelName: 'Friday Night 4v4' });
+    mocks.joinLobbyRoom.mockClear();
+    app.state.subTab = 'lobbies';
+    await app.handleDeepLinkAction({
+      kind: 'join',
+      roomName: 'friday night 4V4',
+      password: null,
+      raw: 'vera20k://join/friday%20night%204V4',
+    });
+    expect(app.state.subTab).toBe('room');
+    expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+    app.state.online.room.inRoom = false;
+    app.state.online.connected = false;
+
     // 4. Pasting vera20k://seed/... into Command Palette executes immediately on Enter
     app.openCommandPalette();
     const cmdInp = document.querySelector<HTMLInputElement>('#modal-root #cmd-inp')!;

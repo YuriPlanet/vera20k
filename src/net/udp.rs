@@ -77,7 +77,104 @@ pub mod test_support {
     //Client regressions exercise the same authenticated server/codec owner.
     pub use vera20k_relay_protocol::{MAX_DATAGRAM, RelayServer, SecretKey, derive_packet_key};
 
-    use std::net::{Ipv4Addr, UdpSocket};
+    use super::{LanUdpTransport, RelayTicket};
+    use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+
+    /// A relay on a loopback port that runs the relay's own code whenever its
+    /// test serves it.
+    pub struct ServedRelay {
+        key: SecretKey,
+        socket: UdpSocket,
+        server: RelayServer,
+        now: u64,
+    }
+
+    impl ServedRelay {
+        pub fn new() -> Self {
+            let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            Self {
+                server: RelayServer::new(key.clone(), 1),
+                key,
+                socket,
+                now,
+            }
+        }
+
+        /// Give `transport` a route here as player `source`.
+        pub fn invite(&self, transport: &mut LanUdpTransport, source: u8) {
+            let (ticket, key) = self.grant(source, 0);
+            transport
+                .enable_relay(self.socket.local_addr().unwrap(), &ticket, key, [55; 32])
+                .unwrap();
+        }
+
+        /// Give player `source` a new key, as the lobby does during a match.
+        pub fn renew(&self, transport: &mut LanUdpTransport, source: u8) {
+            let (ticket, key) = self.grant(source, 1);
+            transport
+                .renew_relay(self.socket.local_addr().unwrap(), &ticket, key, [55; 32])
+                .unwrap();
+        }
+
+        /// Player `source`'s ticket after so many `renewals`, and its packet key.
+        /// The relay takes no ticket for more than 300 seconds.
+        fn grant(&self, source: u8, renewals: u8) -> (Vec<u8>, [u8; 32]) {
+            let ticket = RelayTicket {
+                room: [11; 16],
+                source,
+                expires: self.now + 299 + u64::from(renewals),
+                nonce: [16 * renewals + source + 1; 16],
+                player: [source + 1; 16],
+                generation: 1,
+            }
+            .sign(&self.key)
+            .unwrap();
+            let key = *derive_packet_key(&self.key, &ticket).expose_for_https();
+            (ticket.to_vec(), key)
+        }
+
+        /// What has arrived, with no answer to it.
+        pub fn hear(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
+            settle_loopback();
+            let mut heard = Vec::new();
+            let mut bytes = [0; MAX_DATAGRAM + 1];
+            loop {
+                match self.socket.recv_from(&mut bytes) {
+                    Ok((length, from)) => heard.push((from, bytes[..length].to_vec())),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(error) => panic!("fixture relay receive: {error}"),
+                }
+            }
+            heard
+        }
+
+        /// Answer what has arrived. The players can read it once this returns.
+        pub fn serve(&mut self) {
+            for (from, bytes) in self.hear() {
+                let SocketAddr::V4(from) = from else {
+                    unreachable!()
+                };
+                for forwarded in self.server.process(from, &bytes, self.now).unwrap() {
+                    self.socket
+                        .send_to(&forwarded.bytes, forwarded.endpoint)
+                        .unwrap();
+                }
+            }
+            settle_loopback();
+        }
+    }
+
+    impl Default for ServedRelay {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
 
     /// Returns once every datagram this thread has already sent over loopback can be
     /// read. macOS delivers them on a kernel thread after `send_to` has returned, so a
@@ -149,6 +246,15 @@ pub(super) const LAN_SCOPE_HEADER_LEN: usize = LAN_SCOPE_MAGIC.len() + SessionSc
 // admission. The relay then treats the place as a lost connection, and the
 // next match's newer generation supersedes it (services/relay/README.md).
 const RELAY_LEAVE_TICKS: u32 = (LEAVE_INTERVAL_MS / 16) as u32;
+// A player whose match cannot begin first tells the other players
+// (`abandon_start`). Nobody confirms that, and the relay forwards nothing once
+// it has the Leave, which can overtake a message sent beside it. So these
+// copies go out one by one before the first Leave: a connection that loses one
+// packet in five each way loses a third of them.
+const RELAY_FAREWELL_COPIES: u16 = 4;
+const RELAY_FAREWELL_TICKS: u32 = RELAY_LEAVE_TICKS / RELAY_FAREWELL_COPIES as u32;
+// Its Leaves end after five seconds: its next match waits for the end of them.
+const RELAY_FAREWELL_LEAVES: u16 = 19;
 const RELAY_PING_TICKS: u32 = (HOP_PING_INTERVAL_MS / 16) as u32;
 const RELAY_HANDSHAKE_TICKS: u32 = (HOP_HANDSHAKE_INTERVAL_MS / 16) as u32;
 const RELAY_READINESS_TICKS: u32 = (HOP_READINESS_TIMEOUT_MS / 16) as u32;
@@ -1315,6 +1421,16 @@ impl LanUdpTransport {
         self.wake();
     }
 
+    /// The match on this relay route cannot begin here. `farewell`, a global
+    /// message, goes to every other player at once: the relay tells nobody
+    /// who still loads that a player left. The Leave follows, also for a
+    /// player who never reported ready, whose place [`Self::retire_relay`]
+    /// gives up without a word.
+    pub fn abandon_start(&mut self, farewell: &[u8]) {
+        self.lock().abandon_start(farewell);
+        self.wake();
+    }
+
     pub fn relay_retirement_pending(&self) -> bool {
         self.lock()
             .relay
@@ -1440,6 +1556,9 @@ struct RelayRoute {
     /// Monotonic counter incremented on every relay route creation and hop renewal.
     hop_generation: u32,
     renewing: Option<ClientSession>,
+    // The hop that `session` renewed. The relay sends under its key until the
+    // first packet under the new one gets through.
+    replaced: Option<ClientSession>,
     // `(last_attempt_ms, attempts)` for fast renewal handshake retries while
     // `renewing` is pending, independent of `session`'s keepalive cadence.
     renewing_probe: Option<(u64, u32)>,
@@ -1513,6 +1632,33 @@ fn active_relay(relay: &mut Option<RelayRoute>) -> Option<&mut RelayRoute> {
 struct RelayRetirement {
     last_sent: Option<u32>,
     attempts: u16,
+    // The other players' datagram of a start this player gave up.
+    farewell: Option<Vec<u8>>,
+}
+
+impl RelayRetirement {
+    /// How many rounds go out before the relay counts as gone.
+    fn rounds(&self) -> u16 {
+        if self.farewell.is_some() {
+            RELAY_FAREWELL_COPIES + RELAY_FAREWELL_LEAVES
+        } else {
+            LEAVE_ATTEMPTS
+        }
+    }
+
+    /// Ticks from the last round to the next.
+    fn interval(&self) -> u32 {
+        if self.farewell.is_some() && self.attempts <= RELAY_FAREWELL_COPIES {
+            RELAY_FAREWELL_TICKS
+        } else {
+            RELAY_LEAVE_TICKS
+        }
+    }
+
+    /// Whether the next round carries the Leave.
+    fn leaves(&self) -> bool {
+        self.farewell.is_none() || self.attempts >= RELAY_FAREWELL_COPIES
+    }
 }
 
 struct PeerProbe {
@@ -1700,6 +1846,7 @@ impl UdpIo {
             session,
             hop_generation: next_relay_hop_generation(),
             renewing: None,
+            replaced: None,
             renewing_probe: None,
             encoded: Vec::with_capacity(vera20k_relay_protocol::MAX_DATAGRAM),
             last_probe: None,
@@ -1785,18 +1932,42 @@ impl UdpIo {
     /// Retire game traffic immediately, retaining only the same route's
     /// explicit terminal request until its authenticated acknowledgement.
     fn retire_relay(&mut self) {
+        let leaves = self.relay.as_ref().is_some_and(|route| {
+            route.retiring.is_some() || route.session.ordering_is_configured()
+        });
+        self.retire_route(leaves, None);
+    }
+
+    /// See [`LanUdpTransport::abandon_start`].
+    fn abandon_start(&mut self, farewell: &[u8]) {
+        let farewell = self
+            .global
+            .terminal_frame(farewell)
+            .map(|frame| [&udp_checksum(&frame).to_le_bytes()[..], &frame].concat());
+        let admitted = self
+            .relay
+            .as_ref()
+            .is_some_and(|route| route.session.is_admitted());
+        self.retire_route(admitted, farewell);
+    }
+
+    /// End this route's traffic. A place that `leaves` keeps the route until
+    /// the relay has acknowledged it, in the way it first began to leave.
+    fn retire_route(&mut self, leaves: bool, farewell: Option<Vec<u8>>) {
         self.reset_session();
         self.broadcast_targets.clear();
         if let Some(route) = self.relay.as_mut()
-            && route.session.ordering_is_configured()
+            && leaves
         {
             route.renewing = None;
+            route.replaced = None;
             route.renewing_probe = None;
             route.peer_probes = None;
             route.ordering_inbox.clear();
             route.retiring.get_or_insert(RelayRetirement {
                 last_sent: None,
                 attempts: 0,
+                farewell,
             });
         } else {
             self.relay = None;
@@ -2031,28 +2202,41 @@ impl UdpIo {
             if let Some(retiring) = route.retiring.as_mut() {
                 let due = retiring
                     .last_sent
-                    .is_none_or(|last| now_ticks.wrapping_sub(last) >= RELAY_LEAVE_TICKS);
-                leave_unacknowledged = due && retiring.attempts == LEAVE_ATTEMPTS;
+                    .is_none_or(|last| now_ticks.wrapping_sub(last) >= retiring.interval());
+                leave_unacknowledged = due && retiring.attempts == retiring.rounds();
                 if due && !leave_unacknowledged {
+                    let leaves = retiring.leaves();
                     retiring.last_sent = Some(now_ticks);
                     retiring.attempts += 1;
                     let now_ms = route.now_ms();
-                    if let Err(error) = route
-                        .session
-                        .leave_ordering_at(now_ms, &mut route.encoded)
-                        .map_err(relay_io_error)
-                        .and_then(|()| {
-                            self.primary
-                                .send_to(&route.encoded, route.address)
-                                .map(|_| ())
-                        })
-                    {
-                        record_io_error(
-                            &mut report,
-                            UdpChannel::Primary,
-                            UdpIoOperation::Send,
-                            error,
-                        );
+                    let farewell = route
+                        .retiring
+                        .as_ref()
+                        .and_then(|retiring| retiring.farewell.as_deref());
+                    let mut send = |encoded: Result<(), RelayError>, bytes: &[u8]| {
+                        if let Err(error) = encoded
+                            .map_err(relay_io_error)
+                            .and_then(|()| self.primary.send_to(bytes, route.address).map(|_| ()))
+                        {
+                            record_io_error(
+                                &mut report,
+                                UdpChannel::Primary,
+                                UdpIoOperation::Send,
+                                error,
+                            );
+                        }
+                    };
+                    if let Some(farewell) = farewell {
+                        let everyone = vera20k_relay_protocol::BROADCAST;
+                        let encoded =
+                            route
+                                .session
+                                .data_at(everyone, farewell, now_ms, &mut route.encoded);
+                        send(encoded, &route.encoded);
+                    }
+                    if leaves {
+                        let encoded = route.session.leave_ordering_at(now_ms, &mut route.encoded);
+                        send(encoded, &route.encoded);
                     }
                 }
             } else {
@@ -2381,7 +2565,7 @@ fn drain_socket(
                             report.malformed_datagrams += 1;
                             continue;
                         }
-                        route.session = next;
+                        route.replaced = Some(std::mem::replace(&mut route.session, next));
                         route.hop_generation = next_relay_hop_generation();
                         route.last_response = Some(now_ticks);
                         // The renewed hop subscribes at once (spec §4.7); for
@@ -2428,7 +2612,21 @@ fn drain_socket(
                     }
                 }
             }
-            match route.session.receive_at(&bytes[..length], received_ms) {
+            let datagram = &bytes[..length];
+            let received = route
+                .session
+                .receive_at(datagram, received_ms)
+                .or_else(|error| {
+                    // Only what other players sent: the relay repeats its own
+                    // ordering traffic under the new key.
+                    route
+                        .replaced
+                        .as_mut()
+                        .and_then(|hop| hop.receive_at(datagram, received_ms).ok())
+                        .filter(|event| matches!(event, ServerEvent::Payload { .. }))
+                        .ok_or(error)
+                });
+            match received {
                 Ok(ServerEvent::Ordering(event)) => {
                     route.last_response = Some(now_ticks);
                     route.push_ordering(event, received_at, false);

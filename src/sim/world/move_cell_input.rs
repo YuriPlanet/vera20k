@@ -1185,7 +1185,12 @@ pub fn fires_at_terrain(
         rules,
         entity,
         object,
-        &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            entity,
+            entities.mission_at(slot),
+            object,
+            entities.gattling_at(slot).stage(),
+        ),
         Some(target),
         entities,
         terrain_objects,
@@ -2657,6 +2662,7 @@ fn click_mover(
     id: u64,
     object: &crate::rules::object_type::ObjectType,
 ) -> Result<ClickMover, String> {
+    let in_tube = entities.active_tube(id).is_some();
     let (entity, status) = entities
         .get_with_status(id)
         .ok_or("Move click receiver disappeared")?;
@@ -2665,7 +2671,7 @@ fn click_mover(
         coordinate: foot_navigation_coordinate(entities, terrain, id)?,
         marked: status.cell_marked(),
         on_bridge: status.on_bridge(),
-        in_tube: entity.active_tube().is_some(),
+        in_tube,
         special_type: object.movement_zone == MovementZone::Subterranean
             || entity.category().is_aircraft()
             || (entity.category().is_infantry() && object.jumpjet),

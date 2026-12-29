@@ -96,7 +96,7 @@ fn stationary_refuses_strength(
         // RateDown can even wind up a stationary vehicle with no target.
         || (object.is_gattling
             && (object.gattling_stages.rate_down() < 0
-                || *entity.gattling() != Default::default()))
+                || *entities.gattling_at(slot) != Default::default()))
 }
 
 /// A held mover passed `stationary_move` when it was parked. On a healing
@@ -153,12 +153,13 @@ fn stationary_move(
     {
         return None;
     }
+    let in_tube = entities.active_tube_at(slot).is_some();
     let entity = entities.get_slot(slot)?;
     let nav = &entity.navigation;
     if nav.destination_setter_owed()
         || nav.nav_com().is_none()
         || entity.ai_frozen(status)
-        || entity.active_tube().is_some()
+        || in_tube
         || entity.is_tethered()
         || entity.pending_entry().is_some()
         || entity.is_falling_down()
@@ -534,18 +535,13 @@ mod tests {
             use crate::sim::combat::gattling::GattlingState;
             assert!(rules.object("TEST").unwrap().is_gattling);
             for (stage, value, sound) in [(1, 0, false), (0, 3, false), (0, 0, true)] {
-                sim.substrate
-                    .entities
-                    .get_mut(id)
-                    .unwrap()
-                    .set_gattling(GattlingState::from_fields(stage, value, sound));
+                sim.substrate.entities.set_gattling(
+                    id,
+                    GattlingState::from_fields(stage, value, sound),
+                );
                 assert!(!waits(&sim));
             }
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_gattling(Default::default());
+            sim.substrate.entities.set_gattling(id, Default::default());
             assert!(waits(&sim));
         }
         for request in [
