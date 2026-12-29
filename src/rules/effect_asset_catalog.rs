@@ -762,6 +762,9 @@ pub fn anim_class_roots(rules: &RuleSet) -> Vec<String> {
     // The nuke's buildup (`sim::superweapon::nuke`): without this root the
     // falling missile waited on no anim and struck one frame after landing.
     insert(NUKE_BALL_ANIM);
+    // The silo's take-off anim, which also carries the launch sound
+    // (Mission_Missile, `0x0044CC8B`). No other list names it.
+    insert(&rules.general.nuke_take_off);
     insert(PSI_WARNING_ANIM);
     insert(SQUID_GRAPPLE_ANIM);
     // Phobos `Parasite.GrappleAnim` (global and per warhead) replaces the
@@ -976,7 +979,7 @@ mod anim_class_root_tests {
             // The weather anims are registered for Ares's Find-only lists.
             "[Animations]\n0=MYCLOUD1\n1=MYCLOUD2\n2=MYBOLT\n\
              [General]\nBehind=MYBEHIND\nWarpOut=MYWARP\nIronCurtainInvokeAnim=MYIRON\n\
-             ForceShieldInvokeAnim=MYSHIELD\nIonBlast=MYRING\n\
+             ForceShieldInvokeAnim=MYSHIELD\nIonBlast=MYRING\nNukeTakeOff=MYLIFT\n\
              DominatorFirstAnim=MYHEAD\nDominatorSecondAnim=MYLOC\n\
              WeatherConClouds=MYCLOUD1,MYCLOUD2\nWeatherConBolts=MYBOLT\n\
              [CombatDamage]\nControlledAnimationType=MYMIND\n\
@@ -986,7 +989,7 @@ mod anim_class_root_tests {
         let roots = anim_class_roots(&rules);
         for name in [
             "MYBEHIND", "MYWARP", "MYIRON", "MYSHIELD", "MYRING", "MYCLOUD1", "MYCLOUD2", "MYBOLT",
-            "MYHEAD", "MYLOC", "MYMIND", "MYPERMA",
+            "MYHEAD", "MYLOC", "MYMIND", "MYPERMA", "MYLIFT",
         ] {
             assert!(
                 roots.iter().any(|root| root == name),

@@ -609,3 +609,77 @@ fn retail_nuke_wait_and_flash_survive_save_and_load() {
     assert!(sim.projectiles.get(id).is_none(), "detonated");
     assert_eq!(sim.session.lighting().nuke_flash_for_test().0, 0);
 }
+
+/// Mission_Missile (`0x0044CC62..0x0044CC9D`) constructs `[General]
+/// NukeTakeOff=` at the launch point as the missile leaves; retail's `NUKETO`
+/// carries the launch sound. The art is bound as a match loads it.
+#[test]
+fn a_launched_nuke_leaves_its_take_off_anim_and_sound_at_the_silo() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::world::SimSoundEvent;
+
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nNukeTakeOff=LIFTOFF\n\
+         [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n0=SILO\n\
+         [SuperWeaponTypes]\n0=NukeSpecial\n\
+         [NukeSpecial]\nType=MultiMissile\nWeaponType=NukeCarrier\nIsPowered=no\n\
+         [SILO]\nStrength=1000\nNukeSilo=yes\nSuperWeapon=NukeSpecial\n\
+         [NukeCarrier]\nProjectile=GiantNukeUp\nSpeed=100\nWarhead=NukeMaker\n\
+         [GiantNukeUp]\nArm=2\nAcceleration=1\nVertical=yes\nDetonationAltitude=20000\n\
+         [Warheads]\n0=NukeMaker\n[NukeMaker]\nNukeMaker=yes\n\
+         [Animations]\n0=FIRST\n1=ELECTRO\n2=LIFTOFF\n",
+    );
+    let art = IniFile::from_str("[SILO]\nFoundation=1x1\n[LIFTOFF]\nStartSound=LiftoffSound\n");
+    let mut rules =
+        RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&ini, &art, &["LiftoffSound"])
+            .unwrap();
+    rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    // Six empty frames: the binder reads the header's frame count.
+    let mut shp = vec![0_u8; 8 + 6 * 24];
+    shp[6] = 6;
+    let folder = crate::test_fixture::TestDirectory::new("nuke-take-off");
+    folder.write("LIFTOFF.SHP", &shp);
+    let assets =
+        crate::assets::asset_manager::AssetManager::from_loose_root_for_test(folder.path());
+    let roots = crate::rules::effect_asset_catalog::tolerant_anim_class_roots(&rules);
+    rules.bind_anim_class_assets(&roots, &assets, "TEM", "TEMPERATE");
+
+    let (rules, mut sim, owner) = world_with(rules, 64, &[]);
+    sim.spawn_object_at_height("SILO", "Americans", 36, 36, 0, 0, &rules)
+        .unwrap();
+    let nuke = super::chronosphere::charge_super_for_test(&mut sim, owner, "NukeSpecial");
+    assert!(sim.fire_super_weapon(
+        &rules,
+        owner,
+        nuke,
+        (46, 46),
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+        false,
+    ));
+    let mut take_off = None;
+    for _ in 0..40 {
+        step(&mut sim, &rules);
+        if let Some((_, anim)) = sim
+            .anims()
+            .find(|(_, anim)| sim.interner.resolve(anim.type_id()) == "LIFTOFF")
+        {
+            take_off.get_or_insert((anim.world_coord(), anim.z_adjust()));
+        }
+    }
+    let (at, z_adjust) = take_off.expect("the take-off anim stands at the silo");
+    let (_, missile) = sim.projectiles.iter().next().expect("the missile climbs");
+    let origin = missile.launch_origin();
+    assert_eq!((at.x, at.y, at.z), (origin.x, origin.y, origin.z));
+    assert_eq!(z_adjust, -100);
+    // The events collect until a client drains them.
+    let sounds = sim
+        .sound_events
+        .iter()
+        .filter(|event| {
+            matches!(event, SimSoundEvent::AnimationStarted { sound_id, .. }
+                if sound_id.name_in(&rules).eq_ignore_ascii_case("LiftoffSound"))
+        })
+        .count();
+    assert_eq!(sounds, 1, "the launch sound plays once");
+}
