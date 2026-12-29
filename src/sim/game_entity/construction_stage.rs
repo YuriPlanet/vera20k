@@ -150,8 +150,10 @@ impl GameEntity {
         mission: MissionCom,
         now: i32,
         options: &GameOptions,
+        keeps_rate: bool,
     ) {
-        let selling = mission.current().known() == Some(MissionType::Selling);
+        // `RuleSet::queued_building_modes_keep_their_rate`
+        let selling = !keeps_rate && mission.current().known() == Some(MissionType::Selling);
         if let Some(body) = self.building.building_body.as_mut() {
             body.apply_queued(stage, now, options, selling);
         }

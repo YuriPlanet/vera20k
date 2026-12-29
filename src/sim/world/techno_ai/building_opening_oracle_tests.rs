@@ -542,7 +542,7 @@ fn stock_opening_matches_original_building_and_same_pass_anim_visits() {
                             &mut false,
                         );
                         ready_commence(&sim.session, &mut sim.substrate, stable_id, false);
-                        apply_queued_body(&sim.session, &mut sim.substrate, stable_id);
+                        apply_queued_body(&sim.session, &mut sim.substrate, stable_id, &rules);
                     }
                 })
             });

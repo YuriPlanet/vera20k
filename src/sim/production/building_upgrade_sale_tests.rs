@@ -211,6 +211,51 @@ fn ares_pack_up_starts_at_the_bound_sale_rate() {
     assert_eq!(host_hot.stage().rate(), 3);
 }
 
+/// A building sold while it goes up still queues its idle mode at the end of
+/// the build-up, and starts it in its own turn (`0x0043FFB4..0x00440042`), when
+/// its mission is already Selling. With Ares that mode has the sale's rate, 3,
+/// and in a recording its own, 0.
+#[test]
+fn a_recorded_sale_starts_a_queued_mode_at_its_own_rate() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::building_construction::BuildingBodyMode::{Construction, Idle};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let sold = |client: Option<_>, selling: bool| {
+        let (mut sim, mut rules, _) = sale_world();
+        rules.set_ares_for_test(true);
+        rules.set_buildup_sell_rate_for_test("HOST", 3);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        if selling {
+            assert!(sim.apply_command(
+                "H0",
+                &crate::sim::command::Command::SellBuilding { entity_id: 1 },
+                Some(&rules),
+            ));
+        }
+        let now = sim.session.binary_frame() as i32;
+        let entities = &mut sim.substrate.entities;
+        entities.begin_building_body(1, Construction, now);
+        entities.begin_building_body(1, Idle, now);
+        sim.advance_tick(&[], Some(&rules), None, None, 33);
+        let (host, hot) = sim.entities().get_with_hot(1).unwrap();
+        assert_eq!(host.building_body_state(), Some(1));
+        let rate = hot.stage().rate();
+        let frames = (0..100).take_while(|_| {
+            sim.advance_tick(&[], Some(&rules), None, None, 33);
+            sim.entities().get(1).is_some()
+        });
+        (rate, frames.count())
+    };
+    // SpeedNormalize makes 4 of the 3.
+    assert_eq!(sold(None, true), (4, 9));
+    assert_eq!(sold(None, false), (0, 100));
+    for client in [V9_5_3, V9_5_4] {
+        assert_eq!(sold(Some(client), true), (0, 9), "{client:?}");
+        assert_eq!(sold(Some(client), false), (0, 100), "{client:?}");
+    }
+}
+
 /// Building451690's turret arm terminates the counted stack. Use two actual
 /// ReadScenarioBuildings -> Unlimbo installations, rather than seeding slots.
 #[test]

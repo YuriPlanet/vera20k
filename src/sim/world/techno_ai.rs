@@ -1987,7 +1987,7 @@ fn structure_ai_body(
     building_missions::gattling_idle(&sim.interner, &sim.session, &mut sim.substrate, id, rules);
     // The ready check after the Techno AI (`0x0043FF91`).
     building_missions::ready_commence(&sim.session, &mut sim.substrate, id, false);
-    building_missions::apply_queued_body(&sim.session, &mut sim.substrate, id);
+    building_missions::apply_queued_body(&sim.session, &mut sim.substrate, id, rules);
     // Building440042..440074 samples Health AFTER its queued body
     // and BEFORE delayed fire/paid repair. Engineer701410 itself
     // deliberately does not invalidate the House.

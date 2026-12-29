@@ -459,6 +459,15 @@ impl RuleSet {
         self.ares && self.recording.is_some()
     }
 
+    /// Whether a mode that a building under sale has queued starts at its own
+    /// frame rate, as it does in recordings of clients with Ares: the building's
+    /// turn starts it (`0x0043FFB4..0x00440042`) past the place (`0x00447A63`)
+    /// where Ares puts the sale's rate. In other matches with Ares it starts at
+    /// the sale's rate, which can move the end of a sale by a frame.
+    pub fn queued_building_modes_keep_their_rate(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a damaged building picks its smoke from
     /// `DamageParticleSystems=` as written. The original gathers the list from
     /// its end (`0x007028A0..0x00702932`), but Ares has a hook just before

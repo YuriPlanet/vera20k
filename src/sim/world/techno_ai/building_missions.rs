@@ -315,6 +315,7 @@ pub(super) fn apply_queued_body(
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,
     id: u64,
+    rules: &RuleSet,
 ) {
     let Some(mission) = substrate.entities.mission(id) else {
         return;
@@ -328,6 +329,7 @@ pub(super) fn apply_queued_body(
             mission,
             session.binary_frame() as i32,
             session.game_options(),
+            rules.queued_building_modes_keep_their_rate(),
         );
     }
 }

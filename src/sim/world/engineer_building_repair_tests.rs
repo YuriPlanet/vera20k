@@ -384,6 +384,7 @@ impl Fixture {
                 mission,
                 0,
                 sim.session.game_options(),
+                false,
             );
         }
         if name == "enemy_selling_refusal" {
