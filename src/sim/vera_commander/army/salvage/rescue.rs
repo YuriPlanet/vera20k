@@ -125,11 +125,27 @@ pub(super) fn cover(
         {
             continue;
         }
+        // A loose parasite only warrants an emergency assignment where
+        // it can threaten our vehicles. A shore target in artillery range
+        // alone must not reserve a combat unit or block its repair trip.
+        let danger = target.ground_range.max(6).saturating_add(2).saturating_pow(2);
+        if !super::super::near_base(view, e.cell) && !view.own.iter().any(|u| {
+            u.category == EntityCategory::Unit && !u.docked && !u.airborne && u.hp > 0
+                && distance_sq(u.cell, e.cell) <= danger
+                && profiles.get(u.type_id).is_some_and(|p| !p.naval && target.rate_vs(p) > 0)
+        }) {
+            continue;
+        }
         if let Some(gun) = view
             .army()
             .filter(|a| {
                 !a.docked
                     && !a.deploy_transitioning
+                    && !orders.held(a.id)
+                    && (distance_sq(a.cell, e.cell) <= danger
+                        || (!matches!(a.mission, Some(MissionType::Enter | MissionType::Move | MissionType::AttackMove))
+                            && sim.entities().attack_target_of(a.id)
+                                .is_none_or(|t| t.object_id() == Some(e.id))))
                     && !reserve.contains(&a.id)
                     && !sim
                         .entities()
@@ -276,4 +292,44 @@ pub(super) fn pickup(
             .then_some(cell)
         })
         .min_by_key(|&cell| (distance_sq(car.cell, cell), cell))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_remote_parasite_does_not_claim_a_bombardment_ship() {
+    use super::super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+    use crate::sim::vera_commander::view::Seen;
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &data.rules;
+    let mut sim = rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    flood(&mut sim, rules, 64, (0..64).flat_map(|y| (30..64).map(move |x| (x, y))));
+    let ship = sim.spawn_object("BSUB", "Russians", 39, 30, 0, rules).unwrap();
+    let drone = sim.spawn_object("DRON", "Americans", 25, 30, 0, rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut view = huts_view(90, vec![Own {
+        type_id: sim.interner().get("BSUB").unwrap(),
+        kind: Kind::Naval,
+        hp: 1200,
+        category: EntityCategory::Unit,
+        ..engineer_at(ship, (39, 30))
+    }], vec![]);
+    view.owner = sim.interner().get("Russians").unwrap();
+    view.seen.push(Seen {
+        id: drone, type_id: sim.interner().get("DRON").unwrap(),
+        owner: sim.interner().get("Americans").unwrap(), kind: Kind::Vehicle,
+        cell: (25, 30), hp: 100, on_bridge: false, cargo: vec![], invulnerable: false,
+    });
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 90, 90);
+    let mut reserved = BTreeSet::new();
+    cover(&sim, &view, &profiles, &mut state, &mut orders, &mut reserved);
+    assert!(reserved.is_empty());
+    assert!(!state.orders.contains_key(&ship));
+    // The same threat near our base can request assistance.
+    view.base_center = (20, 30);
+    cover(&sim, &view, &profiles, &mut state, &mut orders, &mut reserved);
+    assert!(reserved.contains(&ship));
 }
