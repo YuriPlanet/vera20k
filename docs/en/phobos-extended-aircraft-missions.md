@@ -6,11 +6,11 @@ lang: en
 
 # Extended Aircraft Missions
 
-Phobos' `ExtendedAircraftMissions` family gives `AirportBound=yes` aircraft
-waypoint missions, water destinations and missions that keep flying when their
-target disappears. All keys are read with every build; with
-`[General] ExtendedAircraftMissions=no` (the default) the stock aircraft
-mission bodies run unchanged.
+With Phobos and `ExtendedAircraftMissions=yes`, aircraft with
+`AirportBound=yes` can use waypoints and continue flying after their target
+disappears. All builds read these keys. The option defaults to `no`.
+With Phobos enabled, aircraft with `SpeedType=Winged`
+can fly to water and tree cells with either setting.
 
 ```ini
 [General]                                      ; rulesmd.ini
