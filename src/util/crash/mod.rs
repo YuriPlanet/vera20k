@@ -2388,7 +2388,8 @@ mod tests {
         // append to the target outside the crash directory.
         let crashes = dir.join("crashes");
         fs::create_dir(&crashes).unwrap();
-        let previous = real_run.clone();
+        let previous = crashes.join("real-run");
+        fs::create_dir(&previous).unwrap();
         let previous_id = previous.file_name().unwrap().to_string_lossy().into_owned();
         symlink(&outside_dump, previous.join("minidump.dmp")).unwrap();
         symlink(&outside_report, previous.join("report.txt")).unwrap();
