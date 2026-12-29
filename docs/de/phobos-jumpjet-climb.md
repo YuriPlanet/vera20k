@@ -138,6 +138,11 @@ Zustand `Ground` setzt er außerdem `PrimaryFacing`. Der normale Zweig ohne Turm
 schreibt `PrimaryFacing` und `SecondaryFacing` nur stehend ohne Ziel. Ein
 `Cruising`-Jumpjet ohne Turm bleibt unverändert.
 
+Mit aktivem Phobos ruht der Turm eines Jumpjets ohne Ziel auf dem Rumpf, im Flug
+wie beim Schweben (`0x00736BA3`). Das Original richtet ihn auf das Bewegungsziel,
+das beim Schweben gesetzt bleibt; von der Zielzelle selbst aus zeigt das nach
+Osten.
+
 ## Wo VERA20K es besitzt
 
 - `src/rules/jumpjet_params.rs`: `JumpjetDefaults` und der Leser je Typ mit
