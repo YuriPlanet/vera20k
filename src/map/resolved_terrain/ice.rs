@@ -276,13 +276,22 @@ impl ResolvedTerrainGrid {
     /// empty when the map runs no ice.
     pub fn ice_atlas_tiles(&self) -> Vec<u16> {
         self.ice_catalog.as_ref().map_or_else(Vec::new, |catalog| {
-            catalog
+            let mut ids: Vec<_> = catalog
                 .tiles
                 .ice
                 .iter()
                 .flat_map(|&base| (0..ICE_SET_TILES).map(move |offset| base + offset))
                 .filter_map(|tile| u16::try_from(tile).ok())
-                .collect()
+                .collect();
+            // A fully frozen map need not have any ordinary sea in the
+            // initial view. Reserve its six plain 2x2 WaterSet templates
+            // for later openings. The next two contain rocks.
+            if catalog.bundled
+                && let Ok(water) = u16::try_from(catalog.tiles.water)
+            {
+                ids.extend((0..6).filter_map(|i| water.checked_add(i)));
+            }
+            ids
         })
     }
 
@@ -384,5 +393,11 @@ impl ResolvedTerrainGrid {
                 .flat_map(|_| (0..ICE_SET_TILES).map(prototype))
                 .collect(),
         });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_install_bundled_ice_catalog(&mut self, tiles: IceTiles) {
+        self.test_install_ice_catalog(tiles);
+        self.ice_catalog.as_mut().unwrap().bundled = true;
     }
 }

@@ -930,6 +930,10 @@ pub struct ProjectilePayload {
     /// out. Not part of the world hash.
     #[serde(default)]
     ares_range: Option<i32>,
+    /// The ice cell that Ivan deliberately fired at. A shot that loses
+    /// an object in flight can acquire a cell target without this intent.
+    #[serde(default)]
+    ice_charge_cell: Option<(u16, u16)>,
 }
 
 fn default_firepower_multiplier() -> crate::util::native_x87::NativeF64Bits {
@@ -958,7 +962,17 @@ impl ProjectilePayload {
             source_house: None,
             kratos_source_house_explicit: false,
             ares_range: None,
+            ice_charge_cell: None,
         }
+    }
+
+    pub fn with_ice_charge_cell(mut self, cell: (u16, u16)) -> Self {
+        self.ice_charge_cell = Some(cell);
+        self
+    }
+
+    pub fn ice_charge_cell(&self) -> Option<(u16, u16)> {
+        self.ice_charge_cell
     }
 
     pub fn projectile_type(&self) -> Option<InternedId> {

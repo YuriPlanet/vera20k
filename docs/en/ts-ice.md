@@ -28,6 +28,12 @@ With the original Yuri's Revenge Arctic Circle installed, VERA creates
 `8_Arctic_Circle_Ice_Crossings.yrm` once in your profile's `Maps` folder.
 The original stays available. You can edit or delete the variant.
 
+On maps with VERA ice, select **Crazy Ivan**, hold **Ctrl** and use the attack
+button on an empty ice tile. When the red charge appears, move Ivan clear.
+His usual fuse gives you time to leave. The blast can open up to 29 connected
+ice tiles within three cells of the charge. Units on that ice can sink. If
+the ice under the charge breaks first, the charge is lost.
+
 ## Use the bundled ice in a map
 
 Start from a Yuri's Revenge snow map. Set these keys in the map itself:
