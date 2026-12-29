@@ -1482,13 +1482,40 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let island_site = (expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
-        && !tuning.turtle && !slave_miner_economy && money >= 3000)
+    let island_site = (expansion_ready && !early_mcv && !committed_mcv
+        && (1..army::expand::EARLY_EXPAND_YARDS).contains(&yard_count)
+        && !tuning.turtle && !slave_miner_economy
+        && (money >= 3000 || (transports > 0 && money >= 1500)))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
-    let island_mcv = island_site.and_then(|_| house_mcv(sim, rules, owner));
+    // Match the land queue's first legal expansion MCV. The owner list
+    // can start with an unavailable or differently sized vehicle.
+    let island_mcv = island_site.and_then(|_| {
+        use crate::sim::ai_unit_choice::UnitChoiceKind;
+        let mut unlockable = None;
+        for &(_, id, slot) in profiles.production_candidates(UnitChoiceKind::Unit) {
+            let profile = profiles.profile_at(slot);
+            if profile.kind != model::Kind::Mcv
+                || !army::expand::mcv_deploy_building(sim, rules, id).is_some_and(|b| b.construction_yard)
+            {
+                continue;
+            }
+            let Some(ty) = sim.interner().object_type(id, rules) else { continue };
+            if tuning.next_gen && national::skip(rules, ty, profile) {
+                continue;
+            }
+            if roster.can_build(sim, rules, ty) {
+                return Some(ty);
+            }
+            if unlockable.is_none() && roster.prerequisites_can_unlock(sim, rules, ty) {
+                unlockable = Some(ty);
+            }
+        }
+        unlockable
+    });
     let island = island_mcv.is_some();
     let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
         ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
+            && state.army.tech_ride.is_none_or(|ride| ride.carrier != ship.id)
             && !state.army.trips.iter().any(|trip| trip.transport == ship.id)
             && profiles.get(ship.type_id).zip(sim.interner().object_type(ship.type_id, rules))
                 .zip(island_mcv)
@@ -1618,7 +1645,7 @@ fn think_with_cache(
         naval_reach: state.army.naval_reach.unwrap_or(false),
         wants_engineer,
         ferry: ferry || need_lift || flank_lift,
-        island_load: i32::from(need_lift),
+        island_load: island_mcv.filter(|_| need_lift).and_then(|mcv| sim.interner().get(&mcv.id)),
         transports_wanted: if ferry {
             // Enough to carry what waits at home in two trips.
             let load = if transports > 0 {
@@ -1654,7 +1681,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
-        save_for_mcv: early_mcv || (replace_yard && !committed_mcv),
+        save_for_mcv: early_mcv || have_lift || (replace_yard && !committed_mcv),
         replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
@@ -1732,16 +1759,22 @@ fn think_with_cache(
         })
     };
     // Only the commander steering this MCV and building its refinery can reserve it.
-    let arriving = (per_field
+    let reserve_field = per_field
         && plans_strategy
         && tuning.expand_bases
         && has_yard
         && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
-            .is_some_and(crate::sim::commander_bridge::stationary_refinery))
-        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+            .is_some_and(crate::sim::commander_bridge::stationary_refinery);
+    let landed = (reserve_field && tuning.next_gen && yard_count > 1)
+        .then(|| army::island_ore::unserved_yard(
+            sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
+        ))
         .flatten();
+    let arriving = landed.or_else(|| reserve_field
+        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+        .flatten());
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
@@ -2251,6 +2284,8 @@ fn think_with_cache(
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
+        // Secure the landing before a local defense fills the only foundation.
+        .or_else(|| landed.and_then(|_| refinery()))
         .or_else(air_defense)
         .or_else(exposed_yard)
         .or_else(grinder)
@@ -2297,7 +2332,7 @@ fn think_with_cache(
                 trip.product = Some(id);
                 Some(trip)
             }
-            (prior, None) if requesting && best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE) => {
+            (prior, None) if requesting && (landed.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
                 arriving.map(|goal| {
                     // Repeated requests while the yard is busy must not reset the deadline.
                     prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(
@@ -2309,6 +2344,10 @@ fn think_with_cache(
                     )
                 })
             }
+            // The last move ends before the yard becomes a build provider.
+            // Keep its brief claim while the old product is being placed.
+            (Some(trip), None) if tuning.next_gen && trip.product.is_none()
+                && frame.saturating_sub(trip.since) < 180 => Some(trip),
             _ => None,
         };
     }

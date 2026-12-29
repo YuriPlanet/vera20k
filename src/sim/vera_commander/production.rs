@@ -125,7 +125,7 @@ pub(crate) struct Situation {
     /// How many more transports it wants.
     pub transports_wanted: i32,
     /// One construction vehicle needs a ferry during this production decision.
-    pub island_load: i32,
+    pub island_load: Option<InternedId>,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -1092,8 +1092,8 @@ pub(crate) fn plan_with_roster(
             }
             if profile.kind == Kind::Transport && !profile.no_manual_enter {
                 if situation.transports_wanted > 0
-                    && (situation.island_load == 0 || super::house_mcv(sim, rules, owner)
-                        .is_some_and(|mcv| super::army::island_ore::carries(rules, profile, object, mcv)))
+                    && (situation.island_load.is_none_or(|id| sim.interner().object_type(id, rules)
+                        .is_some_and(|mcv| super::army::island_ore::carries(rules, profile, object, mcv))))
                     && transport.is_none()
                     && matches!(
                         profile.zone,
