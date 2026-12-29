@@ -6,6 +6,9 @@ use crate::sim::command::CommandEnvelope;
 use crate::sim::commander_bridge::{NuclearImpact, nuclear_impacts};
 use crate::sim::production::can_sell_building;
 
+mod fallout;
+use fallout::Field;
+
 const EVACUATE: u8 = 36;
 /// Room for the largest foundations, measured from their own cell.
 const MOST_FOUNDATION: i32 = 12;
@@ -17,8 +20,7 @@ fn outside(cell: Cell, blasts: &[NuclearImpact<'_>]) -> bool {
         .all(|b| distance_sq(cell, b.cell) > (b.radius + 1).pow(2))
 }
 
-fn escape(from: Cell, blasts: &[NuclearImpact<'_>], valid: impl Fn(Cell) -> bool) -> Option<Cell> {
-    let bound = blasts.iter().map(|b| b.radius).max()?.saturating_add(9);
+fn escape(from: Cell, bound: i32, valid: impl Fn(Cell) -> bool) -> Option<Cell> {
     let mut best = None;
     for r in 1..=bound {
         if best.is_some_and(|(d, _)| r * r > d) {
@@ -35,7 +37,7 @@ fn escape(from: Cell, blasts: &[NuclearImpact<'_>], valid: impl Fn(Cell) -> bool
                     };
                     let cell = (a, b);
                     let key = (dx * dx + dy * dy, cell);
-                    if best.is_none_or(|old| key < old) && outside(cell, blasts) && valid(cell) {
+                    if best.is_none_or(|old| key < old) && valid(cell) {
                         best = Some(key);
                     }
                 }
@@ -46,24 +48,34 @@ fn escape(from: Cell, blasts: &[NuclearImpact<'_>], valid: impl Fn(Cell) -> bool
 }
 
 #[derive(Default)]
-pub(crate) struct Response {
+pub(crate) struct Response<'a> {
+    field: Option<Field<'a>>,
     assigned: BTreeSet<u64>,
     trips: Vec<(u64, LastOrder)>,
     emergency: Vec<CommandEnvelope>,
 }
 
-pub(crate) fn prepare(
-    sim: &Simulation,
-    rules: &RuleSet,
+pub(crate) fn prepare<'a>(
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
     profiles: &Profiles,
     view: &View,
     state: &ArmyState,
     production: bool,
-) -> Response {
+) -> Response<'a> {
     let blasts = nuclear_impacts(sim, rules);
-    if blasts.is_empty() {
+    let mut field = Field::new(sim, rules);
+    if blasts.is_empty() && field.is_none() {
         return Response::default();
     }
+    // Room to get around the edge of a building or another overlapping site.
+    let bound = blasts
+        .iter()
+        .map(|b| b.radius)
+        .chain(sim.radiation().sites().map(|s| s.spread().clamp(0, 64)))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(9);
     let avoid = StructureAvoidance::new(sim, rules, view, profiles);
     let mut trips = Vec::new();
     let mut assigned = BTreeSet::new();
@@ -75,7 +87,7 @@ pub(crate) fn prepare(
         }
         let building = u.kind.building();
         let infantry = u.category == EntityCategory::Infantry;
-        if !building && !infantry && u.category != EntityCategory::Unit {
+        if !infantry && (blasts.is_empty() || (!building && u.category != EntityCategory::Unit)) {
             continue;
         }
         // A worker attached to its miner cannot receive player orders.
@@ -87,13 +99,26 @@ pub(crate) fn prepare(
         {
             continue;
         }
+        let on_path = field.as_mut().filter(|_| infantry).and_then(|field| {
+            let p = profiles
+                .get(u.type_id)
+                .filter(|p| p.speed > 0 && !p.flies)?;
+            field.watch(u, p);
+            field.navigation(u.id)
+        });
+        let hot = |c| infantry && field.as_ref().is_some_and(|f| f.hot(u.id, c));
+        let exposed = hot(u.cell);
         let trip = state.orders.get(&u.id).filter(|o| {
             o.kind == EVACUATE
                 && view.frame.saturating_sub(o.frame) <= 90
                 && outside(decode_cell_key(o.target), &blasts)
+                && !hot(decode_cell_key(o.target))
+                && (!blasts.is_empty() || exposed)
         });
         if let Some(o) = trip
-            && (outside(u.cell, &blasts) || u.mission == Some(MissionType::Move))
+            && ((!exposed && outside(u.cell, &blasts))
+                || (u.mission == Some(MissionType::Move)
+                    && (!exposed || on_path == Some(decode_cell_key(o.target)))))
         {
             used.insert(decode_cell_key(o.target));
             assigned.insert(u.id);
@@ -108,7 +133,8 @@ pub(crate) fn prepare(
         }
         // Movement can stop one cell short. Finish the escape even if
         // the tank has already crossed the damage threshold on its way out.
-        let danger = trip.is_some()
+        let danger = exposed
+            || trip.is_some()
             || blasts.iter().any(|b| {
                 // A building's cell is a corner of it: leave room for the
                 // largest foundation before walking the blast cell by cell.
@@ -125,24 +151,32 @@ pub(crate) fn prepare(
                 }
                 // Underwater armor can hide the threat in the damage
                 // forecast. Leave the impact area even at full health.
-                infantry || profiles.get(u.type_id).is_some_and(|p| p.naval)
+                infantry
+                    || profiles.get(u.type_id).is_some_and(|p| p.naval)
                     || b.forecast(sim, rules, u.id)
                         .is_some_and(|d| d >= u.hp - u.hp / 3)
             });
-        if !danger {
-            continue;
-        }
-        let payload = if building {
+        let payload = if !danger {
+            // Cancel an existing unsafe march even when no other tactic
+            // issues orders this turn. The field can appear mid-journey.
+            if !on_path
+                .is_some_and(|to| field.as_ref().is_some_and(|f| f.crosses(u.id, u.cell, to)))
+            {
+                continue;
+            }
+            Command::Stop { entity_id: u.id }
+        } else if building {
             if !can_sell_building(sim, rules, u.id) {
                 continue;
             }
             Command::SellBuilding { entity_id: u.id }
-        } else if infantry && u.deployed {
-            if u.deploy_transitioning {
+        } else {
+            // A normal move starts undeployment and retains the destination.
+            // A separate deploy click can leave a survivor guarding the field.
+            if infantry && u.deploy_transitioning {
+                assigned.insert(u.id);
                 continue;
             }
-            Command::ToggleInfantryDeploy { entity_id: u.id }
-        } else {
             let Some(p) = profiles.get(u.type_id) else {
                 continue;
             };
@@ -152,9 +186,14 @@ pub(crate) fn prepare(
             let Some(zone) = reach_of(sim, profiles, u) else {
                 continue;
             };
-            let legal = |c| reaches(sim, zone, c, 0) && !avoid.cell_blocks_ground_move(c, infantry);
-            let Some(at) = escape(u.cell, &blasts, |c| !used.contains(&c) && legal(c))
-                .or_else(|| escape(u.cell, &blasts, legal))
+            let legal = |c| {
+                outside(c, &blasts)
+                    && reaches(sim, zone, c, 0)
+                    && !avoid.cell_blocks_ground_move(c, infantry)
+                    && !hot(c)
+            };
+            let Some(at) = escape(u.cell, bound, |c| !used.contains(&c) && legal(c))
+                .or_else(|| escape(u.cell, bound, legal))
             else {
                 continue;
             };
@@ -181,28 +220,44 @@ pub(crate) fn prepare(
         ));
     }
     Response {
+        field,
         assigned,
         trips,
         emergency,
     }
 }
 
-impl Response {
+impl Response<'_> {
     pub(crate) fn apply(self, state: &mut ArmyState, groups: &mut Vec<Vec<CommandEnvelope>>) {
         let Self {
+            field,
             assigned,
             trips,
             emergency,
         } = self;
+        for e in &emergency {
+            if let Command::Stop { entity_id } = e.payload {
+                state.orders.remove(&entity_id);
+            }
+        }
         state.orders.extend(trips);
-        if assigned.is_empty() {
+        if assigned.is_empty() && field.is_none() {
             return;
         }
         for group in groups.iter_mut() {
             group.retain(|e| {
-                e.payload
-                    .ordered_object()
-                    .is_none_or(|id| !assigned.contains(&id))
+                let Some(id) = e.payload.ordered_object() else {
+                    return true;
+                };
+                if assigned.contains(&id) {
+                    return false;
+                }
+                if field.as_ref().is_some_and(|f| f.blocks(id, &e.payload)) {
+                    // Do not leave a vetoed order in the deduplication cache.
+                    state.orders.remove(&id);
+                    return false;
+                }
+                true
             });
         }
         groups.retain(|g| !g.is_empty());
@@ -326,3 +381,6 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
             .is_empty()
     );
 }
+
+#[cfg(all(test, tests_sim_commander))]
+mod tests;
