@@ -1112,6 +1112,50 @@ pub(super) fn manage_drain_fliers(
     squad.iter().map(|u| u.id).collect()
 }
 
+/// Only one visible, killable detector may block the final walk. A sensor
+/// building or a second patrol would still expose the spy after the sortie.
+fn lone_guard<'a>(
+    view: &'a View,
+    profiles: &Profiles,
+    spy: &Own,
+    goal: (u16, u16),
+) -> Option<&'a Seen> {
+    let mut blockers = view.contacts().filter(|e| {
+        profiles.get(e.type_id).is_some_and(|p| p.detect_disguise)
+            && distance_to_way_sq(e.cell, spy.cell, goal) <= DETECTOR_AVOID_CELLS.pow(2)
+    });
+    let guard = blockers.next()?;
+    let p = profiles.get(guard.type_id)?;
+    if blockers.next().is_some()
+        || guard.kind != Kind::Infantry
+        || !p.detect_disguise
+        || p.flies
+        || guard.invulnerable
+        || guard.hp <= 0
+        || distance_sq(guard.cell, spy.cell) <= DETECTOR_AVOID_CELLS.pow(2)
+    {
+        return None;
+    }
+    if view.contacts().any(|e| {
+        profiles.get(e.type_id).is_some_and(|t| {
+            t.crusher && !t.naval && !t.flies && distance_to_way_sq(e.cell, spy.cell, goal) <= 9
+        })
+    }) {
+        return None;
+    }
+    view.army()
+        .any(|jet| {
+            jet.ammo_full
+                && profiles.get(jet.type_id).is_some_and(|j| {
+                    jet.hp >= j.hp
+                        && j.airport_bound
+                        && j.sortie_vs(p) >= i64::from(guard.hp)
+                        && distance_sq(guard.cell, spy.cell) > (j.splash.clamp(0, 64) + 2).pow(2)
+                })
+        })
+        .then_some(guard)
+}
+
 /// Leads owned Allied Spies (`Agent=`, `Infiltrate=`, `CanDisguise=`):
 /// 1. Disguise as any visible enemy infantry (`MakeupKit` has infinite range).
 /// 2. Route around visible disguise detectors (`DetectDisguise=`: dogs/sensors).
@@ -1208,6 +1252,7 @@ pub(super) fn manage_spies(
 
         // Step 2: Pick best reachable, unguarded spyable enemy building.
         let mut best: Option<(i64, u64, (u16, u16), InternedId)> = None;
+        let mut guarded = None;
         for &(id, cell, type_id) in enemy_buildings {
             let Some(profile) = profiles.get(type_id) else {
                 continue;
@@ -1224,9 +1269,12 @@ pub(super) fn manage_spies(
             {
                 continue;
             }
-            if detectors
-                .iter()
-                .any(|&dog| distance_sq(dog, cell) <= target_clearance * target_clearance)
+            let blocked = detectors.iter().any(|&dog| {
+                distance_sq(dog,cell) <= target_clearance * target_clearance
+            });
+            if blocked && (!tuning.next_gen || !tuning.air_routes || !tuning.routes
+                || state.mode == Mode::Retreat
+                || !unit_reaches(sim,profiles,spy,cell,4))
             {
                 continue;
             }
@@ -1239,12 +1287,21 @@ pub(super) fn manage_spies(
                 if let Some(victim)=victim {
                     let Some(score) = rewards::score(sim,rules,view.owner,victim,ty,
                         state.mode==Mode::Advance, isqrt(distance_sq(cell,spy.cell))) else {continue;};
+                    if blocked {
+                        if let Some(guard) = lone_guard(view,profiles,spy,cell)
+                            && guarded.is_none_or(|(old,_,other)|score>old || (score==old && id<other))
+                        {
+                            guarded = Some((score,guard,id));
+                        }
+                        continue;
+                    }
                     if best.is_none_or(|(s,other,_,_)|score>s || (score==s && id<other)) {
                         best=Some((score,id,cell,type_id));
                     }
                     continue;
                 }
             }
+            if blocked {continue;}
             let priority = if profile.power > 0
                 && (state.mode == Mode::Advance || enemy_has_powered_defenses)
             {
@@ -1274,6 +1331,34 @@ pub(super) fn manage_spies(
             let score = priority * 100 / (30 + dist);
             if best.is_none_or(|(s, other_id, _, _)| score > s || (score == s && id < other_id)) {
                 best = Some((score, id, cell, type_id));
+            }
+        }
+        // Do not give up a clear walk for a speculative sortie. Stop short
+        // of detection, then wait for the actual opening. The next think
+        // checks the reward, the route and any replacement patrol again.
+        if let Some((_, guard, _)) = guarded
+            && best.is_none()
+        {
+            let distance = isqrt(distance_sq(guard.cell, spy.cell));
+            if distance > DETECTOR_AVOID_CELLS + 4 {
+                let stage = toward(spy.cell, guard.cell, distance - DETECTOR_AVOID_CELLS - 3);
+                if unit_reaches(sim, profiles, spy, stage, 0)
+                    && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|t|
+                        t.crusher && !t.naval && !t.flies && distance_to_way_sq(e.cell, spy.cell, stage) <= 9))
+                    && detectors.iter().all(|&d|
+                        distance_to_way_sq(d, spy.cell, stage) > DETECTOR_AVOID_CELLS.pow(2))
+                {
+                    orders.move_to_exact(state, spy, stage);
+                    continue;
+                }
+            } else {
+                orders.spy_cover.insert(guard.id);
+                if matches!(spy.mission, Some(MissionType::Move | MissionType::Capture)) {
+                    orders.push([Command::Stop { entity_id: spy.id }]);
+                    state.orders.remove(&spy.id);
+                }
+                orders.hold(spy.id);
+                continue;
             }
         }
         let Some((_, target_id, target_cell, target_type)) = best else {

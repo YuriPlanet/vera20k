@@ -455,7 +455,7 @@ fn strike_by_ways(
         }
         let Some(plan) = sorties::plan(
             sim, rules, view, memory, profiles, tuning, state, dangers, ready, intruders, &marks,
-            &claimed,
+            &claimed, &orders.spy_cover,
         ) else {
             return;
         };

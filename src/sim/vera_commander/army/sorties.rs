@@ -66,6 +66,7 @@ pub(super) fn plan<'a>(
     intruders: &[&Seen],
     marks: &[(u16, u16)],
     claimed: &std::collections::BTreeSet<u64>,
+    cover: &BTreeSet<u64>,
 ) -> Option<StrikePlan<'a>> {
     let lead = profiles.get(ready.first()?.type_id)?;
     let air = force_of(ready, profiles);
@@ -82,7 +83,8 @@ pub(super) fn plan<'a>(
         + strikes::SPLASH_MARGIN;
     // Every target, by what a strike that gets there whole would win.
     let mut options = Vec::new();
-    for object in &view.seen {
+    let requested = view.formation_members().filter(|e| cover.contains(&e.id));
+    for object in view.seen.iter().chain(requested) {
         if claimed.contains(&object.id)
             || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, object.id))
         {
@@ -126,6 +128,9 @@ pub(super) fn plan<'a>(
             hp,
             whole * 100 / (60 + distance),
         );
+        // Let a low-cost guard reach the route check before the shortlist
+        // fills with more expensive targets. Do not assume the route is safe.
+        let rank = if cover.contains(&object.id) && sortie >= hp { (4, rank.1) } else { rank };
         options.push((rank, object, worth, sortie, profile));
     }
     options.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -219,6 +224,12 @@ pub(super) fn plan<'a>(
             hp,
             net,
         );
+        // A small escort request never justifies a disposable jet or a
+        // whole detouring flight. The direct split uses the minimum load.
+        let direct = way.turns.first().is_none_or(|&turn| turn == object.cell);
+        let net = if cover.contains(&object.id) && damage >= hp && loss == 0 && direct {
+            (4, net.1)
+        } else { net };
         if best
             .as_ref()
             .is_none_or(|(top, plan)| net > *top || net == *top && object.id < plan.target.id)
