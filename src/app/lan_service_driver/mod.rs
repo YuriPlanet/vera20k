@@ -699,6 +699,7 @@ fn receive(
         crate::app::loading::pump::cancel_network_loading(
             state,
             &crate::i18n::tr("VERA:PlayerLeftWhileLoading"),
+            None,
         );
         return Ok(());
     }
@@ -1626,6 +1627,7 @@ pub(super) fn drain_match_requests(state: &mut AppState) {
         crate::app::loading::pump::cancel_network_loading(
             state,
             &crate::i18n::tr("VERA:LoadingFailed"),
+            Some(crate::app::loading::part::LoadPart::Network),
         );
     }
     lan_service::drain_match_requests(

@@ -13,6 +13,13 @@ use crate::util::config::GameConfig;
 
 use super::{LanService, direct, gameplay_connections};
 
+/// Whether this start's relay has answered lately. A LAN start has none.
+pub fn relay_connected(service: Option<&LanService>) -> bool {
+    service
+        .and_then(|service| service.transport.as_ref())
+        .is_some_and(LanUdpTransport::relay_ready)
+}
+
 /// Session697B70 binds source nodes to the actual constructed House table.
 /// The same physical transport used for discovery/loading enters the command
 /// owner; no private peer is inferred from a colour or UI row.
@@ -35,10 +42,7 @@ pub fn install_gameplay(
     }
     if session_mode == SessionMode::Wol {
         anyhow::ensure!(
-            lan_service
-                .as_ref()
-                .and_then(|service| service.transport.as_ref())
-                .is_some_and(LanUdpTransport::relay_ready),
+            relay_connected(lan_service.as_ref()),
             "online startup requires a connected relay"
         );
     }
