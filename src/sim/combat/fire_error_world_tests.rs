@@ -677,3 +677,75 @@ fn firer_part_ignores_mission_ai_counter_but_tracks_effective_mission() {
         "changing the effective mission must invalidate cached firer facts"
     );
 }
+
+/// Phobos `JumpjetLocomotionClass_Can_Fire`: a Jumpjet in its crash state
+/// (State 5) refuses to fire. The original lets it go on firing, and a flying
+/// one fires either way. The firer here is alive, like a tank that a Magnetron
+/// has dropped.
+#[test]
+fn phobos_a_falling_jumpjet_holds_its_fire() {
+    use crate::rules::locomotor_type::LocomotorKind;
+    use crate::sim::combat::fire_error::FireError;
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_CRASH, STATE_HOLD};
+    use crate::sim::movement::locomotor::LocomotorState;
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TANK\n\
+         [InfantryTypes]\n[BuildingTypes]\n[AircraftTypes]\n\
+         [TANK]\nStrength=300\nArmor=heavy\nPrimary=Gun\n\
+         [Gun]\nDamage=50\nROF=30\nRange=6\nWarhead=AP\nOmniFire=yes\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .expect("crash fixture rules");
+    let mut sim = crate::sim::world::Simulation::new();
+    for (id, owner, cell) in [(1, "Soviet", (5, 5)), (2, "Americans", (6, 5))] {
+        spawn(
+            &mut sim.substrate.entities,
+            id,
+            "TANK",
+            EntityCategory::Unit,
+            owner,
+            cell,
+        );
+    }
+    sim.interner = test_interner();
+    for (phobos, phase, expected) in [
+        (false, STATE_HOLD, FireError::Ok),
+        (false, STATE_CRASH, FireError::Ok),
+        (true, STATE_HOLD, FireError::Ok),
+        (true, STATE_CRASH, FireError::Cant),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Jumpjet);
+        let runtime = locomotor.jumpjet_runtime_mut().unwrap();
+        *runtime = runtime.clone().with_phase_for_test(phase);
+        sim.substrate
+            .entities
+            .get_mut_for_test(1)
+            .unwrap()
+            .locomotor = Some(locomotor);
+        let answer = crate::sim::combat::fire_error_world::FireSubject {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            spawn_managers: &sim.substrate.spawn_managers,
+            bombs: &sim.bombs,
+            voxel_anims: &sim.substrate.voxel_anims,
+            interner: &sim.interner,
+            terrain_objects: &sim.terrain_objects,
+            session: &sim.session,
+            alliances: &sim.house_alliances,
+            active_wave_links: &sim.active_wave_links,
+            houses: &sim.houses,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: sim.map.overlay_grid.as_ref(),
+            power_states: &sim.power_states,
+            rules: &rules,
+            fog: None,
+            firer: sim.substrate.entities.get(1).unwrap(),
+            obj: rules.object("TANK").unwrap(),
+            target: Some(crate::sim::combat::TargetKind::Entity(2)),
+            weapon_index: 0,
+        }
+        .fire_error(true);
+        assert_eq!(answer, expected, "Phobos {phobos}, state {phase}");
+    }
+}

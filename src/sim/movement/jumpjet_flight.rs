@@ -1051,8 +1051,12 @@ pub fn update_coordinates_and_altitude(
             ground = deck;
         }
     }
+    // Phobos `JumpjetLocomotionClass_MovementAI_CrashSpeedFix` (`0x0054D326`):
+    // a wreck measures from the ground as well. Natively one that falls onto a
+    // building climbs against the building's top and sinks slowly through it.
+    let from_ground = (same_cell && !host.balloon_hover()) || (host.phobos() && host.crashing());
     let (reference, skip_stop_check) =
-        if matches!(phase, STATE_DESCEND | STATE_GROUND) || (same_cell && !host.balloon_hover()) {
+        if matches!(phase, STATE_DESCEND | STATE_GROUND) || from_ground {
             (ground, false)
         } else if host.climb_predict_height()
             && ordering(double(flight.current_speed_bits), zero()) == X87Ordering::Greater
@@ -2089,6 +2093,8 @@ mod tests {
         landing_latched: bool,
         /// The game's Phobos switch for the type flags.
         phobos: bool,
+        /// Owner `+0x425`.
+        crashing: bool,
         /// `[General] JumpjetClimbPredictHeight=`.
         predict_height: bool,
         /// `[General] JumpjetClimbWithoutCutOut=`.
@@ -2310,7 +2316,7 @@ mod tests {
         }
         fn fix_stalled_drop(&self) -> bool { self.fix_drop }
         fn crashing(&self) -> bool {
-            false
+            self.crashing
         }
         fn in_bounds(&self, _cell: (i16, i16)) -> bool {
             true
@@ -2424,6 +2430,7 @@ mod tests {
                 can_enter: 0,
                 landing_latched: false,
                 phobos: false,
+                crashing: false,
                 predict_height: false,
                 without_cutout: false,
             };
@@ -3356,6 +3363,7 @@ mod tests {
             can_enter: 0,
             landing_latched: false,
             phobos: false,
+            crashing: false,
             predict_height: false,
             without_cutout: false,
         }
@@ -3523,6 +3531,42 @@ mod tests {
             &mut host,
         );
         assert!((host.location[2] - 500).abs() <= 5);
+    }
+
+    /// Phobos `CrashSpeedFix`: a crashing owner above a building measures its
+    /// height from the ground, so it descends at `JumpjetClimb=` instead of
+    /// climbing against the roof. Nothing else changes the reference.
+    #[test]
+    fn phobos_measures_a_wreck_from_the_ground() {
+        let mut params = JumpjetFlightParams::default();
+        params.climb_bits = 20.0_f32.to_bits();
+        params.no_wobbles = true;
+        for (phobos, crashing, expected) in [
+            (true, true, 180),
+            (false, true, 220),
+            (true, false, 220),
+            (false, false, 220),
+        ] {
+            let mut host = edge_host(TrigTable::embedded(), vec![((3, 3), 400)], vec![]);
+            host.balloon_hover = true;
+            host.phobos = phobos;
+            host.crashing = crashing;
+            host.location[2] = 200;
+            let mut flight = eastbound_flight(0.0);
+            flight.target_height = CRASH_TARGET_HEIGHT;
+            update_coordinates_and_altitude(
+                STATE_CRASH,
+                [896, 896, 0],
+                true,
+                &params,
+                &mut flight,
+                &mut host,
+            );
+            assert_eq!(
+                host.location[2], expected,
+                "Phobos {phobos}, crashing {crashing}"
+            );
+        }
     }
 
     /// `JumpjetClimbWithoutCutOut=` keeps the horizontal speed while the
