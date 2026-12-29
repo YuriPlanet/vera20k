@@ -653,6 +653,7 @@ fn open_spawned_service(
         relay.admission_timeout,
         relay.player_id,
         relay.watch,
+        relay.room.is_some(),
         &relay.match_id,
     );
     let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
@@ -817,6 +818,7 @@ mod tests {
             false,
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
+            true,
             true,
             "m-watch",
         );

@@ -170,7 +170,7 @@ V2 中继票据为 98 字节：版本 2 位于 0；对局 UUID 1..17；来源 17
 
 `fps_p50` 和 `fps_p5` 读取的是动态画面的呈现：停留帧之间的画面不会重绘，而它之后的呈现会开启一个新的间隔。`underruns` 统计等待已到期但尚未收到的帧的次数；`underrun_wait_ms` 累加每个等待帧超过截止时间后到达的延迟，`max_underrun_wait_ms` 是其中最长者，不计以重连或追赶结束的等待。`link` 是游戏中继客户端测得的中继跳，结构为 `{rtt_ms_p50,max_up_loss_permille,up_lossy_seconds,up_congested_seconds,rto_timeouts,gaps_repaired_by_push,max_arrival_jitter_ms}`（`rtt_ms_p50` 可为 null）；没有中继跳时为 null（`services/relay/adaptive-transport/spec.md` §10.1）。较旧的游戏不会发送这三项中的任何一项，因此服务读取报告时须兼容有无它们。
 
-开局在进入游戏前取消的对局，以及由外部启动器组建的对局，都不会发送该字段。服务可以为运营方保留报告，但不含玩家姓名或地址；无法读取的报告会被丢弃，对局仍会正常结束。若服务拒绝该字段，游戏会在不带它的情况下再次发送同一 `finish`。`tests/fixtures/lobby/network_quality.json` 是游戏发送的报告样本，所有字段均已填充，并由游戏测试保持最新。
+在地图加载完成前就取消的对局，以及由本机计时的单人对局，都没有该数据。启动器在本大厅的房间中启动的对局（[`[Relay] Room`](spawn.md#online-rooms)）以同样方式发送报告；使用启动器自有对局服务的对局不发送。返回进行中对局的游戏只报告追上进度之后的部分，并把这次返回计入 `reconnects`。服务可以为运营方保留报告，但不含玩家姓名或地址；无法读取的报告会被丢弃，对局仍会正常结束。若服务拒绝该字段，游戏会在不带它的情况下再次发送同一 `finish`。`tests/fixtures/lobby/network_quality.json` 是游戏发送的报告样本，所有字段均已填充，并由游戏测试保持最新。
 
 `POST /v1/translate` 需要 Bearer，精确接受 `{text,target}`，返回 `{text}`：即把 `text` 翻译为 `target`，语言标记如 `en` 或 `zh-Hans`。回复开头可以有一段该语言的短括号注释，说明译文来自哪种语言。当该来源语言也是翻译目标之一时，回复还可携带 `source`（该语言的标记）；客户端会隐藏 `source` 与 `target` 相同的译文。`text` 不能为空白，最多 2048 个 UTF-8 字节，即聊天上限。客户端只有在玩家选择加入后才翻译收到的聊天，并始终保留原文可见。若部署没有翻译器、模型调用失败或耗时超过 10 秒、已有 8 条消息在等待模型时又来新消息，或每日翻译预算（服务总量或某网段份额，见上文）耗尽，则返回 503 `translation_unavailable`；不支持的目标返回 400 `invalid_request`。每位玩家每分钟最多请求 60 次。成功回复按 `target` 和 `text` 缓存 24 小时；同一条消息在翻译期间的其他请求会共享一次模型调用。翻译从不等待或延迟房间命令。
 

@@ -273,13 +273,14 @@ fn ice_snow_depth(flow: vec2f) -> f32 {
         + ice_noise(grooves / vec2f(24.0, 8.5)) * 0.32;
 }
 
-fn frozen_lake(base: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local: vec2f, ice_uvs: vec4f) -> vec3f {
+fn frozen_lake(art: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local: vec2f, ice_uvs: vec4f) -> vec3f {
     // Fracture without a sheet denotes new ice. Restore its coverage
     // for the waterline, keeping the ordinary crack art separate.
     let fragile = (packed_mask >> 18u) & 511u;
     let thin = fragile & ~packed_mask;
     let cracks = fragile & packed_mask;
-    let mask = packed_mask | thin;
+    let small_break = (packed_mask & 0x80000000u) != 0u;
+    let mask = (packed_mask & 0x7fffffffu) | thin;
     let p = origin + local;
     let delta = local - vec2f(30.0, 15.0);
     let uv = clamp(vec2f(delta.x, -delta.x) / 60.0 + vec2f(local.y / 30.0),
@@ -287,14 +288,18 @@ fn frozen_lake(base: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local:
     let x = ice_weights(uv.x);
     let y = ice_weights(uv.y);
     let cover = ice_tile_weight(mask, x, y);
-    let channel = ice_uvs.z >= 0.0;
+    let channel = ice_uvs.z >= 0.0 && !small_break;
+    let opening = (mask & (16u << 9u)) != 0u;
+    // Keep the painted fracture and floes, but show the normal theater's
+    // water through the dark part of the mask, even in a single-cell hole.
+    let value = dot(art, vec3f(0.2, 0.65, 0.15));
+    let sea = ice_terrain(ice_uvs.zw, local, art);
+    let base = select(art, mix(sea, art, smoothstep(0.32, 0.40, value)), opening);
     if (cover < 0.002 && !channel) { return base; }
     let water = ice_tile_weight(mask >> 9u, x, y);
     // Confine dark undercuts to open tiles so a stray shadow on a
     // neighbouring solid tile cannot show through beyond the lip.
-    let opening = (mask & (16u << 9u)) != 0u;
     let lake = opening || (mask & 16u) != 0u;
-    let value = dot(base, vec3f(0.2, 0.65, 0.15));
     if ((!channel && opening && value <= 0.32) || (!lake && water >= 0.25)) { return base; }
 
     // A continuous ragged lip, with occasional groups of loose facets
@@ -331,7 +336,6 @@ fn frozen_lake(base: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local:
             let cluster = ice_noise(p / vec2f(21.0, 13.0)) + chips * 0.16;
             let reach = 0.145 * smoothstep(0.41, 0.76, cluster);
             let depth = cover - 0.329 + reach + chips * 0.077 + fleck * 0.055;
-            let sea = ice_terrain(ice_uvs.zw, local, base);
             below = ice_fragments(p, depth, chips, fleck, sea, ice_uvs.xy, local);
             if (edge == 0.0) { return below; }
         }
@@ -376,7 +380,7 @@ fn frozen_lake(base: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local:
             bank_rim = contact * smoothstep(0.0, 0.3, face);
         }
         if (edge < 1.0) {
-            below = ice_terrain(ice_uvs.zw, local, base);
+            below = sea;
             if (edge == 0.0) { return below; }
         }
     }

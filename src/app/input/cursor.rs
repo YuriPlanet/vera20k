@@ -858,8 +858,14 @@ impl<'a> ActionQuery<'a> {
                 force_fire_feedback(sim, id, &target, selected.len(), self.rules, self.overlays)
                     .map(|feedback| (id, feedback))
             }) {
-                return feedback
-                    .map(|kind| self.foot_cell_shroud_feedback(id, cell).unwrap_or(kind));
+                return feedback.map(|kind| {
+                    let ivan = self
+                        .rules
+                        .is_some_and(|rules| sim.ivan_ice_target(id, cell, rules));
+                    self.foot_cell_shroud_feedback(id, cell).unwrap_or_else(|| {
+                        ivan_attack_feedback(kind, ivan, || sim.sees_ice_charge(cell))
+                    })
+                });
             }
         }
         if let Some((id, feedback)) = best_id.and_then(|id| {

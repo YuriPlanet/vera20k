@@ -568,6 +568,26 @@ impl NetworkQualityStats {
         };
     }
 
+    /// This game comes back to a match it left, and first replays what it
+    /// missed as fast as this PC can. That says nothing of how the match runs:
+    /// the record starts once it has caught up, the return as a reconnect.
+    fn record_return(&mut self, render_deferrals: u64) {
+        self.deferrals_at_start = render_deferrals;
+        self.reconnects = 1;
+    }
+
+    /// The counters as the transport returns. The score screen still serves
+    /// the link, and one that fails there took nothing from the match.
+    fn record_last_delivery(&mut self, delivery: DeliveryCounters) {
+        let in_match = self.last_pass.is_some() || delivery.desync_frame.is_some();
+        let failure = if in_match {
+            delivery.failure
+        } else {
+            self.delivery.failure
+        };
+        self.delivery = DeliveryCounters { failure, ..delivery };
+    }
+
     /// The parts of the start a relay-sequenced match is about to offer.
     pub fn record_start_parts(&mut self, parts: Vec<(&'static str, u64)>) {
         self.start_parts = parts;
@@ -733,6 +753,10 @@ pub fn observe_pass(
     started: Instant,
     stats: &mut NetworkQualityStats,
 ) {
+    if live_network.is_some_and(|live| live.restoring_match()) {
+        stats.record_return(platform.frame_pacer.total_render_deferrals());
+        return;
+    }
     let now = Instant::now();
     let in_game = *screen == crate::ui::game_screen::GameScreen::InGame;
     let needs_desync = stats.needs_desync_parts();
@@ -892,7 +916,7 @@ pub fn capture_pending_desync(
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         })
         .flatten();
-    stats.delivery = delivery;
+    stats.record_last_delivery(delivery);
     stats.platform.get_or_insert_with(current_platform);
     if let Some(speed) = speed {
         stats.game_speed = Some(speed);
@@ -1288,6 +1312,49 @@ mod tests {
                 "world": "ffffffffffffffff"
             })
         );
+    }
+
+    /// A game that comes back to its match has nothing to report until it has
+    /// caught up, and then no picture it skipped on the way.
+    #[test]
+    fn a_return_is_a_reconnect_and_its_catching_up_is_not_measured() {
+        let mut stats = NetworkQualityStats::default();
+        stats.reset(40);
+        stats.record_return(300);
+        stats.record_return(900);
+        assert!(stats.report().is_none());
+        assert_eq!(stats.deferrals_at_start, 900);
+        assert_eq!(stats.summarize().outcome.reconnects, 1);
+    }
+
+    /// A match that was over is not one its link ended; a desync still counts.
+    #[test]
+    fn a_link_that_fails_on_the_score_screen_did_not_end_the_match() {
+        let lost = DeliveryCounters {
+            started: true,
+            failure: Some("absent"),
+            ..DeliveryCounters::default()
+        };
+        let desync = DeliveryCounters {
+            desync_frame: Some(300),
+            failure: Some("desync"),
+            ..lost
+        };
+        let failure = |in_match: bool, seen: DeliveryCounters, last: DeliveryCounters| {
+            let mut stats = NetworkQualityStats {
+                last_pass: in_match.then(Instant::now),
+                delivery: seen,
+                ..NetworkQualityStats::default()
+            };
+            stats.record_last_delivery(last);
+            assert!(stats.delivery.started);
+            stats.delivery.failure
+        };
+        let played = DeliveryCounters::default();
+        assert_eq!(failure(true, played, lost), Some("absent"));
+        assert_eq!(failure(false, played, lost), None);
+        assert_eq!(failure(false, lost, lost), Some("absent"));
+        assert_eq!(failure(false, played, desync), Some("desync"));
     }
 
     /// The compiled platform tag always matches the lobby's `platformTag` rule.

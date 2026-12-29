@@ -930,6 +930,10 @@ pub struct ProjectilePayload {
     /// out. Not part of the world hash.
     #[serde(default)]
     ares_range: Option<i32>,
+    /// The ice cell that Ivan deliberately fired at. A shot that loses
+    /// an object in flight can acquire a cell target without this intent.
+    #[serde(default)]
+    ice_charge_cell: Option<(u16, u16)>,
 }
 
 fn default_firepower_multiplier() -> crate::util::native_x87::NativeF64Bits {
@@ -958,7 +962,17 @@ impl ProjectilePayload {
             source_house: None,
             kratos_source_house_explicit: false,
             ares_range: None,
+            ice_charge_cell: None,
         }
+    }
+
+    pub fn with_ice_charge_cell(mut self, cell: (u16, u16)) -> Self {
+        self.ice_charge_cell = Some(cell);
+        self
+    }
+
+    pub fn ice_charge_cell(&self) -> Option<(u16, u16)> {
+        self.ice_charge_cell
     }
 
     pub fn projectile_type(&self) -> Option<InternedId> {
@@ -1986,16 +2000,20 @@ impl ProjectileStore {
     /// Source, target and awaited Anim are independent arms: all matching
     /// references change in the same synchronous callback. The projectile
     /// itself remains stored and registered; repeated callbacks are no-ops.
+    ///
+    /// `keep_source` leaves the firer in place: Phobos (hook `0x00468503`) does
+    /// for one that only dropped out of sight and is still in the game.
     pub fn pointer_expired(
         &mut self,
         projectile_id: u64,
         expired_id: u64,
         replacement_target: ProjectileTarget,
         expired_scalable_bullet_uninit: bool,
+        keep_source: bool,
     ) -> Option<(bool, bool)> {
         let projectile = self.get_mut(projectile_id)?;
         let mut changed = false;
-        if projectile.source_id == expired_id {
+        if projectile.source_id == expired_id && !keep_source {
             changed |= expired_id != crate::sim::combat::RAD_NO_ATTACKER;
             projectile.source_id = crate::sim::combat::RAD_NO_ATTACKER;
         }
