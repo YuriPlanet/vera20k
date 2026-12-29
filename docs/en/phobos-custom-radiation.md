@@ -90,6 +90,12 @@ A detonation whose center falls outside the map creates no site and consumes no
 site id, matching `MapClass::IsWithinUsableArea` / `TryGetCellAt` before native
 site creation.
 
+A merge adds `min(RadLevel, RadLevelMax - what is left of the site)`, so a shot
+into a faded field refreshes it up to the cap. A deployed Desolator fires again
+once its field is gone, not below a third of the weapon's `RadLevel` as in the
+original. With Ares on as well, any level left at its cell holds it back; with
+Phobos alone, a field that started below that third does not.
+
 `RadColor` reaches the field through the site's light, and the theater has no
 say when the Phobos switch is on. Retail `RadSiteClass::Activate` substitutes
 signed -128 for the red and blue channels when `Scenario+1258 == SNOW1`

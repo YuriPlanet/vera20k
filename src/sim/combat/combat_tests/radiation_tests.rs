@@ -797,13 +797,16 @@ fn phobos_detonate_warhead_with_zero_cell_spread_still_hits_the_target() {
     );
 }
 
-#[test]
-fn deployed_desolator_self_irradiates_and_refires_below_third() {
+/// A Desolator deployed at (10, 10).
+fn deployed_desolator(phobos: bool, ares: bool) -> (crate::sim::world::Simulation, RuleSet, u64) {
     let art = IniFile::from_str(
         "[DESO]\nSequence=DesoFixture\n[DesoFixture]\nDeployed=100,1,0\nDeployedFire=100,3,0\n",
     );
+    let _way = crate::rules::ares_switch::read_ares_way(ares);
     let mut rules = radiation_rules_with_art(&art);
+    assert_eq!(rules.ares(), ares);
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    rules.set_phobos_for_test(phobos);
     let mut sim = crate::sim::world::Simulation::new();
     // Infantry AreaFire compares actual Cell identities. Supply the map that
     // owns both the firer's ObjectGetCell result and its self-target Cell.
@@ -821,36 +824,53 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
         .mission_leaf
         .set_infantry_doing_verified(28)
         .unwrap();
-    // Supply each due Guard dispatch directly, as this phase-level fixture
-    // did before. FireAt now belongs to that native mission, not a late
-    // global target synthesizer. Its new Bullet takes the ordinary tail.
+    (sim, rules, deso)
+}
+
+/// Supplies a due Guard dispatch of `deso` directly, and returns its shots.
+/// FireAt belongs to that native mission, not a late global target
+/// synthesizer. Its new Bullet takes the ordinary tail.
+fn deployed_guard_visit(
+    sim: &mut crate::sim::world::Simulation,
+    rules: &RuleSet,
+    deso: u64,
+    frame: u32,
+) -> Vec<crate::sim::world::SimFireEvent> {
+    sim.session.set_binary_frame_for_test(frame);
+    let mission = sim.substrate.entities.mission_mut_for_test(deso).unwrap();
+    mission.apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_known(MissionType::Guard),
+        suspended: mission.suspended(),
+        queued: MissionId::NONE,
+        movement_bypass_latch: mission.movement_bypass_latch(),
+        handler_state: mission.handler_state(),
+        mission_start_frame: mission.mission_start_frame(),
+        ai_counter: mission.ai_counter(),
+        dispatch_timer: MissionDispatchTimer::at_frame(frame),
+    });
+    sim.fire_events.clear_for_test();
+    let first_tail = sim.next_stable_object_id();
+    sim.object_ai_visit_one(
+        deso,
+        Some(rules),
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+    sim.visit_combat_tail(
+        first_tail,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    sim.fire_events.to_vec()
+}
+
+/// Deploys a Desolator, lets its field fade below a third of `RadLevel` (with
+/// Phobos on, out completely), and returns the field's level after the shot
+/// that follows.
+fn deployed_desolator_refire_level(phobos: bool, ares: bool) -> i32 {
+    let (mut sim, rules, deso) = deployed_desolator(phobos, ares);
     let guard_visit = |sim: &mut crate::sim::world::Simulation, frame| {
-        sim.session.set_binary_frame_for_test(frame);
-        let mission = sim.substrate.entities.mission_mut_for_test(deso).unwrap();
-        mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Guard),
-            suspended: mission.suspended(),
-            queued: MissionId::NONE,
-            movement_bypass_latch: mission.movement_bypass_latch(),
-            handler_state: mission.handler_state(),
-            mission_start_frame: mission.mission_start_frame(),
-            ai_counter: mission.ai_counter(),
-            dispatch_timer: MissionDispatchTimer::at_frame(frame),
-        });
-        sim.fire_events.clear_for_test();
-        let first_tail = sim.next_stable_object_id();
-        sim.object_ai_visit_one(
-            deso,
-            Some(&rules),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
-        sim.visit_combat_tail(
-            first_tail,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        sim.fire_events.clone()
+        deployed_guard_visit(sim, &rules, deso, frame)
     };
 
     // Tick 1: gate open (no site) → self-targeted deploy-weapon shot.
@@ -888,11 +908,86 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     let site = sim.radiation.site_at((10, 10)).expect("site still alive");
     assert!(crate::sim::radiation::RadiationState::current_site_level(site) < 500 / 3);
 
-    // Gate reopens → fires again and merges the site back up.
-    let events = guard_visit(&mut sim, 341);
-    assert_eq!(events.len(), 1, "gate reopens below one third");
+    // Below a third the original's gate reopens. Phobos's stays closed for as
+    // long as any level is left.
+    if phobos {
+        assert_eq!(guard_visit(&mut sim, 341).len(), 0, "closed below a third");
+        let mut deltas = Vec::new();
+        for frame in 342..=499 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        let site = sim.radiation.site_at((10, 10)).expect("site still alive");
+        let left = crate::sim::radiation::RadiationState::current_site_level(site);
+        assert!((1..10).contains(&left), "{left}");
+        assert_eq!(
+            guard_visit(&mut sim, 500).len(),
+            0,
+            "closed at level {left}"
+        );
+        for frame in 501..=600 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        assert!(
+            sim.radiation.site_at((10, 10)).is_none(),
+            "the field is gone"
+        );
+    }
+    let events = guard_visit(&mut sim, 601);
+    assert_eq!(events.len(), 1, "the gate reopens");
     let site = sim.radiation.site_at((10, 10)).expect("merged site");
-    assert!(site.level() > 500, "re-detonation merged effective + added");
+    assert_eq!(sim.radiation.sites_at((10, 10)).count(), 1);
+    site.level()
+}
+
+#[test]
+fn deployed_desolator_self_irradiates_and_refires_below_third() {
+    for ares in [false, true] {
+        assert!(
+            deployed_desolator_refire_level(false, ares) > 500,
+            "re-detonation merged effective + added (Ares {ares})"
+        );
+    }
+}
+
+#[test]
+fn deployed_desolator_under_phobos_refires_once_its_field_is_gone() {
+    for ares in [false, true] {
+        assert_eq!(
+            deployed_desolator_refire_level(true, ares),
+            500,
+            "a new field at the weapon's full level (Ares {ares})"
+        );
+    }
+}
+
+/// Only with Phobos and Ares does any level at all hold the shot back. With
+/// Phobos alone the level a field started with is compared with a third of the
+/// weapon's (166), without Phobos what is left of it.
+#[test]
+fn a_field_holds_a_deployed_desolator_back_by_the_rule_of_each_switch() {
+    for (phobos, ares, weak, faded) in [
+        (false, false, 1, 1),
+        (false, true, 1, 1),
+        (true, false, 1, 0),
+        (true, true, 0, 0),
+    ] {
+        for (rad_level, frames, shots) in [(100, 1, weak), (500, 400, faded)] {
+            let (mut sim, rules, deso) = deployed_desolator(phobos, ares);
+            irradiate(&mut sim, &rules, (10, 10), rad_level, 10);
+            for frame in 1..=frames {
+                sim.radiation
+                    .tick_decay(frame, &rules, None, &mut Vec::new());
+            }
+            let site = sim.radiation.site_at((10, 10)).expect("the field is there");
+            let left = crate::sim::radiation::RadiationState::current_site_level(site);
+            assert!((99..=100).contains(&left), "{left}");
+            assert_eq!(
+                deployed_guard_visit(&mut sim, &rules, deso, frames + 1).len(),
+                shots,
+                "Phobos {phobos}, Ares {ares}, a field of {rad_level}"
+            );
+        }
+    }
 }
 
 #[test]
