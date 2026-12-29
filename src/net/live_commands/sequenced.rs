@@ -1892,8 +1892,9 @@ impl SequencedSession {
                 // the rest by its RTO (spec §6.4).
                 OrderError::NotStarted | OrderError::Backpressure | OrderError::BatchGap => {}
                 OrderError::HistoryGap => return Err(SequencedError::HistoryExpired),
-                // Only a match that never started: a restored session has not
-                // heard from the relay yet, and its match did start.
+                // Only a match that never started. A restored session has not
+                // heard from the relay yet and cannot tell: its match had
+                // started unless its process ended while it loaded.
                 OrderError::Inactive if !self.ever_started && !self.restoring => {
                     return Err(SequencedError::StartCancelled);
                 }

@@ -3556,9 +3556,10 @@ fn apply_network_loading_disconnects(
 ) -> Vec<crate::app::match_runtime::network_match::ConnectionDestroyed> {
     use crate::app::match_runtime::network_match::{ConnectionError, destroy_connection};
     // VERA online adaptation: the relay certificate fixes an online match's
-    // sources, and the relay departs a player who never becomes ready in the
-    // first frame for every client. A local disconnect would leave this
-    // client's roster short of that certificate.
+    // sources, and only the relay ends one, at the same frame for every
+    // client. It keeps the place of a player the others start without
+    // (services/relay/README.md "Missing players"). A local disconnect would
+    // leave this client's roster short of that certificate.
     if session.network_return_context()
         == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
     {
