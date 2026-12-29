@@ -196,6 +196,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [FireOnce reset, charge turret delays and aircraft passenger kick-out](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` and `KickOutPassengers` with `[General] AircraftWeapon.KickOutPassengers`)
 - [Delayed automatic attacks on mind-controlled units](phobos-mind-control-threat-delay.md) (`[General]` and per-warhead `MindControl.ThreatDelay`)
 - [Nonprovocative warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- Anti-air fire on bridges: a unit on a high bridge can shoot at aircraft over the same bridge. The original refuses the shot
 - [Berserk on allies](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Fire child animations and debris water impact](phobos-anim-fire-and-water.md) (`Scorch=`/`Flamer=` `SmallFire*`/`LargeFire*` keys, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent`, plus `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` and `ExtraShadow`)
 - [Animation weapons, damage and attachment](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos `Damage.*` keys, `AttachedAnimPosition=` and `Layer.UseObjectLayer=`)
