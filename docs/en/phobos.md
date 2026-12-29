@@ -147,6 +147,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Turret and barrel recoil suppression](phobos-turret-recoil.md) (`TurretRecoil.Suppress` keeps a fired weapon out of the native recoil arm; the recoil keys themselves are native)
 - [Iron Curtain and Force Shield organics, tint and deploy carry](phobos-invulnerability.md) (`IronCurtain.*` and `ForceShield.*` on `[CombatDamage]`, `[AudioVisual]` and TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
+- Trigger action 506: a map trigger launches a superweapon at a waypoint, for a house that need not have been given it. Its parameters are the superweapon's number, the house (`-1` a random player, `-2` the neutral house, `-3` a random human player) and the waypoint
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
 - [Land-only secondary-fire sequences](phobos-wet-secondary-fire.md) (`SecondaryFireSequenceLandOnly` keeps `SecondaryFire`/`SecondaryProne` off the water)
 - [Type select for buildings](phobos-building-type-selectable.md) (`BuildingTypeSelectable` for every building type)

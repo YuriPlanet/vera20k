@@ -795,6 +795,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.
                 ("sim/telemetry.rs", 1),
+                // Phobos action 506's random player is never an observer's
+                // House; each peer holds the same observer list from the room.
+                ("sim/trigger_runtime/actions.rs", 1),
                 // The third is `only_ai_play`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
