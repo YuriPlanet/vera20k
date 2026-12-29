@@ -256,13 +256,15 @@ pub(crate) fn dispatch_mission(
         Some(MissionType::AreaGuard) => sim.aircraft_mission_area_guard(id, rules, ctx),
         // A stock aircraft can still be servicing a dock when a Move
         // destination arrives. Only Phobos treats that as an invalid sleep.
-        Some(MissionType::Sleep) if rules.phobos() => idle_entry::aircraft_mission_sleep(
-            entity.navigation.nav_com(),
-            entity.ammo().and_then(|ammo| ammo.dock()),
-            || {
-                enter_idle_mode_for(sim, id, rules, &mut ctx.effects);
-            },
-        ),
+        Some(MissionType::Sleep) if rules.sleeping_aircraft_mind_destination() => {
+            idle_entry::aircraft_mission_sleep(
+                entity.navigation.nav_com(),
+                entity.ammo().and_then(|ammo| ammo.dock()),
+                || {
+                    enter_idle_mode_for(sim, id, rules, &mut ctx.effects);
+                },
+            )
+        }
         Some(MissionType::Enter) => sim.aircraft_mission_enter(id, rules, &mut ctx.effects),
         Some(MissionType::Hunt) => sim.aircraft_mission_hunt(id, rules, ctx),
         Some(MissionType::Patrol) => sim.aircraft_mission_patrol(id, rules, ctx),

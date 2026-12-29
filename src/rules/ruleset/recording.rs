@@ -244,6 +244,13 @@ impl RuleSet {
         self.newer_phobos() && self.crate_rules.heal_base_no_scatter.unwrap_or(true)
     }
 
+    /// Whether an aircraft asleep with a destination other than its dock wakes
+    /// at once. In the original (`0x005B2E10`) and the clients' Phobos every
+    /// one sleeps its 450 frames.
+    pub fn sleeping_aircraft_mind_destination(&self) -> bool {
+        self.newer_phobos()
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.

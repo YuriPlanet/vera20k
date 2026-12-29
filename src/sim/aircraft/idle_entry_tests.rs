@@ -236,3 +236,46 @@ fn aircraft_sleep_keeps_450_for_an_empty_or_dock_destination() {
         );
     }
 }
+
+/// The original's Sleep (`0x005B2E10`) only waits 450 frames, and the clients'
+/// Phobos leaves it so.
+#[test]
+fn a_recorded_aircraft_sleeps_on_with_a_destination() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::mission::{MissionId, MissionType};
+    for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+        let (mut sim, mut rules, registry) =
+            crate::sim::world::entry_test_fixture::fixture_with_rules_and_fixed_art(
+                "[General]\nPhobos=yes\n",
+                &IniFile::from_str(""),
+            );
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let house = sim.interner.intern("Americans");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                house, 0, None, true, 0, 10,
+            ));
+        let plane = sim
+            .spawn_object_with_overlay_registry("HORNET", "Americans", 12, 12, 0, &rules, &registry)
+            .expect("HORNET spawns");
+        sim.substrate
+            .entities
+            .mission_mut_for_test(plane)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Sleep), 0);
+        sim.substrate
+            .entities
+            .get_mut(plane)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(NavTargetRef::cell(8, 8)));
+        let now = sim.session.binary_frame();
+        sim.advance_tick(&[], Some(&rules), None, None, 33);
+        let mission = sim.substrate.entities.mission(plane).unwrap();
+        let asleep = mission.current().known() == Some(MissionType::Sleep)
+            && !mission.dispatch_timer().due(now + 449);
+        assert_eq!(asleep, client.is_some(), "{client:?}");
+    }
+}
