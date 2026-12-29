@@ -665,7 +665,7 @@ pub fn lab_products<'a>(
     let roster = PlayerBuildRoster::of(sim, rules, owner);
     rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
         .iter()
-        .filter_map(|name| rules.object(name))
+        .filter_map(|name| rules.object_in_category(crate::rules::object_type::ObjectCategory::Infantry, name))
         .filter(move |unit| {
             if !us.is_some_and(|h| h.lab_completes_tech(side, unit))
                 || roster.can_build(sim, rules, unit)

@@ -1328,11 +1328,11 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
 fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
     use super::super::army::rewards::{follow_up, score};
     let (rules, mut sim, owner) = arena_with(18000,
-        "[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
+        "[SKY]\nAA=yes\nAG=no\n[AirGun]\nDamage=80\nROF=5\nRange=6\nProjectile=SKY\nWarhead=SA\n[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
          [BuildingTypes]\n3=ALPHA\n4=BETA\n5=GAMMA\n\
          [ALPHA]\nAIBasePlanningSide=0\n[BETA]\nAIBasePlanningSide=1\n[GAMMA]\nAIBasePlanningSide=2\n\
          [InfantryTypes]\n1=RAIDER\n2=WALKER\n3=FOREIGN\n4=DISABLED\n\
-         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenSovietTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=AirGun\nSecondary=Rifle\nRequiresStolenSovietTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
          [WALKER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
          [FOREIGN]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans\nRequiredHouses=Americans\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n\
          [DISABLED]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=-1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n");

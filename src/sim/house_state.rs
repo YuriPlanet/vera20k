@@ -2838,11 +2838,9 @@ impl HouseState {
 
     /// The planning side of a lab determines which technology it grants.
     pub fn has_lab_technology(&self, side: i32) -> bool {
-        match side {
-            0 => self.spy_gains.allied_tech,
-            1 => self.spy_gains.soviet_tech,
-            _ => self.spy_gains.third_tech,
-        }
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        projected == self.spy_gains
     }
 
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates

@@ -15,16 +15,10 @@ fn radar(human: bool, satellite: bool) -> Option<i64> {
 /// is less useful than a cash raid. Do not assume the lab owner's country.
 fn lab(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<i64> {
     let side = ty.ai_base_planning_side;
-    if sim.houses().get(&owner)?.has_lab_technology(side) {
-        return None;
-    }
     crate::sim::commander_bridge::lab_products(sim, rules, owner, side)
         .filter_map(|unit| {
-            let gun = rules.weapon(unit.primary()?)?;
+            let gun = super::super::model::raid_weapon(unit, rules)?;
             let wh = rules.weapon_warhead(gun)?;
-            if gun.never_use || gun.range_leptons <= 0 || gun.suicide {
-                return None;
-            }
             let p = Profile::of(unit, rules);
             if !p.hits_ground() || !p.hits_land || p.only_submerged {
                 return None;
