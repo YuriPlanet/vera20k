@@ -401,6 +401,11 @@ pub struct RegionalZonePublication{
 }
 
 impl ZoneGrid {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bridge_redirect_for_test(&self) -> Option<&BridgeRedirect> {
+        self.bridge_redirect.as_ref()
+    }
+
     pub const fn width(&self) -> u16 {
         self.width
     }
