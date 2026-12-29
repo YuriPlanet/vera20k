@@ -285,7 +285,9 @@ pub(super) fn dispatch_collectors<'a>(
         if !(adjacent && underway) {
             let retry = state.orders.get(&u.id)
                 .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell));
-            let exit = if adjacent && (retry || u.kind == Kind::Infantry) {
+            // Teleporters visit only their destination, never intermediate cells.
+            let blink = profiles.get(u.type_id).is_some_and(|p| p.teleport_move);
+            let exit = if adjacent && !blink && (retry || u.kind == Kind::Infantry) {
                 crossing(u.cell, cell, |c| {
                     reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, c, 0))
                         && !orders.blocks_ground_cell(c, u.kind == Kind::Infantry)
@@ -340,7 +342,7 @@ fn crossing(from: Cell, cell: Cell, legal: impl Fn(Cell) -> bool) -> Option<Cell
             if dot <= 0 {
                 let (Ok(cx), Ok(cy)) = (u16::try_from(i32::from(cell.0) - x),
                     u16::try_from(i32::from(cell.1) - y)) else { continue };
-                if !legal((cx, cy)) || distance_sq(from, (a,b)) < 4 { continue; }
+                if !legal((cx, cy)) || distance_sq(from, (a,b)) < 2 { continue; }
             }
             let key = (dot <= 0, (x - dx).abs() + (y - dy).abs(), (a, b));
             if best.is_none_or(|old| key < old) && legal((a, b)) {
@@ -355,8 +357,8 @@ fn crossing(from: Cell, cell: Cell, legal: impl Fn(Cell) -> bool) -> Option<Cell
 #[test]
 fn adjacent_crate_crossing_respects_map_edges_and_blocked_exits() {
     assert_eq!(crossing((93,131),(92,130), |_| true), Some((91,129)));
-    assert_eq!(crossing((1,1),(0,1), |_| true), None);
+    assert_eq!(crossing((1,1),(0,1), |_| true), Some((0,0)));
     assert_eq!(crossing((10,9),(10,10), |c| c != (10,11)), Some((9,11)));
-    assert_eq!(crossing((10,9),(10,10), |c| c.1 <= 10), None);
+    assert_eq!(crossing((10,9),(10,10), |c| c.1 <= 10), Some((9,10)));
     assert_eq!(crossing((9,9),(10,10), |c| c.0 + c.1 <= 20), Some((9,11)));
 }
