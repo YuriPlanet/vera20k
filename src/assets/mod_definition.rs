@@ -43,28 +43,33 @@ pub struct NetTransportDecl {
 
 impl NetTransportDecl {
     pub fn validate(&self) -> Result<(), String> {
-        let m = self.module.trim();
-        if m.is_empty()
-            || !m.is_ascii()
-            || m.contains('/')
-            || m.contains('\\')
+        let m = self.module.as_str();
+        let device = m.split('.').next().unwrap_or_default().trim_end();
+        if !m.is_ascii()
+            || m.len() > 255
             || m.contains("..")
-            || m.contains('*')
-            || m.contains('?')
-            || !m.to_ascii_lowercase().ends_with(".wasm")
+            || m.bytes().any(|b| b.is_ascii_control())
+            || crate::util::ini_roots::validate_basename("[NetTransport]", m, ".wasm").is_err()
+            || crate::util::archive_names::reserved_device(device)
+            || m.eq_ignore_ascii_case("rules.wasm")
+            || m.eq_ignore_ascii_case("ui.wasm")
         {
             return Err(format!(
-                "[NetTransport] Module must be a plain .wasm filename, found {m:?}"
+                "[NetTransport] Module must be a separate, plain .wasm filename, found {m:?}"
             ));
         }
         let name = self.name.trim();
-        if name.is_empty() || name.chars().count() > 32 {
+        if name.is_empty() || name.chars().count() > 32 || self.name.chars().any(char::is_control) {
             return Err(format!(
                 "[NetTransport] Name must be 1..=32 characters, found {name:?}"
             ));
         }
         if let Some(prefix) = &self.address_prefix {
-            if prefix.is_empty() || !prefix.is_ascii() || prefix.len() > 16 {
+            if prefix.is_empty()
+                || !prefix.is_ascii()
+                || prefix.len() > 16
+                || prefix.bytes().any(|b| b.is_ascii_control())
+            {
                 return Err(format!(
                     "[NetTransport] AddressPrefix must be 1..=16 ASCII characters, found {prefix:?}"
                 ));
@@ -477,6 +482,14 @@ mod tests {
         assert!(ModDefinition::parse("[NetTransport]\nName=Tailcat\n").is_err());
         assert!(ModDefinition::parse("[NetTransport]\nModule=../evil.wasm\nName=Bad\n").is_err());
         assert!(ModDefinition::parse("[NetTransport]\nModule=net.dll\nName=Bad\n").is_err());
+        for field in ["Name=Bad\tnetwork", "AddressPrefix=ov\tx"] {
+            let ini = format!("[NetTransport]\nModule=custom.wasm\nName=Network mod\n{field}\n");
+            assert!(ModDefinition::parse(&ini).is_err(), "{field:?}");
+        }
+        for file in ["C:net.wasm", "con.wasm", ".wasm", "rules.WASM", "UI.wasm", "x\t.wasm"] {
+            let ini = format!("[NetTransport]\nModule={file}\nName=Network mod\n");
+            assert!(ModDefinition::parse(&ini).is_err(), "{file:?}");
+        }
         assert!(
             ModDefinition::parse("[NetTransport]\nModule=net.wasm\nName=Ok\nExtra=1\n").is_err()
         );
