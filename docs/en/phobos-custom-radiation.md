@@ -74,9 +74,10 @@ shared global gate. An unlisted `RadSiteWarhead` is allocated as Phobos'
 constructor-default warhead (`Damage=0`, no effects), so a typo never inherits
 the real `[Radiation]` warhead and the site still resolves a valid type handle.
 
-A unit does not move in the frame a dose kills it (hook `0x4DA59F`). It shows on
-`NotHuman=yes` infantry, such as attack dogs, which keep their object for their
-death animation: in the original they still take a step in that frame.
+A direct radiation hit that kills a unit ends its movement for that frame.
+An attack dog or other `NotHuman=yes` infantry can stay active while its death
+animation plays. If a `RadSiteWarhead.Detonate=yes` blast kills it, it still
+takes that step, even if it survived a direct hit earlier in the same frame.
 
 A second detonation merges into an existing site only when its center, spread,
 bound type and invoker agree; otherwise it becomes an independent site even at

@@ -2996,30 +2996,20 @@ impl Simulation {
                         stable_id,
                     )
                 {
-                    let health = |sim: &Simulation| {
-                        let health = sim.substrate.entities.health(stable_id);
-                        health.map_or(0, |health| health.current())
-                    };
-                    let alive = health(sim) > 0;
-                    if let Some(receipt) = apply_radiation(
+                    // A direct Phobos kill skips this step even if the
+                    // unit stays active to play its death animation.
+                    foot_ai_ended = apply_radiation(
                         sim,
                         rules,
                         stable_id,
                         dose,
                         overlay_registry,
                         &mut object_ctx.effects,
-                    ) {
-                        outcome.destroyed_structure |= receipt.structure_destroyed;
-                        outcome.bridge_state_changed |= receipt.bridge_state_changed;
-                        // Phobos `FootClass_AI_Radiation` (hook `0x004DA59F`)
-                        // leaves Foot AI after a killing dose (to
-                        // `0x004DAF00`). The original leaves it only when the
-                        // object is gone (`0x004DA62F`): a `NotHuman=yes`
-                        // soldier playing his death still takes his step.
-                        // Here that leaves out his movement and what comes
-                        // right before it, not the tail after it.
-                        foot_ai_ended = rules.phobos() && alive && health(sim) <= 0;
-                    }
+                        |receipt| {
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                        },
+                    );
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
