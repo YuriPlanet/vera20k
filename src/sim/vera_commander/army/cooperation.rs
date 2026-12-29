@@ -124,6 +124,7 @@ pub(super) fn reinforce<'a>(
                 && !unit.deployed
                 && !unit.in_team
                 && !orders.held(unit.id)
+                && orders.available_for(unit.id, Duty::Reinforce)
                 && state.scout != Some(unit.id)
                 && !state
                     .hunt
@@ -220,6 +221,7 @@ pub(super) fn reinforce_team<'a>(
             !unit.deployed
                 && !unit.in_team
                 && !orders.held(unit.id)
+                && orders.available_for(unit.id, Duty::Reinforce)
                 && !orders.firing(unit.id)
                 && !(unit.mission == Some(super::MissionType::Attack)
                     && sim.entities().attack_target_of(unit.id).is_some())

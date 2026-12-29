@@ -1121,7 +1121,7 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         raid.tasks.insert(80, crate::sim::commander_state::UnitTask {
             duty: Duty::Service, since: 70, confirmed: 75, resume_wave: None,
         });
-        receive_landing(&sim, &away, &profiles, &mut raid);
+        receive_landing(&sim, &away, &profiles, &mut raid, &mut Orders::new(away.owner, 90, 90));
         assert_eq!(raid.trips[0].passengers, vec![82]);
         assert_eq!(raid.raiders.get(&80), Some(&99));
         let mut work = Orders::new(away.owner, 90, 90);
@@ -1146,7 +1146,7 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         assert!(!work.reserve(80, Duty::Recall));
         work.finish_tasks(&mut raid, &mut Vec::new());
         raid.raiders.clear();
-        receive_landing(&sim, &away, &profiles, &mut raid);
+        receive_landing(&sim, &away, &profiles, &mut raid, &mut Orders::new(away.owner, 90, 90));
         let mut work = Orders::new(away.owner, 100, 100);
         work.begin_jobs(&raid, &away);
         work.start_tasks(&mut raid, &away, false);
@@ -1155,7 +1155,7 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         raid.trips[0].passengers.push(80);
         raid.raiders.insert(80, 99);
         away.base_center = (22, 21);
-        receive_landing(&sim, &away, &profiles, &mut raid);
+        receive_landing(&sim, &away, &profiles, &mut raid, &mut Orders::new(away.owner, 90, 90));
         assert!(raid.raiders.is_empty());
         // Early ownership is handed to the same final order gate.
         let mut work = Orders::new(away.owner, 110, 110);
@@ -1414,6 +1414,8 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     view.own.push(distant);
     view.frame = 510;
     let mut next = Orders::new(view.owner, 510, 510);
+    next.reserve_patients(&line, &view);
+    assert!(!next.jobs.accepts(82, jobs::Job::Recycling));
     next.start_tasks(&mut line, &view, false);
     for duty in [Duty::Advance, Duty::Defend, Duty::Rally, Duty::Guard, Duty::Intercept] {
         assert!(!next.reserve(82,duty));

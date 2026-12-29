@@ -8,19 +8,38 @@ fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
         .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(transport))
 }
 
+// A crew can change both the weapon and the set of valid targets.
+fn can_raid(profiles: &Profiles, unit: &Own, target: Option<&Profile>) -> bool {
+    let usable = |p: &Profile| {
+        !p.repairs() && p.hits_ground() && target.is_none_or(|b| p.rate_vs(b) > 0)
+    };
+    fighting_profile(profiles, unit).is_some_and(usable)
+        || (profiles.get(unit.type_id).is_some_and(|p| p.open_topped && !p.gunner)
+            && unit.cargo.iter().any(|&rider| {
+                profiles.part(Part::Rider(unit.type_id, rider)).is_some_and(usable)
+            }))
+}
+
 /// Landing can take several thinks. Hand each combat vehicle to the
 /// existing raid as soon as it appears on the far shore, before service
 /// runs and before the empty transport forgets its passenger IDs.
 pub(in super::super) fn receive_landing(
     sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
+    orders: &mut Orders<'_>,
 ) {
-    // A returning vehicle no longer belongs to the expedition. Do not
-    // discard a fresh warp before the engine moves it to its destination.
-    state.raiders.retain(|&id, _| view.unit(id).is_some_and(|u| {
-        u.kind != Kind::Vehicle || (!u.docked && !u.in_team && u.hp > 0
-            && (!near_base(view, u.cell)
-                || sim.entities().get(id).is_some_and(|e| e.chrono_warp_delay() > 0)))
-    }));
+    // A warp spends several decisions on the source shore. The delay
+    // field remembers a past obstruction, not whether this warp is live.
+    state.raiders.retain(|&id, _| {
+        if sim.entities().get(id).is_some_and(|e| e.chrono_warp_latch() || e.is_warping_in()) {
+            orders.jobs.claim(id, jobs::Job::Raid);
+            orders.hold(id);
+            return true;
+        }
+        view.unit(id).is_some_and(|u| {
+            u.kind != Kind::Vehicle || (!u.docked && !u.in_team && u.hp > 0
+                && !near_base(view, u.cell) && can_raid(profiles, u, None))
+        })
+    });
     let (Some(at), Some(target)) = (state.landing, state.landing_target) else {
         return;
     };
@@ -33,7 +52,7 @@ pub(in super::super) fn receive_landing(
             if u.kind != Kind::Vehicle || u.in_team || u.docked || u.hp <= 0
                 || aboard(sim, id, trip.transport) || near_base(view, u.cell)
                 || distance_sq(at, u.cell) > 8 * 8
-                || !fighting_profile(profiles, u).is_some_and(|p| p.hits_ground() && !p.repairs())
+                || !can_raid(profiles, u, None)
             {
                 return true;
             }
@@ -1996,7 +2015,7 @@ pub(super) fn air_drops(
     log: &mut Vec<String>,
 ) -> Vec<u64> {
     let frame = view.frame;
-    if !tuning.air_drops && !tuning.multi_tactics {
+    if !tuning.air_drops && !tuning.multi_tactics && (!tuning.next_gen || state.raiders.is_empty()) {
         state.drops.clear();
         state.raiders.clear();
         state.lift_wanted = false;
@@ -2014,18 +2033,20 @@ pub(super) fn air_drops(
     );
     let raiders = std::mem::take(&mut state.raiders);
     for (id, target) in raiders {
-        let Some(unit) = own(id) else {
-            continue;
-        };
-        if orders.held(id) {
+        if tuning.next_gen && orders.held(id) {
             state.raiders.insert(id, target);
             continue;
         }
+        let Some(unit) = own(id) else {
+            continue;
+        };
+        let viable = |type_id| !tuning.next_gen || unit.kind != Kind::Vehicle
+            || profiles.get(type_id).is_some_and(|p| can_raid(profiles, unit, Some(p)));
         let is_c4 = profiles.get(unit.type_id).is_some_and(|p| p.c4);
         let next = if memory
             .objects
             .get(&target)
-            .is_some_and(|object| object.building && (!tuning.next_gen
+            .is_some_and(|object| object.building && viable(object.type_id) && (!tuning.next_gen
                 || unit.kind != Kind::Vehicle || sim.zone_grid().is_none()
                 || unit_reaches(sim, profiles, unit, object.cell, 4)))
         {
@@ -2035,6 +2056,7 @@ pub(super) fn air_drops(
                 .iter()
                 .filter(|&&(_, cell, type_id)| {
                     distance_sq(cell, unit.cell) <= RAID_CELLS * RAID_CELLS
+                        && viable(type_id)
                         && building_worth(profiles, type_id) > 0
                         && profiles.get(type_id).is_some_and(|p| !p.naval)
                         && (sim.zone_grid().is_none() || unit_reaches(sim, profiles, unit, cell, 4))
@@ -3428,4 +3450,68 @@ mod departure_tests {
         assert_eq!(shore_exit(&path, sea), Some((18, 22)));
         assert_eq!(shore_exit(&path, |_| None), None);
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_raid_survives_the_decision_between_launch_and_arrival() {
+    use crate::sim::superweapon::chronosphere_tests::{
+        SOURCE, charge_chronosphere, click, retail_world, step,
+    };
+    let Some((rules, mut sim, owner)) = retail_world() else { return };
+    let id = sim.spawn_object("MTNK", "Americans", SOURCE.0, SOURCE.1, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut state = ArmyState::default();
+    state.raiders.insert(id, 99);
+    charge_chronosphere(&mut sim, owner);
+    click(&mut sim, &rules, owner, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, owner, "ChronoWarpSpecial", (40, 40));
+    for frame in 1..=80 {
+        step(&mut sim, &rules);
+        if !matches!(frame, 30 | 80) { continue; }
+        let mut view = View::read(&sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = SOURCE;
+        let mut orders = Orders::new(owner, 0, frame);
+        receive_landing(&sim, &view, &profiles, &mut state, &mut orders);
+        orders.begin_jobs(&state, &view);
+        assert_eq!(state.raiders.get(&id), Some(&99));
+        assert_eq!(orders.held(id), frame == 30);
+        assert_eq!(view.unit(id).unwrap().cell, if frame == 30 { SOURCE } else { (40, 40) });
+        orders.start_tasks(&mut state, &view, false);
+        assert!(!orders.available_for(id, Duty::Service));
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn raid_fire_checks_the_matching_armor_and_the_current_crew() {
+    use crate::rules::ini_parser::IniFile;
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=Platform\n1=Scout\n[Platform]\nStrength=250\nSpeed=6\nPassengers=2\nSizeLimit=2\nOpenTopped=yes\n\
+         [Scout]\nStrength=150\nSpeed=5\nPrimary=LightGun\n\
+         [InfantryTypes]\n0=Rider\n[Rider]\nStrength=100\nSpeed=4\nPrimary=HeavyGun\n\
+         [BuildingTypes]\n0=Site\n[Site]\nStrength=500\nArmor=steel\n\
+         [Warheads]\n0=Heavy\n1=Light\n[Heavy]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Light]\nVerses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%\n\
+         [Shell]\nAG=yes\n[HeavyGun]\nDamage=30\nROF=15\nRange=5\nProjectile=Shell\nWarhead=Heavy\n\
+         [LightGun]\nDamage=30\nROF=15\nRange=5\nProjectile=Shell\nWarhead=Light\n",
+    )).unwrap();
+    let mut names = crate::sim::intern::StringInterner::new();
+    let platform = names.intern("Platform");
+    let scout = names.intern("Scout");
+    let rider = names.intern("Rider");
+    let site = names.intern("Site");
+    let profiles = Profiles::new(&names, &rules);
+    let mut u = super::tests::engineer_at(80, (20, 20));
+    u.kind = Kind::Vehicle;
+    u.type_id = scout;
+    let building = profiles.get(site).unwrap();
+    assert!(can_raid(&profiles, &u, None));
+    assert!(!can_raid(&profiles, &u, Some(building)));
+    u.type_id = platform;
+    u.cargo.push(rider);
+    assert!(can_raid(&profiles, &u, Some(building)));
+    u.cargo.clear();
+    assert!(!can_raid(&profiles, &u, Some(building)));
 }

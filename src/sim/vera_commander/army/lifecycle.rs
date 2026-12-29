@@ -147,13 +147,37 @@ pub(super) fn reconcile(jobs: &Jobs, state: &mut ArmyState) {
     state.relief.retain(|&id| compatible(jobs, id, Reinforce));
 }
 
+impl Orders<'_> {
+    pub(in super::super) fn reserve_patients(&mut self, state: &ArmyState, view: &View) {
+        // A patient at the head of the line already has an approach order
+        // instead of a queue ticket. Do not let an early alarm steal it.
+        for &id in state.repair_queue.keys() {
+            self.jobs.claim(id, Job::Service);
+        }
+        for (&id, t) in &state.tasks {
+            if t.duty == Service && view.frame.saturating_sub(t.confirmed) <= 180
+                && view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team
+                    && (u.docked || matches!(u.mission, Some(MissionType::Move | MissionType::Enter))))
+                && state.orders.get(&id).is_some_and(|o| {
+                    matches!(o.kind, ENTER | WITHDRAW)
+                        || jet_repair::reserved_bay(o, view.frame).is_some()
+                })
+            {
+                self.jobs.claim(id, Job::Service);
+            }
+        }
+    }
+}
+
 impl Schedule {
     #[cfg(all(test, tests_sim_commander))]
     fn start(state: &mut ArmyState, view: &View, log: bool) -> Self {
-        Self::with_jobs(state, view, log, Jobs::default())
+        let mut orders = Orders::new(view.owner, 0, view.frame);
+        orders.reserve_patients(state, view);
+        Self::with_jobs(state, view, log, orders.jobs)
     }
 
-    pub(super) fn with_jobs(state: &mut ArmyState, view: &View, log: bool, mut jobs: Jobs) -> Self {
+    pub(super) fn with_jobs(state: &mut ArmyState, view: &View, log: bool, jobs: Jobs) -> Self {
         state.courses.retain(|&id, plan| {
             view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team)
                 && view.frame.saturating_sub(plan.progress) < 240
@@ -209,19 +233,6 @@ impl Schedule {
                     _ => true,
                 }
         });
-        // A patient at the head of the line already has an approach order
-        // instead of a queue ticket. Do not let an early alarm steal it.
-        for &id in state.repair_queue.keys() {
-            jobs.claim(id, Job::Service);
-        }
-        for (&id, t) in &active {
-            if t.duty == Service && state.orders.get(&id).is_some_and(|o| {
-                matches!(o.kind, ENTER | WITHDRAW)
-                    || jet_repair::reserved_bay(o, view.frame).is_some()
-            }) {
-                jobs.claim(id, Job::Service);
-            }
-        }
         Self {
             active,
             jobs,

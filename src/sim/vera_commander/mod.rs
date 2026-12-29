@@ -1146,9 +1146,14 @@ fn think_with_cache(
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
-    if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
-        army::receive_landing(sim, &view, profiles, &mut state.army);
-        orders.begin_jobs(&state.army, &view);
+    if controls_forces && tuning.next_gen {
+        if !tuning.turtle {
+            army::receive_landing(sim, &view, profiles, &mut state.army, &mut orders);
+            orders.begin_jobs(&state.army, &view);
+        }
+        orders.reconcile_jobs(&mut state.army);
+        army::recovery::review(sim, rules, &view, profiles, &mut state.army);
+        orders.reserve_patients(&state.army, &view);
     }
     // Units that see through disguises guard its buildings against enemy
     // spies, apart from the army (`SpyWatch=`); the strategy above still
@@ -1177,8 +1182,6 @@ fn think_with_cache(
             profiles,
         ));
     if controls_forces && tuning.next_gen {
-        orders.reconcile_jobs(&mut state.army);
-        army::recovery::review(sim, rules, &view, profiles, &mut state.army);
         orders.start_tasks(&mut state.army,&view,log_on);
     } else {
         state.army.tasks.clear();
