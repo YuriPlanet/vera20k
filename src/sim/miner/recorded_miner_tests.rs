@@ -305,3 +305,130 @@ fn a_recorded_chrono_miner_waits_by_the_nearest_refinery() {
         }
     }
 }
+
+/// A miner with a full load on the refinery cell of the first of two
+/// refineries, sent to unload and linked to refinery `to`.
+fn unloading(
+    oracle: &OutboundContractOracle,
+    kind: &str,
+    first: (u16, u16),
+    to: usize,
+) -> (Simulation, PathGrid, Vec<u64>, u64) {
+    let (mut sim, grid, ids) = world(oracle, &[first, (45, 45)]);
+    let miner = spawn_stock_miner(&mut sim, oracle, kind, kind_of(kind));
+    arm_full_ore_return(&mut sim, miner, &oracle.rules);
+    let hello = transmit(
+        &mut sim,
+        miner,
+        ids[to],
+        RadioMessage::Hello,
+        RadioPayload::default(),
+        &oracle.rules,
+        &mut FrameEffects::default(),
+    );
+    assert_eq!(hello, RadioResponse::Roger);
+    give(&mut sim, miner, MissionType::Unload);
+    (sim, grid, ids, miner)
+}
+
+/// The original pays a dumping miner at whatever refinery is west of it
+/// (`0x0073E2BF`). In a recording one that is linked to a refinery is paid by
+/// that one only, and only on its own pad.
+#[test]
+fn a_recorded_miner_is_paid_only_by_the_refinery_it_is_linked_to() {
+    // The pad of a GAREFN is its cell (3, 1).
+    let pad = (START.0 - 3, START.1 - 1);
+    let beside_pad = (START.0 - 3, START.1 - 2);
+    for (recording, mut oracle) in matches() {
+        oracle.rules.set_ares_for_test(true);
+        for (first, to, own) in [(pad, 0, true), (pad, 1, false), (beside_pad, 0, false)] {
+            let (mut sim, grid, _, miner) = unloading(&oracle, "HARV", first, to);
+            let owner = sim.substrate.entities.get(miner).unwrap().owner();
+            let before = sim.houses.get(&owner).unwrap().economy().credits();
+            while on(&sim, miner, MissionType::Unload) {
+                advance(&mut sim, &oracle, &grid);
+            }
+            let paid = sim.houses.get(&owner).unwrap().economy().credits() > before;
+            let expected = own || recording.is_none();
+            assert_eq!(paid, expected, "{recording:?} {first:?} {to}");
+        }
+    }
+}
+
+/// A Chrono Miner sent to another refinery while it dumps: the original
+/// stops the first refinery's unloading animation (`0x00741BC7`), a recording
+/// lets it play on. A miner still linked to the first one stops it in both,
+/// and so does a War Miner.
+#[test]
+fn a_recorded_chrono_miner_sent_away_leaves_the_unloading_animation() {
+    let pad = (START.0 - 3, START.1 - 1);
+    for (recording, mut oracle) in matches() {
+        oracle.rules.set_ares_for_test(true);
+        let (_, mut art) = outbound_contract_inputs();
+        art.merge(&IniFile::from_str("[UNLOADING]\nLoopCount=-1\n"));
+        oracle.rules.install_art_data(ArtRegistry::from_ini(&art));
+        oracle.rules.bind_anim_frame_count_for_test("UNLOADING", 20);
+        for (kind, to, state, queued, kept) in [
+            ("CMIN", 1, 3, MissionType::Enter, true),
+            ("CMIN", 0, 3, MissionType::Enter, false),
+            ("CMIN", 1, 2, MissionType::Enter, false),
+            ("CMIN", 1, 3, MissionType::Harvest, false),
+            ("HARV", 1, 3, MissionType::Enter, false),
+        ] {
+            let (mut sim, _, ids, miner) = unloading(&oracle, kind, pad, to);
+            let now = sim.session.binary_frame();
+            let mission = sim.substrate.entities.mission_mut_for_test(miner).unwrap();
+            mission.apply_test_fixture(crate::sim::mission::state::MissionTestFixture {
+                current: MissionId::from_known(MissionType::Unload),
+                suspended: MissionId::NONE,
+                queued: MissionId::from_known(queued),
+                movement_bypass_latch: 0,
+                handler_state: state,
+                mission_start_frame: now,
+                ai_counter: 0,
+                dispatch_timer: crate::sim::mission::MissionDispatchTimer::at_frame(now),
+            });
+            let anim = sim.interner.intern("UNLOADING");
+            let anim = sim
+                .spawn_anim_at_world(
+                    &oracle.rules,
+                    crate::sim::components::AnimClassSpawnDescriptor::new(
+                        anim,
+                        pad.0,
+                        pad.1,
+                        crate::util::fixed_math::SimFixed::ZERO,
+                        crate::util::fixed_math::SimFixed::ZERO,
+                        0,
+                    ),
+                    crate::sim::anim_class::AnimWorldCoord {
+                        x: i32::from(pad.0) * 256,
+                        y: i32::from(pad.1) * 256,
+                        z: 0,
+                    },
+                )
+                .expect("an animation");
+            let refinery = sim.substrate.entities.get_mut(ids[0]).unwrap();
+            refinery.building_art.anim_slots_mut_for_test()[10] = Some(anim);
+            crate::sim::miner::clear_unload_anim_for_destination(
+                &mut sim.substrate,
+                &sim.interner,
+                &mut sim.terrain_objects,
+                &mut sim.fog,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.expiry_listeners,
+                sim.map.resolved_terrain.as_ref(),
+                &mut sim.alpha_shapes,
+                &oracle.rules,
+                miner,
+            );
+            let refinery = sim.substrate.entities.get_mut(ids[0]).unwrap();
+            let stays = refinery.building_art.anim_slots_mut_for_test()[10] == Some(anim);
+            let expected = kept && recording.is_some();
+            assert_eq!(
+                stays, expected,
+                "{recording:?} {kind} {to} {state} {queued:?}"
+            );
+        }
+    }
+}

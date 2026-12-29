@@ -347,12 +347,13 @@ fn unload_dumping(
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = bale_events;
     let now = session.binary_frame();
-    let Some(building) = unload_building(
+    let west = unload_building(
         &substrate.occupancy,
         &substrate.entities,
         map.resolved_terrain.as_ref(),
         id,
-    ) else {
+    );
+    let Some(building) = paying_refinery(substrate, interner, rules, id, west) else {
         // 0x0073E311..0x0073E350: no building → OVER_OUT, Queue(Harvest, 1).
         crate::sim::radio::transmit_object_message_to_contact(
             &mut *substrate,
@@ -855,9 +856,17 @@ pub(crate) fn clear_unload_anim_for_destination(
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.harvester);
     let undocked = entity.seldom.radio_contacts.slot(0).is_none();
-    if let Some(building) = unload_building(&substrate.occupancy, &substrate.entities, terrain, id)
+    let building = unload_building(&substrate.occupancy, &substrate.entities, terrain, id);
+    let redirected = mission.queued() == MissionId::from_known(MissionType::Enter)
+        && mission.handler_state() == UNLOAD_DUMPING
+        && interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.teleporter)
+        && linked_refinery(substrate, interner, rules, id)
+            .is_some_and(|(contact, _)| Some(contact) != building);
+    if let Some(building) = building
         && harvester
-        && !(undocked && rules.undocked_miners_leave_the_unload_anim())
+        && !((undocked || redirected) && rules.undocked_miners_leave_the_unload_anim())
     {
         clear_building_anim_slot(
             substrate,
@@ -871,6 +880,50 @@ pub(crate) fn clear_unload_anim_for_destination(
             10,
         );
     }
+}
+
+/// The refinery in radio slot 0 of Unit `id`.
+fn linked_refinery<'a>(
+    substrate: &'a ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &'a RuleSet,
+    id: u64,
+) -> Option<(u64, &'a crate::sim::game_entity::GameEntity)> {
+    let contact = substrate.entities.get(id)?.seldom.radio_contacts.slot(0)?;
+    let refinery = substrate.entities.get(contact)?;
+    interner
+        .object_type(refinery.type_ref(), rules)?
+        .refinery
+        .then_some((contact, refinery))
+}
+
+/// The building a dumping Unit pays. The original takes the building `west`
+/// of it (`0x0073E2BF`). With [`RuleSet::miners_unload_only_at_their_own_refinery`]
+/// a Unit linked to a refinery pays that one alone, and only on its
+/// `DockUnloadCell=`.
+fn paying_refinery(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+    west: Option<u64>,
+) -> Option<u64> {
+    if !rules.miners_unload_only_at_their_own_refinery() {
+        return west;
+    }
+    let Some((contact, refinery)) = linked_refinery(substrate, interner, rules, id) else {
+        return west;
+    };
+    let unit = &substrate.entities.get(id)?.position;
+    let offset = [
+        i32::from(unit.rx()) - i32::from(refinery.position.rx()),
+        i32::from(unit.ry()) - i32::from(refinery.position.ry()),
+    ];
+    let pad = interner
+        .object_type(refinery.type_ref(), rules)?
+        .building_type_ext()
+        .dock_unload_cell;
+    (west.is_none_or(|building| building == contact) && offset == pad).then_some(contact)
 }
 
 /// Map5657A0 then building lookup47C520 in the cell west of the Unit.

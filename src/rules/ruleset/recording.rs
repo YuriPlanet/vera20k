@@ -463,6 +463,14 @@ impl RuleSet {
         self.phobos && self.recording.is_some()
     }
 
+    /// Whether a harvester linked to a refinery unloads only into that one, and
+    /// only on its `DockUnloadCell=`. The original pays the building west of the
+    /// harvester (`0x0073E2BF`), whichever it is linked to. In recordings a
+    /// Chrono Miner sent to another refinery while it unloads stops at once.
+    pub fn miners_unload_only_at_their_own_refinery(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester
