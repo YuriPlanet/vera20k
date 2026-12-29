@@ -364,6 +364,15 @@ impl RuleSet {
         self.recorded_with(CncnetClient::V9_5_4)
     }
 
+    /// Whether a damaged building picks its smoke from
+    /// `DamageParticleSystems=` as written. The original gathers the list from
+    /// its end (`0x007028A0..0x00702932`), but Ares has a hook just before
+    /// (`0x00702894`), and recordings give buildings the smoke that the
+    /// written order gives.
+    pub fn buildings_list_damage_smoke_first_to_last(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a Chronosphere passenger whose landing cell is taken looks for
     /// a free one in the zone it lands in, and stays where it is when there is
     /// none, as the 9.5.4 client's hooks at `0x007184CE` and `0x007185DA` have

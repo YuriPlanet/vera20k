@@ -1015,9 +1015,14 @@ pub(crate) fn maintain_damage_smoke_after_receive(
         raw.z.wrapping_add(offset.z),
     );
     let owner_entity = stable_id;
-    let system_types = smoke_types_last_first(&object.damage_particle_systems, rules);
+    let mut system_types = smoke_types_last_first(&object.damage_particle_systems, rules);
     if system_types.is_empty() {
         return;
+    }
+    if entity.category() == crate::map::entities::EntityCategory::Structure
+        && rules.buildings_list_damage_smoke_first_to_last()
+    {
+        system_types.reverse();
     }
     // Conversion preserves the owner id. A visual from its former type can
     // prevent a second visual, but must never suppress gameplay smoke.
@@ -1723,6 +1728,62 @@ mod tests {
         };
         assert!(draws("SPARKY"));
         assert!(!draws("PLAIN"));
+    }
+
+    /// The drawn index counts a building's list from its end, except in a
+    /// recording with Ares. A vehicle's is always counted from the end.
+    #[test]
+    fn a_recorded_building_picks_its_smoke_in_written_order() {
+        use crate::map::entities::EntityCategory;
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        use crate::sim::game_entity::GameEntity;
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=CAR\n[BuildingTypes]\n0=HUT\n\
+             [CAR]\nStrength=100\nDamageParticleSystems=A,B\n\
+             [HUT]\nStrength=100\nDamageParticleSystems=A,B\n\
+             [Particles]\n0=Smk\n[ParticleSystems]\n0=A\n1=B\n\
+             [Smk]\nBehavesLike=Smoke\nMaxEC=10\n[A]\nBehavesLike=Smoke\nHoldsWhat=Smk\n\
+             [B]\nBehavesLike=Smoke\nHoldsWhat=Smk\n",
+        ))
+        .unwrap();
+        for ares in [false, true] {
+            rules.set_ares_for_test(ares);
+            for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                for (name, category) in [
+                    ("CAR", EntityCategory::Unit),
+                    ("HUT", EntityCategory::Structure),
+                ] {
+                    let mut sim = Simulation::new();
+                    let id = sim.substrate.allocate_stable_id();
+                    let mut entity = GameEntity::test_default(id, name, "A", 3, 3);
+                    entity.set_category_for_test(category);
+                    entity.set_type_ref_for_test(sim.interner.intern(name));
+                    entity.set_owner_for_test(sim.interner.intern("A"));
+                    sim.substrate.entities.insert(entity);
+                    let health = sim.substrate.entities.health_mut_for_test(id);
+                    health.unwrap().set_for_test(40);
+                    let mut rng = sim.scenario_rng.clone();
+                    let written = ares && client.is_some() && category == EntityCategory::Structure;
+                    let order = if written { ["A", "B"] } else { ["B", "A"] };
+                    let expected = order[rng.next_range_u32_inclusive(0, 1) as usize];
+                    sim.maintain_damage_smoke_after_receive(
+                        id,
+                        crate::sim::combat::damage::DamageState::Yellow,
+                        &rules,
+                    );
+                    let entity = sim.entities().get(id).unwrap();
+                    let smoke = entity.seldom.damage_smoke_system_id.system().unwrap();
+                    assert_eq!(
+                        sim.particle_systems().get(smoke).unwrap().type_id(),
+                        rules.ps_type_id_by_name(expected).unwrap(),
+                        "{ares} {client:?} {name}"
+                    );
+                    assert_eq!(sim.scenario_rng.logical_state(), rng.logical_state());
+                }
+            }
+        }
     }
 
     #[test]
