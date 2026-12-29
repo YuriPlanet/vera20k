@@ -18,6 +18,7 @@ const RETURN_PRODUCT: u8 = 42;
 // A recruit can still be leaving the barracks, or dispersing while a
 // hostile converter charges. Neither move makes it available to the army.
 const RESERVE_RECRUIT: u8 = 43;
+const SPREAD_RECRUIT: u8 = 44;
 
 fn train_only(eta: i32, collecting: bool) -> bool {
     eta > 2700 || (collecting && eta > 0)
@@ -251,9 +252,9 @@ fn local_bank(sim: &Simulation, home: Cell) -> BTreeSet<Cell> {
 }
 
 
-fn reserve_recruit(u: &mut Own, state: &mut ArmyState, orders: &mut Orders<'_>, plant: u64, frame: u32) {
+fn reserve_recruit(u: &mut Own, state: &mut ArmyState, orders: &mut Orders<'_>, frame: u32) {
     state.orders.insert(u.id, LastOrder {
-        kind: RESERVE_RECRUIT, target: plant, frame,
+        kind: RESERVE_RECRUIT, target: 0, frame,
     });
     orders.hold(u.id);
     u.in_team = true;
@@ -270,10 +271,10 @@ pub(crate) fn manage(
 ) -> Option<(i32, i32)> {
     // Renew reservations only for this cycle's eligible recruits. A lost
     // facility, a changed role or Last Stand releases them automatically.
-    let mut reserved = BTreeSet::new();
+    let mut reserved = BTreeMap::new();
     state.orders.retain(|&id, o| {
-        if o.kind == RESERVE_RECRUIT {
-            reserved.insert(id);
+        if matches!(o.kind, RESERVE_RECRUIT | SPREAD_RECRUIT) {
+            reserved.insert(id, *o);
             return false;
         }
         true
@@ -387,56 +388,6 @@ pub(crate) fn manage(
     if state.strategy.approach == Approach::LastStand {
         return None;
     }
-    let Some((weapon, eta)) = charge else {
-        // Keep only the existing batch through a brief outage or rebuild.
-        // Do not recruit or hold a weapon while the facility is offline.
-        let (_, site) = previous.filter(|(plant, o)| *plant == id
-            && matches!(o.kind, MUTATION_SITE | STAGE_MUTATION))?;
-        let c = decode_cell_key(site.target);
-        let since = if site.kind == STAGE_MUTATION { frame } else { site.frame };
-        let age = frame.saturating_sub(since);
-        let rebuilding = rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building)
-            .iter().filter_map(|name| rules.object(name)).any(|t| {
-                grants(t)
-                    .filter_map(|name| rules.super_weapon(name))
-                    .any(|sw| sw.kind == SuperWeaponKind::GeneticConverter && !sw.use_charge_drain
-                        && age < sw.recharge_time_frames.max(0) as u32)
-                    && (view.own.iter().any(|u| sim.interner().get(&t.id) == Some(u.type_id))
-                        || roster.can_build(sim, rules, t))
-            });
-        if rebuilding && !threatened(view, profiles, c) {
-            for u in &mut view.own {
-                if u.kind == Kind::Infantry && !u.in_team && !u.docked
-                    && (reserved.contains(&u.id) || (site.kind == STAGE_MUTATION
-                        && state.orders.get(&u.id).is_some_and(|o|
-                            o.kind == MOVE && area.covers(c, decode_cell_key(o.target)))))
-                    && bio_reactors::unassigned(state, u) && !state.wave.contains(&u.id)
-                {
-                    if site.kind == STAGE_MUTATION {
-                        orders.push([Command::Scatter { entity_id: u.id }]);
-                    }
-                    reserve_recruit(u, state, orders, id, frame);
-                }
-            }
-            state.orders.insert(id, LastOrder {kind: MUTATION_SITE, frame: since, ..site});
-        }
-        return None;
-    };
-    let rival = sim
-        .houses()
-        .order()
-        .iter()
-        .copied()
-        .filter(|&h| h != owner && !sim.house_alliances().is_allied(sim.interner(), owner, h))
-        .filter_map(|h| converter(sim, rules, h).map(|r| r.1))
-        .min();
-    // A rival winning the charge race makes a dense formation unsafe.
-    // It does not remove the need to train or protect the next batch.
-    let disperse = rival.is_some_and(|e| e == 0 || (eta > 0 && e <= eta.saturating_add(450)));
-    let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    // Construction is paid in installments. Use spendable credits for
-    // the next recruit, not the full price of every pending structure.
-    let started = old.map_or(frame, |(_, o)| o.frame);
     let refund = crate::sim::production::prospective_refund(
         rules,
         result,
@@ -465,6 +416,61 @@ pub(crate) fn manage(
             && !p.repairs
             && !p.no_manual_enter
     };
+    let eligible = |u: &Own| {
+        !u.in_team && !u.on_bridge && !u.invulnerable && !u.docked && !u.deployed
+            && u.type_id != output
+            && profiles.get(u.type_id).is_some_and(usable)
+            && ty(u).is_some_and(|t| {
+                !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, copies(t))
+            })
+    };
+    let Some((weapon, eta)) = charge else {
+        // Keep only the existing batch through a brief outage or rebuild.
+        // Do not recruit or hold a weapon while the facility is offline.
+        let (_, site) = previous.filter(|(plant, o)| *plant == id
+            && matches!(o.kind, MUTATION_SITE | STAGE_MUTATION))?;
+        let c = decode_cell_key(site.target);
+        let since = if site.kind == STAGE_MUTATION { frame } else { site.frame };
+        let age = frame.saturating_sub(since);
+        let rebuilding = rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building)
+            .iter().filter_map(|name| rules.object(name)).any(|t| {
+                grants(t)
+                    .filter_map(|name| rules.super_weapon(name))
+                    .any(|sw| sw.kind == SuperWeaponKind::GeneticConverter && !sw.use_charge_drain
+                        && age < sw.recharge_time_frames.max(0) as u32)
+                    && (view.own.iter().any(|u| sim.interner().get(&t.id) == Some(u.type_id))
+                        || roster.can_build(sim, rules, t))
+            });
+        if rebuilding && !threatened(view, profiles, c) {
+            for u in &mut view.own {
+                if reserved.contains_key(&u.id) && eligible(u)
+                    && bio_reactors::unassigned(state, u) && !state.wave.contains(&u.id)
+                {
+                    if site.kind == STAGE_MUTATION {
+                        orders.push([Command::Scatter { entity_id: u.id }]);
+                    }
+                    reserve_recruit(u, state, orders, frame);
+                }
+            }
+            state.orders.insert(id, LastOrder {kind: MUTATION_SITE, frame: since, ..site});
+        }
+        return None;
+    };
+    let rival = sim
+        .houses()
+        .order()
+        .iter()
+        .copied()
+        .filter(|&h| h != owner && !sim.house_alliances().is_allied(sim.interner(), owner, h))
+        .filter_map(|h| converter(sim, rules, h).map(|r| r.1))
+        .min();
+    // A rival winning the charge race makes a dense formation unsafe.
+    // It does not remove the need to train or protect the next batch.
+    let disperse = rival.is_some_and(|e| e == 0 || (eta > 0 && e <= eta.saturating_add(450)));
+    let money = crate::sim::credit_income::available_money(sim.houses(), owner);
+    // Construction is paid in installments. Use spendable credits for
+    // the next recruit, not the full price of every pending structure.
+    let started = old.map_or(frame, |(_, o)| o.frame);
     let recruit = profiles
         .production_candidates(crate::sim::ai_unit_choice::UnitChoiceKind::Infantry)
         .iter()
@@ -484,18 +490,10 @@ pub(crate) fn manage(
         .own
         .iter()
         .filter(|u| {
-            !u.in_team
-                && !u.on_bridge
-                && !u.invulnerable
-                && u.type_id != output
-                && profiles.get(u.type_id).is_some_and(usable)
-                && ty(u).is_some_and(|t| {
-                    !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, copies(t))
-                })
-                && !u.docked && !u.deployed
+            eligible(u)
                 && !state.wave.contains(&u.id)
                 && bio_reactors::unassigned(state, u)
-                && (reserved.contains(&u.id)
+                && (reserved.contains_key(&u.id)
                     || bio_reactors::idle_at_home(view, state, u, 32)
                     // A factory exit or rally move has no commander order.
                     || (u.mission == Some(MissionType::Move)
@@ -503,9 +501,7 @@ pub(crate) fn manage(
                         && distance_sq(home, u.cell) <= 32 * 32)
                     || (matches!(u.mission, Some(MissionType::Move | MissionType::Guard
                             | MissionType::AreaGuard | MissionType::Stop))
-                        && prior.is_some_and(|c| area.covers(c, u.cell)
-                            || state.orders.get(&u.id).is_some_and(|l|
-                                l.kind == MOVE && area.covers(c, decode_cell_key(l.target))))))
+                        && prior.is_some_and(|c| area.covers(c, u.cell))))
         })
         .map(|u| u.id)
         .collect();
@@ -562,19 +558,82 @@ pub(crate) fn manage(
     // Train for the next charge during collection. Keep recruits out of
     // the blast area until the final minute, and start the assembly timeout
     // only when they actually receive movement orders.
-    if disperse || train_only(eta, collecting.is_some()) {
-        let c = center?;
-        let capacity = open_cells(area, sim, &avoid, c).count() * 3;
-        group.truncate(capacity);
-        for u in &mut view.own {
-            if !group.contains(&u.id) {
-                continue;
+    let wait = |view: &mut View, state: &mut ArmyState, orders: &mut Orders<'_>, limit: usize| {
+        let keep: BTreeSet<_> = group.iter()
+            .filter(|uid| center.is_some() || reserved.contains_key(*uid))
+            .take(limit).copied().collect();
+        // A barracks rally can pack the group even without explicit
+        // assembly orders. Assign separate waiting cells on this bank.
+        let spread = (disperse || rival.is_some_and(|e| e <= 450))
+            && keep.len() >= 3 && old.is_none();
+        let mut waiting = BTreeMap::new();
+        if spread {
+            let avoid = StructureAvoidance::new(sim, rules, view, profiles);
+            let mut used = BTreeSet::new();
+            for &uid in &keep {
+                if let Some(o) = reserved.get(&uid).filter(|o| o.kind == SPREAD_RECRUIT) {
+                    let at = decode_cell_key(o.target);
+                    if !avoid.cell_has_ground_structure(at) && !threatened(view, profiles, at)
+                        && used.insert(at) {
+                        waiting.insert(uid, *o);
+                    }
+                }
             }
-            if disperse && old.is_some() {
-                orders.push([Command::Scatter { entity_id: u.id }]);
+            if waiting.len() < keep.len() {
+                let mut free: BTreeSet<_> = local_bank(sim, home).into_iter()
+                    .filter(|at| at.0 % 3 == 0 && at.1 % 3 == 0 && !used.contains(at)
+                        && distance_sq(home, *at) <= 24 * 24
+                        && !avoid.cell_has_ground_structure(*at)
+                        && !threatened(view, profiles, *at))
+                    .collect();
+                for &uid in &keep {
+                    if waiting.contains_key(&uid) { continue; }
+                    let Some(u) = view.unit(uid) else { continue };
+                    let Some(&at) = free.iter().min_by_key(|&&at| distance_sq(u.cell, at))
+                        else { break };
+                    free.remove(&at);
+                    waiting.insert(uid, LastOrder { kind: SPREAD_RECRUIT, target: cell_key(at), frame });
+                }
             }
-            reserve_recruit(u, state, orders, id, frame);
         }
+        for u in &mut view.own {
+            if !keep.contains(&u.id) { continue; }
+            if let Some(mut o) = waiting.remove(&u.id) {
+                let at = decode_cell_key(o.target);
+                if distance_sq(u.cell, at) > 1 && (o.frame == frame
+                    || (u.mission != Some(MissionType::Move) && frame.saturating_sub(o.frame) >= 90))
+                {
+                    orders.move_to_exact(state, u, at);
+                    o.frame = frame;
+                }
+                state.orders.insert(u.id, o);
+                u.in_team = true;
+                orders.hold(u.id);
+            } else {
+                if old.is_some() {
+                    orders.push([Command::Scatter { entity_id: u.id }]);
+                }
+                reserve_recruit(u, state, orders, frame);
+            }
+        }
+    };
+    let Some(c) = center else {
+        // Keep the previous cohort during a short interruption. Never
+        // train into an unsafe site or reset the timeout on every think.
+        if let Some((_, last)) = previous && collecting.is_none() {
+            let since = if last.kind == STAGE_MUTATION { frame } else { last.frame };
+            if frame.saturating_sub(since) < MUTATION_TIMEOUT {
+                state.orders.insert(id, LastOrder {kind: MUTATION_SITE, frame: since, ..last});
+                wait(view, state, orders, reserved.len());
+            } else {
+                state.orders.remove(&id);
+            }
+        }
+        return None;
+    };
+    if disperse || train_only(eta, collecting.is_some()) {
+        let capacity = open_cells(area, sim, &avoid, c).count() * 3;
+        wait(view, state, orders, capacity);
         return (group.len() < capacity).then_some(recruit).flatten();
     }
     let ready = eta == 0;
@@ -634,7 +693,6 @@ pub(crate) fn manage(
             return None;
         }
     }
-    let c = center?;
     if short && !can_train && old.is_none() && reserved.is_empty() {
         return None;
     }
@@ -694,6 +752,12 @@ pub(crate) fn manage(
         );
         return None;
     }
+    if rival.is_some_and(|due| due <= 450) {
+        // An immediate cast was unsafe or too small. Keep the recruits
+        // apart until the hostile charge has actually been used.
+        wait(view, state, orders, capacity);
+        return (group.len() < capacity).then_some(recruit).flatten();
+    }
     // Give a ready batch the last think before releasing the weapon
     // to normal targeting. A parked bystander cannot veto every cycle.
     if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
@@ -707,7 +771,7 @@ pub(crate) fn manage(
             target: cell_key(c),
             // Renew only when real reinforcements join the assembly.
             frame: if unobstructed && can_train && group.iter().any(|uid| view.unit(*uid).is_some_and(|u| !cells.contains(&u.cell))
-                && state.orders.get(uid).is_none_or(|l| l.kind != MOVE)) {
+                && !reserved.contains_key(uid)) {
                 frame
             } else { started },
         },
@@ -719,14 +783,15 @@ pub(crate) fn manage(
     for &uid in &group {
         if let Some(u) = view.unit(uid)
             && !cells.contains(&u.cell)
-            && let Some(o) = state.orders.get(&uid)
-            && o.kind == MOVE
+            && let Some(o) = reserved.get(&uid)
+            && o.kind == RESERVE_RECRUIT && o.target != 0
             && let Some(i) = cells.iter().position(|&p| p == decode_cell_key(o.target))
             && counts[i] < 3
             && (u.mission == Some(MissionType::Move) || frame.saturating_sub(o.frame)<90)
         {
             counts[i]+=1;
             booked.insert(uid);
+            state.orders.insert(uid, *o);
         }
     }
     for u in &mut view.own {
@@ -748,9 +813,14 @@ pub(crate) fn manage(
             };
             counts[i] += 1;
             orders.move_to_exact(state, u, cells[i]);
+            // Remember the individual destination independently of the
+            // Grinder. If it falls, the surviving site inherits the group.
+            if let Some(o) = state.orders.get_mut(&u.id) && o.kind == MOVE {
+                o.kind = RESERVE_RECRUIT;
+            }
         }
         if cells.contains(&u.cell) {
-            reserve_recruit(u, state, orders, id, frame);
+            reserve_recruit(u, state, orders, frame);
         } else {
             orders.hold(u.id);
             u.in_team = true;
