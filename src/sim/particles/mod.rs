@@ -1051,6 +1051,36 @@ impl ParticleSystemStore {
         self.gas_cloud_system
     }
 
+    /// Live `GasCloudSys` gas particle density on one cell (currently
+    /// simulated particles whose cell is `(x, y)`; marked deleted excluded).
+    /// A read-only projection for the StandardPlayer gas-cell properties; it
+    /// never exposes particle ids, owners, source weapons or hidden cells.
+    pub fn gas_cloud_density_at(
+        &self,
+        rules: &crate::rules::ruleset::RuleSet,
+        x: u16,
+        y: u16,
+    ) -> i32 {
+        let Some(system_id) = self.gas_cloud_system else {
+            return 0;
+        };
+        let Some(system) = self.get(system_id) else {
+            return 0;
+        };
+        let count = system
+            .particles
+            .iter()
+            .filter(|particle| {
+                !particle.marked_for_deletion()
+                    && rules.particle_type(particle.type_id).behaves_like
+                        == ParticleBehavesLike::Gas
+                    && particle.coords.x >> 8 == i32::from(x)
+                    && particle.coords.y >> 8 == i32::from(y)
+            })
+            .count();
+        i32::try_from(count).unwrap_or(i32::MAX)
+    }
+
     /// `DispatchPointerExpiredCleanup @ 0x007258D0` (`0x0072590E..0x0072591F`):
     /// the gas cloud (`0x00A8ED78`) lets go of a system whose expiry is
     /// announced, before any listener runs. What the next gas particle does

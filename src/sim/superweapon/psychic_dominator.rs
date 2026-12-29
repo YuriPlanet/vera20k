@@ -183,7 +183,11 @@ impl PsychicDominatorState {
     /// Mirrors the native observation announcement (Started/Rising only,
     /// stock non-Ares).
     pub(crate) fn announced_pending_strike(&self) -> Option<((i16, i16), Option<InternedId>)> {
-        (self.ares_super.is_none() && matches!(self.status, Status::Started | Status::Rising))
+        // The warning is public only while its actual first anim exists (status
+        // Started/Rising alone must not expose a target if spawning failed).
+        (self.ares_super.is_none()
+            && self.anim.is_some()
+            && matches!(self.status, Status::Started | Status::Rising))
             .then_some((self.cell, self.owner))
     }
 

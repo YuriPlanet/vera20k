@@ -87,7 +87,8 @@
 
 use vera20k_wasm_ext::{
     Area, ENGAGE_ILLEGAL, ENGAGE_NO_DAMAGE, ENGAGE_OK, ENGAGE_OUT_OF_RANGE, FindPage, Invalid,
-    NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query, SCOPE_CELLS, Status,
+    NAME_PROJECTILE, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON, Query,
+    SCOPE_CELLS, Status,
 };
 
 use super::{Reader, Ref, cell_ref, decode_ref, house_ref, techno_type, type_ref};
@@ -357,7 +358,10 @@ impl Reader<'_> {
             "UnderConstruction" => i64::from(
                 entity.category().is_structure() && entity.in_construction_bstate(),
             ),
-            "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
+            // Legacy own-object boolean only: never return the hidden eater's
+            // raw handle (which may be a foreign parasite object). HasParasite
+            // exposes the same own bool; foreign objects stay HIDDEN.
+            "Parasite" => i64::from(entity.parasite().eater().is_some()),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
@@ -590,8 +594,9 @@ impl Reader<'_> {
     }
 
     /// A string property's text (value type `string`): a type's `Name`, its
-    /// rules ID, and the global `GameMode`, the multiplayer mode class's
-    /// `mpmodes` section (empty without one). `None` for other properties.
+    /// rules ID, a house's public `Name` (its interned house name), and the
+    /// global `GameMode`, the multiplayer mode class's `mpmodes` section
+    /// (empty without one). `None` for other properties.
     pub(super) fn property_text(
         &self,
         reference: Ref,
@@ -603,6 +608,15 @@ impl Reader<'_> {
             return Ok(Some(text));
         }
         Ok(Some(match (reference, name) {
+            (Ref::House(index), "Name") => match self
+                .houses
+                .order()
+                .get(index)
+                .and_then(|id| self.houses.get(id))
+            {
+                Some(house) => Ok(self.interner.resolve(house.name()).to_owned()),
+                None => Err(Status::Gone),
+            },
             (Ref::Type { kind, id }, "Name") => match type_name(self.rules, kind, id)? {
                 Some(text) => Ok(text.to_owned()),
                 None => Err(Status::Unsupported),
@@ -841,6 +855,17 @@ pub fn type_property(
                 "Conventional" => i64::from(warhead.conventional),
                 "Rocker" => i64::from(warhead.rocker),
                 "InfDeath" => i64::from(warhead.inf_death),
+                _ => return Ok((0, Status::Unsupported)),
+            }
+        }
+        NAME_PROJECTILE => {
+            let projectile = rules
+                .projectile_at(id)
+                .ok_or_else(|| Invalid(format!("no ProjectileType {id}")))?;
+            match name {
+                "Inaccurate" => i64::from(projectile.inaccurate),
+                "Arcing" => i64::from(projectile.arcing),
+                "Shadow" => i64::from(projectile.shadow),
                 _ => return Ok((0, Status::Unsupported)),
             }
         }

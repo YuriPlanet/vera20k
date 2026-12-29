@@ -835,6 +835,25 @@ pub const PROPERTIES: &[&str] = &[
     // native Observation::super_capture_eligible using can_be_perma_mind_controlled
     // and (Ares) dominator metadata/subset gates for observable own/visible objects.
     "SuperCaptureEligible",
+    // Round31 append-only semantics (438..465, StandardPlayer-only):
+    // 438 Cell RadiationLevel; 439 Object RadiationExposed;
+    // 440/441 Cell VisibleGasCloud / GasDensity;
+    // 442/443 Object BerserkActive / BerserkRemaining;
+    // 444/445 Object TemporalTargeted / TemporalWarpRemaining;
+    // 446/447 Object EmpActive / EmpRemaining;
+    // 448/449 Object Operational / OperationalReason;
+    // 450..454 Object EffectiveArmor/Firepower/Speed/ROF/WeaponRangeMultiplier;
+    // 455..457 Object AttachEffectActive / AttachEffectCount / AttachEffectRemaining;
+    // 458..460 Object InvulnerabilityKind / ForceShieldActive / IronCurtainActive;
+    // 461..465 Object Prone / Webbed / WebRemaining / FearLevel / Psycho.
+    "RadiationLevel", "RadiationExposed", "VisibleGasCloud", "GasDensity",
+    "BerserkActive", "BerserkRemaining", "TemporalTargeted", "TemporalWarpRemaining",
+    "EmpActive", "EmpRemaining", "Operational", "OperationalReason",
+    "EffectiveArmorMultiplier", "EffectiveFirepowerMultiplier", "EffectiveSpeedMultiplier",
+    "EffectiveROFMultiplier", "EffectiveWeaponRangeMultiplier",
+    "AttachEffectActive", "AttachEffectCount", "AttachEffectRemaining",
+    "InvulnerabilityKind", "ForceShieldActive", "IronCurtainActive",
+    "Prone", "Webbed", "WebRemaining", "FearLevel", "Psycho",
 ];
 
 /// The properties only a standard player's seat reads; for every other
@@ -878,7 +897,15 @@ pub fn standard_only_property(name: &str) -> bool {
         | "IncomingShotProjectile" | "IncomingShotHoming"
         | "EligibleFactory" | "WallUpperDamage" | "ForeignYard"
         | "DeployAdmitsAt" | "DeploySiteAdmits"
-        | "SuperTargetAdmits" | "SuperAffected" | "SuperCaptureEligible")
+        | "SuperTargetAdmits" | "SuperAffected" | "SuperCaptureEligible"
+        | "RadiationLevel" | "RadiationExposed" | "VisibleGasCloud" | "GasDensity"
+        | "BerserkActive" | "BerserkRemaining" | "TemporalTargeted" | "TemporalWarpRemaining"
+        | "EmpActive" | "EmpRemaining" | "Operational" | "OperationalReason"
+        | "EffectiveArmorMultiplier" | "EffectiveFirepowerMultiplier"
+        | "EffectiveSpeedMultiplier" | "EffectiveROFMultiplier"
+        | "EffectiveWeaponRangeMultiplier" | "AttachEffectActive" | "AttachEffectCount"
+        | "AttachEffectRemaining" | "InvulnerabilityKind" | "ForceShieldActive"
+        | "IronCurtainActive" | "Prone" | "Webbed" | "WebRemaining" | "FearLevel" | "Psycho")
         || name.starts_with("NativeFactory.")
         || name.starts_with("Factory.") && ([".Exists", ".Generation", ".BalanceOwed",
             ".Suspended", ".OnHold", ".Waiting", ".ProductEntity", ".RunningProduct"].iter().any(|field| name.ends_with(field))

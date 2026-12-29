@@ -7,9 +7,11 @@ use vera20k_wasm_ext_abi::triggers::{
     EVENT_TRANSPORT_EXITED,
 };
 
+use super::ModuleSource;
 use super::cell_ref;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::houses::Houses;
+use crate::sim::ext_state::claims::DomainClaims;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::trigger_runtime::{StockClass, StockInput, TriggerRuntime, stock_class};
 use crate::sim::world::{CallFollowUp, CallFollowUps, Simulation};
@@ -536,6 +538,7 @@ pub(crate) fn raise_module_super_weapon_launched(
     interner: &StringInterner,
     houses: &Houses,
     triggers: &TriggerRuntime,
+    claims: &DomainClaims,
     rules: &RuleSet,
     owner: InternedId,
     sw_type: InternedId,
@@ -553,10 +556,28 @@ pub(crate) fn raise_module_super_weapon_launched(
         .module_triggers()
         .global(EVENT_SUPER_WEAPON_LAUNCHED)
     {
+        // Target-cell knowledge is own-house only for every bot (both
+        // StandardPlayer and Compatibility): a foreign launch never carries a
+        // target cell in the offer, so redaction happens before any filter or
+        // module callback. Map/Mod/mod-layer modules have no own house.
+        let keep_cell = triggers
+            .module_triggers()
+            .get(handle)
+            .map(|trigger| trigger.source())
+            .is_some_and(|source| match source {
+                ModuleSource::Bot(seat) => claims
+                    .bot_house(seat)
+                    .is_some_and(|own_house| Some(own_house as u32) == house),
+                _ => false,
+            });
         call_follow_ups.push(CallFollowUp::ModuleOffer {
             handle,
             holder: 0,
-            offer: ModuleOffer::SuperWeaponLaunched { id, cell, house },
+            offer: ModuleOffer::SuperWeaponLaunched {
+                id,
+                cell: keep_cell.then_some(cell),
+                house,
+            },
         });
     }
 }
@@ -584,7 +605,7 @@ pub enum ModuleOffer {
     /// (`raise_module_super_weapon_launched`).
     SuperWeaponLaunched {
         id: i32,
-        cell: (u16, u16),
+        cell: Option<(u16, u16)>,
         house: Option<u32>,
     },
 }
@@ -607,7 +628,7 @@ impl ModuleOffer {
             },
             Self::SuperWeaponLaunched { id, cell, house } => ModuleEvent {
                 id,
-                cell: Some(cell),
+                cell,
                 house,
                 ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
             },

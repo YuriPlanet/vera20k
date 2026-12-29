@@ -440,6 +440,13 @@ impl Host<'_, '_> {
             ),
             ("Repeat", None) => (trigger.repeat() as i64, Status::Ok),
             ("House" | "Repeat", Some(_)) => (0, Status::Refused),
+            // ACL_RESTRICTED: `MapId` is the stock map trigger ID, not a
+            // module trigger field. Map trigger definitions are simulation-
+            // private and have no module handle; tags have no handles yet
+            // (RFC References). Refuse without inventing a map ID. The
+            // StandardPlayer seat never reaches this handler (module handles
+            // are Gone) and ClientView hides sim-only trigger handles.
+            ("MapId", _) => (0, Status::Refused),
             _ => (0, Status::Unsupported),
         })
     }

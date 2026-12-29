@@ -57,6 +57,16 @@ impl Reader<'_> {
             "Type" => type_ref(NAME_SUPER_WEAPON, index as u32),
             "Owner" => house_ref(house),
             "Ready" => i64::from(ready),
+            // RFC 7.9 marks `RechargeTime` write-only (stock action 132);
+            // the Host still exposes the current effective recharge time in
+            // frames for own-super reads (`SuperClass::GetRechargeTime`):
+            // custom `+0x24` when set, else the type RechargeTime=.
+            "RechargeTime" => {
+                let Some(sw) = self.rules.super_weapon(type_name) else {
+                    return (0, Status::NotFound);
+                };
+                i64::from(instance.recharge_time(sw))
+            }
             "ChargePercent" if ready => 100,
             "ChargePercent" if !instance.is_active() => 0,
             "ChargePercent" => {

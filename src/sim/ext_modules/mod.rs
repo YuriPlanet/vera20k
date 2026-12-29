@@ -1338,7 +1338,8 @@ impl SimHost for Host<'_, '_> {
             let public_text = if matches!(
                 decoded,
                 Some(Ref::Type { .. }) | Some(Ref::Global)
-            ) {
+            ) || (matches!(decoded, Some(Ref::House(_))) && name == "Name")
+            {
                 self.reader().property_text(decoded.expect("matched Some above"), name)?
             } else {
                 None
@@ -1782,6 +1783,10 @@ const READABLE: &[&str] = &[
     "LowPower",
     "IsDefeated",
     "IsHuman",
+    "Side",
+    "IsCivilian",
+    "Kills",
+    "Losses",
     "Rank",
     "Mission",
     "Ammo",
@@ -1886,6 +1891,7 @@ const READABLE: &[&str] = &[
     // Superweapons (supers.rs).
     "Ready",
     "ChargePercent",
+    "RechargeTime",
     // Types and rules (props.rs).
     "Soylent",
     "Speed",
@@ -1913,6 +1919,9 @@ const READABLE: &[&str] = &[
     "Conventional",
     "Rocker",
     "InfDeath",
+    "Inaccurate",
+    "Arcing",
+    "Shadow",
     // Globals (cells.rs).
     "Difficulty",
     "MissionTimer",
@@ -1956,6 +1965,13 @@ const READABLE: &[&str] = &[
 
 /// Appendix 7.2's modifiable properties: `PROPERTIES` from the first to the
 /// last name.
+// All appendix 7.2 names in this range are recognized for `modify`, but only
+// `Stat::wired_property` entries have a Host handler. Seven legacy names are
+// intentionally unwired and return Unsupported for both get and modify until
+// their native owners exist: TargetPriorityMultiplier (44),
+// DamageReceivedExtra (47), ReflectDamagePercent (48), RevengeWeapon (49),
+// PenetratesForceShield (60), LaserTrailType (64), PowerOutage (65). They are
+// not in READABLE and `has_kind(TABLE_PROPERTY)` is false for them.
 const MODIFIABLE: (&str, &str) = ("ArmorMultiplier", "PowerOutage");
 
 fn property_id_range((first, last): (&str, &str)) -> std::ops::RangeInclusive<i32> {
@@ -2176,6 +2192,20 @@ impl Reader<'_> {
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
             "Index" => index as i64,
+            "Side" => i64::from(house.side_index()),
+            // Native `HouseTypeClass` side equals the `Civilian` side:
+            // `house_type_is_civilian` keeps the country lookup separate
+            // from `HouseState::side_index` (which has display fallbacks).
+            "IsCivilian" => i64::from(crate::sim::world::house_type_is_civilian(
+                self.interner,
+                self.houses,
+                id,
+                self.rules,
+            )),
+            // Score-screen totals: units + buildings killed/lost. Own-only
+            // through the seat/client gates; never a foreign house read.
+            "Kills" => i64::from(house.kills()),
+            "Losses" => i64::from(house.losses()),
             "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),
             "PowerDrain" => i64::from(drain),

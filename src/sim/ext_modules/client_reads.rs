@@ -663,6 +663,17 @@ fn read_gated(
     let me = view.me();
     Ok(match target {
         Ref::Object(id) => {
+            // ACL_RESTRICTED old ABI properties: MapId (Trigger/Tag) and
+            // Script/Cursor/Succeeded/MemberCount (Team) are simulation-only
+            // (RFC 7.9 client access sim; teams and tags have no handles yet,
+            // RFC References). Client modules never receive these handles;
+            // refuse uniformly without consulting trigger/modifier stores.
+            if matches!(
+                name,
+                "MapId" | "Script" | "Cursor" | "Succeeded" | "MemberCount"
+            ) {
+                return Ok(HIDDEN);
+            }
             if let Some((entity, status)) = sim.entities().get_with_status(id) {
                 return object_read(view, entity, status, reference, prop, name, at);
             }

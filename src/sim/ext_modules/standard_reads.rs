@@ -370,6 +370,19 @@ impl<'a> StandardSeatView<'a> {
         let sim = self.sim;
         Ok(match target {
             Ref::Object(id) => {
+                // ACL_RESTRICTED old ABI properties: MapId is a Trigger/Tag
+                // map ID; Script/Cursor/Succeeded/MemberCount are Team
+                // properties. Teams and tags have no handles yet (RFC
+                // References) and trigger handles are simulation-only. No
+                // standard-seat object reference can name them: answer
+                // HIDDEN (0, Refused) uniformly, before any entity/projectile
+                // lookup or handle-store check, so existence never leaks.
+                if matches!(
+                    name,
+                    "MapId" | "Script" | "Cursor" | "Succeeded" | "MemberCount"
+                ) {
+                    return Ok(HIDDEN);
+                }
                 if let Some((entity, status)) = sim.entities().get_with_status(id) {
                     return self.object_read(entity, status, reference, prop, name, at);
                 }
@@ -608,6 +621,9 @@ impl<'a> StandardSeatView<'a> {
                     && entity.seldom.tether.partner().is_none()
                     && hot.mission().queued()==crate::sim::mission::MissionId::NONE);
             return Ok(clear.map_or((0,Status::NotFound),|clear|(i64::from(clear),Status::Ok)));
+        }
+        if let Some(answer) = self.round31_object_property(entity, status, own, seen, name) {
+            return Ok(answer);
         }
         if name == "OccupiableBuildings" {
             // Append-only GAP_ABI 420: own live, non-limbo, healthy structure
@@ -1337,8 +1353,11 @@ impl<'a> StandardSeatView<'a> {
         if !sim.entities().is_alive(id) || sim.entities().in_limbo(id) {
             return (0, Status::NotFound);
         }
+        if self.rules.ares() || self.rules.ares_form() {
+            return (0, Status::Unsupported);
+        }
         let (x, y) = (entity.position.rx(), entity.position.ry());
-        if !self.cell_in_sight(x, y) {
+        if !self.cell_in_sight(x, y) && !self.psi_nuke_warning_at(x, y) {
             return HIDDEN;
         }
         let (kinds, _) = self.observed_superweapon_strike_at(x, y);
@@ -3837,6 +3856,9 @@ impl<'a> StandardSeatView<'a> {
         let sim = self.sim;
         let house = self.house();
         let id = entity.stable_id();
+        if self.rules.ares() || self.rules.ares_form() {
+            return (0, Status::Unsupported);
+        }
         if entity.category() != EntityCategory::Structure
             || !sim.entities().is_alive(id)
             || sim.entities().in_limbo(id)
@@ -3864,7 +3886,7 @@ impl<'a> StandardSeatView<'a> {
             return (-1, Status::Ok);
         }
         let (x, y) = (entity.position.rx(), entity.position.ry());
-        if !self.cell_in_sight(x, y) {
+        if !self.cell_in_sight(x, y) && !self.psi_nuke_warning_at(x, y) {
             return (-1, Status::Ok);
         }
         let (kinds, _) = self.observed_superweapon_strike_at(x, y);
@@ -4100,7 +4122,7 @@ impl<'a> StandardSeatView<'a> {
                 add(4, cells);
             }
         }
-        if let Some((cell, owner)) = sim.lightning_storm().announced_strike() {
+        for (cell, owner) in sim.lightning_storm().announced_strikes() {
             if hostile(owner)
                 && let Some((cx, cy)) = observed(cell)
                 && (cx, cy) == (x, y)
@@ -4205,7 +4227,7 @@ impl<'a> StandardSeatView<'a> {
                 }
             }
         }
-        if let Some((cell, owner)) = sim.lightning_storm().announced_strike() {
+        for (cell, owner) in sim.lightning_storm().announced_strikes() {
             if hostile(owner) && let Some(cell) = observed(cell) {
                 let cells = (rules.general.lightning_cell_spread / 2).clamp(0, 64)
                     + spread(&rules.general.lightning_warhead)
@@ -4688,6 +4710,289 @@ impl<'a> StandardSeatView<'a> {
     }
 
 
+    /// Round31 append-only semantic state reads (438..465). Returns `None`
+    /// for every other property so the existing dispatch is unchanged.
+    fn round31_object_property(
+        &self,
+        entity: &GameEntity,
+        status: HotStatus,
+        own: bool,
+        seen: Sight,
+        name: &str,
+    ) -> Option<(i64, Status)> {
+        let sim = self.sim;
+        let visible_public = own || matches!(seen, Sight::AsItself);
+        Some(match name {
+            "RadiationExposed" => {
+                if !visible_public { return Some(HIDDEN); }
+                let cell = (entity.position.rx(), entity.position.ry());
+                let level = sim
+                    .radiation()
+                    .damaging_level(cell, self.rules.radiation.level_max);
+                let category = matches!(
+                    entity.category(),
+                    EntityCategory::Infantry | EntityCategory::Unit | EntityCategory::Aircraft
+                ) || (entity.category().is_structure() && self.rules.phobos());
+                (
+                    i64::from(
+                        status.is_active()
+                            && !status.in_limbo()
+                            && category
+                            && level > 0,
+                    ),
+                    Status::Ok,
+                )
+            }
+            "BerserkActive" | "BerserkRemaining" => {
+                if !visible_public { return Some(HIDDEN); }
+                let state = sim.entities().berserk(entity.stable_id());
+                match name {
+                    "BerserkActive" => (i64::from(state.is_active()), Status::Ok),
+                    _ if own => (i64::from(state.timer()), Status::Ok),
+                    _ => return Some(HIDDEN),
+                }
+            }
+            "TemporalTargeted" | "TemporalWarpRemaining" => {
+                if !visible_public { return Some(HIDDEN); }
+                if name == "TemporalWarpRemaining" && !own { return Some(HIDDEN); }
+                let targeted = entity.temporal().is_warped();
+                match name {
+                    "TemporalTargeted" => (i64::from(targeted), Status::Ok),
+                    _ => {
+                        let remaining = entity
+                            .temporal()
+                            .chain_head()
+                            .and_then(|head| sim.entities().get(head))
+                            .and_then(|head| head.temporal().link())
+                            .map(|link| link.warp_remaining())
+                            .or_else(|| entity.temporal().warp_remaining())
+                            .unwrap_or(0);
+                        (i64::from(remaining), Status::Ok)
+                    }
+                }
+            }
+            "EmpActive" | "EmpRemaining" => {
+                if !visible_public { return Some(HIDDEN); }
+                if name == "EmpRemaining" && !own { return Some(HIDDEN); }
+                let remaining = entity.emp_remaining();
+                match name {
+                    "EmpActive" => (i64::from(remaining > 0), Status::Ok),
+                    _ => (i64::from(remaining), Status::Ok),
+                }
+            }
+            "Operational" | "OperationalReason" => {
+                if !visible_public { return Some(HIDDEN); }
+                if name == "OperationalReason" && !own { return Some(HIDDEN); }
+                let structure = entity.category().is_structure();
+                let powered_down = entity
+                    .seldom
+                    .powered_by
+                    .as_ref()
+                    .is_some_and(|source| !source.powered());
+                let offline = status.is_offline();
+                let derelict = structure && entity.building_derelict();
+                let building_offline = structure && !entity.building_online();
+                let toggle_off = structure && entity.ares_toggled_off();
+                let reason: i64 = if powered_down {
+                    2
+                } else if offline {
+                    1
+                } else if derelict {
+                    4
+                } else if building_offline {
+                    if toggle_off { 5 } else { 3 }
+                } else {
+                    0
+                };
+                if name == "Operational" {
+                    (i64::from(reason == 0), Status::Ok)
+                } else {
+                    (reason, Status::Ok)
+                }
+            }
+            "EffectiveArmorMultiplier"
+            | "EffectiveFirepowerMultiplier"
+            | "EffectiveSpeedMultiplier"
+            | "EffectiveROFMultiplier"
+            | "EffectiveWeaponRangeMultiplier" => {
+                if !own { return Some(HIDDEN); }
+                let value = match name {
+                    "EffectiveArmorMultiplier" => {
+                        f64::from_bits(entity.armor_multiplier().bits())
+                            * entity.with_module_modifiers(
+                                crate::sim::ext_state::Stat::Armor,
+                                entity.phobos_armor_multiplier(),
+                            )
+                    }
+                    "EffectiveFirepowerMultiplier" => {
+                        f64::from_bits(entity.firepower_multiplier().bits())
+                            * entity.effect_firepower_multiplier()
+                    }
+                    "EffectiveSpeedMultiplier" => {
+                        f64::from_bits(entity.speed_multiplier().bits())
+                            * entity.effect_speed_multiplier()
+                    }
+                    "EffectiveROFMultiplier" => {
+                        f64::from_bits(entity.attached_rof_multiplier().bits())
+                            * entity.effect_rof_multiplier()
+                            * entity.seldom.crate_multipliers.rof_factor()
+                    }
+                    _ => {
+                        let mut multiplier = entity.seldom.crate_multipliers.range_factor()
+                            * entity.with_module_modifiers(
+                                crate::sim::ext_state::Stat::RangeMultiplier,
+                                1.0,
+                            );
+                        if self.rules.phobos()
+                            && entity.phobos_stat_multipliers().has_range_modifier
+                        {
+                            let effects = self.rules.attach_effect_types().types();
+                            for (_, effect) in
+                                entity.phobos_attach_effects().active_effects(effects)
+                            {
+                                if !effect.has_range_modifier() {
+                                    continue;
+                                }
+                                if !effect.weapon_range_allow_weapons.is_empty()
+                                    || !effect.weapon_range_disallow_weapons.is_empty()
+                                {
+                                    return Some((0, Status::Unsupported));
+                                }
+                                multiplier *= effect.weapon_range_multiplier.max(0.0);
+                            }
+                        }
+                        multiplier
+                    }
+                };
+                if !value.is_finite() {
+                    return Some((0, Status::Unsupported));
+                }
+                ((value * 65536.0).round() as i64, Status::Ok)
+            }
+            "AttachEffectActive" | "AttachEffectCount" | "AttachEffectRemaining" => {
+                if !visible_public { return Some(HIDDEN); }
+                // AttachEffect entries may be purely numeric/no visible animation
+                // and may still be delayed-pending; foreign exact presence is
+                // not legally observable. Keep all three own-only.
+                if !own { return Some(HIDDEN); }
+                let ares = entity.seldom.ares.attach_effects.entries();
+                let phobos = entity.phobos_attach_effects().instances();
+                let count = ares.len() + phobos.len();
+                match name {
+                    "AttachEffectActive" => (i64::from(count > 0), Status::Ok),
+                    "AttachEffectCount" => (i64::try_from(count).unwrap_or(i64::MAX), Status::Ok),
+                    _ => {
+                        let mut shortest: Option<i32> = None;
+                        for remaining in ares
+                            .iter()
+                            .map(|entry| entry.remaining())
+                            .chain(phobos.iter().map(|instance| instance.remaining()))
+                            .filter(|remaining| *remaining > 0)
+                        {
+                            shortest = Some(
+                                shortest.map_or(remaining, |current| current.min(remaining)),
+                            );
+                        }
+                        if let Some(remaining) = shortest {
+                            (i64::from(remaining), Status::Ok)
+                        } else if count > 0 {
+                            (-1, Status::Ok)
+                        } else {
+                            (0, Status::Ok)
+                        }
+                    }
+                }
+            }
+            "InvulnerabilityKind" | "ForceShieldActive" | "IronCurtainActive" => {
+                if !visible_public { return Some(HIDDEN); }
+                let frame = sim.session().binary_frame();
+                let active = crate::sim::superweapon::invulnerability::is_invulnerable(
+                    entity.invulnerability(),
+                    frame,
+                );
+                let kind = if active {
+                    entity.invulnerability().map(|state| state.kind())
+                } else {
+                    None
+                };
+                use crate::sim::superweapon::invulnerability::InvulnKind;
+                match name {
+                    "InvulnerabilityKind" => {
+                        let value = match kind {
+                            Some(InvulnKind::IronCurtain) => 1,
+                            Some(InvulnKind::ForceShield) => 2,
+                            None => 0,
+                        };
+                        (value, Status::Ok)
+                    }
+                    "ForceShieldActive" => (
+                        i64::from(matches!(kind, Some(InvulnKind::ForceShield))),
+                        Status::Ok,
+                    ),
+                    _ => (
+                        i64::from(matches!(kind, Some(InvulnKind::IronCurtain))),
+                        Status::Ok,
+                    ),
+                }
+            }
+            "Prone" | "Webbed" | "WebRemaining" | "FearLevel" | "Psycho" => {
+                if !visible_public { return Some(HIDDEN); }
+                if matches!(name, "WebRemaining" | "FearLevel" | "Psycho") && !own {
+                    return Some(HIDDEN);
+                }
+                let frame = sim.session().binary_frame() as i32;
+                let infantry = entity.infantry.as_ref();
+                match name {
+                    "Prone" => (
+                        i64::from(infantry.is_some_and(|infantry| infantry.is_prone())),
+                        Status::Ok,
+                    ),
+                    "Webbed" => (i64::from(entity.is_webbed(frame)), Status::Ok),
+                    "WebRemaining" => (i64::from(entity.web_remaining(frame)), Status::Ok),
+                    "FearLevel" => (
+                        infantry.map_or(0, |infantry| i64::from(infantry.fear_level())),
+                        Status::Ok,
+                    ),
+                    _ => (
+                        i64::from(infantry.is_some_and(|infantry| infantry.is_psycho())),
+                        Status::Ok,
+                    ),
+                }
+            }
+            _ => return None,
+        })
+    }
+    /// Public psi-detected Nuclear PSIWARN at `(x, y)` (not requiring normal
+    /// cell sight): only unfinished PSIWARN anims admitted by
+    /// `psi_warning_detected_by` for this seat; no hidden source/anim identity
+    /// is returned. Used solely to avoid under-exposing a legally detected
+    /// warning over fog.
+    fn psi_nuke_warning_at(&self, x: u16, y: u16) -> bool {
+        let sim = self.sim;
+        for (_, anim) in sim.anims() {
+            if anim.completed()
+                || !sim
+                    .interner()
+                    .resolve(anim.type_id())
+                    .eq_ignore_ascii_case(crate::rules::effect_asset_catalog::PSI_WARNING_ANIM)
+                || !sim.psi_warning_detected_by(self.house(), anim, self.rules)
+            {
+                continue;
+            }
+            let world = anim.world_coord();
+            let (Ok(ax), Ok(ay)) = (
+                u16::try_from(world.x.div_euclid(256)),
+                u16::try_from(world.y.div_euclid(256)),
+            ) else {
+                continue;
+            };
+            if (ax, ay) == (x, y) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn cell_read(
         &self,
         (x, y): (u16, u16),
@@ -5025,13 +5330,49 @@ impl<'a> StandardSeatView<'a> {
         if !on_map {
             return Ok((0, Status::NotFound));
         }
+        if name == "RadiationLevel" {
+            // Current-visible real-time radiation level (clamped damaging
+            // level); fogged/revealed-only cells HIDDEN, never hidden sites.
+            if !self.cell_in_sight(x, y) {
+                return Ok(HIDDEN);
+            }
+            let level = self
+                .sim
+                .radiation()
+                .damaging_level((x, y), self.rules.radiation.level_max);
+            return Ok((i64::from(level.max(0)), Status::Ok));
+        }
+        if matches!(name, "VisibleGasCloud" | "GasDensity") {
+            // Real live GasCloudSys particles only; fogged/revealed-only
+            // cells are hidden and no particle/source identity is exposed.
+            if !self.cell_in_sight(x, y) {
+                return Ok(HIDDEN);
+            }
+            let density = self
+                .sim
+                .particle_systems()
+                .gas_cloud_density_at(self.rules, x, y);
+            return Ok((
+                if name == "GasDensity" { i64::from(density) } else { i64::from(density > 0) },
+                Status::Ok,
+            ));
+        }
         if matches!(name, "StrikeKind" | "StrikeRadius") {
             // Public stock superweapon warning on a currently visible cell:
             // dynamic strike info is never returned through fog (HIDDEN), and
             // only playfield cells can carry a strike. A visible cell without
             // a warned strike answers 0. Bitmask: 1=Nuclear, 2=Lightning,
             // 4=Dominator; radius is the max radius among strikes at this cell.
-            if !self.cell_in_sight(x, y) {
+            // Ares has no verified safe delayed warning projection here:
+            // report Unsupported (Unknown), never a fabricated 0.
+            if self.rules.ares() || self.rules.ares_form() {
+                return Ok((0, Status::Unsupported));
+            }
+            // Nuclear PSIWARN detected by this seat's psychic sensors is a
+            // legal public warning even over fog (only the warning cell is
+            // exposed, never the hidden launch source). Dominator/Lightning
+            // still require normal current sight in observed_*().
+            if !self.cell_in_sight(x, y) && !self.psi_nuke_warning_at(x, y) {
                 return Ok(HIDDEN);
             }
             let in_playfield = match self.sim.playfield_bounds() {
