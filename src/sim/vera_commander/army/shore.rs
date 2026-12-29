@@ -1,18 +1,25 @@
-//! A surface ship without a free dock can meet a repair vehicle on shore.
+//! Match a damaged surface ship to a home mechanic on a reachable shore.
 use super::*;
 pub(super) const APPROACH: u8 = 19;
 type Cell = (u16, u16);
+// Bound the search by the drive from this crew, including at expansions.
+pub(super) const COAST: i32 = 36;
 
-// Use cardinal neighbours. A diagonal already exceeds a one-cell weapon.
+// Check diagonal neighbors in leptons before accepting them.
 fn meeting(
     ship: Cell,
     mechanic: Cell,
+    range: i32,
     water: impl Fn(Cell, Cell) -> bool,
     road: impl Fn(Cell) -> bool,
 ) -> Option<(Cell, Cell)> {
     let mut best = None;
-    for dy in -10i16..=10 {
-        for dx in -10i16..=10 {
+    const BANKS: [(i16, i16); 8] = [(1,0), (-1,0), (0,1), (0,-1), (1,1), (1,-1), (-1,1), (-1,-1)];
+    if range < 256 { return None; }
+    let count = if i64::from(range).pow(2) >= 2 * 256 * 256 { 8 } else { 4 };
+    let span = COAST as i16;
+    for dy in -span..=span {
+        for dx in -span..=span {
             let (Some(x), Some(y)) = (
                 mechanic.0.checked_add_signed(dx),
                 mechanic.1.checked_add_signed(dy),
@@ -20,10 +27,10 @@ fn meeting(
                 continue;
             };
             let land = (x, y);
-            if !road(land) {
+            if distance_sq(mechanic, land) > COAST * COAST || !road(land) {
                 continue;
             }
-            for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for &(a,b) in &BANKS[..count] {
                 let (Some(i), Some(j)) = (x.checked_add_signed(a), y.checked_add_signed(b)) else {
                     continue;
                 };
@@ -41,6 +48,7 @@ fn meeting(
 
 pub(super) fn rendezvous(
     sim: &Simulation,
+    rules: &RuleSet,
     profiles: &Profiles,
     ship: &Own,
     mechanic: &Own,
@@ -52,9 +60,14 @@ pub(super) fn rendezvous(
     if sea.zone() != MovementZone::Water || mechanic.on_bridge {
         return None;
     }
+    let kit = fighting_profile(profiles, mechanic)?;
+    let range = recovery::weapon_between(sim, rules, mechanic.id, ship.id)
+        .filter(|w| w.damage < 0 && w.range_leptons >= 0)
+        .map_or_else(|| kit.repair_range.saturating_mul(256), |w| w.range_leptons);
     meeting(
         ship.cell,
         mechanic.cell,
+        range,
         |cell, bank| reach_at(sim, MovementZone::Water, cell) == Some(sea) && safe(cell, bank),
         |cell| {
             reach_at(sim, road.zone(), cell) == Some(road)
@@ -66,14 +79,18 @@ pub(super) fn rendezvous(
 #[cfg(all(test, tests_sim_commander))]
 #[test]
 fn requires_adjacent_reachable_land_and_water() {
+    let diagonal = |range| meeting((40, 30), (12, 12), range,
+        |c, _| c == (31, 21), |c| c == (30, 20));
+    assert_eq!(diagonal(256), None);
+    assert_eq!(diagonal(460), Some(((31, 21), (30, 20))));
     let coast = |c: Cell, _: Cell| c.0 == 20;
     assert_eq!(
-        meeting((20, 12), (18, 12), coast, |c| c.0 < 20),
+        meeting((20, 12), (18, 12), 256, coast, |c| c.0 < 20),
         Some(((20, 12), (19, 12)))
     );
-    assert_eq!(meeting((20, 12), (18, 12), coast, |c| c.0 < 19), None);
+    assert_eq!(meeting((20, 12), (18, 12), 256, coast, |c| c.0 < 19), None);
     assert_eq!(
-        meeting((20, 12), (18, 12), |c, _| c == (20, 12), |c| c == (19, 12)),
+        meeting((20, 12), (18, 12), 256, |c, _| c == (20, 12), |c| c == (19, 12)),
         Some(((20, 12), (19, 12)))
     );
 }
@@ -119,6 +136,28 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
     let mut first = Orders::new(view.owner, 60, 60);
     super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut first);
     assert_eq!(state.orders[&80].kind, APPROACH);
+    // The only coastline is more than ten cells from this crew.
+    // Its own move to the bank must not block the next service pass.
+    let mut travel = huts_view(90, view.own.clone(), vec![]);
+    travel.own[1].cell = (19, 24);
+    let mut trip = ArmyState::default();
+    let mut destination = None;
+    // A remote crew can start and finish even if a new base shifts
+    // the center to the far side of the map between passes.
+    for frame in [90, 120] {
+        travel.base_center = if frame == 90 { (63, 62) } else { (2, 60) };
+        travel.frame = frame;
+        let mut work = Orders::new(travel.owner, u64::from(frame), frame);
+        work.start_tasks(&mut trip, &travel, false);
+        let held = work.during(Duty::Service, |orders|
+            super::recovery::pull_back(&sim, rules, &travel, &profiles, &mut trip, orders));
+        work.finish_tasks(&mut trip, &mut Vec::new());
+        assert_eq!(held, BTreeSet::from([80, 81]));
+        let pair = (trip.repair_queue[&80], trip.orders[&81].target);
+        assert_eq!(pair.0.0, 81);
+        assert_eq!(*destination.get_or_insert(pair), pair);
+        travel.own[1].mission = Some(MissionType::Move);
+    }
     // A second pair arriving together must use a different shoreline slot.
     let mut two = huts_view(90, view.own.clone(), vec![]);
     let mut second_ship = two.own[0].clone();
@@ -198,6 +237,8 @@ fn a_free_shore_pair_precedes_a_reachable_paid_yard_and_scales_with_damage() {
     for id in 82..86 {v.own.push(Own{id,..ship.clone()});}
     assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,2);
     assert!(!repair_need(&v, &profiles, &tuning, &ArmyState::default()).unwrap().unstaffed);
+    v.base_center = (1,1);
+    assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,2);
     v.own[2].cell = (1,1);
     assert!(repair_need(&v, &profiles, &tuning, &ArmyState::default()).unwrap().unstaffed);
     assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,3);

@@ -5129,6 +5129,15 @@ pub(crate) fn repair_need(
     let (carrier, _, kit) = profiles.repair_kit()?;
     let mut value: i64 = 0;
     let mut have: i64 = 0;
+    // Budget for patients at any production or service site. A crew
+    // dispatched to the shore still counts against its local demand.
+    let sites: Vec<_> = view.own.iter().filter(|b| b.kind.building()
+        && profiles.get(b.type_id).is_some_and(|p| p.factory.is_some()
+            || p.construction_yard || p.repairs)).map(|b| b.cell).collect();
+    let near_site = |unit: &Own, radius: i32| {
+        let near = |&cell: &(u16, u16)| distance_sq(unit.cell, cell) <= radius * radius;
+        if sites.is_empty() { near(&view.base_center) } else { sites.iter().any(near) }
+    };
     let mut patients = 0_i64;
     let mut local = 0_i64;
     for unit in view.army() {
@@ -5143,16 +5152,18 @@ pub(crate) fn repair_need(
                 && !out_with_attack(state, unit.id))
             {
                 have += 1;
-                local += i64::from(recovery::home_crew(view, state, unit));
+                local += i64::from(recovery::home_crew(view, state, unit)
+                    && (near_site(unit, shore::COAST)
+                        || state.repair_queue.values().any(|q| q.0 == unit.id)));
             }
         } else if kit.repair[profile.armor] > 0 {
             let surface = tuning.next_gen && unit.kind == Kind::Naval && !profile.underwater
-                && kit.repair_range >= 1 && distance_sq(unit.cell, view.base_center) <= 36 * 36;
+                && kit.repair_range >= 1 && near_site(unit, shore::COAST);
             if unit.kind == Kind::Vehicle {
                 value += i64::from(profile.cost);
             }
             if tuning.next_gen
-                && (surface || unit.kind == Kind::Vehicle && distance_sq(unit.cell, view.base_center) <= 26 * 26)
+                && (surface || unit.kind == Kind::Vehicle && near_site(unit, 26))
                 && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
             {
                 patients += 1;
@@ -5165,7 +5176,7 @@ pub(crate) fn repair_need(
             && view.unit(id).is_some_and(|r| profiles.repairs_in(carrier, r.type_id))
         {
             have += 1;
-            local += i64::from(distance_sq(car.cell,view.base_center) <= 26 * 26);
+            local += i64::from(near_site(car, shore::COAST));
         }
     }
     // Budget for one active repair and one waiting patient per crew.

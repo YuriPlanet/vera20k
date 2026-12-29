@@ -23,9 +23,13 @@ fn same_station(own: Option<&LastOrder>, peer: Option<&LastOrder>) -> bool {
     })
 }
 
-fn sortie_order(order: &LastOrder, frame: u32) -> bool {
-    matches!(order.kind, ATTACK | ATTACK_MOVE | INTERCEPT | WAIT_FOR_FLEET)
-        && frame.saturating_sub(order.frame) <= 300
+// Auto-fire can continue long after the command that sent the fleet out.
+// The engine records the actual shot in the same frame clock as the view.
+fn recent_sortie(order: Option<&LastOrder>, last_fire: Option<i64>, frame: u32) -> bool {
+    let recent = |at: u32| frame.wrapping_sub(at) <= 300;
+    order.is_some_and(|o| matches!(o.kind, ATTACK | ATTACK_MOVE | INTERCEPT | WAIT_FOR_FLEET)
+        && recent(o.frame))
+        || last_fire.and_then(|f| u32::try_from(f).ok()).is_some_and(recent)
 }
 
 // A ship crossing its own port or pausing offshore after a kill is
@@ -48,7 +52,7 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
 }
 
 // A shore launcher may outrange the weapon that actually engages a ship.
-fn weapon_between<'a>(sim: &Simulation, rules: &'a RuleSet, attacker: u64, target: u64)
+pub(super) fn weapon_between<'a>(sim: &Simulation, rules: &'a RuleSet, attacker: u64, target: u64)
     -> Option<&'a crate::rules::weapon_type::WeaponType> {
     use crate::sim::combat::{TargetKind, combat_weapon};
     let ent = sim.entities().get(attacker)?;
@@ -158,7 +162,8 @@ fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -
 
 pub(in super::super) fn home_crew(view: &View, state: &ArmyState, m: &Own) -> bool {
     m.kind == Kind::Vehicle && !m.in_team && !m.docked
-        && distance_sq(m.cell, view.base_center) <= 26 * 26
+        && matches!(state.tasks.get(&m.id).map(|t| t.duty),
+            None | Some(Duty::Service | Duty::Guard | Duty::Rally))
         && !out_with_attack(state, m.id)
         && !insertion::reserved(state, m.id)
         && !tech_rides::committed_to_trip(view, state, m)
@@ -285,7 +290,7 @@ pub(super) fn pull_back(
     // A freshly disconnected vehicle can spend a tick changing mission
     // before it can move. Keep the pad closed until it actually clears.
     let mut failed_entries = BTreeMap::new();
-    let mut meeting_cells = BTreeSet::new();
+    let mut meeting_cells = BTreeMap::new();
     for u in view.army().filter(|u| matches!(u.kind, Kind::Vehicle | Kind::Naval)) {
         if let Some(&(id, next)) = waiting_pads.get(&u.cell)
             && next != u.id
@@ -297,7 +302,7 @@ pub(super) fn pull_back(
             && !state.repair_queue.contains_key(&u.id)
             && orders.duty_of(state, u.id) == Some(Duty::Service)
         {
-            meeting_cells.insert(decode_cell_key(o.target));
+            meeting_cells.insert(decode_cell_key(o.target), u.id);
         }
     }
     // A vehicle can stop short of the pad and go on guard while both
@@ -382,7 +387,7 @@ pub(super) fn pull_back(
         } else {
             let reach = reach_of(sim, profiles, u);
             let Some(at) = waiting_cell(bay.cell, u.cell, None, None, |at| {
-                at != u.cell && !meeting_cells.contains(&at)
+                at != u.cell && !meeting_cells.contains_key(&at)
                     && !state.repair_queue.values().any(|q| q.2 == at)
                     && reach.is_none_or(|r| reaches(sim, r, at, 0))
                     && !orders.blocks_ground_cell(at, false)
@@ -396,7 +401,7 @@ pub(super) fn pull_back(
         if orders.reserve(u.id, Duty::Service) {
             if kind == MOVE {
                 let at = decode_cell_key(target);
-                meeting_cells.insert(at);
+                meeting_cells.insert(at, u.id);
                 // Enter can end on a corner of the right cell, outside
                 // the repair radius. Save the exit as a waiting spot so
                 // a free mechanic or another bay can take over.
@@ -506,11 +511,12 @@ pub(super) fn pull_back(
             trips.insert(u.id, bay.id);
         }
     }
+    // Duty decides who may help. Route, risk and travel are evaluated
+    // for each patient, independent of changes to the base centroid.
     let mechanics: Vec<_> = view.army().filter_map(|unit| {
         let kit = fighting_profile(profiles, unit)?;
-        (kit.repairs() && home_mechanic(view, state, orders, unit) && !trips.contains_key(&unit.id)
-            && !queue.contains_key(&unit.id)
-            && !orders.held(unit.id) && orders.available_for(unit.id, Duty::Service)
+        (kit.repairs() && home_mechanic(view, state, orders, unit)
+            && !trips.contains_key(&unit.id) && !queue.contains_key(&unit.id)
             && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
     // Finish a safe repair in progress. Otherwise every restored hit point
@@ -609,7 +615,11 @@ pub(super) fn pull_back(
                 && (!naval || !p.underwater) && distance_sq(m.cell, u.cell) <= 64 * 64));
         let interrupted = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER
             && bays.iter().any(|(b, sea, _)| *sea == naval && b.id == o.target));
+        // Area guards can keep a live attack target while their aircraft
+        // are out, even if the target is no longer in the contact list.
         let engaged = u.mission == Some(MissionType::Attack)
+            || (naval && sim.entities().attack_target_of(u.id)
+                .and_then(|t| t.object_id()).is_some_and(|id| sim.entities().is_alive(id)))
             || (naval
                 && state.naval_target.is_some()
                 && state
@@ -623,7 +633,11 @@ pub(super) fn pull_back(
         let committed = if naval {
             let home = distance_sq(u.cell,view.base_center) <= 18*18
                 || bays.iter().any(|(b,sea,_)| *sea && distance_sq(u.cell,b.cell)<=12*12);
-            let recent = state.orders.get(&u.id).is_some_and(|o| sortie_order(o, view.frame));
+            let recent = recent_sortie(
+                state.orders.get(&u.id),
+                sim.entities().last_fire_frame(u.id).map(|f| f.frame()),
+                view.frame,
+            );
             let near = view.contacts().any(|e| e.kind == Kind::Naval && !e.invulnerable
                 && distance_sq(u.cell,e.cell) <= 14*14
                 && profiles.get(e.type_id).is_some_and(|enemy|
@@ -778,8 +792,8 @@ pub(super) fn pull_back(
                 }
                 if naval {
                     if p.underwater || kit.repair_range < 1 || !orders.held(m.id) { return None; }
-                    shore::rendezvous(sim, profiles, u, m, orders, |sea, land| {
-                        distance_sq(land, view.base_center) <= 26 * 26 && fire(sea, p) == 0 && fire(land, kit) == 0
+                    shore::rendezvous(sim, rules, profiles, u, m, orders, |sea, land| {
+                        fire(sea, p) == 0 && fire(land, kit) == 0
                     })?;
                 } else if !reachable(m.cell) {
                     return None;
@@ -822,27 +836,32 @@ pub(super) fn pull_back(
                     && distance_sq(m.cell, u.cell) <= 64 * 64
             }).filter_map(|&(m, kit)| {
                 let (sea, land) = super::shore::rendezvous(
-                    sim, profiles, u, m, orders,
+                    sim, rules, profiles, u, m, orders,
                     |sea, bank| {
                         let available = |cell: (u16, u16), id| {
-                            !meeting_cells.contains(&cell)
+                            // A mechanic moving to this bank already owns its destination.
+                            meeting_cells.get(&cell).is_none_or(|&owner| owner == id)
                                 && sim.occupancy().get(cell.0, cell.1).is_none_or(|occ| {
                                     occ.iter_layer(MovementLayer::Ground).all(|o| o.entity_id == id)
                                 })
                         };
-                        distance_sq(bank, view.base_center) <= 26 * 26 && available(sea, u.id) && available(bank, m.id)
+                        available(sea, u.id) && available(bank, m.id)
                             && fire(sea, p) == 0 && fire(bank, kit) == 0
                     },
                 )?;
                 if !prefer_mobile(distance_sq(u.cell,sea),
                     bay.map(|(b,_,_)| distance_sq(b.cell,u.cell)), quiet) {return None;}
                 Some((m, sea, land))
-            }).min_by_key(|(m, sea, _)| (distance_sq(u.cell, *sea), m.id));
+            }).min_by_key(|(m, sea, _)| (
+                waiting.is_none_or(|q| q.0 != m.id),
+                distance_sq(u.cell, *sea),
+                m.id,
+            ));
             if let Some((m, sea, land)) = pair {
                 state.repair_queue.insert(u.id, (m.id, waiting.map_or(view.frame, |q| q.1), sea));
                 *loads.entry(m.id).or_default() += 1;
-                meeting_cells.insert(sea);
-                meeting_cells.insert(land);
+                meeting_cells.insert(sea, u.id);
+                meeting_cells.insert(land, m.id);
                 if u.cell != sea {
                     orders.shore_move(state, u, sea);
                 } else if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
@@ -899,7 +918,7 @@ pub(super) fn pull_back(
                 .filter_map(|(dx, dy)| {
                     Some((m.cell.0.checked_add_signed(dx)?, m.cell.1.checked_add_signed(dy)?))
                 })
-                .filter(|&at| at != u.cell && !meeting_cells.contains(&at)
+                .filter(|&at| at != u.cell && !meeting_cells.contains_key(&at)
                     && !orders.blocks_ground_cell(at, false)
                     && reaches(sim, reach, at, 0)
                     && sim.occupancy().get(at.0, at.1).is_none_or(|occ| {
@@ -920,7 +939,7 @@ pub(super) fn pull_back(
                         p.rate_vs(enemy)>0 || enemy.rate_vs(p)>0))
                     .min_by_key(|e| (distance_sq(b.cell,e.cell), e.id)).map(|e| e.cell),
                 |at| {
-                !meeting_cells.contains(&at) && reaches(sim,r,at,0)
+                !meeting_cells.contains_key(&at) && reaches(sim,r,at,0)
                     && (at == u.cell || (!orders.blocks_ground_cell(at,false)
                         && sim.occupancy().get(at.0,at.1).is_none_or(|occ|
                             occ.iter_layer(MovementLayer::Ground).next().is_none())))
@@ -936,7 +955,7 @@ pub(super) fn pull_back(
             orders.protect_patient(u.id);
             *loads.entry(m.id).or_default() += 1;
             if let Some(cell) = approach {
-                meeting_cells.insert(cell);
+                meeting_cells.insert(cell, u.id);
                 // A single moving endpoint prevents both parties from
                 // chasing each other. Stop an old march or repair pursuit.
                 if m.mission == Some(MissionType::AreaGuard) {
@@ -956,7 +975,7 @@ pub(super) fn pull_back(
                 // will reach the patient. Retain the place until healed.
                 if let Some(place) = waiting.filter(|q| q.0 == m.id) {
                     state.repair_queue.insert(u.id, place);
-                    meeting_cells.insert(place.2);
+                    meeting_cells.insert(place.2, u.id);
                 }
                 orders.issue_attack(state, &[m], u.id);
             }
@@ -968,7 +987,7 @@ pub(super) fn pull_back(
             used.insert(b.id);
         } else if let Some((b,at)) = waiting_spot {
             *loads.entry(b.id).or_default() += 1;
-            meeting_cells.insert(at);
+            meeting_cells.insert(at, u.id);
             state.repair_queue.insert(u.id,(b.id,waiting.map_or(view.frame, |q| q.1),at));
             orders.protect_patient(u.id);
             orders.reserve(u.id, Duty::Service);
@@ -1075,7 +1094,7 @@ fn home_service_excludes_tactical_and_infiltration_carriers() {
     assert!(!home_mechanic(&view, &state, &orders, &car));
     car.in_team = false;
     car.cell = (80, 80);
-    assert!(!home_mechanic(&view, &state, &orders, &car));
+    assert!(home_mechanic(&view, &state, &orders, &car));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1087,7 +1106,11 @@ fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
     assert!(!same_station(Some(&station), Some(&LastOrder { kind: ENTER, ..peer })));
     assert!(!same_station(Some(&station), Some(&LastOrder { target: cell_key((40, 20)), ..peer })));
     assert!(!same_station(Some(&station), None));
-    let rest = |home, frame| !on_sortie(home, sortie_order(&station, frame), false, false);
+    assert!(recent_sortie(Some(&station), Some(370), 391));
+    assert!(recent_sortie(None, Some(370), 670));
+    assert!(!recent_sortie(None, Some(370), 671));
+    assert!(!recent_sortie(None, Some(-100), 10));
+    let rest = |home, frame| !on_sortie(home, recent_sortie(Some(&station), None, frame), false, false);
     assert!(!needs_service(950, 1200, 0, rest(false, 150), true));
     assert!(needs_service(400, 1200, 0, rest(false, 150), true));
     assert!(!needs_service(950, 1200, 0, rest(true, 150), true));
