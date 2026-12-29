@@ -1931,6 +1931,9 @@ fn tick_entry_arrival(sim: &mut Simulation, rules: &RuleSet) {
 mod gunner_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
+mod rider_marker_tests;
+
+#[cfg(all(test, tests_sim_p_s))]
 mod allegiance_tests;
 
 #[cfg(all(test, tests_sim_p_s))]

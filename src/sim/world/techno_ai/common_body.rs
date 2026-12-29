@@ -2316,6 +2316,8 @@ fn behind_indicator_type<'r>(
 ) -> Option<&'r str> {
     if entity.behind_anim().is_some()
         || screen_visual_character(interner, session, fog, alliances, entity, rules) != 0
+        || (rules.open_topped_riders_show_no_marker()
+            && entity.passenger_role().in_open_transport())
     {
         return None;
     }

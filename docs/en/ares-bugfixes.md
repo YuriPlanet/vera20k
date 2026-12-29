@@ -102,7 +102,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x6E20D8` | `1005D150` | DestroyAttached passes over a receiver that survives instead of looping | ported: `trigger_runtime` action 32 (covered by `destroy_attached_*` tests) |
 | `0x6F661D` | `1005D280` | Last health pip red for a dead building | presentation |
 | `0x6F7561` | `1005C450` | InRange's planar arm for an Aircraft firer (vanilla tested AircraftType) | ported: `in_range::direct_reaches` |
-| `0x6FA2C7` | `1005D330` | Riders of an open-topped transport not drawn behind anims | presentation |
+| `0x6FA2C7` | `1005D330` | Riders of an open-topped transport not drawn behind anims | presentation; in a CnCNet recording they have no `Behind=` animation |
 | `0x6FC339` | `1005D200` | A Temporal shot from a Gunner OpenTopped transport needs its own TemporalImUsing | ported: `fire_error` T22 (no test: needs a fire-query fixture) |
 | `0x6FCA30` | `1005D2B0` | DecloakToFire: a passenger of a cloaked transport answers CLOAKED | ported: `fire_error` T48 (no test) |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) keeps CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |

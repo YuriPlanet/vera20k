@@ -79,7 +79,7 @@ Buffer 钩子通过 ParseList（`1005B340` 及其实例化）读取规则里的�
 | `0x6E20D8` | `1005D150` | DestroyAttached 遇到存活的接收者会跳过，而不是继续循环 | 已移植：`trigger_runtime` 动作 32（由 `destroy_attached_*` 测试覆盖） |
 | `0x6F661D` | `1005D280` | 已死建筑的最后一格血条显示红色 | 表现层 |
 | `0x6F7561` | `1005C450` | InRange 对飞机发射者的平面分支（原版测的是 AircraftType） | 已移植：`in_range::direct_reaches` |
-| `0x6FA2C7` | `1005D330` | 敞篷运输载具的乘员不再画在动画之后 | 表现层 |
+| `0x6FA2C7` | `1005D330` | 敞篷运输载具的乘员不再画在动画之后 | 表现层；在 CnCNet 录像里他们没有 `Behind=` 动画 |
 | `0x6FC339` | `1005D200` | 来自 Gunner OpenTopped 运输载具的 Temporal 射击需要自己的 TemporalImUsing | 已移植：`fire_error` T22（无测试：需要火力查询夹具） |
 | `0x6FCA30` | `1005D2B0` | DecloakToFire：隐形运输载具的乘客回答 CLOAKED | 已移植：`fire_error` T48（无测试） |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) 保留 CurrentBurstIndex | 已移植：`concrete_effects::represented_assign_target_admitted` |

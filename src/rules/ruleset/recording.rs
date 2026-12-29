@@ -426,6 +426,13 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether the passengers of an open-topped vehicle hidden behind a
+    /// building show no marker (`[General] Behind=`) of their own beside the
+    /// vehicle's, as Ares has it (hook at `0x006FA2C7`).
+    pub fn open_topped_riders_show_no_marker(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester
