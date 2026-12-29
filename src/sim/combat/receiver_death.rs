@@ -138,15 +138,20 @@ pub(crate) fn handle_death(
             // `0x00702050..0x00702065`: the death arm first frees a master's
             // slaves to the killing hit's source (FreeSlaves, no house).
             if callbacks_enabled(&world.receiver_fixture) {
-                let killer = damage_events
+                let fatal = damage_events
                     .iter()
-                    .rfind(|event| event.target_id == dead_id)
+                    .rfind(|event| event.target_id == dead_id);
+                let killer = fatal
                     .map(|event| event.attacker_id)
                     .filter(|&attacker| attacker != RAD_NO_ATTACKER);
+                // FreeSlaves asks the house only without a killer.
+                let house = fatal
+                    .filter(|_| rules.credits_freed_slaves())
+                    .and_then(|event| event.source_house);
                 world.free_slaves(
                     dead_id,
                     killer,
-                    None,
+                    house,
                     rules,
                     overlay_registry,
                     run.effects(),
