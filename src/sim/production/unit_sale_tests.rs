@@ -72,3 +72,65 @@ fn a_unit_on_a_depot_can_be_sold_within_0x80_leptons_of_its_dock() {
         );
     }
 }
+
+/// A SELL order for a tank that stands on the depot but no longer at its dock,
+/// or that the depot let go: the original sells it. With the 9.5.4 client the
+/// order asks the tank again.
+#[test]
+fn a_recorded_sell_order_asks_the_unit_again_with_the_new_client() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        for (dx, contact) in [(-0x7F, true), (-0x80, true), (0, false)] {
+            let (mut sim, mut rules, tank) = scene("UnitRepair=yes", "", "", dx);
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            if !contact {
+                let depot = sim.substrate.entities.get(tank).unwrap();
+                let depot = depot.seldom.radio_contacts.slot(0).unwrap();
+                let unit = sim.substrate.entities.get_mut(tank).unwrap();
+                unit.seldom.radio_contacts.remove(depot);
+            }
+            let sell = crate::sim::command::Command::SellBuilding { entity_id: tank };
+            let sold = sim.apply_command("Americans", &sell, Some(&rules));
+            let at_dock = contact && dx > -0x80;
+            assert_eq!(
+                sold,
+                at_dock || client != Some(V9_5_4),
+                "{client:?} {dx} {contact}"
+            );
+        }
+    }
+}
+
+/// The type tests of the order: the original and the 9.5.3 client ask only for
+/// a building in the tank's cell. VERA and the 9.5.4 client ask whether the
+/// building sells units and whether the tank may be sold.
+#[test]
+fn a_recorded_sell_order_asks_no_type_with_the_old_client() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        for (depot, tank, general, sellable) in [
+            ("UnitRepair=yes", "", "", true),
+            ("UnitRepair=yes", "", "UnitsUnsellable=yes\n", false),
+            ("UnitRepair=yes", "Unsellable=yes", "", false),
+            ("UnitRepair=yes\nUnitSell=no", "", "", false),
+            ("", "", "", false),
+        ] {
+            let (mut sim, mut rules, id) = scene(depot, tank, general, 0);
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let sell = crate::sim::command::Command::SellBuilding { entity_id: id };
+            let case = format!("{client:?} {depot} {tank} {general}");
+            let sold = sim.apply_command("Americans", &sell, Some(&rules));
+            assert_eq!(sold, sellable || client == Some(V9_5_3), "{case}");
+            assert_eq!(sim.substrate.entities.in_limbo(id), sold, "{case}");
+        }
+        // Off the depot no match sells it.
+        let (mut sim, mut rules, id) = scene("UnitRepair=yes", "", "", 512);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let sell = crate::sim::command::Command::SellBuilding { entity_id: id };
+        assert!(!sim.apply_command("Americans", &sell, Some(&rules)));
+    }
+}

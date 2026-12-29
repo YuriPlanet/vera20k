@@ -655,7 +655,7 @@ fn finish_concrete_death(
             ignore_defenses,
             selected_by_player,
         };
-        if rules.ares() {
+        if rules.ares_releases_survivors() {
             world.release_ares_vehicle_survivors(
                 rules,
                 overlay_registry,
@@ -807,7 +807,7 @@ fn finish_concrete_death(
         // released its dock slots.
         effects.despawned_ids.push(dead_id);
     } else if category.is_aircraft() && callbacks_enabled(&world.receiver_fixture) {
-        if rules.ares() {
+        if rules.ares_releases_survivors() {
             //41668B ->10048C50 reads the live selected byte here (unlike
             //Unit's entry snapshot), then calls shared survivors100464C0.
             let selected = world.substrate.entities.is_selected(dead_id)
@@ -829,7 +829,7 @@ fn finish_concrete_death(
                 frame_effects,
             );
         }
-        let may_crash = !rules.ares()
+        let may_crash = !rules.ares_releases_survivors()
             || world
                 .substrate
                 .entities

@@ -406,7 +406,9 @@ pub(super) fn command_delegates_yard_redeploy(
 /// producer (a replayed native record, a synchronized record, a captured
 /// object) must not slip past it: the action is refused here regardless of
 /// House, mode or source. A freed slave (`SlaveOwner` cleared) is an
-/// ordinary unit again and stays orderable.
+/// ordinary unit again and stays orderable. Only a match played from a CnCNet
+/// recording carries such an order out where the original did
+/// ([`RuleSet::slaves_refuse_orders`]).
 ///
 /// `resolve_command_subject` is the one mapping of a command to the
 /// objects it acts on, so this gate rides every path that reaches the
@@ -427,9 +429,10 @@ pub(super) fn command_subject_can_receive_order(
     sender: Option<i8>,
 ) -> bool {
     let enslaved = |actor| {
-        entities
-            .get(actor)
-            .is_some_and(|entity| entity.seldom.slave.owner().is_some())
+        rules.slaves_refuse_orders()
+            && entities
+                .get(actor)
+                .is_some_and(|entity| entity.seldom.slave.owner().is_some())
     };
     match resolve_command_subject(
         playfield_bounds,
@@ -456,6 +459,39 @@ pub(super) fn command_subject_can_receive_order(
         ),
         _ => true,
     }
+}
+
+/// The 9.5.4 client's own check, ahead of every other one
+/// ([`RuleSet::refuses_orders_to_uncontrolled_objects`]). An order to add to a
+/// plan is one as well. Repair and Primary are not among them.
+pub(super) fn recorded_client_refuses_order(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    cmd: &Command,
+    rules: &RuleSet,
+) -> bool {
+    let actor = match cmd {
+        Command::Stop { entity_id }
+        | Command::Scatter { entity_id }
+        | Command::DeployMcv { entity_id }
+        | Command::SellBuilding { entity_id }
+        | Command::SetBuildingOnLine { entity_id, .. } => Some(*entity_id),
+        Command::PlanningRecord { record } | Command::SynchronizedRecord { record } => {
+            MegaMissionRecord::decode_planned(record)
+                .and_then(|(order, _)| u64::try_from(order.source_id).ok())
+        }
+        _ => cmd.megamission_actor(),
+    };
+    let refused = |id| {
+        entities.get(id).is_some_and(|entity| {
+            entities.berserk(id).is_active()
+                || entity.seldom.slave.owner().is_some()
+                || interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.spawned)
+        })
+    };
+    rules.refuses_orders_to_uncontrolled_objects() && actor.is_some_and(refused)
 }
 
 /// VERA-only network admission: an existing actor's current House must

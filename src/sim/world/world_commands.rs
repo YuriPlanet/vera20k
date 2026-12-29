@@ -31,8 +31,9 @@ use crate::sim::command::DeployRecord;
 use crate::sim::command::StopRecord;
 use crate::sim::command::{
     ArchiveRecord, AresTrenchRedirectRecord, Command, CommandRecord, CommandRefusal, CommandSender,
-    CycleProducerRecord, MEGAMISSION_AUXILIARY_KIND_OFFSET, MEGAMISSION_PLANNING_OFFSET,
-    MegaMissionRecord, MegaMissionTarget, PlaceRecord, ProductionEvent, ProductionRecord,
+    CycleProducerRecord, MEGAMISSION_AUXILIARY_KIND_OFFSET, MEGAMISSION_DESTINATION_VALUE_OFFSET,
+    MEGAMISSION_PLANNING_OFFSET, MEGAMISSION_SECONDARY_VALUE_OFFSET, MegaMissionRecord,
+    MegaMissionTarget, PlaceRecord, ProductionEvent, ProductionRecord,
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
@@ -41,9 +42,9 @@ use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
-use crate::sim::mission::MissionType;
 use crate::sim::mission::retask::commit_stop_miner_guard;
 use crate::sim::mission::retask::queue_megamission;
+use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::passenger::open_topped_passengers_take_target;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::pathfinding::PathGrid;
@@ -65,6 +66,7 @@ use crate::sim::world::world_commands::admission::command_entity_allowed;
 use crate::sim::world::world_commands::admission::command_house_allowed;
 use crate::sim::world::world_commands::admission::command_subject_can_receive_order;
 use crate::sim::world::world_commands::admission::network_command_actor_foreign;
+use crate::sim::world::world_commands::admission::recorded_client_refuses_order;
 use crate::sim::world::world_commands::records::executing_sender;
 use crate::sim::world::world_commands::records::house_keeps_other_sender;
 use crate::sim::world::world_orders::assign_control_group;
@@ -486,6 +488,13 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), CommandRefusal> {
         let admitted = self.admit_and_decode_command(sender, command_owner.into(), cmd, rules)?;
+        if admitted.ctx.planned
+            && rules.refused_plan_legs_end_the_wait()
+            && let Command::PlanningRecord { record } = cmd
+            && self.refused_plan_leg_ends_the_wait(record, rules, overlay_registry, frame_effects)
+        {
+            return Err(CommandRefusal::Other);
+        }
         let cmd = admitted.cmd.as_ref();
         let ctx = &admitted.ctx;
         let mut skip_postlude = false;
@@ -597,6 +606,58 @@ impl Simulation {
         result
     }
 
+    /// The CnCNet client's hook at `0x004C7225`, once the unit itself may take
+    /// the order: when `EventClass::Execute` is about to refuse the planned
+    /// `leg` over its target or destination, a unit that waits for it starts
+    /// the next one, or without one goes idle. Whether that happened.
+    fn refused_plan_leg_ends_the_wait(
+        &mut self,
+        leg: &CommandRecord,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let entities = &self.substrate.entities;
+        // An object that no longer exists does not refuse the order.
+        let gone = |at| match super::planning::read_target(leg, at) {
+            Some(MegaMissionTarget::Object { id }) => u64::try_from(id).is_ok_and(|id| {
+                (entities.contains(id) || self.terrain_objects.objects().contains_key(&id))
+                    && !order_object_token_admits(entities, &self.terrain_objects, id)
+            }),
+            _ => false,
+        };
+        let waits = |actor: &u64| {
+            order_actor_admits(entities, *actor)
+                && entities.mission(*actor).is_some_and(|mission| {
+                    mission.current().known() == Some(MissionType::Deliberate)
+                })
+        };
+        let actor = MegaMissionRecord::decode_planned(leg)
+            .and_then(|(order, _)| u64::try_from(order.source_id).ok())
+            .filter(waits);
+        let Some(actor) = actor else {
+            return false;
+        };
+        if !gone(MEGAMISSION_SECONDARY_VALUE_OFFSET) && !gone(MEGAMISSION_DESTINATION_VALUE_OFFSET)
+        {
+            return false;
+        }
+        // The hook asks vt+0x430, which for an aircraft (`0x0041B9E0`) reads a
+        // byte of its own and not the warp.
+        let warping_in = entities
+            .get(actor)
+            .is_some_and(|entity| !entity.category().is_aircraft() && entity.is_warping_in());
+        if warping_in || !self.planning_start_actor(actor, rules) {
+            let now = self.session.binary_frame();
+            // Neither mission setter takes a unit from Wait to Guard.
+            let _ = self
+                .substrate
+                .mission_assign_exact(actor, MissionId::NONE, now);
+            super::enter_idle_mode(self, actor, rules, overlay_registry, frame_effects);
+        }
+        true
+    }
+
     /// Prelude of [`Self::apply_command_with_overlays`]: decodes native
     /// `MoveTogetherRecord` / `MegaMissionRecord` payloads, verifies sender
     /// grants, foreign-actor / subject-eligibility gates, Wasm `IgnoreOrders`
@@ -621,6 +682,9 @@ impl Simulation {
             && let Command::SynchronizedRecord { record } | Command::PlanningRecord { record } = cmd
             && sender != Some(record.house_id())
         {
+            return Err(CommandRefusal::Other);
+        }
+        if recorded_client_refuses_order(&self.substrate.entities, &self.interner, cmd, rules) {
             return Err(CommandRefusal::Other);
         }
         // Event command receivers clear Plan tokens before applying ordinary
@@ -1924,23 +1988,36 @@ impl Simulation {
                                 crate::sim::movement::locomotor::MovementLayer::Ground,
                             )
                         });
-                    *skip_postlude = true;
-                    return CommandRefusal::Other.unless(
-                        building.is_some_and(|building| {
-                            production::player_unit_sale_type_admits(
-                                &self.substrate.entities,
-                                &self.interner,
-                                rules,
-                                *entity_id,
-                                building,
-                            )
-                        }) && production::foot_on_sold(
-                            self,
+                    let admits = if rules.sell_orders_ask_the_unit_again() {
+                        production::foot_can_be_sold(
+                            &self.substrate.entities,
+                            &self.interner,
+                            self.map.resolved_terrain.as_ref(),
                             rules,
                             *entity_id,
-                            crate::sim::world::UninitContext::new(rules)
-                                .with_effects(frame_effects),
-                        ),
+                        )
+                    } else {
+                        building.is_some_and(|building| {
+                            rules.sell_orders_ask_for_any_building()
+                                || production::player_unit_sale_type_admits(
+                                    &self.substrate.entities,
+                                    &self.interner,
+                                    rules,
+                                    *entity_id,
+                                    building,
+                                )
+                        })
+                    };
+                    *skip_postlude = true;
+                    return CommandRefusal::Other.unless(
+                        admits
+                            && production::foot_on_sold(
+                                self,
+                                rules,
+                                *entity_id,
+                                crate::sim::world::UninitContext::new(rules)
+                                    .with_effects(frame_effects),
+                            ),
                     );
                 }
                 // `command_house_allowed` above still owns the native

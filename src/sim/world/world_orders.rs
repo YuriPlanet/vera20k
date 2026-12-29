@@ -2820,6 +2820,7 @@ pub(crate) fn ares_engineer_enemy_building_action(
     let ratio = building_core.health().current() as f32 / object.strength as f32;
     if allow_damage
         && (!tech || !globals.engineer_always_capture_tech)
+        && !rules.one_engineer_captures(session.game_options().multi_engineer)
         && f32::from_bits(rules.general.engineer_capture_level.bits()) < ratio
     {
         return if f64::from_bits(globals.engineer_damage.bits()) > 0.0 {

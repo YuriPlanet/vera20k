@@ -169,6 +169,61 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a planned order that is refused because its target or its
+    /// destination is gone ends its unit's wait for it, as the client's hook at
+    /// `0x004C7225` has it. In the original the unit waits for ever.
+    pub fn refused_plan_legs_end_the_wait(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether an order to a berserk object, to a slave or to a `Spawned=yes`
+    /// type is refused, as the 9.5.4 client's hooks in `EventClass::Execute`
+    /// have it (`0x004C6CF0`, `0x004C6D4D`, `0x004C6F12`, `0x004C71CA`,
+    /// `0x004C74CB`, `0x004C76BC` and `0x004C7859`).
+    pub fn refuses_orders_to_uncontrolled_objects(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether an order to an enslaved object is refused. VERA does that in
+    /// every match of its own; the original carries such an order out, and
+    /// with 9.5.4 [`Self::refuses_orders_to_uncontrolled_objects`] decides.
+    pub fn slaves_refuse_orders(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether an order to sell a vehicle or an aircraft asks it again whether
+    /// it can be sold, as the 9.5.4 client's hook at `0x004C6F55` makes it.
+    pub fn sell_orders_ask_the_unit_again(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether an order to sell a vehicle or an aircraft asks only for a
+    /// building in its cell, as in the original (`0x004C6F5A..0x004C6F96`),
+    /// which the 9.5.3 client leaves as it is. VERA also asks the types.
+    pub fn sell_orders_ask_for_any_building(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_3)
+    }
+
+    /// Whether one Engineer captures a building in any condition. With Multi
+    /// Engineer off the client sets `EngineerCaptureLevel=` to 1, because Ares
+    /// does not read that option in a network match.
+    pub fn one_engineer_captures(&self, multi_engineer: bool) -> bool {
+        self.recording.is_some() && !multi_engineer
+    }
+
+    /// Whether Ares decides who leaves a destroyed vehicle or aircraft. The
+    /// clients put the original's code back (`0x00737F97`, `0x0041668B`).
+    pub fn ares_releases_survivors(&self) -> bool {
+        self.ares() && self.recording.is_none()
+    }
+
+    /// Whether a vehicle may cross the open edge of an enemy's `Bib=yes`
+    /// building, as in the original. Ares lets only allies, and the clients
+    /// put the original's code back (`0x0073F7DD`).
+    pub fn enemy_bibs_are_open(&self) -> bool {
+        !self.ares() || self.recording.is_some()
+    }
+
     /// Whether the frame checksum is the original's own: its terms alone, over
     /// its display order, so that it can be compared with a recorded one. The
     /// match keeps that order next to its own, which it does not change.

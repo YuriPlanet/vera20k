@@ -4278,7 +4278,7 @@ pub(super) fn planning_record_actor(record: &CommandRecord) -> Option<u64> {
     }
 }
 
-fn read_target(record: &CommandRecord, offset: usize) -> Option<MegaMissionTarget> {
+pub(super) fn read_target(record: &CommandRecord, offset: usize) -> Option<MegaMissionTarget> {
     let payload = record.payload();
     MegaMissionTarget::from_order_token(
         i32::from_le_bytes(payload.get(offset..offset + 4)?.try_into().ok()?),
@@ -4293,3 +4293,7 @@ mod tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 #[path = "planning_mission_tests.rs"]
 mod mission_tests;
+
+#[cfg(all(test, tests_sim_world_p_s))]
+#[path = "recorded_order_tests.rs"]
+mod recorded_order_tests;
