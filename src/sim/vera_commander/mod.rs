@@ -2344,6 +2344,10 @@ fn think_with_cache(
                     )
                 })
             }
+            // The last move ends before the yard becomes a build provider.
+            // Keep its brief claim while the old product is being placed.
+            (Some(trip), None) if tuning.next_gen && trip.product.is_none()
+                && frame.saturating_sub(trip.since) < 180 => Some(trip),
             _ => None,
         };
     }

@@ -444,3 +444,24 @@ fn an_outpost_covering_one_field_does_not_cancel_a_separate_expansion() {
     assert!(!refinery_serves_ore(&[(50, 32)], (58, 32)));
     assert!(!refinery_serves_ore(&[(50, 32)], remote));
 }
+
+#[test]
+fn arriving_refinery_keeps_its_space_while_a_factory_finishes() {
+    use crate::sim::ai_base_building::near_pending_refinery;
+    use crate::sim::commander_state::OutpostRefinery;
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(49, 26)]);
+    let state = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap();
+    state.outpost_refinery = Some(OutpostRefinery {
+        goal: (49, 26),
+        product: None,
+        since: 100,
+    });
+    let reserved = |frame, ty, at| near_pending_refinery(
+        &sim.houses, owner, frame, &rules, rules.object(ty).unwrap(), at,
+    );
+    assert!(reserved(160, "GAWEAP", (50, 30)));
+    assert!(!reserved(160, "GAWEAP", (22, 30)));
+    assert!(!reserved(160, "GAREFN", (50, 30)));
+    assert!(!reserved(280, "GAWEAP", (50, 30)));
+}
