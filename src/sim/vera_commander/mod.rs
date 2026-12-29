@@ -1491,15 +1491,26 @@ fn think_with_cache(
     // can start with an unavailable or differently sized vehicle.
     let island_mcv = island_site.and_then(|_| {
         use crate::sim::ai_unit_choice::UnitChoiceKind;
-        profiles.production_candidates(UnitChoiceKind::Unit).iter().find_map(|&(_, id, slot)| {
+        let mut unlockable = None;
+        for &(_, id, slot) in profiles.production_candidates(UnitChoiceKind::Unit) {
             let profile = profiles.profile_at(slot);
-            if profile.kind != model::Kind::Mcv {
-                return None;
+            if profile.kind != model::Kind::Mcv
+                || !army::expand::mcv_deploy_building(sim, rules, id).is_some_and(|b| b.construction_yard)
+            {
+                continue;
             }
-            let ty = sim.interner().object_type(id, rules)?;
-            (roster.can_build(sim, rules, ty) && (!tuning.next_gen || !national::skip(rules, ty, profile)))
-                .then_some(ty)
-        }).or_else(|| house_mcv(sim, rules, owner))
+            let Some(ty) = sim.interner().object_type(id, rules) else { continue };
+            if tuning.next_gen && national::skip(rules, ty, profile) {
+                continue;
+            }
+            if roster.can_build(sim, rules, ty) {
+                return Some(ty);
+            }
+            if unlockable.is_none() && roster.prerequisites_can_unlock(sim, rules, ty) {
+                unlockable = Some(ty);
+            }
+        }
+        unlockable
     });
     let island = island_mcv.is_some();
     let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
