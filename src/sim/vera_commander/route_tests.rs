@@ -260,3 +260,30 @@ fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
         same_tile.turns
     );
 }
+
+#[test]
+fn a_ground_way_takes_a_bridge_an_engineer_just_repaired() {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::world::FrameEffects;
+    use crate::sim::world::bridge_orchestrator::repair_from_engineer;
+    use crate::sim::world::entry_test_fixture::{FORD_BRIDGE_ROW, broken_bridge_beside_a_ford};
+
+    let (mut sim, rules, engineer) = broken_bridge_beside_a_ford();
+    let (from, to) = ((14, FORD_BRIDGE_ROW), (25, FORD_BRIDGE_ROW));
+    let way = |sim: &Simulation| {
+        let reach = super::super::army::reach_at(sim, MovementZone::Normal, from).unwrap();
+        let dangers = Dangers::cover(Vec::new(), &[], (33, 33));
+        find(sim, &dangers, &[], 400, Some(reach), from, to, &[]).expect("the ford joins the banks")
+    };
+    let uses_ford = |way: &Way| way.path.iter().any(|&(_, y)| y >= 24);
+    let broken = way(&sim);
+    assert!(uses_ford(&broken), "{:?}", broken.path);
+
+    assert!(
+        repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap()
+    );
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let repaired = way(&sim);
+    assert!(!uses_ford(&repaired), "{:?}", repaired.path);
+    assert!(repaired.path.len() < broken.path.len());
+}

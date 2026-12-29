@@ -76,9 +76,9 @@ pub enum Action {
     Choose(Pick),
     /// Leave the import dialog.
     CancelImport,
-    /// Show the own game folder the startup-failure card asks the player to
-    /// copy the game into (`StartupFiles::copy_game_to`).
-    OpenGameFolder,
+    /// Let the player choose the game folder again and restart once the
+    /// chosen folder holds the retail master archives.
+    ChangeGameFolder,
     /// Start again, which looks for the game anew (`app_bundle`).
     TryAgain,
 }
@@ -211,9 +211,9 @@ pub struct Startup {
     /// The "import game files" dialog on the startup-failure card: what step it
     /// is on, and therefore which buttons the card shows.
     asset_import: AssetImport,
-    /// A folder the startup-failure card's Open Folder could not show: the
-    /// card says where it is instead.
-    unopened_folder: Option<std::path::PathBuf>,
+    /// Why choosing the game folder again did not save or restart: the card
+    /// says so instead of closing or looking unchanged.
+    game_folder_error: Option<String>,
 }
 
 impl Startup {
@@ -225,7 +225,7 @@ impl Startup {
             status_drawn: false,
             status_card: CardUi::default(),
             asset_import: AssetImport::default(),
-            unopened_folder: None,
+            game_folder_error: None,
         }
     }
 
@@ -246,7 +246,9 @@ impl Startup {
 
     /// The splash reached the screen, so its minimum hold is counting down.
     pub fn splash_hold_armed(&self) -> bool {
-        self.splash.as_ref().is_some_and(|splash| splash.hold_armed())
+        self.splash
+            .as_ref()
+            .is_some_and(|splash| splash.hold_armed())
     }
 
     /// Shell work deferred past startup can run: the startup logo has ended
@@ -306,32 +308,47 @@ impl Startup {
         &mut self.asset_import
     }
 
-    /// The folder Open Folder could not show, for the card to name.
-    pub fn unopened_folder(&self) -> Option<&std::path::Path> {
-        self.unopened_folder.as_deref()
+    /// Why choosing the game folder again did not finish, for the card to name.
+    pub fn game_folder_error(&self) -> Option<&str> {
+        self.game_folder_error.as_deref()
     }
 
-    /// Open Folder could not show `folder`: a button that only writes to the
-    /// log looks broken.
-    pub fn set_unopened_folder(&mut self, folder: std::path::PathBuf) {
-        self.unopened_folder = Some(folder);
+    pub fn set_game_folder_error(&mut self, error: String) {
+        self.game_folder_error = Some(error);
     }
+
+    pub fn clear_game_folder_error(&mut self) {
+        self.game_folder_error = None;
+    }
+}
+
+/// Validate `game` as a Yuri's Revenge folder and save it as the launch's
+/// `[Paths] GameDir` in `settings_dir`.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub fn save_chosen_game_folder(
+    settings_dir: &std::path::Path,
+    game: &std::path::Path,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::assets::asset_manager::holds_master_archives(game),
+        "the folder has no ra2md.mix and ra2.mix: {}",
+        game.display()
+    );
+    crate::util::config::select_game_folder(settings_dir, game)
 }
 
 /// Whether shell work deferred past startup can run: the startup logo has
 /// ended and, when a splash exists, it has reached the screen and its hold is
 /// counting.
-fn deferred_shell_ready(
-    movie_playing: bool,
-    shows_splash: bool,
-    splash_hold_armed: bool,
-) -> bool {
+fn deferred_shell_ready(movie_playing: bool, shows_splash: bool, splash_hold_armed: bool) -> bool {
     !movie_playing && (!shows_splash || splash_hold_armed)
 }
 
 #[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::deferred_shell_ready;
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    use super::save_chosen_game_folder;
 
     #[test]
     fn deferred_shell_waits_for_the_logo_and_an_armed_splash() {
@@ -339,5 +356,36 @@ mod tests {
         assert!(!deferred_shell_ready(false, true, false));
         assert!(deferred_shell_ready(false, true, true));
         assert!(deferred_shell_ready(false, false, false));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn choosing_a_game_folder_requires_the_masters_and_updates_veraini() {
+        let root = std::env::temp_dir().join(format!("vera20k-choose-game-{}", std::process::id()));
+        let settings = root.join("settings");
+        let game = root.join("game");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            settings.join("VERA.INI"),
+            b"[Paths]\nGameDir=old\n[VERA]\nPlayerName=Tester\n",
+        )
+        .unwrap();
+        assert!(save_chosen_game_folder(&settings, &game).is_err());
+        assert!(
+            std::fs::read_to_string(settings.join("VERA.INI"))
+                .unwrap()
+                .contains("GameDir=old")
+        );
+        std::fs::write(game.join("ra2.mix"), b"").unwrap();
+        std::fs::write(game.join("RA2MD.MIX"), b"").unwrap();
+        save_chosen_game_folder(&settings, &game).unwrap();
+        let saved = std::fs::read_to_string(settings.join("VERA.INI")).unwrap();
+        assert!(
+            saved.contains(&format!("GameDir={}", game.display())),
+            "{saved}"
+        );
+        assert!(saved.contains("PlayerName=Tester"), "{saved}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

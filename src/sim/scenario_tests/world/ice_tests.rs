@@ -745,6 +745,129 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     );
 }
 
+#[test]
+#[ignore = "requires the installed Yuri's Revenge assets"]
+fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
+    use crate::headless_scenario::{battle_session, load_session};
+    use crate::sim::command::Command;
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    use crate::sim::world::SnapshotProcessState;
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let map = "vera-ice-lake.map";
+    let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+    let mut scene = load_session(&root, map, 17, launch).unwrap();
+    let sim = scene.sim();
+    let owner = sim
+        .resolve(sim.session().current_house().unwrap())
+        .to_owned();
+    let template = sim.resolved_terrain().unwrap().clone();
+    let target = (63, 63);
+    let rt = &mut scene.runtime;
+    let rules = &rt.resources.rules;
+    let ivan = rt
+        .simulation
+        .spawn_object("IVAN", &owner, 62, 63, 0, rules)
+        .unwrap();
+    let tank = rt
+        .simulation
+        .spawn_object("MTNK", &owner, 65, 63, 0, rules)
+        .unwrap();
+    assert!(!rt.simulation.ivan_ice_target(tank, target, rules));
+    assert!(!rt.simulation.ivan_ice_target(ivan, (55, 72), rules));
+    assert!(!rt.simulation.ivan_ice_target(ivan, (u16::MAX, 0), rules));
+    assert!(rt.simulation.ivan_ice_target(ivan, target, rules));
+    let delay = rules.combat_damage.ivan_timed_delay as u32;
+    assert!(rt.apply_command_for_test(
+        &owner,
+        &Command::ForceAttackCell {
+            attacker_id: ivan,
+            target_rx: target.0,
+            target_ry: target.1,
+        }
+    ));
+    for _ in 0..150 {
+        scene.tick();
+        if scene.sim().sees_ice_charge(target) {
+            break;
+        }
+    }
+    assert!(scene.sim().sees_ice_charge(target));
+    let planted = scene.sim().session().binary_frame();
+    assert!(scene.runtime.apply_command_for_test(
+        &owner,
+        &Command::Move {
+            entity_id: ivan,
+            target_rx: 58,
+            target_ry: 63,
+        }
+    ));
+    for _ in 0..(delay / 2) {
+        scene.tick();
+    }
+
+    // Load with the normal map rebinding path. The charge must stay on the
+    // sheet when the planter leaves and must keep its original deadline.
+    let sim = scene.sim();
+    let rules = &scene.runtime.resources.rules;
+    let map_hash = scene.map.ini.content_hash();
+    let rules_hash = rules.simulation_config_hash();
+    let bytes = GameSnapshot::save_validated(sim, map_hash, rules_hash, "ice fuse", 0);
+    let snapshot =
+        GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session().map_name())
+            .unwrap();
+    let land = template
+        .capture_user_saved_template(sim.resolved_terrain().unwrap())
+        .unwrap()
+        .user_load_land_values()
+        .unwrap();
+    let (restored, _) = snapshot
+        .restore_player_world(
+            SnapshotProcessState::Live(sim),
+            rules,
+            template,
+            sim.terrain_speed_config().clone(),
+            PlayerSaveCells::Saved {
+                land,
+                prepare_assets: &mut |_, _, _| Ok(()),
+            },
+        )
+        .unwrap();
+    assert!(restored.sees_ice_charge(target));
+    assert_eq!(
+        restored.ice_charge_clocks(rules).collect::<Vec<_>>(),
+        sim.ice_charge_clocks(rules).collect::<Vec<_>>()
+    );
+    scene.runtime.simulation = restored;
+    for _ in 0..=delay {
+        if scene.sim().session().binary_frame() >= planted + delay {
+            break;
+        }
+        scene.tick();
+    }
+    assert!(scene.sim().sees_ice_charge(target));
+    assert_ne!(tile(scene.sim(), target).1, LandType::Water.as_index());
+    scene.tick();
+    let sim = scene.sim();
+    assert!(!sim.sees_ice_charge(target));
+    assert!(!sim.ivan_ice_target(ivan, target, &scene.runtime.resources.rules));
+    assert!(sim.entities().is_object_alive(ivan));
+    assert!(sim.entities().get(tank).unwrap().sinking().is_ice());
+    for y in 59u16..=67 {
+        for x in 59u16..=67 {
+            let in_blast = x.abs_diff(63).pow(2) + y.abs_diff(63).pow(2) <= 9;
+            assert_eq!(
+                tile(sim, (x, y)).1 == LandType::Water.as_index(),
+                in_blast,
+                "{x},{y}"
+            );
+        }
+    }
+}
+
 fn naval_ice_rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
         "[General]\nIceCrackingWeight=2\nIceBreakingWeight=4\n\

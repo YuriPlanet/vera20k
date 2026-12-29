@@ -45,7 +45,7 @@ fn make_spawner_rules_with_hornet_strength(strength: i32) -> RuleSet {
         .expect("spawner rules should parse")
 }
 
-fn spawner_rules_text() -> &'static str {
+pub(super) fn spawner_rules_text() -> &'static str {
     "\
 [General]
 BuildSpeed=0.75

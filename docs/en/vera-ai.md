@@ -347,7 +347,9 @@ In a LAN game, turns between command frames run at the next one.
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
-  bridge may be a shorter way in (`MendWays=`). An engineer that comes no
+  bridge may be a shorter way in (`MendWays=`). Its armies plan their ways
+  over a high bridge as soon as anyone's engineer has repaired it. An
+  engineer that comes no
   nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
   engineers leave it for 9000 frames. VERA AI (`MendRoutes=yes` in
   `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
