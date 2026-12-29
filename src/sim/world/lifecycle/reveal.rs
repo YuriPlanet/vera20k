@@ -116,7 +116,9 @@ impl Simulation {
 ///   Techno+3D4 (`0x00414342`) inside the playfield (`0x005785F0`) takes
 ///   the floor (`0x00414361`); any other the floor plus its FlightLevel
 ///   (type virtual +0xBC, `0x00414383`). Native comparison:
-///   tools/spatial_oracle/aircraft_unlimbo_height.json.
+///   tools/spatial_oracle/aircraft_unlimbo_height.json. With Ares
+///   (`AircraftClass_Put_SpawnHigh`, hook `0x414338`) an aircraft of a spawn
+///   manager keeps its input too, the height of its launcher's muzzle.
 ///
 /// A falling paradrop keeps its drop's Z, and a `MissileSpawn=` aircraft
 /// the Z its caller staged on its limbo Location (the spawn launch's
@@ -162,7 +164,9 @@ fn unlimbo_z(
             )
         })
         .flatten();
-    if aircraft_type.is_some_and(|object| object.missile_spawn) {
+    let spawned_with_ares =
+        context.rules().ares() && entity.seldom.spawn_owner_id.owner().is_some();
+    if aircraft_type.is_some_and(|object| object.missile_spawn || spawned_with_ares) {
         return position
             .exact_z_leptons()
             .or(entity.position.exact_z_leptons());
