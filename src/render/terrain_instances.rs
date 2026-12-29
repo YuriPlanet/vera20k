@@ -201,8 +201,8 @@ fn ice_surface(
             // Only the permanent sea gets the wide, broken floes. A ship
             // cut or a hole in a regrowing sheet keeps its narrow rim.
             if water & bit != 0
-                && (tiles.is_water(other.source_tile_index)
-                    || (tiles.is_edge_piece(other.source_tile_index) && other.legacy_ice_byte == 0))
+                && other.legacy_ice_byte == 0
+                && tiles.edge_eligible(other.source_tile_index)
             {
                 coast |= bit;
             }
@@ -863,6 +863,11 @@ mod tests {
                 c.final_tile_index = c.source_tile_index;
             } else if (x, y) == (5, 4) {
                 c.final_tile_index = tiles.ice[0] + 18;
+            } else if (x, y) == (3, 4) || (x, y) == (4, 5) {
+                // Ordinary water can also be flagged to refreeze on custom maps.
+                c.source_tile_index = tiles.water;
+                c.legacy_ice_byte = u8::from(y == 5);
+                c.final_tile_index = tiles.ice[0] + 18;
             }
             c
         });
@@ -870,8 +875,8 @@ mod tests {
         let draw =
             |grid: &ResolvedTerrainGrid| ice_surface(grid, tiles, &cell(4, 4, 0), None, [0; 3]);
         let play = draw(&terrain);
-        assert_eq!((play.remap_row >> 9) & 511, 0b000_100_010);
-        assert_eq!(play.sinking_row, 2.0); // Only the northern neighbour.
+        assert_eq!((play.remap_row >> 9) & 511, 0b010_101_010);
+        assert_eq!(play.sinking_row, 10.0); // Only north and west are permanent.
         assert_eq!(play.fx_params, [0.0; 4]);
 
         terrain.freeze_map_picture();

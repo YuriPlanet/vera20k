@@ -793,7 +793,7 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
 #[test]
 #[ignore = "requires the installed Yuri's Revenge assets"]
 fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
-    use crate::headless_scenario::{battle_session, load_session};
+    use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
     use crate::sim::command::Command;
     use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
     use crate::sim::world::SnapshotProcessState;
@@ -856,31 +856,37 @@ fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
 
     // Load with the normal map rebinding path. The charge must stay on the
     // sheet when the planter leaves and must keep its original deadline.
+    let reload = |scene: &HeadlessScenario| {
+        let sim = scene.sim();
+        let rules = &scene.runtime.resources.rules;
+        let map_hash = scene.map.ini.content_hash();
+        let rules_hash = rules.simulation_config_hash();
+        let bytes = GameSnapshot::save_validated(sim, map_hash, rules_hash, "ice crossing", 0);
+        let snapshot =
+            GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session().map_name())
+                .unwrap();
+        let land = template
+            .capture_user_saved_template(sim.resolved_terrain().unwrap())
+            .unwrap()
+            .user_load_land_values()
+            .unwrap();
+        let (restored, _) = snapshot
+            .restore_player_world(
+                SnapshotProcessState::Live(sim),
+                rules,
+                template.clone(),
+                sim.terrain_speed_config().clone(),
+                PlayerSaveCells::Saved {
+                    land,
+                    prepare_assets: &mut |_, _, _| Ok(()),
+                },
+            )
+            .unwrap();
+        restored
+    };
+    let restored = reload(&scene);
     let sim = scene.sim();
     let rules = &scene.runtime.resources.rules;
-    let map_hash = scene.map.ini.content_hash();
-    let rules_hash = rules.simulation_config_hash();
-    let bytes = GameSnapshot::save_validated(sim, map_hash, rules_hash, "ice fuse", 0);
-    let snapshot =
-        GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session().map_name())
-            .unwrap();
-    let land = template
-        .capture_user_saved_template(sim.resolved_terrain().unwrap())
-        .unwrap()
-        .user_load_land_values()
-        .unwrap();
-    let (restored, _) = snapshot
-        .restore_player_world(
-            SnapshotProcessState::Live(sim),
-            rules,
-            template,
-            sim.terrain_speed_config().clone(),
-            PlayerSaveCells::Saved {
-                land,
-                prepare_assets: &mut |_, _, _| Ok(()),
-            },
-        )
-        .unwrap();
     assert!(restored.sees_ice_charge(target));
     assert_eq!(
         restored.ice_charge_clocks(rules).collect::<Vec<_>>(),
@@ -911,6 +917,34 @@ fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
             );
         }
     }
+
+    // Reload between steps of the five-frame drift. The descent and
+    // removal tick must match an uninterrupted crossing.
+    for _ in 0..37 {
+        scene.tick();
+    }
+    let sinking = reload(&scene);
+    let remaining = |scene: &mut HeadlessScenario| {
+        let mut path = Vec::new();
+        for _ in 0..112 {
+            let sim = scene.sim();
+            if !sim.entities().is_object_alive(tank) {
+                return path;
+            }
+            let unit = sim.entities().get(tank).unwrap();
+            assert!(unit.sinking().is_ice());
+            path.push((
+                sim.session().binary_frame(),
+                position_world_coord(&unit.position),
+            ));
+            scene.tick();
+        }
+        panic!("tank stayed in the water past the end of its descent");
+    };
+    let expected = remaining(&mut scene);
+    assert!(!expected.is_empty());
+    scene.runtime.simulation = sinking;
+    assert_eq!(remaining(&mut scene), expected);
 }
 
 fn naval_ice_rules() -> RuleSet {
