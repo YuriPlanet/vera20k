@@ -319,6 +319,7 @@ struct PauseRequest {
     expected_epoch: u64,
     paused: bool,
     narrative: bool,
+    first_sent: Option<u32>,
     last_sent: Option<u32>,
     acknowledged_epoch: Option<u64>,
 }
@@ -1315,6 +1316,7 @@ impl SequencedSession {
             expected_epoch: self.pause.epoch,
             paused,
             narrative,
+            first_sent: None,
             last_sent: None,
             acknowledged_epoch: None,
         });
@@ -1511,6 +1513,7 @@ impl SequencedSession {
                     .control_ordering_pause(request.id, request.expected_epoch, request.paused)
                     .is_ok()
             {
+                request.first_sent.get_or_insert(now);
                 request.last_sent = Some(now);
             }
         } else if !self.pause_refused
@@ -1789,8 +1792,8 @@ impl SequencedSession {
                 }
                 // The relay counts this source as supporting pause from its
                 // first probe on (relay `control_pause`), so a reply without
-                // it comes from a match the relay never pauses: one whose
-                // players are on several relays.
+                // it comes from a match the relay never pauses: one spread
+                // over several relays with an older one among them.
                 self.pause_refused |= supported_sources & (1 << self.local_source) == 0;
                 // Capabilities only accumulate and sources only depart. Old
                 // replies cannot undo a newer availability observation.
@@ -1817,8 +1820,8 @@ impl SequencedSession {
                     return Err(SequencedError::InvalidTimeline);
                 }
                 // As for pause: the relay counts this source from its first
-                // probe on, so a reply without it comes from a match whose
-                // players are on several relays, which never changes speed.
+                // probe on, so a reply without it comes from a match with an
+                // older relay among several, which never changes speed.
                 self.speed_refused |= supported_sources & (1 << self.local_source) == 0;
                 self.speed_supported_sources |= supported_sources;
                 self.active_sources &= active_sources;
@@ -1948,6 +1951,13 @@ impl SequencedSession {
         if let Some((at, _)) = &mut self.last_progress {
             *at = at.wrapping_add(unheard);
         }
+        if let Some(at) = self
+            .pause_request
+            .as_mut()
+            .and_then(|request| request.first_sent.as_mut())
+        {
+            *at = at.wrapping_add(unheard);
+        }
     }
 
     /// `now`, or the end of the last service's heartbeat when this game has
@@ -1987,6 +1997,19 @@ impl SequencedSession {
                     && self
                         .last_progress
                         .is_some_and(|(at, _)| now.wrapping_sub(at) > STALL_MS)))
+        {
+            return Some(super::NetworkRecoveryStatus::Reconnecting);
+        }
+        // A relay answers a resume within a round trip, or two when another
+        // relay decides it. Unanswered, the relay that decides is out of
+        // reach, and only this status lets the player leave the pause.
+        if self.pause.paused
+            && self.pause_request.as_ref().is_some_and(|request| {
+                !request.paused
+                    && request
+                        .first_sent
+                        .is_some_and(|at| now.wrapping_sub(at) > STALL_MS)
+            })
         {
             return Some(super::NetworkRecoveryStatus::Reconnecting);
         }
@@ -3159,6 +3182,33 @@ mod stall_tests {
         assert_eq!(session.recovery_status(1_000 + STALL_MS + 1, 40), None);
     }
 
+    /// A paused player whose relay answers but cannot reach the one that
+    /// decides resumes: a resume unanswered for 5 seconds shows Reconnecting,
+    /// so Quit leaves. A pause unanswered as long holds nobody.
+    #[test]
+    fn an_unanswered_resume_is_reconnecting() {
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.pause.paused = true;
+        session.last_response = Some(1_000 + STALL_MS);
+        for paused in [false, true] {
+            session.pause_request = Some(PauseRequest {
+                id: 2,
+                expected_epoch: 1,
+                paused,
+                narrative: false,
+                first_sent: Some(1_000),
+                last_sent: Some(1_000 + STALL_MS),
+                acknowledged_epoch: None,
+            });
+            assert_eq!(session.recovery_status(1_000 + STALL_MS, 40), None);
+            assert_eq!(
+                session.recovery_status(1_000 + STALL_MS + 1, 40),
+                (!paused).then_some(super::super::NetworkRecoveryStatus::Reconnecting)
+            );
+        }
+    }
+
     /// A game that stopped servicing the session for 20 s (a starved browser
     /// page) counts only the time it listened: back, it gives the relay a
     /// round trip to hear it again, but a relay that stays silent while it
@@ -3188,6 +3238,25 @@ mod stall_tests {
             session.skip_unheard_gap(now);
         }
         assert_eq!(session.recovery_status(now, 100), reconnecting);
+
+        // Nor does a resume count as unanswered for the time it did not
+        // listen, or a confirmed Quit would leave without its EXIT.
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.pause.paused = true;
+        session.pause_request = Some(PauseRequest {
+            id: 2,
+            expected_epoch: 1,
+            paused: false,
+            narrative: false,
+            first_sent: Some(1_000),
+            last_sent: Some(1_000),
+            acknowledged_epoch: None,
+        });
+        session.skip_unheard_gap(1_000);
+        session.skip_unheard_gap(21_000);
+        session.last_response = Some(21_000);
+        assert_eq!(session.recovery_status(21_000, 100), None);
 
         // Caught up to a stream that stood still across the gap: no stall
         // until 5 s are heard. A clock read a bucket early changes nothing.

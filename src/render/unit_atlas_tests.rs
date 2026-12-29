@@ -32,6 +32,49 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::voxel_frame_catalog::draws_turret_parts;
 
 #[test]
+fn nighthawk_raster_anchor_is_shared_by_atlas_live_depth_and_posed_draws() {
+    use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
+    let Some(battle) = retail_battle_rules() else {
+        return;
+    };
+    let (_, assets) = retail_assets().unwrap();
+    let model = UnitModel::load(&assets, "SHAD", Some(&battle.rules)).unwrap();
+    let mut key = UnitSpriteKey {
+        type_id: "SHAD".into(),
+        turret_index: 0,
+        facing: 13 * vxl_raster::UNIT_FACING_STEP,
+        layer: VxlLayer::Composite,
+        frame: 0,
+        slope_type: 0,
+        barrel_pitch: 0,
+    };
+    assert_eq!(model.animation_anchor(&key), None);
+    key.frame = 1;
+    assert_eq!(model.animation_anchor(&key), Some(2));
+    let (_, posed, _) = model
+        .pose_draw(&key, PoseTilt::Jumpjet([0.1, 0.]), true)
+        .unwrap();
+    assert_eq!(posed.anchor_section, Some(2));
+
+    let (cached, _) = model.buffered_body(&key, None).unwrap();
+    let mut from_cache = [0; 65536];
+    cached.apply(&mut from_cache, None);
+    let mut live = [0; 65536];
+    let (sprite, _) = model
+        .render_depth_tested(&key, None, Some(&mut live), true)
+        .unwrap();
+    assert!(sprite.hd.is_some());
+    assert!(from_cache == live && live.iter().any(|&z| z != 0));
+
+    key.layer = VxlLayer::Shadow;
+    assert_eq!(model.animation_anchor(&key), None);
+    key.layer = VxlLayer::Composite;
+    let mut other = UnitModel::load(&assets, "SCHP", Some(&battle.rules)).unwrap();
+    other.type_id = "SHAD".into();
+    assert_eq!(other.animation_anchor(&key), None);
+}
+
+#[test]
 fn retail_jumpjet_unit_demand_includes_native_shadow_stencils() {
     use crate::rules::retail_ini_fixture::{retail_assets, retail_battle_rules};
     let Some(battle) = retail_battle_rules() else {

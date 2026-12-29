@@ -6,9 +6,10 @@ map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
-([Ground materials](#ground-materials)). The pack is off by default.
-Without an active pack the game uses the original art, including the
-[automatic sidebar filtering](#hd-sidebar).
+([Ground materials](#ground-materials)). A pack's art shows as soon as its
+mod runs; [Options or Page Up](#options-and-the-hd-art-key) turns it off, and
+it stays off until you turn it on again. Without an active pack the game uses
+the original art, including the [automatic sidebar filtering](#hd-sidebar).
 
 It only touches the battlefield and the sidebar. Health bars, timers,
 messages, tooltips, menus and the cursor keep their original pictures.
@@ -51,8 +52,8 @@ process.
 
 HD art can be on only while the running mod brings a pack. Without one the
 Options list offers Off alone and its help says an HD art pack mod is needed,
-Page Up in a match says the same and changes nothing, and a saved `HdArt=yes`
-is kept but draws nothing until a pack runs.
+Page Up in a match says the same and changes nothing, and the saved choice
+waits for the next pack.
 
 The pre-match check of a mod's files leaves `hd_art` out (`app::mod_files`):
 players with and without a pack play together, and the pictures are not read
@@ -61,26 +62,31 @@ before a match. A pack only changes what one player sees.
 ## Options and the HD art key
 
 Options' **HD art** list (General page; Extensions on the launcher) is Off or
-On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
-VERA category: HD art) flips the same setting at once and saves it; the zoom
-stays where it is. The mouse wheel's view distances go to 150% and 200%; a
-match starts at 100%, as without HD art, and the HD art shows there too.
-Zooming above 100% also sharpens voxel vehicles and their shadows without
-an HD art pack.
+On, applied to the next frame. It starts On. In a match, **Page Up** (Keyboard
+Options, VERA category: HD art) flips the same setting at once and saves it;
+the zoom stays where it is. The mouse wheel zooms in to 400%; a match starts at
+100%, as without HD art, and the HD art shows there too. Zooming above 100%
+also sharpens voxel vehicles and their shadows without an HD art pack.
 
 ## Settings
 
-`[VERA] HdArt=yes|no` in `VERA.INI` (the settings folder's profile), `no` by
-default.
+`[VERA] HdArtWithPack=yes|no` in `VERA.INI` (the settings folder's profile),
+`yes` by default, is one switch for every pack. It replaced `HdArt=`, which
+started off and which every options save wrote as `no`, chosen or not. The game
+no longer reads that key and removes it with the next save.
 
 ## Captures
 
-`VERA20K_HD_ART=0|1|debug` replaces the profile's switch for one process, so a
-tactical capture (which runs with a private settings folder) can take before
-and after pictures with one build. `debug` is on with the HD art tinted
-green, the HD voxels cyan and the HD terrain magenta.
-`VERA20K_HD_CAPTURE_ZOOM=<percent>` (25 to 400) holds the wheel zoom, since
-captures have no wheel gesture.
+Runs without a window (captures, the setup screens' map previews and replay
+videos) never read the player's settings. They keep the original art unless
+`VERA20K_HD_ART` asks for the pack's.
+
+`VERA20K_HD_ART=0|1|debug` replaces the switch for one process, so a tactical
+capture can take before and after pictures with one build. `debug` is on with
+the HD art tinted green, the HD voxels cyan and the HD terrain magenta.
+`VERA20K_HD_CAPTURE_ZOOM=<percent>` (50 to 400) holds the wheel zoom, since
+captures have no wheel gesture, and has the pack's pictures read before the
+frame that needs them is drawn.
 
 ## HD art
 
@@ -117,8 +123,8 @@ art stored against the pack's reference palette at each texel's 1x index,
 so the draw moves it to the frame's real palette row (theater colours by
 difference, house colour by brightness along the house ramp). The frame
 draws 1x until then, and from that page afterwards. Frames never move once
-placed; past the four pages they stay 1x. Single-frame captures read the
-pictures on screen at once.
+placed; past the four pages they stay 1x. A capture with
+`VERA20K_HD_CAPTURE_ZOOM` reads the pictures on screen at once.
 
 ## HD voxels
 
@@ -213,11 +219,11 @@ for, with the file name it looked for. Not in the browser build.
 `render::hd_terrain` does for the ground what the HD art does for
 buildings. With a pack, the tile atlas and the overlay atlas each make a
 copy of their page at twice the resolution in the same layout
-(`hd_terrain::RgbaTwin`) the first frame HD art draws: every picture
-doubled at first, then the pack's picture where it has one, with the 1x
-picture's coverage. While HD art draws, the tile and overlay draws read that
-copy in place of their page; cell lighting, shadows and Z stay the draw's
-own. A copy past the GPU's texture limit is left out, and its page stays 1x.
+(`hd_terrain::RgbaTwin`), begun the first frame HD art draws: the pack's
+picture where it has one, else the 1x picture doubled, with the 1x picture's
+coverage. The page draws 1x until every picture is on the copy. From then on,
+while HD art draws, the tile and overlay draws read the copy in place of their
+page; cell lighting, shadows and Z stay the draw's own. A copy past the GPU's texture limit is left out, and its page stays 1x.
 A ground tile keeps its 1x outline at every zoom: the copy gives only the
 colour, so tiles that meet at a corner leave no hole between them.
 
@@ -282,8 +288,9 @@ The world scale stays the same.
 
 A map loads only the materials its tiles name, on threads of their own, at
 about 22 MB of video memory each; the tiles' pictures draw until they are in.
-`VERA20K_HD_GROUND_TIME=<seconds>` holds the water still there; a capture holds
-it at 0 unless this is `run`. Not in the browser build.
+`VERA20K_HD_GROUND_TIME=<seconds>` holds the water still there; a capture with
+`VERA20K_HD_CAPTURE_ZOOM` holds it at 0 unless this is `run`. Not in the
+browser build.
 
 ## Object pictures
 

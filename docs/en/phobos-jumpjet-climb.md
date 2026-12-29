@@ -76,6 +76,15 @@ reference height from `CellClass::GetGroundHeight` rather than the building
 top. The unit then flies through the building's upper floors instead of over
 it, which can look like clipping.
 
+## First take-off
+
+With Phobos on, a Jumpjet that enters the map gives its flight heading the
+direction its body already faces (`0x007ECDB8`), so it takes off that way. The
+original starts every flight heading at east and turns the body there on the
+first take-off. It shows on flying infantry from a Barracks and on Jumpjets that
+a map places facing another way; a War Factory always sends its units out facing
+east.
+
 ## Crash rotation and layer
 
 `JumpjetRotateOnCrash=yes` is the stock behaviour: State 5 adds `0x2D00` to the
@@ -88,6 +97,12 @@ constructor default, keeps the stock rate and target `0x2D00`; a non-negative
 value is passed to `LocomotionFacing.SetROT` (which clamps values at 127 and
 shifts the low byte), while the stock `0x2D00` target offset remains. The
 `JumpjetRotateOnCrash=no` gate still wins and suppresses all rotation.
+
+With Phobos on, a wreck measures its height from the ground, so it falls
+through a building as fast as it does in the open (`0x0054D326`). The
+original wreck climbs against the building's top while it falls and sinks
+through it slowly. A crashing Jumpjet also stops firing (`0x007ECDF4`). Both
+also apply to a live vehicle that a Magnetron drops.
 
 `JumpjetAllowLayerDeviation=no` locks an airborne Jumpjet to the Air display
 layer. Stock switches between Air and Top by comparing the current height with
@@ -102,6 +117,9 @@ that section leaves unset; the constructor's own values apply only when the
 section is absent. `Crash` and `NoWobbles` are new labels the original never
 read there, and `RotateOnCrash` and `AllowLayerDeviation` feed the two type
 flags.
+
+With Phobos on, a Jumpjet under EMP or offline for want of its powering
+building stops bobbing, as with `JumpjetNoWobbles=yes` (`0x0054D208`).
 
 The section seeds type defaults only when the game's Phobos switch is on. With
 the switch off, gamemd's constructor seeds stay in force and an edited
@@ -127,6 +145,11 @@ turretless Jumpjet arm turns its locomotor only while it is not `Cruising`;
 when it is `Ground` it also turns `PrimaryFacing`. The turretless ordinary arm
 writes `PrimaryFacing` and `SecondaryFacing` only while stationary with no
 destination. A `Cruising` turretless Jumpjet is left alone.
+
+With Phobos on, the turret of a Jumpjet without a target rests on the hull, in
+flight as well as while hovering (`0x00736BA3`). The original aims it at the
+unit's destination, which stays set while it hovers; from the destination cell
+itself that aim is east.
 
 ## Where VERA20K owns it
 

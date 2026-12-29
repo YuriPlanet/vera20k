@@ -128,7 +128,7 @@ pub(super) use receiver_fixture_gates::{
     callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
 };
 pub(crate) use receiver_radiation::radiation_reaches_building;
-pub(crate) use receiver_radiation::radiation_reaches_foot;
+pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 pub(crate) use receiver_radiation::{
     apply_radiation, building_radiation_dose, foot_radiation_dose,
 };
@@ -2336,6 +2336,24 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
+            // Only an explicit ice target plants on the sheet. Object shots
+            // keep their carrier, including a tank standing on the ice.
+            if let ProjectileTarget::Cell { rx, ry } = detonation.target
+                && detonation.payload.ice_charge_cell() == Some((rx, ry))
+                && crate::sim::world::ice::plant_ice_charge(
+                    &mut world.map,
+                    &world.substrate.entities,
+                    &world.interner,
+                    &mut world.sound_events,
+                    world.session.binary_frame(),
+                    owner,
+                    (rx, ry),
+                    detonation.payload.installed_weapon(),
+                    rules,
+                )
+            {
+                return;
+            }
             // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
             if rules.ares() {
                 ares_ivan_bomb_detonation(

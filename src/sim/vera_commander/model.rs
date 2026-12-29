@@ -96,6 +96,8 @@ pub(crate) struct Profile {
     /// For an aircraft that reloads at an airfield: the damage one full
     /// load deals a ground object of each armor.
     pub sortie: [i32; ARMORS],
+    /// Direct load on one target without incidental damage to neighbours.
+    pub direct_load: [i32; ARMORS],
     /// Its weapon latches onto a vehicle and keeps hurting it from inside
     /// (a terror drone, `Parasite=`), out of reach of the victim's friends.
     pub parasite: bool,
@@ -600,6 +602,7 @@ impl Profile {
                 || object.category == ObjectCategory::Building,
             vs_air: [0; ARMORS],
             sortie: [0; ARMORS],
+            direct_load: [0; ARMORS],
             parasite: false,
             crusher: object.category == ObjectCategory::Vehicle
                 && !object.naval
@@ -916,7 +919,10 @@ impl Profile {
                         profile.vs_plain[armor] = profile.vs_plain[armor].max(ground);
                     }
                     if profile.airport_bound {
-                        let sortie = (load * percent / 100).max(0) * splash / 100;
+                        let direct = (load * percent / 100).max(0);
+                        profile.direct_load[armor] = profile.direct_load[armor]
+                            .max(i32::try_from(direct).unwrap_or(i32::MAX));
+                        let sortie = direct * splash / 100;
                         profile.sortie[armor] =
                             profile.sortie[armor].max(i32::try_from(sortie).unwrap_or(i32::MAX));
                     }

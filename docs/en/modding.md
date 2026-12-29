@@ -208,7 +208,9 @@ On desktop, `--settings-dir DIR` selects a profile for that launch. Otherwise VE
 looks in its working folder, beside the executable and then in the platform folder
 above. The macOS app and Linux AppImage start in the platform folder.
 Keep your profile outside the original game folder. Saves, replays and logs
-use the working folder.
+use the working folder. While you are in an online match, a small note on it stands
+beside VERA.INI in `OnlineMatches/`, which [tells the lobby](lobby-protocol.md#matches-a-game-went-away-from)
+if the game crashes. The game deletes it itself.
 
 On upgrade, the first normal start with game files available imports the former
 `config.toml` settings. If an old launcher crashed during a match, VERA uses its
@@ -805,7 +807,9 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
     present.
   - Displays the client theme's `splashScreen.png` and skirmish lobby background
     (`SkirmishLobby.ini` `BackgroundTexture`, falling back to `gamelobbybg.png`) under VERA20k's
-    controls.
+    controls. It also applies the client's default-enabled `GameOptions.ini` map-code files;
+    when a map-code `Superweapons` dropdown exists, turning VERA20k's Superweapons lobby
+    option off applies the dropdown's last item.
   - Lists the client's missions in **Single Player → New Campaign** from `CampaignStory.ini`
     (`[ChapterButtons]`) or `INI/` battle lists (`Battle.ini`, `BattleFSFileName*`), as long as
     the mission maps are readable loose files or in mounted archives (no multiplayer catalog
