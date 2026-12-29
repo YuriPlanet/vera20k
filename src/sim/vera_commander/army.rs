@@ -71,6 +71,7 @@ pub(super) mod strategy;
 mod objective;
 mod escorts;
 mod lift;
+mod jobs;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;

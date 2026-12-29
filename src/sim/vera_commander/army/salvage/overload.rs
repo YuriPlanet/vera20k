@@ -95,7 +95,7 @@ pub(super) fn resolve(
         .keys()
         .filter_map(|&id| view.unit(id))
         .filter(|u| {
-            !u.docked
+            orders.jobs.owner(u.id).is_none() && !u.docked
                 && !u.deploy_transitioning
                 && !crate::sim::commander_bridge::in_team(sim, u.id)
         })
@@ -138,6 +138,7 @@ pub(super) fn resolve(
                 .is_some_and(|e| e.parasite().is_infested())
                 || actor.docked
                 || actor.deploy_transitioning
+                || orders.jobs.owner(actor.id).is_some()
                 || orders.held(actor.id)
                 || (!captive && actor.in_team)
             {
@@ -224,7 +225,7 @@ pub(super) fn resolve(
         if !active.contains(&u.id) {
             state.orders.remove(&u.id);
         }
-        if !firing.contains(&u.id)
+        if orders.jobs.owner(u.id).is_none() && !firing.contains(&u.id)
             && !u.docked
             && !u.in_team
             && matches!(

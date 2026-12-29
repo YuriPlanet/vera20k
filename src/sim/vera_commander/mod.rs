@@ -1136,9 +1136,12 @@ fn think_with_cache(
         evacuation.apply(&mut state.army, &mut groups);
         return (groups, log);
     }
+    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
     let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
         .with_commander_control(tuning.commander_control);
-    let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
+    if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
+        orders.begin_jobs(&state.army, &view);
+    }
     let urgent_depot = if controls_forces && tuning.next_gen {
         army::salvage::plan(sim, rules, &mut view, profiles, &mut state.army, &mut orders)
     } else { None };

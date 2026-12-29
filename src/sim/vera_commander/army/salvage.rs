@@ -8,6 +8,7 @@ use super::super::{
     model::{Kind, Profiles, distance_sq},
     view::{Own, View},
 };
+use super::jobs::Job;
 use super::{ArmyState, Orders, reach_cell, reach_of, reaches};
 use crate::map::entities::EntityCategory;
 use crate::rules::{mission_data::MissionType, ruleset::RuleSet};
@@ -137,6 +138,10 @@ pub(crate) fn plan(
         }
     }
     let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
+    // Exclude existing jobs from all helper pools, including rescues.
+    // Only new assignments from this planner are committed below.
+    reserve.extend(view.own.iter().filter(|u| orders.jobs.owner(u.id).is_some()).map(|u| u.id));
+    let mut recycling = BTreeSet::new();
     let engaged = |u: &Own, state: &ArmyState| {
         let controller = links.get(&u.id);
         let Some(p) = profiles.get(u.type_id) else { return false };
@@ -175,6 +180,7 @@ pub(crate) fn plan(
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
         {
             route_salvage(sim, view, state, orders, u, plant, reach);
+            recycling.insert(u.id);
             reserve.insert(u.id);
         }
     }
@@ -188,6 +194,9 @@ pub(crate) fn plan(
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
+        if orders.jobs.owner(u.id).is_some() {
+            continue;
+        }
         if controller.is_none() && !reserve.contains(&u.id)
             && (wounded(u.hp, p.hp) || u.mission == Some(MissionType::Eaten))
             && can_recover(sim, rules, u.id)
@@ -289,6 +298,7 @@ pub(crate) fn plan(
             .min_by_key(|(b, _)| (distance_sq(b.cell, u.cell), b.id))
         {
             route_salvage(sim, view, state, orders, u, building, reach);
+            recycling.insert(u.id);
             if controller.is_none()
                 && let Some(last) = state.orders.get_mut(&u.id)
                 && last.target == building.id && last.kind == super::ENTER
@@ -330,10 +340,10 @@ pub(crate) fn plan(
         );
     }
     for u in &mut view.own {
-        if reserve.contains(&u.id) {
-            u.in_team = true;
+        if reserve.contains(&u.id) && orders.jobs.owner(u.id).is_none() {
+            let job = if recycling.contains(&u.id) { Job::Recycling } else { Job::Rescue };
+            orders.dedicate(u, job);
             state.raiders.remove(&u.id);
-            orders.hold(u.id);
         }
     }
     depot
