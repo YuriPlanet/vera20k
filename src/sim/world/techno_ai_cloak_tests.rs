@@ -550,3 +550,96 @@ fn attach_effect_cloakable_and_force_decloak_move_the_gates() {
     assert!(!facts.can_auto_cloak, "ForceDecloak vetoes the ready check");
     assert!(facts.should_uncloak, "ForceDecloak requests the decloak");
 }
+
+/// A submarine whose torpedo has `decloak`, and the ship five cells east that
+/// it is ordered to sink.
+fn hunting_sub(phobos: bool, decloak: &str, strength: i32) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[General]\nPhobos={phobos}\nCloakingStages=9\nCloakDelay=.02\n\
+         [VehicleTypes]\n0=SUB\n1=SHIP\n\
+         [SUB]\nStrength=600\nSpeed=4\nSight=10\nCloakable=yes\nCloakingSpeed=1\nCost=1000\n\
+         Trainable=yes\nVeteranAbilities=STRONGER\nPrimary=Torpedo\nROT=5\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [SHIP]\nStrength={strength}\nSpeed=4\nSight=5\nCost=1000\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [Torpedo]\nDamage=50\nROF=120\nRange=7\nSpeed=10\nProjectile=Fish\nWarhead=AP\n\
+         DecloakToFire={decloak}\n\
+         [Fish]\nAG=yes\nROT=60\nImage=none\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .expect("submarine rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FCFE0);
+    let sub = sim
+        .spawn_object_at_height("SUB", "Americans", 10, 10, 64, 0, &rules)
+        .expect("submarine");
+    let ship = sim
+        .spawn_object_at_height("SHIP", "Russians", 15, 10, 0, 0, &rules)
+        .expect("ship");
+    crate::sim::arena_fixture::discover(&mut sim, ship);
+    // It has just been surfaced, as a hit does.
+    let frame = sim.session.binary_frame() as i32;
+    sim.substrate
+        .entities
+        .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(frame));
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: sub,
+            target_id: ship,
+        },
+        Some(&rules),
+    ));
+    (sim, rules, sub, ship)
+}
+
+/// The original's submarine stays up as long as it has a target in range.
+/// With Phobos one whose torpedo has `DecloakToFire=no` dives again and goes
+/// on firing.
+#[test]
+fn a_surfaced_sub_dives_again_while_it_attacks_with_phobos() {
+    for (phobos, decloak, dives) in [
+        (false, "no", false),
+        (true, "no", true),
+        (true, "yes", false),
+    ] {
+        let (mut sim, rules, sub, ship) = hunting_sub(phobos, decloak, 30_000);
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        // Keep it up until its first torpedo has gone and it reloads.
+        let (mut submerged_at, mut shots) = (None, Vec::new());
+        for frame in 0..600 {
+            if shots.first().is_none_or(|&first| frame == first + 1) {
+                let now = sim.session.binary_frame() as i32;
+                sim.substrate
+                    .entities
+                    .install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(now));
+            }
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            // The list keeps every shot so far.
+            let fired = sim
+                .fire_events
+                .iter()
+                .filter(|event| event.attacker_id == sub);
+            if fired.count() > shots.len() {
+                shots.push(frame);
+            }
+            let state = sim
+                .substrate
+                .entities
+                .get(sub)
+                .unwrap()
+                .cloak()
+                .unwrap()
+                .state();
+            if state == 2 && submerged_at.is_none() {
+                submerged_at = Some(frame);
+            }
+        }
+        let what = format!("Phobos {phobos}, DecloakToFire={decloak}: {submerged_at:?}, {shots:?}");
+        assert!(shots.len() >= 4, "{what}");
+        assert_eq!(submerged_at.is_some(), dives, "{what}");
+        if let Some(at) = submerged_at {
+            assert!(at < shots[0] + 60, "it dives while it reloads: {what}");
+        }
+        assert!(sim.substrate.entities.health(ship).unwrap().current() < 30_000);
+    }
+}

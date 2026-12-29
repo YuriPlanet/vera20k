@@ -695,6 +695,9 @@ const FP_SCALE: f32 = (1 << FP_SHIFT) as f32; // 65536.0
 pub struct VxlRenderParams {
     /// HVA animation frame index (0-based). Use 0 for idle pose.
     pub frame: u32,
+    /// Keep a stationary section on frame zero's raster grid when
+    /// animated parts change the cropped image's center.
+    pub anchor_section: Option<usize>,
     /// One physical VXL section, or every section. VoxelAnim DrawIt749DCE
     /// submits its signed VoxelIndex to7540F0; ordinary Techno draws submit
     /// all sections. This does not change the first-section lighting owner.
@@ -759,6 +762,7 @@ impl Default for VxlRenderParams {
         );
         Self {
             frame: 0,
+            anchor_section: None,
             section: None,
             facing: 0,
             slope_type: 0,

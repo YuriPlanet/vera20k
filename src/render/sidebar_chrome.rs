@@ -562,16 +562,21 @@ impl SidebarChromeSet {
 /// group (`0x00534FB1`). Stock VERA keeps every side's group off the ordinary
 /// search and reads it by side, so a file only the group carries, such as
 /// PBEACON.SHP, is found here.
+///
+/// `sidebar` is the match's installed set, `None` when it has none. Only the
+/// Ares arm ([`SidebarChromeSet::ares`]) mounted the group. Whether Ares plays
+/// in the game (`RuleSet::ares`) is another question: a key alone turns Ares
+/// on, and the first three sides then keep the stock sidebar.
 pub fn side_mix_file<'a>(
     asset_manager: &'a AssetManager,
     side_index: i32,
-    ares: bool,
+    sidebar: Option<&SidebarChromeSet>,
     name: &str,
 ) -> Option<&'a [u8]> {
     if let Some(bytes) = asset_manager.get_ref(name) {
         return Some(bytes);
     }
-    let route = if ares {
+    let route = if sidebar.is_some_and(SidebarChromeSet::ares) {
         SidebarSideRoute::for_registered_group(asset_manager)
     } else {
         SidebarSideRoute::for_theme(asset_manager, sidebar_theme_for_side(side_index, false))

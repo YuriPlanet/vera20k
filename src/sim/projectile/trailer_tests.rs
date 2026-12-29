@@ -160,7 +160,8 @@ fn scalable_members_type_cadence_and_callbacks_match_original() {
                                     callback["receiver"].as_u64().unwrap(),
                                     callback["expired"].as_u64().unwrap(),
                                     ProjectileTarget::None,
-                                    callback["control"].as_bool().unwrap()
+                                    callback["control"].as_bool().unwrap(),
+                                    false,
                                 )
                                 .is_some()
                         );
@@ -252,7 +253,7 @@ fn scalable_expiry_removes_one_duplicate_per_present_bullet_callback() {
     assert_eq!(store.scalable_members(), [1, 1, 1]);
     assert_eq!(
         store
-            .pointer_expired(999, 1, ProjectileTarget::None, true)
+            .pointer_expired(999, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         None
     );
@@ -263,21 +264,21 @@ fn scalable_expiry_removes_one_duplicate_per_present_bullet_callback() {
     );
     assert_eq!(
         store
-            .pointer_expired(1, 1, ProjectileTarget::None, false)
+            .pointer_expired(1, 1, ProjectileTarget::None, false, false)
             .map(|(_, remaining)| remaining),
         Some(false)
     );
     assert_eq!(store.scalable_members(), [1, 1, 1]);
     assert_eq!(
         store
-            .pointer_expired(1, 1, ProjectileTarget::None, true)
+            .pointer_expired(1, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         Some(true)
     );
     assert_eq!(store.scalable_members(), [1, 1]);
     assert_eq!(
         store
-            .pointer_expired(2, 1, ProjectileTarget::None, true)
+            .pointer_expired(2, 1, ProjectileTarget::None, true, false)
             .map(|(_, remaining)| remaining),
         Some(true)
     );
@@ -320,6 +321,7 @@ fn scalable_expiry_last_match_receipt_keeps_later_subscriber_repairs() {
                 1,
                 ProjectileTarget::Cell { rx: 10, ry: 20 },
                 pending,
+                false,
             )
             .unwrap();
         assert!(

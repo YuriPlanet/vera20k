@@ -159,12 +159,14 @@ lang: zh-CN
 - [碾压倾斜与减速](phobos-crush-tilt.md)（`TiltsWhenCrushes.*`、`CrushForwardTiltPerFrame`、`CrushOverlayExtraForwardTilt`、`CrushSlowdownMultiplier` 与 `SkipCrushSlowdown`）
 - [空爆、分裂与碎片](phobos-airburst-splits.md)（`Splits.*`、`Airburst.*`、`ClusterScatter.*`、`BallisticScatter.*` 与 `Shrapnel.*`）
 - [Warhead decloaking](phobos-decloak-damaged-targets.md)（`DecloakDamagedTargets` 每个弹头和全局）
+- 潜艇、海豚和巨型乌贼在攻击途中会重新潜入隐形：`DecloakToFire=no` 的武器在装填期间或目标处于射程内时，都不再让开火者保持现形。雷鸣攻击潜艇使用鱼雷时同样如此。开火者随后隐形时，飞行中的炮弹仍算作它发射的
 - [仅在本地视野内屏幕抖动](phobos-local-screen-shake.md)（`ShakeIsLocal` 每个弹头和全局）
 - [弹头碎片动画与数量限制](phobos-warhead-debris-anims.md)（每个弹头的 `DebrisAnims`、`Debris.Conventional`、`DebrisTypes.Limit` 和 `DebrisMinimums`，以及全局 `Debris.Conventional`）
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
 - [磁电拖拽弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)（每个弹头的九个可空 `Jumpjet*` 键，由磁电坦克类 Jumpjet 拖拽应用）
 - [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
 - [Temporal 伤害与 Psychedelic 叠加](phobos-temporal-psychedelic.md)（全局和按弹头的 `Temporal.ApplyVersus`、`Temporal.ApplyMultiplier`、`Damage.Deployed` 与 `Psychedelic.StackingMode`）
+- [战斗要塞内的超时空军团兵](phobos-temporal-psychedelic.md)（`OpenToppedWarpDistance=` 量到建筑边缘而不是中心，也不计高度）
 - [Airstrike flare](phobos-airstrike-flare.md)（每个 TechnoType `LaserTargetColor` 和 `AirstrikeLineColor`，以及线深度修复）
 - [AttachEffect](phobos-attach-effect.md)（`[AttachEffectTypes]`目录、弹头和TechnoType附加列表、统计乘数、色调、丢弃条件、过期/复仇/反射武器和武器侧门）
 - [Critical hits](phobos-critical-hit.md)（每个弹头`Crit.*`机会，额外伤害，第二弹头和动画，`ImmuneToCrit`，等级能力）

@@ -1565,6 +1565,8 @@ impl App {
                     ),
                     random: crate::app::process_random::ProcessRandom::new(frontend_seed.value),
                     startup: crate::app::startup::Startup::new(startup_files, startup_splash),
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    startup_popup: Default::default(),
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),

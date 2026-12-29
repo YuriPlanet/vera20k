@@ -2181,6 +2181,14 @@ impl App {
         mut hidden_run: Option<&mut crate::app::hidden_run::HiddenRun>,
         pass: FramePass,
     ) -> Result<FrameRenderOutcome> {
+        // Interactive desktop launches show startup errors in their own modal
+        // window; until that window opens (or when it cannot be presented),
+        // the game window must not paint the old status card. Captures and
+        // hidden runs keep rendering it into their own target.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        let startup_dialog_owns_error = shell_capture.is_none()
+            && hidden_run.is_none()
+            && !state.startup_popup.is_fallback();
         // A lost device draws nothing more; the frame loop closes the game
         // (`App::close_after_graphics_loss`), or in the browser builds the
         // graphics again (`App::recover_graphics`).
@@ -2895,6 +2903,23 @@ impl App {
         }
         match &state.frontend.chrome.screen() {
             _ if page == Some(ModalPage::ShellError) => {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                if startup_dialog_owns_error {
+                    transitions::clear_screen(&mut encoder, &view);
+                } else {
+                    Self::render_shell_error(
+                        state.config.game_config(),
+                        &state.renderer,
+                        &mut state.frontend,
+                        &state.match_state.input,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.startup,
+                        &mut encoder,
+                        &view,
+                    )?;
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 Self::render_shell_error(
                     state.config.game_config(),
                     &state.renderer,
@@ -3614,17 +3639,36 @@ impl App {
                     // A page's entry-slide frames are not its steady page.
                     Some(_) if state.frontend.chrome.first_paint_slide().is_some() => {}
                     Some(shell) => presented_shell = shell,
-                    None => Self::render_shell_error(
-                        state.config.game_config(),
-                        &state.renderer,
-                        &mut state.frontend,
-                        &state.match_state.input,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.startup,
-                        encoder,
-                        &view,
-                    )?,
+                    None => {
+                        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                        if startup_dialog_owns_error {
+                            transitions::clear_screen(encoder, &view);
+                        } else {
+                            Self::render_shell_error(
+                                state.config.game_config(),
+                                &state.renderer,
+                                &mut state.frontend,
+                                &state.match_state.input,
+                                &state.process_assets,
+                                &state.strings,
+                                &mut state.startup,
+                                encoder,
+                                &view,
+                            )?;
+                        }
+                        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                        Self::render_shell_error(
+                            state.config.game_config(),
+                            &state.renderer,
+                            &mut state.frontend,
+                            &state.match_state.input,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.startup,
+                            encoder,
+                            &view,
+                        )?;
+                    }
                 }
                 if page == Some(ModalPage::ShellMessageBox) {
                     let rules = crate::app::shell_rules::active_rules(
