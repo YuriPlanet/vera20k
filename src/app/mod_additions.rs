@@ -152,16 +152,21 @@ impl MapAdditions {
         if matches(None) {
             return None;
         }
+        // A relative catalog path survives in the journal. Preserve its
+        // directory and try the legacy digest for it too.
+        let name = name.replace('\\', "/");
+        let qualified = name.contains('/');
         let lookup = |super_weapons: bool| {
             client
                 .maps
                 .iter()
                 .filter(|entry| {
-                    entry
-                        .file_name
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|leaf| leaf.eq_ignore_ascii_case(name))
+                    if qualified {
+                        entry.file_name.eq_ignore_ascii_case(&name)
+                    } else {
+                        entry.file_name.rsplit('/').next()
+                            .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&name))
+                    }
                 })
                 .find_map(|entry| {
                     let code =
@@ -713,17 +718,14 @@ mod tests {
             .unwrap()
             .ini
             .content_hash();
-        let legacy = MapAdditions::replay_client_mode(
-            &assets,
-            "delta.map",
-            &mode,
-            false,
-            &original.ini,
-            None,
-            expected_enabled,
-        )
-        .unwrap();
-        assert_eq!(legacy.digest(), enabled.digest());
+        let recover = |name, hash| MapAdditions::replay_client_mode(
+            &assets, name, &mode, false, &original.ini, None, hash,
+        );
+        for name in ["delta.map", map, r"maps\standard\delta.map"] {
+            assert_eq!(recover(name, expected_enabled).unwrap().digest(), enabled.digest());
+            assert_eq!(recover(name, expected).unwrap().digest(), disabled.digest());
+        }
+        assert!(recover("Maps/Other/delta.map", expected).is_none());
     }
 
     #[test]

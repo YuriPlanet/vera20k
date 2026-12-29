@@ -420,28 +420,24 @@ fn read_default_option_code(
             {
                 continue;
             }
-            let items = ini
-                .value(name, "Items")
-                .map(|items| {
-                    items
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+            // DefaultIndex counts empty choices too. A blank choice applies
+            // no extra map code and must not shift the choices after it.
+            let Some(items) = ini.value(name, "Items") else {
+                continue;
+            };
             if let Ok(index) = ini
                 .value(name, "DefaultIndex")
                 .unwrap_or("0")
                 .parse::<usize>()
-                && let Some(item) = items.get(index)
+                && let Some(item) = items.split(',').nth(index)
             {
                 push_code(item);
             }
             if ini
                 .value(name, "OptionName")
                 .is_some_and(|option| option.eq_ignore_ascii_case("Superweapons"))
-                && let Some(last) = items.last()
+                && let Some(last) = items.rsplit(',').next().map(str::trim)
+                && !last.is_empty()
                 && let Ok(Some(resolved)) = resolve_file(root, last)
             {
                 superweapon_disabled_code = Some(resolved);
@@ -1046,6 +1042,27 @@ mod tests {
                 canonical(&dir.path().join("INI/Game Options/Ore1.ini")).unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn map_code_indices_include_empty_choices() {
+        let dir = TestDirectory::new("client-blank-map-code");
+        std::fs::create_dir_all(dir.path().join("Resources")).unwrap();
+        std::fs::write(
+            dir.path().join("Resources/GameOptions.ini"),
+            "[SkirmishLobby]\nDropDowns=Other,Super\n\
+             [Other]\nDataWriteMode=MapCode\nDefaultIndex=0\nItems=,Extra.ini\n\
+             [Super]\nOptionName=Superweapons\nDataWriteMode=MapCode\n\
+             DefaultIndex=1\nItems=,All.ini,None.ini\n",
+        )
+        .unwrap();
+        for file in ["Extra.ini", "All.ini", "None.ini"] {
+            std::fs::write(dir.path().join(file), "[Building]\nTechLevel=10\n").unwrap();
+        }
+        let root = canonical(dir.path()).unwrap();
+        let (defaults, disabled) = read_default_option_code(&root, None);
+        assert_eq!(defaults, vec![root.join("All.ini")]);
+        assert_eq!(disabled, Some(root.join("None.ini")));
     }
 
     #[test]

@@ -501,9 +501,7 @@ impl LoadingRequest {
                 .map_err(anyhow::Error::msg)
             };
             let name = self.selected_map_file();
-            let additions = if let Some(expected) = self.replay_map_hash
-                && !name.contains(['/', '\\'])
-            {
+            let additions = if let Some(expected) = self.replay_map_hash {
                 crate::app::mod_additions::MapAdditions::replay_client_mode(
                     asset_manager,
                     name,
