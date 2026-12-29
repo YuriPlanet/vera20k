@@ -1341,7 +1341,10 @@ pub fn draw_name_dialog_over(
     let Some(atlas) = shell_art.skirmish_chrome() else {
         return;
     };
-    let scale = mods_layout(&renderer.gpu, shell_layout.wide()).page.scale;
+    let multi_mod = mods.multi_draft().is_some();
+    let scale = mods_layout_for(&renderer.gpu, shell_layout.wide(), multi_mod)
+        .page
+        .scale;
     let parts = name_dialog_parts(&renderer.gpu, shell_art);
     let mut sprites = Vec::new();
     if let Some(art) = atlas.ra2_dialog_background {
