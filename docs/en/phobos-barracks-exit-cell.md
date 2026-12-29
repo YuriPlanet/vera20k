@@ -65,22 +65,32 @@ Native hooks: `BuildingClass_FindExitCell_BarracksExitCell` `0x44EFD8`
 
 ## Vehicles stuck in a War Factory
 
-Phobos also gets vehicles out of a land War Factory (`WeaponsFactory=yes`,
-`Factory=UnitType`). Neither rule has a key: they play whenever Phobos is on.
+Phobos also gets vehicles out of a War Factory (`WeaponsFactory=yes`). These
+rules have no key: they play whenever Phobos is on. They follow Phobos
+`develop`. Release 0.4.0.2 looked for a stuck vehicle every 15 frames instead.
 
 - A War Factory that is still going up lets no vehicle out (`0x004444A0`). A
   finished vehicle leaves through an idle War Factory of the same type, or waits.
   The original puts it into the unfinished building, where it sticks.
-- Every 15 frames a War Factory in Guard, or one waiting to clear its exit,
-  looks for a vehicle that never left (`0x00450248`). Its radio contact, if it
-  stands still, is let go. Otherwise the factory opens its door again for an own
-  vehicle on its exit cell or the cell east of it, and the vehicle drives to the
-  front of the bay. In the original, a tank ordered away before the door has
-  opened stays inside and obeys no later order. A vehicle still tethered to the
-  factory is left alone, as in one captured while its door opens.
+- When a War Factory has closed its door after an unload, it looks for an own
+  vehicle at rest between the door and the exit cell (`0x0044E260`). It opens the
+  door again for the one nearest the door, which drives to the front of the bay,
+  and then looks again. In the original, a tank ordered away before the door has
+  opened stays inside and obeys no later order. A Chrono Miner still does: its
+  locomotor always reports a destination, so the factory does not count it as
+  stuck.
+- If the vehicle on its way out stops while it is still tethered to the factory,
+  the factory clears the cell in front of the door again and sends it on
+  (`0x0044E202`). The original waits for it with the door open.
+- The factory moves units away from the cell in front of its door only for a
+  vehicle about to drive over it (`0x0044955D`): not once that vehicle has been
+  ordered away, and not for a type with `JumpJet=yes` and `BalloonHover=yes`.
 
-VERA20K keeps the first in `sim/production/production_queue.rs` and the second in
-`sim/production/factory_ai.rs`.
+A vehicle left inside by a factory captured while its door opens belongs to the
+previous owner, and Phobos leaves it there.
+
+VERA20K keeps the first in `sim/production/production_queue.rs` and the others in
+`sim/world/techno_ai/building_missions.rs`.
 [Fix Original Gameplay Bugs](original-bug-fixes.md) has its own fixes for an
 unfinished and a captured War Factory. With both on, an unfinished factory keeps
 its vehicle until it is finished and does not hand it to another one.
