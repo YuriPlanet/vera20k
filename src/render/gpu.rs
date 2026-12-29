@@ -377,6 +377,12 @@ impl GpuContext {
             adapter_info.driver,
             adapter_info.driver_info
         );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
+        );
         let texture_dim = requested_texture_dim(
             adapter_info.backend,
             adapter_info.device_type,
@@ -511,6 +517,12 @@ impl GpuContext {
             adapter_info.backend,
             adapter_info.driver,
             adapter_info.driver_info
+        );
+        crate::util::crash::set_gpu_info(
+            &adapter_info.name,
+            &format!("{:?}", adapter_info.backend),
+            &adapter_info.driver,
+            &adapter_info.driver_info,
         );
         // wgpu compiles DirectX 12 shaders with Microsoft's DXC when
         // dxcompiler.dll sits beside the game, where the Windows installer puts
@@ -841,6 +853,7 @@ impl GpuContext {
         window: Arc<Window>,
         width: u32,
         height: u32,
+        color_vision: bool,
     ) -> Result<Option<ModalSurface>> {
         if self.capture_target.is_some() || self.web_present.is_some() {
             return Ok(None);
@@ -850,9 +863,15 @@ impl GpuContext {
             .create_surface(window.clone())
             .context("create startup dialog surface")?;
         let caps = surface.get_capabilities(&self.adapter);
+        // The colour correction pass takes a copy of the finished dialog.
+        // Keep render-only surfaces usable when the filter is off.
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if color_vision {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         if caps.formats.is_empty()
             || !caps.formats.contains(&self.surface_format)
-            || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            || !caps.usages.contains(usage)
         {
             return Ok(None);
         }
@@ -873,7 +892,7 @@ impl GpuContext {
             mode
         };
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: self.surface_format,
             width: width.max(1),
             height: height.max(1),
@@ -904,6 +923,7 @@ impl GpuContext {
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub fn acquire_modal_frame(&self, modal: &mut ModalSurface) -> Result<Option<GpuFrame>> {
+        let _acquire = crate::util::observability::enter_acquire();
         self.handoff.waiter().wait();
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
@@ -914,7 +934,7 @@ impl GpuContext {
                         .context("recreate startup dialog surface")?;
                     let caps = surface.get_capabilities(&self.adapter);
                     if !caps.formats.contains(&modal.config.format)
-                        || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                        || !caps.usages.contains(modal.config.usage)
                         || !caps.alpha_modes.contains(&modal.config.alpha_mode)
                         || !caps.present_modes.contains(&modal.config.present_mode)
                     {
@@ -945,7 +965,13 @@ impl GpuContext {
         let index = Arc::new(std::sync::OnceLock::new());
         let submitted = Arc::clone(&index);
         self.handoff.send(move || {
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Submit,
+            );
             let _ = submitted.set(queue.submit(std::iter::once(encoder.finish())));
+            crate::util::observability::handoff_stage(
+                crate::util::observability::HandoffStage::Present,
+            );
             frame.present(&queue);
         });
         super::frame_handoff::FrameSubmission::new(index, self.handoff.waiter())
@@ -1190,6 +1216,7 @@ impl GpuContext {
     /// occlusion skip this redraw. Validation failures remain errors.
     /// https://docs.rs/wgpu/31.0.1/wgpu/enum.CurrentSurfaceTexture.html
     pub fn acquire_frame(&self) -> Result<Option<GpuFrame>> {
+        let _acquire = crate::util::observability::enter_acquire();
         // The canvas has no context to draw into until the graphics are built
         // again on a new device (`web::graphics_loss`).
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -1346,8 +1373,15 @@ pub fn lost_device() -> Option<&'static str> {
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 fn watch_device_loss(device: &wgpu::Device) {
     device.set_device_lost_callback(move |reason, message| {
-        log::error!("Graphics device lost ({reason:?}): {message}");
+        // Mark the loss before logging or starting any background work, so
+        // validation errors raised on other threads during the loss are never
+        // mistaken for pre-loss fatal errors.
         let _ = LOST_DEVICE.set(message);
+        log::error!(
+            "Graphics device lost ({reason:?}): {}",
+            LOST_DEVICE.get().map_or("", String::as_str)
+        );
+        vera20k_util::util::diagnostics::request_system_events_for_current_run("GPU device lost");
     });
     let logged = std::sync::atomic::AtomicBool::new(false);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {

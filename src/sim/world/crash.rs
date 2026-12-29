@@ -701,6 +701,8 @@ impl Simulation {
             }
         }
         if self.substrate.entities.contains(id) {
+            // Aircraft come through here too; no retail aircraft owns slaves.
+            self.free_slaves_before_fall_removal(id, id, rules, effects);
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         }
         bridge_state_changed

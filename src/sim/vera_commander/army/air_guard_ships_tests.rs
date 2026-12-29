@@ -762,6 +762,14 @@ fn remote_crates_prefer_a_teleporter_but_local_units_still_win() {
     let a = arena();
     let view = a.view();
     let runner = a.own(95, "RUNNER", Kind::Infantry, (12, 30));
+    let mut first = Orders::new(view.owner, 0, 0);
+    crate::sim::vera_commander::army::pickups::dispatch_collectors(
+        &a.sim, &view, &a.profiles, &mut ArmyState::default(), &mut first,
+        [&runner].into_iter(), &[(13, 30)], false,
+    );
+    assert!(matches!(commands(first).as_slice(), [Command::Move {
+        entity_id: 95, target_rx: 13, target_ry: 30
+    }]));
     let walker = a.own(96, "FORMER", Kind::Infantry, (15, 30));
     assert!(a.profiles.get(runner.type_id).unwrap().teleport_move);
     assert!(!a.profiles.get(walker.type_id).unwrap().teleport_move);
@@ -789,4 +797,23 @@ fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
     let sent=crate::sim::vera_commander::army::pickups::dispatch_collectors(&a.sim,&view,&a.profiles,
         &mut state,&mut orders,[&unit].into_iter(),&[(22,30)],true);
     assert_eq!(sent,vec![92]);
+}
+
+#[test]
+fn a_stopped_infantry_collector_aims_at_the_live_crate() {
+    let a = arena();
+    let view = a.view();
+    let mut unit = a.own(92, "FORMER", Kind::Infantry, (21, 30));
+    unit.mission = Some(crate::rules::mission_data::MissionType::AreaGuard);
+    let mut orders = Orders::new(view.owner, 100, 100);
+    let mut state = ArmyState::default();
+    let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
+        &a.sim, &view, &a.profiles, &mut state, &mut orders,
+        [&unit].into_iter(), &[(20, 30)], true,
+    );
+    assert_eq!(sent, vec![92]);
+    let sent = commands(orders);
+    assert!(matches!(sent.as_slice(), [Command::Move {
+        entity_id: 92, target_rx: 20, target_ry: 30
+    }]), "{sent:?}");
 }

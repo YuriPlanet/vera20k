@@ -1696,7 +1696,7 @@ pub(crate) struct ThreatScanOutcome {
     /// nothing ([`ScanContext::computer_detects_disguise`]).
     scenario_rng: Option<Box<SimRng>>,
     /// VERA-only: the scan refused a disguised candidate only because it was
-    /// not blinking, so a blink starting later would have it roll
+    /// not blinking. A later blink could trigger a roll or direct acquisition
     /// (`techno_ai::scan_batch`).
     met_idle_disguise: bool,
 }
@@ -4919,10 +4919,20 @@ fn admit_target_policy_and_layer_gates(
     if !ctx.attacker_obj.detect_disguise
         && let Some(disguise) = candidate.disguise_state()
     {
-        let candidate_disguised_to_attacker =
-            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner);
         let frame = ctx.fire_world.map_or(0, |world| world.binary_frame());
         let blink = disguise.blink_remaining(frame);
+        // Only local scans can use a brief observation. A global Hunt
+        // still follows its ordinary disguise rule.
+        let local = !matches!(ctx.range, ScanRange::NoCutoff);
+        let candidate_disguised_to_attacker =
+            candidate.is_disguised_to(ctx.attacker.owner, ctx.fog, ctx.alliances(), ctx.interner)
+                && !(local && crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                    ctx.standing.house,
+                    ctx.standing.human,
+                    candidate,
+                    candidate_obj,
+                    frame,
+                ));
         match crate::sim::cloak_disguise::disguise_rejects_candidate(
             candidate_disguised_to_attacker,
             false,
@@ -4933,7 +4943,13 @@ fn admit_target_policy_and_layer_gates(
             crate::sim::cloak_disguise::DisguiseGateOutcome::Reject => {
                 if candidate_disguised_to_attacker
                     && blink == 0
-                    && !ctx.standing.player_disguise_rules
+                    && (!ctx.standing.player_disguise_rules
+                        || (local && crate::sim::cloak_disguise::vera_reads_stationary_disguises(
+                            ctx.standing.house,
+                            ctx.standing.human,
+                            candidate,
+                            candidate_obj,
+                        )))
                 {
                     state.met_idle_disguise = true;
                 }

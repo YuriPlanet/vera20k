@@ -102,7 +102,7 @@ pub(super) fn route(
             }
         }
         Step::Held(match_id) => {
-            held(service, match_id);
+            held(state.frontend.wol.as_mut(), service, match_id);
             Vec::new()
         }
         Step::Pending {
@@ -168,12 +168,21 @@ fn timed_start(
 
 /// The timed start's barriers are left: a watched match is no match of this
 /// player's, so nothing finishes it.
-fn held(service: &mut LiveService, match_id: String) {
+fn held(wol: Option<&mut WolVisit>, service: &mut LiveService, match_id: String) {
     if service.watching().is_none()
         && service.spawned_watch().is_none()
         && !service.was_spawned_watch()
     {
         service.hold_match(Some(match_id));
+        // Its loading may have failed already.
+        if let Some(report) = wol.and_then(WolVisit::take_start_report) {
+            service.keep_network_report(report);
+        }
+        // A launched game never signs in itself, which is when any other
+        // tells of these.
+        if service.spawned() {
+            service.tell_exits(crate::util::match_exit::left_behind(service.lobby()));
+        }
     }
     let _ = service.take_pending();
 }
@@ -653,8 +662,10 @@ fn open_spawned_service(
         relay.admission_timeout,
         relay.player_id,
         relay.watch,
+        relay.room.is_some(),
         &relay.match_id,
     );
+    service.set_session_id(http::session_id(&relay.token));
     let (mut resume_pings, resume_cursor) = relay.resume.map_or((None, None), |resume| {
         (Some(resume.pings), Some(resume.cursor))
     });
@@ -818,6 +829,7 @@ mod tests {
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
             true,
+            true,
             "m-watch",
         );
         // Simulate same-tick `watch_kicked` clearing `spawned_watch` during admission.
@@ -825,7 +837,60 @@ mod tests {
         assert_eq!(service.spawned_watch(), None);
         assert!(service.was_spawned_watch());
 
-        held(&mut service, "m-watch".into());
+        held(None, &mut service, "m-watch".into());
         assert_eq!(service.match_id(), None);
+    }
+
+    /// A launched game and Quick Match load inside the poll that has the
+    /// service, before it holds the match. What fails there still goes with
+    /// that match's `finish`, and with no other's.
+    #[test]
+    fn a_start_that_fails_in_the_poll_is_told_with_its_finish() {
+        use crate::app::external_launch::ExternalMatchResult;
+        use crate::app::match_runtime::network_quality::NetworkQualityReport;
+        use crate::app::shell_wol::keep_network_report;
+
+        let now = Instant::now();
+        let failure = |launched: bool, watch: bool, polls: u32| {
+            let mut visit = WolVisit::open_spawned_online();
+            let (mut service, input, _output) = LiveService::test_detached();
+            if launched {
+                service.configure_spawned(
+                    false,
+                    crate::app::shell_wol::live_service::RELAY_TIMEOUT,
+                    "11111111-1111-1111-1111-111111111111".into(),
+                    watch,
+                    true,
+                    "m",
+                );
+            }
+            visit.take_live_service();
+            let report = NetworkQualityReport::of_failed_load("load_rules", false);
+            keep_network_report(Some(&mut visit), &report);
+            for _ in 1..polls {
+                visit.set_live_service(service);
+                service = visit.take_live_service().unwrap();
+            }
+            held(Some(&mut visit), &mut service, "m".into());
+            if launched {
+                begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+            } else {
+                service.match_returned((None, None, None), now);
+            }
+            service.poll_cleanup(now);
+            input.try_iter().find_map(|request| match request {
+                http::Request::Command {
+                    operation: "finish",
+                    payload,
+                    ..
+                } => Some(payload["network_quality"]["outcome"]["failure"].clone()),
+                _ => None,
+            })
+        };
+        for launched in [true, false] {
+            assert_eq!(failure(launched, false, 1), Some(json!("load_rules")));
+            assert_eq!(failure(launched, false, 2), Some(json!(null)));
+        }
+        assert_eq!(failure(true, true, 1), None);
     }
 }

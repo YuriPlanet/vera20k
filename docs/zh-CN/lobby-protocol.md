@@ -18,9 +18,9 @@ lang: zh-CN
 
 HTTP 路径保留 `/v1`。登录要求 `protocol:4`，其他值都会得到 426 `upgrade_required`。中继票据是 Wire 版本 2，中继数据报信封是版本 3，每跳 4 字节 MAC 下的纯文本（`services/relay/README.md`）；大厅能力与中继 Wire 版本相互独立。`GET /health` 报告 `protocol:4`。`GET /v1/stats` 不需要 Bearer，返回 `{online,in_game,open_games,games_24h,games_total}`：活动会话数、正在对局中的会话数、可加入的游戏房间数，以及最近 24 小时内开始的对局和历来累计的对局。它不指名任何玩家或房间，每个地址（IPv4 地址或 IPv6 /64）每分钟限 30 个请求，同一答案在 10 秒内服务所有读者。
 
-`POST /v1/commands` 接受 `{request_id,after,operation,payload}`。请求 ID 在会话内唯一，重试是幂等的：重试发送同一负载；若大厅已提交的请求 ID 被换用另一个负载，则以 409 `request_conflict` 拒绝；被拒绝的请求不记录任何内容。响应和 `GET /v1/events?after=<cursor>` 返回 `{events:[{sequence,kind,payload}],cursor}`。序列在会话内递增。即使响应重复，事件在逻辑上也只出现一次。`GET /v1/channels?kind=0|41` 返回 `{kind,channels}`。`kind=41` 列表会略去房主游戏版本与调用方不同的游戏房间（[登录请求头](#sign-in-headers)）。大厅中的游戏每 5 秒（此前为 30 秒）请求一次 `kind=41` 列表和 `GET /v1/matches`，并每 53 秒请求一次 `kind=0`。客户端每秒最多轮询一次。响应最多包含 256 个事件和 256 KiB 的 UTF-8 JSON。
+`POST /v1/commands` 接受 `{request_id,after,operation,payload}`。请求 ID 在会话内唯一，重试是幂等的：重试发送同一负载；若大厅已提交的请求 ID 被换用另一个负载，则以 409 `request_conflict` 拒绝；被拒绝的请求不记录任何内容。响应和 `GET /v1/events?after=<cursor>` 返回 `{events:[{sequence,kind,payload}],cursor}`。序列在会话内递增。即使响应重复，事件在逻辑上也只出现一次。`GET /v1/channels?kind=0|41` 返回 `{kind,channels}`。`kind=41` 列表会略去房主游戏版本与调用方不同的游戏房间（[登录请求头](#sign-in-headers)）。大厅中的游戏每 5 秒（此前为 30 秒）请求一次 `kind=41` 列表和 `GET /v1/matches`，并每 53 秒请求一次 `kind=0`。客户端每秒最多轮询一次。响应最多包含 256 个事件和 256 KiB 的 UTF-8 JSON。命令自身的事件排在未读事件之后，放不下时留到下一次响应。被拒绝的命令不带任何事件：收到 409（例如 `stale_revision`）的客户端会立即轮询，以获知错过的内容。
 
-`GET /v1/events/stream?after=<cursor>` 使用 WebSocket 升级和 Bearer 认证（无升级时返回 400），从 `after` 起，把与文本帧相同的回复推送出去——一旦请求、确认或过期新增了事件就推送。帧从流的最后一帧继续，因此可能重复命令答复已送达的事件，或出现得比它更晚；游戏保留较新的光标，并丢弃已拥有的事件。它唯一的消息是 `{"ack":<cursor>}`，每 15 秒一次（每分钟最多 60 条）：它算作一次请求，用于空闲过期，并会收到一帧答复，没有新内容时为空。会话的较新流会以 4000 `replaced` 关闭较旧的流；如果某个流的请求现在会失败，则以 4000 加上该状态码（4401、4409 等）和错误码作为原因关闭。原生游戏使用流，在没有流时轮询，并在 5 秒后重连，逐步加倍到 5 分钟；浏览器构建则轮询。外部启动器启动的游戏从不使用流，并在 `timing_confirmed` 之后每分钟轮询一次，因此其服务在回复中以 `relay_renewed` 回应 `renew_relay`。
+`GET /v1/events/stream?after=<cursor>` 使用 WebSocket 升级和 Bearer 认证（无升级时返回 400），从 `after` 起，把与文本帧相同的回复推送出去——一旦请求、确认或过期新增了事件就推送。帧从流的最后一帧继续，因此可能重复命令答复已送达的事件，或出现得比它更晚；游戏保留较新的光标，并丢弃已拥有的事件。`revision` 在每个房间重新计数，因此客户端按 `sequence` 判断 `options` 是否已过时。流唯一的消息是 `{"ack":<cursor>}`，每 15 秒一次（每分钟最多 60 条）：它算作一次请求，用于空闲过期，并会收到一帧答复，没有新内容时为空。会话的较新流会以 4000 `replaced` 关闭较旧的流；如果某个流的请求现在会失败，则以 4000 加上该状态码（4401、4409 等）和错误码作为原因关闭。原生游戏使用流，在没有流时轮询，并在 5 秒后重连，逐步加倍到 5 分钟；浏览器构建则轮询。外部启动器启动的游戏从不使用流，并在 `timing_confirmed` 之后每分钟轮询一次，因此其服务在回复中以 `relay_renewed` 回应 `renew_relay`。
 
 关键历史限制为每个会话 1,024 个事件/2 MiB；过期的光标会显式失败，而不是静默丢弃状态。聊天、区域设置和好友观察有单独的尽力保留预算：64 个事件/128 KiB，且不能驱逐关键事件。选项和每位玩家的选择/就绪/地图观察会合并为同一房间内的最新状态。序列出现间隙是允许的；空回复在完全排空后会把光标推进到已丢弃的软事件之后。只有真正驱逐关键历史才会使光标过期。`logout` 可以单独释放其已认证的空闲会话（即使光标丢失或过期），并返回 `{events:[],cursor:0}` 而不排空历史。其命令模式、Bearer 检查、速率限制和活动对局拒绝仍然适用；其他操作保留光标屏障。客户端在丢弃历史已过期的会话之前，会先用现有 Bearer 尝试注销。
 
@@ -50,7 +50,7 @@ HTTP 路径保留 `/v1`。登录要求 `protocol:4`，其他值都会得到 426 
 | `watch` / `renew_watch` / `unwatch` | `{match_id}` ([Watching](#watching)) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}`（接受并忽略；仅较旧的游戏发送） |
+| `ping` | `{}`（不改变任何内容；启动器用它获取未读事件） |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |
@@ -79,7 +79,7 @@ HostOptions 是 `{launch,map_metadata,vacancies,observer_row,cooperative_difficu
 
 `map_metadata` 是 `{display_name,player_capacity,official,byte_length,digest,source_sha256,effective_digest}`。旧版 INI 的 `digest` 仍不同于对物理地图字节取小写 SHA-256；在线 `map_digest` 协议比较的是 `source_sha256`。`effective_digest` 和 `effective_map_digest` 比较完成适用包含扩展后解析出的对局地图，因此相同的根字节无法掩盖不同的本地依赖。游戏在持有已验证地图副本之前，其协议携带地图状态 0、空的 `map_digest` 和 64 个零作为 `effective_map_digest`（0.3.5 及更早版本发送的是未验证副本的摘要）；大厅只检查其形状，因为 `start` 只比较状态为 1 的成员的地图摘要。`vacancies` 是 `open`、`closed`、`observer` 或 `waiting` 的数组。网络地图的显示名称保留旧版 Windows 标点，并须符合大厅的 256 个 UTF-8 字节且不含控制字符。接收方从已认证玩家解析自己的 `launch.local_player_index`，绝不使用房主的。`slot` 使用 `SkirmishLocalSlot` serde。
 
-选项只由房主创作；服务会递增 `revision`，并在实质变更时清除访客的就绪状态。开局至少需要两名参与游戏的参与者，按实际 `launch.opponents` 的 AI 行计算。房主可以选择 AI 对手并单独开局；只有 `ai_player_count` 而没有 AI 行是不够的。AI 玩家可以在观战者观看时进行游戏；有两个或更多 AI 时，房间中的每个人都可以观看。地图的 `player_capacity` 必须容纳每支玩家部队及每个 AI。选择同一编号出生点的玩家只算一次，随机出生点分别计算。合作模式仍保留两个任务位置。启用 Teams（`launch.options.teams`）时，每个有人或 AI 的队伍以及每支没有队伍的部队各需一个出生点。房主的游戏会在发布前检查此限制；超出时，它会告诉房主地图太小，并且不发布任何内容。早于此限制的大厅会以 `invalid_options` 拒绝超出地图容量的选项，并以 409 `not_ready` 拒绝同时有观战者和 AI 的开局；早于纯 AI 对局的大厅会以 409 `not_ready` 拒绝所有人都在观看的开局。`start.users` 恰好包含规范的人类名称（包括观战者），绝不包含 AI 行。
+选项只由房主创作；服务会递增 `revision`，并在实质变更时清除访客的就绪状态。访客的 `choices` 会清除该访客的就绪状态。未变的选项不会发给任何人，因此启动器回应每次选择时都会换一个 `seed`；对局的种子来自 `game_started`。开局至少需要两名参与游戏的参与者，按实际 `launch.opponents` 的 AI 行计算。房主可以选择 AI 对手并单独开局；只有 `ai_player_count` 而没有 AI 行是不够的。AI 玩家可以在观战者观看时进行游戏；有两个或更多 AI 时，房间中的每个人都可以观看。地图的 `player_capacity` 必须容纳每支玩家部队及每个 AI。选择同一编号出生点的玩家只算一次，随机出生点分别计算。合作模式仍保留两个任务位置。启用 Teams（`launch.options.teams`）时，每个有人或 AI 的队伍以及每支没有队伍的部队各需一个出生点。房主的游戏会在发布前检查此限制；超出时，它会告诉房主地图太小，并且不发布任何内容。早于此限制的大厅会以 `invalid_options` 拒绝超出地图容量的选项，并以 409 `not_ready` 拒绝同时有观战者和 AI 的开局；早于纯 AI 对局的大厅会以 409 `not_ready` 拒绝所有人都在观看的开局。`start.users` 恰好包含规范的人类名称（包括观战者），绝不包含 AI 行。
 
 事件类型和负载：
 
@@ -162,15 +162,15 @@ V2 中继票据为 98 字节：版本 2 位于 0；对局 UUID 1..17；来源 17
 
 更早释放的情况：来自该会话自身网络的登录，会在会话 30 秒内没有请求且没有打开的流时收回其名称——运行中的游戏至少每 15 秒访问一次大厅，因此这样的会话属于已关闭或崩溃的游戏。其对该局会被判定为完成，其 Bearer 返回 401。大厅中断或过载不算玩家沉默：这些间隔从玩家最后一次请求与大厅在 90 秒后第一次请求两者中较晚者开始计算；这 90 秒内大厅既未处理请求，也未运行每分钟一次的警报，或其最近一次 429 `busy` 拒绝。
 
-在线对局进入实际游戏后，其 `finish` 会附加 `network_quality`：这是该游戏对局运行情况的记录，同时也会以 `Network quality:` 写入日志。结构为 `{played_seconds,catch_up:{episodes,seconds,max_backlog_frames,skipped_draws},network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,underrun_wait_ms,max_underrun_wait_ms,link},performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`。
+在线对局进入实际游戏后，其 `finish` 会附加 `network_quality`：这是该游戏对局运行情况的记录，同时也会以 `Network quality:` 写入日志。未能载入的对局也会附加它，以说明哪一部分失败（见下文 `failure`）。结构为 `{played_seconds,catch_up:{episodes,seconds,max_backlog_frames,skipped_draws},network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,underrun_wait_ms,max_underrun_wait_ms,link},performance:{tick_ms_p50,tick_ms_p99,fps_p50,fps_p5,unfocused_seconds},pacing:{slowdowns,slowed_by,slowed_seconds},outcome:{desync_frame,reconnects,started,failure,start_hash}}`。
 
-时间单位为秒，名称含 `_ms` 的则为毫秒；`command_round_trip_ms` 为 `{mean,max,samples}` 或 null；`tick_ms_p50`、`tick_ms_p99`、`fps_p50`、`fps_p5` 和 `desync_frame` 可以为 null；`slowed_by` 列出每次中继减速所指名的 House。`started` 表示中继为该对局启动的时钟。`failure` 为 null，或点名在本游戏中结束该对局的错误：`agreement_mismatch`、`start_cancelled`、`modified_retry`、`invalid_cursor`、`refused`、`history_expired`、`invalid_timeline`、`desync`、`unavailable`、`federation_lost`（被标记的对局在中继失去联系后结束）、`absent`（中继十分钟无应答）、`queue_full`、`newer_client_required` 或 `local_error`。
+时间单位为秒，名称含 `_ms` 的则为毫秒；`command_round_trip_ms` 为 `{mean,max,samples}` 或 null；`tick_ms_p50`、`tick_ms_p99`、`fps_p50`、`fps_p5` 和 `desync_frame` 可以为 null；`slowed_by` 列出每次中继减速所指名的 House。`started` 表示中继为该对局启动的时钟。`failure` 为 null，或点名在本游戏中结束该对局的错误：`agreement_mismatch`、`start_cancelled`、`modified_retry`、`invalid_cursor`、`refused`、`history_expired`、`invalid_timeline`、`desync`、`unavailable`、`federation_lost`（被标记的对局在中继失去联系后结束）、`absent`（中继十分钟无应答）、`queue_full`、`newer_client_required`、`local_error` 或 `graphics_lost`（本游戏失去了显卡设备）。对局未能在本游戏载入，或载入后未能开始时，则点名失败的部分：`load_map`、`load_rules`、`load_assets`（游戏或模组的资源包）、`load_graphics`、`load_sidebar`、`load_screen`（载入画面）、`load_network`（网络连接，例如其间中继不再应答）或 `load_other`。这时对局并未进行，报告的其余部分只有 `platform`；若游戏当时正要返回自己的对局，还会说明该对局已经开始（`started`）。以后的游戏可能点名其他错误。
 
 一旦中继时钟启动，`start_hash` 为 null；在此之前，它把本游戏向中继提供的每个开局部分（最多 64 个）映射为 16 个十六进制数字，因此同一对局的两个游戏报告会在实际不同的部分上不同：`setup_*` 各部分、`world` 及其自身各部分、`build`、`rules`，以及由能证明它的游戏提供的 `asset_files`（模拟从图片和模型文件读取的内容）。早于这些字段的游戏不会发送它们。
 
 `fps_p50` 和 `fps_p5` 读取的是动态画面的呈现：停留帧之间的画面不会重绘，而它之后的呈现会开启一个新的间隔。`underruns` 统计等待已到期但尚未收到的帧的次数；`underrun_wait_ms` 累加每个等待帧超过截止时间后到达的延迟，`max_underrun_wait_ms` 是其中最长者，不计以重连或追赶结束的等待。`link` 是游戏中继客户端测得的中继跳，结构为 `{rtt_ms_p50,max_up_loss_permille,up_lossy_seconds,up_congested_seconds,rto_timeouts,gaps_repaired_by_push,max_arrival_jitter_ms}`（`rtt_ms_p50` 可为 null）；没有中继跳时为 null（`services/relay/adaptive-transport/spec.md` §10.1）。较旧的游戏不会发送这三项中的任何一项，因此服务读取报告时须兼容有无它们。
 
-开局在进入游戏前取消的对局，以及由外部启动器组建的对局，都不会发送该字段。服务可以为运营方保留报告，但不含玩家姓名或地址；无法读取的报告会被丢弃，对局仍会正常结束。若服务拒绝该字段，游戏会在不带它的情况下再次发送同一 `finish`。`tests/fixtures/lobby/network_quality.json` 是游戏发送的报告样本，所有字段均已填充，并由游戏测试保持最新。
+在地图加载完成前就取消的对局，以及由本机计时的单人对局，都没有该数据。启动器在本大厅的房间中启动的对局（[`[Relay] Room`](spawn.md#online-rooms)）以同样方式发送报告；使用启动器自有对局服务的对局不发送。返回进行中对局的游戏只报告追上进度之后的部分，并把这次返回计入 `reconnects`。服务可以为运营方保留报告，但不含玩家姓名或地址；无法读取的报告会被丢弃，对局仍会正常结束。若服务拒绝该字段，游戏会在不带它的情况下再次发送同一 `finish`。`tests/fixtures/lobby/network_quality.json` 是游戏发送的报告样本，所有字段均已填充，并由游戏测试保持最新。
 
 `POST /v1/translate` 需要 Bearer，精确接受 `{text,target}`，返回 `{text}`：即把 `text` 翻译为 `target`，语言标记如 `en` 或 `zh-Hans`。回复开头可以有一段该语言的短括号注释，说明译文来自哪种语言。当该来源语言也是翻译目标之一时，回复还可携带 `source`（该语言的标记）；客户端会隐藏 `source` 与 `target` 相同的译文。`text` 不能为空白，最多 2048 个 UTF-8 字节，即聊天上限。客户端只有在玩家选择加入后才翻译收到的聊天，并始终保留原文可见。若部署没有翻译器、模型调用失败或耗时超过 10 秒、已有 8 条消息在等待模型时又来新消息，或每日翻译预算（服务总量或某网段份额，见上文）耗尽，则返回 503 `translation_unavailable`；不支持的目标返回 400 `invalid_request`。每位玩家每分钟最多请求 60 次。成功回复按 `target` 和 `text` 缓存 24 小时；同一条消息在翻译期间的其他请求会共享一次模型调用。翻译从不等待或延迟房间命令。
 

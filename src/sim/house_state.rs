@@ -655,6 +655,10 @@ pub struct HouseState {
     // last-stand order, with no private model, strategy or route history.
     #[serde(skip)]
     recorded_commander: Option<bool>,
+    // Action recordings predate player-style crate entry for VERA infantry.
+    // Derived from the recording on both startup and checkpoint restore.
+    #[serde(skip)]
+    legacy_crate_entry: bool,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -1835,6 +1839,17 @@ impl HouseState {
     /// The recorded last stand of a house whose commander's actions play back.
     pub(crate) fn recorded_commander(&self) -> Option<bool> {
         self.recorded_commander
+    }
+
+    /// Bind the replay rule at startup or after seeking. A later change in
+    /// last-stand orders must leave this recording's movement rules intact.
+    pub(crate) fn start_recorded_commander(&mut self, last_stand: bool, crate_entry: bool) {
+        self.use_recorded_commander(last_stand);
+        self.legacy_crate_entry = !crate_entry;
+    }
+
+    pub(crate) fn commander_allows_crate_entry(&self) -> bool {
+        self.recorded_commander.is_none() || !self.legacy_crate_entry
     }
 
     /// Plays this house's commander from a recording.
@@ -3676,6 +3691,7 @@ impl HouseState {
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
             recorded_commander: None,
+            legacy_crate_entry: false,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,
             multiplay_passive: false,
