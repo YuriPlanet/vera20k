@@ -339,8 +339,10 @@ pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
             target: "vera20k::app::shell_network_setup::actions",
             "Could not start the network match: {error:#}"
         );
-        crate::app::loading::pump::report_failed_start(
-            state.match_state.lan_service.as_ref(),
+        crate::app::loading::pump::give_up_start(
+            state.renderer.gpu.device_lost().is_some(),
+            state.match_state.lan_service.as_mut(),
+            &state.match_state.session,
             state.frontend.wol.as_mut(),
             &error,
         );

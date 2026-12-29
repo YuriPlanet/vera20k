@@ -912,8 +912,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         }
         Err(err) => {
             if is_network_startup {
-                super::pump::report_failed_start(
-                    state.match_state.lan_service.as_ref(),
+                super::pump::give_up_start(
+                    state.renderer.gpu.device_lost().is_some(),
+                    state.match_state.lan_service.as_mut(),
+                    &state.match_state.session,
                     state.frontend.wol.as_mut(),
                     &err,
                 );

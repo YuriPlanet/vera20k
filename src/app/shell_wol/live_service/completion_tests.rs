@@ -154,6 +154,37 @@ fn relay_connection_and_peer_timing_have_separate_deadlines() {
     }
 }
 
+/// A start right after a failed one waits for that one's departure, with its
+/// own connection to the relay kept up meanwhile.
+#[test]
+fn the_next_start_waits_for_the_last_ones_departure() {
+    use crate::net::reliable::{LanConnections, RetryTiming};
+    use crate::net::udp::{UdpBindConfig, test_support::ServedRelay};
+
+    let mut relay = ServedRelay::new();
+    let local = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+    let mut transport = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: local,
+            alternate: local,
+        },
+        LanConnections::new(Default::default(), RetryTiming::LAN_GUEST_COMPLETED_GLOBAL),
+    )
+    .unwrap();
+    relay.invite(&mut transport, 0);
+    let (mut service, _input, _output) = control_service(None);
+    service.begin_pending_start("m".into(), "Host".into(), transport, None, Instant::now());
+    for tick in 0..100 {
+        assert!(service.take_ready_pending_relay(tick, true).is_none());
+        relay.serve();
+    }
+    let (transport, host) = service
+        .take_ready_pending_relay(100, false)
+        .expect("the relay let it in long ago");
+    assert!(transport.relay_ready());
+    assert_eq!(host, "Host");
+}
+
 /// A start that runs out says whose game it waited on: one whose own
 /// relay answered used to read that it could not connect.
 #[test]
