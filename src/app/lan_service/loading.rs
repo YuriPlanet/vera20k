@@ -212,6 +212,15 @@ pub fn decode_progress(
 /// The loading report's encoder and recipients.51-byte native progress is lossy
 /// below100 and reliable per remote at terminal100 (69AF45..69B013); LAN adds
 /// its existing accepted scope envelope.
+#[cfg(all(test, tests_app_services))]
+pub(super) fn progress_packets_for_test(
+    session: &MatchSession,
+    scope: Option<SessionScope>,
+    percent: i32,
+) -> anyhow::Result<Vec<(Vec<u8>, GlobalDestination)>> {
+    progress_packets(session, scope, percent)
+}
+
 fn progress_packets(
     session: &MatchSession,
     scope: Option<SessionScope>,
@@ -236,14 +245,15 @@ fn progress_packets(
     } else {
         message.as_bytes().to_vec()
     };
-    // An IPv6 peer cannot receive the IPv4 loading broadcast. Keep the
-    // interim reports lossy and use the same recipients as the final report.
-    let ipv6 = connected.iter().any(|&source| {
-        session
-            .network_endpoint(source)
-            .is_some_and(|endpoint| endpoint.is_ipv6())
+    // An IPv6 or virtual `[NetTransport]` (`10.200.0.0/16`) peer cannot receive
+    // the IPv4 loading broadcast. Keep interim reports lossy and use the same
+    // direct recipients as the final report.
+    let direct_only = connected.iter().any(|&source| {
+        session.network_endpoint(source).is_some_and(|endpoint| {
+            endpoint.is_ipv6() || crate::net::udp::is_virtual_net_addr(endpoint)
+        })
     });
-    Ok(if percent < 100 && !ipv6 {
+    Ok(if percent < 100 && !direct_only {
         vec![(bytes, GlobalDestination::BROADCAST)]
     } else {
         connected

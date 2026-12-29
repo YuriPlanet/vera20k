@@ -994,7 +994,7 @@ pub(super) fn fits_type(
     accepts(sim, rules, carrier.type_id, passenger)
 }
 
-fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
+pub(super) fn accepts(sim: &Simulation, rules: &RuleSet, carrier: InternedId, passenger: InternedId) -> bool {
     use crate::sim::passenger::PassengerCargo;
     let Some(car) = sim.interner().object_type(carrier, rules) else {
         return false;

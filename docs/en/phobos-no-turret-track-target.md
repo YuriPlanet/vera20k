@@ -32,6 +32,10 @@ NoTurret.TrackTarget=      ; nullable boolean; absent inherits [General]
 - A Jumpjet using an `OmniFire=yes` weapon with `OmniFire.TurnToTarget=yes` follows the same setting through `UnitClass_UpdateFiring_OmniFireTurnToTarget` (`0x00736E6E`). The normal Jumpjet `FACING` arm still only moves its locomotion facing outside `Cruising`.
 - With `[General] Phobos=no`, or the Options switch **Off**, the key is retained but has no effect.
 
+## Turrets under EMP
+
+With the Phobos switch on, a vehicle under EMP takes no new turret direction. A turn already under way still finishes. The original keeps turning the turret back to the hull, and so does Phobos for a Robot Tank that has only lost its Robot Control Center (`UnitClass_UpdateRotation_TurretFacing_EMP`, hook `0x00736990`).
+
 ## Native locations
 
 - `NoTurret.TrackTarget` is read into `RulesExt::Global()->NoTurret_TrackTarget` and `UnitTypeExt::NoTurret_TrackTarget`; the latter is a `Nullable<bool>` that falls back to the global.

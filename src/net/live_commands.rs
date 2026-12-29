@@ -400,7 +400,7 @@ impl LiveCommandSession {
     ///lobby after gameplay. No second transport is constructed during return.
     pub fn into_transport(mut self) -> LanUdpTransport {
         if self.uses_sequenced_lockstep() {
-            self.transport.retire_relay();
+            self.transport.leave_relay();
         }
         self.transport
     }
