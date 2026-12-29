@@ -1541,7 +1541,9 @@ impl Simulation {
     /// RESIDUAL: each passenger is deleted at once (`0x004CD5AE`); VERA
     /// UnInits it, which announces the same expiry but removes the object at
     /// the frame's end. Trigger: the same retreat with passengers. Effect:
-    /// none observed, as nothing reads a cargo passenger in between.
+    /// none in play, as nothing reads a cargo passenger in between. Only the
+    /// frame's checksum does, so a match played from a recording deletes them
+    /// at once ([`RuleSet::retreating_passengers_go_at_once`]).
     pub(crate) fn fly_retreat_teardown(
         &mut self,
         id: u64,
@@ -1568,7 +1570,11 @@ impl Simulation {
             if let Some(passenger) = self.substrate.entities.get_mut(passenger) {
                 passenger.passenger_role_mut().clear_carrier_relation();
             }
-            self.uninit_with_context(passenger, context.reborrow());
+            if rules.retreating_passengers_go_at_once() {
+                self.finalize_and_remove_common(passenger, context.reborrow(), 1);
+            } else {
+                self.uninit_with_context(passenger, context.reborrow());
+            }
         }
         self.team_script_vm.mark_member_team_leaving_map(id);
         self.stun(id, context.reborrow());

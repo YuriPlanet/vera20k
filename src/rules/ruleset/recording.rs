@@ -404,6 +404,13 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether the passengers of an aircraft that retreats off the map are
+    /// gone at once, as in the original (`0x004CD5AE`), and no longer in the
+    /// checksum of that frame. VERA removes them at the frame's end.
+    pub fn retreating_passengers_go_at_once(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

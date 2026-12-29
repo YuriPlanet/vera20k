@@ -1096,6 +1096,54 @@ fn fly_death_stun_matches_native_rows() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// `0x004CD571..0x004CD5BC` deletes the passengers of an aircraft that
+/// retreats off the map one by one; the aircraft itself is only UnInit. In an
+/// ordinary match its passengers wait for the end of the frame as well.
+#[test]
+fn a_recorded_aircraft_that_retreats_takes_its_passengers_out_at_once() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::passenger::{PassengerCargo, PassengerRole};
+    use crate::sim::world::FrameEffects;
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=E1\n[AircraftTypes]\n0=PLANE\n\
+             [E1]\nStrength=100\nSpeed=4\n\
+             [PLANE]\nStrength=100\nSpeed=10\nPassengers=2\n\
+             Locomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+        let plane = sim
+            .spawn_object("PLANE", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let mut hold = PassengerCargo::new(2, 0.0);
+        let cargo = [11, 12].map(|x| {
+            let soldier = sim
+                .spawn_object_limbo_at_height("E1", "Americans", x, 10, 0, 0, &rules)
+                .unwrap();
+            hold.board_forced_chain(&[(soldier, 1.0)]);
+            let entity = sim.substrate.entities.get_mut(soldier).unwrap();
+            entity.set_passenger_role_for_test(PassengerRole::boarded_for_test(plane, false));
+            soldier
+        });
+        let entity = sim.substrate.entities.get_mut(plane).unwrap();
+        entity.set_passenger_role_for_test(PassengerRole::transport(hold));
+
+        sim.fly_retreat_teardown(plane, &rules, &mut FrameEffects::default());
+
+        for id in cargo {
+            assert_eq!(sim.entities().contains(id), client.is_none(), "{client:?}");
+            assert!(!sim.entities().is_object_alive(id), "{client:?}");
+        }
+        assert!(sim.entities().contains(plane), "{client:?}");
+        sim.process_pending_delete();
+        assert!(!sim.entities().contains(plane), "{client:?}");
+        assert!(cargo.iter().all(|&id| !sim.entities().contains(id)));
+    }
+}
+
 /// Fly's Power_Off (`0x004CFD20`) through Deactivate, as Ares EMP reaches
 /// it on an aircraft at height 0: a Harrier given a destination spins at a
 /// SpinRate of 20 to 30 either way. Unpowered, each Process's spin step
