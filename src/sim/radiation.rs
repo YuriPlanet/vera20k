@@ -990,7 +990,10 @@ impl RadiationState {
     /// lets the deploy fire.
     ///
     /// Both read what is left of the site: Phobos' `GetRadLevel` is the
-    /// original's `0x0065B510`, which stock's Guard check calls too.
+    /// original's `0x0065B510`, which stock's Guard check calls too. With
+    /// Phobos but without Ares, where the hook compares it with a stray
+    /// address, VERA reads the level the site started with instead, so the
+    /// soldier waits for his own field to end there as well.
     pub fn deployment_site_level(
         &self,
         center: (u16, u16),
@@ -1013,7 +1016,13 @@ impl RadiationState {
                         .as_ref()
                         .eq_ignore_ascii_case(bound.as_deref().unwrap_or(DEFAULT_RADIATION_TYPE))
             })
-            .map_or(0, Self::current_site_level)
+            .map_or(0, |site| {
+                if rules.ares() {
+                    Self::current_site_level(site)
+                } else {
+                    site.level
+                }
+            })
     }
 
     /// Every site centered at `cell`, in retained site-ID order. Fresh IDs

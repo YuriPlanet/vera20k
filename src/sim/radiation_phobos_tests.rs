@@ -546,7 +546,7 @@ fn a_dead_phobos_site_drops_a_retained_stock_cell_total() {
 
 #[test]
 fn phobos_deploy_guard_reads_what_is_left_of_the_site() {
-    let rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+    let mut rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
     let center = (3, 3);
     let mut state = RadiationState::default();
     detonate(
@@ -561,11 +561,14 @@ fn phobos_deploy_guard_reads_what_is_left_of_the_site() {
     }
     let site = state.site_at(center).expect("the field is still alive");
     assert_eq!(RadiationState::current_site_level(site), 10);
-    assert_eq!(
-        state.deployment_site_level(center, 2, Some("Radiation"), &rules),
-        10,
-        "the hook at 0x005213B4 reads 0x0065B510, as the original does"
-    );
+    for (ares, level) in [(true, 10), (false, 20)] {
+        rules.set_ares_for_test(ares);
+        assert_eq!(
+            state.deployment_site_level(center, 2, Some("Radiation"), &rules),
+            level,
+            "what the deploy check reads (Ares {ares})"
+        );
+    }
 }
 
 #[test]

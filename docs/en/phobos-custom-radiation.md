@@ -78,17 +78,19 @@ A second detonation merges into an existing site only when its center, spread,
 bound type and invoker agree; otherwise it becomes an independent site even at
 the same center. Each cell keeps one integer contribution per site, so two
 sources of the same type at one cell sum there while different types are
-damaged separately. A merge adds `min(RadLevel, RadLevelMax - what is left of
-the site)`, so a shot on a faded field refreshes it up to the cap. A deployed
-Desolator only fires again once its field is gone, not at a third of the
-weapon's `RadLevel` as in the original.
-This differs from retail, which adds every detonation at a
+damaged separately. This differs from retail, which adds every detonation at a
 center into one site and whose cell total then passes through one global
 `RadLevelFactor`; where a mod relies on that, its numbers may need retuning.
 The per-site contributions enter the simulation state hash and the save.
 A detonation whose center falls outside the map creates no site and consumes no
 site id, matching `MapClass::IsWithinUsableArea` / `TryGetCellAt` before native
 site creation.
+
+A merge adds `min(RadLevel, RadLevelMax - what is left of the site)`, so a shot
+into a faded field refreshes it up to the cap. A deployed Desolator fires again
+once its field is gone, not below a third of the weapon's `RadLevel` as in the
+original. With Ares on as well, any level left at its cell holds it back; with
+Phobos alone, a field that started below that third does not.
 
 `RadColor` reaches the field through the site's light, and the theater has no
 say when the Phobos switch is on. Retail `RadSiteClass::Activate` substitutes

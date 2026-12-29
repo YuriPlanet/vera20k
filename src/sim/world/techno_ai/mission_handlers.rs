@@ -1028,12 +1028,15 @@ fn dispatch_deployed_infantry_guard_shim(
         weapon.weapon.rad_type.as_deref(),
         rules,
     );
-    // Phobos replaces the original's test from `0x005213B4`, ahead of
-    // `0x005213CB..0x005213E1`, which work out the third of the weapon's
-    // RadLevel. Its own comparison reads the register the third would be in, so
-    // that part never holds, and only its other one, no level left, fires. In
-    // CnCNet recordings a deployed Desolator waits until its field is gone.
-    let fire = if rules.phobos() {
+    // Phobos replaces the original's test from `0x005213B4`. It fires with no
+    // level left, or with less than a third of what EBX holds. The original
+    // puts the weapon's level there only later (`0x005213E1`); until then EBX
+    // is left over from `TechnoClass::AI`, which sets it to -1 (`0x006F9EC1`)
+    // and later changes its low byte alone (`0x006FA312..0x006FA3F9`): below
+    // zero, so only "no level left" fires. In between the original's promotion
+    // check loads an address into it (`0x006FA05A`). Ares skips that check;
+    // with Phobos alone VERA keeps to the weapon's level.
+    let fire = if rules.phobos() && rules.ares() {
         level == 0
     } else {
         level < weapon.weapon.rad_level / 3
