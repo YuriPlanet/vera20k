@@ -460,7 +460,7 @@ impl Simulation {
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
         let expected_gattling = *self.substrate.entities.gattling(id);
-        let expected_fall = *self.substrate.entities.fall(id);
+        let expected_fall = self.substrate.entities.fall(id).clone();
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -545,7 +545,7 @@ pub(super) fn finish_sleep_check(
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
-    let after_fall = crate::util::sparse::Sparse::from_value(*store.fall_at(slot));
+    let after_fall = crate::util::sparse::Sparse::from_value(store.fall_at(slot).clone());
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -555,6 +555,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        &after_fall,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

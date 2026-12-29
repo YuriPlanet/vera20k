@@ -402,6 +402,7 @@ impl ExpiryListeners {
                     id,
                     expired,
                     stores.spawn_managers,
+                    stores.entities.parachute_animation(id),
                 )
             })
             .into_iter()
