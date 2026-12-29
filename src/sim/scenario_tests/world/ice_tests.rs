@@ -603,6 +603,51 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     );
 }
 
+#[test]
+fn bundled_ice_slows_the_whole_sink_without_extending_the_drift() {
+    let rules = rules();
+    // Entry can happen on any frame of the five-step motion.
+    for start in 10..15 {
+        let mut sim = snow(true);
+        sim.resolved_terrain_mut_for_test()
+            .as_mut()
+            .unwrap()
+            .test_install_bundled_ice_catalog(TILES);
+        sim.test_parts_mut()
+            .session
+            .set_binary_frame_for_test(start);
+        place(&mut sim, 1, "HEAVY", (5, 5));
+        arrive(&mut sim, &rules, 1);
+        assert!(sim.entities().get(1).unwrap().sinking().is_ice());
+        let coord =
+            |sim: &Simulation| position_world_coord(&sim.entities().get(1).unwrap().position);
+        let before = coord(&sim);
+        let mut previous = before;
+        for elapsed in 1..=112 {
+            sim.test_parts_mut()
+                .session
+                .set_binary_frame_for_test(start + elapsed - 1);
+            let gone = sim.tick_ship_sinking(1, &rules, None, &mut FrameEffects::default());
+            assert_eq!(gone, elapsed == 112, "start {start}, step {elapsed}");
+            assert_eq!(sim.entities().is_object_alive(1), !gone);
+            if gone {
+                // The turn queues the dead hull for end-of-frame removal.
+                assert!(sim.test_parts().substrate.pending_delete.contains_object(&1));
+                break;
+            }
+            let now = coord(&sim);
+            assert!(now.z < previous.z && now.y < previous.y);
+            if elapsed % 5 == 0 {
+                let steps = (elapsed / 5) as i32;
+                assert_eq!(now.x, before.x);
+                assert_eq!(now.y, before.y - 6 * steps);
+                assert_eq!(now.z, before.z - 18 * steps);
+            }
+            previous = now;
+        }
+    }
+}
+
 /// VERA deviation (docs/en/ts-ice.md): a heavy hull on open water breaks
 /// nothing, though the water and the ice beside it make a breakable
 /// footprint.
