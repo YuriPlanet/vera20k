@@ -79,6 +79,7 @@ pub(crate) struct Profile {
     pub ground_range: i32,
     /// The farthest reach of its weapons that hit aircraft, in cells.
     pub air_range: i32,
+    pub high_air_bonus: i32,
     /// The widest splash of its weapons that hit the ground, in cells,
     /// rounded up (`CellSpread=`).
     pub splash: i32,
@@ -438,12 +439,12 @@ impl Profile {
         } else {
             PassengerCargo::size_fits_transport(0, gunner.size, carrier.passengers, carrier.size_limit)
         };
-        profile.combat_gunner = fits
-            && carrier.category == ObjectCategory::Vehicle
-            && (!rules.ares_form()
-                || carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
-            && !carrier.gunner_turrets.is_charge_turret()
-            && gunner.ifv_mode < limit
+        // The same transport restrictions apply to a repair kit and a gun.
+        profile.no_manual_enter |= !fits || carrier.category != ObjectCategory::Vehicle
+            || (rules.ares_form()
+                && !carrier.techno_combat().movement().passenger_allowed(gunner.category, &gunner.id))
+            || carrier.gunner_turrets.is_charge_turret() || gunner.ifv_mode >= limit;
+        profile.combat_gunner = !profile.no_manual_enter
             && !gunner.engineer
             && !gunner.balloon_hover
             && !redundant
@@ -583,6 +584,7 @@ impl Profile {
             range: 0,
             ground_range: 0,
             air_range: 0,
+            high_air_bonus: object.air_range_bonus.map_or(0, |v| v.to_num::<i32>()),
             splash: 0,
             air_splash: 0,
             vs_ground: [0; ARMORS],
@@ -1604,7 +1606,10 @@ impl Profiles {
     #[inline]
     pub(crate) fn repairs_in(&self, carrier: InternedId, gunner: InternedId) -> bool {
         self.gunner_index(carrier, gunner)
-            .is_some_and(|idx| self.table.profiles[idx as usize].repairs())
+            .is_some_and(|idx| {
+                let kit = &self.table.profiles[idx as usize];
+                !kit.no_manual_enter && kit.repairs()
+            })
     }
 
     /// A `Gunner=` carrier and the gunner that make it mend vehicles (an

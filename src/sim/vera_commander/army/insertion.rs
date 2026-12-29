@@ -294,7 +294,7 @@ pub(super) fn manage_raids(
                         && s.tech_ride.is_none_or(|r| r.engineer != u.id)
                         && !raids.iter().any(|r| r.passenger == u.id)
                         && u.mission != Some(MissionType::Capture)
-                        && p.repairs_in(car.type_id, u.type_id)
+                        && p.repairs_in(car.type_id, u.type_id) && tech_rides::fits(sim,rules,car,u)
                         && distance_sq(u.cell, car.cell) <= BOARD_CELLS * BOARD_CELLS
                         && unit_reaches(sim, p, u, car.cell, 2))
                     .min_by_key(|u| (distance_sq(u.cell, car.cell), u.id))

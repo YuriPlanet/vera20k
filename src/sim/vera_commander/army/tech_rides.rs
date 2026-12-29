@@ -234,7 +234,7 @@ fn landing(
     goal: Cell,
 ) -> Option<Cell> {
     let side = site_reach(sim, MovementZone::Infantry, goal)?;
-    landing_near(sim, view, profiles, car, (goal, side), None, None)
+    landing_near(sim, view, profiles, car, (goal, side), None, None, |_| false)
 }
 
 fn landing_near(
@@ -245,6 +245,7 @@ fn landing_near(
     (goal, side): (Cell, Reach),
     preferred: Option<Cell>,
     blocked: Option<Cell>,
+    obstructed: impl Fn(Cell) -> bool,
 ) -> Option<Cell> {
     let road = reach_of(sim, profiles, car);
     let flying = profiles.get(car.type_id)?.flies;
@@ -264,7 +265,7 @@ fn landing_near(
         })
         .filter_map(|(x, y)| Some((goal.0.checked_add_signed(x)?, goal.1.checked_add_signed(y)?)));
     let usable = |c: Cell| {
-        (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
+        !obstructed(c) && (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
             && reach_at(sim, MovementZone::Normal, c).is_some()
             && reach_at(sim, MovementZone::Infantry, c) == Some(side)
             && !view
@@ -369,6 +370,7 @@ pub(super) fn return_passenger(
             (goal, side),
             previous.or_else(|| local.then_some(car.cell)),
             waiting.map(|_| car.cell),
+            |c| orders.blocks_ground_cell(c,false),
         )
     });
     // The base center often lies inside the construction yard. A cancelled

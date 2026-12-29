@@ -5124,7 +5124,7 @@ pub(crate) fn repair_need(
     let (carrier, _, kit) = profiles.repair_kit()?;
     let mut value: i64 = 0;
     let mut have: i64 = 0;
-    let mut patient = false;
+    let mut patients = 0_i64;
     for unit in view.army() {
         let Some(profile) = fighting_profile(profiles, unit) else {
             continue;
@@ -5138,11 +5138,18 @@ pub(crate) fn repair_need(
             {
                 have += 1;
             }
-        } else if unit.kind == Kind::Vehicle && kit.repair[profile.armor] > 0 {
-            value += i64::from(profile.cost);
-            patient |= tuning.next_gen
+        } else if kit.repair[profile.armor] > 0 {
+            let surface = tuning.next_gen && unit.kind == Kind::Naval && !profile.underwater
+                && kit.repair_range >= 1 && distance_sq(unit.cell, view.base_center) <= 36 * 36;
+            if unit.kind == Kind::Vehicle {
+                value += i64::from(profile.cost);
+            }
+            if tuning.next_gen && !unit.docked
+                && (surface || unit.kind == Kind::Vehicle && distance_sq(unit.cell, view.base_center) <= 26 * 26)
                 && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
-                && distance_sq(unit.cell, view.base_center) <= 26 * 26;
+            {
+                patients += 1;
+            }
         }
     }
     // Gunners on their way into a carrier that make it a repairer.
@@ -5160,7 +5167,9 @@ pub(crate) fn repair_need(
                 && type_of(to) == Some(carrier)
         })
         .count() as i64;
-    let wanted = (value / REPAIR_VALUE).max(i64::from(patient)).min(REPAIRERS_MOST);
+    // Budget for one active repair and one waiting patient per crew.
+    // A damaged surface fleet can justify crews even without a tank column.
+    let wanted = (value / REPAIR_VALUE).max((patients + 1) / 2).min(REPAIRERS_MOST);
     Some(RepairNeed {
         carrier,
         more: (wanted - have).max(0),
@@ -5315,6 +5324,7 @@ fn fill_carriers(
                 .filter(|(_, unit)| {
                     let reach = board_reach(state, carrier, unit);
                     distance_sq(unit.cell, carrier.cell) <= reach * reach
+                        && tech_rides::fits(sim, rules, carrier, unit)
                         && unit_reaches(sim, profiles, unit, carrier.cell, 2)
                 })
                 .min_by_key(|(_, unit)| (distance_sq(unit.cell, carrier.cell), unit.id))

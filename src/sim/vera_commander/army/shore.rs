@@ -165,3 +165,40 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
         super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut done).is_empty()
     );
 }
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_free_shore_pair_precedes_a_reachable_paid_yard_and_scales_with_damage() {
+    use super::tests::{engineer_at,huts_view};
+    use crate::sim::arena_fixture::{flood,rival_arena_with_size};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let rules=&retail.rules;
+    let mut sim=rival_arena_with_size(rules,7,64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    flood(&mut sim,rules,64,(0..64).flat_map(|y|(32..64).map(move|x|(x,y))));
+    let dock=sim.spawn_object("GAYARD","Russians",40,25,0,rules).unwrap();
+    let profiles=Profiles::new(sim.interner(),rules);
+    let ty=|name|sim.interner().get(name).unwrap();
+    let ship=Own {type_id:ty("CARRIER"),kind:Kind::Naval,hp:200,..engineer_at(80,(38,24))};
+    let bay=Own {type_id:ty("GAYARD"),kind:Kind::Building,hp:1500,..engineer_at(dock,(40,25))};
+    let mechanic=Own {type_id:ty("FV"),kind:Kind::Vehicle,hp:200,passengers:1,
+        cargo:vec![ty("ENGINEER")],..engineer_at(81,(31,24))};
+    let mut v=huts_view(90,vec![ship.clone(),bay],vec![]);
+    v.base_center=(26,23);
+    for expected in [dock,81] {
+        let mut s=ArmyState::default();
+        let mut o=Orders::new(v.owner,90,90);
+        super::recovery::pull_back(&sim,rules,&v,&profiles,&mut s,&mut o);
+        let provider=s.repair_queue.get(&80).map(|q|q.0).unwrap_or_else(||s.orders[&80].target);
+        assert_eq!(provider,expected);
+        if expected==dock {v.own.push(mechanic.clone());}
+    }
+    let tuning=BrainTuning{next_gen:true,fill_carriers:true,..Default::default()};
+    for id in 82..86 {v.own.push(Own{id,..ship.clone()});}
+    assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,2);
+    for u in v.own.iter_mut().filter(|u|u.kind==Kind::Naval) {u.hp=800;}
+    assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,0);
+    assert!(!profiles.combat_gunner(ty("FV"),ty("E1")));
+    assert!(profiles.combat_gunner(ty("FV"),ty("GGI")));
+}

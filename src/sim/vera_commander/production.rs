@@ -1022,6 +1022,7 @@ pub(crate) fn plan_with_roster(
         // carrier infantry counts in, and whether that is a free seat.
         let mut scored: Vec<(i128, i32, InternedId, Option<InternedId>, bool)> = Vec::new();
         let mut engineer = None;
+        let mut can_mend = false;
         let mut spy = None;
         let mut detector = None;
         let mut repairer = None;
@@ -1042,11 +1043,13 @@ pub(crate) fn plan_with_roster(
                 continue;
             }
             if profile.kind == Kind::Engineer {
-                if (situation.wants_engineer || situation.repair_engineer)
-                    && engineer.is_none()
-                    && can_build_obj(object)
+                let fits_kit = situation.repair_engineer && profiles.repair_kit()
+                    .is_some_and(|(car, _, _)| profiles.repairs_in(car, type_id));
+                if (fits_kit || situation.wants_engineer) && can_build_obj(object)
+                    && (engineer.is_none() || (fits_kit && !can_mend))
                 {
                     engineer = Some(index as i32);
+                    can_mend = fits_kit;
                 }
                 continue;
             }

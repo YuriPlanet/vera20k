@@ -1329,3 +1329,17 @@ fn a_deployable_rifle_squad_keeps_its_aa_carrier_free_unless_the_fit_improves() 
         assert_eq!(profiles.combat_gunner(car,gunner),expected);
     }
 }
+
+#[test]
+fn an_oversized_mechanic_cannot_reserve_a_car() {
+    for (size, allowed) in [(1,true),(2,false)] {
+        let units = crew_rules().replace("ENGINEER","TECHNICIAN")
+            .replace("[TECHNICIAN]",&format!("[TECHNICIAN]\nSize={size}"));
+        let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+        let mut names = StringInterner::new();
+        let [gunner, car] = ["TECHNICIAN", "FV"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names,&rules);
+        assert_eq!(profiles.repairs_in(car,gunner),allowed);
+        assert_eq!(profiles.repair_kit().is_some(),allowed);
+    }
+}
