@@ -323,7 +323,8 @@ fn facing_update_with_hot(
     // the spin arm is skipped and the ordinary idle path still runs — the
     // turret stops spinning rather than freezing in place.
     let frozen = rules.kratos() && obj.is_some_and(|object| object.kratos_freeze().frozen());
-    if has_turret && obj.is_some_and(|object| object.turret_spins) && !frozen {
+    let spinning_type = obj.is_some_and(|object| object.turret_spins);
+    if has_turret && spinning_type && !frozen {
         out.turret_spins = true;
         return out;
     }
@@ -369,10 +370,10 @@ fn facing_update_with_hot(
             // Jumpjet End_Piggyback54DA50 clears the latch on landing.
             // Native controls: turret_cadence.json idle_navcom_magnetron.
             // Phobos `UnitClass_UpdateRotation_TurretFacing_Jumpjet` skips
-            // both the hold and the destination aim for whatever flies on a
-            // Jumpjet locomotor, its own or a Magnetron's: a hovering Jumpjet
-            // keeps its NavCom, and the direction to its own cell is east.
+            // the hold and the destination aim on a Jumpjet locomotor.
+            // It excludes spinning types even if Kratos stopped the spin.
             let jumpjet_rests_on_hull = rules.phobos()
+                && !spinning_type
                 && entity.locomotor.as_ref().is_some_and(|locomotor| {
                     locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
                 });
@@ -678,8 +679,8 @@ mod tests {
     }
 
     /// Phobos `UnitClass_UpdateRotation_TurretFacing_Jumpjet`: with a NavCom
-    /// still set, whatever flies on a Jumpjet locomotor rests its turret on
-    /// the hull. A ground vehicle keeps aiming at its destination, and with
+    /// still set, an ordinary Jumpjet turret rests on the hull. A ground
+    /// vehicle keeps aiming at its destination, and with
     /// the switch off a lifted vehicle keeps its last aim.
     #[test]
     fn phobos_rests_an_idle_jumpjet_turret_on_the_hull() {
