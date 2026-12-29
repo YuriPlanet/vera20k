@@ -665,6 +665,9 @@ that comes back in the last of the 10 minutes still has 3 to load. That limit do
 not start again: a slow PC that crashes when it has answered for more than 3 of the
 13 minutes has less than 10 left to come back.
 
+A game that its player closes while it loads sends no Leave, so the relay cannot
+tell it from a crash and keeps that place too.
+
 A federated startup still ends for everyone, and so does one with two players.
 
 ## Silence

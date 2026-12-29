@@ -205,6 +205,15 @@ impl LoopbackRelay {
         let datagrams = self.received();
         self.answer(relay_ms, datagrams, keep);
     }
+
+    /// `pass` while the game at `cut_off` and the relay cannot hear each other.
+    fn pass_without(&mut self, relay_ms: u64, cut_off: SocketAddr) {
+        let mut datagrams = self.received();
+        datagrams.retain(|(from, _)| *from != cut_off);
+        self.answer(relay_ms, datagrams, |reply| {
+            SocketAddr::V4(reply.endpoint) != cut_off
+        });
+    }
 }
 
 /// Services both games' transports and pending commands at `now_ms`.
@@ -641,22 +650,65 @@ fn a_loaded_game_of_three_waits_out_a_lost_connection_and_joins_late() {
         for game in &games {
             game.live.borrow_mut().service_transport(now >> 4);
         }
-        let mut sent = relay.received();
-        sent.retain(|(from, _)| now >= BACK || *from != cut_off);
-        relay.answer(u64::from(now), sent, |reply| {
-            now >= BACK || SocketAddr::V4(reply.endpoint) != cut_off
-        });
+        if now < BACK {
+            relay.pass_without(u64::from(now), cut_off);
+            assert!(!started(0));
+        } else {
+            relay.pass(u64::from(now), |_| true);
+            assert!(started(1) && started(2));
+        }
         assert!(
             !games[0].live.borrow().has_terminal_network_error(),
             "gave up at {now}"
         );
-        if now < BACK {
-            assert!(!started(0));
-        } else {
-            assert!(started(1) && started(2));
-        }
     }
     assert!(started(0));
+}
+
+/// A player who quits that wait leaves as during play, although the relay never
+/// had a Ready from them: the Leave is repeated, so the others are rid of the
+/// idle base once the connection is back.
+#[test]
+fn a_player_who_quits_that_wait_leaves_when_the_connection_is_back() {
+    const LOADED: u32 = 30_000;
+    const QUIT: u32 = 100_000;
+    const BACK: u32 = 130_000;
+    let (mut games, mut relay) = admitted_trio();
+    let mut quitter = games.remove(0).live.into_inner();
+    let cut_off = quitter.primary_addr().unwrap();
+    let place = |relay: &LoopbackRelay, now: u32| {
+        let status = relay.server.local_match_status([17; 16], u64::from(now));
+        status.map(|status| (status.phase, status.active_sources))
+    };
+    for now in (17_008..LOADED).step_by(160) {
+        quitter.transport.service(now >> 4);
+        for game in &games {
+            game.live.borrow_mut().transport.service(now >> 4);
+        }
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert!(!quitter.transport.relay_ready());
+    for now in (LOADED..QUIT).step_by(160) {
+        quitter.service_transport(now >> 4);
+        for game in &games {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert_eq!(place(&relay, QUIT), Some(("running", 0b111)));
+
+    let mut quitter = quitter.into_transport();
+    for now in (QUIT..BACK).step_by(160) {
+        quitter.service(now >> 4);
+        relay.pass_without(u64::from(now), cut_off);
+    }
+    assert_eq!(place(&relay, BACK), Some(("running", 0b111)));
+    for now in (BACK..BACK + 1_000).step_by(160) {
+        quitter.service(now >> 4);
+        relay.pass(u64::from(now), |_| true);
+    }
+    assert_eq!(place(&relay, BACK + 1_000), Some(("running", 0b110)));
+    assert!(!quitter.relay_retirement_pending());
 }
 
 /// An outage does not count against the start, but a relay in reach that never

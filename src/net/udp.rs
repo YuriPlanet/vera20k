@@ -1439,6 +1439,13 @@ impl LanUdpTransport {
         self.wake();
     }
 
+    /// The player leaves the match this game has loaded. The relay hears it
+    /// also from one it had no Ready from, as after a lost connection.
+    pub fn leave_relay(&mut self) {
+        self.lock().leave_relay(None);
+        self.wake();
+    }
+
     /// The match on this relay route cannot begin here. `farewell`, a global
     /// message, goes to every other player at once: the relay tells nobody
     /// who still loads that a player left. The Leave follows, also for a
@@ -1962,6 +1969,11 @@ impl UdpIo {
             .global
             .terminal_frame(farewell)
             .map(|frame| [&udp_checksum(&frame).to_le_bytes()[..], &frame].concat());
+        self.leave_relay(farewell);
+    }
+
+    /// End this route's traffic with a Leave if the relay ever let it in.
+    fn leave_relay(&mut self, farewell: Option<Vec<u8>>) {
         let admitted = self
             .relay
             .as_ref()
