@@ -74,7 +74,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
     triggerRealWatchMatch,
   } = deps;
 
-  function openJoinPasswordModal(roomName: string): void {
+  function openJoinPasswordModal(roomName: string, joined?: () => void): void {
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-full max-w-sm overflow-hidden">
         <div class="px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between">
@@ -100,6 +100,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
       try {
         const ev = await joinLobbyRoom(roomName, key);
         applyLobbyEvents(ev);
+        joined?.();
       } catch (err) {
         showToast(String(err), 'warning');
       }

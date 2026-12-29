@@ -61,7 +61,7 @@ export interface RoomActionsDeps {
   renderAll: () => void;
   openActiveRoom: () => void;
   openOnlineAuthModal: (tab?: OnlineAuthTab) => void;
-  openJoinPasswordModal: (roomName: string) => void;
+  openJoinPasswordModal: (roomName: string, joined?: () => void) => void;
   openWatchLaunchModal: (id: string) => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
@@ -385,7 +385,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       if (r.locked) {
-        openJoinPasswordModal(r.name);
+        openJoinPasswordModal(r.name, () => void sendGuestChoice(true));
         return;
       }
       void joinLobbyRoom(r.name, '')

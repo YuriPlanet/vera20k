@@ -370,6 +370,9 @@ export function guessFeaturedMapId(mapName: string | undefined | null): string {
   return 'heck';
 }
 
+/** In a room's `flags`: it has a password. */
+export const CHANNEL_KEYED = 0x100;
+
 export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
   const rawMap = ch.room_summary?.map || '';
   const mapId = guessFeaturedMapId(rawMap || ch.name);
@@ -380,7 +383,7 @@ export function mapLiveChannelToRoom(ch: LobbyChannelSummary): RoomSummary {
       : ch.max_users === 2
         ? '1v1'
         : `${ch.max_users}P`;
-  const locked = Boolean(ch.flags & 0x04);
+  const locked = Boolean(ch.flags & CHANNEL_KEYED);
   const ranked = ch.tournament > 0;
   const liveRttMs = state.online.stats?.rttMs;
   const ping = ch.ping > 0 ? ch.ping : liveRttMs != null && liveRttMs > 0 ? liveRttMs : null;

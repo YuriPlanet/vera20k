@@ -95,6 +95,7 @@ import {
 } from '../state/store';
 import { formatTimeFromEpoch, showToast } from '../ui/dom';
 import {
+  CHANNEL_KEYED,
   badgeNameFromIndex,
   clearLiveRoomState,
   countryIndexToLabel,
@@ -134,6 +135,7 @@ export interface OnlineControllerDeps {
   openAccountModal: (initialTab?: SettingsTab) => void;
   openOnlineAuthModal: (initialTab?: OnlineAuthTab) => void;
   openCreateRoomModal: (opts?: { preselectedMap?: HostMapDraft | null }) => void;
+  openJoinPasswordModal: (roomName: string) => void;
   getInstalledEngineVersionString: () => string | null;
   refreshUpdates: (silent?: boolean) => Promise<unknown>;
   ensureQuickMatchProbeReady: () => Promise<void>;
@@ -158,6 +160,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     openAccountModal,
     openOnlineAuthModal,
     openCreateRoomModal,
+    openJoinPasswordModal,
     getInstalledEngineVersionString,
     refreshUpdates,
     ensureQuickMatchProbeReady,
@@ -3408,6 +3411,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ),
             'success'
           );
+          if (ch.flags & CHANNEL_KEYED) {
+            openJoinPasswordModal(ch.name);
+            break;
+          }
           void joinLobbyRoom(ch.name, '')
             .then((ev) => applyLobbyEvents(ev))
             .catch((e) => showToast(String(e), 'warning'));
