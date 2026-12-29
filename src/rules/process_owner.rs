@@ -308,9 +308,15 @@ pub struct NativeScenarioRulesReceipt {
     pre_reset: NativeRulesPhaseReceipt,
     post_reset: NativeRulesPhaseReceipt,
     campaign_countries: BTreeMap<usize, crate::rules::ruleset::CountryIdx>,
+    super_weapon_types_before_map: usize,
 }
 
 impl NativeScenarioRulesReceipt {
+    /// The post-reset SuperWeaponTypes without those the map's own rules add.
+    pub fn super_weapon_types_before_map(&self) -> usize {
+        self.super_weapon_types_before_map
+    }
+
     /// These constructors interleave with campaign houses and their supers,
     /// after the two rules phases. Each belongs to the house that triggered it.
     pub fn take_campaign_countries(
@@ -1550,6 +1556,7 @@ impl NativeRulesProcessOwner {
         // `processed` for the save and for map TerrainType allocation, and the
         // loader keeps this INI as the scenario's rules for its own readers.
         let processed_ini = processed.ini().clone();
+        let super_weapon_types_before_map = processed.super_weapon_types_before_map();
         let (post_reset_events, post_reset_super_count) = processed.take_constructor_events();
         self.registry = Some(NativeRulesRegistryOwner::Scenario(Box::new(processed)));
 
@@ -1560,6 +1567,7 @@ impl NativeRulesProcessOwner {
                 fixed_art_ini: self.sources.fixed_art.clone(),
                 receipt: NativeScenarioRulesReceipt {
                     campaign_countries,
+                    super_weapon_types_before_map,
                     pre_reset: NativeRulesPhaseReceipt {
                         events: pre_reset_events,
                         allocated_super_weapon_type_count: pre_reset_super_count,

@@ -1116,6 +1116,31 @@ pub(crate) fn refresh_garrison_anims(
 }
 
 impl Simulation {
+    /// The second set of opening animations a CnCNet client's start makes for
+    /// a building on the map (`RuleSet::client_opening_ids`): only its
+    /// object IDs, one for each opening slot in use, or one for a refinery.
+    pub(crate) fn spend_client_map_building_ids(&mut self, id: u64, rules: &RuleSet) {
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return;
+        };
+        let refinery = self
+            .interner
+            .object_type(entity.type_ref(), rules)
+            .is_some_and(|object| object.refinery);
+        let slots = entity.building_art.anim_slots();
+        let spent = if refinery {
+            1
+        } else {
+            [18, 3, 4, 5, 6]
+                .into_iter()
+                .filter(|&slot| slots[slot].is_some())
+                .count()
+        };
+        for _ in 0..spent {
+            crate::sim::native_identity::next_native_runtime_id(&mut self.native_unique_ids);
+        }
+    }
+
     /// Original451750. Empty selected names leave before451890 and therefore
     /// do not synchronize Building+6E6. Damaged takes precedence over garrison.
     pub fn set_building_anim_slot(
@@ -2729,6 +2754,46 @@ pub fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleSet, u64
 #[cfg(all(test, tests_sim_a_b))]
 mod slot_tests {
     use super::*;
+
+    #[test]
+    fn a_client_start_spends_a_second_set_of_opening_anim_ids() {
+        for (keys, spent) in [("", 1), ("Refinery=yes\n", 1)] {
+            let (mut sim, rules, id) = slot_test_fixture_with(keys);
+            sim.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(500));
+            sim.spend_client_map_building_ids(id, &rules);
+            let empty = if keys.is_empty() { 500 } else { 501 };
+            assert_eq!(sim.native_unique_ids.as_ref().unwrap().value(), empty);
+            sim.set_building_anim_slot(id, 3, false, false, 0, &rules)
+                .unwrap();
+            let filled = sim.native_unique_ids.as_ref().unwrap().value();
+            sim.spend_client_map_building_ids(id, &rules);
+            let after = sim.native_unique_ids.as_ref().unwrap().value();
+            assert_eq!(after - filled, spent, "{keys}");
+        }
+    }
+
+    /// The same through the map reader: each building spends its second set.
+    #[test]
+    fn a_client_start_spends_them_for_every_building_of_the_map() {
+        use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+        let map = crate::rules::ini_parser::IniFile::from_str(
+            "[Structures]\n0=A,B,256,10,10,0,None,0,0,1\n1=A,B,256,20,20,0,None,0,0,1\n",
+        );
+        let structures = crate::map::entities::parse_map_entities(&map, 4);
+        let spent = [None, Some(RecordingRules::new(CncnetClient::V9_5_3))].map(|recording| {
+            let (mut sim, mut rules, _) = slot_test_fixture();
+            rules.set_recording_for_test(recording);
+            // An owned building opens as it is placed.
+            let owner = sim.interner.intern("A");
+            let house =
+                crate::sim::house_state::HouseState::new(owner, 1, Some(owner), false, 0, 10);
+            sim.houses.register(house);
+            sim.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(500));
+            assert_eq!(sim.spawn_from_map(&structures, Some(&rules)), 2);
+            sim.native_unique_ids.as_ref().unwrap().value() - 500
+        });
+        assert_eq!(spent, [2 + 2, 2 + 2 * 2]);
+    }
 
     #[test]
     fn wall_tower_missing_type_syncs_damage_state_and_retains_variant_in_save_and_hash() {

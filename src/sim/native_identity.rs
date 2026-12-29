@@ -249,6 +249,30 @@ impl NativeFreshIdPrefixReceipt {
         self.cursor
     }
 
+    /// The IDs a CnCNet client's start spends besides the original's own
+    /// (`RuleSet::client_opening_ids`): one more generation of houses and
+    /// cells, with the superweapon types there are before the map's own rules,
+    /// and `more`.
+    pub(crate) fn after_client_start(
+        self,
+        super_weapon_types_before_map: usize,
+        house_count: usize,
+        map_width: u32,
+        map_height: u32,
+        more: u32,
+    ) -> Self {
+        let value = advance(
+            self.cursor.value(),
+            house_block_count(house_count, super_weapon_types_before_map),
+        )
+        .wrapping_add(resize_constructor_count(map_width, map_height))
+        .wrapping_add(more);
+        Self {
+            cursor: NativeUniqueIdCursor::from_saved_prefix(value),
+            ..self
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn checkpoints(&self) -> NativeFreshIdPrefixCheckpoints {
         self.checkpoints
@@ -453,6 +477,10 @@ mod tests {
             }
         );
         assert_eq!(receipt.cursor.saved_after_fresh_prefix(), 1_000_037);
+        // A CnCNet client's start makes one pass more: two houses with two
+        // superweapons each, ten cells, and the few measured.
+        let client = receipt.after_client_start(2, 2, 2, 3, 4);
+        assert_eq!(client.cursor.saved_after_fresh_prefix(), 1_000_057);
     }
 
     #[test]

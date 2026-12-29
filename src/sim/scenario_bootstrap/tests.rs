@@ -3,6 +3,8 @@
 //! starting objects, and the bootstrap RNG handoff.
 
 use super::*;
+use crate::rules::cncnet_client::CncnetClient;
+use crate::rules::recording_rules::RecordingRules;
 use crate::sim::game_entity::EntityStoreFixtures;
 
 // Each stock Country reaches its section, so its ParentCountry defaults to
@@ -1611,13 +1613,15 @@ fn scenario_prefix_runs_two_identical_house_passes_before_fill() {
             Default::default(),
         )
         .unwrap();
-    let native_load = native_rules
-        .load_scenario(
+    let mut load = |map_rules: &IniFile| {
+        let load = native_rules.load_scenario(
             crate::rules::process_owner::NativeScenarioRulesPrefix::NonCampaign(None),
-            &map.ini,
-        )
-        .unwrap();
-    let (rules, _, _, receipt) = native_load.into_parts();
+            map_rules,
+        );
+        let (rules, _, _, receipt) = load.unwrap().into_parts();
+        (rules, receipt)
+    };
+    let (rules, receipt) = load(&map.ini);
     let early_count = receipt.pre_reset().event_count() as u32;
     let first_super_count = receipt.pre_reset().allocated_super_weapon_type_count() as u32;
     let rebuilt_count = receipt.post_reset().event_count() as u32;
@@ -1668,6 +1672,46 @@ fn scenario_prefix_runs_two_identical_house_passes_before_fill() {
             .wrapping_add(resize_count),
         "the same live Cell identities reconstruct in the second Resize generation"
     );
+
+    // A CnCNet client's start makes one more generation, without the
+    // superweapons the map's own rules add, and a few measured IDs that differ
+    // between its two editions.
+    let map_rules = IniFile::from_str("[SuperWeaponTypes]\n50=MapOne\n51=MapTwo\n");
+    let (mut rules, _) = load(&map.ini);
+    let recording = RecordingRules::new(CncnetClient::V9_5_3);
+    rules.set_recording_for_test(Some(recording));
+    let mut launch = launch;
+    launch.set_personal_rules(crate::rules::personal_rules::PersonalRules::for_recording(
+        recording,
+    ));
+    for (ra2, more) in [(false, 11), (true, 8)] {
+        rules.set_ra2_for_test(ra2);
+        let (_, receipt) = load(&map_rules);
+        let early = receipt.pre_reset().event_count() as u32;
+        let first_super_count = receipt.pre_reset().allocated_super_weapon_type_count() as u32;
+        let rebuilt = receipt.post_reset().event_count() as u32;
+        let final_super_count = receipt.post_reset().allocated_super_weapon_type_count() as u32;
+        let before_map = receipt.super_weapon_types_before_map() as u32;
+        assert_eq!(final_super_count, before_map + 2);
+        let bound = prepare_stock_offline_scenario_prefix_plan(&launch, &map, &map.waypoints, seed)
+            .unwrap()
+            .bind_native_rules_receipt(receipt, &launch, &rules)
+            .unwrap();
+        let checkpoints = bound.native_ids.checkpoints();
+        assert_eq!(
+            checkpoints.after_final_resize,
+            1_000_000
+                + early
+                + 6 * (1 + first_super_count)
+                + rebuilt
+                + 6 * (1 + final_super_count)
+                + 2 * resize_count
+        );
+        assert_eq!(
+            bound.native_ids.into_cursor().value(),
+            checkpoints.after_final_resize + 6 * (1 + before_map) + resize_count + more
+        );
+    }
 
     let mut reference = SimRng::new(u64::from(seed));
     let first_timers: Vec<_> = (0..6)

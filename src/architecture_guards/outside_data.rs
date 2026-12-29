@@ -103,6 +103,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "rules/ini_value.rs",
     "sim/command.rs",
     "sim/replay/yrrp.rs",
+    "sim/replay/yrrp/archives.rs",
     "sim/replay/yrrp/client.rs",
     "sim/replay/yrrp/frames.rs",
     "sim/replay/yrrp/settings.rs",

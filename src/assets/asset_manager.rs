@@ -82,6 +82,14 @@ struct NamedArchive {
     archive: MixArchive,
 }
 
+/// The archives a CnCNet client adds to a player's own game.
+pub struct ClientArchives {
+    /// Only for a match with the client's Red Alert 2 rules.
+    pub ra2mode: Option<MixArchive>,
+    pub cncnet: MixArchive,
+    pub ares: MixArchive,
+}
+
 #[derive(Clone, Copy)]
 struct AssetLocation {
     archive_index: usize,
@@ -311,6 +319,9 @@ pub struct AssetStore<Room> {
     /// original RA2 resources win first-match while the MD members stay
     /// available as fallback for shell art the YR install only ships there.
     deferred_md_archives: Vec<String>,
+    /// The CnCNet client's Red Alert 2 mode: the YR program with its MD
+    /// archives in their own places, not deferred.
+    keeps_md_order: bool,
     /// Parsed, named nested MIX archives that retail has not registered yet.
     archive_catalog: Vec<NamedArchive>,
     /// Precomputed first-match lookup across all archives.
@@ -379,6 +390,7 @@ impl<Room> Clone for AssetStore<Room> {
         Self {
             archives: self.archives.clone(),
             deferred_md_archives: self.deferred_md_archives.clone(),
+            keeps_md_order: self.keeps_md_order,
             archive_catalog: self.archive_catalog.clone(),
             lookup_index: self.lookup_index.clone(),
             mix_file_cache: Mutex::new(
@@ -503,6 +515,111 @@ pub mod test_support {
 mod tests {
     use super::test_support::{TestDirectory, audio_test_install, make_new_format_mix_bytes};
     use super::*;
+
+    #[test]
+    fn a_clients_archives_come_before_the_players_own() {
+        let dir = audio_test_install("client-archives");
+        let install = |name: &str, body: &[u8]| {
+            let mix = make_new_format_mix_bytes("shared.ini", body);
+            std::fs::write(dir.path().join(name), mix).unwrap();
+        };
+        install("expandmd01.mix", b"expansion");
+        let archive = |entry, body: &[u8]| {
+            MixArchive::from_bytes(make_new_format_mix_bytes(entry, body)).unwrap()
+        };
+        let open = |ra2mode: Option<MixArchive>, ares| {
+            AssetManager::with_client_archives(
+                dir.path(),
+                MediaArchiveMode::STOCK_DIGITAL,
+                ClientArchives {
+                    ra2mode,
+                    cncnet: archive("shared.ini", b"cncnet"),
+                    ares,
+                },
+            )
+            .unwrap()
+        };
+        let assets = open(None, archive("shared.ini", b"ares"));
+        assert_eq!(assets.get("shared.ini").as_deref(), Some(&b"cncnet"[..]));
+        assert!(assets.ships_ares());
+        let ares = assets
+            .archives
+            .iter()
+            .position(|archive| archive.name == "ares.mix");
+        let expansion = assets
+            .archives
+            .iter()
+            .position(|archive| archive.name.eq_ignore_ascii_case("expandmd01.mix"));
+        assert!(expansion.is_some() && expansion < ares);
+        let ra2 = open(
+            Some(archive("shared.ini", b"ra2mode")),
+            archive("only.ini", b"ares"),
+        );
+        assert_eq!(ra2.get("shared.ini").as_deref(), Some(&b"ra2mode"[..]));
+        assert_eq!(ra2.get("only.ini").as_deref(), Some(&b"ares"[..]));
+    }
+
+    /// The client's Red Alert 2 mode keeps YR's order but for the two local
+    /// archives, and leaves out the expansions and the MD cameos.
+    #[test]
+    fn a_clients_ra2_match_keeps_the_yr_archive_order() {
+        struct Ra2;
+        impl Drop for Ra2 {
+            fn drop(&mut self) {
+                crate::util::ra2_launch::clear_override();
+            }
+        }
+        let dir = audio_test_install("client-ra2-order");
+        for name in [
+            "expand01.mix",
+            "expandmd01.mix",
+            "generic.mix",
+            "genermd.mix",
+        ] {
+            dir.write_mix(name, "unrelated.bin", b"fixture");
+        }
+        crate::util::ra2_launch::set_override(true);
+        let _ra2 = Ra2;
+        let archive =
+            || MixArchive::from_bytes(make_new_format_mix_bytes("only.ini", b"client")).unwrap();
+        let client = AssetManager::with_client_archives(
+            dir.path(),
+            MediaArchiveMode::STOCK_DIGITAL,
+            ClientArchives {
+                ra2mode: Some(archive()),
+                cncnet: archive(),
+                ares: archive(),
+            },
+        )
+        .unwrap();
+        let names = |assets: &AssetManager| -> Vec<_> {
+            assets.archives.iter().map(|a| a.name.clone()).collect()
+        };
+        assert_eq!(
+            names(&client),
+            [
+                "ra2mode.mix",
+                "cncnet.mix",
+                "ares.mix",
+                "ra2md.mix",
+                "ra2.mix",
+                "cachemd.mix",
+                "cache.mix",
+                "local.mix",
+                "localmd.mix",
+                "conqmd.mix",
+                "genermd.mix",
+                "generic.mix",
+                "conquer.mix",
+                "cameo.mix",
+            ]
+        );
+        // VERA's own RA2 Mode still puts every MD archive last.
+        let own = names(&AssetManager::new(dir.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap());
+        let at = |name: &str| own.iter().position(|own| own == name).unwrap();
+        assert!(at("expand01.mix") < at("ra2.mix") && at("cameo.mix") < at("ra2md.mix"));
+        assert!(at("conquer.mix") < at("conqmd.mix") && at("local.mix") < at("cameomd.mix"));
+    }
 
     #[test]
     fn an_encrypted_loose_file_reads_decrypted() {
@@ -833,6 +950,7 @@ mod tests {
             }],
             archive_catalog: Vec::new(),
             deferred_md_archives: Vec::new(),
+            keeps_md_order: false,
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,
@@ -877,6 +995,7 @@ mod tests {
                 archive: make_new_format_mix("base-only.shp", b"base"),
             }],
             deferred_md_archives: Vec::new(),
+            keeps_md_order: false,
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
             room_inis: None,

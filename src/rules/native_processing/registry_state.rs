@@ -93,6 +93,9 @@ pub struct NativeTypeConstructionTrace {
     #[serde(skip)]
     pub(super) events: Vec<NativeTypeConstructionEvent>,
     pub(super) allocated_super_weapon_type_count: usize,
+    /// The ones there were before the map's own rules.
+    #[serde(skip)]
+    pub(super) super_weapon_types_before_map: usize,
     pub(super) registry_state: NativeRulesRegistryState,
 }
 

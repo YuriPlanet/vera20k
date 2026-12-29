@@ -16,8 +16,8 @@ use super::install_policy::{ArchiveIssue, StartupArchivePolicy, is_md_startup_ar
 use super::lookup::{archive_name_matches, index_first_matches};
 use super::loose::retail_enumerated_file;
 use super::{
-    AssetStore, MediaArchiveMode, NamedArchive, NamedArchiveLocation, PinnedNames, RoomIniSources,
-    WildcardMount,
+    AssetStore, ClientArchives, MediaArchiveMode, NamedArchive, NamedArchiveLocation, PinnedNames,
+    RoomIniSources, WildcardMount,
 };
 
 /// Reversible current-resolution authority for a fallible VERA save candidate.
@@ -630,6 +630,23 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         }
     }
 
+    /// Registers a CnCNet client's archives and hands back its `ares.mix`,
+    /// whose slot comes later.
+    pub(super) fn append_client_archives(&mut self, client: ClientArchives) -> MixArchive {
+        for (name, archive) in [
+            ("ra2mode.mix", client.ra2mode),
+            ("cncnet.mix", Some(client.cncnet)),
+        ] {
+            if let Some(archive) = archive {
+                self.append_registered_archive(NamedArchive {
+                    name: name.into(),
+                    archive,
+                });
+            }
+        }
+        client.ares
+    }
+
     /// WinMain's LANGMD.MIX, then the RA2 LANGUAGE.MIX fallback.
     pub(super) fn mount_language_archives(
         &mut self,
@@ -646,10 +663,18 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     pub(super) fn mount_base_mix_files(
         &mut self,
         ares: bool,
+        client_ares: Option<MixArchive>,
         archive_names: &ArchiveNames,
         policy: &mut StartupArchivePolicy<'_>,
     ) -> Result<(), AssetError> {
-        for index in (0..=99).rev() {
+        // The CnCNet client's Red Alert 2 mode skips the expansions and swaps
+        // the two local archives.
+        let (expansions, locals) = if self.keeps_md_order {
+            (0..0, ["local.mix", "localmd.mix"])
+        } else {
+            (0..100, ["localmd.mix", "local.mix"])
+        };
+        for index in expansions.rev() {
             self.mount_startup_archive(
                 &format!("{}{index:02}.mix", archive_names.expansion_prefix),
                 false,
@@ -660,13 +685,18 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         // constructs ares.mix once the expansion probe ends, before the
         // RA2MD.MIX constructor call at 0x005302AA, so it resolves after every
         // expansion and ahead of the masters. A missing file is skipped.
-        if ares {
+        if let Some(archive) = client_ares {
+            self.append_registered_archive(NamedArchive {
+                name: "ares.mix".into(),
+                archive,
+            });
+        } else if ares {
             self.mount_startup_archive("ares.mix", false, policy)?;
         }
         for name in MASTER_ARCHIVES {
             self.mount_startup_archive(name, true, policy)?;
         }
-        for name in ["cachemd.mix", "cache.mix", "localmd.mix", "local.mix"] {
+        for name in ["cachemd.mix", "cache.mix"].into_iter().chain(locals) {
             self.mount_startup_archive(name, true, policy)?;
         }
         Ok(())
@@ -676,8 +706,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
     /// resources win first-match, then mounts the MD members as a fallback
     /// layer. This is startup-only: direct/on-demand lookups of an md name
     /// still resolve, so explicit diagnostics are unaffected.
-    fn skip_md_for_ra2(name: &str) -> bool {
-        crate::util::ra2_launch::enabled() && is_md_startup_archive(name)
+    fn skip_md_for_ra2(&self, name: &str) -> bool {
+        !self.keeps_md_order && crate::util::ra2_launch::enabled() && is_md_startup_archive(name)
     }
 
     /// Append the deferred MD archives after the whole base stack is mounted.
@@ -705,7 +735,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         required: bool,
         policy: &mut StartupArchivePolicy<'_>,
     ) -> Result<bool, AssetError> {
-        if Self::skip_md_for_ra2(name) {
+        if self.skip_md_for_ra2(name) {
             // Keep the MD member for the deferred fallback pass instead of
             // dropping it. De-duplicate: the same name can be probed twice.
             if !self.deferred_md_archives.iter().any(|n| n == name) {

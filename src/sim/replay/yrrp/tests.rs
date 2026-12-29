@@ -212,6 +212,22 @@ fn damaged_bytes_never_panic() {
 }
 
 #[test]
+fn the_clients_files_are_listed_with_their_hashes() {
+    let sample = Sample {
+        settings: format!(
+            "{SETTINGS}[ReplayFileHashes]\n0=ares.mix|ab12\n1=broken\n2=Map Code/A.ini|cd\n4=x|y\n"
+        ),
+        ..Sample::default()
+    };
+    let files = Recording::decode(&sample.build()).unwrap().client_files;
+    let expected = [("ares.mix", "ab12"), ("Map Code/A.ini", "cd")];
+    assert_eq!(
+        files,
+        expected.map(|(name, sha1)| (name.into(), sha1.into()))
+    );
+}
+
+#[test]
 fn unknown_versions_are_refused() {
     assert_eq!(patched(4, 2), "recording format 2 is not supported");
     let client = |module, hash: &str| Sample {
@@ -435,4 +451,55 @@ fn players_need_distinct_colors() {
         ..Sample::default()
     };
     assert_eq!(empty.error(), "the recording's settings is damaged");
+}
+
+#[test]
+fn only_the_recorded_client_archives_are_used() {
+    let root = std::env::temp_dir().join(format!("vera-client-files-{}", std::process::id()));
+    let [game, client] = ["game", "client"].map(|name| root.join(name));
+    for folder in [&game, &client] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let mix = |body: &[u8]| {
+        crate::assets::mix_archive::test_support::make_new_format_mix_bytes(&[("a.ini", body)])
+    };
+    let mut recording = Recording::decode(&Sample::default().build()).unwrap();
+    recording.settings.ra2_mode = false;
+    let sha1 = |bytes: &[u8]| -> String {
+        crate::util::sha1::sha1_bytes(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect()
+    };
+    recording.client_files = vec![
+        ("CNCNET.MIX".into(), sha1(&mix(b"cncnet"))),
+        ("ares.mix".into(), sha1(&mix(b"ares"))),
+    ];
+    let folders = [game.as_path(), client.as_path()];
+    let open = |recording: &Recording| {
+        super::archives::open(recording, &folders)
+            .map(|files| files.cncnet.get_by_name("a.ini").unwrap().to_vec())
+            .map_err(|error| error.to_string())
+    };
+    std::fs::write(game.join("ares.mix"), mix(b"ares")).unwrap();
+    let missing = open(&recording).unwrap_err();
+    assert!(
+        missing.contains("cncnet.mix") && missing.contains("missing"),
+        "{missing}"
+    );
+    // Another release's file is refused, and passed over for the right one.
+    std::fs::write(game.join("cncnet.mix"), mix(b"other")).unwrap();
+    let other = open(&recording).unwrap_err();
+    assert!(
+        other.contains("cncnet.mix") && other.contains("differs"),
+        "{other}"
+    );
+    assert!(other.contains(recording.client.version()), "{other}");
+    std::fs::write(client.join("cncnet.mix"), mix(b"cncnet")).unwrap();
+    assert_eq!(open(&recording).unwrap(), b"cncnet");
+    // Only the client's Red Alert 2 rules need the third one.
+    recording.settings.ra2_mode = true;
+    let unnamed = open(&recording).unwrap_err();
+    assert!(unnamed.contains("ra2mode.mix"), "{unnamed}");
+    std::fs::remove_dir_all(root).unwrap();
 }

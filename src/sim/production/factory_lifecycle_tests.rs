@@ -71,6 +71,43 @@ fn capture_offline_structure(
     Some((runtime, owner, original, captured))
 }
 
+/// The original's production lines are objects: a new one takes an object ID
+/// before what it builds. A queued item adds none, and a line that ended is
+/// new again.
+#[test]
+fn a_recorded_matchs_new_production_line_takes_an_object_id() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::native_identity::NativeUniqueIdCursor;
+    let recording = RecordingRules::new(CncnetClient::V9_5_3);
+    for (recording, per_line) in [(None, 0), (Some(recording), 1)] {
+        let (mut sim, mut rules, owner) = super::lifecycle_fixture::world(5);
+        rules.set_recording_for_test(recording);
+        sim.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(500));
+        let mut spent = |sim: &mut Simulation, type_id: &str| {
+            let before = sim.native_unique_ids.as_ref().unwrap().value();
+            enqueue_by_type(sim, &rules, owner, type_id, &mut Default::default(), false).unwrap();
+            sim.native_unique_ids.as_ref().unwrap().value() - before
+        };
+        assert_eq!(spent(&mut sim, "E1"), 1 + per_line);
+        assert_eq!(spent(&mut sim, "E1"), 0);
+        assert_eq!(spent(&mut sim, "GAPOWR"), 1 + per_line);
+        // A line that only lost its product is not a new one.
+        let line = super::FactoryHolder::House(owner, ProductionCategory::Building);
+        let mut lines = sim.production.edit_factories();
+        lines.reset_for_abandon(line, 0);
+        lines.finish_abandon(line);
+        assert_eq!(spent(&mut sim, "GAPOWR"), 1);
+        sim.production
+            .edit_factories()
+            .remove_factory(super::FactoryHolder::House(
+                owner,
+                ProductionCategory::Infantry,
+            ));
+        assert_eq!(spent(&mut sim, "E1"), 1 + per_line);
+    }
+}
+
 #[test]
 fn offline_authored_enemy_and_campaign_barracks_keep_their_power_state() {
     use crate::sim::scenario_session::ScenarioGameMode::{Campaign, Skirmish};

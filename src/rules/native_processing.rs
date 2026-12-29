@@ -681,6 +681,9 @@ impl RulesLayerStack {
                     &mut ext_hashes,
                 );
             }
+            if kind == RulesLayerKind::Scenario {
+                processor.super_weapon_types_before_map = Some(processor.super_weapon_type_count());
+            }
             if result.is_ok() {
                 result = processor.apply_pass(
                     ini,

@@ -35,4 +35,19 @@ impl RuleSet {
     pub fn lands_fly_wreck_outside_playfield(&self) -> bool {
         self.recorded_with(CncnetClient::V9_5_4)
     }
+
+    /// `Some` when the client's start of a match spends object IDs the
+    /// original's own start does not: one more pass of houses and cells before
+    /// the map's own rules are read, this many more, and a second set of
+    /// animations for each building on the map. Measured on both clients'
+    /// recordings of two players; what the last few belong to is not known.
+    pub fn client_opening_ids(&self) -> Option<u32> {
+        self.recording.map(|_| if self.ra2() { 8 } else { 11 })
+    }
+
+    /// Whether a new production line takes an object ID before the object it
+    /// builds, as the original's `FactoryClass` does. VERA's takes none.
+    pub fn factories_take_object_ids(&self) -> bool {
+        self.recording.is_some()
+    }
 }

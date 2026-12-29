@@ -147,6 +147,18 @@ impl IniRoots {
         }
     }
 
+    /// The CnCNet client's Red Alert 2 match: the YR program with YR rules,
+    /// art and theaters, and the original's `ai.ini`.
+    pub fn client_ra2() -> Self {
+        let yr = Self::default();
+        Self {
+            rules: yr.rules,
+            art: yr.art,
+            theater_suffix: yr.theater_suffix,
+            ..Self::ra2()
+        }
+    }
+
     pub fn profile(&self) -> IniProfile {
         self.profile
     }
@@ -400,6 +412,17 @@ pub fn validate_basename(family: &str, name: &str, extension: &str) -> Result<()
 #[cfg(all(test, tests_util))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clients_ra2_match_reads_yr_files_but_the_originals_ai() {
+        let roots = IniRoots::client_ra2();
+        assert_eq!(
+            [roots.rules(), roots.art(), roots.ai()],
+            ["rulesmd.ini", "artmd.ini", "ai.ini"]
+        );
+        assert_eq!(roots.theater_ini("snow"), "snowmd.ini");
+        assert_eq!(IniRoots::ra2().rules(), "rules.ini");
+    }
 
     #[test]
     fn ini_roots_default_preserves_yr_without_probing() {

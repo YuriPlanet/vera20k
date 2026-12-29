@@ -502,6 +502,13 @@ impl ProcessedRulesLayers {
         &self.ini
     }
 
+    /// How many SuperWeaponTypes there were before the map's own rules. Known
+    /// only for rules processed in this run, not for a save's.
+    pub(crate) fn super_weapon_types_before_map(&self) -> usize {
+        self.native_type_construction_trace
+            .super_weapon_types_before_map
+    }
+
     /// Transfer constructor chronology once, retaining the same processed
     /// Rules/type authority for save and later process transitions.
     pub fn take_constructor_events(&mut self) -> (Vec<NativeTypeConstructionEvent>, usize) {

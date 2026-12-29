@@ -720,6 +720,9 @@ impl Simulation {
                 count += 1;
 
                 if map_ent.category.is_structure() {
+                    if rules.client_opening_ids().is_some() {
+                        self.spend_client_map_building_ids(stable_id, rules);
+                    }
                     // ReadBuildings44FC31 retains the row's resolved House for
                     // upgrade constructors (`owner_id`) even if a shared
                     // callback changed the parent owner. The raw authored

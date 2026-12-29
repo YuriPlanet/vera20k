@@ -540,6 +540,7 @@ impl PreFillScenarioPrefixPlan {
         rules: &RuleSet,
     ) -> Result<BoundStockOfflineFreshPrefixPlan, PreFillScenarioPrefixPlanError> {
         launch.validate_countries(rules)?;
+        let super_weapon_types_before_map = receipt.super_weapon_types_before_map();
         let (early, rebuilt) = receipt.into_parts();
         let (early_events, first_super_weapon_type_count) = early.into_parts();
         let (rebuilt_events, final_super_weapon_type_count) = rebuilt.into_parts();
@@ -553,6 +554,16 @@ impl PreFillScenarioPrefixPlan {
             self.native_resize_width,
             self.native_resize_height,
         );
+        let native_ids = match rules.client_opening_ids() {
+            Some(more) => native_ids.after_client_start(
+                super_weapon_types_before_map,
+                self.second_house_timers.len(),
+                self.native_resize_width,
+                self.native_resize_height,
+                more,
+            ),
+            None => native_ids,
+        };
         Ok(BoundStockOfflineFreshPrefixPlan {
             scenario: self,
             native_ids,

@@ -407,6 +407,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
                 .map(|(name, archive)| NamedArchive { name, archive })
                 .collect(),
             deferred_md_archives: Vec::new(),
+            keeps_md_order: false,
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),

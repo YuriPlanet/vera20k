@@ -56,17 +56,22 @@ pub(super) fn identify(statistics: Option<&[u8]>, settings: &IniFile) -> Result<
 }
 
 /// `[ReplayFileHashes]` numbers its entries from 0, each `file|sha1`.
-fn spawner_sha1(settings: &IniFile) -> Option<String> {
-    let files = settings.section("ReplayFileHashes")?;
+pub(super) fn files(settings: &IniFile) -> impl Iterator<Item = (String, String)> {
+    let files = settings.section_or_empty("ReplayFileHashes");
     (0..MAX_FILES)
         .map(|index| index.to_string())
         .take_while(|key| files.is_present(key))
-        .find_map(|key| {
+        .filter_map(|key| {
             let entry = files.read_string(&key, "", 512);
             let (name, sha1) = entry.rsplit_once('|')?;
-            name.eq_ignore_ascii_case(CncnetClient::SPAWNER)
-                .then(|| sha1.to_owned())
+            Some((name.to_owned(), sha1.to_owned()))
         })
+}
+
+fn spawner_sha1(settings: &IniFile) -> Option<String> {
+    files(settings)
+        .find(|(name, _)| name.eq_ignore_ascii_case(CncnetClient::SPAWNER))
+        .map(|(_, sha1)| sha1)
 }
 
 /// The statistics are tagged chunks: a four-letter tag, a length and that many

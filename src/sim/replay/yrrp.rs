@@ -30,6 +30,7 @@ use crate::rules::cncnet_client::CncnetClient;
 use crate::rules::ini_parser::IniFile;
 use crate::util::read_helpers::{read_i32_le, read_u32_le};
 
+pub mod archives;
 mod client;
 mod frames;
 mod settings;
@@ -107,6 +108,8 @@ pub struct Recording {
     /// Seconds since 1970 when recording began.
     pub started_unix: u64,
     pub settings: RecordedSettings,
+    /// The client's files by name, each with the SHA-1 it had in hex.
+    pub client_files: Vec<(String, String)>,
     /// `spawnmap.ini`: the map with the lobby's rule options merged in.
     pub map: Vec<u8>,
     pub frames: Vec<RecordedFrame>,
@@ -138,6 +141,7 @@ impl Recording {
             game_speed: file.game_speed,
             started_unix: file.started_unix,
             settings,
+            client_files: client::files(&ini).collect(),
             map: file.map()?,
             frames,
             complete,

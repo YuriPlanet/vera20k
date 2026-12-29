@@ -88,6 +88,8 @@ pub struct RulesPassProcessor {
     pub families: HashMap<RulesTypeFamily, Vec<ProcessedType>>,
     pub(super) techno_type_order: Vec<(RulesTypeFamily, usize)>,
     pub(super) native_type_construction_events: Vec<NativeTypeConstructionEvent>,
+    /// Set when the map's own rules come: the SuperWeaponTypes before them.
+    pub(super) super_weapon_types_before_map: Option<usize>,
     pub(super) tiberiums: Vec<ProcessedType>,
     pub colors: Vec<(String, String)>,
     pub(super) rules_color_add: ColorAddTable,
@@ -221,6 +223,7 @@ impl RulesPassProcessor {
             families: registry_state.families,
             techno_type_order: registry_state.techno_type_order,
             tiberiums: registry_state.tiberiums,
+            super_weapon_types_before_map: None,
             colors: registry_state.colors,
             rules_color_add: registry_state.rules_color_add,
             rules_color_add_selectors: registry_state.rules_color_add_selectors,
@@ -1291,12 +1294,15 @@ impl RulesPassProcessor {
             }));
     }
 
+    pub(super) fn super_weapon_type_count(&self) -> usize {
+        self.families
+            .get(&RulesTypeFamily::SuperWeapon)
+            .map_or(0, Vec::len)
+    }
+
     pub(super) fn finish(mut self) -> (IniFile, NativeTypeConstructionTrace) {
         self.compact_model_plan();
-        let allocated_super_weapon_type_count = self
-            .families
-            .get(&RulesTypeFamily::SuperWeapon)
-            .map_or(0, Vec::len);
+        let allocated_super_weapon_type_count = self.super_weapon_type_count();
         let mut ini = self.ordinary.take().unwrap_or_else(IniFile::empty);
 
         for &(registry, family) in PROJECTED_RULE_TYPE_FAMILIES {
@@ -1353,6 +1359,9 @@ impl RulesPassProcessor {
             NativeTypeConstructionTrace {
                 events: self.native_type_construction_events,
                 allocated_super_weapon_type_count,
+                super_weapon_types_before_map: self
+                    .super_weapon_types_before_map
+                    .unwrap_or(allocated_super_weapon_type_count),
                 registry_state: NativeRulesRegistryState {
                     rules_threat_coefficient_defaults: self.rules_threat_coefficient_defaults,
                     compatibility: self.compatibility,

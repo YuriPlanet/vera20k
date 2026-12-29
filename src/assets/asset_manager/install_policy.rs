@@ -15,7 +15,7 @@ use crate::util::ini_roots::{IniProfile, IniRootConfig};
 
 use super::lookup::archive_name_matches;
 use super::mounting::MASTER_ARCHIVES;
-use super::{AssetStore, MediaArchiveMode, ResolvedAssetFile, RoomIniSources};
+use super::{AssetStore, ClientArchives, MediaArchiveMode, ResolvedAssetFile, RoomIniSources};
 
 /// Original Red Alert 2 mode (`-ra2`) mounts only the base, non-md member of
 /// each retail archive pair. Active YR registers both members with the md one
@@ -372,6 +372,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         Ok(Self {
             archives: Vec::new(),
             deferred_md_archives: Vec::new(),
+            keeps_md_order: false,
             archive_catalog: Vec::new(),
             lookup_index: HashMap::new(),
             mix_file_cache: Mutex::new(HashMap::new()),
@@ -441,6 +442,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             Default::default(),
             &ArchiveNames::default(),
             StartupArchivePolicy::OptionalWarnings,
+            None,
         )
     }
 
@@ -464,6 +466,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             ares_setting,
             archive_names,
             StartupArchivePolicy::OptionalWarnings,
+            None,
         )?;
         if ares_setting == crate::util::ares_launch::AresSetting::On && !manager.ares_mix_mounted()
         {
@@ -492,8 +495,29 @@ impl<Room: RoomIniSources> AssetStore<Room> {
             Default::default(),
             &ArchiveNames::default(),
             StartupArchivePolicy::Inspect(&mut issues),
+            None,
         )?;
         Ok((manager, issues))
+    }
+
+    /// The installation as a CnCNet client starts it: the client's own
+    /// archives ahead of every other one, `ra2mode.mix` first, and its
+    /// `ares.mix` in the slot Ares gives it. Its Red Alert 2 mode is the YR
+    /// program with some archives renamed, so the rest keep YR's order.
+    pub fn with_client_archives(
+        ra2_dir: &Path,
+        media_mode: MediaArchiveMode,
+        client: ClientArchives,
+    ) -> Result<Self, AssetError> {
+        Self::open_startup_archives(
+            ra2_dir,
+            None,
+            media_mode,
+            crate::util::ares_launch::AresSetting::On,
+            &ArchiveNames::default(),
+            StartupArchivePolicy::OptionalWarnings,
+            Some(client),
+        )
     }
 
     /// Init_Base_Mix_Files (0x005301A0) and Init_Mix_Files (0x00530460)
@@ -507,6 +531,7 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         ares_setting: crate::util::ares_launch::AresSetting,
         archive_names: &ArchiveNames,
         mut policy: StartupArchivePolicy<'_>,
+        client: Option<ClientArchives>,
     ) -> Result<Self, AssetError> {
         // `-ra2` selects the original RA2 archive family for every data slot:
         // maps, multiplayer, theme and movies all switch to the non-md names.
@@ -533,6 +558,8 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         let mut manager = Self::from_roots(ra2_dir, mod_dir)?;
         manager.ares_setting = ares_setting;
         manager.archive_names = archive_names.clone();
+        manager.keeps_md_order = ra2_mode && client.is_some();
+        let client_ares = client.map(|client| manager.append_client_archives(client));
 
         // WinMain registers the YR language archive before the RA2 fallback,
         // and Init_Game later runs Init_Base_Mix_Files (0x0052BB64). Ares's
@@ -554,14 +581,17 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         if !ares {
             manager.mount_language_archives(&mut policy)?;
         }
-        manager.mount_base_mix_files(ares, archive_names, &mut policy)?;
+        manager.mount_base_mix_files(ares, client_ares, archive_names, &mut policy)?;
         if ares {
             manager.mount_language_archives(&mut policy)?;
         }
 
         // AudioSystem__Init uses exactly one archive: the MD archive when
-        // present, otherwise the base archive.
-        if !manager.mount_startup_archive("audiomd.mix", false, &mut policy)? {
+        // present, otherwise the base archive. The CnCNet client's Red Alert 2
+        // mode names only the base one.
+        if manager.keeps_md_order
+            || !manager.mount_startup_archive("audiomd.mix", false, &mut policy)?
+        {
             manager.mount_startup_archive("audio.mix", false, &mut policy)?;
         }
 
@@ -584,7 +614,9 @@ impl<Room: RoomIniSources> AssetStore<Room> {
         manager.mount_startup_archive("isogenmd.mix", false, &mut policy)?;
         manager.mount_startup_archive("isogen.mix", false, &mut policy)?;
         manager.mount_startup_archive("conquer.mix", true, &mut policy)?;
-        manager.mount_startup_archive("cameomd.mix", true, &mut policy)?;
+        if !manager.keeps_md_order {
+            manager.mount_startup_archive("cameomd.mix", true, &mut policy)?;
+        }
         manager.mount_startup_archive("cameo.mix", true, &mut policy)?;
 
         manager.mount_startup_map_media(media_mode, archive_names, &mut policy)?;

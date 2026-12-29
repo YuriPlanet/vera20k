@@ -397,6 +397,11 @@ pub(crate) fn enqueue_selected<'k>(
             owner_id,
             obj,
         );
+    let new_factory = sim
+        .production
+        .factories()
+        .view(owner_id, category)
+        .is_none();
     let outcome = sim.production.enqueue(
         owner_id,
         category,
@@ -412,6 +417,9 @@ pub(crate) fn enqueue_selected<'k>(
         return Err(CommandRefusal::QueueFull);
     }
     if outcome == EnqueueOutcome::Started {
+        if new_factory && rules.factories_take_object_ids() {
+            crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids);
+        }
         start_active_production(
             sim,
             rules,
