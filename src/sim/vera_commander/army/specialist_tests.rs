@@ -389,3 +389,31 @@ fn a_single_link_switches_only_for_a_clear_improvement_at_safe_range() {
         if switch { assert_ne!(sim.entities().get(old).unwrap().owner(),owner); }
     }
 }
+
+#[test]
+fn a_controller_finishes_its_step_when_the_contact_leaves_range() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return; };
+    let rules = &data.rules;
+    let mut sim = rival_arena(rules, 37);
+    let _grid = flat_arena(&mut sim, rules);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let unit = sim.spawn_object("YURIPR", "Americans", 9, 16, 0, rules).unwrap();
+    let target = sim.spawn_object("HTK", "Russians", 10, 16, 0, rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let mut view = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+    let mut state = ArmyState::default();
+    let mut first = Orders::new(owner, 0, 0);
+    step_to(&mut first, &mut state, view.unit(unit).unwrap(), (11, 16), false);
+    for (frame, kind, held) in [(30, LINK_STEP, true), (30, MOVE, false), (180, LINK_STEP, false)] {
+        view.seen.retain(|e| e.id != target);
+        view.frame = frame;
+        state.orders.get_mut(&unit).unwrap().kind = kind;
+        let mut orders = Orders::new(owner, 0, frame);
+        act(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut BTreeSet::new());
+        assert_eq!(orders.held(unit), held);
+        assert!(orders.into_groups().is_empty());
+    }
+}

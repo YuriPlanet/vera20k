@@ -10,6 +10,7 @@ type Tile = (u16, u16);
 // recovery, crate or other task. Only a raid gets a faster follow-up.
 const RAID_MOVE: u8 = 46;
 const RAID_ATTACK: u8 = 47;
+const LINK_STEP: u8 = 48;
 
 fn step_to(orders: &mut Orders<'_>, state: &mut ArmyState, u: &Own, cell: Tile, raid: bool) {
     if raid {
@@ -21,7 +22,13 @@ fn step_to(orders: &mut Orders<'_>, state: &mut ArmyState, u: &Own, cell: Tile, 
             }
         });
     } else {
-        orders.move_to_exact(state, u, cell);
+        orders.issue(state, &[u], LINK_STEP, cell_key(cell), None, |entity_id| {
+            Command::Move {
+                entity_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            }
+        });
     }
 }
 
@@ -370,7 +377,17 @@ pub(super) fn act(
                 }
             }
         }
-        let fire = threats(sim, rules, view, profiles, p);
+        let mut fire = threats(sim, rules, view, profiles, p);
+        // A moving gun can close the last two cells between decisions.
+        // Use the same margin on approach and withdrawal. A legal shot
+        // from here still takes precedence over stepping out of its arc.
+        if controller {
+            for (_, radius, fixed, armor, _) in &mut fire {
+                if *armor && !*fixed {
+                    *radius = (isqrt(*radius) + 2).pow(2);
+                }
+            }
+        }
         let danger = |cell| risk(&fire, cell);
         let here = danger(u.cell);
         let valid = |cell: Tile| {
@@ -378,6 +395,12 @@ pub(super) fn act(
                 && !orders.blocks_ground_cell(cell, true)
                 && (raider || unit_reaches(sim, profiles, u, cell, 0))
         };
+        // A fast target can leave and re-enter the acquisition radius in
+        // one scan. Finish our local move instead of reversing towards the
+        // army objective. Only our own step grants this short grace period.
+        let finishing = controller && state.orders.get(&u.id).is_some_and(|last| {
+            last.kind == LINK_STEP && view.frame.saturating_sub(last.frame) < 150
+        });
         let target = view
             .contacts()
             .filter(|e| {
@@ -546,6 +569,8 @@ pub(super) fn act(
                 6
             } else if blast > 0 {
                 short.max(blast + 1)
+            } else if controller && here.armor {
+                6
             } else if raider && !can_trade(here) {
                 12
             } else {
@@ -656,7 +681,8 @@ pub(super) fn act(
         }
         if acted
             || busy
-            || (controller && target.is_some() && state.mode != Mode::Retreat)
+            || (controller && (target.is_some() || finishing || here.incoming > 0)
+                && state.mode != Mode::Retreat)
             || (raider && (target.is_some() || here.incoming > 0) && state.mode != Mode::Retreat)
         {
             orders.hold(u.id);
