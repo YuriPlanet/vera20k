@@ -790,3 +790,21 @@ fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
         &mut state,&mut orders,[&unit].into_iter(),&[(22,30)],true);
     assert_eq!(sent,vec![92]);
 }
+
+#[test]
+fn a_stopped_collector_crosses_without_a_previous_move_order() {
+    let a = arena();
+    let view = a.view();
+    let mut unit = a.own(92, "TANK", Kind::Infantry, (21, 30));
+    unit.mission = Some(crate::rules::mission_data::MissionType::AreaGuard);
+    let mut orders = Orders::new(view.owner, 100, 100);
+    let mut state = ArmyState::default();
+    let sent = crate::sim::vera_commander::army::pickups::dispatch_collectors(
+        &a.sim, &view, &a.profiles, &mut state, &mut orders,
+        [&unit].into_iter(), &[(20, 30)], true,
+    );
+    assert_eq!(sent, vec![92]);
+    assert!(orders.into_groups().into_iter().flatten().any(|order| {
+        matches!(order.payload, Command::Move {entity_id: 92, target_rx: 19, target_ry: 30})
+    }));
+}
