@@ -2,7 +2,7 @@
 //! reinforcements and weapons that contaminate the ground without a missile.
 use super::*;
 use crate::sim::combat::TargetKind;
-use crate::sim::commander_bridge::radiation_hurts;
+use crate::sim::commander_bridge::RadiationForecast;
 use crate::sim::components::NavTargetRef;
 
 /// Check the next stretch of a march, not the entire map. The engine may
@@ -11,7 +11,7 @@ const LOOK_AHEAD: i32 = 8;
 
 pub(super) struct Field<'a> {
     sim: &'a Simulation,
-    rules: &'a RuleSet,
+    forecast: RadiationForecast<'a>,
     walkers: BTreeMap<u64, (Cell, i32)>,
 }
 
@@ -19,13 +19,13 @@ impl<'a> Field<'a> {
     pub(super) fn new(sim: &'a Simulation, rules: &'a RuleSet) -> Option<Self> {
         (!sim.radiation().is_empty()).then(|| Self {
             sim,
-            rules,
+            forecast: RadiationForecast::new(sim, rules),
             walkers: BTreeMap::new(),
         })
     }
 
     pub(super) fn hot(&self, id: u64, cell: Cell) -> bool {
-        radiation_hurts(self.sim, self.rules, id, cell)
+        self.forecast.hurts(id, cell)
     }
 
     fn object(&self, id: u64) -> Option<Cell> {
@@ -81,6 +81,12 @@ impl<'a> Field<'a> {
                 target: Some(target),
                 ..
             } => self.target(target),
+            Command::ForceAttackCell {
+                target_rx,
+                target_ry,
+                ..
+            } => Some((target_rx, target_ry))
+                .filter(|&at| distance_sq(from, at) > range.saturating_mul(range)),
             Command::AttackMove {
                 target: Some(target),
                 ..

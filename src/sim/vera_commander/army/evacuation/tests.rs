@@ -1,7 +1,7 @@
 use super::*;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 use crate::sim::combat::TargetKind;
-use crate::sim::commander_bridge::radiation_hurts;
+use crate::sim::commander_bridge::RadiationForecast;
 use crate::sim::components::NavTargetRef;
 use crate::sim::radiation::RadDetonation;
 
@@ -11,12 +11,12 @@ fn arena() -> (RuleSet, Simulation, Profiles, InternedId) {
 
 fn scene(phobos: bool) -> (RuleSet, Simulation, Profiles, InternedId) {
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
-        "[RadiationTypes]\n0=HARMLESS\n[HARMLESS]\nRadLevelFactor=0.0\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n\
+        "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
          [WALKER]\nSpeed=5\nStrength=125\nArmor=none\n\
          [SHIELDED]\nSpeed=5\nStrength=125\nImmuneToRadiation=yes\n\
          [OTHER]\nSpeed=5\nStrength=125\nImmuneToRadiation=no\nDeployer=yes\nDeployFire=yes\n\
          [PLATED]\nSpeed=5\nStrength=125\nArmor=plate\n\
-         [Warheads]\n0=FIELD\n[FIELD]\nRadiation=yes\n\
+         [Warheads]\n0=FIELD\n1=ZERO\n[ZERO]\nVerses=0%,0%,0%,0%,0%,0%,0%,0%,0%,0%,0%\n[FIELD]\nAffectsAllies=no\nRadiation=yes\n\
          Verses=100%,100%,0%,50%,10%,10%,0%,0%,0%,100%,100%\n\
          [Radiation]\nRadApplicationDelay=16\nRadDurationMultiple=1\nRadLevelMax=500\n\
          RadLevelDelay=90\nRadLevelFactor=0.2\nRadSiteWarhead=FIELD\n",
@@ -77,8 +77,8 @@ fn fallout_alone_evacuates_susceptible_infantry_and_protects_the_exit() {
         Command::Move {entity_id, ..} if entity_id == deployed)));
     response.apply(&mut state, &mut groups);
     let goal = decode_cell_key(state.orders[&open].target);
-    assert!(radiation_hurts(&sim, &rules, open, (22, 24)));
-    assert!(!radiation_hurts(&sim, &rules, open, goal));
+    assert!(RadiationForecast::new(&sim, &rules).hurts(open, (22, 24)));
+    assert!(!RadiationForecast::new(&sim, &rules).hurts(open, goal));
     assert!(
         !groups
             .iter()
@@ -156,7 +156,7 @@ fn old_and_new_marches_do_not_cross_a_live_field_and_resume_after_decay() {
     for _ in 0..510 {
         sim.advance_tick(&[], Some(&rules), None, None, 33);
     }
-    assert!(!radiation_hurts(&sim, &rules, arriving, (24, 24)));
+    assert!(!RadiationForecast::new(&sim, &rules).hurts(arriving, (24, 24)));
     assert!(
         run(&sim, &mut state)
             .iter()
@@ -196,13 +196,11 @@ fn guard_leaves_a_damaging_edge_before_the_site_fades() {
     let (unit, core) = sim.entities().get_with_core(walker).unwrap();
     assert!(core.is_alive());
     assert_eq!(moves, 1);
-    assert!(radiation_hurts(&sim, &rules, walker, (19, 24)));
-    assert!(!radiation_hurts(
-        &sim,
-        &rules,
-        walker,
-        (unit.position.rx(), unit.position.ry())
-    ));
+    assert!(RadiationForecast::new(&sim, &rules).hurts(walker, (19, 24)));
+    assert!(
+        !RadiationForecast::new(&sim, &rules)
+            .hurts(walker, (unit.position.rx(), unit.position.ry()))
+    );
 }
 
 #[test]
@@ -225,7 +223,60 @@ fn overlapping_field_types_use_their_own_damage_rules() {
         &rules,
     );
     assert!(sim.radiation().sites().next().is_some());
-    assert!(!radiation_hurts(&sim, &rules, id, (24, 24)));
+    assert!(!RadiationForecast::new(&sim, &rules).hurts(id, (24, 24)));
     contaminate(&mut sim, &rules);
-    assert!(radiation_hurts(&sim, &rules, id, (24, 24)));
+    assert!(RadiationForecast::new(&sim, &rules).hurts(id, (24, 24)));
+}
+
+#[test]
+fn forecast_matches_live_pulses_before_the_first_hit() {
+    for (phobos, kind, level, expected) in [
+        (false, "WALKER", 4, Some(true)),
+        (false, "IMMUNE", 500, Some(false)),
+        (true, "OWNED", 100, None),
+        (true, "LIVE", 100, None),
+    ] {
+        let (rules, mut sim, _, owner) = scene(phobos);
+        let id = sim
+            .spawn_object(
+                if phobos { "WALKER" } else { kind },
+                "Russians",
+                24,
+                24,
+                0,
+                &rules,
+            )
+            .unwrap();
+        let source = sim
+            .spawn_object("WALKER", "Russians", 14, 14, 0, &rules)
+            .unwrap();
+        for _ in 0..14 {
+            sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        sim.apply_radiation_detonation_for_test(
+            RadDetonation {
+                rx: 24,
+                ry: 24,
+                rad_level: level,
+                spread: 2,
+                rad_type: phobos.then(|| kind.into()),
+                firing_house: Some(owner),
+                invoker: Some(source),
+            },
+            "TEMPERATE",
+            &rules,
+        );
+        let hp = sim.entities().health(id).unwrap().current();
+        let before = sim.state_hash();
+        let forecast = RadiationForecast::new(&sim, &rules).hurts(id, (24, 24));
+        assert_eq!(sim.state_hash(), before);
+        for _ in 0..4 {
+            sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        let hurt = sim.entities().health(id).unwrap().current() < hp;
+        assert_eq!(forecast, hurt, "{kind}");
+        if let Some(expected) = expected {
+            assert_eq!(hurt, expected, "{kind}");
+        }
+    }
 }
