@@ -458,6 +458,22 @@ enum Action {
     OpenProjectHomepage,
 }
 
+/// Shell work is deferred until after `wnd_proc` drops its `DialogState`
+/// borrow: `ShellExecuteW` can pump messages and re-enter the window procedure.
+enum DeferredOpen {
+    Folder(String),
+    Url(&'static str),
+}
+
+impl DeferredOpen {
+    fn run(self) {
+        match self {
+            Self::Folder(path) => open_folder(&path),
+            Self::Url(url) => open_target(url),
+        }
+    }
+}
+
 struct ButtonLayout {
     action: Action,
     rect: RectF,
@@ -703,28 +719,34 @@ impl DialogState {
         }
     }
 
-    fn activate(&mut self, hwnd: Handle, index: usize) {
-        let Some(action) = self
+    fn activate(&mut self, hwnd: Handle, index: usize) -> Option<DeferredOpen> {
+        let action = self
             .layout
             .as_ref()
-            .and_then(|layout| focus_action(layout, index))
-        else {
-            return;
-        };
+            .and_then(|layout| focus_action(layout, index))?;
         match action {
             // Post instead of destroying synchronously: `wnd_proc` still holds
             // a `&mut DialogState` and accesses it after `activate` returns.
-            Action::Close => unsafe {
-                PostMessageW(hwnd, WM_CLOSE, 0, 0);
-            },
-            Action::OpenCrashDir => open_folder(&self.crash_dir.display().to_string()),
-            Action::OpenExportDir => {
-                if let View::Exported(report) = &self.view {
-                    open_folder(&native_export_folder(report).display().to_string());
+            Action::Close => {
+                unsafe {
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
+                None
             }
-            Action::Export => self.start_export(hwnd),
-            Action::OpenProjectHomepage => open_target(PROJECT_HOMEPAGE_URL),
+            Action::OpenCrashDir => {
+                Some(DeferredOpen::Folder(self.crash_dir.display().to_string()))
+            }
+            Action::OpenExportDir => match &self.view {
+                View::Exported(report) => Some(DeferredOpen::Folder(
+                    native_export_folder(report).display().to_string(),
+                )),
+                View::Crashed | View::Exporting | View::ExportFailed(_) => None,
+            },
+            Action::Export => {
+                self.start_export(hwnd);
+                None
+            }
+            Action::OpenProjectHomepage => Some(DeferredOpen::Url(PROJECT_HOMEPAGE_URL)),
         }
     }
 
@@ -781,19 +803,6 @@ impl DialogState {
             }
         }
         self.layout = None;
-        unsafe {
-            InvalidateRect(hwnd, ptr::null(), 0);
-        }
-    }
-
-    fn copy_path(&mut self, hwnd: Handle) {
-        let path = self.view_copy_path();
-        if copy_to_clipboard(hwnd, &path) {
-            self.copied = true;
-            unsafe {
-                SetTimer(hwnd, COPY_TIMER, 1500, ptr::null());
-            }
-        }
         unsafe {
             InvalidateRect(hwnd, ptr::null(), 0);
         }
@@ -1031,28 +1040,33 @@ unsafe fn create_font(family: GpFontFamily, pixels: f32, bold: bool) -> Option<G
 
 unsafe fn create_fonts() -> Option<Fonts> {
     let ui_family = unsafe { create_family("Segoe UI") }?;
-    let mono_family =
-        unsafe { create_family("Consolas") }.or_else(|| unsafe { create_family("Segoe UI") })?;
-    let title = unsafe { create_font(ui_family, 18.0, true) }?;
-    let body = unsafe { create_font(ui_family, 13.0, false) }?;
-    let label = unsafe { create_font(ui_family, 12.0, false) }?;
-    let value = unsafe { create_font(mono_family, 13.0, false) }?;
-    let path = unsafe { create_font(mono_family, 12.0, false) }?;
-    let small = unsafe { create_font(ui_family, 11.5, false) }?;
-    let button = unsafe { create_font(ui_family, 13.0, false) }?;
-    let copy = unsafe { create_font(ui_family, 12.0, false) }?;
-    Some(Fonts {
+    // Build `Fonts` incrementally so a failure drops every GDI+ object already
+    // created through `Fonts::drop` instead of leaking it.
+    let mut fonts = Fonts {
         ui_family,
-        mono_family,
-        title,
-        body,
-        label,
-        value,
-        path,
-        small,
-        button,
-        copy,
-    })
+        mono_family: ptr::null_mut(),
+        title: ptr::null_mut(),
+        body: ptr::null_mut(),
+        label: ptr::null_mut(),
+        value: ptr::null_mut(),
+        path: ptr::null_mut(),
+        small: ptr::null_mut(),
+        button: ptr::null_mut(),
+        copy: ptr::null_mut(),
+    };
+    fonts.mono_family =
+        unsafe { create_family("Consolas") }.or_else(|| unsafe { create_family("Segoe UI") })?;
+    let ui_family = fonts.ui_family;
+    let mono_family = fonts.mono_family;
+    fonts.title = unsafe { create_font(ui_family, 18.0, true) }?;
+    fonts.body = unsafe { create_font(ui_family, 13.0, false) }?;
+    fonts.label = unsafe { create_font(ui_family, 12.0, false) }?;
+    fonts.value = unsafe { create_font(mono_family, 13.0, false) }?;
+    fonts.path = unsafe { create_font(mono_family, 12.0, false) }?;
+    fonts.small = unsafe { create_font(ui_family, 11.5, false) }?;
+    fonts.button = unsafe { create_font(ui_family, 13.0, false) }?;
+    fonts.copy = unsafe { create_font(ui_family, 12.0, false) }?;
+    Some(fonts)
 }
 
 fn load_icons(instance: Handle, dpi: u32) -> (Handle, Handle, bool) {
@@ -1736,6 +1750,9 @@ fn state_ptr(hwnd: Handle) -> *mut DialogState {
     unsafe { GetPropW(hwnd, name.as_ptr()) as *mut DialogState }
 }
 
+/// Borrow the dialog state stored on `hwnd`. `wnd_proc` must drop the borrow
+/// before calling Win32 APIs that can synchronously send messages or pump
+/// (`DestroyWindow`, `SetWindowPos`, `SetFocus`, `ShellExecuteW`, clipboard).
 unsafe fn state_mut<'a>(hwnd: Handle) -> Option<&'a mut DialogState> {
     let pointer = state_ptr(hwnd);
     if pointer.is_null() {
@@ -1817,27 +1834,38 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             0
         }
         WM_DPICHANGED => {
-            if let Some(state) = unsafe { state_mut(hwnd) } {
-                let dpi = ((wparam & 0xFFFF) as u32).max(96);
-                state.dpi = dpi;
-                if let Some(fonts) = unsafe { create_fonts() } {
-                    state.fonts = Some(fonts);
-                }
-                state.layout = None;
-                if lparam != 0 {
-                    let suggested = unsafe { &*(lparam as *const Rect) };
-                    unsafe {
-                        SetWindowPos(
-                            hwnd,
-                            ptr::null_mut(),
-                            suggested.left,
-                            suggested.top,
-                            suggested.right - suggested.left,
-                            suggested.bottom - suggested.top,
-                            SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+            let mut suggested = None;
+            let mut handled = false;
+            {
+                if let Some(state) = unsafe { state_mut(hwnd) } {
+                    handled = true;
+                    let dpi = ((wparam & 0xFFFF) as u32).max(96);
+                    state.dpi = dpi;
+                    if let Some(fonts) = unsafe { create_fonts() } {
+                        state.fonts = Some(fonts);
+                    }
+                    state.layout = None;
+                    if lparam != 0 {
+                        suggested = Some(unsafe { *(lparam as *const Rect) });
                     }
                 }
+            }
+            // SetWindowPos synchronously sends WM_SIZE/WM_WINDOWPOSCHANGED, so
+            // call it after releasing the DialogState borrow.
+            if let Some(suggested) = suggested {
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        ptr::null_mut(),
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            if handled {
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
@@ -1923,43 +1951,60 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             0
         }
         WM_LBUTTONDOWN => {
-            let Some(state) = (unsafe { state_mut(hwnd) }) else {
+            if state_ptr(hwnd).is_null() {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-            };
+            }
+            // SetFocus can synchronously deliver focus messages; do it before
+            // borrowing DialogState.
             unsafe {
                 SetFocus(hwnd);
-                state.ensure_layout_hwnd(hwnd);
             }
-            let (x, y) = mouse_logical(lparam, state.dpi);
-            let button = state
-                .layout
-                .as_ref()
-                .and_then(|layout| hit_button(layout, x, y));
-            let copy = state
-                .layout
-                .as_ref()
-                .is_some_and(|layout| layout.copy.contains(x, y));
-            let project = state
-                .layout
-                .as_ref()
-                .is_some_and(|layout| hit_project_link(layout, x, y));
-            let project_focus = state
-                .layout
-                .as_ref()
-                .map_or(state.focus, |layout| layout.buttons.len());
-            state.keyboard_focus = false;
-            if button.is_some() || copy || project {
+            let mut capture = false;
+            let mut invalidate = false;
+            {
+                let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                    return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+                };
+                unsafe {
+                    state.ensure_layout_hwnd(hwnd);
+                }
+                let (x, y) = mouse_logical(lparam, state.dpi);
+                let button = state
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| hit_button(layout, x, y));
+                let copy = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.copy.contains(x, y));
+                let project = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| hit_project_link(layout, x, y));
+                let project_focus = state
+                    .layout
+                    .as_ref()
+                    .map_or(state.focus, |layout| layout.buttons.len());
+                state.keyboard_focus = false;
+                if button.is_some() || copy || project {
+                    capture = true;
+                    state.pressed = button;
+                    state.copy_pressed = copy && button.is_none();
+                    state.project_pressed = project && button.is_none() && !copy;
+                    if let Some(index) = button {
+                        state.focus = index;
+                    } else if project {
+                        state.focus = project_focus;
+                    }
+                    invalidate = true;
+                }
+            }
+            if capture {
                 unsafe {
                     SetCapture(hwnd);
                 }
-                state.pressed = button;
-                state.copy_pressed = copy && button.is_none();
-                state.project_pressed = project && button.is_none() && !copy;
-                if let Some(index) = button {
-                    state.focus = index;
-                } else if project {
-                    state.focus = project_focus;
-                }
+            }
+            if invalidate {
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
@@ -1967,49 +2012,70 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
             0
         }
         WM_LBUTTONUP => {
-            let Some(state) = (unsafe { state_mut(hwnd) }) else {
-                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-            };
             let captured = unsafe { GetCapture() } == hwnd;
             if captured {
                 unsafe {
                     ReleaseCapture();
                 }
             }
-            let pressed = state.pressed.take();
-            let copy_pressed = state.copy_pressed;
-            state.copy_pressed = false;
-            let project_pressed = state.project_pressed;
-            state.project_pressed = false;
-            let (x, y) = mouse_logical(lparam, state.dpi);
-            let over_button = state
-                .layout
-                .as_ref()
-                .and_then(|layout| hit_button(layout, x, y));
-            let over_copy = state
-                .layout
-                .as_ref()
-                .is_some_and(|layout| layout.copy.contains(x, y));
-            let over_project = state
-                .layout
-                .as_ref()
-                .is_some_and(|layout| hit_project_link(layout, x, y));
-            let project_focus = state
-                .layout
-                .as_ref()
-                .map_or(state.focus, |layout| layout.buttons.len());
-            if let Some(index) = pressed {
-                if over_button == Some(index) {
-                    state.focus = index;
-                    state.activate(hwnd, index);
+            let mut deferred = None;
+            let mut copy_path = None;
+            let mut invalidate;
+            {
+                let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                    return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+                };
+                let pressed = state.pressed.take();
+                let copy_pressed = state.copy_pressed;
+                state.copy_pressed = false;
+                let project_pressed = state.project_pressed;
+                state.project_pressed = false;
+                let (x, y) = mouse_logical(lparam, state.dpi);
+                let over_button = state
+                    .layout
+                    .as_ref()
+                    .and_then(|layout| hit_button(layout, x, y));
+                let over_copy = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.copy.contains(x, y));
+                let over_project = state
+                    .layout
+                    .as_ref()
+                    .is_some_and(|layout| hit_project_link(layout, x, y));
+                let project_focus = state
+                    .layout
+                    .as_ref()
+                    .map_or(state.focus, |layout| layout.buttons.len());
+                if let Some(index) = pressed {
+                    if over_button == Some(index) {
+                        state.focus = index;
+                        deferred = state.activate(hwnd, index);
+                    }
+                } else if copy_pressed && over_copy {
+                    copy_path = Some(state.view_copy_path());
+                } else if project_pressed && over_project {
+                    state.focus = project_focus;
+                    deferred = state.activate(hwnd, project_focus);
                 }
-            } else if copy_pressed && over_copy {
-                state.copy_path(hwnd);
-            } else if project_pressed && over_project {
-                state.focus = project_focus;
-                state.activate(hwnd, project_focus);
+                invalidate = !state.crash_dir.as_os_str().is_empty();
             }
-            if !state.crash_dir.as_os_str().is_empty() {
+            // Clipboard and shell calls can re-enter the window procedure; run
+            // them only after the DialogState borrow has ended.
+            if let Some(path) = copy_path {
+                let copied = copy_to_clipboard(hwnd, &path);
+                if copied && let Some(state) = unsafe { state_mut(hwnd) } {
+                    state.copied = true;
+                    unsafe {
+                        SetTimer(hwnd, COPY_TIMER, 1500, ptr::null());
+                    }
+                }
+                invalidate = true;
+            }
+            if let Some(target) = deferred {
+                target.run();
+            }
+            if invalidate {
                 unsafe {
                     InvalidateRect(hwnd, ptr::null(), 0);
                 }
@@ -2031,62 +2097,74 @@ unsafe extern "system" fn wnd_proc(hwnd: Handle, msg: u32, wparam: usize, lparam
         }
         WM_CHAR => 0,
         WM_KEYDOWN => {
-            let Some(state) = (unsafe { state_mut(hwnd) }) else {
+            let mut deferred = None;
+            let mut invalidate = false;
+            let mut close = false;
+            let mut call_default = false;
+            {
+                let Some(state) = (unsafe { state_mut(hwnd) }) else {
+                    return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+                };
+                unsafe {
+                    state.ensure_layout_hwnd(hwnd);
+                }
+                let count = state
+                    .layout
+                    .as_ref()
+                    .map_or(0, |layout| focus_count(layout));
+                if count == 0 {
+                    call_default = true;
+                } else {
+                    let key = wparam as u32;
+                    match key {
+                        VK_TAB => {
+                            let backwards = unsafe { GetKeyState(VK_SHIFT) } < 0;
+                            state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
+                                next_enabled_focus(layout, state.focus, !backwards)
+                            });
+                            state.keyboard_focus = true;
+                            state.hover = None;
+                            state.pressed = None;
+                            state.project_hover = false;
+                            state.project_pressed = false;
+                            invalidate = true;
+                        }
+                        VK_LEFT | VK_RIGHT => {
+                            state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
+                                next_enabled_focus(layout, state.focus, key == VK_RIGHT)
+                            });
+                            state.keyboard_focus = true;
+                            state.hover = None;
+                            state.project_hover = false;
+                            state.project_pressed = false;
+                            invalidate = true;
+                        }
+                        VK_RETURN | VK_SPACE => {
+                            let index = state.focus.min(count - 1);
+                            deferred = state.activate(hwnd, index);
+                        }
+                        VK_ESCAPE => close = true,
+                        _ => call_default = true,
+                    }
+                }
+            }
+            if call_default {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-            };
-            unsafe {
-                state.ensure_layout_hwnd(hwnd);
             }
-            let count = state
-                .layout
-                .as_ref()
-                .map_or(0, |layout| focus_count(layout));
-            if count == 0 {
-                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            if close {
+                unsafe {
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                }
             }
-            let key = wparam as u32;
-            match key {
-                VK_TAB => {
-                    let backwards = unsafe { GetKeyState(VK_SHIFT) } < 0;
-                    state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
-                        next_enabled_focus(layout, state.focus, !backwards)
-                    });
-                    state.keyboard_focus = true;
-                    state.hover = None;
-                    state.pressed = None;
-                    state.project_hover = false;
-                    state.project_pressed = false;
-                    unsafe {
-                        InvalidateRect(hwnd, ptr::null(), 0);
-                    }
-                    0
-                }
-                VK_LEFT | VK_RIGHT => {
-                    state.focus = state.layout.as_ref().map_or(state.focus, |layout| {
-                        next_enabled_focus(layout, state.focus, key == VK_RIGHT)
-                    });
-                    state.keyboard_focus = true;
-                    state.hover = None;
-                    state.project_hover = false;
-                    state.project_pressed = false;
-                    unsafe {
-                        InvalidateRect(hwnd, ptr::null(), 0);
-                    }
-                    0
-                }
-                VK_RETURN | VK_SPACE => {
-                    let index = state.focus.min(count - 1);
-                    state.activate(hwnd, index);
-                    0
-                }
-                VK_ESCAPE => {
-                    unsafe {
-                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-                    }
-                    0
-                }
-                _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            if let Some(target) = deferred {
+                target.run();
             }
+            if invalidate {
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+            0
         }
         WM_APP_EXPORT_DONE => {
             let pointer = lparam as *mut Result<ExportReport, String>;
@@ -2438,5 +2516,74 @@ mod tests {
         ));
         assert!(hit_project_link(&layout, 30.0, 30.0));
         assert!(!hit_project_link(&layout, 10.0, 30.0));
+    }
+
+    fn test_state(layout: Layout) -> DialogState {
+        let text = || String::new();
+        DialogState {
+            dpi: 96,
+            crash_dir: PathBuf::from("crash-dir"),
+            text: NativeCrashText {
+                heading: text(),
+                subtitle: text(),
+                error_type_label: text(),
+                address_label: text(),
+                thread_label: text(),
+                dump_label: text(),
+                dir_label: text(),
+                error_type: text(),
+                address: text(),
+                thread_id: text(),
+                dump_name: text(),
+                dump_size: None,
+                crash_dir_parent: text(),
+                crash_dir_leaf: text(),
+                copy: text(),
+                copied: text(),
+                open_crash_dir: text(),
+                privacy: text(),
+                export_action: text(),
+                close: text(),
+            },
+            export_done_heading: text(),
+            export_done_subtitle: text(),
+            export_package_label: text(),
+            export_files_label: text(),
+            exporting_label: text(),
+            open_export_dir: text(),
+            export_failed_heading: text(),
+            project_link_label: text(),
+            fonts: None,
+            icon: ptr::null_mut(),
+            small_icon: ptr::null_mut(),
+            icons_owned: false,
+            icon_bitmap: ptr::null_mut(),
+            view: View::Crashed,
+            hover: None,
+            pressed: None,
+            copy_hover: false,
+            copy_pressed: false,
+            project_hover: false,
+            project_pressed: false,
+            copied: false,
+            focus: 0,
+            keyboard_focus: false,
+            tracking_mouse: false,
+            layout: Some(layout),
+        }
+    }
+
+    #[test]
+    fn activation_defers_shell_opens() {
+        let mut state = test_state(make_layout([false, false, false]));
+        assert!(matches!(
+            state.activate(ptr::null_mut(), 1),
+            Some(DeferredOpen::Folder(path)) if path == "crash-dir"
+        ));
+        assert!(matches!(
+            state.activate(ptr::null_mut(), 3),
+            Some(DeferredOpen::Url(url)) if url == PROJECT_HOMEPAGE_URL
+        ));
+        assert!(state.activate(ptr::null_mut(), 0).is_none());
     }
 }
