@@ -49,6 +49,7 @@ fn host() -> rodio::cpal::Host {
 /// matter: the main thread holds COM until it exits. A test's thread ends with
 /// its test, and the next test to ask would call into an enumerator that is
 /// gone. So in tests the first to ask is a thread that never ends.
+/// <https://github.com/RustAudio/cpal/issues/1302>
 #[cfg(all(windows, any(test, feature = "test-support")))]
 fn keep_enumerator_alive() {
     static KEPT: std::sync::Once = std::sync::Once::new();
