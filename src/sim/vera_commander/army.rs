@@ -86,7 +86,7 @@ mod superweapons;
 pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, usable_hut};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};

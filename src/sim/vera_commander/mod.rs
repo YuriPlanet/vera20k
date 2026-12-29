@@ -929,6 +929,20 @@ fn think_and_route(
     groups
 }
 
+/// A completed recruit may take the last free slot before the next
+/// commander update. Count both the current order and the sidebar queue.
+fn engineers_on_order(sim: &Simulation, owner: InternedId, profiles: &model::Profiles) -> usize {
+    sim.production().factories().holders_insertion_ordered()
+        .filter(|(_, f)| f.owner() == owner
+            && f.category() == crate::sim::production::ProductionCategory::Infantry)
+        .map(|(_, f)| {
+            let engineer = |id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Engineer);
+            usize::from(f.object().is_some_and(|u| engineer(u.type_id)))
+                + f.queue().iter().filter(|u| engineer(u.type_id)).count()
+        })
+        .sum()
+}
+
 /// Use the same guards when training an engineer and sending one out.
 fn safe_for_engineer(view: &view::View, next_gen: bool, cell: (u16, u16)) -> bool {
     let threat = |enemy: &view::Seen| {
@@ -1304,6 +1318,11 @@ fn think_with_cache(
                 army::tech_rides::site_reach(sim, home.zone(), cell) == Some(home)
             })
     };
+    let pending_engineers = if tuning.next_gen {
+        engineers_on_order(sim, owner, profiles)
+    } else {
+        0
+    };
     let wants_tech_engineer = if tuning.smart_macro {
         let nearby_tech = view
             .tech
@@ -1314,29 +1333,34 @@ fn think_with_cache(
                     && reachable_tech(tech)
             })
             .count();
-        free_engineers < nearby_tech.min(2)
+        free_engineers + pending_engineers < nearby_tech.min(2)
     } else {
-        !has_engineer
+        !has_engineer && pending_engineers == 0
             && view.tech.iter().any(|tech| {
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
     };
     // A reachable bridge hut can justify training an engineer.
     let mends = &outlook.mends;
+    let cut_off = state.army.land_reach == Some(false);
     let wants_engineer = wants_tech_engineer
-        || (!has_engineer
-            && (state.army.land_reach == Some(false) && !view.huts.is_empty()
-                || (tuning.mend_bridges && !mends.ore.is_empty())
-                || tuning.mend_bridges
-                    && view.huts.iter().any(|&(id, cell)| {
-                        !army::blew(&state.army, cell)
-                            && !army::hut_given_up(&state.army, id, view.frame)
-                            && (model::distance_sq(cell, view.base_center) <= 45 * 45
-                                || enemy_way.is_some_and(|enemy| {
-                                    army::distance_to_way_sq(cell, view.base_center, enemy)
-                                        <= MEND_WAY_CELLS * MEND_WAY_CELLS
-                                }))
-                    })));
+        || (!has_engineer && pending_engineers == 0
+            && view.huts.iter().any(|&(id, cell)| {
+                let near = model::distance_sq(cell, view.base_center) <= 45 * 45
+                    || enemy_way.is_some_and(|enemy| {
+                        army::distance_to_way_sq(cell, view.base_center, enemy)
+                            <= MEND_WAY_CELLS * MEND_WAY_CELLS
+                    });
+                if !tuning.next_gen {
+                    return cut_off || tuning.mend_bridges && (mends.ore.contains(&id)
+                        || (near && !army::blew(&state.army, cell)
+                            && !army::hut_given_up(&state.army, id, view.frame)));
+                }
+                (cut_off || (tuning.mend_bridges && (near || mends.ore.contains(&id))))
+                    && army::usable_hut(&view, &state.army, tuning, id, cell)
+                    && (sim.zone_grid().is_none() || home_infantry_reach
+                        .is_some_and(|home| army::reaches(sim, home, cell, 2)))
+            }));
     // A way it mends or breaks open counts as open (`RepairableReach=`).
     let land_reach = outlook
         .land
@@ -1412,7 +1436,7 @@ fn think_with_cache(
     let own_army_value = own_army.value;
     let raids_enabled = plans_strategy && tuning.multi_tactics && !tuning.turtle
         && !module_claims(sim.houses(), sim.ext_modules(), owner, vera20k_wasm_ext_abi::DOMAIN_ABILITIES);
-    let raid_engineer = raids_enabled && free_engineers == 0 && state.army.insertions.len() < 2
+    let raid_engineer = raids_enabled && pending_engineers == 0 && free_engineers == 0 && state.army.insertions.len() < 2
         && frame >= state.army.insertion_retry && own_army_value >= 5000 && money >= 2000
         && army::insertion::opportunity(sim, rules, &view, profiles, &state.army, &roster);
     let wants_engineer = wants_engineer || raid_engineer;
