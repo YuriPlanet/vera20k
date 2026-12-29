@@ -112,8 +112,12 @@ pub(crate) fn phobos_reinforcement_spawn(
 
     settings.coord = object.spawn_distance_from_target.map(|_| spawn);
     let desired_facing = facing16_between([spawn.x, spawn.y], [target.x, target.y]);
-    settings.facing = Some((desired_facing >> 8) as u8);
-    settings.desired_facing = Some(desired_facing);
+    if !rules.reinforcements_enter_facing_north() {
+        settings.facing = Some((desired_facing >> 8) as u8);
+        settings.desired_facing = Some(desired_facing);
+    } else if settings.coord.is_some() {
+        settings.desired_facing = Some(desired_facing);
+    }
     settings
 }
 

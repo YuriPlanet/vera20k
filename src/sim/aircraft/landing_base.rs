@@ -185,6 +185,14 @@ pub(crate) fn landing_direction(
     if !rules.phobos() {
         return stock();
     }
+    let older = rules.lands_as_older_phobos();
+    // `0x1005C2D5` in the clients' Phobos.dll: a carrier's plane first.
+    if older
+        && let Some(carrier) = entity.seldom.spawn_owner_id.owner()
+        && let Some(facing) = entities.body_facing_current(carrier, frame)
+    {
+        return facing & 0xFF00;
+    }
 
     let Some(object) =
         interner.object_type_in_category(entity.type_ref(), entity.category().into(), rules)
@@ -197,13 +205,13 @@ pub(crate) fn landing_direction(
         if contact.category().is_structure() {
             match phobos_dock_direction(contact, Some(entity.stable_id()), false, rules, interner) {
                 PhobosDockDirection::Override(dir) => return u16::from(dir) << 8,
-                PhobosDockDirection::BuildingFacing => {
+                PhobosDockDirection::BuildingFacing if !older => {
                     return entities
                         .body_facing_current(contact.stable_id(), frame)
                         .expect("live contact")
                         & 0xFF00;
                 }
-                PhobosDockDirection::Fallback => {}
+                PhobosDockDirection::BuildingFacing | PhobosDockDirection::Fallback => {}
             }
         }
         // Phobos returns the link's facing for a non-building link on an
@@ -231,7 +239,8 @@ pub(crate) fn landing_direction(
     // 32 * `[AudioVisual] PoseDir` so the stock eight-way field heading is
     // preserved. A dock or link landing reaches the shared `poseDir` byte
     // instead.
-    if contact.is_none() {
+    // The clients' Phobos reads that byte for both.
+    if contact.is_none() && !older {
         return u16::from(rules.pose_dir_field()) << 8;
     }
     u16::from(pose_dir as u8) << 8
@@ -633,6 +642,49 @@ mod tests {
                 row["carryall"].as_bool().unwrap(),
                 "{row}"
             );
+        }
+    }
+
+    /// Phobos 0.4.0.2: `PoseDir=` is the direction byte in the field and on a
+    /// pad, the pad's own facing never counts, and a carrier's plane lands
+    /// along its carrier.
+    #[test]
+    fn a_recorded_aircraft_lands_as_older_phobos_has_it() {
+        use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+        let mut rules = rules_with_audio(
+            3,
+            "AircraftDockingDir.DefaultToPoseDir=no\n",
+            "",
+            "NumberOfDocks=2\n",
+        );
+        rules.set_phobos_for_test(true);
+        let mut field = scene(0x5678);
+        *field
+            .substrate
+            .entities
+            .body_facing_mut_for_test(2)
+            .unwrap() = FacingClass::new(0x9ABC, 4);
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let older = client.is_some();
+            let mut land = |carrier: Option<u64>, docked: bool| {
+                let entities = &mut field.substrate.entities;
+                let pad = &mut entities.get_mut(2).unwrap().seldom.radio_contacts;
+                pad.set_capacity(2);
+                if docked {
+                    pad.set_slot(0, 1);
+                }
+                let plane = &mut entities.get_mut(1).unwrap().seldom;
+                plane.spawn_owner_id.set_for_test(carrier);
+                plane.radio_contacts.set_capacity(1);
+                if docked {
+                    plane.radio_contacts.set_slot(0, 2);
+                }
+                direction(&field, &rules, 0)
+            };
+            assert_eq!(land(None, false), if older { 0x0300 } else { 0x6000 });
+            assert_eq!(land(Some(2), false), if older { 0x9A00 } else { 0x6000 });
+            assert_eq!(land(None, true), if older { 0x0300 } else { 0x9A00 });
         }
     }
 }

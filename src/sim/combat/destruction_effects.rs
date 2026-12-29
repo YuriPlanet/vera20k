@@ -929,7 +929,13 @@ pub(crate) fn unit_sinks_on_death(
     // keeps `>=`. Choose the default per switch so a Phobos game matches the
     // extension without changing stock play.
     let phobos_default_sinks = type_gate && object.weight > rules.general.ship_sinking_weight;
-    let sinks = if rules.phobos() {
+    let stays_up = rules.wrecks_stay_on_bridges()
+        && entities
+            .status(unit_id)
+            .is_some_and(|status| status.on_bridge());
+    let sinks = if stays_up {
+        false
+    } else if rules.reads_sinkable() {
         object
             .sinkable()
             .or(rules.general.sinkable)

@@ -560,7 +560,7 @@ pub(in crate::sim::world) fn resolved_targeting_delay(
     area_guard: bool,
 ) -> i32 {
     let general = &rules.general;
-    if !rules.phobos() {
+    if !rules.scan_delay_heeds_attack_move() {
         return general.native_targeting_delay(if area_guard {
             TargetingDelayKind::GuardArea
         } else {

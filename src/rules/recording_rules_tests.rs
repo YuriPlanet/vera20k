@@ -170,6 +170,81 @@ fn authored_rules_cannot_ask_for_recorded_rules() {
     }
 }
 
+/// Every change of a newer Phobos is off with the clients' 0.4.0.2, and what
+/// only that build does is on, for both clients alike.
+#[test]
+fn a_recorded_match_follows_the_clients_phobos_and_not_the_newer_one() {
+    let newer = |rules: &RuleSet| {
+        let soldier = rules.object("E1").unwrap();
+        [
+            rules.lands_off_map_fly_wreck(),
+            rules.refuses_lift_from_bunker(),
+            rules.counts_cell_infantry_for_owner_reset(),
+            rules.guards_with_the_turrets_weapon(),
+            rules.scan_delay_heeds_attack_move(),
+            rules.reads_sinkable(),
+            rules.shares_repair_cost_in_binary64(),
+            rules.arrival_plays_warp_in(true),
+            rules.prone_speed_for(soldier).is_some(),
+            rules.invulnerability_globals().force_shield.kept_on_deploy,
+            !rules.ready_to_next_mission_moving_check(),
+            rules.fix_repair_step_cost(),
+        ]
+    };
+    let older = |rules: &RuleSet| {
+        [
+            rules.reinforcements_enter_facing_north(),
+            rules.lands_as_older_phobos(),
+            rules.wrecks_stay_on_bridges(),
+            rules.throws_debris_as_older_phobos(),
+            rules.removed_buildings_take_their_anims(),
+        ]
+    };
+    let map = "[General]\nFixRepairStepCost=yes\n[InfantryTypes]\n0=E1\n[E1]\nStrength=1\n";
+    let load = |rules: PersonalRules, phobos, map: &str| {
+        let mut owner = owner(rules);
+        owner.use_phobos_setting(phobos);
+        play(&mut owner, map).unwrap()
+    };
+    let ordinary = load(PersonalRules::default(), PhobosSetting::On, map);
+    assert_eq!(newer(&ordinary), [true; 12]);
+    assert_eq!(older(&ordinary), [false; 5]);
+    assert!(ordinary.arrival_plays_warp_in(false));
+    assert_eq!(ordinary.repair_percent(Some(0.15)), 0.15);
+
+    let stock = load(PersonalRules::default(), PhobosSetting::Off, map);
+    assert_eq!(older(&stock), [false; 5]);
+    assert!(!stock.arrival_plays_warp_in(false));
+    assert!(!stock.guards_with_the_turrets_weapon());
+
+    for client in CncnetClient::ALL {
+        let rules = load(recorded(client), PhobosSetting::On, map);
+        assert_eq!(newer(&rules), [false; 12], "{client:?}");
+        assert_eq!(older(&rules), [true; 5], "{client:?}");
+        assert!(rules.arrival_plays_warp_in(false));
+        assert!(rules.invulnerability_globals().iron_curtain.kept_on_deploy);
+        let kept = "[CombatDamage]\nForceShield.KeptOnDeploy=yes\n";
+        let rules = load(recorded(client), PhobosSetting::On, kept);
+        assert!(rules.invulnerability_globals().force_shield.kept_on_deploy);
+    }
+}
+
+/// Phobos 0.4.0.2 multiplies a percentage by 0.01 in single precision. A
+/// plain number and a percentage that has an exact half are not changed.
+#[test]
+fn a_recorded_match_reads_repair_percent_in_single_precision() {
+    for client in CncnetClient::ALL {
+        let mut owner = owner(recorded(client));
+        owner.use_phobos_setting(PhobosSetting::On);
+        let rules = play(&mut owner, "[General]\nRepairPercent=15%\n").unwrap();
+        assert_eq!(rules.repair_percent(None), f64::from(0.149_999_99_f32));
+        assert_eq!(rules.repair_percent(Some(0.5)), 0.5);
+        // .05 is one of the numbers the reading would move.
+        let plain = f64::from(0.05_f32);
+        assert_eq!(rules.repair_percent(Some(plain)), plain);
+    }
+}
+
 #[test]
 fn a_damaged_recording_section_is_refused() {
     let saved = |text: &str| RecordingRules::saved(&IniFile::from_str(text));

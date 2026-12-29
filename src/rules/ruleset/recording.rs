@@ -125,6 +125,95 @@ impl RuleSet {
         !self.newer_phobos()
     }
 
+    /// Whether a type's weapon range on guard is its current turret's. The
+    /// original (`0x00707ED0`) and the clients' Phobos take the wider of its
+    /// two weapons.
+    pub fn guards_with_the_turrets_weapon(&self) -> bool {
+        self.newer_phobos()
+    }
+
+    /// Whether the time to the next target scan has its own values for an
+    /// attack-move and a type. The original (`0x0070983A`) and the clients'
+    /// Phobos go by the mission alone.
+    pub fn scan_delay_heeds_attack_move(&self) -> bool {
+        self.newer_phobos()
+    }
+
+    /// Whether a unit that has warped shows `WarpIn=`. The clients' Phobos
+    /// changes that for a unit's own warp (hook at `0x00719742`) and not for
+    /// the Chronosphere's, which stays `WarpOut=` (`0x00719B7C`).
+    pub fn arrival_plays_warp_in(&self, chronosphere: bool) -> bool {
+        self.phobos && (self.newer_phobos() || !chronosphere)
+    }
+
+    /// Whether spy and airstrike planes enter facing north and turn in
+    /// flight, as in the original (`0x0065E9CE`). The clients' Phobos turns
+    /// only one with `SpawnDistanceFromTarget=`, once it is placed.
+    pub fn reinforcements_enter_facing_north(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether paradrop planes enter as without Phobos: with Ares facing away
+    /// from their edge, and whatever `SpawnDistanceFromTarget=` and
+    /// `SpawnHeight=` say. The clients' Phobos places only spy and airstrike
+    /// planes (`0x0065E997`, `0x0065EB8D`).
+    pub fn recorded_phobos_leaves_paradrops(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a landing aircraft turns as Phobos 0.4.0.2 has it (hook at
+    /// `0x004CF31C`): to north, then to its landing direction once over the
+    /// destination, even while the original would hold its facing. `PoseDir=`
+    /// is a direction in 256 steps there.
+    pub fn lands_as_older_phobos(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
+    /// Whether `Sinkable=` decides if a destroyed vehicle sinks. Without it a
+    /// ship of exactly `ShipSinkingWeight=` sinks (`0x00737DE2`).
+    pub fn reads_sinkable(&self) -> bool {
+        self.newer_phobos()
+    }
+
+    /// Whether a ship destroyed on a bridge does not sink, as in the clients'
+    /// Phobos (hook at `0x00737E2A`).
+    pub fn wrecks_stay_on_bridges(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
+    /// Whether a destroyed object throws its debris as Phobos 0.4.0.2 has it
+    /// (hook at `0x00702299`), which draws its own count of random numbers.
+    pub fn throws_debris_as_older_phobos(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
+    /// Whether a destroyed, sold or packed building takes its animations
+    /// along at once, as in the clients' Phobos (hook at `0x00445D87`). The
+    /// original keeps them until it deletes the building, a frame later.
+    pub fn removed_buildings_take_their_anims(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
+    /// Whether the price of one step of a building's repair is multiplied in
+    /// Phobos's own arithmetic (hook at `0x007120DD`). The clients' Phobos
+    /// lacks that hook.
+    pub fn shares_repair_cost_in_binary64(&self) -> bool {
+        self.newer_phobos()
+    }
+
+    /// `RepairPercent=`, or a service depot's own `authored` one. The
+    /// clients' Phobos reads every such value itself (hook at `0x005283D0`)
+    /// and takes a percentage times 0.01 in single precision: 15% becomes a
+    /// little less than .15, so that a step of 40 credits costs 5, not 6.
+    pub fn repair_percent(&self, authored: Option<f64>) -> f64 {
+        let percent = authored.unwrap_or(self.general.repair_percent);
+        // A value without a percent sign is a widened f32 in both readers.
+        if self.recording.is_none() || !self.phobos || f64::from(percent as f32) == percent {
+            return percent;
+        }
+        f64::from((percent / 0.01) as f32 * 0.01_f32)
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.

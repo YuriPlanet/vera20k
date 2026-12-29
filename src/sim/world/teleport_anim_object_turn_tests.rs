@@ -243,6 +243,63 @@ fn phobos_type_warp_anim_lists_drive_both_ends_of_a_relocation() {
     assert_eq!((departure_count, arrival_count), (1, 1));
 }
 
+/// The clients' Phobos shows `WarpIn=` where a unit's own warp ends and
+/// leaves the Chronosphere its `WarpOut=`.
+#[test]
+fn a_recorded_chronoshift_arrives_with_the_original_anim() {
+    use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nPhobos=yes\nWarpIn=NEWIN\nWarpOut=OLDOUT\n\
+         [InfantryTypes]\n0=CLEG\n[CLEG]\nStrength=100\nSpeed=4\nWarpIn=OWNIN\n",
+    ))
+    .unwrap();
+    let mut art = ArtRegistry::from_ini(&IniFile::from_str(
+        "[NEWIN]\nRate=120\n[OLDOUT]\nRate=120\n[OWNIN]\nRate=120\n",
+    ));
+    for name in ["NEWIN", "OLDOUT", "OWNIN"] {
+        art.bind_anim_frame_count_for_test(name, 13);
+    }
+    rules.replace_art_registry_for_test(art);
+    for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        for chronosphere in [false, true] {
+            let mut sim = relocating_legionnaire((8, 9));
+            crate::sim::movement::teleport_movement::teleport_warp_anim(
+                sim.object_placement_scope_depth(),
+                &mut sim.substrate,
+                &mut sim.interner,
+                &mut sim.terrain_objects,
+                &sim.ore_growth_config,
+                &mut sim.ore_growth_state,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &mut sim.native_unique_ids,
+                &mut sim.lifecycle_test_events,
+                &mut sim.sound_events,
+                &mut sim.projectiles,
+                &mut sim.map.resolved_terrain,
+                &sim.map.shared_cell_dummy,
+                &mut sim.map.overlay_grid,
+                &mut sim.map.smudge_grid,
+                &mut sim.dirty_cells,
+                &mut sim.alpha_shapes,
+                1,
+                true,
+                chronosphere,
+                &rules,
+                Some(&sim.houses),
+            );
+            let (_, anim) = sim.substrate.anims.iter().next().unwrap();
+            let original = client.is_some() && chronosphere;
+            assert_eq!(
+                sim.interner.resolve(anim.type_id()),
+                if original { "OLDOUT" } else { "OWNIN" },
+                "{client:?} {chronosphere}"
+            );
+        }
+    }
+}
+
 #[test]
 fn teleport_without_relocation_keeps_incoming_bullet_target() {
     use crate::sim::projectile::ProjectileTarget;

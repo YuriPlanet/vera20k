@@ -1215,7 +1215,14 @@ fn fly_horizontal_step(
                 crate::util::direction_tables::facing16_between([owner.x, owner.y], [at.x, at.y])
             }),
             None => {
-                let direction = if aircraft {
+                // `0x4CF31C` in the clients' Phobos: north until the aircraft
+                // is over its destination or enters something, and no look
+                // at the lock (`0x004CF351`).
+                let older = rules.lands_as_older_phobos();
+                let turns = !older
+                    || entities.current_mission(id) == Some(MissionType::Enter)
+                    || coord_cell(owner) == coord_cell(coord);
+                let direction = if aircraft && turns {
                     crate::sim::aircraft::landing_base::landing_direction(
                         entity,
                         &*entities,
@@ -1227,7 +1234,7 @@ fn fly_horizontal_step(
                 } else {
                     0
                 };
-                (!locked).then_some(direction)
+                (older || !locked).then_some(direction)
             }
         }
     } else {

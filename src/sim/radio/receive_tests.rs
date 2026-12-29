@@ -852,3 +852,30 @@ fn custom_unit_repair_terms_suppress_the_stock_tick_and_price_the_periodic_one()
     assert!(neg_terms.disabled);
     assert!(neg_terms.suppressed);
 }
+
+/// A share of 40 credits at 15% costs 6 a step, and 5 in the clients' games.
+#[test]
+fn a_recorded_match_pays_the_clients_price_for_each_repair_step() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let mut rules =
+        crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[General]\nPhobos=yes\nRepairStep=8\nRepairPercent=15%\n\
+             [BuildingTypes]\n0=DEPOT\n[DEPOT]\nStrength=80\nCost=200\n\
+             [VehicleTypes]\n0=DRON\n[DRON]\nStrength=100\nCost=500\n",
+        ))
+        .unwrap();
+    let costs = |rules: &crate::rules::ruleset::RuleSet| {
+        let depot = rules.object("DEPOT").unwrap();
+        let unit = rules.object("DRON").unwrap();
+        (
+            super::unit_repair_terms(rules, Some(depot), false, unit, false).cost,
+            crate::sim::production::repair_step_cost(rules, depot),
+        )
+    };
+    assert_eq!(costs(&rules), (6, 3));
+    for client in CncnetClient::ALL {
+        rules.set_recording_for_test(Some(RecordingRules::new(client)));
+        assert_eq!(costs(&rules), (5, 2), "{client:?}");
+    }
+}

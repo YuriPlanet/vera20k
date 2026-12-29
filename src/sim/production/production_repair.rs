@@ -414,7 +414,7 @@ pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
         let share = f64::from(cost) / steps;
         return ((share * rules.general.repair_percent) as i32).max(1);
     }
-    if rules.phobos() {
+    if rules.shares_repair_cost_in_binary64() {
         // The hook's off branch: the integer share, then the binary64 build's
         // `RepairPercent=` multiply, not retail's x87 word.
         let steps = object.strength.checked_div(step).unwrap_or(0).max(1);
@@ -430,7 +430,7 @@ pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
     X87::ftol_i32_low_masked(X87::mul(
         X87::load_i32(share),
         X87::load_f64(NativeF64Bits::from_bits(
-            rules.general.repair_percent.to_bits(),
+            rules.repair_percent(None).to_bits(),
         )),
     ))
     .max(1)

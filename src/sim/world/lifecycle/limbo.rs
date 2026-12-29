@@ -18,6 +18,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::limbo_ares_attach_effects;
 use crate::sim::house_threat::spatial_threat_before_limbo;
 use crate::sim::house_tracking::phobos_tracking_before_limbo;
+use crate::sim::mission::MissionType;
 use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::radar_jammer::remove_radar_jammer;
@@ -96,6 +97,19 @@ pub(crate) fn restore_factory_building_limbo(
     {
         status.lifecycle_mut().replace_in_limbo(prior);
     }
+}
+
+/// Whether building `id` leaves because it was destroyed or sold, for Phobos
+/// 0.4.0.2's hook at `0x00445D87`: its 21 animations then go through UnInit
+/// in slot order, instead of waiting for its destructor. An ended Production
+/// animation puts up the Idle one (`0x0044E99F`), which the same pass ends.
+fn building_takes_its_anims(entities: &EntityStore, id: u64) -> bool {
+    entities.get_with_core(id).is_some_and(|(entity, core)| {
+        entity.category().is_structure()
+            && (core.health().current() <= 0
+                || !core.status().is_object_alive()
+                || entities.current_mission(id) == Some(MissionType::Selling))
+    })
 }
 
 impl Simulation {
@@ -486,6 +500,19 @@ impl Simulation {
                 .is_some_and(|entity| entity.category().is_structure())
             {
                 self.clear_building_damage_fire_slots(stable_id, context.rules());
+            }
+            // Building445D87, before the Recount.
+            if context.rules().removed_buildings_take_their_anims()
+                && building_takes_its_anims(&self.substrate.entities, stable_id)
+            {
+                for slot in 0..21 {
+                    let building = self.substrate.entities.get(stable_id).unwrap();
+                    if let Some(anim) = building.building_art.anim_slots()[slot] {
+                        self.destroy_anim_with_context(anim, context.rules());
+                        let building = self.substrate.entities.get_mut(stable_id).unwrap();
+                        building.building_art.take_anim_slot(slot as u8);
+                    }
+                }
             }
             HouseTracking::unregister_factory(&mut self.substrate, &mut self.houses, stable_id);
             // Building445D99 follows Recount and precedes Techno Limbo.

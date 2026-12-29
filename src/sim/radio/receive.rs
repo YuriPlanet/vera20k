@@ -3622,7 +3622,7 @@ fn unit_repair_terms(
     let cost = if !use_repair_cost {
         0
     } else if building.is_some() {
-        let percent = custom_percent.unwrap_or(rules.general.repair_percent);
+        let percent = rules.repair_percent(custom_percent);
         // Phobos' 0x6F4D1A computes `Cost / (Strength / (double)step)` under
         // binary64 and multiplies by RepairPercent, then truncates; it clamps
         // the result to at least one. A zero step makes the divisor infinite

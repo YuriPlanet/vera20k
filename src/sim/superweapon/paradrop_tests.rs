@@ -938,6 +938,47 @@ fn ares_country_paradrop_world(country: &str) -> (RuleSet, Simulation, InternedI
     (rules, sim, owner)
 }
 
+/// The recorded clients' Phobos does not touch paradrops: their planes enter
+/// facing away from their edge, at it and at `FlightLevel=`, also with keys
+/// that a newer Phobos obeys and turns them to the target by.
+#[test]
+fn a_recorded_ares_paradrop_enters_as_without_phobos() {
+    use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let plane = |phobos: bool, client: Option<CncnetClient>| {
+        let (mut rules, mut sim, owner) = ares_country_paradrop_world("");
+        rules.set_phobos_for_test(phobos);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let ty = rules.object_mut_for_test("PDPLANE").expect("PDPLANE");
+        ty.spawn_distance_from_target = Some(512);
+        ty.spawn_height = Some(300);
+        // The west edge, so that neither north nor the target is the answer.
+        install_campaign_edge(&mut sim, owner, 3);
+        let sw_type = charge_super(&mut sim, owner, PARADROP);
+        assert!(ares_launch(&rules, &mut sim, owner, sw_type));
+        let id = planes(&sim)[0];
+        let entities = &sim.substrate.entities;
+        let facing = entities.body_facing(id).unwrap();
+        let (entity, status) = entities.get_with_status(id).unwrap();
+        (
+            facing.current(sim.session.binary_frame()) >> 8,
+            facing.destination() >> 8,
+            (entity.position.rx(), entity.position.ry()),
+            crate::sim::movement::air_movement::current_fly_height(
+                entity,
+                status.on_bridge(),
+                sim.map.resolved_terrain.as_ref(),
+            ),
+        )
+    };
+    let without = plane(false, None);
+    assert_eq!((without.0, without.1), (0x40, 0x40));
+    assert_ne!(plane(true, None), without);
+    for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+        assert_eq!(plane(true, Some(client)), without, "{client:?}");
+    }
+}
+
 #[test]
 fn ares_country_types_without_counts_send_nothing() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

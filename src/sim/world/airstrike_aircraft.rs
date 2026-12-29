@@ -571,4 +571,38 @@ mod tests {
             }
         }
     }
+
+    /// The clients' Phobos leaves an entering plane facing north and turns
+    /// one with `SpawnDistanceFromTarget=` from there; a newer one faces every
+    /// plane to its target at once.
+    #[test]
+    fn a_recorded_airstrike_enters_facing_north() {
+        use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+        let clients = [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)];
+        for (client, distance) in clients
+            .into_iter()
+            .flat_map(|c| [(c, None), (c, Some(512))])
+        {
+            let Some((mut rules, mut sim, boris, target)) = world() else {
+                return;
+            };
+            rules.set_phobos_for_test(true);
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let ty = rules.object_mut_for_test("BPLN").expect("BPLN type");
+            ty.spawn_distance_from_target = distance;
+            let effects = &mut FrameEffects::default();
+            let sortie = sim.create_airstrike_aircraft(boris, target, "BPLN", 1, &rules, effects);
+            let entities = &sim.substrate.entities;
+            let facing = entities.body_facing(sortie.aircraft[0]).unwrap();
+            // A turn just begun is off by less than one step of it.
+            let north = facing.current(sim.session.binary_frame()) < 0x200;
+            assert_eq!(north, client.is_some(), "{client:?} {distance:?}");
+            let turns = facing.destination() != 0;
+            assert_eq!(
+                turns,
+                client.is_none() || distance.is_some(),
+                "{client:?} {distance:?}"
+            );
+        }
+    }
 }

@@ -711,7 +711,7 @@ impl RuleSet {
     /// type's `Crawls=` selects. `None` while the Phobos switch is off, so a
     /// game without any key keeps the retail integer arms.
     pub fn prone_speed_for(&self, ty: &ObjectType) -> Option<f64> {
-        self.phobos().then(|| {
+        self.newer_phobos().then(|| {
             ty.prone_speed().unwrap_or(if ty.crawls {
                 self.general.prone_speed_crawls
             } else {
@@ -939,7 +939,7 @@ impl RuleSet {
     /// `sim::production::repair_step_cost` still takes the hook's integer
     /// fallback rather than retail's x87 path.
     pub fn fix_repair_step_cost(&self) -> bool {
-        self.phobos() && self.general.fix_repair_step_cost
+        self.newer_phobos() && self.general.fix_repair_step_cost
     }
 
     /// Phobos `[General] ReadyToNextMission.MovingCheck`: whether a moving
@@ -947,7 +947,7 @@ impl RuleSet {
     /// with Phobos playing, the key's default `false` lets it commence in
     /// motion and `true` restores the retail defer.
     pub fn ready_to_next_mission_moving_check(&self) -> bool {
-        !self.phobos() || self.general.ready_to_next_mission_moving_check
+        !self.newer_phobos() || self.general.ready_to_next_mission_moving_check
     }
 
     /// Phobos `DamagedSpeed`, resolved the way the Drive `0x004B3DF0` / Ship

@@ -1458,7 +1458,7 @@ impl RuleSet {
     /// at the bunkered tank keeps firing to no effect.
     #[inline]
     pub fn refuses_lift_from_bunker(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs()
     }
 
     /// Whether an ordinary capture of a mind-controlled building ends the

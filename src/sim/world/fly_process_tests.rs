@@ -1288,6 +1288,38 @@ fn field_pose_dir_uses_the_256ths_of_a_circle_facing() {
     }
 }
 
+/// The clients' Phobos (hook at `0x4CF31C`) turns an arriving aircraft north
+/// until it is over its destination, then to `PoseDir=`, and does not ask
+/// whether it holds its facing.
+#[test]
+fn a_recorded_aircraft_turns_to_land_over_its_destination() {
+    use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+    // The barrel's destination after one step, from a facing of 0x4000.
+    let turned = |client: Option<CncnetClient>, x: i32, mission: MissionType, locked: bool| {
+        let (mut sim, mut rules) = fixture(&serde_json::json!({
+            "pose_dir": 5, "mission": MissionId::from_known(mission).raw(),
+            "destination": [x, 64 * 256 + 128, 0], "locked": locked,
+        }));
+        rules.set_phobos_for_test(true);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        sim.tick_air_movement_with_cell_lists_one(AIRCRAFT, &rules, None, effects)
+            .unwrap();
+        let entity = sim.substrate.entities.get(AIRCRAFT).unwrap();
+        entity.barrel_facing.as_ref().unwrap().destination()
+    };
+    let (near, over) = (61 * 256 + 10, 60 * 256 + 240);
+    assert_eq!(turned(None, near, MissionType::Move, false), 0xA000);
+    assert_eq!(turned(None, over, MissionType::Move, true), 0x4000);
+    for client in CncnetClient::ALL.map(Some) {
+        assert_eq!(turned(client, near, MissionType::Move, false), 0);
+        assert_eq!(turned(client, near, MissionType::Move, true), 0);
+        assert_eq!(turned(client, near, MissionType::Enter, false), 0x0500);
+        assert_eq!(turned(client, over, MissionType::Move, false), 0x0500);
+        assert_eq!(turned(client, over, MissionType::Move, true), 0x0500);
+    }
+}
+
 /// Phobos `0x4CE42A`: an extended mission aircraft suppresses the stock
 /// Begin_Landing trigger except during Mission_Enter.
 #[test]

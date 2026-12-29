@@ -170,7 +170,10 @@ pub(crate) fn teleport_warp_anim(
         .object_type(entity.type_ref(), rules)
         .and_then(|object| {
             if arrival {
-                object.warp_in_anims(rules, chronoshift)
+                rules
+                    .arrival_plays_warp_in(chronoshift)
+                    .then(|| object.warp_in_anims(rules, chronoshift))
+                    .flatten()
             } else {
                 object.warp_out_anims(rules, chronoshift)
             }
@@ -180,7 +183,7 @@ pub(crate) fn teleport_warp_anim(
             list[index].clone()
         })
         .unwrap_or_else(|| {
-            if arrival && rules.phobos() {
+            if arrival && rules.arrival_plays_warp_in(chronoshift) {
                 rules.general.warp_in.name.clone()
             } else {
                 rules.general.warp_out.name.clone()

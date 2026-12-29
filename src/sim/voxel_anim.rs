@@ -1132,6 +1132,62 @@ pub fn throw_death_debris(
     Ok(())
 }
 
+/// [`throw_death_debris`] with Phobos 0.4.0.2's hook at `0x00702299`. Each
+/// entry draws one raw number and takes at most `MinDebris` pieces: the hook
+/// (`0x1001F342` in the clients' Phobos.dll) caps an entry with the field at
+/// `+0x5C0`, the smaller bound. A vehicle with only `MaxDebris=` so throws no
+/// piece and still spends the draw. `0x007023E5` then goes on as the original.
+pub fn throw_older_phobos_death_debris(
+    data: &DebrisTypeData<'_>,
+    owner_house: Option<InternedId>,
+    host: &mut impl VoxelDebrisHost,
+) -> Result<(), NativeX87Error> {
+    let mut budget = debris_budget_phobos(data.min_debris, data.max_debris, host.rng())
+        .min(DEBRIS_LOOP_ITERATION_CEILING as i32);
+    let maximums = if data.debris_types.is_empty() {
+        &[]
+    } else {
+        data.debris_maximums
+    };
+    for (index, &maximum) in maximums.iter().enumerate() {
+        if maximum <= 0 {
+            continue;
+        }
+        let span = maximum.min(data.min_debris).wrapping_add(1);
+        let count = (host.rng().next_u32() as i32)
+            .wrapping_abs()
+            .checked_rem(span)
+            .unwrap_or(0)
+            .min(budget);
+        budget = budget.wrapping_sub(count);
+        if let Some(type_id) = data.debris_types.get(index).copied().flatten() {
+            for _ in 0..count {
+                let origin = host.voxel_origin();
+                host.construct_voxel(type_id, owner_house, origin)?;
+            }
+        }
+        if budget <= 0 {
+            break;
+        }
+    }
+    if data.debris_anim_count > 0 {
+        throw_shp_debris(
+            budget,
+            ShpDebrisSource::TypeDebrisAnims,
+            data.debris_anim_count,
+            host,
+        )?;
+    } else if data.debris_types.is_empty() {
+        throw_shp_debris(
+            budget,
+            ShpDebrisSource::RulesMetallicDebris,
+            data.metallic_debris_count,
+            host,
+        )?;
+    }
+    Ok(())
+}
+
 /// Kratos techno-death branch of `0x702299`: the hook calls
 /// `PlayExpandDebirs` only when `DebrisTypes.Count > 0`, then returns to
 /// `0x7023E5` with `budget = times`, so a type with `DebrisAnims=` still runs
@@ -1386,6 +1442,79 @@ mod tests {
         let stock_pieces = throw(&stock, &mut rng).voxels.len();
         assert_eq!(phobos_pieces, 3);
         assert_eq!(stock_pieces, 2, "the stock pool tops out at MaxDebris - 1");
+    }
+
+    fn throw_older(input: &DebrisTypeData<'_>, rng: &mut SimRng) -> DeathDebris {
+        let mut host = NumericDebrisHost {
+            rng,
+            voxel_type: tire(),
+            receipt: DeathDebris::default(),
+            next_id: 0,
+        };
+        throw_older_phobos_death_debris(input, None, &mut host).unwrap();
+        host.receipt
+    }
+
+    /// The clients' Phobos caps each entry at `MinDebris`: with only
+    /// `MaxDebris=` it draws the pool and one raw number and throws nothing.
+    #[test]
+    fn older_phobos_caps_each_entry_at_min_debris() {
+        let types = [Some(VoxelAnimTypeId(0))];
+        for seed in 0..40 {
+            let mut rng = SimRng::new(seed);
+            let input = phobos_data(3, 0, &types, &[6], &[], None);
+            assert!(throw_older(&input, &mut rng).is_empty());
+            let mut drawn = SimRng::new(seed);
+            debris_budget_phobos(0, 3, &mut drawn);
+            drawn.next_u32();
+            assert_eq!(rng.logical_view(), drawn.logical_view());
+
+            let mut rng = SimRng::new(seed);
+            let input = phobos_data(3, 2, &types, &[6], &[], None);
+            let mut drawn = SimRng::new(seed);
+            let pool = debris_budget_phobos(2, 3, &mut drawn);
+            let count = (drawn.next_u32() as i32).wrapping_abs() % 3;
+            let thrown = throw_older(&input, &mut rng).voxels.len();
+            assert_eq!(thrown as i32, count.min(pool));
+        }
+    }
+
+    /// The entries share one pool, and an entry that finds it empty draws
+    /// nothing.
+    #[test]
+    fn older_phobos_stops_at_the_end_of_the_pool() {
+        let types = [Some(VoxelAnimTypeId(0)), Some(VoxelAnimTypeId(0))];
+        let input = phobos_data(2, 2, &types, &[6, 6], &[], None);
+        for seed in 0..40 {
+            let mut drawn = SimRng::new(seed);
+            debris_budget_phobos(2, 2, &mut drawn);
+            let first = (drawn.next_u32() as i32).wrapping_abs() % 3;
+            let mut second = 0;
+            let mut rng = SimRng::new(seed);
+            let thrown = throw_older(&input, &mut rng).voxels.len();
+            if first == 2 {
+                // Two pieces, and then no more draws than theirs.
+                let one = phobos_data(2, 2, &types[..1], &[6], &[], None);
+                let mut alone = SimRng::new(seed);
+                assert_eq!(throw_older(&one, &mut alone).voxels.len(), 2);
+                assert_eq!(rng.logical_view(), alone.logical_view());
+            } else {
+                second = thrown as i32 - first;
+            }
+            assert!((0..=2 - first).contains(&second), "{first} then {second}");
+        }
+    }
+
+    /// No typed entry: the stock metallic arm; `DebrisAnims=` takes the pool.
+    #[test]
+    fn older_phobos_keeps_the_original_shp_arms() {
+        let mut metallic = phobos_data(3, 3, &[], &[], &[], None);
+        metallic.metallic_debris_count = 4;
+        assert_eq!(throw_older(&metallic, &mut SimRng::new(1)).anims.len(), 3);
+        let types = [Some(VoxelAnimTypeId(0))];
+        let mut anims = phobos_data(3, 3, &types, &[0], &[], None);
+        anims.debris_anim_count = 2;
+        assert_eq!(throw_older(&anims, &mut SimRng::new(1)).anims.len(), 3);
     }
 
     /// `DebrisTypes.Limit` unset follows `min(DebrisTypes.Count,

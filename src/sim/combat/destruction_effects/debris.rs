@@ -16,7 +16,8 @@ use crate::sim::rng::SimRng;
 use crate::sim::voxel_anim::{
     DebrisTypeData, ShpDebrisHost, ShpDebrisSource, VoxelDebrisHost, VoxelDebrisSpawn,
     debris_budget, debris_budget_phobos, kratos_play_expand_debris, throw_death_debris,
-    throw_shp_debris, throw_typed_debris, throw_typed_debris_phobos, typed_debris_count,
+    throw_older_phobos_death_debris, throw_shp_debris, throw_typed_debris,
+    throw_typed_debris_phobos, typed_debris_count,
 };
 use crate::sim::world::emit_debris_voxel;
 use crate::util::native_x87::NativeX87Error;
@@ -62,7 +63,12 @@ impl DeathAnimations<'_> {
                 names: &object_type.debris_anims,
             },
         };
-        if let Err(error) = throw_death_debris(&data, Some(owner), &mut host) {
+        let thrown = if rules.throws_debris_as_older_phobos() {
+            throw_older_phobos_death_debris(&data, Some(owner), &mut host)
+        } else {
+            throw_death_debris(&data, Some(owner), &mut host)
+        };
+        if let Err(error) = thrown {
             log::debug!("death debris stopped outside verified numeric domain: {error}");
         }
     }

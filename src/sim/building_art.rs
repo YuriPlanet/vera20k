@@ -2772,6 +2772,69 @@ mod slot_tests {
         }
     }
 
+    /// A destroyed or sold building's animations end with it in a recorded
+    /// match; any other removal, and any other match, leaves them to the
+    /// building's own deletion.
+    #[test]
+    fn a_recorded_building_takes_its_anims_along() {
+        use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+        use crate::sim::mission::{MissionId, MissionType};
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            for (health, alive, mission, goes) in [
+                (0, true, MissionType::Guard, true),
+                (100, true, MissionType::Selling, true),
+                (100, false, MissionType::Guard, true),
+                (100, true, MissionType::Guard, false),
+            ] {
+                let (mut sim, mut rules, id) = slot_test_fixture();
+                rules.set_phobos_for_test(true);
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let mut art = crate::rules::art_data::ArtRegistry::from_ini(
+                    &crate::rules::ini_parser::IniFile::from_str(
+                        "[B]\nActiveAnim=N\nProductionAnim=N\nIdleAnim=N\n\
+                         SuperLowPower=N\n[N]\nLoopCount=-1\nRate=150\n",
+                    ),
+                );
+                art.bind_anim_frame_count_for_test("N", 40);
+                rules.install_art_data(art);
+                for slot in [3, 8, 20] {
+                    sim.set_building_anim_slot(id, slot, false, false, 0, &rules)
+                        .unwrap();
+                }
+                let entities = &mut sim.substrate.entities;
+                let building = entities.get_mut(id).unwrap();
+                building
+                    .building_art
+                    .set_damage_state_active_for_test(health == 0);
+                let status = entities.status_mut_for_test(id).unwrap();
+                let lifecycle = status.lifecycle_mut_for_test();
+                lifecycle.set_in_limbo_for_test(false);
+                lifecycle.set_object_alive_for_test(alive);
+                entities
+                    .health_mut_for_test(id)
+                    .unwrap()
+                    .set_for_test(health);
+                entities
+                    .mission_mut_for_test(id)
+                    .unwrap()
+                    .set_current_for_test(MissionId::from_known(mission), 0);
+                let context = crate::sim::world::UninitContext::new(&rules);
+                let _ = sim.techno_limbo_with_context(id, context);
+                let gone = goes && client.is_some();
+                let building = sim.substrate.entities.get(id).unwrap();
+                let slots = building.building_art.anim_slots();
+                assert_eq!(slots.iter().all(Option::is_none), gone, "{client:?}");
+                let anims = &sim.substrate.anims;
+                assert!(anims.iter().all(|(anim, _)| {
+                    sim.substrate.pending_delete.contains_object(&anim) == gone
+                }));
+                // The ended production animation put up the idle one.
+                let made = anims.iter().count();
+                assert_eq!(made, 3 + usize::from(gone), "{client:?} {mission:?}");
+            }
+        }
+    }
+
     /// The same through the map reader: each building spends its second set.
     #[test]
     fn a_client_start_spends_them_for_every_building_of_the_map() {

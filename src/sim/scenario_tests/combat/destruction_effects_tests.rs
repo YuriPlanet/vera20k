@@ -1965,3 +1965,64 @@ fn phobos_sink_speed_changes_the_per_frame_descent() {
         "SinkSpeed=11 replaces the stock five-lepton descent"
     );
 }
+
+/// A recorded match plays without `Sinkable=`: a hull of exactly the sinking
+/// weight goes down on open water, and blows up on a bridge over it.
+#[test]
+fn a_recorded_ship_sinks_at_the_exact_weight_but_not_on_a_bridge() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let mut rules = rules_from(&RULES.replace("[General]\n", "[General]\nPhobos=yes\n"));
+    let sinks = |rules: &RuleSet, on_bridge: bool| {
+        let mut sim = water_cell_sim(rules, true);
+        let ship = spawn(&mut sim, rules, "EQUALSHIP", 12, 12);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .status_mut_for_test(ship)
+            .unwrap()
+            .set_on_bridge_for_test(on_bridge);
+        kill(&mut sim, rules, ship);
+        let parts = sim.test_parts();
+        parts
+            .substrate
+            .entities
+            .get(ship)
+            .is_some_and(|ship| ship.sinking().is_active())
+    };
+    assert!(!sinks(&rules, false));
+    for client in CncnetClient::ALL {
+        rules.set_recording_for_test(Some(RecordingRules::new(client)));
+        assert!(sinks(&rules, false), "{client:?}");
+        assert!(!sinks(&rules, true), "{client:?}");
+    }
+}
+
+/// `MaxDebris=` alone throws typed debris under a newer Phobos and none under
+/// the clients', which takes `MinDebris=` for each type's most.
+#[test]
+fn a_recorded_vehicle_with_only_max_debris_throws_no_piece() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let text = RULES
+        .replace("[General]\n", "[General]\nPhobos=yes\n")
+        .replace(
+            "[PLAIN]\nStrength=100\n",
+            "[PLAIN]\nStrength=100\nMaxDebris=3\nDebrisTypes=TIRE\nDebrisMaximums=6\n",
+        )
+        + "\n[VoxelAnims]\n0=TIRE\n[TIRE]\nDuration=30\n";
+    let mut rules = rules_from(&text);
+    let pieces = |rules: &RuleSet| {
+        let mut sim = water_cell_sim(rules, false);
+        for x in 4..14 {
+            let id = spawn(&mut sim, rules, "PLAIN", x, 12);
+            kill(&mut sim, rules, id);
+        }
+        sim.test_parts().substrate.voxel_anims.iter().count()
+    };
+    assert!(pieces(&rules) > 0);
+    for client in CncnetClient::ALL {
+        rules.set_recording_for_test(Some(RecordingRules::new(client)));
+        assert_eq!(pieces(&rules), 0, "{client:?}");
+    }
+}

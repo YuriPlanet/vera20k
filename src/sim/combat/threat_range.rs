@@ -632,9 +632,9 @@ pub fn turret_guard_weapon_range(
 /// `TechnoClass::GetGuardRange`'s weapon fallback for this game: Phobos'
 /// replacement takes the current turret's slot
 /// ([`turret_guard_weapon_range`]), the original body takes the wider of slots
-/// 0 and 1 ([`stock_guard_weapon_range`]). The same `rules.phobos()` that owns
-/// every other Phobos TechnoType value picks between them, so a game without
-/// Phobos keeps the native radius.
+/// 0 and 1 ([`stock_guard_weapon_range`]).
+/// [`crate::rules::ruleset::RuleSet::guards_with_the_turrets_weapon`] picks
+/// between them.
 pub fn guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -642,7 +642,7 @@ pub fn guard_weapon_range(
     rules: &crate::rules::ruleset::RuleSet,
     interner: &StringInterner,
 ) -> i32 {
-    if rules.phobos() {
+    if rules.guards_with_the_turrets_weapon() {
         turret_guard_weapon_range(entity, obj, entities, rules, interner)
     } else {
         stock_guard_weapon_range(entity, obj, entities, rules, interner)
@@ -1094,6 +1094,17 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
             4 * 256,
             "a Phobos game takes the current turret"
         );
+        let mut recorded = rules.clone();
+        for client in crate::rules::cncnet_client::CncnetClient::ALL {
+            recorded.set_recording_for_test(Some(
+                crate::rules::recording_rules::RecordingRules::new(client),
+            ));
+            assert_eq!(
+                guard_weapon_range(&actor, object, &entities, &recorded, &interner),
+                6 * 256,
+                "the clients' Phobos keeps the wider slot"
+            );
+        }
         actor.set_gunner_selection_for_test(1, -1);
         assert_eq!(
             stock_guard_weapon_range(&actor, object, &entities, &rules, &interner),

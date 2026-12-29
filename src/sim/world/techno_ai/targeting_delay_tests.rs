@@ -96,6 +96,23 @@ fn an_attack_mover_reads_the_attack_move_keys_before_area_guard() {
     // Phobos tests MegaMissionIsAttackMove before Mission::Area_Guard.
     assert_eq!(delay(&sim, &rules, human, true), 16);
     assert_eq!(delay(&sim, &rules, ai, true), 15);
+
+    // The clients' Phobos goes by the mission alone, as the original.
+    let mut rules = rules;
+    let general = &rules.general;
+    let stock = [
+        general.guard_area_targeting_delay,
+        general.normal_targeting_delay,
+    ];
+    for client in crate::rules::cncnet_client::CncnetClient::ALL {
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            client,
+        )));
+        assert_eq!(
+            [true, false].map(|guard| delay(&sim, &rules, human, guard)),
+            stock
+        );
+    }
 }
 
 #[test]
