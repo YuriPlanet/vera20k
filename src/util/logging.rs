@@ -542,7 +542,8 @@ fn utc_timestamp(time: SystemTime) -> String {
 /// Register a panic hook that writes the panic info and backtrace to the log
 /// file when one is available. Each outermost panic creates or replaces
 /// retail's `except.txt` report in the current working directory; recursive
-/// hook entry is suppressed. The default stderr hook is preserved so terminal
+/// hook entry is suppressed. An online match's note says that it crashed
+/// ([`super::match_exit`]). The default stderr hook is preserved so terminal
 /// users still see output. `notify` runs last, once all of that is written,
 /// so a player without a terminal can be told; it must not panic.
 pub fn install_panic_hook(
@@ -575,6 +576,7 @@ pub fn install_panic_hook(
         }
 
         let _ = write_exception_dump(info, &backtrace);
+        super::match_exit::leaving(super::match_exit::Ended::Crashed);
 
         // Preserve default stderr output for terminal users.
         prev_hook(info);

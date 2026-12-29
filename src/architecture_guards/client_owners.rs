@@ -10,11 +10,12 @@
 //!
 //! - [`app_state_takers_are_pinned_per_file`]: only the entry points take
 //!   the whole client: the frame loop, the window-event handler and its
-//!   routing by screen, and the steps that rebuild several owners at once
-//!   (starting, leaving or restoring a match, loading a save, a shell route
-//!   change that tears one page down and builds the next, and the deferred
-//!   continuations the frame loop runs). Every other function takes the
-//!   owners or parts it uses. Later chains replace the per-file counts with
+//!   routing by screen, the desktop startup-recovery dialog's window/event
+//!   driver (`app/startup_popup.rs`), and the steps that rebuild several
+//!   owners at once (starting, leaving or restoring a match, loading a save,
+//!   a shell route change that tears one page down and builds the next, and
+//!   the deferred continuations the frame loop runs). Every other function
+//!   takes the owners or parts it uses. Later chains replace the per-file counts with
 //!   those entry points by name, each with its reason.
 //! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
 //!   types that hand the whole client to code that runs later only fall: a
@@ -537,6 +538,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
+    ("audio/output_health.rs", "Once", 1, TEST_THREADS),
     ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
@@ -607,6 +609,11 @@ const PROCESS_OUTPUT: Why = Why(
     "PROCESS_OUTPUT",
     "the process's one audio output: its device callback has no receiver to reach an owner, \
      and both players plus the dashboard tap read the same mix through it",
+);
+const TEST_THREADS: Why = Why(
+    "TEST_THREADS",
+    "compiled only for tests on Windows: keeps the system's audio service loaded for the \
+     process, since each test asks for it from a thread that ends with the test",
 );
 const PANIC_HOOK: Why = Why(
     "PANIC_HOOK",
@@ -706,6 +713,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/shell_wol/lobby.rs", "WolLobbyGlobals"),
     ("app/shell_wol_driver/mod.rs", "WolTestHarnessOwner"),
     ("app/startup.rs", "Startup"),
+    ("app/startup_popup.rs", "StartupPopup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
     ("ui/shell/controller.rs", "DialogController"),

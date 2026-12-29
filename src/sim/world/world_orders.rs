@@ -961,7 +961,12 @@ fn heal_warhead_against<'a>(
         rules,
         actor,
         actor_type,
-        &combat::combat_weapon::attacker_facts(actor, entities.mission_at(actor_slot), actor_type),
+        &combat::combat_weapon::attacker_facts_with_gattling_stage(
+            actor,
+            entities.mission_at(actor_slot),
+            actor_type,
+            entities.gattling_at(actor_slot).stage(),
+        ),
         Some(&combat::TargetKind::Entity(target_id)),
         entities,
         terrain_objects,

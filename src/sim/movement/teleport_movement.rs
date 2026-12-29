@@ -351,6 +351,84 @@ impl crate::sim::world::Simulation {
     }
 }
 
+/// Move_To's entry refusals (`0x0071810D..0x0071814E`), which end the request
+/// before it moves anyone.
+///
+/// Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
+/// (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
+/// locomotor is powered off, refuses too. Then the owner's vt+0x37C
+/// (`0x0071810D`), its vt+0x380 and the warp bytes.
+fn teleport_request_refused(
+    entities: &EntityStore,
+    binary_frame: u32,
+    id: u64,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> bool {
+    let Some((actor, status)) = entities.get_with_status(id) else {
+        return true;
+    };
+    let ares_refuses = rules.ares_form()
+        && (status.is_offline()
+            || !actor
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.is_powered()));
+    ares_refuses
+        || actor.is_under_emp(entities.unit_death_counter(id).unwrap_or_default())
+        || actor.parasite().is_paralyzed(binary_frame)
+        || status.is_warped_out()
+        || actor.is_warping_in()
+}
+
+impl crate::sim::world::Simulation {
+    /// Move_To's Scatter (`0x0071816F..0x0071819F`), made ahead of
+    /// [`teleport_move_to`]: an infantryman leaving Limbo (Techno `+0x1F8`)
+    /// asks everyone on the ground list of the requested cell, friend or foe,
+    /// to clear it: `Scatter_Objects(null, 1, 1, 0)`. Its last argument picks
+    /// the ground list under a bridge too.
+    ///
+    /// Each walker's first step inside his Scatter (`0x0051D478`) frees his
+    /// place, which ResolveDestination reads next. A batched path search
+    /// would answer a frame too late, so these searches run at once.
+    pub(super) fn teleport_unlimbo_scatter(
+        &mut self,
+        id: u64,
+        requested: DriveCoord,
+        rules: &crate::rules::ruleset::RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        if !self
+            .substrate
+            .entities
+            .get(id)
+            .is_some_and(|actor| actor.seldom.setter_force_reassign.is_raised())
+            || teleport_request_refused(
+                &self.substrate.entities,
+                self.session.binary_frame(),
+                id,
+                rules,
+            )
+        {
+            return;
+        }
+        super::scatter_cell_objects(
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.interner,
+            &self.houses,
+            ((requested.x / 256) as u16, (requested.y / 256) as u16),
+            crate::sim::movement::locomotor::MovementLayer::Ground,
+            None,
+            super::ScatterFlags::new(true, true),
+            rules,
+        );
+        let batch = self.path_batch.take();
+        self.apply_call_follow_ups(rules, frame_effects);
+        self.path_batch = batch;
+    }
+}
+
 pub(crate) fn teleport_move_to(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -387,9 +465,9 @@ pub(crate) fn teleport_move_to(
     use crate::sim::movement::locomotor::MovementLayer;
 
     let target = ((requested.x / 256) as u16, (requested.y / 256) as u16);
-    let (actor, status) = substrate
+    let actor = substrate
         .entities
-        .get_with_status(id)
+        .get(id)
         .ok_or("Teleport MoveTo lost owner")?;
     if actor
         .locomotor
@@ -399,27 +477,7 @@ pub(crate) fn teleport_move_to(
     {
         return Ok(false);
     }
-    // Ares 3.0 TeleportLocomotionClass_ILocomotion_MoveTo_Deactivated
-    // (1005D3E0, hook 0x71810D), first: a deactivated owner, or one whose
-    // locomotor is powered off, refuses too. Then the owner's vt+0x37C
-    // (`0x0071810D`), its vt+0x380 and the warp bytes.
-    let ares_refuses = rules.ares_form()
-        && (status.is_offline()
-            || !actor
-                .locomotor
-                .as_ref()
-                .is_some_and(|locomotor| locomotor.is_powered()));
-    if ares_refuses
-        || actor.is_under_emp(
-            substrate
-                .entities
-                .unit_death_counter(id)
-                .unwrap_or_default(),
-        )
-        || actor.parasite().is_paralyzed(session.binary_frame())
-        || status.is_warped_out()
-        || actor.is_warping_in()
-    {
+    if teleport_request_refused(&substrate.entities, session.binary_frame(), id, rules) {
         // The refusal's NavCom store (`0x00718213`).
         let entity = substrate.entities.get_mut(id).unwrap();
         let note = entity.note_names();

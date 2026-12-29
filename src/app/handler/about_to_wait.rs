@@ -20,6 +20,16 @@ impl App {
         if self.about_to_wait_service_tick(event_loop) {
             return;
         }
+        // A desktop startup error is shown in its own modal window; while it
+        // is open the hidden game window must not render or service itself.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && crate::app::startup_popup::drive(state, event_loop)
+        {
+            return;
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
@@ -386,17 +396,6 @@ impl App {
                 &state.process_assets,
                 &mut state.saved_games,
                 &mut state.audio.sfx_player,
-            ),
-            crate::app::shell_mods::poll_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
             ),
             #[cfg(any(
                 windows,

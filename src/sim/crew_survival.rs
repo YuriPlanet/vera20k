@@ -220,6 +220,7 @@ impl Simulation {
     /// false here: its occupants were ejected before the death effects.
     fn building_crew_type(
         interner: &StringInterner,
+        session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         substrate: &ObjectSubstrate,
         houses: &Houses,
@@ -248,12 +249,13 @@ impl Simulation {
                 && scenario_rng.next_range_u32_inclusive(0, 99) < chance as u32
             {
                 return rules
-                    .side_engineer(house.side_index())
+                    .side_engineer(crew_side(session, interner, rules, house))
                     .map(|value| value.map(str::to_owned))
                     .unwrap_or_else(|| rules.general.engineer_infantry.clone());
             }
             ares_techno_crew_type(
                 scenario_rng,
+                session,
                 rules,
                 entity,
                 object,
@@ -272,7 +274,13 @@ impl Simulation {
             if !captured && scenario_rng.next_range_u32_inclusive(0, 99) < 25 && yard {
                 return rules.general.engineer_infantry.clone();
             }
-            techno_crew_type(scenario_rng, rules, house.side_index(), armed)
+            techno_crew_type(
+                scenario_rng,
+                rules,
+                crew_side(session, interner, rules, house),
+                country_side(interner, rules, house),
+                armed,
+            )
         }
     }
 
@@ -316,10 +324,11 @@ pub fn building_survivor_count(
     let Some(house) = houses.get(&entity.owner()) else {
         return 0;
     };
-    let side_divisor = rules.side_survivor_divisor(house.side_index());
+    let side = crew_side(session, interner, rules, house);
+    let side_divisor = rules.side_survivor_divisor(side);
     let divisor = match side_divisor {
         Some(divisor) => divisor,
-        None => match house.side_index() {
+        None => match side {
             0 => rules.general.allied_survivor_divisor,
             1 => rules.general.soviet_survivor_divisor,
             2 => rules.general.third_survivor_divisor,
@@ -432,6 +441,7 @@ impl Simulation {
                 && self.scenario_rng.next_range_u32_inclusive(0, chance_max) == 1
                 && let Some(crew) = Self::building_crew_type(
                     &self.interner,
+                    &self.session,
                     &mut self.scenario_rng,
                     &self.substrate,
                     &self.houses,
@@ -822,7 +832,12 @@ impl Simulation {
         );
         let on_bridge = entity_status.on_bridge();
         let position = entity.position;
-        let Some(side) = self.houses.get(&owner).map(|house| house.side_index()) else {
+        let Some((side, country_side)) = self.houses.get(&owner).map(|house| {
+            (
+                crew_side(&self.session, &self.interner, rules, house),
+                country_side(&self.interner, rules, house),
+            )
+        }) else {
             return;
         };
         // `InfantryClass::Unlimbo @ 0x0051DFF0` places through
@@ -877,7 +892,7 @@ impl Simulation {
             if !crew_escapes(roll, rules.general.crew_escape) {
                 return;
             }
-            techno_crew_type(&mut self.scenario_rng, rules, side, armed)
+            techno_crew_type(&mut self.scenario_rng, rules, side, country_side, armed)
         };
         let Some(crew) = crew else {
             return;
@@ -1554,6 +1569,7 @@ impl Simulation {
         for _ in 0..count {
             let Some(crew) = Self::building_crew_type(
                 &self.interner,
+                &self.session,
                 &mut self.scenario_rng,
                 &self.substrate,
                 &self.houses,
@@ -1571,6 +1587,7 @@ impl Simulation {
                     for _ in 0..9 {
                         let Some(next) = Self::building_crew_type(
                             &self.interner,
+                            &self.session,
                             &mut self.scenario_rng,
                             &self.substrate,
                             &self.houses,
@@ -1596,6 +1613,7 @@ impl Simulation {
                 while engineer_picked && is_engineer(&crew) {
                     match Self::building_crew_type(
                         &self.interner,
+                        &self.session,
                         &mut self.scenario_rng,
                         &self.substrate,
                         &self.houses,
@@ -1705,18 +1723,65 @@ fn log_crew_scatter(id: u64, scattered: Result<bool, String>) {
     }
 }
 
+/// The side a House's crews come from (House `+0x1E8`). The House constructor
+/// starts it at -1 (`0x004F6455`) and copies the Country's for the first three
+/// sides only (`0x004F645F..0x004F648A`). Outside a campaign, CreateHouses
+/// (`0x006882C2`) builds Neutral and Special and nothing reads their side
+/// again, so retail's two, of the fourth side and the fifth, have none. Ares'
+/// constructor hook there (0x4F645F) gives every other House any side and
+/// leaves these two at -1. The House's own `side_index` keeps their Country's
+/// side for the callers that ask the HouseType.
+fn crew_side(
+    session: &ScenarioSession,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+) -> i32 {
+    let side = house.side_index();
+    let country = interner.resolve(house.house_type_id());
+    let special = session.rule_policy().bootstrap().uses_multiplayer_rules()
+        && ["Neutral", "Special"]
+            .iter()
+            .any(|name| country.eq_ignore_ascii_case(name));
+    if special && (rules.ares() || side > 2) {
+        -1
+    } else {
+        side
+    }
+}
+
+/// The side of a House's Country (HouseType `+0xBC`), or the House's own for a
+/// Country the rules do not list.
+fn country_side(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+) -> i32 {
+    rules
+        .country_side_index_raw(interner.resolve(house.house_type_id()))
+        .unwrap_or_else(|| house.side_index())
+}
+
 /// `TechnoClass::GetCrew @ 0x00707D20` for a Crewed type owned by a house
-/// of `side` (House `+0x1E8`): the side's crew, Technician for any other
-/// side, and a 15% Technician roll for an armed object. A country with no
-/// `Side=` (HouseType `+0xBC == -1`) returns Technician before the roll
-/// at707D81..707D8B. Executed controls: building_sale.py --crew-type.
-fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -> Option<String> {
+/// of `side` ([`crew_side`], House `+0x1E8`): the side's crew, Technician for
+/// any other side, and a 15% Technician roll for an armed object. A country
+/// with no `Side=` ([`country_side`], HouseType `+0xBC == -1`) returns
+/// Technician before the roll at707D81..707D8B; a House without a side whose
+/// country has one still rolls. Executed controls: building_sale.py
+/// --crew-type.
+fn techno_crew_type(
+    rng: &mut SimRng,
+    rules: &RuleSet,
+    side: i32,
+    country_side: i32,
+    armed: bool,
+) -> Option<String> {
     let general = &rules.general;
     let technician = match rules.side_technician(side) {
         Some(value) => value.map(str::to_owned),
         None => general.technician.clone(),
     };
-    if side == -1 {
+    if country_side == -1 {
         return technician;
     }
     let crew = match rules.side_crew(side) {
@@ -1739,6 +1804,7 @@ fn techno_crew_type(rng: &mut SimRng, rules: &RuleSet, side: i32, armed: bool) -
 /// Side readers10021230/10021520 and1002DE60/1002E170 preserve explicit NULL.
 fn ares_techno_crew_type(
     rng: &mut SimRng,
+    session: &ScenarioSession,
     rules: &RuleSet,
     entity: &crate::sim::game_entity::GameEntity,
     object: &crate::rules::object_type::ObjectType,
@@ -1749,7 +1815,7 @@ fn ares_techno_crew_type(
     if !object.crewed {
         return None;
     }
-    let side_index = house.side_index();
+    let side_index = crew_side(session, interner, rules, house);
     let technician = rules
         .side_technician(side_index)
         .map(|value| value.map(str::to_owned))

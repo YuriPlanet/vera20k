@@ -882,8 +882,8 @@ impl ProcessAssets {
         self.campaigns.as_ref()
     }
 
-    /// The media choice startup resolved: New Mod opens the game folder again
-    /// with it (`App::make_new_mod`).
+    /// The media choice startup resolved: a new mod opens the game folder
+    /// again with it (`shell_mods::make_new_mod`).
     pub fn media_archive_mode(&self) -> MediaArchiveMode {
         self.media_archive_mode
     }

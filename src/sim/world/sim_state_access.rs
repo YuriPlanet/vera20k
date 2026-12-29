@@ -2022,6 +2022,7 @@ impl Simulation {
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
         self.approach_threat_memos.clear();
+        self.map.ice_charges.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

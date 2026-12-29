@@ -545,8 +545,8 @@ impl LiveCommandSession {
     }
 
     /// Shared pause is a relay timeline control, independent of local menus.
-    /// A direct LAN match has none, and one spread over several relays
-    /// leaves it unavailable.
+    /// A direct LAN match has none, and one spread over several relays leaves
+    /// it unavailable while an older relay is among them.
     pub fn multiplayer_pause(&self) -> Option<MultiplayerPauseStatus> {
         self.sequenced
             .as_ref()

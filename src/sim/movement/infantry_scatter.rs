@@ -1116,6 +1116,7 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
+                self.teleport_unlimbo_scatter(id, point, rules, frame_effects);
                 let accepted = teleport_move_to(
                     self.playfield_bounds(),
                     self.playfield_size_height(),

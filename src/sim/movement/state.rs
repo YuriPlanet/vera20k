@@ -161,7 +161,8 @@ impl ScatterFlags {
     }
 }
 
-/// Latch forcing the next destination setter call to run even for an unchanged NavCom.
+/// Techno `+0x1F8`. A Unit's forces its next destination setter call to run even
+/// for an unchanged NavCom; an infantryman's marks him as leaving Limbo.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct SetterForceReassign {

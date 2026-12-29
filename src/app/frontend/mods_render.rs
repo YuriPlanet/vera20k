@@ -170,8 +170,8 @@ impl ModsPage<'_> {
     }
 
     /// The buttons that are dark while they have nothing to do: Use This Mod
-    /// for a selection that is nothing to change to, Check Files for the
-    /// original game, Download for a mod that is here or cannot be played.
+    /// for a selection that is nothing to change to, Download for a mod that
+    /// is here or cannot be played.
     fn enabled(self, dialogs: &DialogController, selected: Option<usize>) -> Vec<(u16, bool)> {
         let mods = self.mods;
         if self.library {
@@ -186,7 +186,6 @@ impl ModsPage<'_> {
             let multi_len = mods.multi_draft().map_or(0, <[String]>::len);
             return vec![
                 (mods_shell::USE, mods.multi_has_changes()),
-                (mods_shell::CHECK, mods.picked_is_mod(selected)),
                 (
                     mods_shell::MULTI_TOGGLE,
                     picked_row.is_some_and(|r| {
@@ -200,10 +199,7 @@ impl ModsPage<'_> {
                 ),
             ];
         }
-        vec![
-            (mods_shell::USE, mods.switch_to(selected).is_some()),
-            (mods_shell::CHECK, mods.picked_is_mod(selected)),
-        ]
+        vec![(mods_shell::USE, mods.switch_to(selected).is_some())]
     }
 
     /// Whether the currently selected row in Multi-Mod Mode is enabled.
@@ -634,7 +630,7 @@ pub fn render_mods_page(
         destination,
         frame,
     );
-    // Android: New Mod's dialog goes over the finished page, as a message box
+    // Android: the name dialog goes over the finished page, as a message box
     // would, so the page's own text cannot cover it.
     #[cfg(target_os = "android")]
     crate::app::shell_mods::draw_name_dialog_over(

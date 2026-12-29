@@ -37,6 +37,10 @@ Phobos 时，保持原版行为。
 保留建筑的多格判定。设为 `no` 恢复原版的对象瞄准，这会改变导弹落点，也就是
 改变实际伤害范围。
 
+与这些键无关：开启 Phobos 时，飞机巡航进入有桥的目的格会保持正确高度。原版
+在那里会让飞机高出一个桥高，因此停在桥上的航母永远收不回子机（钩子
+`0x4CF3F9`，`src/sim/world/fly_process.rs`）。
+
 ## 来源
 
 Phobos `BuildingExt::ApplyPoweredKillSpawns`（钩子 `0x0043FBEF`，在

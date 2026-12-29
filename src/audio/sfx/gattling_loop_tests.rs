@@ -982,7 +982,7 @@ impl crate::sim::world::SoundBoundary for RecordingBoundary<'_> {
                 // Original Update70E000 reaches Release406060 before clearing
                 // the report latch or subtracting RateDown from the value.
                 let before = &self.boundary["before"]["gattling"];
-                let state = *sim.entities().get(self.entity).unwrap().gattling();
+                let state = *sim.entities().gattling(self.entity);
                 assert_eq!(i64::from(state.stage()), before["stage"].as_i64().unwrap());
                 assert_eq!(i64::from(state.value()), before["value"].as_i64().unwrap());
                 assert_eq!(state.report_latch(), before["latch"].as_i64().unwrap() != 0);
@@ -1050,7 +1050,8 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
     let initial = recorded_boundary(row, "original_admitted_Unit_fire_tail");
     *sim.main_rng_mut_for_test() =
         SimRng::from_native_state_hex_for_test(main_hex(row, &initial["before"]));
-    *sim.entity_mut_for_test(id).unwrap().gattling_mut() = GattlingState::from_fields(0, 0, false);
+    sim.entities_mut_for_test()
+        .set_gattling(id, GattlingState::from_fields(0, 0, false));
     let (_, raw) =
         trace_draws(|| sim.gattling_increase(id, rules, 1, &mut FrameEffects::default()));
     assert_eq!(raw.len(), 1);
@@ -1176,7 +1177,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         "native Stop/Stop/Loop2 order after the retained prefix"
     );
     if ares_way {
-        let state = *sim.entities().get(id).unwrap().gattling();
+        let state = *sim.entities().gattling(id);
         assert_eq!(
             i64::from(state.value()),
             threshold["after"]["gattling"]["value"].as_i64().unwrap()
@@ -1187,7 +1188,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         assert!(raw.is_empty(), "the stage-1 latch holds below Stage2");
         assert_eq!(sim.sound_events().len(), events);
     }
-    let state = *sim.entities().get(id).unwrap().gattling();
+    let state = *sim.entities().gattling(id);
     assert_eq!(
         i64::from(state.stage()),
         transition["after"]["gattling"]["stage"].as_i64().unwrap()
@@ -1244,7 +1245,7 @@ fn assert_gattling_stop_and_release_at_native_boundaries(ares_way: bool) {
         &release["after"],
         "production soft release",
     );
-    let state = *sim.entities().get(id).unwrap().gattling();
+    let state = *sim.entities().gattling(id);
     let after = &release["after"]["gattling"];
     assert_eq!(i64::from(state.stage()), after["stage"].as_i64().unwrap());
     assert_eq!(i64::from(state.value()), after["value"].as_i64().unwrap());

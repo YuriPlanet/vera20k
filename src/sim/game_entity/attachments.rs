@@ -19,7 +19,6 @@ impl Attachments {
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
-        gattling: Sparse::EMPTY,
         temporal: Sparse::EMPTY,
         kratos_aircraft_attitude: None,
     };
@@ -34,7 +33,7 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, gattling, EMP,
+    /// parasite, cloak, passenger role, lift, temporal, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
@@ -203,35 +202,6 @@ impl GameEntity {
     #[inline]
     pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
         self.attachments.as_deref_mut()?.lift.stored_mut()
-    }
-
-    /// The Gattling stage, value and report latch.
-    #[inline]
-    pub fn gattling(&self) -> &GattlingState {
-        &self.attachments().gattling
-    }
-
-    #[inline]
-    pub fn gattling_is_stored(&self) -> bool {
-        self.attachments().gattling.is_stored()
-    }
-
-    #[inline]
-    pub fn gattling_mut(&mut self) -> &mut GattlingState {
-        &mut self.attachments_mut().gattling
-    }
-
-    #[inline]
-    pub fn gattling_if_stored_mut(&mut self) -> Option<&mut GattlingState> {
-        self.attachments.as_deref_mut()?.gattling.stored_mut()
-    }
-
-    /// Store the Gattling state, in place once it has storage. The default
-    /// stores nothing, and frees any storage the state had.
-    pub fn set_gattling(&mut self, state: GattlingState) {
-        if self.has_attachments() || state != *GattlingState::sparse_default() {
-            self.attachments_mut().gattling.set_value(state);
-        }
     }
 
     /// The chrono weapon's link and the erase chain aimed at this object.

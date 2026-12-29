@@ -544,6 +544,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
@@ -607,6 +609,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/source/cache.rs",
                 // Old log archives are pruned by sorted name.
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -1021,7 +1026,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 13),
+                ("sim/game_entity/attachments.rs", 11),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1191,13 +1196,25 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "{} still references Attachments.berserk",
                 file.rel
             );
+            assert!(
+                !production.contains("gattling:")
+                    && !production.contains(".gattling")
+                    && !production.contains("gattling::"),
+                "{} still references Attachments.gattling",
+                file.rel
+            );
         }
         // This guard's own test name contains the scanned substrings.
         // `walks.rs` `LiveSlot::berserk` is a delegate to the column.
         // `combat/state.rs` owns the pure `BerserkState` transitions.
+        // `gattling_state.rs` state methods and `combat/gattling.rs`
+        // pure owners keep their own signatures.
         if file.rel.as_str() != "sim/entity_store/berserk.rs"
+            && file.rel.as_str() != "sim/entity_store/gattling.rs"
             && file.rel.as_str() != "sim/entity_store/walks.rs"
             && file.rel.as_str() != "sim/combat/state.rs"
+            && file.rel.as_str() != "sim/combat/gattling_state.rs"
+            && file.rel.as_str() != "sim/combat/gattling.rs"
             && file.rel.as_str() != "architecture_guards/mod.rs"
         {
             for accessor in [
@@ -1205,6 +1222,17 @@ fn berserk_is_owned_only_by_the_entity_store_column() {
                 "fn berserk_mut(",
                 "fn berserk_if_stored_mut(",
                 "fn count_down_berserk(",
+                "fn gattling(",
+                "fn gattling_at(",
+                "fn gattling_is_stored(",
+                "fn gattling_mut(",
+                "fn gattling_stored_mut(",
+                "fn gattling_sparse_at(",
+                "fn gattling_if_stored_mut(",
+                "fn set_gattling(",
+                "fn clear_gattling_stage",
+                "fn resume_gattling_report_loop(",
+                "fn idle_decay_gattling(",
             ] {
                 assert!(
                     !production.contains(accessor),
@@ -1919,6 +1947,7 @@ fn app_state_contains_only_named_owners() {
         "loading",
         "random",
         "startup",
+        "startup_popup",
         "exit",
         "device_loss",
         "maps",
@@ -1934,7 +1963,7 @@ fn app_state_contains_only_named_owners() {
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
          process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
-         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         loading/random/startup/startup-popup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
          shell-art owner it is scoped to."
     );
 }

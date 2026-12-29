@@ -605,10 +605,11 @@ pub(super) fn foot_target_weapon<'r>(
         rules,
         actor,
         object,
-        &combat::combat_weapon::attacker_facts(
+        &combat::combat_weapon::attacker_facts_with_gattling_stage(
             actor,
             entities.mission(actor.stable_id()).unwrap_or_default(),
             object,
+            entities.gattling(actor.stable_id()).stage(),
         ),
         Some(&target),
         entities,
@@ -1918,17 +1919,26 @@ impl Simulation {
                     let source_zone = match hoisted_source_zone {
                         Some(z) => z,
                         None => {
-                            let src = coord_cell(foot_navigation_coordinate(
+                            let navigation = foot_navigation_coordinate(
                                 &self.substrate.entities,
                                 self.map.resolved_terrain.as_ref(),
                                 id,
-                            )?);
+                            )?;
+                            let src = coord_cell(navigation);
+                            let bridge = approach_source_bridge(
+                                &cells,
+                                navigation,
+                                source,
+                                actor_on_bridge,
+                                actor_in_tube,
+                                rules,
+                            )?;
                             let z = zones
                                 .get_zone_id_native_in_query(
                                     cells.terrain(),
                                     (src.0 as u16, src.1 as u16),
                                     approach_movement_zone,
-                                    actor_on_bridge,
+                                    bridge,
                                     Some(&cells),
                                 )
                                 .ok_or("Approach source zone absent")?;
@@ -2661,6 +2671,24 @@ fn approach_cell_is_clear(
     ))
 }
 
+/// The bridge flag of the zone lookup that every candidate cell is compared
+/// with ([`RuleSet::approach_reads_bridge_ahead`]).
+fn approach_source_bridge(
+    cells: &NativeCellQuery<'_>,
+    navigation: DriveCoord,
+    current: DriveCoord,
+    on_bridge: bool,
+    in_tube: bool,
+    rules: &RuleSet,
+) -> Result<bool, String> {
+    if !rules.approach_reads_bridge_ahead() {
+        return Ok(on_bridge);
+    }
+    super::ground_pose::navigation_should_be_on_bridge(
+        cells, navigation, current, on_bridge, in_tube,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_approach_key(
     entities: &EntityStore,
@@ -3101,7 +3129,15 @@ fn plan_foot_approach_readonly(
         terrain,
         (start.0 as u16, start.1 as u16),
         approach_movement_zone,
-        actor_status.on_bridge(),
+        approach_source_bridge(
+            &cells,
+            source_nav,
+            source,
+            actor_status.on_bridge(),
+            actor_in_tube,
+            rules,
+        )
+        .ok()?,
         Some(&cells),
     )?;
     let coeff = actor

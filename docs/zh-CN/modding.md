@@ -120,7 +120,7 @@ VERA20k 使用两个文件夹：它自己的文件夹和游戏文件夹。mod �
 
 也可以手动安装 mod。
 
-1. 在 `Mods` 中新建文件夹，用 mod 的名称命名，例如 `Mods/MyMod`。或者在 Mods 菜单按 **新建模组**，它会建一个含原版游戏文件的文件夹：见[新建 mod](#start-a-new-mod)。
+1. 在 `Mods` 中新建文件夹，用 mod 的名称命名，例如 `Mods/MyMod`。或者在 Mods 菜单按 **添加模组**，再按 **自己制作模组**，它会建一个含原版游戏文件的文件夹：见[新建 mod](#start-a-new-mod)。
 2. 把 mod 的文件放进去。保留原文件名，或在 [`mod.ini`](#modini) 中声明其他名称。
 3. [选中该 mod](#pick-a-mod)。
 
@@ -144,7 +144,7 @@ mod 自己的条款仍然适用。有些作者不允许自己的 mod 出现在�
 | 只有游戏不读取的 INI 文件，如其他作者做的 AI | 加入每场遭遇战和在线比赛的地图。见[加入每张地图](#add-to-every-map)。 |
 | `veraui.ini` | 布置比赛屏幕：侧边栏和命令栏位于哪条边、侧边栏的部件在哪里、它有哪些部件、尺寸多大。见[界面布局](interface-layout.md)。 |
 | `mod.ini` | 提供显示信息、资源文件名和扩展需求。可选。 |
-| `mod-files.txt` | 列出 mod 的文件，供玩家检查自己的副本。游戏会替你写入：见[检查 mod 的文件](#check-a-mods-files)。可选。 |
+| `mod-files.txt` | 列出 mod 的文件，让别人能看出自己的副本是否完整：见[mod 的文件清单](#a-mods-file-list)。可选。 |
 
 <a id="mods-distributed-in-parts"></a>
 #### 分部分发布的 mod
@@ -233,21 +233,21 @@ Mod=MyMod
 
 #### 新建一个 mod <a id="start-a-new-mod"></a>
 
-在 Mods 菜单按 **新建模组**。游戏在 `Mods` 中建一个名为 `New Mod` 的文件夹（名称被占用时依次为 `New Mod 2` 等），并从你的原版游戏复制这些文件：`rulesmd.ini`、`artmd.ini`、`aimd.ini`、`soundmd.ini`、`evamd.ini` 和 `thememd.ini`。它还会写一个 `mod.ini` 和一个 `veraui.ini`，每一行都注释掉，等你填写 mod 的名称、作者和[比赛屏幕布局](interface-layout.md)，并附一个可试的例子。这些副本就是游戏无 mod 时玩的内容，所以在改动之前，新 mod 玩起来与原版游戏相同。
+在 Mods 菜单按 **添加模组**，再按 **自己制作模组**。如果列表里选中了某个 mod，先选 **新建模组**。游戏在 `Mods` 中建一个名为 `New Mod` 的文件夹（名称被占用时依次为 `New Mod 2` 等），并从你的原版游戏复制这些文件：`rulesmd.ini`、`artmd.ini`、`aimd.ini`、`soundmd.ini`、`evamd.ini` 和 `thememd.ini`。它还会写一个 `mod.ini` 和一个 `veraui.ini`，每一行都注释掉，等你填写 mod 的名称、作者和[比赛屏幕布局](interface-layout.md)，并附一个可试的例子。这些副本就是游戏无 mod 时玩的内容，所以在改动之前，新 mod 玩起来与原版游戏相同。
 
 1. 在弹出的框中按 **打开文件夹**，或按 **打开 Mods 文件夹**。
 2. 愿意的话重命名文件夹，然后改动文件。
 3. [选中该 mod](#pick-a-mod)。
 
-要重新开始，删除该文件夹，再按一次 **新建模组**。新建模组从不写入已存在的文件夹，你的原版游戏也不会改变。
+要重新开始，删除该文件夹，再按一次 **自己制作模组**。游戏从不写入已存在的文件夹，你的原版游戏也不会改变。
 
-#### 检查 mod 的文件 <a id="check-a-mods-files"></a>
+#### mod 的文件清单 <a id="a-mods-file-list"></a>
 
-在 Mods 菜单中选中一个 mod，按 **检查文件**。游戏会读取 mod 文件夹中的每个文件，并告诉你有多少个文件及其**校验码**，例如 `4F2A-91C3`。对分部分发布的 mod，这会检查组装后的文件。校验码相同的两个副本，参与比较的数据文件也相同：校验码省略了[与他人联机](#playing-with-others)所省略的内容，例如翻译过的 `.csf`，尽管列表和计数会列出每个文件。还要让它们的 `mod.ini` 加载声明保持一致；显示元数据可以不同。
+mod 可以附带文件清单 `mod-files.txt`，让别人能看出自己的副本是否完整。它是可选的。VERA20k 只读取清单，不会生成清单，所以请让打包 mod 的脚本来写（[示例](https://github.com/YuriPlanet/vera20k/blob/main/tools/bullion_vault/package.py)）。
 
-mod 可以附带文件列表 `mod-files.txt`。有它时，检查文件还会告诉你你的副本是否就是作者列出的 mod。如果不是，它会说明有多少文件被改动、缺失或不在列表中。VERA20k 文件夹中的日志文件 `logs/ra2.log` 会逐个列出。重新获取 mod 来修复你的副本。
+第一行是 `VERA20K mod files 1`，之后每行一个文件：`<sha256> <bytes> <path>`，文件夹之间用 `/`。顶层的 `mod.ini`、`veraui.ini`、`veraprofile.json`、`strings.ini`、`strings.<language>.ini`、`mod-files.txt` 和 `hd_art/`，以及 `Thumbs.db` 之类的系统文件不要写进去。每次改动后都要重新生成清单，或者删除它，旧版 VERA20k 写下的清单也一样。否则日志会把你自己的改动也报告出来。
 
-如果你制作了 mod，请在分享前按该框中的 **生成文件清单**，改动 mod 后按 **更新文件清单**。清单为每个文件写一行：文件内容的 SHA-256、字节大小和路径。`mod.ini`、`veraui.ini` 和清单本身不在其中。不要手工编辑它。
+玩家使用该 mod 并打开多人游戏菜单时，VERA20k 会把他的副本与清单比较。VERA20k 文件夹中的日志文件 `logs/ra2.log` 会逐个列出被改动、缺失或不在清单中的文件，启动器也可以用 `mod_check` 显示同样的结果（[Rules parts](spawn.md#rules-parts)）。
 
 在线游戏从不信任该清单：游戏仍会比较文件本身，如[与他人联机](#playing-with-others)所述。
 
@@ -348,7 +348,7 @@ VERA20k 还支持这些地图设置：
 
 - 把 mod 文件夹交给别人，里面只放你制作或改动的文件。他们把它放进自己的 `Mods` 文件夹，再在 Mods 菜单中选中它。
 - 在 `mod.ini` 的 `Terms=` 中说明其他人可以怎样使用你的作品。Mods 菜单会显示它。
-- 先制作文件清单（[检查 mod 的文件](#check-a-mods-files)），让别人能检查自己的副本是否完整。
+- 需要的话，附上一份[文件清单](#a-mods-file-list)，让别人能看出自己的副本是否完整。
 - 每个人都需要自己的游戏副本。不要把 VERA20k 与游戏文件一起分享。
 - 如果你分享改动过的 VERA20k 程序，也必须分享其源代码，并给它起你自己的名字。见[法律声明](../../LEGAL.md)。
 

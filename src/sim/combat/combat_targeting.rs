@@ -34,7 +34,8 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
+    what_weapon_should_i_use,
 };
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
@@ -214,10 +215,11 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
+            entities.gattling(victim.stable_id()).stage(),
         ),
         Some(&source_as_target),
         |index| {
