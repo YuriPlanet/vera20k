@@ -1425,7 +1425,7 @@ pub(super) fn find_or_construct_type(
     let native_stored_id = abstract_type_stored_id(incoming);
     let index = members.len();
     members.push(ProcessedType::new(native_stored_id.clone()));
-    if family == RulesTypeFamily::Animation && crate::util::ra2_launch::enabled() {
+    if family == RulesTypeFamily::Animation && crate::util::ra2_launch::original_program() {
         members[index]
             .object_image
             .load_ra2_anim_constructor(&native_stored_id);

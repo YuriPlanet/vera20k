@@ -275,8 +275,12 @@ fn ra2_constructor_binds_comment_only_impact_images_on_start_and_restore() {
     let art = IniFile::from_str("[IMPACT]\n; no ART keys\n[PICTURE]\nPicture=frames.webp\n");
     let types = IniFile::from_str("[Animations]\n0=IMPACT\n1=PICTURE\n2=MISSING\n");
     let names = ["IMPACT".into(), "PICTURE".into(), "MISSING".into()];
-    for ra2 in [false, true] {
+    // A CnCNet client's Red Alert 2 match runs in YR's program.
+    for (ra2, client) in [(false, false), (true, false), (false, true)] {
         crate::util::ra2_launch::set_override(ra2);
+        if client {
+            crate::util::ra2_launch::set_client_override();
+        }
         for restored in [false, true] {
             let mut processed = RulesLayerStack::new(types.clone())
                 .process_with_fixed_art(&art)
@@ -302,7 +306,7 @@ fn ra2_constructor_binds_comment_only_impact_images_on_start_and_restore() {
                         config.middle_frame.unwrap_or(0)
                     ),
                     if ra2 { (end, end, middle) } else { (0, 0, 0) },
-                    "{name} ra2={ra2} restored={restored}"
+                    "{name} ra2={ra2} client={client} restored={restored}"
                 );
             }
         }
@@ -362,6 +366,22 @@ fn blank_ra2_anim_image_keeps_only_the_constructors_numeric_bounds() {
             let draws = rules.art().anim_image_loads("IMPACT").unwrap();
             assert!(draws.iter().all(|load| load.image.is_empty()));
         }
+        // A CnCNet client's Red Alert 2 match reads it as YR's program does.
+        let bounds = |launch: &dyn Fn()| {
+            launch();
+            let processed = RulesLayerStack::new(types.clone())
+                .process_with_fixed_art(&art)
+                .unwrap();
+            let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+            rules.install_art_data(ArtRegistry::from_ini(&art));
+            rules.bind_anim_class_assets(&["IMPACT".into()], &assets, "TEM", "TEMPERATE");
+            let cfg = rules.art().anim_runtime_config("IMPACT").unwrap();
+            let loads = rules.art().anim_image_loads("IMPACT").map(<[_]>::len);
+            (cfg.end, cfg.loop_end, cfg.middle_frame, loads)
+        };
+        let yr = bounds(&|| ra2_launch::set_override(false));
+        assert_ne!(yr, bounds(&|| ra2_launch::set_override(true)));
+        assert_eq!(yr, bounds(&ra2_launch::set_client_override));
     }
     ra2_launch::clear_override();
 }

@@ -993,9 +993,19 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
 /// the player report that fodder no longer makes tanks turn their turrets.
 #[test]
 fn ra2_admits_down_for_a_non_crawling_type_and_keeps_the_prone_speed_bonus() {
-    for ra2 in [false, true] {
-        let (mut sim, rules, id) =
-            finished_loop_with(DO_READY, false, 0, false, ra2).expect("a ready infantryman");
+    // The CnCNet client's Red Alert 2 mode skips that test in gamemd too.
+    for (ra2, client) in [(false, false), (true, false), (true, true)] {
+        let (mut sim, mut rules, id) =
+            finished_loop_with(DO_READY, false, 0, false, ra2 && !client)
+                .expect("a ready infantryman");
+        if client {
+            rules.set_recording_for_test(Some(
+                crate::rules::recording_rules::RecordingRules::new(
+                    crate::rules::cncnet_client::CncnetClient::V9_5_3,
+                )
+                .with_ra2_mode(true),
+            ));
+        }
         let before = sim.state_hash();
         let taken = sim
             .infantry_do_action(id, DO_DOWN, true, &rules)

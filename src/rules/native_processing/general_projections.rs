@@ -182,7 +182,7 @@ impl ProcessedRulesLayers {
         &mut self,
         sounds: &crate::rules::sound_ini::SoundRegistry,
     ) {
-        if crate::util::ra2_launch::enabled()
+        if crate::util::ra2_launch::original_program()
             && self
                 .native_registry_state()
                 .rules_global_sounds

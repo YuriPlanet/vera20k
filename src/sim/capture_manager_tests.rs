@@ -2153,6 +2153,35 @@ fn fix_original_bugs_an_engineer_capture_dissolves_a_buildings_mind_control() {
     npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(false, true);
 }
 
+/// The CnCNet client's Red Alert 2 mode plays gamemd's capture, ring included,
+/// with one victim whatever the weapon's `Damage=` (`0x004717DC`).
+#[test]
+fn a_recorded_red_alert_2_match_holds_one_ringed_victim() {
+    let text = RULES.replace("[MindControl]\nDamage=1", "[MindControl]\nDamage=3");
+    let mut rules = rules_from(&text);
+    let object = rules.object("YURI").unwrap().clone();
+    let limit = |rules: &RuleSet| init_capture_manager(&object, rules).unwrap().max_control();
+    assert_eq!(limit(&rules), 3);
+    rules.set_recording_for_test(Some(
+        crate::rules::recording_rules::RecordingRules::new(
+            crate::rules::cncnet_client::CncnetClient::V9_5_3,
+        )
+        .with_ra2_mode(true),
+    ));
+    assert_eq!(limit(&rules), 1);
+
+    let mut sim = sim(53);
+    let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
+    let effects = &mut FrameEffects::default();
+    let victims = [12, 13].map(|x| spawn(&mut sim, &rules, "HTNK", "Russians", x, 10));
+    for victim in victims {
+        assert!(sim.capture_unit(yuri, victim, &rules, None, effects));
+        let link = &sim.entities().get(victim).unwrap().seldom.mind_control;
+        assert!(link.ring_anim().is_some());
+    }
+    assert_eq!(self::victims(&sim, yuri), [victims[1]]);
+}
+
 #[test]
 fn ra2_capture_requires_a_live_capture_manager() {
     let mut rules = rules();

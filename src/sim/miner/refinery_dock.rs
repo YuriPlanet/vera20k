@@ -459,7 +459,15 @@ fn unload_dumping(
             .update_miner(id, |miner| miner.drain_cargo(dump_limit))
             .flatten();
         if let Some((slot, bales)) = drained {
-            pay_refinery_owner(
+            // Only the recorded client's hook asks; it plays no computers, so
+            // no `AIVirtualPurifiers=` goes with the count.
+            let purifiers_run = !rules.purifiers_need_full_power()
+                || substrate
+                    .entities
+                    .get(building)
+                    .and_then(|building| power_states.get(&building.owner()))
+                    .is_none_or(|power| power.has_full_power());
+            pay_unload(
                 &substrate.entities,
                 &*interner,
                 session,
@@ -470,6 +478,7 @@ fn unload_dumping(
                 slot,
                 bales,
                 Some(id),
+                purifiers_run,
             );
             // `Unit+0xF8 = 0` (`0x0073E493`).
             substrate.entities.set_native_stage_value(id, 0);
@@ -1040,6 +1049,35 @@ pub(crate) fn pay_refinery_owner(
     bales: i32,
     unloader: Option<u64>,
 ) {
+    pay_unload(
+        entities,
+        interner,
+        session,
+        debug_tools,
+        houses,
+        rules,
+        building,
+        slot,
+        bales,
+        unloader,
+        true,
+    );
+}
+
+/// [`pay_refinery_owner`], with no purifier bonus unless `purifiers_run`.
+fn pay_unload(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    debug_tools: &crate::sim::world::gated::DebugTools,
+    houses: &mut Houses,
+    rules: &RuleSet,
+    building: u64,
+    slot: crate::rules::tiberium_type::TiberiumTypeId,
+    bales: i32,
+    unloader: Option<u64>,
+    purifiers_run: bool,
+) {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     let Some(owner) = entities.get(building).map(|b| b.owner()) else {
         return;
@@ -1082,9 +1120,13 @@ pub(crate) fn pay_refinery_owner(
     // ordinary unload and a slave's deposit to its master both take it.
     let bales =
         crate::sim::cheats::scaled_ai_deposit_bales(bales, owner, debug_tools, session, &*houses);
-    let purifiers = super::miner_system::effective_purifier_count(
-        entities, interner, session, &*houses, rules, owner,
-    );
+    let purifiers = if purifiers_run {
+        super::miner_system::effective_purifier_count(
+            entities, interner, session, &*houses, rules, owner,
+        )
+    } else {
+        0
+    };
     let amount = X87::store_f32_masked_chop(X87::load_i32(bales));
     //73E42B..73E441 /522DCD..522DE3: count * bonus * amount,
     //stored to float BEFORE the base payment and positive-bonus test.

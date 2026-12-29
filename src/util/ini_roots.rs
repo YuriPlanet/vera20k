@@ -147,8 +147,9 @@ impl IniRoots {
         }
     }
 
-    /// The CnCNet client's Red Alert 2 match: the YR program with YR rules,
-    /// art and theaters, and the original's `ai.ini`.
+    /// The CnCNet client's Red Alert 2 match: the YR program's file names for
+    /// rules and art, which the client fills with its own version of the
+    /// original's, YR's theaters, and the original's `ai.ini`.
     pub fn client_ra2() -> Self {
         let yr = Self::default();
         Self {

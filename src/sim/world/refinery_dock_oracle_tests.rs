@@ -224,6 +224,59 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
     }
 }
 
+/// The CnCNet client's Red Alert 2 mode counts no purifiers for a harvester's
+/// unload while the refinery's owner is short of power (hook at `0x0073E3DB`).
+#[test]
+fn a_recorded_red_alert_2_unload_needs_full_power_for_its_purifiers() {
+    let native = crate::test_fixture::json("tools/spatial_oracle/refinery_income.json");
+    let row = native["unit_rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            let input = &row["input"];
+            input["bales"] == 7 && input["effective_purifiers"] == 1 && input["balance"] == 0
+        })
+        .unwrap();
+    let paid = |ra2_mode: Option<bool>, output: i32| {
+        let mut scene = income_scene(row);
+        scene.rules.general.purifier_bonus =
+            crate::util::native_x87::NativeF32Bits::from_bits(1.0f32.to_bits());
+        scene.rules.set_recording_for_test(ra2_mode.map(|ra2_mode| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+            .with_ra2_mode(ra2_mode)
+        }));
+        let owner = scene.sim.interner.get("Americans").unwrap();
+        let mut power = crate::sim::power_system::PowerState::default();
+        power.set_total_output_for_test(output);
+        power.set_total_drain_for_test(100);
+        scene
+            .sim
+            .power_states
+            .map_mut_for_test()
+            .insert(owner, power);
+        crate::sim::miner::mission_unload(
+            &mut scene.sim,
+            &scene.rules,
+            scene.miner,
+            &mut super::FrameEffects::default(),
+        );
+        scene.sim.houses[&owner].economy().credits()
+    };
+    let with_bonus = paid(None, 100);
+    assert!(with_bonus > 0);
+    assert_eq!(paid(None, 99), with_bonus);
+    assert_eq!(paid(Some(false), 99), with_bonus);
+    assert_eq!(paid(Some(true), 100), with_bonus);
+    let without = paid(Some(true), 99);
+    assert!(
+        without > 0 && without < with_bonus,
+        "{without} {with_bonus}"
+    );
+}
+
 #[test]
 fn virtual_purifiers_use_admitted_rules_and_the_raw_human_byte() {
     use crate::sim::house_state::HouseState;

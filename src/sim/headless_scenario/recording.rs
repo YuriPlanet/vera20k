@@ -133,7 +133,8 @@ fn load_recording(
     let launch = launch(recording)?;
     let map = map(recording)?;
     ensure!(
-        crate::util::ra2_launch::enabled() == recording.settings.ra2_mode,
+        crate::util::ra2_launch::enabled() == recording.settings.ra2_mode
+            && !crate::util::ra2_launch::original_program(),
         "the game was started in the other Red Alert 2 mode"
     );
     let folders: Vec<&Path> = [Some(retail_dir), client_dir]
@@ -265,9 +266,9 @@ fn launch(recording: &Recording) -> Result<MatchLaunchDescriptor> {
     options(&mut launch, recording);
     let mut launch = MatchLaunchDescriptor::from_resolved(launch)
         .map_err(|error| anyhow!("the recorded settings: {error}"))?;
-    launch.set_personal_rules(PersonalRules::for_recording(RecordingRules::new(
-        recording.client,
-    )));
+    launch.set_personal_rules(PersonalRules::for_recording(
+        RecordingRules::new(recording.client).with_ra2_mode(settings.ra2_mode),
+    ));
     Ok(launch)
 }
 

@@ -146,6 +146,41 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether the match was played in the client's Red Alert 2 mode. It runs
+    /// in gamemd.exe, so [`Self::ra2`] says no; the behaviours below are the
+    /// ones the client itself takes from Red Alert 2.
+    fn client_ra2_mode(&self) -> bool {
+        self.recording.is_some_and(RecordingRules::ra2_mode)
+    }
+
+    /// Whether infantry go prone without `Crawls=`, as in game.exe. The
+    /// client's Red Alert 2 mode skips gamemd's test (`0x0051D77A`).
+    pub fn prone_needs_no_crawls(&self) -> bool {
+        self.ra2() || self.client_ra2_mode()
+    }
+
+    /// Whether a mind controller holds one victim whatever its weapon's
+    /// `Damage=`, as in game.exe. The client's Red Alert 2 mode writes the same
+    /// limit into gamemd (`0x004717DC`).
+    pub fn mind_controllers_hold_one(&self) -> bool {
+        self.ra2() || self.client_ra2_mode()
+    }
+
+    /// Whether an Ore Purifier adds nothing to a harvester's unload while its
+    /// owner is short of power, as the client's Red Alert 2 mode has it (hook
+    /// at `0x0073E3DB`).
+    pub fn purifiers_need_full_power(&self) -> bool {
+        self.client_ra2_mode()
+    }
+
+    /// Whether an active Psychic Sensor also shows disguised units in its
+    /// circle, as the client's Red Alert 2 mode has it (`0x0045591E`,
+    /// `0x004557B7`). The separate disguise circle of a building
+    /// (`0x00455980`, `0x00455A80`) is then unused.
+    pub fn sensor_arrays_reveal_disguises(&self) -> bool {
+        self.client_ra2_mode()
+    }
+
     /// `Some` when the client's start of a match spends object IDs the
     /// original's own start does not: as many as one more pass of houses and
     /// cells takes before the map's own rules are read, this many more, and a
@@ -153,7 +188,8 @@ impl RuleSet {
     /// clients' recordings of two players; what the last few belong to is not
     /// known.
     pub fn client_opening_ids(&self) -> Option<u32> {
-        self.recording.map(|_| if self.ra2() { 8 } else { 11 })
+        self.recording
+            .map(|recording| if recording.ra2_mode() { 8 } else { 11 })
     }
 
     /// Whether a new production line takes an object ID before the object it

@@ -874,9 +874,8 @@ only if every frame has a recorded checksum, all of them agree and every order
 fits. If a player's first orders, within the first 400 frames, already miss their
 objects, the start was most likely wrong, and the command stops with an error.
 `complete` is false for a recording that was cut off, which plays up to its last
-whole frame. A match with the client's Red Alert 2 rules still runs by the
-original game's rules that VERA's RA2 Mode uses, while the client runs the Yuri's
-Revenge program there.
+whole frame. A match with the client's Red Alert 2 rules plays as the client
+runs it, in the Yuri's Revenge program, and not by the rules of VERA's RA2 Mode.
 
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The

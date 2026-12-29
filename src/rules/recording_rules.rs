@@ -30,11 +30,25 @@ pub(crate) const ORIGINAL_CHOICES: &str = "UnselectableSpawnedAircraft=no\n\
 #[serde(deny_unknown_fields)]
 pub struct RecordingRules {
     client: CncnetClient,
+    ra2_mode: bool,
 }
 
 impl RecordingRules {
     pub const fn new(client: CncnetClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            ra2_mode: false,
+        }
+    }
+
+    /// Whether the match was played in the client's Red Alert 2 mode: Yuri's
+    /// Revenge's program with the client's own version of Red Alert 2's rules.
+    pub const fn with_ra2_mode(self, ra2_mode: bool) -> Self {
+        Self { ra2_mode, ..self }
+    }
+
+    pub const fn ra2_mode(self) -> bool {
+        self.ra2_mode
     }
 
     pub const fn client(self) -> CncnetClient {
@@ -50,7 +64,8 @@ impl RecordingRules {
             ));
         }
         if let Some(rules) = rules {
-            let section = format!("[{SECTION}]\nClient={}\n", rules.client.version());
+            let mode = if rules.ra2_mode { "RA2Mode=yes\n" } else { "" };
+            let section = format!("[{SECTION}]\nClient={}\n{mode}", rules.client.version());
             ini.merge_source_sections(&IniFile::from_str(&section), true);
         }
         Ok(())
@@ -63,9 +78,14 @@ impl RecordingRules {
             return Ok(None);
         }
         ini.section(SECTION)
-            .filter(|section| count == 1 && section.entry_count() == 1)
-            .and_then(|section| CncnetClient::from_version(&section.read_string("Client", "", 32)))
-            .map(|client| Some(Self::new(client)))
+            .filter(|_| count == 1)
+            .and_then(|section| {
+                let client = CncnetClient::from_version(&section.read_string("Client", "", 32))?;
+                let ra2_mode = section.read_string("RA2Mode", "", 32) == "yes";
+                let entries = 1 + usize::from(ra2_mode);
+                (section.entry_count() == entries)
+                    .then(|| Some(Self::new(client).with_ra2_mode(ra2_mode)))
+            })
             .ok_or(RulesError::InvalidSavedState("invalid recording rules"))
     }
 }

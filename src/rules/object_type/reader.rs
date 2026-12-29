@@ -1395,7 +1395,7 @@ impl ObjectType {
             },
             movement_zone: section
                 .read_name("MovementZone", 0x20)
-                .map(if crate::util::ra2_launch::enabled() {
+                .map(if crate::util::ra2_launch::original_program() {
                     MovementZone::from_ra2_ini
                 } else {
                     MovementZone::from_ini

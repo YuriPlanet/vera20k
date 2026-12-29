@@ -1452,7 +1452,7 @@ fn compute_pure_infantry(
         sequences,
         movement_zone: obj.movement_zone,
         crawls: obj.crawls,
-        ra2: view.rules.ra2(),
+        prone_needs_no_crawls: view.rules.prone_needs_no_crawls(),
         fear: next_fear,
     };
     let plan = |current, request, force| {

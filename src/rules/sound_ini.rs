@@ -463,7 +463,7 @@ impl GlobalSoundReferences {
         // ReadAudioVisual66AA93..66AAC9, after the earlier AV sound reads.
         self.building_slam =
             sounds.read_rules_reference(section, "BuildingSlam", self.building_slam.take());
-        if crate::util::ra2_launch::enabled() {
+        if crate::util::ra2_launch::original_program() {
             // game.exe 645A51..645A7E retains the current fixed Voc ID on a miss.
             self.building_drop =
                 sounds.read_rules_reference(section, "BuildingDrop", self.building_drop.take());

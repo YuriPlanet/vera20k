@@ -110,7 +110,7 @@ fn verify_cncnet_recording(
 ) -> Result<i32> {
     let recording = crate::sim::replay::yrrp::Recording::read(path)?;
     // The recording's own settings choose the edition, not this launch's.
-    crate::util::ra2_launch::set(recording.settings.ra2_mode);
+    crate::util::ra2_launch::set_client_match(recording.settings.ra2_mode);
     let run = crate::headless_scenario::play_recording(retail_dir, client_dir, &recording)?;
     println!("{}", serde_json::to_string(&run)?);
     if !run.complete {

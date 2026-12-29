@@ -313,7 +313,7 @@ impl RulesPassProcessor {
             self.process_pass(pass, fixed_art, fixed_eva, primary_rules, fixed_sounds)
         });
         self.ares_reads.absorb(reads);
-        if result.is_ok() && crate::util::ra2_launch::enabled() {
+        if result.is_ok() && crate::util::ra2_launch::original_program() {
             self.derive_ra2_base_defense_values();
         }
         result

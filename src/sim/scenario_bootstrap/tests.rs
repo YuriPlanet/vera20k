@@ -1678,14 +1678,13 @@ fn scenario_prefix_runs_two_identical_house_passes_before_fill() {
     // between its two editions.
     let map_rules = IniFile::from_str("[SuperWeaponTypes]\n50=MapOne\n51=MapTwo\n");
     let (mut rules, _) = load(&map.ini);
-    let recording = RecordingRules::new(CncnetClient::V9_5_3);
-    rules.set_recording_for_test(Some(recording));
     let mut launch = launch;
-    launch.set_personal_rules(crate::rules::personal_rules::PersonalRules::for_recording(
-        recording,
-    ));
     for (ra2, more) in [(false, 11), (true, 8)] {
-        rules.set_ra2_for_test(ra2);
+        let recording = RecordingRules::new(CncnetClient::V9_5_3).with_ra2_mode(ra2);
+        rules.set_recording_for_test(Some(recording));
+        launch.set_personal_rules(crate::rules::personal_rules::PersonalRules::for_recording(
+            recording,
+        ));
         let (_, receipt) = load(&map_rules);
         let early = receipt.pre_reset().event_count() as u32;
         let first_super_count = receipt.pre_reset().allocated_super_weapon_type_count() as u32;

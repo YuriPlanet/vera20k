@@ -592,13 +592,15 @@ pub(crate) fn init_capture_manager(
     let weapon = rules.weapon(weapon_name)?;
     let warhead = rules.weapon_warhead(weapon)?;
     warhead.mind_control.then(|| {
-        if rules.ra2() {
+        if rules.mind_controllers_hold_one() {
             // Original RA2 reads MindControl.Damage only as the "considered
             // offensive" flag (rules.ini Damage=10); link capacity is
             // hardcoded 1 for both MindControl and SuperMindControl. Only YR
             // reinterpreted Damage as the number of links (rulesmd.ini=1).
-            // Always one link on the RA2 profile, never infinite.
-            CaptureManagerState::constructed(1, false)
+            // Always one link there, never infinite. The CnCNet client's RA2
+            // mode writes the one link into gamemd, which keeps the weapon's
+            // `InfiniteMindControl=`.
+            CaptureManagerState::constructed(1, !rules.ra2() && weapon.infinite_mind_control)
         } else {
             CaptureManagerState::constructed(weapon.damage, weapon.infinite_mind_control)
         }

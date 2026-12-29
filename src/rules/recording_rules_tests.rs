@@ -63,6 +63,70 @@ fn a_match_carries_its_recording_into_a_save_and_not_into_the_next_match() {
     assert_ne!(digests[0], digests[1], "the client is part of the digest");
 }
 
+/// The client's Red Alert 2 mode is Yuri's Revenge's program with four
+/// behaviours the client takes from Red Alert 2, so nothing else of RA2 Mode
+/// plays. A save carries the mode.
+#[test]
+fn a_recorded_red_alert_2_match_plays_in_yuris_revenges_program() {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::util::ra2_launch;
+
+    const MAP: &str = "[General]\nTiberiumLongScan=32\nTiberiumShortScan=6\n\
+        WarpIn=YRWARP\nHarvestersPerRefinery=7\n[AudioVisual]\nWarpIn=RA2WARP\n\
+        [AI]\nTiberiumFarScan=48\nTiberiumNearScan=5\n\
+        [VehicleTypes]\n0=TANK\n[TANK]\nStrength=1\nMovementZone=CrusherAll\n\
+        [BuildingTypes]\n0=FLAK\n[FLAK]\nStrength=1\nAntiAirValue=9\n";
+    let answers = |rules: &RuleSet| {
+        [
+            rules.ra2(),
+            rules.prone_needs_no_crawls(),
+            rules.mind_controllers_hold_one(),
+            rules.purifiers_need_full_power(),
+            rules.sensor_arrays_reveal_disguises(),
+        ]
+    };
+    let scans = |rules: &RuleSet| [rules.tiberium_long_scan(), rules.tiberium_short_scan()];
+    let zone = |rules: &RuleSet| rules.object("TANK").unwrap().movement_zone;
+    let read = |rules: &RuleSet| {
+        (
+            rules.general.warp_in.name.clone(),
+            rules.ra2_harvesters_per_refinery,
+            rules.object("FLAK").unwrap().anti_air_value,
+        )
+    };
+
+    ra2_launch::set_override(true);
+    let original = play(&mut owner(PersonalRules::default()), MAP).unwrap();
+    assert_eq!(answers(&original), [true, true, true, false, false]);
+    assert_eq!(scans(&original), [48 * 256, 5 * 256]);
+    assert_eq!(zone(&original), MovementZone::Invalid);
+    assert_eq!(read(&original), ("RA2WARP".into(), 7, 0));
+
+    for ra2_mode in [false, true] {
+        ra2_launch::set_override(false);
+        if ra2_mode {
+            ra2_launch::set_client_override();
+        }
+        let recording = RecordingRules::new(CncnetClient::V9_5_4).with_ra2_mode(ra2_mode);
+        let mut owner = owner(PersonalRules::for_recording(recording));
+        let rules = play(&mut owner, MAP).unwrap();
+        let saved = save_codec::serialize(owner.saved_scenario_rules().unwrap()).unwrap();
+        let saved: ProcessedRulesLayers = save_codec::deserialize(&saved).unwrap();
+        let restored = owner.project_saved_scenario_rules(&saved).unwrap();
+        for rules in [&rules, &restored] {
+            assert_eq!(rules.recording(), Some(recording));
+            let ra2 = ra2_mode;
+            assert_eq!(answers(rules), [false, ra2, ra2, ra2, ra2]);
+            assert_eq!(scans(rules), [32 * 256, 6 * 256]);
+            assert_eq!(zone(rules), MovementZone::CrusherAll);
+            assert_eq!(read(rules), ("YRWARP".into(), 2, 9));
+            let opening = if ra2_mode { 8 } else { 11 };
+            assert_eq!(rules.client_opening_ids(), Some(opening));
+        }
+    }
+    ra2_launch::clear_override();
+}
+
 /// Every replay, room and save made before recordings holds these bytes.
 #[test]
 fn an_ordinary_match_reads_and_digests_as_before() {
@@ -115,7 +179,16 @@ fn a_damaged_recording_section_is_refused() {
         saved(&good).unwrap(),
         Some(RecordingRules::new(CncnetClient::V9_5_3))
     );
-    for bad in ["Client=9.5.5\n", "Client=9.5.3\nOther=1\n"] {
+    assert_eq!(
+        saved(&format!("{good}RA2Mode=yes\n")).unwrap(),
+        Some(RecordingRules::new(CncnetClient::V9_5_3).with_ra2_mode(true))
+    );
+    for bad in [
+        "Client=9.5.5\n",
+        "Client=9.5.3\nOther=1\n",
+        "Client=9.5.3\nRA2Mode=no\n",
+        "RA2Mode=yes\n",
+    ] {
         let text = format!("[{SECTION}]\n{bad}");
         assert!(saved(&text).is_err(), "{text}");
     }

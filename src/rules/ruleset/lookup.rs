@@ -1845,7 +1845,8 @@ impl RuleSet {
     /// VERA: whether this game plays RA2 Mode (docs/en/ra2-mode.md): original
     /// Red Alert 2's rules where they differ from Yuri's Revenge. Sim and
     /// rules read this one answer; app, asset and INI-root code read the
-    /// launch's choice (`util::ra2_launch`) it comes from.
+    /// launch's choice (`util::ra2_launch`) it comes from. A recording of a
+    /// CnCNet client's Red Alert 2 mode says no: that mode is gamemd.exe.
     #[inline]
     pub fn ra2(&self) -> bool {
         self.ra2

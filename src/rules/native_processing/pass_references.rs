@@ -171,7 +171,7 @@ impl RulesPassProcessor {
         // case continue with an empty General view so the AV keys still read;
         // all General reads return their retained defaults. YR and ordinary
         // RA2 data (which have a General section) take the unchanged path.
-        let section = if crate::util::ra2_launch::enabled()
+        let section = if crate::util::ra2_launch::original_program()
             && pass.section("General").is_none()
             && pass.section("AudioVisual").is_some()
         {
@@ -362,7 +362,7 @@ impl RulesPassProcessor {
             "WeatherConBolts",
             "WeatherConClouds",
         ];
-        let ra2_av = crate::util::ra2_launch::enabled()
+        let ra2_av = crate::util::ra2_launch::original_program()
             .then(|| pass.section("AudioVisual"))
             .flatten();
         // RA2 reads the moved keys from [AudioVisual]; absent there, fall back

@@ -268,7 +268,7 @@ impl ObjectImageState {
         // image, leaving the constructor's earlier numeric bounds in place.
         let blank_ra2_anim = kind == ObjectImageKind::Animation
             && self.image.is_empty()
-            && crate::util::ra2_launch::enabled();
+            && crate::util::ra2_launch::original_program();
         if !self.voxel && (kind != ObjectImageKind::Animation || blank_ra2_anim) {
             self.load_unowned_shp(kind, theater, art);
         }

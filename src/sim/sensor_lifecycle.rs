@@ -473,6 +473,9 @@ pub(crate) fn add_building_sensor_circles_at_opening(
                 registry,
             );
         }
+        if rules.sensor_arrays_reveal_disguises() {
+            return;
+        }
         None
     } else {
         sight
@@ -612,6 +615,9 @@ pub(crate) fn remove_building_sensor_before_limbo(
                 registry,
             );
         }
+        if rules.sensor_arrays_reveal_disguises() {
+            return;
+        }
         None
     } else {
         cloak_radius
@@ -704,6 +710,9 @@ pub(crate) fn ares_sensor_array_activate(
         u16::from(sight),
         registry,
     );
+    if rules.sensor_arrays_reveal_disguises() {
+        fog.disguise_detect_add_at(owner, center, u16::from(sight));
+    }
 }
 
 /// Ares BuildingClass_SensorArrayDeactivate10016DB0 (hook4556E1), the
@@ -757,6 +766,9 @@ pub(crate) fn ares_sensor_array_deactivate(
         u16::from(sight),
         registry,
     );
+    if rules.sensor_arrays_reveal_disguises() {
+        fog.disguise_detect_remove_at(owner, center, u16::from(sight));
+    }
 }
 
 /// Ares BuildingExt::UpdateSensorArray, reached for `SensorArray=` types
@@ -1356,6 +1368,57 @@ mod tests {
         visit(&mut sim);
         sim.techno_limbo_with_rules(id, &rules);
         assert_eq!((sensor(&sim, 27), sensor(&sim, 60)), (0, 0));
+    }
+
+    /// The CnCNet client's Red Alert 2 mode adds and removes the disguise
+    /// circle with the array's own, and leaves the building's separate one
+    /// (`0x00455980`, `0x00455A80`) unused.
+    #[test]
+    fn a_recorded_red_alert_2_sensor_array_also_reveals_disguises() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        for ra2_mode in [false, true] {
+            let mut rules = rules();
+            // A smaller separate circle: x 38..=44 on the centre row.
+            rules
+                .object_mut_for_test("NAPSIS")
+                .unwrap()
+                .detect_disguise_range = 3;
+            rules.set_recording_for_test(Some(
+                crate::rules::recording_rules::RecordingRules::new(
+                    crate::rules::cncnet_client::CncnetClient::V9_5_3,
+                )
+                .with_ra2_mode(ra2_mode),
+            ));
+            let mut sim = sim_with_map_authority();
+            let id = map_placed_napsis(&mut sim, &rules);
+            let owner = sim.substrate.entities.get(id).unwrap().owner();
+            let row = 41 * usize::from(sim.fog.width());
+            // At the edge of the array's circle and inside both.
+            let disguise = |sim: &Simulation| {
+                sim.fog
+                    .disguise_detect_by_house()
+                    .get(&owner)
+                    .map_or([0; 2], |cells| [cells[row + 27], cells[row + 41]])
+            };
+            assert_eq!(disguise(&sim), if ra2_mode { [1, 1] } else { [0, 1] });
+            for online in [false, true] {
+                sim.substrate
+                    .entities
+                    .get_mut(id)
+                    .unwrap()
+                    .set_building_online_for_test(online);
+                sim.object_ai_visit_one(
+                    id,
+                    Some(&rules),
+                    &mut crate::sim::world::ObjectAiCtx::default(),
+                );
+                if ra2_mode {
+                    assert_eq!(disguise(&sim), [i16::from(online); 2]);
+                }
+            }
+            sim.techno_limbo_with_rules(id, &rules);
+            assert_eq!(disguise(&sim), [0, 0]);
+        }
     }
 
     #[test]

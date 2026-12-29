@@ -633,9 +633,10 @@ fn can_leave_action(
     current: i32,
     requested: i32,
     crawls: bool,
-    ra2: bool,
+    prone_needs_no_crawls: bool,
 ) -> bool {
-    !(current == DO_PARADROP && actor.is_falling_down()) && (requested != DO_DOWN || crawls || ra2)
+    !(current == DO_PARADROP && actor.is_falling_down())
+        && (requested != DO_DOWN || crawls || prone_needs_no_crawls)
 }
 
 fn resolved_action(
@@ -672,7 +673,7 @@ pub(crate) struct ActionInput<'a> {
     pub sequences: Option<&'a crate::rules::animation_sequence::SequenceSet>,
     pub movement_zone: MovementZone,
     pub crawls: bool,
-    pub ra2: bool,
+    pub prone_needs_no_crawls: bool,
     pub fear: u16,
 }
 
@@ -689,7 +690,13 @@ impl ActionInput<'_> {
         }
         action_record(requested)?;
         if sequence_frames(self.sequences, requested) == 0
-            || !can_leave_action(self.actor, current, requested, self.crawls, self.ra2)
+            || !can_leave_action(
+                self.actor,
+                current,
+                requested,
+                self.crawls,
+                self.prone_needs_no_crawls,
+            )
         {
             return Some(None);
         }
@@ -748,7 +755,7 @@ pub(crate) fn forced_do_action_refused(
         sequences,
         movement_zone,
         crawls,
-        ra2,
+        prone_needs_no_crawls: ra2,
         fear,
     }
     .choice(current, requested, true, high_flying)
@@ -846,7 +853,13 @@ pub(super) fn apply_infantry_do_action(
         .ok_or("Do_Action requires Infantry Doing")?
         .doing();
     let on_bridge = status.on_bridge();
-    if !can_leave_action(actor, current, requested, facts.crawls, rules.ra2()) {
+    if !can_leave_action(
+        actor,
+        current,
+        requested,
+        facts.crawls,
+        rules.prone_needs_no_crawls(),
+    ) {
         return Ok(false);
     }
     let mut requested = if requested == DO_WALK

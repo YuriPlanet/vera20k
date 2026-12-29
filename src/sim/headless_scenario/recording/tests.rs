@@ -53,6 +53,18 @@ fn recording() -> Recording {
     }
 }
 
+/// The mode is part of the match's rules; the lobby's choice is not enough.
+#[test]
+fn a_recorded_red_alert_2_match_keeps_its_mode_in_the_rules() {
+    for ra2_mode in [false, true] {
+        let mut recording = recording();
+        recording.settings.ra2_mode = ra2_mode;
+        let launch = launch(&recording).unwrap();
+        let rules = launch.personal_rules().unwrap().recording().unwrap();
+        assert_eq!(rules.ra2_mode(), ra2_mode);
+    }
+}
+
 #[test]
 fn the_recorded_settings_start_the_match() {
     let mut recording = recording();

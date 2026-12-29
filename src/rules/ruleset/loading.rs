@@ -136,7 +136,7 @@ impl RuleSet {
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
-        rules.apply_ra2(crate::util::ra2_launch::enabled());
+        rules.apply_ra2(crate::util::ra2_launch::original_program());
         Ok(rules)
     }
 
@@ -320,7 +320,7 @@ impl RuleSet {
         // Original RA2 reads no `Anti*Value=` key: each BuildingType holds
         // what `0x0045EAA0` derived over the Rules passes (0 for every type
         // it never reached).
-        if crate::util::ra2_launch::enabled() {
+        if crate::util::ra2_launch::original_program() {
             for (name, values) in processed.ra2_base_defense_states() {
                 if let Some(handle) = self.object_handle_by_id(ObjectCategory::Building, name) {
                     let object = &mut self.object_list[handle.0 as usize];
@@ -1674,7 +1674,7 @@ impl RuleSet {
         // ReadGeneral reads one int (`0x0064B08D..0x0064B0A6`) into
         // RulesClass+0x1414 (constructor 2), where gamemd reads a difficulty
         // list. Read in RA2 Mode only.
-        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::enabled() {
+        let ra2_harvesters_per_refinery = if crate::util::ra2_launch::original_program() {
             ini.section_or_empty("General")
                 .read_int("HarvestersPerRefinery", 2)
         } else {
@@ -1702,7 +1702,7 @@ impl RuleSet {
         // substitutes the native hardcoded values; YR data always carries the
         // keys, so the YR path is untouched.
         let (ai_slave_miner_number, ai_extra_refineries, third_base_defense_counts) =
-            if crate::util::ra2_launch::enabled() {
+            if crate::util::ra2_launch::original_program() {
                 (
                     if ai_slave_miner_number.is_empty() {
                         vec![4, 3, 2]
