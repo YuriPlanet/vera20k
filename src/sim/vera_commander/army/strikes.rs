@@ -425,7 +425,7 @@ fn strike_by_ways(
     let ready: Vec<&Own> = strike
         .iter()
         .copied()
-        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .filter(|unit| unit.ammo_full && !unit.airborne && !orders.held(unit.id))
         .collect();
     let below_quota = |count: usize| {
         if tuning.group_forces {

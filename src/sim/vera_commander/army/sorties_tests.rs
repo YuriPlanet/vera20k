@@ -954,8 +954,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
         air_routes: true,
         ..Default::default()
     };
-    let decide = |view: &View| {
-        let mut s = ArmyState::default();
+    let run = |view: &View, mut s: ArmyState| {
         let mut o = Orders::new(view.owner, 300, 300);
         let mem = Memory::default();
         tactics::manage_spies(
@@ -986,7 +985,7 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
             Some(&danger),
             &mut vec![],
         );
-        (
+        let result = (
             request,
             s.orders.get(&1).map(|x| x.target),
             o.groups()
@@ -999,11 +998,20 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
                     } => Some(target_building_id),
                     _ => None,
                 }),
-        )
+        );
+        (result,s)
     };
+    let decide=|v:&View|run(v,ArmyState::default()).0;
     assert_eq!(decide(&v), (true, Some(51), None));
     v.own[1].cell = (13, 30);
-    assert!(!decide(&v).0);
+    let (first,s)=run(&v,ArmyState::default());
+    assert_eq!(first,(false,None,None));
+    let post=s.orders[&2].target;
+    v.own[0].ammo_full=false;
+    v.frame+=30;
+    let (_,s)=run(&v,s);
+    assert_eq!(s.orders[&2].target,post);
+    v.own[0].ammo_full=true;
     v.own[1].cell = (22, 30);
     v.own[0].ammo_full = false;
     assert!(!decide(&v).0);

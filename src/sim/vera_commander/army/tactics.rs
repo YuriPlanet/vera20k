@@ -1284,8 +1284,7 @@ pub(super) fn manage_spies(
     if spies.is_empty() {
         return;
     }
-    let target_clearance = if tuning.next_gen { DETECTOR_AVOID_CELLS } else { DETECTOR_TARGET_CELLS };
-    let detectors: Vec<(u16, u16)> = view
+    let detectors: Vec<_> = view
         .seen
         .iter()
         .chain(view.formation_members().filter(|_| tuning.next_gen))
@@ -1294,7 +1293,7 @@ pub(super) fn manage_spies(
                 .get(enemy.type_id)
                 .is_some_and(|p| p.detect_disguise)
         })
-        .map(|enemy| enemy.cell)
+        .map(|enemy| (enemy.cell, if tuning.next_gen {patrol_range(sim,rules,enemy)} else {DETECTOR_TARGET_CELLS}))
         .collect();
     let enemy_has_powered_defenses = enemy_buildings.iter().any(|&(_, _, type_id)| {
         profiles
@@ -1350,7 +1349,7 @@ pub(super) fn manage_spies(
             {
                 continue;
             }
-            let blocked = detectors.iter().any(|&dog| {
+            let blocked = detectors.iter().any(|&(dog, target_clearance)| {
                 distance_sq(dog,cell) <= target_clearance * target_clearance
             });
             if tuning.next_gen && view.enemies.iter().any(|&owner|
@@ -1432,9 +1431,13 @@ pub(super) fn manage_spies(
                 if unit_reaches(sim, profiles, spy, stage, 0)
                     && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|t|
                         t.crusher && !t.naval && !t.flies && distance_to_way_sq(e.cell, spy.cell, stage) <= 9))
-                    && detectors.iter().all(|&d|
-                        distance_to_way_sq(d, spy.cell, stage) > DETECTOR_AVOID_CELLS.pow(2))
+                    && detectors.iter().all(|&(d,r)|
+                        distance_to_way_sq(d, spy.cell, stage) > r.pow(2))
                 {
+                    // Keep the one safe aircraft for the final approach.
+                    if distance <= scan + 12 {
+                        orders.hold(pilot);
+                    }
                     orders.move_to_exact(state, spy, stage);
                     continue;
                 }
@@ -1447,6 +1450,18 @@ pub(super) fn manage_spies(
                 orders.hold(spy.id);
                 continue;
             }
+        }
+        // An aircraft may finish an unrelated flight during a long walk.
+        // Keep making progress to the same safe post instead of turning home.
+        if let Some((_, guard, _)) = guarded && best.is_none()
+            && let Some(last) = state.orders.get(&spy.id)
+            && last.kind == MOVE && frame.saturating_sub(last.frame) < 600
+        {
+            let post=decode_cell_key(last.target);
+            let radius=patrol_range(sim,rules,guard);
+            if distance_sq(guard.cell,post) <= (radius+5).pow(2)
+                && detectors.iter().all(|&(d,r)| distance_to_way_sq(d,spy.cell,post)>r.pow(2))
+            { continue; }
         }
         let Some((_, target_id, target_cell, target_type)) = best else {
             if distance_sq(spy.cell, state.rally) > 6 * 6 {
@@ -1463,7 +1478,7 @@ pub(super) fn manage_spies(
         }
 
         // Step 3: Route around visible detectors (dogs / psychic sensors) en route.
-        if !tuning.next_gen && let Some(&dog) = detectors.iter().find(|&&dog| {
+        if !tuning.next_gen && let Some(&(dog,_)) = detectors.iter().find(|&&(dog,_)| {
             distance_sq(dog, spy.cell) <= DETECTOR_AVOID_CELLS * DETECTOR_AVOID_CELLS
                 || distance_to_way_sq(dog, spy.cell, target_cell)
                     <= DETECTOR_AVOID_CELLS * DETECTOR_AVOID_CELLS
@@ -1620,9 +1635,9 @@ pub(super) fn friendly_infantry_in_3x3(
 }
 
 // Recheck the next leg each think. A disguised spy is still crushable.
-fn bypass_traffic(from:(u16,u16),goal:(u16,u16),cars:&[(u16,u16)],dogs:&[(u16,u16)],reachable:impl Fn((u16,u16))->bool)->Option<(u16,u16)>{
+fn bypass_traffic(from:(u16,u16),goal:(u16,u16),cars:&[(u16,u16)],dogs:&[((u16,u16),i32)],reachable:impl Fn((u16,u16))->bool)->Option<(u16,u16)>{
     let next=toward(from,goal,14);
-    if !dogs.iter().any(|&d|distance_to_way_sq(d,from,next)<=DETECTOR_AVOID_CELLS.pow(2)) && !cars.iter().any(|&c|distance_to_way_sq(c,from,next)<=9 && distance_sq(c,goal)<distance_sq(from,goal)+10){
+    if !dogs.iter().any(|&(d,r)|distance_to_way_sq(d,from,next)<=r.pow(2)) && !cars.iter().any(|&c|distance_to_way_sq(c,from,next)<=9 && distance_sq(c,goal)<distance_sq(from,goal)+10){
         return None;
     }
     let mut best=None;
@@ -1630,7 +1645,7 @@ fn bypass_traffic(from:(u16,u16),goal:(u16,u16),cars:&[(u16,u16)],dogs:&[(u16,u1
         for offset in [-5,5,-8,8] {
             let cell=sideways(toward(from,goal,advance),from,goal,offset);
             if cars.iter().any(|&c|distance_sq(c,cell)<=9 || distance_to_way_sq(c,from,cell)<distance_sq(c,from).min(9))
-                || dogs.iter().any(|&d|distance_to_way_sq(d,from,cell)<distance_sq(d,from).min((DETECTOR_AVOID_CELLS+1).pow(2)) || distance_sq(d,cell)<=DETECTOR_AVOID_CELLS.pow(2))
+                || dogs.iter().any(|&(d,r)|distance_to_way_sq(d,from,cell)<distance_sq(d,from).min((r+1).pow(2)) || distance_sq(d,cell)<=r.pow(2))
                 || !reachable(cell){continue;}
             let key=(distance_sq(cell,goal),cell);
             if best.is_none_or(|prior|key<prior){best=Some(key);}
@@ -1645,7 +1660,7 @@ fn spy_skirts_traffic_without_approaching_a_dog(){
     let from=(10,20);
     let goal=(42,20);
     let cars=[(17,20)];
-    let side=bypass_traffic(from,goal,&cars,&[(17,12)],|_|true).unwrap();
+    let side=bypass_traffic(from,goal,&cars,&[((17,12),9)],|_|true).unwrap();
     assert!(side.1>20);
     assert!(distance_to_way_sq(cars[0],from,side)>=9);
     assert_eq!(bypass_traffic(from,goal,&[],&[],|_|true),None);
