@@ -449,15 +449,25 @@ coordinator keeps what it already sealed for after it. The coordinator sends the
 resume at once, moves its start later by the time the match stood plus the
 slowest link's round trip, and every FRAME packet carries that start. A follower
 takes it with the resume, exactly, where it otherwise only slews. The resume
-marker names the frame the match stopped at and precedes the next one. Each
-relay appends it when the clock runs again, at that frame's due time, even
-while another relay is out of reach and no later frame can merge: its players
-then see a match that stands still, which they can leave, and not a pause. A
-player who leaves during a pause departs in the stream after it, but the
-playing masks keep the other relays from calling them silent. Once those masks
-show nobody left, the coordinator resumes by itself, so the stream ends. The
-relay left in a two-relay match that lost the other for 10 minutes decides for
-its own players from then on.
+marker names the frame the match stopped at and precedes the next one. Games
+time every later frame from it, so it has to come as late as the turns after
+it: each relay appends it half its slowest link's round trip and 20 ms after
+that frame's due time, and holds turns the others had sealed before the pause
+as long after theirs. It does not wait for a frame, which none can merge while
+another relay is out of reach: the players then see a match that stands still,
+which they can leave, and not a pause. A player who leaves during a pause
+departs in the stream after it, but every relay's statuses drop them once the
+playing masks do. Once those masks show nobody left, the coordinator resumes by
+itself, so the stream ends. The relay left in a two-relay match that lost the
+other for 10 minutes decides for its own players from then on.
+
+The coordinator starts no pause and changes no speed while it has had no round
+trip with another relay for a second. That relay would seal on past the stop
+until the link is back, and its players' orders would wait as long after the
+resume. Players on a follower that loses the coordinator during a pause cannot
+resume. Games from this version on show Reconnecting after five seconds
+without an answer, so they can leave; an older game stays paused until the link
+is back, or in a two-relay match until the coordinator is given up.
 
 An older relay sends no kind 6 and could not read these batches. With one in the
 match the coordinator therefore sends none, and nobody pauses it or changes its

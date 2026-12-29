@@ -258,6 +258,9 @@ struct Link {
     heard_started: Option<u64>,
     // Their latest send time and when it arrived, echoed for clock samples.
     echo: Option<(u64, u64)>,
+    // The latest of our send times it echoed: until then it heard this relay,
+    // and this relay has heard so.
+    echoed_ms: u64,
     // (round trip, their clock minus ours), best sample wins.
     samples: Vec<(u64, i64)>,
     next_sample: usize,
@@ -368,6 +371,7 @@ impl Federation {
                 start_at: 0,
                 heard_started: None,
                 echo: None,
+                echoed_ms: 0,
                 samples: Vec::with_capacity(CLOCK_SAMPLES),
                 next_sample: 0,
                 last_sent: None,
@@ -1089,6 +1093,7 @@ impl Federation {
         let sent_ms = read_u64(payload, 13)?;
         let echo_ms = read_u64(payload, 21)?;
         if echo_ms != 0 && echo_ms <= now_ms {
+            link.echoed_ms = link.echoed_ms.max(echo_ms);
             let hold = u64::from(read_u32(payload, 29)?);
             let rtt = (now_ms - echo_ms).saturating_sub(hold);
             // Their clock minus ours, from the midpoints of both legs.
@@ -1134,14 +1139,16 @@ impl Federation {
                 if source == CONTROL_SOURCE
                     && matches!(batch_id, SPEED_BATCH | PAUSE_BATCH | RESUME_BATCH)
                 {
-                    ordering.accept_control(frame, batch_id, opaque, start);
+                    ordering.accept_control(self, frame, batch_id, opaque, start);
                 } else {
                     ordering.accept_remote(frame, source, batch_id, opaque);
                 }
             }
         }
-        link.inbox_next = link.inbox_next.max(first + entries.len() as u64);
-        link.sealed = link.sealed.max(sealed);
+        if let Some(link) = self.links.get_mut(position) {
+            link.inbox_next = link.inbox_next.max(first + entries.len() as u64);
+            link.sealed = link.sealed.max(sealed);
+        }
         Ok(())
     }
 }

@@ -25,6 +25,8 @@ struct Linked {
     // each other.
     jitter: u64,
     seed: u32,
+    // This much more delay on the last relay's links.
+    far: u64,
     now: u64,
 }
 
@@ -68,6 +70,7 @@ impl Linked {
             loses: Box::new(loses),
             jitter: 0,
             seed: 0x9e37_79b9,
+            far: 0,
             now: 0,
         };
         for (relay, key) in keys.iter().enumerate() {
@@ -132,7 +135,10 @@ impl Linked {
             if let Some(to) = to
                 && !(self.loses)(from, to, &datagram.bytes)
             {
-                let late = u64::from(random(&mut self.seed)) % (self.jitter + 1);
+                let mut late = u64::from(random(&mut self.seed)) % (self.jitter + 1);
+                if from.max(to) == self.relays.len() - 1 {
+                    late += self.far;
+                }
                 self.wire
                     .push((self.now + DELAY_MS + late, from, to, datagram.bytes));
             }
@@ -522,10 +528,10 @@ fn every_relay_stops_and_resumes_at_one_frame() {
         heads.iter().all(|&head| head <= stop + 3),
         "no frame makes up for the pause: {heads:?} after {stop}"
     );
-    // The pause ends as the clock runs again; a frame merges one way later.
+    // The marker came as late as every turn after it, so a second's follow.
     game.run(1000);
     for head in game.heads() {
-        assert!((38..=42).contains(&(head - stop)), "{} frames", head - stop);
+        assert!((42..=46).contains(&(head - stop)), "{} frames", head - stop);
     }
     for relay in 0..3 {
         assert_eq!(
@@ -926,6 +932,7 @@ fn a_player_who_left_during_a_pause_is_not_called_silent() {
     let room = &game.relays[0].rooms[&ROOM];
     let ordering = room.ordering.as_ref().unwrap();
     assert_eq!(ordering.active, 3, "the departure has not merged");
+    assert_eq!(ordering.present(), 1, "its status drops them at once");
     assert_eq!(
         ordering.silent_sources(room.federation.as_ref(), game.clock(0)),
         0
@@ -1014,4 +1021,81 @@ fn a_pause_follows_a_scheduled_rate_and_keeps_turns_sealed_past_it() {
     }
     game.assert_one_stream();
     game.assert_one_timeline();
+}
+
+/// A game times every frame from the resume's marker, or from the earliest
+/// turn since, and released ones never later than that. So no turn may come
+/// late against those before it, on any relay, whatever the links' delays and
+/// the turns a relay sealed before it heard of the pause.
+#[test]
+fn turns_arrive_evenly_after_a_resume_on_every_relay() {
+    for (relays, asker, far) in [(2, 0, 0), (2, 1, 0), (3, 0, 90), (3, 2, 90)] {
+        let mut game = Linked::supporting(relays);
+        game.far = far;
+        // Until no clock sample is older than the delay.
+        game.run(4000);
+        game.pause_answered(asker, 1, 0, true);
+        game.until(1000, |game| game.all(|room| room.paused_at.is_some()));
+        game.run(500);
+        let stop = game.room(0).head;
+        assert!((1..relays).any(|relay| game.room(relay).sealed > stop));
+        game.pause(asker, 2, 1, false);
+        let mut heads = game.heads();
+        let mut origins = vec![None; relays];
+        for _ in 0..2000 {
+            game.step(1);
+            for relay in 0..relays {
+                let room = game.room(relay);
+                if room.paused_at.is_some() {
+                    continue;
+                }
+                let Some(origin) = origins[relay] else {
+                    assert_eq!(room.head, stop, "the marker comes first");
+                    origins[relay] = Some(game.now);
+                    continue;
+                };
+                if room.head == heads[relay] {
+                    continue;
+                }
+                heads[relay] = room.head;
+                let played = u64::from(room.head - stop) * 1000 / u64::from(room.pace.rate);
+                let late = game.now.saturating_sub(origin + played);
+                assert!(late <= 5, "relay {relay}: {} is {late} ms late", room.head);
+                origins[relay] = Some(origin.min(game.now - played));
+            }
+        }
+        assert!(heads.iter().all(|&head| head > stop + 40), "{heads:?}");
+        game.assert_one_stream();
+        game.assert_one_timeline();
+    }
+}
+
+/// A relay out of reach, or one that hears nothing, would seal on past a stop
+/// for as long as its link is down. Nobody pauses or changes speed until it is
+/// back.
+#[test]
+fn nobody_pauses_or_changes_speed_while_a_relay_is_out_of_reach() {
+    for deaf in [false, true] {
+        let (cut, lost) = shared();
+        let mut game = Linked::losing(2, move |from, _, _| lost.get() == 1 && (from == 0 || !deaf));
+        game.probe_all();
+        cut.set(1);
+        game.run(LINK_QUIET_MS + 200);
+        assert_eq!(game.pause_answered(0, 1, 0, true).epoch, 0);
+        assert_eq!(
+            game.speed_answered(0, 1, 30),
+            Some(SpeedRefusal::Unavailable)
+        );
+        cut.set(0);
+        game.run(1000);
+        assert_eq!(game.pause_answered(0, 2, 0, true).epoch, 1);
+        game.until(1000, |game| game.all(|room| room.paused_at.is_some()));
+        let heads = game.heads();
+        assert_eq!(heads[0], heads[1]);
+        assert!(game.room(1).sealed <= heads[0] + 6);
+        for relay in 0..2 {
+            assert!(game.rates(relay, SPEED_EVENT).is_empty());
+        }
+        game.assert_one_stream();
+    }
 }

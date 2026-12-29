@@ -1973,7 +1973,14 @@ impl OrderingRoom {
     /// varint][next_seq varint][active_sources u32][tick_hz u16]
     /// [start_delay_ms varint][started u8]` (compaction spec §7.3).
     fn status(&self, now_ms: u64) -> Vec<u8> {
-        self.status_of(self.head, self.next_seq, self.active, now_ms)
+        self.status_of(self.head, self.next_seq, self.present(), now_ms)
+    }
+
+    /// The active sources but for those whose own relay reports that they
+    /// left. Their departure is still on its way through the stream, during a
+    /// pause until it ends; a single relay's status drops them at once too.
+    fn present(&self) -> u32 {
+        self.active & !self.controls.gone()
     }
 
     /// `status` with the stream ending at `head` and `next_seq`, `active`
@@ -2376,7 +2383,7 @@ impl OrderingRoom {
         let mut payload = vec![PAUSE_STATUS_EVENT];
         let supported = self.supported_pause_sources(federation);
         payload.extend_from_slice(&supported.to_le_bytes());
-        payload.extend_from_slice(&self.active.to_le_bytes());
+        payload.extend_from_slice(&self.present().to_le_bytes());
         let id = if federation.is_some() {
             self.told_pause(source)
         } else {
@@ -2488,7 +2495,7 @@ impl OrderingRoom {
         let mut payload = vec![SPEED_STATUS_EVENT];
         let supported = self.supported_speed_sources(federation);
         payload.extend_from_slice(&supported.to_le_bytes());
-        payload.extend_from_slice(&self.active.to_le_bytes());
+        payload.extend_from_slice(&self.present().to_le_bytes());
         let (id, refused) = if federation.is_some() {
             self.told_speed(source)
         } else {
@@ -2804,8 +2811,7 @@ impl OrderingRoom {
 
     /// VERA: active sources not heard from for `SILENT_NOTICE_MS` since the
     /// start, of those whose silence this relay knows: its own, and those of
-    /// federated relays that report their players' (README "Silence"). One who
-    /// left another relay during a pause is still active here until it ends.
+    /// federated relays that report their players' (README "Silence").
     pub(super) fn silent_sources(
         &self,
         federation: Option<&federation::Federation>,
@@ -2814,13 +2820,10 @@ impl OrderingRoom {
         if self.starts_at.is_none_or(|start| start > now_ms) {
             return 0;
         }
-        let known = self.local
-            | federation.map_or(0, |federation| {
-                federation.reporting_silence() & federation.playing()
-            });
+        let known = self.local | federation.map_or(0, |federation| federation.reporting_silence());
         (0..MAX_PEERS)
             .filter(|&source| {
-                self.active & known & (1 << source) != 0
+                self.present() & known & (1 << source) != 0
                     && now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms)
                         >= SILENT_NOTICE_MS
             })
@@ -3084,14 +3087,14 @@ impl OrderingRoom {
         // Frames are sealed a turn at a time, in whole turns from the anchor,
         // so every federated relay seals the same turns. The final frame
         // closes the match whatever its turn.
-        let elapsed = now_ms
-            .saturating_sub(anchor_ms)
-            .saturating_mul(u64::from(self.pace.rate))
-            / 1000;
+        let rate = u64::from(self.pace.rate);
         let turn = u64::from(turn_frames(self.pace.rate));
-        let target = (u64::from(anchor) + elapsed / turn * turn)
-            .min(MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz))
-            as u32;
+        let last = MAX_MATCH_SECONDS * u64::from(self.certificate.tick_hz);
+        let due_by = |at: u64| {
+            let elapsed = at.saturating_sub(anchor_ms).saturating_mul(rate) / 1000;
+            (u64::from(anchor) + elapsed / turn * turn).min(last) as u32
+        };
+        let target = due_by(now_ms);
         // Frames past a scheduled change wait for its rate.
         let target = self
             .pace
@@ -3124,7 +3127,7 @@ impl OrderingRoom {
         };
         // A federated relay contributes its own sources' entries as it seals
         // each frame, and merges only what every relay has sealed.
-        let target = if let Some(federation) = federation {
+        let (target, resumes) = if let Some(federation) = federation {
             while self.sealed < target {
                 self.sealed += 1;
                 for entry in self.pending.get(&self.sealed).into_iter().flatten() {
@@ -3146,10 +3149,16 @@ impl OrderingRoom {
                 }
             }
             // A relay ahead of the coordinator may have sealed past the stop.
-            federation.merged_through(self.sealed).min(stop)
+            let merged = federation.merged_through(self.sealed).min(stop);
+            self.controls.release(merged, |late| {
+                now_ms
+                    .checked_sub(late)
+                    .filter(|at| *at >= anchor_ms)
+                    .map_or(0, due_by)
+            })
         } else {
             self.sealed = self.sealed.max(target);
-            self.sealed
+            (self.sealed, false)
         };
         while self.head < target {
             // In-memory protocol fixtures may trim old empty prefixes. A real
@@ -3263,10 +3272,10 @@ impl OrderingRoom {
                 }
             }
         }
-        // The marker does not wait for its frame once the clock runs again:
-        // with another relay out of reach that frame never merges, and the
-        // players would be held in a pause they can neither end nor leave.
-        if federated && self.frame_due_ms(self.head) <= now_ms && !self.merge_resume(now_ms) {
+        // The marker does not wait for the next frame to merge: with another
+        // relay out of reach none does, and the players would be held in a
+        // pause they can neither end nor leave.
+        if resumes && !self.merge_resume(now_ms) {
             return;
         }
         // A federated match's coordinator decides its rate from every
@@ -3363,7 +3372,7 @@ impl OrderingRoom {
     fn push_status_state(&self, now_ms: u64) -> (bool, u32) {
         (
             self.starts_at.is_some_and(|start| start <= now_ms),
-            self.active,
+            self.present(),
         )
     }
 

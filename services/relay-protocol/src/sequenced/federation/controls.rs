@@ -17,6 +17,13 @@ const ASK_MS: u64 = 100;
 // A relay that sent this many FRAME packets, seconds of them, and no report is
 // an older one. One not heard at all may only be out of reach.
 const OLDER_RELAY_FRAMES: u32 = 200;
+// With a link this long without a round trip, the relay behind it may not hear
+// of a stop for as long as the link stays down, and seals on past it. Its
+// players' orders would wait that long after the resume.
+const LINK_QUIET_MS: u64 = 1_000;
+// Turns come this much later than the fastest seen, at most, as a rule. Too
+// much costs nothing: games follow a turn that comes early.
+const TURN_SPREAD_MS: u64 = 20;
 /// The largest CONTROLS payload that fits one link datagram.
 const CONTROLS_CAPACITY: usize = MAX_DATAGRAM - LINK_HEADER - MAC_LEN;
 const PAUSE_ASK: u8 = 0;
@@ -83,11 +90,26 @@ struct Stop {
     source: u8,
 }
 
+/// A resume whose first turns do not merge the moment they could. Each turn
+/// comes from the slowest link's relay, that late, and games time every frame
+/// from the marker. One that came with the clock, or turns that relay had
+/// sealed before it heard of the pause, would leave every later turn late.
+#[derive(Clone, Copy)]
+struct Resumed {
+    stop: u32,
+    // The last frame another relay had sealed.
+    sealed: u32,
+    late_ms: u64,
+}
+
 /// A federated room's pause and speed decisions, those still on their way
 /// through the merged stream included.
 #[derive(Default)]
 pub(in super::super) struct Controls {
     stop: Option<Stop>,
+    resumed: Option<Resumed>,
+    // The other relays' players those report as no longer in the match.
+    gone: u32,
     // The epoch of the last pause or resume decided.
     epoch: u64,
     // Speed changes decided, and those the merged stream holds.
@@ -103,6 +125,28 @@ impl Controls {
     /// Sealing and merging stop after this frame until a resume.
     pub(in super::super) fn stop(&self) -> Option<u32> {
         self.stop.map(|stop| stop.frame)
+    }
+
+    pub(in super::super) fn gone(&self) -> u32 {
+        self.gone
+    }
+
+    /// How far to merge of `merged`, and whether a resume's marker may follow
+    /// the stop. `due_by` gives the last frame due that many ms ago.
+    pub(in super::super) fn release(
+        &mut self,
+        merged: u32,
+        due_by: impl FnOnce(u64) -> u32,
+    ) -> (u32, bool) {
+        let Some(resumed) = self.resumed else {
+            return (merged, true);
+        };
+        let due = due_by(resumed.late_ms);
+        if due >= resumed.sealed {
+            self.resumed = None;
+            return (merged, true);
+        }
+        (merged.min(due.max(resumed.stop)), due >= resumed.stop)
     }
 
     pub(in super::super) fn speeds_merged(&mut self, count: u64) {
@@ -221,11 +265,11 @@ impl Federation {
             .collect()
     }
 
-    /// The other relays' players still in the match, as far as they report.
-    pub(in super::super) fn playing(&self) -> u32 {
-        self.links.iter().fold(0, |mask, link| {
-            mask | link.controls.map_or(link.sources, |link| link.playing)
-        })
+    /// Whether every relay still linked has heard this one lately, and it them.
+    fn in_reach(&self, now_ms: u64) -> bool {
+        self.links
+            .iter()
+            .all(|link| link.lost || now_ms.saturating_sub(link.echoed_ms) < LINK_QUIET_MS)
     }
 
     /// Whether another relay is an older one, which reports no controls.
@@ -332,14 +376,16 @@ impl Federation {
             speed: 0,
             playing: sources,
         });
+        let playing = last.playing & playing;
         link.controls = Some(LinkControls {
             pause: last.pause | pause,
             speed: last.speed | speed,
-            playing: last.playing & playing,
+            playing,
         });
         let Some(ordering) = ordering else {
             return Ok(());
         };
+        ordering.controls.gone |= sources & !playing;
         for entry in entries {
             match entry {
                 Entry::Answer(kind, source, answer) => {
@@ -420,6 +466,19 @@ impl OrderingRoom {
     /// included.
     fn all_take_part(&self, federation: &Federation, supported: u32) -> bool {
         federation.linked_controls().is_some() && supported & self.active == self.active
+    }
+
+    /// The clock runs again after `stop`.
+    fn run_on(&mut self, federation: &Federation, stop: u32) {
+        let links = federation.links.iter().filter(|link| !link.lost);
+        self.controls.stop = None;
+        self.controls.resumed = Some(Resumed {
+            stop,
+            sealed: links.map(|link| link.sealed).fold(stop, u32::max),
+            late_ms: federation
+                .slowest_round_trip()
+                .map_or(0, |trip| trip.div_ceil(2) + TURN_SPREAD_MS),
+        });
     }
 
     /// The last pause request answered to `source`, for its status.
@@ -554,7 +613,8 @@ impl OrderingRoom {
                 }
                 if !request.paused {
                     room.resume_all(federation, source, now_ms);
-                } else if room.controls.epoch == room.pause_epoch
+                } else if federation.in_reach(now_ms)
+                    && room.controls.epoch == room.pause_epoch
                     && room
                         .resumed_at
                         .is_none_or(|at| now_ms.saturating_sub(at) >= PAUSE_COOLDOWN_MS)
@@ -620,7 +680,7 @@ impl OrderingRoom {
             opaque: tail,
         });
         self.controls.epoch = epoch;
-        self.controls.stop = None;
+        self.run_on(federation, stop.frame);
     }
 
     /// A paused match everyone has left runs on, so the stream takes their
@@ -678,6 +738,7 @@ impl OrderingRoom {
             if room.finished_at.is_some()
                 || frame >= room.final_frame()
                 || !room.all_take_part(federation, supported)
+                || !federation.in_reach(now_ms)
             {
                 return Some(SpeedRefusal::Unavailable);
             }
@@ -718,13 +779,14 @@ impl OrderingRoom {
     /// follow from those before it cannot be merged, so storage fails.
     pub(super) fn accept_control(
         &mut self,
+        federation: &Federation,
         frame: u32,
         batch_id: u64,
         tail: &[u8],
         start: Option<u64>,
     ) {
         if self
-            .try_accept_control(frame, batch_id, tail, start)
+            .try_accept_control(federation, frame, batch_id, tail, start)
             .is_none()
         {
             self.storage_failed = true;
@@ -733,6 +795,7 @@ impl OrderingRoom {
 
     fn try_accept_control(
         &mut self,
+        federation: &Federation,
         frame: u32,
         batch_id: u64,
         tail: &[u8],
@@ -770,13 +833,14 @@ impl OrderingRoom {
             }
             self.controls.stop = Some(Stop { frame, source });
         } else {
-            self.controls
+            let stop = self
+                .controls
                 .stop
                 .filter(|stop| stop.frame.checked_add(1) == Some(frame))?;
-            self.controls.stop = None;
             // Exact, unlike the slewing that follows it: this relay stood
             // still too.
             self.move_start(start?);
+            self.run_on(federation, stop.frame);
         }
         self.controls.epoch = epoch;
         self.pending.entry(frame).or_default().push(Pending {

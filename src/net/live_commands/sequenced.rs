@@ -1951,6 +1951,13 @@ impl SequencedSession {
         if let Some((at, _)) = &mut self.last_progress {
             *at = at.wrapping_add(unheard);
         }
+        if let Some(at) = self
+            .pause_request
+            .as_mut()
+            .and_then(|request| request.first_sent.as_mut())
+        {
+            *at = at.wrapping_add(unheard);
+        }
     }
 
     /// `now`, or the end of the last service's heartbeat when this game has
@@ -3231,6 +3238,25 @@ mod stall_tests {
             session.skip_unheard_gap(now);
         }
         assert_eq!(session.recovery_status(now, 100), reconnecting);
+
+        // Nor does a resume count as unanswered for the time it did not
+        // listen, or a confirmed Quit would leave without its EXIT.
+        let mut session = session_for(&[0, 1]);
+        session.started = true;
+        session.pause.paused = true;
+        session.pause_request = Some(PauseRequest {
+            id: 2,
+            expected_epoch: 1,
+            paused: false,
+            narrative: false,
+            first_sent: Some(1_000),
+            last_sent: Some(1_000),
+            acknowledged_epoch: None,
+        });
+        session.skip_unheard_gap(1_000);
+        session.skip_unheard_gap(21_000);
+        session.last_response = Some(21_000);
+        assert_eq!(session.recovery_status(21_000, 100), None);
 
         // Caught up to a stream that stood still across the gap: no stall
         // until 5 s are heard. A clock read a bucket early changes nothing.
