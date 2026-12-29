@@ -1173,8 +1173,11 @@ impl Simulation {
             return false;
         };
         self.explode_bomb(blast, Some(carrier), rules, overlay_registry, frame_effects)
+            .unwrap_or(false)
     }
 
+    /// None means the rules gave this bomb no blast warhead. A real
+    /// blast may open the ice even when it changed no bridge.
     pub(crate) fn detonate_ice_charge(
         &mut self,
         bomb: &Bomb,
@@ -1182,7 +1185,7 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Option<bool> {
         let blast = Self::bomb_blast_at(&self.interner, rules, bomb, location, false);
         self.explode_bomb(blast, None, rules, overlay_registry, effects)
     }
@@ -1194,14 +1197,14 @@ impl Simulation {
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
-    ) -> bool {
+    ) -> Option<bool> {
         let Some(warhead) = blast.warhead(rules) else {
             if let Some(carrier) = carrier {
                 self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
                     owner: ticking_sound_owner(carrier),
                 });
             }
-            return false;
+            return None;
         };
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
@@ -1215,15 +1218,15 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        receipt.bridge_state_changed
-            | self.bomb_blast_tail(
-                &blast,
-                carrier,
-                warhead,
-                rules,
-                receipt.crit_active,
-                frame_effects,
-            )
+        let bridge_changed = self.bomb_blast_tail(
+            &blast,
+            carrier,
+            warhead,
+            rules,
+            receipt.crit_active,
+            frame_effects,
+        );
+        Some(receipt.bridge_state_changed | bridge_changed)
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,

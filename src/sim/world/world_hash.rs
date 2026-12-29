@@ -945,6 +945,10 @@ fn hash_projectiles(
             .map(|id| id.index())
             .hash(hasher);
         projectile.payload().bright().hash(hasher);
+        if let Some(cell) = projectile.payload().ice_charge_cell() {
+            b"ice-charge-target-v1".hash(hasher);
+            cell.hash(hasher);
+        }
         projectile
             .payload()
             .installed_weapon()

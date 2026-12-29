@@ -2339,7 +2339,13 @@ fn run_special_detonation_arm(
             // Only an explicit ice target plants on the sheet. Object shots
             // keep their carrier, including a tank standing on the ice.
             if let ProjectileTarget::Cell { rx, ry } = detonation.target
-                && world.plant_ice_charge(
+                && detonation.payload.ice_charge_cell() == Some((rx, ry))
+                && crate::sim::world::ice::plant_ice_charge(
+                    &mut world.map,
+                    &world.substrate.entities,
+                    &world.interner,
+                    &mut world.sound_events,
+                    world.session.binary_frame(),
                     owner,
                     (rx, ry),
                     detonation.payload.installed_weapon(),
