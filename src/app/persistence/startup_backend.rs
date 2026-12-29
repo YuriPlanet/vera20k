@@ -120,7 +120,7 @@ pub fn after_failure_for_auxiliary_run(
     settings_dir: Option<&Path>,
 ) -> Option<wgpu::Backends> {
     after_failure_of(asked, forced, || {
-        settings_dir.map_or(wgpu::Backends::PRIMARY, recorded_in_readonly)
+        backends_for_auxiliary_run(settings_dir, None)
     })
 }
 
@@ -472,12 +472,19 @@ mod tests {
         assert_eq!(recorded_in_readonly(&dir), wgpu::Backends::DX12);
         assert_eq!(std::fs::read_to_string(dir.join(STARTING)).unwrap(), marker);
         assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), record);
-        // An adapter failure in the auxiliary run follows the record without
-        // writing to it either.
+        // A failed forced choice falls back to the same automatic choice as
+        // a fresh preview. Only Windows consults the saved failure record.
+        let automatic = if cfg!(target_os = "windows") {
+            wgpu::Backends::DX12
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        assert_eq!(backends_for_auxiliary_run(Some(&dir), None), automatic);
         assert_eq!(
             after_failure_for_auxiliary_run(wgpu::Backends::GL, Some(Gl), Some(&dir)),
-            Some(wgpu::Backends::DX12)
+            Some(automatic)
         );
+        assert_eq!(std::fs::read_to_string(dir.join(STARTING)).unwrap(), marker);
         assert_eq!(std::fs::read_to_string(dir.join(RECORD)).unwrap(), record);
         std::fs::remove_dir_all(&dir).unwrap();
     }
