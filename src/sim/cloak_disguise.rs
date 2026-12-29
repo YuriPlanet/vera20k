@@ -81,6 +81,41 @@ pub fn is_disguised_to(
     !disguised_as_house_present || disguised_as_is_observer_or_ally
 }
 
+/// A cached negative scan for these observers expires when a shot
+/// starts a blink later in the same simulation pass.
+pub(crate) fn vera_reads_stationary_disguises(
+    house: Option<&crate::sim::house_state::HouseState>,
+    human: bool,
+    source: &crate::sim::game_entity::GameEntity,
+    ty: &crate::rules::object_type::ObjectType,
+) -> bool {
+    !human
+        && ty.disguise_when_still
+        && ty.can_disguise
+        && !ty.perma_disguise
+        && source.category().is_unit()
+        && house.is_some_and(|h| {
+            h.ai_profile() == crate::rules::vera_ai::AiProfile::Adaptive && h.plays_commander()
+        })
+}
+
+/// VERA can recognize a stationary disguise during the weapon's actual
+/// blink, or while the locomotor is moving before UnitAI clears it. This
+/// is a combat observation only. Never change disguise, fog or UI state.
+pub(crate) fn vera_recognizes_motion_or_fire(
+    house: Option<&crate::sim::house_state::HouseState>,
+    human: bool,
+    source: &crate::sim::game_entity::GameEntity,
+    ty: &crate::rules::object_type::ObjectType,
+    frame: u32,
+) -> bool {
+    vera_reads_stationary_disguises(house, human, source, ty)
+        && source.active_disguise().is_some_and(|d| {
+            d.blink_remaining(frame) > 0
+                || crate::sim::movement::motion_query::is_moving(source) == Some(true)
+        })
+}
+
 /// The disguise arm of `Evaluate_Candidate`, `0x006F84B1..0x006F854B`.
 ///
 /// ```text

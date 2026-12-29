@@ -110,6 +110,14 @@ fn ice_tile_weight(mask: u32, x: vec3f, y: vec3f) -> f32 {
     return dot(x, top * y.x + mid * y.y + bot * y.z);
 }
 
+// WebGL2 shaders have no countOneBits. This counts the low 16 bits.
+fn ice_bit_count(bits: vec4u) -> vec4u {
+    let pairs = (bits & vec4u(0x5555u)) + ((bits >> vec4u(1u)) & vec4u(0x5555u));
+    let nibbles = (pairs & vec4u(0x3333u)) + ((pairs >> vec4u(2u)) & vec4u(0x3333u));
+    let bytes = (nibbles + (nibbles >> vec4u(4u))) & vec4u(0x0f0fu);
+    return (bytes + (bytes >> vec4u(8u))) & vec4u(0x1fu);
+}
+
 // A fault changes direction at coarse and fine scales. Keep the
 // interpolation linear so that the turns stay angular at game zoom.
 fn ice_bend(t: f32, key: f32) -> f32 {
@@ -315,14 +323,15 @@ fn frozen_lake(art: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local: 
     let wet = (mask >> 9u) & 511u;
     let filled = wet | 16u;
     let pairs = filled & (filled >> 1u);
-    let sides = countOneBits(wet & 0xAAu);
+    let counts = ice_bit_count(vec4u(wet & 0xAAu, wet & 0x28u, 0u, 0u));
+    let sides = counts.x;
     let corner = (pairs & (pairs >> 3u) & 0x1bu) != 0u
         && sides != 3u && all(snow == vec4f(0.0));
     // Two adjacent exits and water on the opposite diagonal form
     // the repeating bends of a narrow cut. The solid tips have a
     // water underlay only where the cut continues on both sides.
     let diagonal = (wet & 0x101u) == 0x101u || (wet & 0x44u) == 0x44u;
-    let bend = diagonal && sides == 2u && countOneBits(wet & 0x28u) == 1u;
+    let bend = diagonal && sides == 2u && counts.y == 1u;
     let lane = channel && (!opening || (bend && !corner && all(snow == vec4f(0.0))));
     var bank_rim = 0.0;
     var edge = 1.0;
@@ -370,7 +379,7 @@ fn frozen_lake(art: vec3f, packed_mask: u32, snow: vec4f, origin: vec2f, local: 
         // together without narrowing the straight run beyond it.
         if (bank > 0.20) {
             let groups = vec4u(wet) & vec4u(0x1bu, 0x36u, 0xd8u, 0x1b0u);
-            let turns = select(vec4f(0.0), vec4f(1.0), countOneBits(groups) == vec4u(3u));
+            let turns = select(vec4f(0.0), vec4f(1.0), ice_bit_count(groups) == vec4u(3u));
             let turn = mix(mix(turns.x, turns.y, uv.x), mix(turns.z, turns.w, uv.x), uv.y);
             let contact = smoothstep(0.20, 0.43, bank) * smoothstep(0.045, 0.44, turn);
             let line = mix(0.351, 0.240, smoothstep(0.115, 0.86, turn));

@@ -119,8 +119,8 @@ fn observe(call: Observed) {
 }
 
 /// Cursor for `SuperClass::Launch` case 1's 3x3 cell walk
-/// ([`begin_launch`], [`step_launch`], [`finish_launch`]).
-#[must_use = "drive with step_launch + apply_call_follow_ups, then finish_launch"]
+/// ([`begin_launch`], [`step_launch`], [`finish_curtain`]).
+#[must_use = "drive with step_launch + apply_call_follow_ups, then finish_curtain"]
 pub(super) struct IronCurtainWalk {
     owner: InternedId,
     target_rx: u16,
@@ -132,7 +132,7 @@ pub(super) struct IronCurtainWalk {
     curtained: usize,
 }
 
-/// Test composite for [`begin_launch`] + [`step_launch`] + [`finish_launch`]
+/// Test composite for [`begin_launch`] + [`step_launch`] + [`finish_curtain`]
 /// (production DRAIN: `superweapon::fire::launch`).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn launch(
@@ -179,7 +179,7 @@ pub(crate) fn launch(
     ) {
         sim.apply_call_follow_ups(rules, frame_effects);
     }
-    finish_launch(&sim.interner, &sim.houses, walk);
+    finish_curtain(&sim.interner, &sim.houses, walk);
     true
 }
 
@@ -239,11 +239,7 @@ pub(super) fn begin_launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target_rx, target_ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     sounds.emit(SimSoundEvent::RadarEvent {
         radar: RadarEventRequest::new(RadarEventType::ImpactSilent, target_rx, target_ry),
     });
@@ -322,7 +318,7 @@ pub(super) fn step_launch(
 }
 
 /// Log completion of an [`IronCurtainWalk`].
-pub(super) fn finish_launch(
+pub(super) fn finish_curtain(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
     walk: IronCurtainWalk,

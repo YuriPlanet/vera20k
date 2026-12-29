@@ -26,9 +26,9 @@ OreGathering.Tiberiums=0           ; 整数列表，[Tiberiums] 索引
 
 `UnitTypeExt::LoadFromINI` 在 UnitType 主体末尾按该顺序读取这三个列表。`ValueableVector::Read` 在键存在时整体替换列表，键缺失时原样保留，因此后一层规则、模式或地图要么把列表整个换掉，要么完全不动。`Anims=` 把每个逗号分隔的词条拿到已注册的 `AnimType` 数组里解析，数组中没有的词条丢弃；`Tiberiums=` 与 `FramesPerDir=` 把每个词条当 `Parser<int>` 解析，转换失败的就丢弃。
 
-`UnitClass_DrawIt_OreGath @ 0x73D223` 替换 `UnitClass::DrawIt @ 0x0073CEC0` 里采矿覆盖层的绘制点。覆盖层的出现条件与原版相同：类型带 `Harvester=`、采集锁存已置起、移动器此刻不在移动，且没有超时空传送在途。此后：
+`UnitClass_DrawIt_OreGath @ 0x73D223` 替换 `UnitClass::DrawIt @ 0x0073CEC0` 里采矿覆盖层的绘制点。VERA20k 只在矿车（`Harvester=yes`）处于采矿状态、未受时空扭曲影响且 `Is_Moving()` 和 `Is_Moving_Now()` 均为假时绘制吸矿动画。矿车脚下还必须有它能采集的资源。即使停车后采矿标志仍然有效，矿车在无矿地面或高架桥面上也不会播放吸矿动画。
 
-- 收割机所在格子由 `CellClass::GetContainedTiberiumIndex @ 0x00485010` 作答；格子里没有资源时走原版绘制；
+- `CellClass::GetContainedTiberiumIndex @ 0x00485010` 返回矿车所在格的资源索引。
 - 用该索引去 `OreGathering.Tiberiums=` 里查槽位，列表为空表示每种资源都用 0 号槽；
 - 槽位决定 `OreGathering.Anims=` 的动画图像与 `OreGathering.FramesPerDir=` 的帧数；对应列表为空时分别默认 `OREGATH.SHP` 与 15；
 - 帧号为 `frames * facingRow + (Foot+0x538 + CurrentFrame) % frames`，与 `0x0073D1E2..0x0073D273` 处原版计算的行号与带符号余数相同，只是把字面量 15 换成了 `frames`。

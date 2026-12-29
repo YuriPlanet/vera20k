@@ -130,6 +130,9 @@ pub(crate) struct StartupPopup {
     needs_redraw: bool,
     /// A second swapchain could not be created/used: keep the in-window card.
     fallback: bool,
+    /// Keeps the watchdog in `Phase::UserModal` while this dialog owns
+    /// presentation, and restores the previous phase when it closes.
+    modal_guard: Option<crate::util::observability::ModalGuard>,
 }
 
 impl StartupPopup {
@@ -161,6 +164,7 @@ impl StartupPopup {
     }
 
     pub(crate) fn close(&mut self) {
+        self.modal_guard = None;
         self.window = None;
         self.maximized = false;
         self.resize_drag = None;
@@ -300,6 +304,9 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
         return false;
     }
     window.set_cursor_visible(true);
+    // The main window stops drawing while this dialog is open; keep the
+    // watchdog from reporting that wait as a stalled main loop.
+    state.startup_popup.modal_guard = Some(crate::util::observability::ModalGuard::enter());
     // Hide the game window only after the dialog has a ready frame, so a
     // creation or presentation failure never leaves the player with no window.
     state.platform.window.set_visible(false);
@@ -979,5 +986,22 @@ mod tests {
         assert!(!query_maximized_after_resize(true, true));
         assert!(query_maximized_after_resize(true, false));
         assert!(query_maximized_after_resize(false, false));
+    }
+
+    #[test]
+    fn closing_the_popup_restores_the_background_phase() {
+        use crate::util::observability::{ModalGuard, Phase, current_phase, set_background_phase};
+
+        set_background_phase(Phase::Loading);
+        let mut popup = StartupPopup::default();
+        popup.modal_guard = Some(ModalGuard::enter());
+        // Background turns while the dialog owns presentation must not clear
+        // its UserModal marker.
+        set_background_phase(Phase::Idle);
+        assert_eq!(current_phase(), Phase::UserModal);
+
+        popup.close();
+        assert_eq!(current_phase(), Phase::Loading);
+        set_background_phase(Phase::Idle);
     }
 }

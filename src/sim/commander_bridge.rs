@@ -1768,3 +1768,52 @@ impl NuclearImpact<'_> {
             })
     }
 }
+
+/// Resolve a radiation pulse with the normal receiver, including its minimum
+/// damage and alliance checks. Planning must not intern names in the world.
+pub struct RadiationForecast<'a> {
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    names: std::borrow::Cow<'a, StringInterner>,
+}
+
+impl<'a> RadiationForecast<'a> {
+    pub fn new(sim: &'a Simulation, rules: &'a RuleSet) -> Self {
+        Self {
+            sim,
+            rules,
+            names: crate::sim::combat::world_receiver::radiation_names(
+                sim.interner(),
+                sim.radiation(),
+                rules,
+            ),
+        }
+    }
+
+    pub fn hurts(&self, id: u64, cell: (u16, u16)) -> bool {
+        let sim = self.sim;
+        crate::sim::combat::world_receiver::radiation_hazard(
+            sim.radiation(),
+            self.rules,
+            &self.names,
+            sim.entities(),
+            sim.resolved_terrain(),
+            id,
+            cell,
+            |hit| {
+                crate::sim::combat::forecast_packet(
+                    hit,
+                    sim.entities(),
+                    self.rules,
+                    &self.names,
+                    sim.houses(),
+                    sim.house_alliances(),
+                    sim.session().no_damage(),
+                    sim.session().tick(),
+                    sim.resolved_terrain(),
+                )
+                .is_some_and(|d| d > 0)
+            },
+        )
+    }
+}

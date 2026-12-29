@@ -3,17 +3,20 @@
 //! and sends those contributions to the other relays of the match; each then
 //! emits the same merged stream to its own players. An own command waits one
 //! way to the farthest relay instead of a round trip to one central relay.
-//! Player DATA crosses the same links. Synchronized pause is not federated.
-//! Pacing is: the others forward their players' pace reports to the
-//! coordinator, whose rate changes reach them as entries in frame order.
-//! So are checksums: the others forward their players' reports, and only
+//! Player DATA crosses the same links. Pacing is federated: the others
+//! forward their players' pace reports to the coordinator, whose rate changes
+//! reach them as entries in frame order. So are pause and game speed
+//! ([`controls`]) and checksums: the others forward their players' reports, and only
 //! the coordinator compares them and decides a desync. Every relay tells
 //! every other when it last heard its players, so each can name a silent
 //! one to its own (README "Silence").
 
 use super::*;
 
+mod controls;
 mod outcome;
+pub(super) use controls::Controls;
+use controls::{CONTROLS_KIND, LinkControls};
 pub(super) use outcome::Terminal;
 pub use outcome::{FEDERATION_LOST, FederationOutcome};
 
@@ -34,7 +37,9 @@ const ROSTER_DOMAIN: &[u8] = b"VERA20k relay federation roster v1\0";
 // a digit. A relay refuses a packet it cannot read: one refused FRAME stalls
 // the merged stream, and refused reports leave desyncs and slow players
 // unnoticed. Only a new kind whose loss changes no result needs no bump;
-// SILENCE_KIND was one, as an older relay only leaves that silence untold. The
+// SILENCE_KIND was one, as an older relay only leaves that silence untold. Nor
+// does a control batch sent only once every other relay has said it reads it:
+// CONTROLS_KIND says so of SPEED_BATCH, PAUSE_BATCH and RESUME_BATCH. The
 // 32-byte link header and LINK_DOMAIN stay the same in every version, so a
 // relay authenticates another version's packet and refuses the startup.
 const LINK_DOMAIN: &[u8] = b"VERA20k relay federation link v1\0";
@@ -167,10 +172,10 @@ fn wrap_tag(
     mac
 }
 
-/// The lobby's roster signing, for this crate's tests. Relay keys never
-/// reach clients; the coordinator is the first relay.
-#[cfg(test)]
-fn sign_federation_roster(
+/// The lobby's roster signing, for tests. Relay keys never reach clients; the
+/// coordinator is the first relay.
+#[cfg(any(test, feature = "test-support"))]
+pub fn sign_federation_roster(
     room: [u8; 16],
     relays: &[(SocketAddrV4, u32, &SecretKey)],
     link: &SecretKey,
@@ -239,6 +244,10 @@ struct Link {
     reports_silence: bool,
     // Its players it last named as unable to keep up.
     behind: u32,
+    // Its players' part in pause and speed, unless it is an older relay.
+    controls: Option<LinkControls>,
+    // FRAME packets heard before that.
+    frames_unreported: u32,
     sealed: u32,
     ready: u32,
     agreement: [u8; 32],
@@ -249,6 +258,9 @@ struct Link {
     heard_started: Option<u64>,
     // Their latest send time and when it arrived, echoed for clock samples.
     echo: Option<(u64, u64)>,
+    // The latest of our send times it echoed: until then it heard this relay,
+    // and this relay has heard so.
+    echoed_ms: u64,
     // (round trip, their clock minus ours), best sample wins.
     samples: Vec<(u64, i64)>,
     next_sample: usize,
@@ -258,6 +270,12 @@ struct Link {
 impl Link {
     fn best_sample(&self) -> Option<(u64, i64)> {
         self.samples.iter().copied().min_by_key(|&(rtt, _)| rtt)
+    }
+
+    /// The coordinator's start on this relay's clock, once both are known.
+    fn local_start(&self) -> Option<u64> {
+        let (_, offset) = self.best_sample().filter(|_| self.start_at != 0)?;
+        Some((i128::from(self.start_at) - i128::from(offset)).max(0) as u64)
     }
 }
 
@@ -281,6 +299,11 @@ pub(crate) struct Federation {
     paces_sent_ms: Option<u64>,
     // When this relay last told the others when it heard its players.
     silence_sent_ms: Option<u64>,
+    // When this relay last sent CONTROLS_KIND, and whether it has news.
+    controls_sent_ms: Option<u64>,
+    controls_due: bool,
+    // A contribution waits for no seal: FRAME packets go on the next pass.
+    flush: bool,
 }
 
 impl Federation {
@@ -339,6 +362,8 @@ impl Federation {
                 lost: false,
                 reports_silence: false,
                 behind: 0,
+                controls: None,
+                frames_unreported: 0,
                 sealed: 0,
                 ready: 0,
                 agreement: [0; 32],
@@ -346,6 +371,7 @@ impl Federation {
                 start_at: 0,
                 heard_started: None,
                 echo: None,
+                echoed_ms: 0,
                 samples: Vec::with_capacity(CLOCK_SAMPLES),
                 next_sample: 0,
                 last_sent: None,
@@ -365,6 +391,9 @@ impl Federation {
             slewed_ms: 0,
             paces_sent_ms: None,
             silence_sent_ms: None,
+            controls_sent_ms: None,
+            controls_due: false,
+            flush: false,
         })
     }
 
@@ -436,6 +465,18 @@ impl Federation {
             .iter()
             .filter(|link| link.agreement == *agreement)
             .fold(local_ready & self.local, |mask, link| mask | link.ready)
+    }
+
+    /// The slowest measured round trip to another relay still linked.
+    fn slowest_round_trip(&self) -> Option<u64> {
+        self.links
+            .iter()
+            .filter(|link| !link.lost)
+            .map(|link| {
+                link.best_sample()
+                    .map_or(UNMEASURED_LINK_MS, |(rtt, _)| rtt)
+            })
+            .max()
     }
 
     fn agreement_mismatch(&self, agreement: &[u8; 32]) -> bool {
@@ -625,32 +666,30 @@ impl Federation {
                 && self.ready(ordering.ready, &ordering.agreement)
                     == ordering.certificate.sources_mask
             {
-                let slowest = self
-                    .links
-                    .iter()
-                    .map(|link| {
-                        link.best_sample()
-                            .map_or(UNMEASURED_LINK_MS, |(rtt, _)| rtt)
-                    })
-                    .max()
-                    .unwrap_or(0);
+                let slowest = self.slowest_round_trip().unwrap_or(0);
                 ordering.starts_at = Some(now_ms + START_DELAY_MS + slowest);
             }
             return;
         }
-        let Some(coordinator) = self.links.iter().find(|link| link.index == 0) else {
-            return;
-        };
-        let (Some((_, offset)), true) = (coordinator.best_sample(), coordinator.start_at != 0)
+        // A relay left alone keeps its own start.
+        let Some(target) = self
+            .links
+            .iter()
+            .find(|link| link.index == 0 && !link.lost)
+            .and_then(Link::local_start)
         else {
             return;
         };
-        let target = (i128::from(coordinator.start_at) - i128::from(offset)).max(0) as u64;
         // At most a millisecond per elapsed millisecond, however often this
         // relay passes: its frame clock runs at most double speed, or stands,
         // while it converges.
         let step = now_ms.saturating_sub(self.slewed_ms);
         self.slewed_ms = now_ms;
+        // While the match stands so does its start: the resume moves it, and
+        // a FRAME header can tell the new one before that entry is here.
+        if ordering.controls.stop().is_some() {
+            return;
+        }
         ordering.starts_at = Some(match ordering.starts_at {
             None => target,
             Some(start) if start < target => target.min(start + step),
@@ -663,6 +702,7 @@ impl Federation {
     /// overdue; a relay that misses one ignores what follows until then.
     pub(super) fn frames(&mut self, view: &LinkView, now_ms: u64) -> Vec<ForwardDatagram> {
         let mut output = Vec::new();
+        let flush = std::mem::take(&mut self.flush);
         let outbox_end = self.outbox_base + self.outbox.len() as u64;
         let held = self
             .links
@@ -695,6 +735,7 @@ impl Federation {
                 .front()
                 .is_some_and(|&(_, at)| now_ms.saturating_sub(at) >= overdue);
             if !resend
+                && !flush
                 && link.last_sent.is_some_and(|(at, sealed)| {
                     sealed == view.sealed && now_ms.saturating_sub(at) < LINK_INTERVAL_MS
                 })
@@ -1000,7 +1041,7 @@ impl Federation {
             ]));
             let end = offset + ENTRY_HEADER + length;
             // The coordinator's control entries: a rate change, LE rate u16
-            // and the slow source, or a desync record's tail.
+            // and the slow source, or a desync, speed or pause record's tail.
             let control = source == CONTROL_SOURCE && from_coordinator;
             if payload.len() < end
                 || frame == 0
@@ -1008,8 +1049,11 @@ impl Federation {
                     match batch_id {
                         RATE_BATCH => length != RATE_TAIL,
                         DESYNC_BATCH => length != DESYNC_TAIL,
+                        SPEED_BATCH => length != SPEED_TAIL,
+                        PAUSE_BATCH | RESUME_BATCH => length != PAUSE_TAIL,
                         // A new control batch bumps the link version
-                        // (LINK_MAGIC and MARKED_LINK_MAGIC).
+                        // (LINK_MAGIC and MARKED_LINK_MAGIC), unless it goes
+                        // only to relays that said they read it.
                         _ => true,
                     }
                 } else if source >= MAX_PEERS || sources & (1 << source) == 0 {
@@ -1030,6 +1074,9 @@ impl Federation {
             return Err(RelayError::Malformed);
         }
         let link = &mut self.links[position];
+        if link.controls.is_none() {
+            link.frames_unreported = link.frames_unreported.saturating_add(1);
+        }
         link.ready = read_u32(payload, 0)? & sources;
         let flags = payload[4];
         link.cancelled |= flags & CANCEL_START != 0;
@@ -1039,11 +1086,14 @@ impl Federation {
         }
         link.agreement = field(payload, 53)?;
         if link.index == 0 {
-            link.start_at = read_u64(payload, 5)?;
+            // A resume moves it on. A packet sent before that and overtaken
+            // must not move it back.
+            link.start_at = link.start_at.max(read_u64(payload, 5)?);
         }
         let sent_ms = read_u64(payload, 13)?;
         let echo_ms = read_u64(payload, 21)?;
         if echo_ms != 0 && echo_ms <= now_ms {
+            link.echoed_ms = link.echoed_ms.max(echo_ms);
             let hold = u64::from(read_u32(payload, 29)?);
             let rtt = (now_ms - echo_ms).saturating_sub(hold);
             // Their clock minus ours, from the midpoints of both legs.
@@ -1067,6 +1117,7 @@ impl Federation {
             link.echo = Some((sent_ms, now_ms));
         }
         link.acked = link.acked.max(ack);
+        let start = link.local_start();
         let Some(ordering) = ordering else {
             return Ok(());
         };
@@ -1084,11 +1135,20 @@ impl Federation {
         // A finished room already has every entry it will archive.
         if ordering.finished_at.is_none() {
             for (frame, source, batch_id, range) in entries.iter().skip(fresh).cloned() {
-                ordering.accept_remote(frame, source, batch_id, &payload[range]);
+                let opaque = &payload[range];
+                if source == CONTROL_SOURCE
+                    && matches!(batch_id, SPEED_BATCH | PAUSE_BATCH | RESUME_BATCH)
+                {
+                    ordering.accept_control(self, frame, batch_id, opaque, start);
+                } else {
+                    ordering.accept_remote(frame, source, batch_id, opaque);
+                }
             }
         }
-        link.inbox_next = link.inbox_next.max(first + entries.len() as u64);
-        link.sealed = link.sealed.max(sealed);
+        if let Some(link) = self.links.get_mut(position) {
+            link.inbox_next = link.inbox_next.max(first + entries.len() as u64);
+            link.sealed = link.sealed.max(sealed);
+        }
         Ok(())
     }
 }
@@ -1203,6 +1263,10 @@ impl RelayServer {
                 federation.receive_behind(position, payload)?;
                 Ok(Vec::new())
             }
+            CONTROLS_KIND => {
+                federation.receive_controls(position, payload, room.ordering.as_mut(), now_ms)?;
+                Ok(Vec::new())
+            }
             _ => Err(RelayError::Malformed),
         }
     }
@@ -1254,7 +1318,8 @@ impl RelayServer {
                     behind: 0,
                 },
             };
-            let datagrams = federation.frames(&view, now_ms);
+            let mut datagrams = federation.frames(&view, now_ms);
+            datagrams.extend(federation.control_packets(room.ordering.as_ref(), now_ms));
             let cost = datagrams
                 .iter()
                 .map(|datagram| datagram.bytes.len() as u64)

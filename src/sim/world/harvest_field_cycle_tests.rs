@@ -22,6 +22,7 @@ struct Sample {
     state: Option<MinerState>,
     bales: usize,
     harvesting: bool,
+    on_field: bool,
     driving: bool,
 }
 
@@ -36,6 +37,7 @@ fn frame(s: &mut Scene) -> Sample {
         state: miner.miner_state(s.sim.miner_of(miner), miner_hot.mission()),
         bales: state.cargo().len(),
         harvesting: state.harvesting(),
+        on_field: crate::sim::miner::on_harvest_field(&s.sim, &s.rules, miner),
         driving: miner.navigation.nav_com().is_some(),
     }
 }
@@ -125,6 +127,14 @@ fn war_miner_cuts_a_bale_per_gate_hops_without_waiting_and_returns_when_dry() {
         bale_frames[2]
     );
     assert_eq!(bale_frames[3] - bale_frames[2], 19);
+    // Density zero still has an ore overlay until the next cutting gate.
+    let last_bale = bale_frames[3];
+    assert!(
+        samples[last_bale..last_bale + 19]
+            .iter()
+            .all(|s| s.on_field)
+    );
+    assert!(!samples[last_bale + 19].on_field);
     let end = samples.last().unwrap();
     assert_eq!(end.bales, 4);
     assert_eq!(
@@ -133,6 +143,43 @@ fn war_miner_cuts_a_bale_per_gate_hops_without_waiting_and_returns_when_dry() {
         "no ore within TiberiumShortScan: home with a part load"
     );
     assert!(!end.harvesting);
+}
+
+/// The destination can disappear or become occupied after a hop starts.
+/// In both cases the miner stops on bare ground before its next harvest check.
+#[test]
+fn a_lost_ore_destination_leaves_a_harvest_latch_off_the_field() {
+    for occupied in [false, true] {
+        let mut s = field(
+            (15, 15),
+            serde_json::json!([[15, 15, 0, 0, 2], [18, 15, 0, 0, 2]]),
+        );
+        let hop = (0..100)
+            .map(|_| frame(&mut s))
+            .find(|v| v.driving && v.harvesting)
+            .expect("leaves the first ore cell");
+        if occupied {
+            s.sim
+                .spawn_object("MTNK", "Americans", 18, 15, 0, &s.rules)
+                .expect("another unit occupies the destination");
+        } else {
+            let grid = s.sim.map.overlay_grid.as_mut().unwrap();
+            grid.clear_cell_silently(18, 15);
+            grid.recalculate_runtime_cell(
+                s.sim.map.resolved_terrain.as_mut().unwrap(),
+                registry(),
+                (18, 15),
+            );
+        }
+        let stop = (0..200)
+            .map(|_| frame(&mut s))
+            .find(|v| !v.driving)
+            .expect("the trip ends");
+        assert_eq!(stop.cell == (18, 15), !occupied);
+        assert_eq!(stop.bales, hop.bales);
+        assert!(stop.harvesting && !stop.on_field);
+        assert!(!frame(&mut s).harvesting);
+    }
 }
 
 /// Frames until a War Miner on `field` has cut its first bale, still cutting.
