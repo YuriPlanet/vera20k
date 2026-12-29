@@ -744,17 +744,32 @@ objective nearby.
 
 ### VERA AI drops its paratroopers
 
-VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
-commanders keep it off) drops a free paradrop the moment it is ready: a drop
-held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
-on a clear chance in the enemy's base: the target of an attack under way
-whose army is within 20 cells of it, or an enemy refinery with no base
-defense it knows of in reach and enemy units worth less than 1,000 near it;
-either with no anti-aircraft it knows of within 10 cells. The paratroopers
-that land there go for that building and the ones near it, then rejoin the
-army. Otherwise it drops them at home, by the building nearest an enemy
-raiding its base, else where its army gathers. A paid or draining paradrop,
-or one Ares aims with its own AI targeting, stays with the House AI.
+With `ParaDrops=yes`, VERA AI uses a free paradrop as soon as it is ready
+so the next one can start charging. The historical commanders leave this
+option off. Paid drops, draining drops and those with Ares AI targeting
+stay with the House AI.
+
+With `MultiTactics=yes` or `AirDrops=yes`, an attacking commander first
+tries to support an attack when part of its force is within 20 cells of the
+target. It avoids known anti-aircraft units and buildings within 10 cells.
+
+With `NextGen=no`, the fallback is the nearest exposed enemy refinery.
+An exposed site is clear of known anti-aircraft fire within 10 cells and
+has less than 1,000 credits of enemy infantry and vehicles within 8 cells.
+The commander also leaves a one-cell margin beyond the ground range of
+known base defenses.
+
+With `NextGen=yes`, the commander checks every target for these threats,
+including the target of an attack. It also checks longer anti-aircraft
+ranges up to 64 cells, the ground range of any armed building and known
+occupied firing positions within 10 cells. It only chooses land buildings.
+If it cannot support an attack, it compares exposed refineries, construction
+yards, factories, power plants and tech buildings. It favors valuable targets,
+especially construction yards, with few guards.
+
+Paratroopers raid nearby enemy buildings after landing, then rejoin the army.
+If there is no suitable target, or the commander uses `Turtle=yes`, it drops
+at home near a raid or at the army's rally point.
 
 ### VERA AI keeps spare power
 
