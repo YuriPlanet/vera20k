@@ -121,10 +121,10 @@ impl MatchInputState {
     }
 
     pub(in crate::app::input) fn check_bridge_pointer(&mut self) {
-        if let Some(picker) = self.bridge_picker
+        if let Some(picker) = self.bridge_picker()
             && (!self.bridge_chord() || !picker.contains(self.bridge_pointer()))
         {
-            self.bridge_picker = None;
+            self.set_bridge_picker(None);
         }
     }
 
@@ -171,7 +171,7 @@ impl MatchInputState {
         }
 
         let mut picker = self
-            .bridge_picker
+            .bridge_picker()
             .filter(|p| p.anchor == anchor && p.contains(point))
             .unwrap_or(BridgePicker {
                 anchor,
@@ -193,16 +193,16 @@ impl MatchInputState {
             };
             picker.choice = Some(options[next]);
         }
-        self.bridge_picker = Some(picker);
+        self.set_bridge_picker(Some(picker));
         true
     }
 
     pub(in crate::app::input) fn bridge_choice_active(&self) -> bool {
-        self.bridge_picker.is_some() && self.bridge_target_at(self.bridge_pointer()).is_some()
+        self.bridge_picker().is_some() && self.bridge_target_at(self.bridge_pointer()).is_some()
     }
 
     pub(super) fn bridge_target_at(&self, point: (f32, f32)) -> Option<BridgeTarget> {
-        let picker = self.bridge_picker?;
+        let picker = self.bridge_picker()?;
         picker
             .choice
             .filter(|_| self.bridge_chord() && picker.contains(point))
@@ -216,7 +216,7 @@ impl MatchInputState {
         full: bool,
         targets: &CursorTargets,
     ) -> Option<(BridgeTarget, bool)> {
-        self.bridge_picker?;
+        self.bridge_picker()?;
         let target = self.bridge_target_at(self.bridge_pointer())?;
         Some((
             target,

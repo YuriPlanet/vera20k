@@ -5,6 +5,7 @@
 //! shells that reuse the same cursor/key plumbing). Sim-authoritative input —
 //! queued commands — lives in the simulation, never here.
 
+use super::context_order::bridge_picker::BridgePicker;
 use crate::app::types::BuildingPlacementTarget;
 use crate::sim::intern::InternedId;
 use crate::sim::production::BuildingPlacementPreview;
@@ -300,7 +301,7 @@ pub struct MatchInputState {
     /// VERA formation lock: which units keep their places in a move.
     formation_locks: super::formation_lock::FormationLocks,
     /// Local Alt+wheel gesture. Only the resulting MoveToDeck enters the simulation.
-    pub(super) bridge_picker: Option<super::context_order::bridge_picker::BridgePicker>,
+    bridge_picker: Option<BridgePicker>,
     planning: crate::app::input::planning_mode::PlanningInputState,
     /// VERA ferry order: the armed drop click and the local routes.
     ferry: super::ferry::FerryState,
@@ -576,6 +577,14 @@ impl MatchInputState {
 
     pub fn formation_locks_mut(&mut self) -> &mut super::formation_lock::FormationLocks {
         &mut self.formation_locks
+    }
+
+    pub(super) fn bridge_picker(&self) -> Option<BridgePicker> {
+        self.bridge_picker
+    }
+
+    pub(super) fn set_bridge_picker(&mut self, picker: Option<BridgePicker>) {
+        self.bridge_picker = picker;
     }
 
     pub fn planning(&self) -> &crate::app::input::planning_mode::PlanningInputState {

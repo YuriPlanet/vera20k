@@ -2,7 +2,7 @@
 //! The legacy OverlayPack and ground surface remain independent of this index.
 use crate::map::bridge_facts::{BridgeFlagStamp, BridgeStampSlot};
 use crate::map::map_file::MapHeader;
-use crate::rules::ini_parser::IniFile;
+use crate::rules::ini_parser::{IniFile, IniSection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -127,6 +127,14 @@ fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
         .map_err(|_| format!("invalid bridge value {text:?}"))
 }
 
+// Validate the entire authored row, including empty fields and trailing data.
+// A fixed-size copy or the native list tokenizer could hide malformed fields.
+fn bridge_rows(section: &IniSection) -> impl Iterator<Item = (&str, &str)> {
+    section
+        .keys()
+        .map(move |key| (key, section.read_name(key, usize::MAX).unwrap_or_default()))
+}
+
 /// The result for a step touching an explicit span. Even a missing row
 /// participates in the topology so a unit cannot walk into the gap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +231,7 @@ impl BridgeSpans {
             return Ok(None);
         };
         let mut state = SpanState::default();
-        for (key, row) in rows.raw_entries() {
+        for (key, row) in bridge_rows(rows) {
             let id = SpanId(number(key)?);
             let fields: Vec<_> = row.split(',').map(str::trim).collect();
             let [material, axis, x, y, ex, ey, z] = fields.as_slice() else {
@@ -242,7 +250,7 @@ impl BridgeSpans {
                 return Err(format!("bad material, axis or duplicate bridge {key}"));
             }
         }
-        for (key, row) in ini.section_or_empty("VERABridgeHuts").raw_entries() {
+        for (key, row) in bridge_rows(ini.section_or_empty("VERABridgeHuts")) {
             let fields: Vec<_> = row.split(',').map(str::trim).collect();
             let [x, y, id, end] = fields.as_slice() else {
                 return Err(format!("invalid bridge hut {key}"));
@@ -258,7 +266,7 @@ impl BridgeSpans {
                 return Err(format!("bad endpoint or duplicate bridge hut {key}"));
             }
         }
-        for (key, row) in ini.section_or_empty("VERABridgeSections").raw_entries() {
+        for (key, row) in bridge_rows(ini.section_or_empty("VERABridgeSections")) {
             let (id, ord) = key
                 .split_once('.')
                 .ok_or_else(|| format!("invalid section {key}"))?;
@@ -570,6 +578,25 @@ Size=0,0,32,32
         }
         assert!(read("[VERABridgeHuts]\n0=20,29,12,Start").is_err());
         assert!(read("[VERABridgeSpans]\n[VERABridgeSections]\n12.1=Missing").is_err());
+    }
+
+    #[test]
+    fn bridge_rows_preserve_empty_fields_and_validate_long_values() {
+        let padding = " ".repeat(150);
+        let rows = format!("{CROSS}[VERABridgeSections]\n12.11=Damaged");
+        let spaced = rows.replace("21,32,43", &format!("21,{padding}32,43"));
+        assert_eq!(
+            parse(&spaced).unwrap().state(),
+            parse(&rows).unwrap().state()
+        );
+        for (value, invalid) in [
+            ("Wood,Y", "Wood,,Y"),
+            ("12,Start", "12,,Start"),
+            ("Damaged", "Damaged,Missing"),
+        ] {
+            assert!(parse(&rows.replace(value, invalid)).is_err(), "{invalid}");
+        }
+        assert!(parse(&format!("{rows}{padding}extra")).is_err());
     }
 
     #[test]
