@@ -741,7 +741,7 @@ pub(super) fn evade(sim:&Simulation, view:&View, profiles:&Profiles, state:&mut 
         let Some(reach)=reach_of(sim,profiles,u) else{continue};
         let safe=|c| threats.iter().all(|(b,_)|distance_sq(*b,c)>25);
         if u.mission==Some(MissionType::Move) && state.orders.get(&u.id).is_some_and(|o|
-            o.kind==MOVE && safe(decode_cell_key(o.target)) && distance_to_way_sq(at,u.cell,decode_cell_key(o.target))>=distance_sq(at,u.cell)) {
+            matches!(o.kind, MOVE | orders::DODGE) && safe(decode_cell_key(o.target)) && distance_to_way_sq(at,u.cell,decode_cell_key(o.target))>=distance_sq(at,u.cell)) {
             resting.insert(u.id);
             orders.hold(u.id);
             continue;
@@ -753,7 +753,7 @@ pub(super) fn evade(sim:&Simulation, view:&View, profiles:&Profiles, state:&mut 
                 && reaches(sim,reach,c,0) && !orders.blocks_ground_cell(c,u.kind==Kind::Infantry))
             .min_by_key(|&c|(distance_sq(c,u.cell),distance_sq(c,view.base_center)));
         if let Some(c)=dest {
-            orders.move_to_exact(state,u,c);
+            orders.dodge(state,u,c);
             orders.hold(u.id);
             resting.insert(u.id);
         }
@@ -780,6 +780,7 @@ fn slow_free_flying_bombers_scatter_ground_units() {
     let mut resting=BTreeSet::new();
     evade(&sim,&view,&ps,&mut state,&mut orders,&mut resting);
     assert!(resting.contains(&8));
+    assert_eq!(state.orders[&8].kind, orders::DODGE);
     assert!(distance_sq(decode_cell_key(state.orders[&8].target),(40,40))>25);
     let mut gun=ps.get(key("ZEP")).unwrap().clone();
     assert!(bomb_drop(&gun));
