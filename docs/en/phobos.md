@@ -204,6 +204,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Animation palettes and lighting](phobos-anim-palette.md) (`AltPalette` owner/default scheme, `NO_REMAP` and fog layer, cell-drawer precedence, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, building slots and `TheaterPalette=`)
 - [Tiled animation spacing and alignment](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` and the Tiled `CustomPalette=` palette hook)
 - [Cloaked attachment translucency and keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, `Translucency`/`Translucency.Cloaked` keyframes, deferred `Absolute=` resolution, building-slot frames and interpolation)
+- [An Ivan in a transport keeps his bombs](ares-ivan-bomb-abductor.md) (a planter who boards one still gets the credit; no key)
 
 ## Reference only
 
