@@ -31,6 +31,7 @@ mod passenger_entry_tests;
 mod passenger_escape_oracle_tests;
 mod per_cell_exit_tests;
 mod playfield_membership_tests;
+mod recorded_stuck_vehicle_tests;
 mod result_tests;
 mod scenario_actions_tests;
 mod scout_houses_tests;

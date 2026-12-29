@@ -893,6 +893,26 @@ fn only_a_recording_with_phobos_turns_refused_shots_its_way() {
     }
 }
 
+/// Both clients carry Phobos 0.4.0.2's timer at `0x00450248`; without Phobos
+/// there is none.
+#[test]
+fn only_a_recording_with_phobos_frees_stuck_vehicles_on_a_timer() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (setting, phobos) in [(PhobosSetting::On, true), (PhobosSetting::Off, false)] {
+        let mut rules = rules_with_phobos("", setting);
+        assert!(!rules.frees_stuck_vehicles_on_a_timer());
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            rules.set_recording_for_test(Some(RecordingRules::new(client)));
+            assert_eq!(
+                rules.frees_stuck_vehicles_on_a_timer(),
+                phobos,
+                "{client:?}"
+            );
+        }
+    }
+}
+
 /// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
 /// has neither `AdjacentWallDamage=` nor the wall hooks.
 #[test]

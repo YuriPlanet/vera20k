@@ -82,6 +82,14 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a war factory with nothing to deliver looks for a vehicle stuck
+    /// in it every 15 frames, as the clients' Phobos does (hook at
+    /// `0x00450248`), and lets it go or opens its door for it. Later Phobos has
+    /// no such timer.
+    pub fn frees_stuck_vehicles_on_a_timer(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether a unit told to enter something while it leaves its war factory
     /// lets go of the factory outside it (`0x0073A7E0`). The original keeps
     /// the two tied, and the factory shut. The 9.5.4 client waits while the

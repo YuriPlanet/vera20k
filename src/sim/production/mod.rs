@@ -37,6 +37,7 @@ mod production_repair;
 mod production_sell;
 pub(crate) mod production_spawn;
 mod production_tech;
+mod recorded_stuck_units;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.

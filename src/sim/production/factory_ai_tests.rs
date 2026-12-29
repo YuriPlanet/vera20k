@@ -4,6 +4,9 @@ use crate::sim::base_plan::{BasePlanNode, pack_base_plan_cell};
 use crate::sim::house_state::HouseState;
 use crate::sim::pathfinding::PathGrid;
 
+#[path = "recorded_stuck_unit_tests.rs"]
+mod recorded_stuck_units;
+
 const RULES: &str = "[General]\nPlacementDelay=.05\nAIAlternateProductionCreditCutoff=10\n\
     [AI]\nBuildConst=YARD\n\
     [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n0=TANK\n\

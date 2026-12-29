@@ -138,6 +138,8 @@ pub(crate) fn factory_ai(
         );
     }
 
+    super::recorded_stuck_units::release_stuck_unit(sim, rules, building, effects);
+
     // `0x00450248..0x0045028C`.
     let Some(mission) = sim.substrate.entities.mission(building) else {
         return;
