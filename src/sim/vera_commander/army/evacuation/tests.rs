@@ -12,7 +12,8 @@ fn arena() -> (RuleSet, Simulation, Profiles, InternedId) {
 fn scene(phobos: bool) -> (RuleSet, Simulation, Profiles, InternedId) {
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
         "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n5=RIFLE\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
-         [RIFLE]\nSpeed=5\nStrength=125\nArmor=none\nPrimary=Shot\n\
+         [RIFLE]\nSpeed=5\nStrength=125\nArmor=none\nPrimary=Shot\nSecondary=LongShot\n\
+         [LongShot]\nDamage=10\nRange=9\nROF=20\nProjectile=Round\nWarhead=FIELD\n\
          [Shot]\nDamage=10\nRange=5\nROF=20\nProjectile=Round\nWarhead=FIELD\n[Round]\nAG=yes\n\
          [WALKER]\nSpeed=5\nStrength=125\nArmor=none\n\
          [SHIELDED]\nSpeed=5\nStrength=125\nImmuneToRadiation=yes\n\
@@ -343,5 +344,13 @@ fn a_rifleman_only_needs_clean_ground_up_to_firing_range() {
         assert!(field.hot(rifle, (24, 24)));
         assert_eq!(field.blocks(rifle, &attack), blocked);
         assert!(field.blocks(rifle, &march));
+        assert!(field.blocks(
+            rifle,
+            &Command::ForceAttackCell {
+                attacker_id: rifle,
+                target_rx: 28,
+                target_ry: 24,
+            }
+        ));
     }
 }
