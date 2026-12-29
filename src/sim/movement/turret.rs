@@ -101,6 +101,17 @@ pub struct UnitFacingUpdate {
     /// A Wasm module's turret terms (`ext_state::modifiers`): the turret
     /// stays within their limit of the hull.
     pub held: Option<crate::sim::ext_state::modifiers::ModuleTurret>,
+    /// Facing_Update did not run ([`facing_update_halted`]): the turret and
+    /// its latch keep what they have.
+    pub halted: bool,
+}
+
+/// Phobos `UnitClass_UpdateRotation_TurretFacing_EMP` (hook `0x00736990`)
+/// skips the whole of Facing_Update for a unit that is Deactivated (a Robot
+/// Tank without its Control Center) or under EMP. gamemd turns its turret
+/// back to the hull all the same.
+fn facing_update_halted(phobos: bool, offline: bool, under_emp: bool) -> bool {
+    phobos && (offline || under_emp)
 }
 
 /// `UnitClass::Facing_Update @ 0x00736990` — verified this session by
@@ -214,6 +225,17 @@ pub(crate) fn facing_update_at_slot(
     binary_frame: u32,
     shot_facing: Option<u16>,
 ) -> UnitFacingUpdate {
+    if facing_update_halted(
+        rules.phobos(),
+        entity_store.status_at(slot).is_offline(),
+        entity.is_under_emp(entity_store.unit_death_counter_at(slot)),
+    ) {
+        return UnitFacingUpdate {
+            entity_id: entity.stable_id(),
+            halted: true,
+            ..UnitFacingUpdate::default()
+        };
+    }
     let initial_latch = entity_store.turret_rotation_latch_at(slot);
     let body_facing = entity_store.body_facing_at(slot);
     let attack_target = entity_store.attack_target_at(slot).target();
@@ -256,6 +278,7 @@ fn facing_update_with_hot(
         hull_destination: None,
         turret_destination_is_idle_return: false,
         held: entity.module_turret(),
+        halted: false,
     };
     let obj = interner.object_type(entity.type_ref(), rules);
     let has_turret = entity.barrel_facing.is_some();
@@ -617,6 +640,7 @@ mod tests {
             hull_destination: None,
             turret_destination_is_idle_return: false,
             held: None,
+            halted: false,
         };
         let expected = turret_spin_destination(0x4000);
         let reset = |sim: &mut Simulation| {
@@ -662,5 +686,107 @@ mod tests {
             .unwrap();
         assert_eq!(ra2.current(100), expected, "RA2 must snap the spin step");
         assert!(!ra2.is_rotating(100), "RA2's snap starts no arc");
+    }
+}
+
+#[cfg(all(test, tests_sim_movement))]
+mod halted_tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::movement::FacingClass;
+
+    #[test]
+    fn only_phobos_halts_an_offline_or_emp_struck_unit() {
+        for (offline, under_emp) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert!(!facing_update_halted(false, offline, under_emp));
+            assert_eq!(
+                facing_update_halted(true, offline, under_emp),
+                offline || under_emp
+            );
+        }
+    }
+
+    #[test]
+    fn a_halted_update_leaves_a_turning_turret_and_its_latch_alone() {
+        let mut turret = FacingClass::new(0, 5);
+        turret.set(0x4000, 100);
+        let mut tank = GameEntity::test_default(1, "ROBO", "Americans", 5, 5);
+        tank.barrel_facing = Some(turret);
+        for (halted, writes) in [(true, false), (false, true)] {
+            let write = crate::sim::world::unit_post::compute_pure_unit_facing(
+                &tank,
+                FacingClass::new(0, 5),
+                Default::default(),
+                None,
+                &UnitFacingUpdate {
+                    halted,
+                    ..UnitFacingUpdate::default()
+                },
+                5,
+                101,
+                false,
+                false,
+            );
+            assert_eq!(write.is_some(), writes, "halted {halted}");
+        }
+    }
+
+    /// The turret of an idle tank whose hull faces north, aimed east when it
+    /// loses power (`offline`) or is struck by EMP, `frames` later, and again
+    /// that long after it recovered.
+    fn turret_after(phobos: bool, offline: bool, frames: u32) -> [u16; 2] {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nGuardAreaTargetingDelay=36\n[VehicleTypes]\n0=ROBO\n\
+             [ROBO]\nStrength=180\nArmor=light\nSpeed=10\nROT=5\nTurret=yes\n\
+             Locomotor={4A582742-9839-11d1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let id = sim
+            .spawn_object("ROBO", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let entities = &mut sim.substrate.entities;
+        entities.get_mut(id).unwrap().barrel_facing = Some(FacingClass::new(0x4000, 5));
+        let strike = |sim: &mut crate::sim::world::Simulation, struck: bool| {
+            let entities = &mut sim.substrate.entities;
+            if offline {
+                entities
+                    .status_mut_for_test(id)
+                    .unwrap()
+                    .deactivated_mut_for_test()
+                    .set_for_test(struck);
+            } else {
+                entities
+                    .get_mut(id)
+                    .unwrap()
+                    .set_emp_remaining_for_test(if struck { 10_000 } else { 0 });
+            }
+        };
+        let turret = |sim: &mut crate::sim::world::Simulation| {
+            for _ in 0..frames {
+                let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+                let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+            }
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .barrel_facing
+                .unwrap()
+                .current(sim.session.binary_frame())
+        };
+        strike(&mut sim, true);
+        let struck = turret(&mut sim);
+        strike(&mut sim, false);
+        [struck, turret(&mut sim)]
+    }
+
+    #[test]
+    fn a_powerless_tanks_turret_stays_where_it_points_with_phobos() {
+        for offline in [true, false] {
+            assert_eq!(turret_after(false, offline, 120), [0, 0]);
+            assert_eq!(turret_after(true, offline, 120), [0x4000, 0]);
+        }
     }
 }

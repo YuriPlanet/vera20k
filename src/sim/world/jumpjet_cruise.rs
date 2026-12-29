@@ -903,6 +903,14 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             && self.piggyback_active()
             && !self.locomotor_source()
     }
+    fn owner_shut_down(&self) -> bool {
+        let entities = &self.sim.substrate.entities;
+        entities
+            .get_with_status(self.stable_id)
+            .is_some_and(|(_, status)| status.is_offline())
+            || entities.is_under_emp(self.stable_id)
+    }
+
     fn crashing(&self) -> bool {
         self.owner().crash.is_crashing()
     }
@@ -1275,6 +1283,10 @@ mod smooth_facing_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_land_nearby_tests.rs"]
 mod land_nearby_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_bob_tests.rs"]
+mod phobos_bob_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
