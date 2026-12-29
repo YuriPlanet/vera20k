@@ -676,9 +676,9 @@ impl HealthBarMode {
     }
 }
 
-/// The HD art list (`render::hd_switch`, `[VERA] HdArt=`): Off, the original
-/// picture, or On, the HD art over the world and the HD sidebar. The HD art
-/// key (Page Up) flips the same setting in a match. Presentation only.
+/// The HD art list (`render::hd_switch`, `[VERA] HdArtWithPack=`): Off, the
+/// original picture, or On, the HD art over the world and the HD sidebar. The
+/// HD art key (Page Up) flips the same setting in a match. Presentation only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdLook {
     #[default]
@@ -689,7 +689,7 @@ pub enum HdLook {
 impl HdLook {
     const ALL: [Self; 2] = [Self::Off, Self::On];
 
-    /// The list's rows, top to bottom; the first is the default.
+    /// The list's rows, top to bottom.
     pub fn choices() -> Vec<Self> {
         Self::ALL.to_vec()
     }
@@ -709,11 +709,6 @@ impl HdLook {
             Self::Off => "VERA:HdLookOff",
             Self::On => "VERA:HdLookOn",
         })
-    }
-
-    /// The rows while no HD art pack runs: Off alone.
-    pub fn choices_without_pack() -> Vec<Self> {
-        vec![Self::Off]
     }
 }
 
@@ -1024,7 +1019,7 @@ pub enum LauncherComboId {
     HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
-    /// HD art, Off or On (`[VERA] HdArt=`).
+    /// HD art, Off or On (`[VERA] HdArtWithPack=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
