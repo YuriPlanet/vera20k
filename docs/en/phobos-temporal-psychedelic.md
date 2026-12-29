@@ -57,6 +57,19 @@ helper link uses its own weapon and target:
   ProneDamage/Damage.Deployed factor in Phobos's order, with `ftol`
   truncation at each integer step.
 
+## Open-topped Chrono Legionnaire beam distance
+
+In a Battle Fortress, a Chrono Legionnaire's beam measures the distance to
+its target with `ObjectClass::DistanceFrom` (`0x005F6440`) when Phobos is on.
+Native `TemporalClass::Update` (`0x0071A79D..0x0071A846`) instead uses the
+3D distance between the two `GetCoords` points and lets go beyond
+`OpenToppedWarpDistance=` cells. Phobos `src/Misc/Hooks.BugFixes.cpp`
+(`DEFINE_HOOK(0x71A7BC, TemporalClass_Update_DistCheck, 0x6)`, resuming at
+`0x71A82C`) replaces that distance with `pThis->Owner->DistanceFrom(pTarget)`:
+height does not count and a building target's foundation subtracts
+`(width + height) * 64` leptons, clamped at 0. With Phobos off the stock
+check stays; Chrono Legionnaires on foot never take this path.
+
 ## Psychedelic stacking
 
 Phobos's `0x701D6B` hook replaces the native
@@ -91,6 +104,11 @@ flag is set.
   are read at `src/Ext/Rules/Body.cpp:591-592`, the per-warhead ones at
   `src/Ext/WarheadType/Body.cpp:212-213` and `Damage.Deployed` at
   `src/Ext/WarheadType/Body.cpp:525`.
+- gamemd `TemporalClass::Update` `0x0071A79D..0x0071A846` checks the
+  open-topped warp distance with the 3D `GetCoords` distance. Phobos
+  `src/Misc/Hooks.BugFixes.cpp` (`DEFINE_HOOK(0x71A7BC,
+  TemporalClass_Update_DistCheck, 0x6)`, resuming at `0x71A82C`) replaces it
+  with `pThis->Owner->DistanceFrom(pTarget)` (`0x005F6440`).
 - gamemd Psychedelic arm `0x00701D64..0x00701DBA`: `0x701D64` calls
   `MapClass::GetTotalDamage` (`0x489180`), `0x701D69` stores the damage,
   `0x701D6B` writes `BerzerkDurationLeft`, and `0x701D71` checks the active
@@ -111,7 +129,9 @@ flag is set.
 - `rules/ruleset/config_hash.rs`: Phobos-only digest block for non-default
   Temporal/Psychedelic settings; stock and Phobos-off games keep their old
   digest.
-- `sim/temporal.rs`: Phobos helper chain hook, helper firepower/armor and
+- `sim/temporal.rs`: Phobos helper chain hook, open-topped beam distance
+  behind `rules.phobos()` (reusing `sim/combat/attack_target.rs`'s
+  `object_distance_to`), helper firepower/armor and
   Verses/ProneDamage/Damage.Deployed application; the stock branch stays as it
   was. `sim/attach_effect/combat.rs` adds the `realHit` flag and
   `sim/combat/receiver_call.rs` shares `current_armor_multiplier`.

@@ -2225,3 +2225,96 @@ fn arena(seed: u64, rules: &RuleSet) -> (Simulation, crate::sim::pathfinding::Pa
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     (sim, grid)
 }
+
+/// A Chrono Legionnaire inside a Battle Fortress, warping `kind`.
+fn rider_warping(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    kind: &str,
+    at: [(u16, u16); 2],
+) -> [u64; 3] {
+    let target = spawn(sim, rules, kind, "Americans", at[0].0, at[0].1);
+    let transport = spawn(sim, rules, "BFRT", "Russians", at[1].0, at[1].1);
+    let rider = spawn(sim, rules, "CLEG", "Russians", at[1].0, at[1].1 + 1);
+    let entity = sim.substrate.entities.get_mut(rider).unwrap();
+    entity.set_passenger_role_for_test(crate::sim::passenger::PassengerRole::inside_for_test(
+        transport, true,
+    ));
+    [target, transport, rider]
+}
+
+/// `0x0071A7BC`: how far from its target a rider's beam holds. `offset` runs
+/// from the target's centre; a Construction Yard's is 1.5 cells from its cell.
+#[test]
+fn a_riders_beam_reaches_from_a_buildings_edge_with_phobos() {
+    for (kind, offset, original, phobos) in [
+        ("GACNST", [1792, 0, 0], true, true),
+        ("GACNST", [1794, 0, 0], false, true),
+        ("GACNST", [2304, 0, 0], false, true),
+        ("GACNST", [2306, 0, 0], false, false),
+        ("HTNK", [1792, 0, 0], true, true),
+        ("HTNK", [1794, 0, 0], false, false),
+        // Height does not count.
+        ("HTNK", [1700, 0, 1000], false, true),
+    ] {
+        for (on, held) in [(false, original), (true, phobos)] {
+            let rules = phobos_temporal_rules(&format!("Phobos={on}"), "", "");
+            assert_eq!(rules.phobos(), on);
+            let mut sim = sim(17);
+            let [target, transport, rider] =
+                rider_warping(&mut sim, &rules, kind, [(16, 16), (4, 4)]);
+            let corner = if kind == "GACNST" { -384 } else { 0 };
+            place(&mut sim, target, [corner, corner, 0]);
+            place(&mut sim, transport, offset);
+            place(&mut sim, rider, offset);
+            chain(&mut sim, &rules, target, &[rider], 1000);
+
+            sim.temporal_update_head(rider, &rules, None, &mut Default::default());
+
+            let what = format!("{kind} {offset:?}, Phobos {on}");
+            assert_eq!(head_of(&sim, target), held.then_some(rider), "{what}");
+            if held {
+                assert_eq!(link(&sim, rider).warp_remaining(), 992, "{what}");
+            }
+        }
+    }
+}
+
+/// From a Battle Fortress seven and a half cells from the middle of a
+/// Construction Yard its Chrono Legionnaire can fire at the yard, but the
+/// original beam lets go at once. With Phobos it holds.
+#[test]
+fn a_battle_fortress_rider_warps_a_construction_yard_from_its_edge_with_phobos() {
+    for on in [false, true] {
+        let rules = phobos_temporal_rules(&format!("Phobos={on}"), "", "");
+        let (mut sim, grid) = arena(21, &rules);
+        // Its middle is the corner between (17, 9) and (18, 10).
+        let [yard, _, rider] = rider_warping(&mut sim, &rules, "GACNST", [(16, 8), (10, 9)]);
+        assert!(crate::sim::combat::install_entity_attack_target_for_test(
+            &mut sim.substrate.entities,
+            rider,
+            yard,
+        ));
+        let (mut fired, mut longest, mut held) = (false, 0, 0);
+        for _ in 0..200 {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+            held = if head_of(&sim, yard) == Some(rider) {
+                held + 1
+            } else {
+                0
+            };
+            fired |= held > 0
+                || sim
+                    .fire_events
+                    .iter()
+                    .any(|event| event.attacker_id == rider);
+            longest = longest.max(held);
+        }
+        assert!(fired, "Phobos {on}: the rider fires");
+        if on {
+            assert!(longest > 150, "the beam holds: {longest}");
+        } else {
+            assert!(longest <= 1, "the original beam lets go: {longest}");
+        }
+    }
+}
