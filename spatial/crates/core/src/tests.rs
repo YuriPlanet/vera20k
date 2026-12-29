@@ -53,6 +53,12 @@ fn spatial_core_receipts_fail_closed_and_require_empty_owner() {
     let (a,b) = (RegionId(0),RegionId(1));
     let epoch = OwnershipEpoch(7);
     let dir = OwnerDirectory::new(epoch,[a,b],[(10,a)]).unwrap();
+    // A whole-world merge leaves exactly one active owner; 1..N is legal.
+    let merged = OwnerDirectory::new(epoch,[a],[(10,a)]).unwrap();
+    assert_eq!(merged.epoch(),epoch);
+    assert_eq!(merged.owner(10),Some(a));
+    assert_eq!(merged.regions().collect::<Vec<_>>(),vec![a]);
+    assert_eq!(OwnerDirectory::new(epoch,[],[]).err(),Some(ContractError::InvalidRegion));
     let stamp = PhaseStamp { frame: 1, epoch, phase: 2 };
     let receipt = Receipt { stamp, region: a, visited: vec![10], writes: vec![10] };
     let mut phase = PhaseReceipts::begin(&dir,stamp,[10]).unwrap();

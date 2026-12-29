@@ -57,7 +57,7 @@ impl OwnerDirectory {
         for region in regions {
             if !unique.insert(region) { return Err(ContractError::InvalidRegion); }
         }
-        if unique.len() < 2 { return Err(ContractError::InvalidRegion); }
+        if unique.is_empty() { return Err(ContractError::InvalidRegion); }
         let mut owners = BTreeMap::new();
         for (actor, region) in assignments {
             if actor == 0 { return Err(ContractError::InvalidActor); }

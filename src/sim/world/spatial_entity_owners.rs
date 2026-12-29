@@ -78,6 +78,92 @@ impl RegionEntityOwners {
 
     pub fn directory(&self) -> &OwnerDirectory { &self.directory }
 
+    /// Merge every active region's real native rows into one existing target
+    /// owner at a quiescent frame fence. Full preflight checks row
+    /// extractability, unique actor identity, directory completeness and
+    /// target existence before the first write; refusals return `self`
+    /// untouched. Success advances the ownership epoch once and retires old
+    /// addresses. This is a detached native owner transition only; the live
+    /// Simulation master-frame wiring remains separate.
+    pub fn merge_all(self, target: RegionId) -> Result<Self, (Self, ContractError)> {
+        if !self.stores.contains_key(&target) {
+            return Err((self, ContractError::UnknownRegion));
+        }
+        for store in self.stores.values() {
+            if !store.spatial_rows_extractable() || store.regional_storage_enabled() {
+                return Err((self, ContractError::UnsupportedNativeState));
+            }
+        }
+        let expected = self.directory.actors().count();
+        let mut seen = BTreeSet::new();
+        let mut rows_total = 0usize;
+        let mut invalid = false;
+        'owners: for (&region, store) in &self.stores {
+            for (id, _, hot) in store.iter_with_hot() {
+                if !seen.insert(id) || hot.status().in_limbo()
+                    || self.directory.owner(id) != Some(region)
+                {
+                    invalid = true;
+                    break 'owners;
+                }
+                rows_total += 1;
+            }
+        }
+        if invalid { return Err((self, ContractError::WrongWorkset)); }
+        if rows_total != expected || seen.len() != expected {
+            return Err((self, ContractError::WrongWorkset));
+        }
+        let Some(next) = self.directory.epoch().0.checked_add(1) else {
+            return Err((self, ContractError::InvalidEpoch));
+        };
+        if next == 0 { return Err((self, ContractError::InvalidEpoch)); }
+        let next_epoch = OwnershipEpoch(next);
+        let owners: BTreeMap<u64, RegionId> = self.directory.actors().map(|(id, _)| (id, target)).collect();
+        let directory = match OwnerDirectory::new(next_epoch, [target], owners) {
+            Ok(directory) => directory,
+            Err(error) => return Err((self, error)),
+        };
+        let mut rows = Vec::with_capacity(rows_total);
+        for (_, store) in self.stores {
+            rows.extend(store.into_spatial_rows().expect("preflighted regional store rows"));
+        }
+        rows.sort_by_key(|row| row.actor_id());
+        let mut merged = EntityStore::new();
+        for row in rows { merged.insert_spatial_row(row); }
+        let mut stores = BTreeMap::new();
+        stores.insert(target, merged);
+        Ok(Self { directory, stores })
+    }
+
+    /// Re-split a single-owner merged store into a new multi-owner directory
+    /// at the next quiescent fence. The caller supplies a fresh directory
+    /// with a strictly newer epoch and the same actor set. Refusal restores
+    /// the original single-owner state unchanged.
+    pub fn split_merged(self, directory: OwnerDirectory) -> Result<Self, (Self, ContractError)> {
+        if self.stores.len() != 1 { return Err((self, ContractError::UnsupportedNativeState)); }
+        let old_region = *self.stores.keys().next().expect("one store checked");
+        let store = &self.stores[&old_region];
+        if !store.spatial_rows_extractable() || store.regional_storage_enabled() {
+            return Err((self, ContractError::UnsupportedNativeState));
+        }
+        if directory.epoch().0 <= self.directory.epoch().0 {
+            return Err((self, ContractError::InvalidEpoch));
+        }
+        if directory.actors().count() != self.directory.actors().count() {
+            return Err((self, ContractError::WrongWorkset));
+        }
+        let Self { directory: old_directory, mut stores } = self;
+        let store = stores.remove(&old_region).expect("single owner store");
+        match Self::split(store, directory) {
+            Ok(owners) => Ok(owners),
+            Err((store, error)) => {
+                let mut restored = BTreeMap::new();
+                restored.insert(old_region, store);
+                Err((Self { directory: old_directory, stores: restored }, error))
+            }
+        }
+    }
+
     /// Read only the specified region's actual store. Slot handles are local
     /// to that store and epoch, never usable as cross-owner identities.
     pub fn region(&self, region: RegionId) -> Option<&EntityStore> {
@@ -565,6 +651,72 @@ mod tests {
         assert!(source.contains(a) && source.contains(b));
         sim.substrate.entities = source;
         assert_eq!(sim.state_hash(), before);
+    }
+
+    #[test]
+    fn spatial_entity_owners_merge_to_single_owner_and_resplit_retire_epochs() {
+        let (mut native, a, b) = arena();
+        mark_side_state(&mut native, a);
+        mark_side_state(&mut native, b);
+        let baseline = saved(&native.substrate.entities);
+        let before = native.state_hash();
+        let r0 = RegionId(0);
+        let r1 = RegionId(1);
+        let dir = crate::sim::world::spatial_contract::propose_native_vertical_split(&native, OwnershipEpoch(1), 11).unwrap();
+        assert_eq!((dir.owner(a), dir.owner(b)), (Some(r0), Some(r1)));
+        let source = std::mem::take(&mut native.substrate.entities);
+        let owners = RegionEntityOwners::split(source, dir).unwrap();
+        let old_a = owners.address(a).unwrap();
+        let old_b = owners.address(b).unwrap();
+        let mut merged = owners.merge_all(r0).unwrap();
+        assert_eq!(merged.directory().epoch(), OwnershipEpoch(2));
+        assert_eq!(merged.directory().regions().collect::<Vec<_>>(), vec![r0]);
+        assert_eq!(merged.directory().owner(a), Some(r0));
+        assert_eq!(merged.directory().owner(b), Some(r0));
+        assert_eq!(merged.region(r0).unwrap().len(), 2);
+        assert!(merged.region(r1).is_none());
+        assert!(matches!(merged.resolve(old_a), Err(ContractError::WrongStamp)));
+        assert!(matches!(merged.resolve(old_b), Err(ContractError::WrongStamp)));
+        let merged_a = merged.address(a).unwrap();
+        assert_eq!((merged_a.epoch, merged_a.region), (OwnershipEpoch(2), r0));
+        assert!(merged.resolve(merged_a).is_ok());
+        let store = merged.region(r0).unwrap();
+        assert_eq!(store.damage_fire_slot_id(a, 1), Some(77));
+        assert_eq!(store.berserk(a), BerserkState::for_test(true, 4));
+        assert_eq!(store.rocking_angles_native(a), [0.5, 0.0]);
+        assert_eq!(store.damage_fire_slot_id(b, 1), Some(77));
+        assert_eq!(store.berserk(b), BerserkState::for_test(true, 4));
+        assert_eq!(store.rocking_angles_native(b), [0.5, 0.0]);
+        assert_eq!(
+            merged.execute_disjoint_local_jobs(
+                OwnershipEpoch(1),
+                BTreeMap::from([(r0, vec![(a, ())])]),
+                |_, _, _| panic!("stale epoch must not execute"),
+            ).unwrap_err(),
+            ContractError::WrongStamp,
+        );
+        let stale_merged = OwnerDirectory::new(OwnershipEpoch(2), [r0, r1], [(a, r0), (b, r1)]).unwrap();
+        let (merged, stale_error) = merged.split_merged(stale_merged).unwrap_err();
+        assert_eq!(stale_error, ContractError::InvalidEpoch);
+        assert_eq!(merged.directory().epoch(), OwnershipEpoch(2));
+        assert_eq!(merged.region(r0).unwrap().len(), 2);
+        let next = OwnerDirectory::new(OwnershipEpoch(3), [r0, r1], [(a, r0), (b, r1)]).unwrap();
+        let mut split = merged.split_merged(next).unwrap();
+        assert_eq!(split.directory().epoch(), OwnershipEpoch(3));
+        assert_eq!(split.directory().regions().count(), 2);
+        assert_eq!(split.region(r0).unwrap().len(), 1);
+        assert_eq!(split.region(r1).unwrap().len(), 1);
+        assert!(split.region(r0).unwrap().contains(a));
+        assert!(split.region(r1).unwrap().contains(b));
+        assert!(matches!(split.resolve(merged_a), Err(ContractError::WrongStamp)));
+        assert_eq!(split.region(r0).unwrap().damage_fire_slot_id(a, 1), Some(77));
+        assert_eq!(split.region(r1).unwrap().damage_fire_slot_id(b, 1), Some(77));
+        let mut joined = EntityStore::new();
+        split.uninstall_into(&mut joined).unwrap();
+        assert_eq!(saved(&joined), baseline);
+        native.substrate.entities = joined;
+        assert_eq!(native.state_hash(), before);
+        eprintln!("spatial_entity_owners_merge_split merged_epoch=2 regions=1 resplit_epoch=3 regions=2 old_addresses_stale=true side_columns_preserved=true canonical_bytes_equal=true native_hash_equal=true");
     }
 
     fn saved(store: &EntityStore) -> Vec<u8> {
