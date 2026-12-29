@@ -1461,6 +1461,22 @@ impl RuleSet {
         self.phobos || self.fixes_original_bugs()
     }
 
+    /// Whether the slaves of a destroyed Slave Miner pass to the house the game
+    /// credits with the kill when no attacking object is left to name it:
+    /// under [`Self::fixes_original_bugs`] alone, as neither Ares, NPatch nor
+    /// Phobos fixes it. Natively FreeSlaves (`0x006B0AE0`) takes a killer and
+    /// a house, but the death arm (`0x0070205C..0x00702065`) passes no house
+    /// though the hit may name one (a Lightning Storm's its owner; a Psychic
+    /// Dominator's its own only by [`Self::books_dominator_kills_to_owner`]),
+    /// and neither removal of a dropped vehicle's landing calls it at all: the
+    /// cell it crushes (`0x0054CD6E`) and the dropped vehicle itself
+    /// (`0x00746381`) leave it to the Techno destructor, which knows no
+    /// killer. The slaves then go to the Civilian house.
+    #[inline]
+    pub fn credits_freed_slaves(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
     /// Whether an ordinary capture of a mind-controlled building ends the
     /// controller's link, as NPatch's fix (issue #2969): under NPatch's fixes or
     /// [`Self::fixes_original_bugs`]. Natively
