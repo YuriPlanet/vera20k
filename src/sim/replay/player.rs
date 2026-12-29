@@ -1079,7 +1079,41 @@ impl SkirmishCheckpoint {
     }
 
     pub fn begin_recording(&self) -> ReplayLog {
-        self.log.clone()
+        let mut segment = self.log.clone();
+        segment.metadata = Some(ReplayMetadata::current());
+        segment
+    }
+}
+
+#[cfg(all(test, tests_sim_snapshot))]
+#[test]
+fn checkpoint_recording_identifies_the_build_recording_the_new_segment() {
+    let mut checkpoint = SkirmishCheckpoint {
+        origin: crate::sim::runtime::SimRuntime::from_simulation(Simulation::new()),
+        log: ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 45,
+            seed: 7,
+            map_name: "Test.map".to_owned(),
+            rules_hash: 17,
+        }),
+        bytes: Vec::new(),
+        tick: 0,
+        hash: 0,
+    };
+    for original in [
+        None,
+        Some(ReplayMetadata {
+            game_version: "previous-build".to_owned(),
+            vera20k_commit: None,
+        }),
+    ] {
+        checkpoint.log.metadata = original.clone();
+        let recording = checkpoint.begin_recording();
+        assert_eq!(recording.metadata, Some(ReplayMetadata::current()));
+        assert_eq!(checkpoint.log.metadata, original);
+        assert_eq!(recording.header.rules_hash, checkpoint.log.header.rules_hash);
     }
 }
 
