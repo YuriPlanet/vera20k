@@ -217,15 +217,24 @@ pub(crate) fn process_mech_head(
         return Some(MechHead::Paid);
     }
     let head = loco.step_head()?;
-    if super::movement_step::completed_walk_head(&actor.position, &actor.locomotor).is_some() {
-        return Some(MechHead::Completed(head));
-    }
     let adjusted = super::foot_speed::adjusted_speed(
         actor,
         interner.object_type(actor.type_ref(), rules),
         rules.general.veteran_speed,
         houses,
     );
+    let current_speed = rules.phobos().then(|| {
+        super::foot_speed::owner_current_speed_from_native_fraction(
+            adjusted,
+            actor.foot_speed.native_applied_fraction(),
+            actor.effect_speed_multiplier(),
+        )
+    });
+    if super::movement_step::completed_walk_head(&actor.position, &actor.locomotor, current_speed)
+        .is_some()
+    {
+        return Some(MechHead::Completed(head));
+    }
     let current = ground_pose::position_world_coord(&actor.position);
     let Some((actor, body_facing)) = substrate.entities.get_mut_with_body_facing(id) else {
         return Some(MechHead::Paid);

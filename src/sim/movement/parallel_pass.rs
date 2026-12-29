@@ -1169,21 +1169,6 @@ fn compute_walk(
             update: PureMove::NoOp,
         };
     }
-    if let Some(head) =
-        super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
-    {
-        return if entity.category().is_infantry() {
-            MovePlan::Arrival(Arrival::Walk(head))
-        } else {
-            MovePlan::Deferred
-        };
-    }
-    if entity.is_webbed(frame as i32) {
-        return MovePlan::Pure {
-            slot,
-            update: PureMove::WalkWebbed,
-        };
-    }
     let object = view
         .entry
         .interner
@@ -1197,12 +1182,40 @@ fn compute_walk(
         view.entry.rules.general.veteran_speed,
         view.entry.houses,
     );
+    let speed_limit = super::path_batch::group_pace::walk_limit(view.path_batch, id);
+    let current_speed = view.entry.rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            speed_limit,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) = super::movement_step::completed_walk_head(
+        &entity.position,
+        &entity.locomotor,
+        current_speed,
+    ) {
+        return if entity.category().is_infantry() {
+            MovePlan::Arrival(Arrival::Walk(head))
+        } else {
+            MovePlan::Deferred
+        };
+    }
+    if entity.is_webbed(frame as i32) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::WalkWebbed,
+        };
+    }
     let step = super::walk_step::advance_pure(
         entity,
         status.on_bridge(),
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(view.path_batch, id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         frame,
