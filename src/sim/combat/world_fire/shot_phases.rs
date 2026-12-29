@@ -293,6 +293,7 @@ pub(super) fn rearm_firer(
         frames,
         weapon.charge_turret_delays(rules.phobos()),
         burst_slot,
+        rules.phobos() && !weapon.decloak_to_fire,
     );
     entity
         .seldom

@@ -594,7 +594,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         .entities
         .get_mut_with_rearm_timer(scanner)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 30, &[], 0);
+    entity.rearm_after_fire(rearm_timer, 100, 30, &[], 0, false);
     run_direct(&mut sim);
     let rearm_unmoved = take_batched_scan(
         &sim.substrate.occupancy,
@@ -747,7 +747,7 @@ fn rearming_scanner_rejects_moved_batched_pick_beyond_weapon_range() {
         .entities
         .get_mut_with_rearm_timer(turret)
         .unwrap();
-    entity.rearm_after_fire(rearm_timer, 100, 16, &[], 0);
+    entity.rearm_after_fire(rearm_timer, 100, 16, &[], 0, false);
     batch_target_scans(&mut sim.scan_batch);
     let scan_coord = {
         let (e, status) = sim.substrate.entities.get_with_status(turret).unwrap();

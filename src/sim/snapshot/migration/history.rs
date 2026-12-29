@@ -1363,6 +1363,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
+    // whether the weapon behind the running rearm timer has DecloakToFire=no.
+    Writer {
+        layout: 0xA322_DF0A,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("Seldom", &["can_cloak_during_rearm"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -166,7 +166,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Crush tilt and slowdown](phobos-crush-tilt.md) (`TiltsWhenCrushes.*`, `CrushForwardTiltPerFrame`, `CrushOverlayExtraForwardTilt`, `CrushSlowdownMultiplier` and `SkipCrushSlowdown`)
 - [Airburst, splits and shrapnel](phobos-airburst-splits.md) (`Splits.*`, `Airburst.*`, `ClusterScatter.*`, `BallisticScatter.*` and `Shrapnel.*`)
 - [Warhead decloaking](phobos-decloak-damaged-targets.md) (`DecloakDamagedTargets` per warhead and globally)
-- Submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile
+- [Cloaking while rearming and in range](phobos-recloak-reload.md) (submarines, Dolphins and Giant Squids dive again while they attack: a weapon with `DecloakToFire=no` neither keeps its firer in sight while it reloads nor while its target is in range. The Boomer does so with its torpedoes. A shell in flight still counts for a firer that cloaks meanwhile)
 - [Local-only screen shake](phobos-local-screen-shake.md) (`ShakeIsLocal` per warhead and globally)
 - [Warhead debris animations and limits](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` and `DebrisMinimums` per warhead, with the global `Debris.Conventional`)
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
