@@ -544,6 +544,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "net/web_socket.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
@@ -607,6 +609,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/source/cache.rs",
                 // Old log archives are pruned by sorted name.
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.

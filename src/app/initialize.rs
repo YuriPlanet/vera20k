@@ -397,6 +397,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::util::match_exit::keep_in(config.paths.settings_dir());
             // Bot modules (RFC 0001 6j); the folder need not exist.
             crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }

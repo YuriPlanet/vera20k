@@ -578,6 +578,10 @@ impl App {
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,
             state.frontend.chrome.screen(),
+            matches!(
+                state.movie_player.return_to(),
+                Some(MovieReturn::RunningScenario)
+            ),
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
             state.match_state.paused(),

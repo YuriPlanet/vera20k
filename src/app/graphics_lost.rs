@@ -47,6 +47,14 @@ impl App {
             saved,
             retry,
         });
+        state.match_state.network_quality.record_graphics_lost();
+        crate::app::loading::pump::report_graphics_lost(
+            state.frontend.chrome.screen(),
+            &state.loading,
+            crate::app::lan_service::online_restore(state.match_state.lan_service.as_ref()),
+            state.frontend.wol.as_mut(),
+        );
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::GraphicsLost);
         Self::close_game(state, event_loop);
         true
     }
