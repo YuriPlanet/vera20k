@@ -272,6 +272,15 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a group move finds a place for every soldier, vehicle and
+    /// aircraft it names, as the original does (`0x0064CE72`): one that changed
+    /// hands since the click and a slave still move the group's centre and take
+    /// a cell, whether or not they may carry the order out. Elsewhere VERA
+    /// leaves them out, so that a modified client cannot shift a group.
+    pub fn group_moves_place_every_foot(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether each planned waypoint leg is a recorded order. The match must
     /// not send its own as well.
     pub fn plan_legs_are_recorded(&self) -> bool {

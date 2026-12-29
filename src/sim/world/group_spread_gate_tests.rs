@@ -680,6 +680,161 @@ fn only_an_actors_first_order_in_a_run_takes_the_spread_cell() {
     }
 }
 
+/// `0x0064CE59..0x0064CEDF` takes every order's soldier, vehicle or aircraft
+/// that still exists, whoever owns it, alive or not, on the map or not. VERA
+/// leaves out a slave and another player's unit, but not in a recording.
+#[test]
+fn a_recorded_group_move_places_every_unit_it_names() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::command::CommandEnvelope;
+    use crate::sim::command_queue::CommandDispatchHouse;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Third {
+        Own,
+        Carried,
+        Killed,
+        Transferred,
+        Slave,
+        InTube,
+    }
+    use Third::*;
+    let tube = LowBridgeTubeMovementState::for_test(
+        crate::map::tube_facts::TubeId(0),
+        1,
+        DriveCoord::cell(22, 17, 0),
+    );
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        for third in [Own, Carried, Killed, Transferred, Slave, InTube] {
+            let (mut sim, mut rules, registry, owner, [near, far]) = near_and_far("PLANNER");
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            sim.session.set_game_mode(ScenarioGameMode::Lan);
+            let rival = sim.interner.intern("Russians");
+            sim.houses
+                .register(crate::sim::house_state::HouseState::new(
+                    rival, 0, None, true, 0, 10,
+                ));
+            let house = if third == Transferred {
+                "Russians"
+            } else {
+                "Americans"
+            };
+            let east = sim
+                .spawn_object_with_overlay_registry("PLANNER", house, 22, 17, 0, &rules, &registry)
+                .unwrap();
+            let entities = &mut sim.substrate.entities;
+            match third {
+                Own | Transferred => {}
+                Carried | Killed => {
+                    let status = entities.status_mut_for_test(east).unwrap();
+                    status.lifecycle_mut_for_test().set_in_limbo_for_test(true);
+                    if third == Killed {
+                        entities.health_mut_for_test(east).unwrap().set_for_test(0);
+                    }
+                }
+                Slave => {
+                    let entity = entities.get_mut(east).unwrap();
+                    entity.seldom.slave.enslave_to(Some(near));
+                }
+                InTube => entities.set_low_bridge_tube_state(east, Some(tube)),
+            }
+            let spread = |ids: &[u64]| {
+                let mut run: Vec<_> = ids
+                    .iter()
+                    .map(|&entity_id| {
+                        let order = Command::Move {
+                            entity_id,
+                            target_rx: 19,
+                            target_ry: 17,
+                        };
+                        let record = sim.encode_megamission_record(owner, &order).unwrap();
+                        super::QueuedCommand::from_envelope(CommandEnvelope::synchronized(
+                            record, 1,
+                        ))
+                    })
+                    .collect();
+                adjust_staged_megamission_destinations(
+                    sim.entry_reads(&rules),
+                    sim.map.zone_grid.as_ref(),
+                    &mut run,
+                    Some(CommandDispatchHouse::new(owner, 0, true)),
+                );
+                run.iter()
+                    .map(|command| formation_key(command).unwrap().cell)
+                    .collect::<Vec<_>>()
+            };
+            let placed = match third {
+                Own | Carried | Killed => true,
+                Transferred | Slave => client.is_some(),
+                InTube => false,
+            };
+            let (three, two) = if placed {
+                // The one nearest the centre of the three keeps the click.
+                ([(19, 17), (18, 17), (20, 17)], [(18, 17), (19, 17)])
+            } else {
+                ([(20, 17), (19, 17), (19, 17)], [(19, 17), (19, 17)])
+            };
+            let case = format!("{client:?} {third:?}");
+            assert_eq!(spread(&[near, far, east]), three, "{case}");
+            assert_eq!(spread(&[near, east]), two, "{case}");
+        }
+    }
+}
+
+/// The same through a frame: a tank is mind-controlled between the click and
+/// the frame the orders run in. It does not obey, but in a recording the two
+/// others drive to where they do in the original.
+#[test]
+fn a_tank_lost_before_a_recorded_group_move_still_shifts_the_others() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::command::CommandEnvelope;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        let (mut sim, mut rules, registry, owner, [near, far]) = near_and_far("PLANNER");
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        sim.session.set_game_mode(ScenarioGameMode::Lan);
+        sim.install_network_timing(10);
+        sim.session.game_options_mut_for_test().short_game = false;
+        let rival = sim.interner.intern("Russians");
+        sim.houses
+            .register(crate::sim::house_state::HouseState::new(
+                rival, 0, None, true, 0, 10,
+            ));
+        let lost = sim
+            .spawn_object_with_overlay_registry("PLANNER", "Russians", 22, 17, 0, &rules, &registry)
+            .unwrap();
+        let orders = [near, far, lost].map(|entity_id| {
+            let order = Command::Move {
+                entity_id,
+                target_rx: 19,
+                target_ry: 17,
+            };
+            let record = sim.encode_megamission_record(owner, &order).unwrap();
+            CommandEnvelope::synchronized(record, 0)
+        });
+        let grid = sim.map.path_grid.clone();
+        let mut due = &orders[..];
+        for _ in 0..400 {
+            sim.advance_tick(due, Some(&rules), grid.as_deref(), Some(&registry), 67);
+            due = &[];
+        }
+        let cells = [near, far, lost].map(|id| {
+            let position = &sim.entities().get(id).unwrap().position;
+            (position.rx(), position.ry())
+        });
+        let expected = if client.is_some() {
+            [(19, 17), (18, 17), (22, 17)]
+        } else {
+            [(20, 17), (19, 17), (22, 17)]
+        };
+        assert_eq!(cells, expected, "{client:?}");
+    }
+}
+
 /// `[JumpjetControls] LandNearby=` gives every jumpjet order its own cell.
 #[test]
 fn land_nearby_still_separates_repeated_jumpjet_orders() {

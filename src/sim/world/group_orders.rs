@@ -320,8 +320,9 @@ pub(super) fn adjust_staged_megamission_destinations(
     let (Some(terrain), Some(zones)) = (entry.terrain, zone_grid) else {
         return;
     };
+    let every_foot = rules.group_moves_place_every_foot();
     let sender = sender
-        .filter(|_| session.execution_topology().is_lockstep())
+        .filter(|_| !every_foot && session.execution_topology().is_lockstep())
         .map(|house| {
             (
                 house.owner,
@@ -366,7 +367,7 @@ pub(super) fn adjust_staged_megamission_destinations(
                 continue;
             };
             // The receiver refuses an attached slave in every game mode.
-            if entity.seldom.slave.owner().is_some() {
+            if !every_foot && entity.seldom.slave.owner().is_some() {
                 orders -= 1;
                 continue;
             }
