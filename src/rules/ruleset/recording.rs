@@ -192,6 +192,43 @@ impl RuleSet {
             .map(|recording| if recording.ra2_mode() { 8 } else { 11 })
     }
 
+    /// Whether a unit a Magnetron drops outside the playable area crushes what
+    /// stands below, or finds its landing cell, while it is still high up, as
+    /// the 9.5.4 client's hook at `0x0054CC16` makes it. Its own impact stays
+    /// on the ground (`0x0054D01E`), so a wreck falls as in the original.
+    pub fn drops_meet_ground_outside_playfield(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether passengers of a cloaked open-topped vehicle may fire, as both
+    /// clients' hook at `0x006FCA26` has it. Ares refuses them.
+    pub fn riders_fire_from_cloaked_transport(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a parasite takes its victim's new place only while it is in
+    /// limbo, as the 9.5.4 client's hook at `0x004DB874` has it. Ares
+    /// ([`Self::parasite_follows_set_location`]) also moves one on the map.
+    pub fn parasite_follows_only_in_limbo(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether a Chronosphere passenger whose landing cell is taken looks for
+    /// a free one in the zone it lands in, and stays where it is when there is
+    /// none, as the 9.5.4 client's hooks at `0x007184CE` and `0x007185DA` have
+    /// it. The original looks in the zone it leaves, and then lands on (0, 0).
+    pub fn warp_without_room_stays(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether a soldier leaving a cell resets its infantry owner when only
+    /// trees still hold sub-cells there, as the 9.5.4 client's hook at
+    /// `0x005218C2` does.
+    /// [`Self::counts_cell_infantry_for_owner_reset`] counts heads instead.
+    pub fn trees_hold_no_cell_owner(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
     /// Whether a new production line takes an object ID before the object it
     /// builds, as the original's `FactoryClass` does. VERA's takes none.
     pub fn factories_take_object_ids(&self) -> bool {

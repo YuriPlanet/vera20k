@@ -15,7 +15,8 @@ pub use crate::sim::occupancy_state::entity_occupancy_cells;
 #[path = "occupancy_scan.rs"]
 mod scan;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::map::entities::EntityCategory;
 use crate::sim::cell_map::CellMap;
@@ -288,6 +289,12 @@ pub struct RawCellOccupationGrid {
     /// compared or printed.
     #[serde(skip)]
     counts_infantry: bool,
+    /// VERA: the ground sub-cells the trees of each cell hold, for a grid
+    /// whose infantry owners ignore them
+    /// ([`crate::rules::ruleset::RuleSet::trees_hold_no_cell_owner`]).
+    /// Derived from the Terrain cell lists; never saved, compared or printed.
+    #[serde(skip)]
+    tree_spots: Option<Arc<BTreeMap<(u16, u16), u8>>>,
 }
 
 impl std::fmt::Debug for RawCellOccupationGrid {
@@ -410,8 +417,17 @@ impl RawCellOccupationGrid {
             RawCellKey::Real(x, y) => {
                 self.writes = self.writes.wrapping_add(1);
                 self.entry_dirty.note(x, y);
+                let trees = match &self.tree_spots {
+                    Some(spots) if infantry && layer == MovementLayer::Ground => {
+                        spots.get(&(x, y)).copied().unwrap_or(0)
+                    }
+                    _ => 0,
+                };
                 self.update_and_prune(x, y, |cell| {
-                    cell.write(layer, mask, None, false, infantry, reset)
+                    cell.write(layer, mask, None, false, infantry, reset);
+                    if trees != 0 && cell.ground & 0x1C & !trees == 0 {
+                        cell.ground_infantry_owner = None;
+                    }
                 });
             }
             RawCellKey::Dummy => self
@@ -431,6 +447,23 @@ impl RawCellOccupationGrid {
     /// ([`crate::rules::ruleset::RuleSet::counts_cell_infantry_for_owner_reset`]).
     pub fn follow_owner_reset_rule(&mut self, rules: &crate::rules::ruleset::RuleSet) {
         self.counts_infantry = rules.counts_cell_infantry_for_owner_reset();
+    }
+
+    /// Ignore the sub-cells trees hold when an infantryman's Clear asks
+    /// whether his cell keeps its owner, or (`None`) do not.
+    pub fn set_tree_spots(&mut self, spots: Option<BTreeMap<(u16, u16), u8>>) {
+        self.tree_spots = spots.map(Arc::new);
+    }
+
+    /// A cell's Terrain list changed: its trees now hold `spots`.
+    pub fn update_tree_spots(&mut self, cell: (u16, u16), spots: impl FnOnce() -> u8) {
+        if let Some(trees) = &mut self.tree_spots {
+            let trees = Arc::make_mut(trees);
+            match spots() {
+                0 => trees.remove(&cell),
+                spots => trees.insert(cell, spots),
+            };
+        }
     }
 
     /// Rebuild every cell's ground infantry count after a load, which does
@@ -1807,11 +1840,13 @@ impl RawCellOccupationGrid {
             writes: _,
             entry_dirty: _,
             counts_infantry,
+            tree_spots,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.dummy = dummy.clone();
         mirror.entry_dirty.mark_all();
         mirror.counts_infantry = *counts_infantry;
+        mirror.tree_spots.clone_from(tree_spots);
     }
 }
 

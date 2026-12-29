@@ -736,6 +736,10 @@ pub fn construct_terrain_objects_with_rules(
                 &mut sim.substrate.raw_cell_occupation,
                 sim.map.resolved_terrain.as_ref(),
             );
+            let trees = &sim.terrain_objects;
+            sim.substrate
+                .raw_cell_occupation
+                .update_tree_spots(cell, || trees.infantry_spots_at(cell));
             if let Some(grid) = sim.map.resolved_terrain.as_mut() {
                 sim.terrain_objects.project_cell_occupation(grid, cell);
             }

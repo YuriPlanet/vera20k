@@ -969,6 +969,22 @@ impl TerrainObjectStore {
         })
     }
 
+    /// The raw infantry sub-cells the types of a cell's Terrain list hold.
+    pub(crate) fn infantry_spots_at(&self, cell: (u16, u16)) -> u8 {
+        self.members_at(cell).fold(0, |spots, id| {
+            spots | terrain_raw_occupation_mask(self.objects[&id].occupation_bits)
+        })
+    }
+
+    /// [`Self::infantry_spots_at`] for every cell with any.
+    pub(crate) fn infantry_spots(&self) -> BTreeMap<(u16, u16), u8> {
+        self.cells
+            .keys()
+            .map(|&cell| (cell, self.infantry_spots_at(cell)))
+            .filter(|&(_, spots)| spots != 0)
+            .collect()
+    }
+
     pub(crate) fn next_in_cell(&self, id: u64) -> Option<u64> {
         self.objects.get(&id)?.next_in_cell
     }
@@ -1312,6 +1328,7 @@ impl TerrainObjectStore {
                 source,
                 terrain_raw_occupation_mask(snapshot.occupation_bits),
             );
+            raw_occupation.update_tree_spots(cell, || self.infantry_spots_at(cell));
             if let Some(grid) = resolved_terrain.as_deref_mut() {
                 self.project_cell_occupation(grid, cell);
             }

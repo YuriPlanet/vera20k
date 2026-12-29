@@ -194,6 +194,68 @@ fn fix_original_bugs_frees_a_tree_cell_after_a_load() {
     }
 }
 
+/// The tree cell of a recording. The 9.5.4 client ignores the sub-cells trees
+/// hold when a soldier leaves; the 9.5.3 client keeps the owner as the original
+/// does, though Phobos, which it carries in an older version, now counts heads.
+/// A load keeps the rule, and so does a tree placed after the rules were read.
+#[test]
+fn a_recorded_client_frees_a_tree_cell_an_infantryman_crossed_or_not() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (client, frees) in [
+        (None, false),
+        (Some(CncnetClient::V9_5_3), false),
+        (Some(CncnetClient::V9_5_4), true),
+    ] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSpeed=4\n\
+             Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+             [TerrainTypes]\n0=TREE01\n[TREE01]\nStrength=10\nArmor=wood\nImmune=no\n\
+             TemperateOccupationBits=4\n[Warheads]\n0=WH\n[WH]\nWood=yes\n\
+             Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(client.is_some());
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let (mut sim, grid) = arena(&rules);
+        sim.raw_cell_occupation_mut_for_test()
+            .clear_ground(TREE.0, TREE.1, TREE_BIT);
+        let tree = crate::map::overlay::TerrainObject {
+            rx: TREE.0,
+            ry: TREE.1,
+            name: "TREE01".into(),
+        };
+        crate::sim::terrain_spawn::construct_terrain_objects(&mut sim, &[tree], &rules, false);
+        let americans = sim.intern("Americans");
+        let walker = sim
+            .spawn_object("E1", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        order(&mut sim, americans, walker, TREE);
+        run(&mut sim, &rules, &grid, 150);
+        assert_eq!(at(&sim, walker), TREE);
+
+        let terrain = sim.resolved_terrain().unwrap().clone();
+        let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "tree cell", 0);
+        let (mut loaded, _) = GameSnapshot::load(&bytes)
+            .unwrap()
+            .restore_player_world(
+                SnapshotProcessState::Live(&sim),
+                &rules,
+                terrain,
+                Default::default(),
+                PlayerSaveCells::FixtureBaseline,
+            )
+            .unwrap();
+        for sim in [&mut sim, &mut loaded] {
+            assert_eq!(
+                american_leaves_and_soviet_enters(sim, &rules, &grid, walker, frees),
+                frees,
+                "{client:?}: the Soviet enters"
+            );
+        }
+    }
+}
+
 /// Off, the count is kept but read by nothing, so the switch changes no
 /// frame of a game where no one crosses a tree's cell.
 #[test]

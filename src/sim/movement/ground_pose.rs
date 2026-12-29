@@ -333,6 +333,7 @@ pub(crate) fn foot_set_location(
     let changed = position_world_coord(&entity.position) != coord;
     entity.position.put_location(coord);
     if changed {
+        let limbo_only = rules.parasite_follows_only_in_limbo();
         let eater = rules
             .parasite_follows_set_location()
             .then(|| entity.parasite().eater())
@@ -342,7 +343,12 @@ pub(crate) fn foot_set_location(
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty());
         // A parasite eating this unit follows its updated position before riders.
-        if let Some(eater) = eater {
+        if let Some(eater) = eater
+            && (!limbo_only
+                || entities
+                    .status(eater)
+                    .is_some_and(|status| status.in_limbo()))
+        {
             foot_set_location(entities, eater, coord, rules, interner);
         }
         if has_passengers {

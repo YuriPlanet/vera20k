@@ -1287,6 +1287,64 @@ fn an_open_topped_transport_weapons_disable_returns_out_of_range() {
     );
 }
 
+/// Ares refuses a rider's shot while its open-topped transport is cloaked;
+/// both recorded clients let it fire. The original has no such check.
+#[test]
+fn a_recording_lets_riders_fire_from_a_cloaked_transport() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::combat::fire_error::FireError;
+
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let (mut sim, mut rules) = arena_scene(
+            "[Countries]\n0=Americans\n1=Russians\n[VehicleTypes]\n0=RIDER\n1=TRANSPORT\n2=TARGET\n\
+             [RIDER]\nStrength=1000\nSpeed=6\nArmor=none\nPrimary=GUN\n\
+             [TRANSPORT]\nStrength=1000\nSpeed=6\nArmor=none\nOpenTopped=yes\n\
+             [TARGET]\nStrength=1000\nSpeed=6\nArmor=none\n\
+             [HIT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [GUN]\nDamage=10\nRange=5\nWarhead=HIT\nOmniFire=yes\nFireInTransport=yes\n",
+            46,
+        );
+        assert_eq!(rules.ares(), ares);
+        let rider = spawn(&mut sim, &rules, "RIDER", "Russians", 20, 20);
+        let transport = spawn(&mut sim, &rules, "TRANSPORT", "Russians", 21, 20);
+        let target = spawn(&mut sim, &rules, "TARGET", "Americans", 24, 20);
+        let entities = &mut sim.substrate.entities;
+        entities
+            .get_mut(rider)
+            .unwrap()
+            .set_passenger_role_for_test(crate::sim::passenger::PassengerRole::boarded_for_test(
+                transport, true,
+            ));
+        let mut cloak = crate::sim::cloak_disguise::CloakRuntime::new(0);
+        cloak.establish_unlimbo_fully_cloaked();
+        entities
+            .get_mut(transport)
+            .unwrap()
+            .install_cloak(Some(Box::new(cloak)));
+        for (client, expected) in [
+            (
+                None,
+                if ares {
+                    FireError::Cloaked
+                } else {
+                    FireError::Ok
+                },
+            ),
+            (Some(CncnetClient::V9_5_3), FireError::Ok),
+            (Some(CncnetClient::V9_5_4), FireError::Ok),
+        ] {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            assert_eq!(
+                fire_error_for(&sim, &rules, rider, "RIDER", target),
+                expected,
+                "Ares {ares}, {client:?}"
+            );
+        }
+    }
+}
+
 /// The same check from the `[General]` fallback when the transport type sets
 /// no `OpenTopped.CheckTransportDisableWeapons` of its own.
 #[test]

@@ -858,6 +858,26 @@ fn phobos_enables_its_original_bug_fixes() {
     assert_eq!(all_eight(&by_fix_switch), [true; 8]);
 }
 
+/// The clients that made the recordings carry an older Phobos, without its
+/// hooks at `0x4CD797` and `0x5218C2`.
+#[test]
+fn a_recording_plays_without_the_phobos_fixes_its_client_lacks() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let mut rules = rules_with_phobos("", PhobosSetting::On);
+    let missing = |rules: &RuleSet| {
+        [
+            rules.lands_off_map_fly_wreck(),
+            rules.counts_cell_infantry_for_owner_reset(),
+        ]
+    };
+    assert_eq!(missing(&rules), [true; 2]);
+    for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+        rules.set_recording_for_test(Some(RecordingRules::new(client)));
+        assert_eq!(missing(&rules), [false; 2], "{client:?}");
+    }
+}
+
 /// `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and
 /// `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget` are Phobos' own keys:
 /// any one selects the extension, the constructor defaults stay stock, and

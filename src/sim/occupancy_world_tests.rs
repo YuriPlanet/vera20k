@@ -121,6 +121,77 @@ fn a_loaded_grid_rebuilds_its_infantry_counts_from_the_marks_held() {
     assert_eq!(loaded.ground_infantry_count(7, 7), Some(0));
 }
 
+/// The 9.5.4 client's rule for a recording: a soldier's Clear ignores the
+/// sub-cells of trees still standing in the cell, on the ground only.
+#[test]
+fn a_recorded_client_ignores_the_sub_cells_of_standing_trees() {
+    use crate::sim::terrain_object::{TerrainObjectState, damage_terrain_object_at_cell};
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[TerrainTypes]\n0=TREE01\n[TREE01]\nStrength=10\nArmor=wood\nImmune=no\n\
+         TemperateOccupationBits=4\n[Warheads]\n0=WH\n[WH]\nWood=yes\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+        crate::rules::cncnet_client::CncnetClient::V9_5_4,
+    )));
+    let mut sim = crate::sim::world::Simulation::new();
+    let mut tree = TerrainObjectState::for_test(90, sim.interner.intern("TREE01"), 5, 6);
+    tree.set_health_for_test(10);
+    tree.set_max_health_for_test(10);
+    tree.set_occupation_bits_for_test(4);
+    sim.terrain_objects.insert_constructed(tree, false);
+    sim.terrain_objects.add_to_cell(90, (5, 6));
+    sim.resolve_type_handles(&rules);
+
+    let house = Some(InternedId::from_index(41));
+    let key = RawCellKey::Real(5, 6);
+    let ground = MovementLayer::Ground;
+    let raw = &mut sim.substrate.raw_cell_occupation;
+    raw.mark_ground(5, 6, 0x10);
+    raw.write_occupant(key, ground, 0x04, house, true);
+    raw.write_occupant(key, ground, 0x08, house, true);
+    raw.write_occupant(key, ground, 0x04, house, false);
+    assert_eq!(raw.ground_infantry_owner(5, 6), house, "a soldier is left");
+    raw.write_occupant(key, ground, 0x08, house, false);
+    assert_eq!(raw.ground_bits(5, 6), 0x10);
+    assert_eq!(
+        raw.ground_infantry_owner(5, 6),
+        None,
+        "only the tree is left"
+    );
+    // An anim's Clear is another function, without the hook.
+    raw.write_occupant(key, ground, 0x04, house, true);
+    raw.write_occupant(key, ground, 0x04, None, false);
+    assert_eq!(raw.ground_infantry_owner(5, 6), house);
+    // The deck keeps the original's rule.
+    raw.write_occupant(key, MovementLayer::Bridge, 0x14, house, true);
+    raw.write_occupant(key, MovementLayer::Bridge, 0x04, house, false);
+    assert_eq!(
+        raw.occupant_at_for_test(key, MovementLayer::Bridge),
+        (0x10, house)
+    );
+    assert_eq!(raw.ground_infantry_owner(5, 6), house);
+
+    // With the tree gone, its sub-cell is a soldier's like any other.
+    damage_terrain_object_at_cell(
+        &mut sim.terrain_objects,
+        &mut sim.substrate.raw_cell_occupation,
+        &rules,
+        &sim.interner,
+        (5, 6),
+        10,
+        rules.warhead("WH").unwrap(),
+        None,
+    );
+    let raw = &mut sim.substrate.raw_cell_occupation;
+    assert_eq!(raw.ground_bits(5, 6), 0);
+    raw.write_occupant(key, ground, 0x10, house, true);
+    raw.write_occupant(key, ground, 0x04, house, true);
+    raw.write_occupant(key, ground, 0x04, house, false);
+    assert_eq!(raw.ground_infantry_owner(5, 6), house, "a soldier is left");
+}
+
 #[test]
 fn target_rows_follow_mixed_houses_transfer_removal_and_restore() {
     let rules = RuleSet::from_ini(&clear_ground_ini(

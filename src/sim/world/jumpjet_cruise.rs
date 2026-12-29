@@ -23,7 +23,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cell_rect::cell_passability_map;
+use crate::sim::cell_rect::{cell_is_in_playfield_leptons, cell_passability_map};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -905,6 +905,13 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     fn crashing(&self) -> bool {
         self.owner().crash.is_crashing()
+    }
+    fn drop_ends_outside_playfield(&self) -> bool {
+        let [x, y, z] = self.location();
+        let bounds = self.sim.playfield_bounds();
+        self.rules.drops_meet_ground_outside_playfield()
+            && map_size_diamond(bounds, self.sim.playfield_size_height()).is_some()
+            && !cell_is_in_playfield_leptons((x, y, z), bounds, self.terrain())
     }
     fn in_bounds(&self, cell: (i16, i16)) -> bool {
         map_size_diamond(

@@ -557,6 +557,75 @@ fn fix_original_bugs_a_chrono_warp_killed_by_the_iron_curtain_leaves_no_mark() {
     }
 }
 
+/// A tank warped onto a building that fills the island it stands on: the
+/// original looks for a free cell in the zone the tank leaves and lands it
+/// there, on the wrong side of the water. The 9.5.4 client looks on the island
+/// and, when it has no room, leaves the tank where it was.
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn a_recorded_client_warps_to_the_landing_zone_or_not_at_all() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let land = |client: Option<CncnetClient>, shore: u16| {
+        let mut rules = retail_rules()?;
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let island = TARGET.0 - shore..=TARGET.0 + shore;
+        let (rules, mut sim, americans) =
+            world_with_cells(rules, 64, ("island", vec![((shore, 0), 0)]), |x, y| {
+                let mut cell = test_terrain_cell(x, y);
+                let moat = TARGET.0 - 12..=TARGET.0 + 12;
+                let on_island = island.contains(&x) && island.contains(&y);
+                if moat.contains(&x) && moat.contains(&y) && !on_island {
+                    let water = crate::rules::terrain_rules::LandType::Water.as_index();
+                    cell.land_type = water;
+                    cell.base_land_type = water;
+                    cell.zone_type = crate::map::resolved_terrain::zone_class::WATER;
+                    cell.ground_walk_blocked = true;
+                    cell.base_ground_walk_blocked = true;
+                }
+                cell
+            });
+        let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+        spawn(&mut sim, &rules, "GAPILL", "Russians", TARGET);
+        charge_chronosphere(&mut sim, americans);
+        click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+        click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
+        // Two states run in a frame: a refused owner asks again in state 3
+        // before it lands in 4, one that stays goes straight on from 2.
+        let mut states = Vec::new();
+        for _ in 0..200 {
+            step(&mut sim, &rules);
+            let warp = sim.substrate.entities.get(tank).unwrap().chrono_warp();
+            states.extend(warp.map(|warp| warp.state()));
+        }
+        assert!(!dead(&sim, tank));
+        assert_eq!(locomotors(&sim, tank), (LocomotorKind::Drive, None));
+        let (x, y) = cell(&sim, tank);
+        let asked = states.iter().rposition(|&state| state == 2).unwrap();
+        assert_eq!(states[asked + 1], if (x, y) == SOURCE { 5 } else { 4 });
+        Some(if (x, y) == SOURCE {
+            "stays"
+        } else if island.contains(&x) && island.contains(&y) {
+            "island"
+        } else {
+            "mainland"
+        })
+    };
+    for (client, shore, expected) in [
+        (None, 2, "mainland"),
+        (None, 0, "mainland"),
+        (Some(CncnetClient::V9_5_3), 2, "mainland"),
+        (Some(CncnetClient::V9_5_3), 0, "mainland"),
+        (Some(CncnetClient::V9_5_4), 2, "island"),
+        (Some(CncnetClient::V9_5_4), 0, "stays"),
+    ] {
+        let Some(landed) = land(client, shore) else {
+            return;
+        };
+        assert_eq!(landed, expected, "{client:?}, shore {shore}");
+    }
+}
+
 /// Two Foots on the destination: vanilla reads each object's successor
 /// after its kill (`0x0071842F`), which the first one's UnInit has cleared,
 /// so the walk ends and the second lives. Ares's MakeRoom (`1004B980`) read

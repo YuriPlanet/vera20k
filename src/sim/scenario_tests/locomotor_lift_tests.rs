@@ -947,6 +947,63 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
     }
 }
 
+/// Let go over a soldier outside the playable area, a tank crushes him when it
+/// reaches the ground, in the original and with the 9.5.3 client. With the
+/// 9.5.4 client he dies on its first falling frame, with the tank still high
+/// up. Inside, all three agree.
+#[test]
+fn a_recorded_client_crushes_from_the_air_outside_the_playfield() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    let mut crushes = |client: Option<CncnetClient>, outside: bool| {
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let (mut sim, grid, magnetron, tank) = lift(&rules);
+        climb(&mut sim, &rules, &grid, tank);
+        move_away(&mut sim, magnetron);
+        assert!(run_until(&mut sim, &rules, &grid, 5, |sim| {
+            entity(sim, magnetron).lift().target().is_none()
+        }));
+        if outside {
+            let mut bounds = sim.playfield_bounds().unwrap();
+            bounds.off_108 = 1;
+            sim.set_playfield_bounds_for_test(Some(bounds));
+        }
+        let (rx, ry) = (
+            entity(&sim, tank).position.rx(),
+            entity(&sim, tank).position.ry(),
+        );
+        let soldier = spawn(&mut sim, &rules, "E1", "Russians", rx, ry);
+        let (mut frames, mut height) = (0, 0);
+        assert!(run_until(&mut sim, &rules, &grid, 400, |sim| {
+            frames += 1;
+            // No tank: it crashed on the soldier in this frame.
+            height = sim.entities().get(tank).map_or(0, |tank| {
+                crate::sim::movement::air_movement::current_fly_height(
+                    tank,
+                    false,
+                    sim.test_parts().map.resolved_terrain.as_ref(),
+                )
+            });
+            !sim.test_parts().substrate.entities.is_object_alive(soldier)
+        }));
+        (frames, height > 100)
+    };
+    let [old, new] = [CncnetClient::V9_5_3, CncnetClient::V9_5_4].map(Some);
+    for outside in [false, true] {
+        let falls = crushes(None, outside);
+        assert!(falls.0 > 10 && !falls.1, "{falls:?}");
+        assert_eq!(crushes(old, outside), falls, "outside {outside}");
+        if !outside {
+            assert_eq!(crushes(new, outside), falls);
+        }
+    }
+    let (frames, high) = crushes(new, true);
+    assert!(frames <= 4 && high, "frame {frames}, high {high}");
+}
+
 /// A tank killed while held or after it is let go is UnInit at once: Unit's
 /// receiver keeps only a `Crashable=` type its Crash latched, or a sinking
 /// hull (`0x00738457..0x007384A5`), so the drop's crash latch keeps nothing.

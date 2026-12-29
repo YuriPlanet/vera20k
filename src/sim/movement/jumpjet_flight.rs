@@ -668,6 +668,11 @@ pub trait JumpjetFlightHost {
     fn cell_coords(&self, cell: (i16, i16)) -> [i32; 3];
     /// Owner `+0x427`: a Magnetron dropped it.
     fn dropped(&self) -> bool;
+    /// `RuleSet::drops_meet_ground_outside_playfield` for the owner's
+    /// Location, asked after the relocation.
+    fn drop_ends_outside_playfield(&self) -> bool {
+        false
+    }
     /// The dropped impact (`0x0054CC47..0x0054CDBD`) on the ground list of
     /// the cell under the owner (`Simulation::dropped_impact`). Answers
     /// whether it lands on a Unit or a Building, which crashes it.
@@ -1949,7 +1954,9 @@ pub fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFlightH
     }
 
     let mut crash = false;
-    if (host.height_above_ground() <= 0 || crossed_deck) && host.dropped() {
+    let meets_ground =
+        host.height_above_ground() <= 0 || crossed_deck || host.drop_ends_outside_playfield();
+    if meets_ground && host.dropped() {
         let evaluated = !host.crush_below(runtime);
         if !host.has_installed_jumpjet() {
             return runtime.phase;

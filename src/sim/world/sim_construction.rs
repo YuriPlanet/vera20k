@@ -56,14 +56,19 @@ impl Simulation {
     /// game added would renumber that game's later names.
     ///
     /// The raw occupation grid's infantry owner reset follows the rules here
-    /// too ([`RuleSet::counts_cell_infantry_for_owner_reset`]), at init and
-    /// after a load, which does not save it.
+    /// too ([`RuleSet::counts_cell_infantry_for_owner_reset`],
+    /// [`RuleSet::trees_hold_no_cell_owner`]), at init and after a load, which
+    /// does not save it.
     ///
     /// [`StringInterner::bind_types`]: crate::sim::intern::StringInterner::bind_types
     pub fn resolve_type_handles(&mut self, rules: &RuleSet) {
         self.substrate
             .raw_cell_occupation
             .follow_owner_reset_rule(rules);
+        let trees = rules
+            .trees_hold_no_cell_owner()
+            .then(|| self.terrain_objects.infantry_spots());
+        self.substrate.raw_cell_occupation.set_tree_spots(trees);
         resolve_type_handles(&mut self.interner, &mut self.rule_handles, rules)
     }
 

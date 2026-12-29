@@ -474,6 +474,7 @@ impl<'a> FireSubject<'a> {
                 self.rules.ares()
                     && transport_type.is_some_and(|object| object.gunner && object.open_topped),
                 self.rules.ares()
+                    && !self.rules.riders_fire_from_cloaked_transport()
                     && transport.is_some_and(|transport| {
                         transport.cloak().is_some_and(|cloak| cloak.state() != 0)
                     }),

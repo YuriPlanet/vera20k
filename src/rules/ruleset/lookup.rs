@@ -1415,7 +1415,7 @@ impl RuleSet {
     /// the map edge. A map with no `Size=` (a headless fixture) is left alone.
     #[inline]
     pub fn lands_off_map_fly_wreck(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs()
     }
 
     /// Whether a naval factory's rally point accepts only a water cell, as
@@ -1659,7 +1659,7 @@ impl RuleSet {
     /// tree's cell no other house's infantry can enter it.
     #[inline]
     pub fn counts_cell_infantry_for_owner_reset(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs()
     }
 
     /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or
@@ -1682,7 +1682,7 @@ impl RuleSet {
     /// of a chronoshifted host.
     #[inline]
     pub fn parasite_follows_set_location(&self) -> bool {
-        self.reads_ares_way || self.fixes_original_bugs()
+        self.reads_ares_way || self.fixes_original_bugs() || self.parasite_follows_only_in_limbo()
     }
 
     /// Whether an assaulter clearing a garrison is booked as the occupants'

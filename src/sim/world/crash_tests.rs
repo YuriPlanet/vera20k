@@ -1206,9 +1206,11 @@ fn a_recording_lands_a_fly_wreck_outside_the_playfield_as_its_client_did() {
     use crate::rules::cncnet_client::CncnetClient;
     use crate::rules::recording_rules::RecordingRules;
     use crate::sim::combat::combat_aoe::AreaDamageReceiver;
-    let frames_to_land = |client: Option<CncnetClient>, outside: bool| {
+    let frames_to_land = |client: Option<CncnetClient>, outside: bool, off_map: bool| {
         let (mut sim, mut rules) =
             fixture(&serde_json::json!({"health": 150, "crashing": 0, "moving": 0}));
+        // As a recording plays; only off the map does Phobos matter here.
+        rules.set_phobos_for_test(client.is_some() || off_map);
         rules.set_recording_for_test(client.map(RecordingRules::new));
         let soviets = sim.interner.intern("Soviets");
         let warhead = sim.interner.intern("CrashWH");
@@ -1230,7 +1232,10 @@ fn a_recording_lands_a_fly_wreck_outside_the_playfield_as_its_client_did() {
             // The playable area now ends short of the wreck's cell (52, 52).
             sim.playfield_bounds.as_mut().unwrap().off_108 = 10;
         }
-        assert!(sim.map_cell_in_bounds((52, 52)));
+        if off_map {
+            sim.playfield_size_height = Some(10);
+        }
+        assert_eq!(sim.map_cell_in_bounds((52, 52)), !off_map);
         let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
         (1..=600).find(|_| {
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
@@ -1240,13 +1245,21 @@ fn a_recording_lands_a_fly_wreck_outside_the_playfield_as_its_client_did() {
                 .is_some_and(|hot| hot.status().lifecycle().object_alive())
         })
     };
-    let falls = frames_to_land(None, false).expect("a wreck over the map lands");
+    let falls = frames_to_land(None, false, false).expect("a wreck over the map lands");
     assert!(falls > 2);
     for client in [None, Some(CncnetClient::V9_5_3)] {
-        assert_eq!(frames_to_land(client, true), Some(falls), "{client:?}");
+        assert_eq!(
+            frames_to_land(client, true, false),
+            Some(falls),
+            "{client:?}"
+        );
     }
     let new = Some(CncnetClient::V9_5_4);
-    assert_eq!(frames_to_land(new, false), Some(falls));
-    let outside = frames_to_land(new, true).expect("removed outside the playable area");
+    assert_eq!(frames_to_land(new, false, false), Some(falls));
+    let outside = frames_to_land(new, true, false).expect("removed outside the playable area");
     assert!(outside <= 2, "at once, not on frame {outside}");
+    // Past `Size=` Phobos removes it, but the 9.5.3 client's Phobos did not.
+    let off_map = [None, Some(CncnetClient::V9_5_3), new]
+        .map(|client| frames_to_land(client, true, true).map(|frame| frame <= 2));
+    assert_eq!(off_map, [Some(true), None, Some(true)]);
 }

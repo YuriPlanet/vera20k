@@ -1276,7 +1276,7 @@ fn chrono_walk_tail(
     let (location, marked) =
         chrono_location_and_marked(entity, status.on_bridge(), map.resolved_terrain.as_ref());
     if blocked {
-        chrono_retarget_blocked(
+        return chrono_retarget_blocked(
             playfield_bounds,
             playfield_size_height,
             &mut *substrate,
@@ -1292,7 +1292,6 @@ fn chrono_walk_tail(
             location,
             rules,
         );
-        return false;
     }
     // Fix Original Gameplay Bugs (Phobos's
     // TeleportLocomotionClass_MakeRoom_OccupationFix, hook 0x71872C): an
@@ -1470,7 +1469,8 @@ fn chrono_c4_kill(
 /// Update_Position's blocked arm (`0x007184FA..0x00718658`): `+0x288`
 /// moves to the nearby passable cell, keeping `coord`'s offset from its
 /// own cell's coordinate (CellClass vt+0x48). No cell found reads cell
-/// (0, 0), as the search's miss cell (`0x00ABD480`) holds.
+/// (0, 0), as the search's miss cell (`0x00ABD480`) holds. Answers whether the
+/// owner stays where it is instead ([`RuleSet::warp_without_room_stays`]).
 fn chrono_retarget_blocked(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1486,7 +1486,7 @@ fn chrono_retarget_blocked(
     coord: DriveCoord,
     location: DriveCoord,
     rules: &RuleSet,
-) {
+) -> bool {
     let Some(movement_zone) = substrate
         .entities
         .get(id)
@@ -1497,10 +1497,15 @@ fn chrono_retarget_blocked(
             zone => zone,
         })
     else {
-        return;
+        return false;
     };
     let target = (coord.x / 256, coord.y / 256);
-    let current = (location.x / 256, location.y / 256);
+    let stays = rules.warp_without_room_stays();
+    let current = if stays {
+        target
+    } else {
+        (location.x / 256, location.y / 256)
+    };
     let (zone, bridge) = resolved_terrain.map_or((None, false), |terrain| {
         let cells = NativeCellQuery::canonical(terrain);
         let bridge =
@@ -1539,6 +1544,12 @@ fn chrono_retarget_blocked(
         ),
     )
     .unwrap_or((0, 0));
+    if stays && found == (0, 0) {
+        if let Some(warp) = substrate.chrono_warp_mut(id) {
+            warp.set_destination(location);
+        }
+        return true;
+    }
     let terrain = resolved_terrain;
     let from = crate::sim::projectile::cell_ground_coord(terrain, target.0 as u16, target.1 as u16);
     let to = crate::sim::projectile::cell_ground_coord(terrain, found.0, found.1);
@@ -1550,6 +1561,7 @@ fn chrono_retarget_blocked(
     if let Some(warp) = substrate.chrono_warp_mut(id) {
         warp.set_destination(destination);
     }
+    false
 }
 
 impl Simulation {

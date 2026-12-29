@@ -529,6 +529,54 @@ fn set_height_samples_terrain_then_path_grid_then_the_dummy_ground() {
     );
 }
 
+/// `FootClass::SetLocation` and the parasite in the Foot: the original leaves
+/// it behind, Ares moves it along, and so does a recording of the 9.5.3
+/// client; the 9.5.4 client moves it only while it is in limbo.
+#[test]
+fn a_recorded_client_moves_a_parasite_on_the_map_with_its_victim_or_not() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::recording_rules::RecordingRules;
+    let new = Some(CncnetClient::V9_5_4);
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MOVER\n[MOVER]\nStrength=100\nSpeed=4\n",
+        ))
+        .unwrap();
+        for client in [None, Some(CncnetClient::V9_5_3), new] {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            for limbo in [false, true] {
+                let mut sim = Simulation::new();
+                let owner = sim.intern("Americans");
+                for id in [1, 2] {
+                    let mut entity = GameEntity::test_default(id, "MOVER", "Americans", 3, 3);
+                    entity.set_owner_for_test(owner);
+                    sim.substrate.entities.insert(entity);
+                }
+                let entities = &mut sim.substrate.entities;
+                let status = entities.status_mut_for_test(2).unwrap();
+                status.lifecycle_mut_for_test().set_in_limbo_for_test(limbo);
+                let victim = entities.get_mut(1).unwrap();
+                victim.parasite_mut().set_eater_for_test(Some(2));
+                let from = super::ground_pose::position_world_coord(&victim.position);
+                let to = DriveCoord::cell(6, 3, 0);
+                super::ground_pose::foot_set_location(entities, 1, to, &rules, &sim.interner);
+                let at = |id| {
+                    super::ground_pose::position_world_coord(&entities.get(id).unwrap().position)
+                };
+                assert_eq!(at(1), to);
+                let follows = if client == new { limbo } else { ares };
+                assert_eq!(
+                    at(2),
+                    if follows { to } else { from },
+                    "Ares {ares}, {client:?}, limbo {limbo}"
+                );
+            }
+        }
+    }
+}
+
 fn cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     crate::map::resolved_terrain::ResolvedTerrainCell {
         // Every row the Drive/Ship fixtures use admits, so the native
