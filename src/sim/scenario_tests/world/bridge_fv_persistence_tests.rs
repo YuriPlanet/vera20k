@@ -46,7 +46,7 @@ fn authority(sim: &Simulation, source: u64, expected_load: bool) -> Value {
         .as_deref();
     let gattling =
         crate::util::sparse::Sparse::from_value(*entities.gattling(source));
-    let fall = crate::util::sparse::Sparse::from_value(*entities.fall(source));
+    let fall = crate::util::sparse::Sparse::from_value(entities.fall(source).clone());
     json!({
         "actor":actor,"actor_hot":crate::util::sha256::sha256_hex(&save_codec::serialize(&crate::sim::game_entity::GameEntityWireRef::from_parts(&actor, hot, &damage_fires, voxel_recoil, entities.rocking(source), entities.berserk(source), entities.low_bridge_tube_slot_at(entities.slot_of(source).unwrap()).as_deref(), &gattling, &fall)).unwrap()),
         "actor_in_logic":sim.in_logic_vector(actor.stable_id()),
