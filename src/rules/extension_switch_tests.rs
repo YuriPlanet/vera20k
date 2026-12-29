@@ -953,7 +953,7 @@ fn both_clients_recordings_have_these_rules() {
     type Rule = fn(&RuleSet) -> bool;
     let of_the_original: &[Rule] = &[RuleSet::leaves_anims_at_zero_unplaced, RuleSet::deletes_an_abandoned_miners_slaves_late, RuleSet::boarding_units_finish_their_turn];
     let of_ares: &[Rule] = &[RuleSet::open_topped_riders_show_no_marker, RuleSet::queued_building_modes_keep_their_rate];
-    let of_phobos: &[Rule] = &[];
+    let of_phobos: &[Rule] = &[RuleSet::transports_range_by_the_weapons_fired_inside];
     for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut rules = rules_with_phobos("", PhobosSetting::Off);
         rules.set_ares_for_test(ares);

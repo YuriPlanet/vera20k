@@ -753,7 +753,8 @@ pub fn weapon_range(
 /// `0x00710590`): the shortest range among the passengers' current weapons
 /// (`GetCurrentWeapon`, vt+0x3F4), walked from the cargo head. `None` when
 /// `obj` is not open-topped or no passenger is armed: native starts from
-/// `INT_MAX`, which caps nothing.
+/// `INT_MAX`, which caps nothing. In a recording with Phobos the weapon is
+/// [`weapon_fired_from_transport`].
 pub(crate) fn open_topped_cargo_range(
     entity: &GameEntity,
     obj: &ObjectType,
@@ -774,7 +775,12 @@ pub(crate) fn open_topped_cargo_range(
         let Some(kind) = interner.object_type(passenger.type_ref(), rules) else {
             continue;
         };
-        if let Some(weapon) = current_weapon(passenger, kind, entities, rules, interner) {
+        let weapon = if rules.transports_range_by_the_weapons_fired_inside() {
+            weapon_fired_from_transport(entity, passenger, kind, entities, rules, interner)
+        } else {
+            current_weapon(passenger, kind, entities, rules, interner)
+        };
+        if let Some(weapon) = weapon {
             let source = crate::sim::attach_effect_state::range_modifier_source(
                 passenger,
                 Some(entities),
@@ -791,6 +797,57 @@ pub(crate) fn open_topped_cargo_range(
         }
     }
     shortest
+}
+
+/// The weapon Phobos measures for a passenger where it replaces GetWeaponRange
+/// (`0x007012C2`): the `OpenTransportWeapon=` slot, else the slot the passenger
+/// selects against the transport's own target. `None` for an empty slot or a
+/// `FireInTransport=no` weapon.
+///
+/// The selection sees no map and no alliances, so a passenger whose weapon
+/// depends on them takes the slot for an enemy on clear ground.
+fn weapon_fired_from_transport<'r>(
+    transport: &GameEntity,
+    passenger: &GameEntity,
+    kind: &'r ObjectType,
+    entities: &EntityStore,
+    rules: &'r RuleSet,
+    interner: &StringInterner,
+) -> Option<&'r WeaponType> {
+    /// A held object that is no Techno is a terrain object.
+    struct NotATechno;
+    impl TerrainObjectIds for NotATechno {
+        fn contains_terrain_object(&self, _: u64) -> bool {
+            true
+        }
+    }
+
+    let index = if kind.open_transport_weapon != -1 {
+        kind.open_transport_weapon
+    } else {
+        let id = passenger.stable_id();
+        select_weapon_index_against_in_query(
+            rules,
+            passenger,
+            kind,
+            &attacker_facts_with_gattling_stage(
+                passenger,
+                entities.mission(id).unwrap_or_default(),
+                kind,
+                entities.gattling(id).stage(),
+            ),
+            entities.attack_target_of(transport.stable_id()).as_ref(),
+            entities,
+            &NotATechno,
+            None,
+            0,
+            interner,
+            None,
+            None,
+        )?
+    };
+    get_weapon(passenger, kind, index, entities, rules, interner)
+        .filter(|weapon| weapon.fire_in_transport)
 }
 
 /// `TechnoClass::GetCurrentWeapon @ 0x0070E1A0` (vt+0x3F4): GetWeapon

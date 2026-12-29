@@ -283,6 +283,250 @@ fn approach_retargets_a_destroyable_cliff_cell_to_its_nearest_imaged_cell() {
     );
 }
 
+fn a_recording() -> crate::rules::recording_rules::RecordingRules {
+    crate::rules::recording_rules::RecordingRules::new(
+        crate::rules::cncnet_client::CncnetClient::V9_5_3,
+    )
+}
+
+/// The Battle Fortress with its retail gun, driven by Drive, `riders` inside
+/// (the first is the cargo head) and an enemy twelve cells east. `recorded`:
+/// in a CnCNet recording, with Phobos.
+fn battle_fortress(recorded: bool, gun: &str, riders: &[&str]) -> (RuleSet, Simulation, u64, u64) {
+    use crate::sim::passenger::PassengerRole;
+
+    // Each rider's weapons keep their retail ranges.
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+        "[General]\nPhobos={recorded}\n[CombatDamage]\nOpenToppedRangeBonus=2\n\
+         [VehicleTypes]\n0=BFRT\n1=TANK\n\
+         [BFRT]\nStrength=600\nArmor=heavy\nSpeed=5\nSight=8\nPrimary=20mmRapid\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\nPassengers=5\nSizeLimit=2\n\
+         OpenTopped=yes\n\
+         [TANK]\nStrength=30000\nArmor=heavy\nSpeed=0\nSight=8\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [InfantryTypes]\n0=E1\n1=GGI\n2=ENGINEER\n3=SPY\n4=FLAKT\n5=UNARMED\n6=ONEGUN\n\
+         [E1]\nStrength=125\nPrimary=M60\nSecondary=Para\nOpenTransportWeapon=1\n\
+         [GGI]\nStrength=100\nPrimary=M60\nSecondary=MissileLauncher\nOpenTransportWeapon=1\n\
+         [ENGINEER]\nStrength=75\nPrimary=DefuseKit\n\
+         [SPY]\nStrength=100\nPrimary=MakeupKit\n\
+         [FLAKT]\nStrength=100\nPrimary=FlakGuyGun\nSecondary=FlakGuyAAGun\n\
+         [UNARMED]\nStrength=100\n\
+         [ONEGUN]\nStrength=100\nPrimary=M60\nOpenTransportWeapon=1\n\
+         [20mmRapid]\nDamage=30\nROF=20\nRange={gun}\nProjectile=Ground\nWarhead=HITWH\n\
+         [M60]\nDamage=15\nROF=20\nRange=4\nProjectile=Ground\nWarhead=HITWH\n\
+         [Para]\nDamage=15\nROF=20\nRange=5\nProjectile=Ground\nWarhead=HITWH\n\
+         [MissileLauncher]\nDamage=40\nROF=40\nRange=8\nProjectile=Both\nWarhead=HITWH\n\
+         [DefuseKit]\nDamage=1\nROF=20\nRange=1.5\nProjectile=Ground\nWarhead=HITWH\n\
+         FireInTransport=no\n\
+         [MakeupKit]\nDamage=1\nROF=20\nRange=-2\nProjectile=Ground\nWarhead=HITWH\n\
+         FireInTransport=no\n\
+         [FlakGuyGun]\nDamage=20\nROF=20\nRange=5\nProjectile=Ground\nWarhead=HITWH\n\
+         [FlakGuyAAGun]\nDamage=20\nROF=20\nRange=8\nProjectile=Air\nWarhead=HITWH\n\
+         [Ground]\nInviso=yes\nAG=yes\nAA=no\n[Air]\nInviso=yes\nAG=no\nAA=yes\n\
+         [Both]\nInviso=yes\nAG=yes\nAA=yes\n\
+         [HITWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    )))
+    .expect("Battle Fortress rules");
+    assert_eq!(rules.phobos(), recorded);
+    rules.set_recording_for_test(recorded.then(a_recording));
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x7012C2);
+    let fortress = sim
+        .spawn_object_at_height("BFRT", "Americans", 4, 10, 64, 0, &rules)
+        .expect("fortress");
+    let enemy = sim
+        .spawn_object_at_height("TANK", "Russians", 16, 10, 0, 0, &rules)
+        .expect("enemy");
+    crate::sim::arena_fixture::discover(&mut sim, enemy);
+    let mut chain = Vec::new();
+    for (index, &kind) in riders.iter().enumerate() {
+        let rider = sim
+            .spawn_object_at_height(kind, "Americans", 4 + index as u16, 20, 0, 0, &rules)
+            .expect("rider");
+        chain.push((rider, 1.0));
+    }
+    for &(rider, _) in &chain {
+        let entity = sim.substrate.entities.get_mut(rider).unwrap();
+        entity.set_passenger_role_for_test(PassengerRole::inside_for_test(fortress, true));
+    }
+    sim.substrate
+        .entities
+        .get_mut(fortress)
+        .unwrap()
+        .passenger_role_mut_for_test()
+        .cargo_mut()
+        .expect("cargo")
+        .board_forced_chain(&chain);
+    (rules, sim, fortress, enemy)
+}
+
+/// Phobos measures the weapon each passenger fires from inside
+/// (`0x007012C2`); the original measures the passenger's current weapon.
+#[test]
+fn a_recorded_transports_range_counts_the_weapons_fired_inside() {
+    let cells = |cells: f32| (cells * 256.0) as i32;
+    for (gun, riders, original, recorded) in [
+        ("5.5", &[][..], 5.5, 5.5),
+        ("5.5", &["E1"], 4.0, 5.0),
+        ("5.5", &["GGI"], 4.0, 5.5),
+        ("5.5", &["GGI", "E1"], 4.0, 5.0),
+        ("5.5", &["E1", "GGI"], 4.0, 5.0),
+        // FireInTransport=no weapons and empty slots do not count.
+        ("5.5", &["ENGINEER"], 1.5, 5.5),
+        ("5.5", &["SPY"], -2.0, 5.5),
+        ("5.5", &["ENGINEER", "E1"], 1.5, 5.0),
+        ("5.5", &["UNARMED"], 5.5, 5.5),
+        ("5.5", &["ONEGUN"], 4.0, 5.5),
+        // The transport's own gun still caps it.
+        ("3", &["GGI"], 3.0, 3.0),
+    ] {
+        for (on, expected) in [(false, original), (true, recorded)] {
+            let (rules, sim, fortress, _) = battle_fortress(on, gun, riders);
+            let range = combat::combat_weapon::weapon_range(
+                sim.substrate.entities.get(fortress).unwrap(),
+                rules.object("BFRT").unwrap(),
+                0,
+                &sim.substrate.entities,
+                &rules,
+                &sim.interner,
+            );
+            assert_eq!(range, cells(expected), "{gun} {riders:?}, recorded {on}");
+        }
+    }
+}
+
+/// Without `OpenTransportWeapon=` Phobos takes the weapon the passenger
+/// selects against the transport's target.
+#[test]
+fn a_passenger_without_a_transport_weapon_selects_by_the_transports_target() {
+    for (on, airborne, expected) in [
+        (false, false, 1280),
+        (false, true, 1280),
+        (true, false, 1280),
+        (true, true, 2048),
+    ] {
+        let (rules, mut sim, fortress, enemy) = battle_fortress(on, "10", &["FLAKT"]);
+        if airborne {
+            let position = &mut sim.substrate.entities.get_mut(enemy).unwrap().position;
+            position.set_z_for_test(15);
+            position.set_exact_z_leptons_for_test(Some(1560));
+        }
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(fortress)
+            .unwrap()
+            .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+        let range = combat::combat_weapon::weapon_range(
+            sim.substrate.entities.get(fortress).unwrap(),
+            rules.object("BFRT").unwrap(),
+            0,
+            &sim.substrate.entities,
+            &rules,
+            &sim.interner,
+        );
+        assert_eq!(range, expected, "recorded {on}, airborne {airborne}");
+    }
+}
+
+/// The retail Battle Fortress with one passenger, against an enemy tank: its
+/// own gun reaches 5.5 cells.
+#[test]
+fn retail_battle_fortress_ranges_by_passenger() {
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::passenger::PassengerRole;
+    let Some(mut rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules() else {
+        return;
+    };
+    for (rider, expected) in [
+        ("E1", [1024, 1280]),
+        ("GGI", [1024, 1408]),
+        ("ENGINEER", [384, 1408]),
+        ("ADOG", [384, 1408]),
+        ("SPY", [-512, 1408]),
+        ("IVAN", [384, 1408]),
+        ("TERROR", [384, 1408]),
+        ("TANY", [1408, 1408]),
+        ("GHOST", [1408, 1408]),
+        ("BORIS", [1408, 1408]),
+        ("CLEG", [1280, 1280]),
+        ("FLAKT", [1280, 1280]),
+        ("INIT", [1152, 1152]),
+        ("E2", [1024, 1024]),
+        ("SHK", [768, 768]),
+    ] {
+        let ranges = [false, true].map(|recorded| {
+            rules.set_phobos_for_test(recorded);
+            rules.set_recording_for_test(recorded.then(a_recording));
+            let mut entities = EntityStore::new();
+            let mut fortress = GameEntity::test_default(1, "BFRT", "Americans", 4, 10);
+            let mut cargo = crate::sim::passenger::PassengerCargo::new(5, 2.0);
+            cargo.board_forced_chain(&[(2, 1.0)]);
+            fortress.set_passenger_role_for_test(PassengerRole::transport(cargo));
+            entities.insert(fortress);
+            let mut inside = GameEntity::test_default_of_category(
+                2,
+                rider,
+                "Americans",
+                4,
+                10,
+                EntityCategory::Infantry,
+            );
+            inside.set_passenger_role_for_test(PassengerRole::inside_for_test(1, true));
+            entities.insert(inside);
+            entities.insert(GameEntity::test_default(3, "HTNK", "Russians", 16, 10));
+            entities
+                .attack_target_mut_for_test(1)
+                .unwrap()
+                .set_for_test(Some(combat::TargetKind::Entity(3)));
+            combat::combat_weapon::weapon_range(
+                entities.get(1).unwrap(),
+                rules.object("BFRT").unwrap(),
+                0,
+                &entities,
+                &rules,
+                &crate::sim::intern::test_interner(),
+            )
+        });
+        assert_eq!(ranges, expected, "{rider}");
+    }
+}
+
+/// A loaded Battle Fortress ordered onto a tank twelve cells away drives up
+/// and stops in the last cell of its range.
+#[test]
+fn a_recorded_battle_fortress_attacks_from_its_passengers_range() {
+    use crate::sim::command::Command;
+    for (riders, original, recorded) in [
+        (&["E1"; 5][..], 3, 4),
+        (&["GGI"; 5], 3, 5),
+        (&["E1", "E1", "ENGINEER"], 1, 4),
+    ] {
+        for (on, expected) in [(false, original), (true, recorded)] {
+            let (rules, mut sim, fortress, enemy) = battle_fortress(on, "5.5", riders);
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::Attack {
+                    attacker_id: fortress,
+                    target_id: enemy,
+                },
+                Some(&rules),
+            ));
+            let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+            for _ in 0..600 {
+                let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            }
+            let [at, to] = [fortress, enemy].map(|id| {
+                let position = &sim.substrate.entities.get(id).unwrap().position;
+                (position.rx() as i16, position.ry() as i16)
+            });
+            let distance = chebyshev(at, to);
+            let what = format!("{riders:?}, recorded {on}: {at:?}");
+            assert_eq!(distance, expected, "{what}");
+            let health = sim.substrate.entities.health(enemy).unwrap().current();
+            assert!(health < 30_000, "{what}: the enemy is hit");
+        }
+    }
+}
+
 /// Approach's NavQueue arm (`0x004D5A4D..0x004D5ABB`): out of range, the
 /// first queued destination, an object as much as a Cell, is set (vt+0x480
 /// with 0), leaves the queue and is the answer, ahead of any search.

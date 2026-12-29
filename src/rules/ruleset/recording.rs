@@ -449,6 +449,13 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether the passengers of an open-topped vehicle limit its range by the
+    /// weapons they fire from inside, as with Phobos (hook at `0x007012C2`).
+    /// The original and VERA count each passenger's current weapon.
+    pub fn transports_range_by_the_weapons_fired_inside(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester
