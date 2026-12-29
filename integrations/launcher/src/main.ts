@@ -11,7 +11,6 @@ import {
   getDiscordRpcStatus,
   getEngineStatus,
   isTauriRuntime,
-  joinLobbyRoom,
   loadConfig,
   onDeepLink,
   onEngineExited,
@@ -60,6 +59,7 @@ import { saveLocalRecentMaps } from './features/mapLibraryTools';
 import { DEFAULT_MENU_MUSIC_VOLUME, clampMenuMusicVolume } from './features/menuMusic';
 import { resolvePageRecipient } from './features/onlineCompat';
 import type { PreflightBannerHandlers, PreflightEngineSnapshot } from './features/preflight';
+import { joinPickedRoom } from './features/quickMatchRoom';
 import {
   DEFAULT_RMG_ADVANCED,
   RMG_HISTORY_MAX,
@@ -460,7 +460,7 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       }
     }
     try {
-      const ev = await joinLobbyRoom(action.roomName, action.password || '');
+      const ev = await joinPickedRoom(action.roomName, action.password || '');
       onlineCtrl.applyLobbyEvents(ev);
       openActiveRoom();
       showToast(

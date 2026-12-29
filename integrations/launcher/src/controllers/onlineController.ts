@@ -11,7 +11,6 @@ import {
   fetchRejoinOffer,
   rejoinSavedMatch,
   isTauriRuntime,
-  joinLobbyRoom,
   joinPairedQuickMatch,
   launchOnlineMatch,
   probeRoomMap,
@@ -59,6 +58,7 @@ import {
   resolveQuickMatchPicks,
   seatCreditsFor,
 } from '../features/onlineCompat';
+import { joinPickedRoom, quickMatchRoomName } from '../features/quickMatchRoom';
 import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
 import { translateTargetCode } from '../features/rmgAndChat';
 import type { SettingsTab } from '../features/settingsModal';
@@ -118,8 +118,6 @@ import {
 } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab } from '../views/modals/authAndPlayerModals';
 import { closeModal, openModal } from '../views/modals/modalHost';
-
-const quickMatchRoomName = (match: QuickMatchPairing) => `${match.host.name}'s_game`;
 
 export interface LiveTickDirtyFlags {
   roomLiveDirty?: boolean;
@@ -2106,14 +2104,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     qm.paired = null;
     qm.stray = false;
     const cancelling: Promise<void> = cancelQuickMatchQueue()
-      .then((ev) => {
-        applyLobbyEvents(ev);
-        return true;
-      }, () => false)
-      .then((answered) => {
+      .then(applyLobbyEvents, () => {})
+      .then(() => {
         if (qm.cancelling !== cancelling) return;
         qm.cancelling = null;
-        if (answered && qm.cancelled && qm.stray) strayed();
+        if (qm.cancelled && qm.stray) strayed();
       });
     qm.cancelling = cancelling;
   }
@@ -2216,6 +2211,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           state.online.room.mapUploadFailed = null;
           pendingHostPublish = 'none';
           leaveQuickMatchQueueIfActive(false);
+          state.online.qm.stray = false;
           const rm = state.online.room;
           const myNick = (state.online.nickname || state.user.name).toLowerCase();
           const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
@@ -3166,7 +3162,10 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               }
             | undefined;
           if (qmPayload && qmPayload.host && qmPayload.guest) {
-            if (!state.online.qm.cancelled && !state.online.room.inRoom) void handleQuickMatchPairing(qmPayload);
+            if (!state.online.room.inRoom) {
+              if (state.online.qm.cancelled) strayed();
+              else void handleQuickMatchPairing(qmPayload);
+            }
             structuralDirty = true;
           }
           continue;
@@ -3417,10 +3416,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (isLiveOnline()) {
         state.user.isGuest = false;
         resetLiveUserLadderStats();
-        state.online.qm.inQueue = false;
-        state.qm.pool = null;
         clearLiveRoomState();
-        stopQuickMatchSearchTimer();
+        forgetQuickMatch();
       }
       state.online.liveChannels = [];
       state.online.liveMatches = [];
@@ -3487,7 +3484,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ),
             'success'
           );
-          void joinLobbyRoom(ch.name, '')
+          void joinPickedRoom(ch.name)
             .then((ev) => applyLobbyEvents(ev))
             .catch((e) => showToast(String(e), 'warning'));
           break;
@@ -3716,6 +3713,14 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  /** A search ends with the sign-in it was made for. */
+  function forgetQuickMatch(): void {
+    stopQuickMatchSearchTimer();
+    Object.assign(state.online.qm, {
+      inQueue: false, paired: null, cancelled: false, dropped: null, cancelling: null, stray: false,
+    });
+  }
+
   function clearLocalOnlineSessionState(): void {
     initialSnapshotSeq += 1;
     state.online.initialSnapshotPending = false;
@@ -3740,8 +3745,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     state.online.resumableMatch = null;
     state.online.rejoinOffer = null;
     state.online.lastPageSender = null;
-    state.online.qm.inQueue = false;
-    stopQuickMatchSearchTimer();
+    forgetQuickMatch();
     state.pendingHostMap = null;
     state.pendingDeepLink = null;
   }

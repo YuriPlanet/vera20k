@@ -1,7 +1,6 @@
 import {
   createLobbyRoom,
   isTauriRuntime,
-  joinLobbyRoom,
   leaveLobbyRoom,
   sendLobbyChat,
   sendLobbyCommand,
@@ -10,6 +9,7 @@ import {
 } from '../backend/tauriBridge';
 import { QUICK_MATCH_GAVE_WAY } from '../features/liveHudAndQm';
 import { resolveOnlineGameMode } from '../features/onlineCompat';
+import { joinPickedRoom } from '../features/quickMatchRoom';
 import {
   balanceTeams,
   computeColorsByTeam,
@@ -358,7 +358,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openJoinPasswordModal(r.name);
         return;
       }
-      void joinLobbyRoom(r.name, '')
+      void joinPickedRoom(r.name)
         .then((ev) => applyLobbyEvents(ev))
         .catch((err) => showToast(String(err), 'warning'));
       return;
@@ -388,7 +388,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openJoinPasswordModal(r.name);
         return;
       }
-      void joinLobbyRoom(r.name, '')
+      void joinPickedRoom(r.name)
         .then((ev) => {
           applyLobbyEvents(ev);
           void sendGuestChoice(true);
@@ -968,13 +968,16 @@ export function createRoomActions(deps: RoomActionsDeps) {
       const cou = countryLabelToIndex(qm.country);
       const col = qm.colorIdx;
       const enterQueue = (): void => {
-        if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching) return;
+        const { qm: found } = state.online;
+        if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching || found.paired) return;
         if (state.user.activeMod) {
           stopQuickMatchSearchTimer();
           state.online.qm.inQueue = false;
           renderAll();
           return;
         }
+        // Whatever is left of the last Cancel can from now on only end this search.
+        found.cancelling = null;
         void startQuickMatchQueue(cou, col)
           .then((ev) => {
             if (startSeq !== onlineSeqRuntime.qmQueueStartSeq) return;
@@ -994,7 +997,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
       const first = [
         isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && ensureQuickMatchProbeReady(),
         // If the last Cancel came after this search, it would take the player out of the queue again.
-        cancelling && Promise.race([cancelling, new Promise((done) => setTimeout(done, 3000))]),
+        // A lost one goes out again within these 5 seconds.
+        cancelling && Promise.race([cancelling, new Promise((done) => setTimeout(done, 5000))]),
       ].filter(Boolean);
       if (first.length > 0) void Promise.allSettled(first).then(enterQueue);
       else enterQueue();

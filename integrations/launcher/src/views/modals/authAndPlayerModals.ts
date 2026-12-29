@@ -6,7 +6,6 @@ import {
   forgetRememberedAccount,
   forgotLobbyPassword,
   isTauriRuntime,
-  joinLobbyRoom,
   registerLobbyAccount,
   renameLobbyAccount,
   requestDeleteAccountCode,
@@ -19,6 +18,7 @@ import {
 } from "../../backend/tauriBridge";
 import { openConfirmModal } from "../../features/modals";
 import { classifyLobbyError } from "../../features/onlineCompat";
+import { joinPickedRoom } from "../../features/quickMatchRoom";
 import {
   RANK_BADGES,
   badgeFromIndex,
@@ -98,7 +98,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
       const key = (root.querySelector('#jp-pass') as HTMLInputElement).value;
       closeModal();
       try {
-        const ev = await joinLobbyRoom(roomName, key);
+        const ev = await joinPickedRoom(roomName, key);
         applyLobbyEvents(ev);
       } catch (err) {
         showToast(String(err), 'warning');

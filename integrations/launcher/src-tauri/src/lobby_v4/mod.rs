@@ -256,9 +256,63 @@ struct ActiveSession {
     room_quick_coop: bool,
     #[serde(skip)]
     watch_started: HashMap<String, Value>,
-    /// The newest request of each kind, the only one of its kind worth sending again.
     #[serde(skip)]
-    newest_requests: HashMap<String, Uuid>,
+    requests: Requests,
+}
+
+/// The requests that are worth sending again, oldest first.
+#[derive(Debug, Clone, Default)]
+struct Requests(Vec<Request>);
+
+#[derive(Debug, Clone)]
+struct Request {
+    id: Uuid,
+    operation: String,
+    /// Where a `create` or `join` takes the player.
+    room: String,
+}
+
+impl Requests {
+    /// Numbers a request, which outdates those of its kind.
+    fn add(&mut self, operation: &str, payload: &Value) -> Uuid {
+        match operation {
+            // The lobby may refuse the player that room, and then nothing has changed.
+            "create" | "join" => {}
+            "leave" => self.0.clear(),
+            _ => self.0.retain(|other| other.operation != operation),
+        }
+        let id = Uuid::new_v4();
+        let channel = &payload["channel"];
+        let room = channel["name"].as_str().or(channel.as_str());
+        self.0.push(Request {
+            id,
+            operation: operation.to_string(),
+            room: room.unwrap_or_default().to_string(),
+        });
+        id
+    }
+
+    /// A request brought the player to another room, so everything before it is outdated.
+    fn moved(&mut self, by: impl Fn(&Request) -> bool) {
+        if let Some(at) = self.0.iter().rposition(by) {
+            self.0.drain(..at);
+        }
+    }
+
+    fn remove(&mut self, id: Uuid) {
+        self.0.retain(|request| request.id != id);
+    }
+
+    /// Whether the request still counts. `None` while the lobby has yet to let the player into a
+    /// room that they have tried since.
+    fn counts(&self, id: Uuid) -> Option<bool> {
+        let Some(at) = self.0.iter().position(|request| request.id == id) else {
+            return Some(false);
+        };
+        let mut since = self.0[at + 1..].iter();
+        let moves = since.any(|other| matches!(other.operation.as_str(), "create" | "join"));
+        (!moves).then_some(true)
+    }
 }
 
 #[derive(Clone)]
@@ -378,6 +432,7 @@ impl CommandError {
 
 /// What the lobby said to a command, for the sign-in that sent it.
 struct Answer {
+    id: Uuid,
     status: reqwest::StatusCode,
     body: String,
     token: String,
@@ -684,7 +739,7 @@ impl LobbyManager {
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
-        let id = self.new_request(operation).await.map_err(|e| e.message)?;
+        let id = self.new_request(operation, &payload).await?;
         self.repeat_request(app, id, operation, payload).await
     }
 
@@ -715,7 +770,7 @@ impl LobbyManager {
                 },
                 Some(()) = async { tokio::time::sleep_until(next?).await; Some(()) } => {
                     tries.push(async move {
-                        if !self.is_newest(operation, id).await {
+                        if !self.still_counts(id).await {
                             return None;
                         }
                         Some(self.request_once(http, id, operation, payload).await)
@@ -735,27 +790,33 @@ impl LobbyManager {
             .map_err(|e| e.message)
     }
 
-    /// Numbers a request, which from now on is the newest of its kind. A move to another room also
-    /// outdates everything said in the last one.
-    async fn new_request(&self, operation: &str) -> Result<Uuid, CommandError> {
+    async fn new_request(&self, operation: &str, payload: &Value) -> Result<Uuid, String> {
         let mut session = self.session.lock().await;
-        let newest = &mut session
+        session
             .as_mut()
-            .ok_or_else(|| CommandError::lasting("Not signed in to VERA 20000 Online."))?
-            .newest_requests;
-        if matches!(operation, "create" | "join" | "leave") {
-            newest.clear();
-        }
-        let id = Uuid::new_v4();
-        newest.insert(operation.to_string(), id);
-        Ok(id)
+            .map(|session| session.requests.add(operation, payload))
+            .ok_or_else(|| "Not signed in to VERA 20000 Online.".to_string())
     }
 
-    async fn is_newest(&self, operation: &str, id: Uuid) -> bool {
-        let session = self.session.lock().await;
-        session
-            .as_ref()
-            .is_some_and(|session| session.newest_requests.get(operation) == Some(&id))
+    /// Whether nothing newer has taken the request's place. If the player has tried another room
+    /// since, this waits for the lobby's word on it.
+    async fn still_counts(&self, id: Uuid) -> bool {
+        loop {
+            let session = self.session.lock().await;
+            let counts = session.as_ref().map(|session| session.requests.counts(id));
+            drop(session);
+            match counts.unwrap_or(Some(false)) {
+                Some(counts) => return counts,
+                None => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
+    /// The request has failed for good. A room that the player could not enter outdates nothing.
+    async fn drop_request(&self, id: Uuid) {
+        if let Some(session) = self.session.lock().await.as_mut() {
+            session.requests.remove(id);
+        }
     }
 
     /// One command, whose failure says whether sending it again could work.
@@ -768,12 +829,19 @@ impl LobbyManager {
         let id = match operation {
             // A chat line takes no other's place, such as the request to the matchbot's.
             "chat" => Uuid::new_v4(),
-            _ => self.new_request(operation).await?,
+            _ => {
+                let id = self.new_request(operation, &payload).await;
+                id.map_err(CommandError::lasting)?
+            }
         };
-        let answer = self
-            .request_once(&self.http, id, operation, &payload)
-            .await?;
-        self.handle_answer(app, operation, answer).await
+        let outcome = match self.request_once(&self.http, id, operation, &payload).await {
+            Ok(answer) => self.handle_answer(app, operation, answer).await,
+            Err(failure) => Err(failure),
+        };
+        if outcome.is_err() {
+            self.drop_request(id).await;
+        }
+        outcome
     }
 
     /// Sends a request once. Stopping halfway loses nothing.
@@ -817,6 +885,7 @@ impl LobbyManager {
             return Err(CommandError::lost(extract_api_error(status, &body)));
         }
         Ok(Answer {
+            id,
             status,
             body,
             token,
@@ -831,6 +900,7 @@ impl LobbyManager {
         answer: Answer,
     ) -> Result<LobbyEventsPayload, CommandError> {
         let Answer {
+            id,
             status: st,
             body: txt,
             token,
@@ -874,6 +944,9 @@ impl LobbyManager {
             if let Some(sess) = guard.as_mut() {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
+                }
+                if matches!(operation, "create" | "join") {
+                    sess.requests.moved(|request| request.id == id);
                 }
                 update_session_from_events(sess, &events);
             }

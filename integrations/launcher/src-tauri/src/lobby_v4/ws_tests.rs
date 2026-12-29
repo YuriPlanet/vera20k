@@ -1,6 +1,6 @@
 //! What the launcher does when its lobby connection misses news, against a lobby on this machine.
 use super::*;
-use futures_util::future::{join, join_all};
+use futures_util::future::{join, join3, join_all};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -96,7 +96,7 @@ fn session(lobby_url: String, cursor: u64) -> ActiveSession {
         room_tournament: 0,
         room_quick_coop: false,
         watch_started: HashMap::new(),
-        newest_requests: HashMap::new(),
+        requests: Default::default(),
     }
 }
 
@@ -514,6 +514,102 @@ fn leaving_gives_way_to_where_the_player_goes_next() {
             assert_eq!(asked(&requests), expected);
         }
     })));
+}
+
+#[test]
+fn only_a_room_that_lets_the_player_in_ends_what_was_under_way() {
+    let app = mock_app();
+    // How the lobby answers a player who tries another room, what the launcher hears before that,
+    // and whether it may go on with what was under way.
+    let answers = [
+        (200, "", false),
+        (403, "", true),
+        (503, "a room of the past", true),
+        (503, "elsewhere", false),
+        (200, "signed out", false),
+    ];
+    let cases = (0..5).flat_map(|step| answers.map(|answer| (step, answer)));
+    block_on(join_all(cases.map(|(step, (status, news, goes_on))| {
+        let app = app.handle().clone();
+        async move {
+            let (sent, requests) = mpsc::channel();
+            let mut failure = Some((503, Value::Null));
+            let lobby = lobby_reading(
+                move |(request, body)| {
+                    if request.starts_with("get") {
+                        let room = json!({ "name": "Host's_game", "game_flags": 0x800 });
+                        return Some((200, json!({ "channels": [room] })));
+                    }
+                    let elsewhere = body["payload"]["channel"] == "Elsewhere";
+                    sent.send(body).unwrap();
+                    if !elsewhere {
+                        return failure.take().or(Some((200, options(5, 8))));
+                    }
+                    // Longer than the launcher waits before it asks again.
+                    std::thread::sleep(Duration::from_secs(5));
+                    let refusal = json!({ "error": { "code": "room_full" } });
+                    let refused = (status == 403).then_some(refusal);
+                    Some((status, refused.unwrap_or_else(|| options(5, 8))))
+                },
+                Value::Null,
+            );
+            let launcher = LobbyManager::default();
+            *launcher.session.lock().await = Some(session(lobby, 4));
+
+            let under_way = async {
+                let room = "Host's_game";
+                match step {
+                    0 => launcher.start_quick_match(&app, 0, 0).await,
+                    1 => launcher.create_room(&app, room, 2, "", true, 1, true).await,
+                    2 => launcher.join_paired_quick_match(&app, room).await,
+                    3 => launcher.leave_room(&app).await,
+                    _ => launcher.send_command(&app, "ready", json!({})).await,
+                }
+            };
+            let elsewhere = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let room = json!({ "channel": "Elsewhere", "key": "" });
+                launcher.send_command(&app, "join", room).await
+            };
+            let hears = async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let mut session = launcher.session.lock().await;
+                if news == "signed out" {
+                    *session = None;
+                } else if let (Some(session), false) = (session.as_mut(), news.is_empty()) {
+                    let joined = json!({ "channel": { "name": news, "kind": 41 }, "members": [] });
+                    let joined = json!({ "kind": "joined", "payload": joined });
+                    update_session_from_events(session, &[joined]);
+                }
+            };
+            let (outcome, ..) = join3(under_way, elsewhere, hears).await;
+            let all = asked(&requests);
+            assert_eq!(all[1], "join Elsewhere");
+            let went_on = (outcome.is_ok(), all.len() > 2);
+            assert_eq!(went_on, (goes_on, goes_on), "{step} {status} {news}: {all:?}");
+        }
+    })));
+}
+
+#[test]
+fn a_request_counts_until_a_newer_one_or_another_room_replaces_it() {
+    let mut requests = Requests::default();
+    let nothing = Value::Null;
+    let begun = ["ready", "join", "create"].map(|name| requests.add(name, &nothing));
+    let [ready, full, locked] = begun;
+    assert_eq!(requests.counts(ready), None);
+    requests.remove(full);
+    assert_eq!(requests.counts(ready), None);
+    requests.remove(locked);
+    assert_eq!(requests.counts(ready), Some(true));
+
+    let begun = ["join", "options", "options"].map(|name| requests.add(name, &nothing));
+    let [room, old, new] = begun;
+    requests.moved(|request| request.id == room);
+    let counts = [ready, room, old, new].map(|id| requests.counts(id));
+    assert_eq!(counts, [false, true, false, true].map(Some));
+    requests.add("leave", &nothing);
+    assert_eq!(requests.counts(new), Some(false));
 }
 
 #[test]

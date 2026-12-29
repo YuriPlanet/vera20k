@@ -561,9 +561,9 @@ impl LobbyManager {
             create_room_payload(trimmed, max_users, password, ranked, tournament, quick_match);
         if quick_match {
             // The paired guest is looking for this room.
-            let id = self.new_request("create").await.map_err(|e| e.message)?;
+            let id = self.new_request("create", &payload).await?;
             let created = self.repeat_request(app, id, "create", payload).await;
-            return self.unless_elsewhere("create", id, created).await;
+            return self.unless_elsewhere(id, created).await;
         }
         self.send_command(app, "create", payload).await
     }
@@ -584,9 +584,9 @@ impl LobbyManager {
         &self,
         app: &AppHandle<impl Runtime>,
     ) -> Result<LobbyEventsPayload, String> {
-        let id = self.new_request("leave").await.map_err(|e| e.message)?;
+        let id = self.new_request("leave", &Value::Null).await?;
         let left = self.repeat_request(app, id, "leave", json!({})).await;
-        if !self.is_newest("leave", id).await {
+        if !self.still_counts(id).await {
             return left;
         }
         self.send_command(
@@ -603,11 +603,11 @@ impl LobbyManager {
         country_idx: i32,
         color_idx: i32,
     ) -> Result<LobbyEventsPayload, String> {
-        let id = self.new_request("join").await.map_err(|e| e.message)?;
         let queue = json!({ "channel": QUICK_MATCH_CHANNEL_NAME, "key": "" });
+        let id = self.new_request("join", &queue).await?;
         let mut found = self.repeat_request(app, id, "join", queue).await;
         // The matchbot must not hear of a player who has gone somewhere else.
-        if found.is_ok() && self.is_newest("join", id).await {
+        if found.is_ok() && self.still_counts(id).await {
             let request = json!({
                 "text": format_quick_match_request(country_idx, color_idx),
                 "to": ["matchbot"],
@@ -620,17 +620,20 @@ impl LobbyManager {
                 Ok(told)
             });
         }
-        self.unless_elsewhere("join", id, found).await
+        self.unless_elsewhere(id, found).await
     }
 
     /// The outcome of a Quick Match step, or `GAVE_WAY`.
     async fn unless_elsewhere(
         &self,
-        operation: &str,
         id: Uuid,
         outcome: Result<LobbyEventsPayload, String>,
     ) -> Result<LobbyEventsPayload, String> {
-        if self.is_newest(operation, id).await {
+        let here = self.still_counts(id).await;
+        if outcome.is_err() {
+            self.drop_request(id).await;
+        }
+        if here {
             outcome
         } else {
             Err(GAVE_WAY.to_string())
@@ -662,12 +665,15 @@ impl LobbyManager {
         }
 
         // Taken now, so that going anywhere else ends the search.
-        let id = self.new_request("join").await.map_err(|e| e.message)?;
+        let payload = join_room_payload(needle, "");
+        let id = self.new_request("join", &payload).await?;
         let started = tokio::time::Instant::now();
         let mut lists = FuturesUnordered::new();
-        let mut joined = Err(format!("Timed out waiting for Quick Match room '{target_room}'."));
+        let mut joined = Err(format!(
+            "Timed out waiting for Quick Match room '{target_room}'."
+        ));
         for asked in 1.. {
-            if started.elapsed() > PAIRED_ROOM_WAIT || !self.is_newest("join", id).await {
+            if started.elapsed() > PAIRED_ROOM_WAIT || !self.still_counts(id).await {
                 break;
             }
             lists.push(self.find_room(&base, &token, needle));
@@ -682,7 +688,7 @@ impl LobbyManager {
             let pause = if asked < 30 { 100 } else { 1000 };
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
-        self.unless_elsewhere("join", id, joined).await
+        self.unless_elsewhere(id, joined).await
     }
 
     /// The listed Quick Match room of that name, in any case, if this launcher's game can join it.

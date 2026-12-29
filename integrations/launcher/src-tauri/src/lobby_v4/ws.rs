@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     emit_lobby_status_alert, extract_api_error, normalize_lobby_url, status_from_session,
-    ActiveSession, LobbyEventsPayload, LobbyManager, GAME_QUICK_MATCH_FLAG,
+    ActiveSession, LobbyEventsPayload, LobbyManager, Request, GAME_QUICK_MATCH_FLAG,
 };
 
 /// The game's own lobby connection uses the same times.
@@ -122,6 +122,11 @@ pub(super) fn update_session_from_events(sess: &mut ActiveSession, events: &[Val
                     continue;
                 }
                 let channel = payload.and_then(|p| p.get("channel"));
+                // The answer to the request that led here may be lost.
+                if let Some(name) = channel.and_then(|c| c.get("name")).and_then(Value::as_str) {
+                    let led_here = |request: &Request| request.room.eq_ignore_ascii_case(name);
+                    sess.requests.moved(led_here);
+                }
                 let ch_kind = channel.and_then(|c| c.get("kind")).and_then(Value::as_u64);
                 if ch_kind == Some(41) {
                     let tournament = channel
