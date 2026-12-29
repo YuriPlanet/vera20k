@@ -845,6 +845,7 @@ pub const PROPERTIES: &[&str] = &[
     // 450..454 Object EffectiveArmor/Firepower/Speed/ROF/WeaponRangeMultiplier;
     // 455..457 Object AttachEffectActive / AttachEffectCount / AttachEffectRemaining;
     // 458..460 Object InvulnerabilityKind / ForceShieldActive / IronCurtainActive;
+    // each is own-only (foreign visible uses VisibleEnemyInvulnerable bool);
     // 461..465 Object Prone / Webbed / WebRemaining / FearLevel / Psycho.
     "RadiationLevel", "RadiationExposed", "VisibleGasCloud", "GasDensity",
     "BerserkActive", "BerserkRemaining", "TemporalTargeted", "TemporalWarpRemaining",

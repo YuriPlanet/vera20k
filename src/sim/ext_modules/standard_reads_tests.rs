@@ -10397,6 +10397,13 @@ fn round31_state_properties_are_acl_safe() {
         assert_eq!(host.get(visible as i64, property_id("TemporalWarpRemaining").unwrap()).unwrap(), HIDDEN);
         assert_eq!(host.get(hidden as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (0, Status::Gone));
     });
+    // Targeted but unresolved head/link is Unknown (Unsupported), never a fake 0.
+    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().take_link();
+    scene.sim.entities_mut_for_test().get_mut(own).unwrap().temporal_mut().warp_under(u64::MAX);
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(own as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("TemporalWarpRemaining").unwrap()).unwrap(), (0, Status::Unsupported));
+    });
     // Effective fixed-point multipliers, AttachEffect and invulnerability.
     {
         let entity = scene.sim.entities_mut_for_test().get_mut(own).unwrap();
@@ -10422,12 +10429,12 @@ fn round31_state_properties_are_acl_safe() {
     });
     let wh = scene.sim.interner_mut_for_test().intern("TESTWH");
     scene.sim.entities_mut_for_test().get_mut(own).unwrap().seldom.ares.attach_effects.attach(
-        crate::sim::game_entity::attach_effect_state::EffectOrigin::Warhead(wh),
+        crate::sim::attach_effect::EffectOrigin::Warhead(wh),
         30,
         None,
     );
     scene.sim.entities_mut_for_test().get_mut(visible).unwrap().seldom.ares.attach_effects.attach(
-        crate::sim::game_entity::attach_effect_state::EffectOrigin::Warhead(wh),
+        crate::sim::attach_effect::EffectOrigin::Warhead(wh),
         20,
         None,
     );
@@ -10456,9 +10463,9 @@ fn round31_state_properties_are_acl_safe() {
         assert_eq!(host.get(own as i64, property_id("InvulnerabilityKind").unwrap()).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(own as i64, property_id("IronCurtainActive").unwrap()).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(own as i64, property_id("ForceShieldActive").unwrap()).unwrap(), (0, Status::Ok));
-        assert_eq!(host.get(visible as i64, property_id("InvulnerabilityKind").unwrap()).unwrap(), (2, Status::Ok));
-        assert_eq!(host.get(visible as i64, property_id("ForceShieldActive").unwrap()).unwrap(), (1, Status::Ok));
-        assert_eq!(host.get(visible as i64, property_id("IronCurtainActive").unwrap()).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(visible as i64, property_id("InvulnerabilityKind").unwrap()).unwrap(), HIDDEN);
+        assert_eq!(host.get(visible as i64, property_id("ForceShieldActive").unwrap()).unwrap(), HIDDEN);
+        assert_eq!(host.get(visible as i64, property_id("IronCurtainActive").unwrap()).unwrap(), HIDDEN);
         assert_eq!(host.get(hidden as i64, property_id("InvulnerabilityKind").unwrap()).unwrap(), (0, Status::Gone));
     });
 }
@@ -10503,5 +10510,139 @@ fn round31_strike_warning_delayed_channels_are_acl_safe() {
         assert_eq!(host.get(cell_ref(6, 6), property_id("StrikeKind").unwrap()).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(ares_yard as i64, property_id("StrikeNuclearDamage").unwrap()).unwrap(), (0, Status::Unsupported));
         assert_eq!(host.get(ares_yard as i64, property_id("StrikeSaleForecast").unwrap()).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn round32_attach_effect_active_filtering_and_range_extra_unsupported() {
+    let ini = rules_ini_with_extra(
+        "[AttachEffectTypes]\n0=AEMULT\n1=AEEXTRA\n\
+         [AEMULT]\nDuration=30\nWeaponRange.Multiplier=1.5\n\
+         [AEEXTRA]\nDuration=40\nWeaponRange.ExtraRange=2\n",
+    );
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("round32 phobos rules");
+    rules.set_phobos_for_test(true);
+    let effects = rules.attach_effect_types().types().to_vec();
+    assert_eq!(effects.len(), 2, "AEMULT then AEEXTRA");
+    let mut scene = arena_with_rules(BotSeatPolicy::StandardPlayer, false, rules);
+    let own = scene.own;
+    {
+        let entity = scene.sim.entities_mut_for_test().get_mut(own).unwrap();
+        let list = entity.phobos_attach_effects_mut();
+        let _ = list.attach(
+            0,
+            crate::sim::attach_effect::AttachEffectParams {
+                delay: -1,
+                ..Default::default()
+            },
+            &effects[0],
+            crate::sim::attach_effect::AttachPolicy::default(),
+            None,
+            &[],
+            Default::default(),
+        );
+        let _ = list.attach(
+            1,
+            crate::sim::attach_effect::AttachEffectParams {
+                delay: -1,
+                ..Default::default()
+            },
+            &effects[1],
+            crate::sim::attach_effect::AttachPolicy::default(),
+            None,
+            &[],
+            Default::default(),
+        );
+        assert!(list.instance_mut(0).unwrap().initialize_undelayed());
+        // Instance 1 is attached but still uninitialized/pending: must not
+        // count as active even though its remaining duration is 40.
+        assert!(!list.instances()[1].has_initialized());
+    }
+    scene
+        .sim
+        .entities_mut_for_test()
+        .get_mut(own)
+        .unwrap()
+        .recalculate_phobos_stat_multipliers(&effects);
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        // Only AEMULT (30 frames, multiplier 1.5) is active; pending AEEXTRA
+        // (40 frames, flat ExtraRange=2) is excluded.
+        assert_eq!(host.get(own as i64, property_id("AttachEffectActive").unwrap()).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("AttachEffectCount").unwrap()).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("AttachEffectRemaining").unwrap()).unwrap(), (30, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("EffectiveWeaponRangeMultiplier").unwrap()).unwrap(), (98304, Status::Ok));
+        // Operational is only power/offline/derelict: its true value does not
+        // include EMP/Temporal, so consumers must combine these own/visible facts.
+        assert_eq!(host.get(own as i64, property_id("Operational").unwrap()).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("EmpActive").unwrap()).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("TemporalTargeted").unwrap()).unwrap(), (0, Status::Ok));
+    });
+    // Make AEEXTRA active: it now counts, but its nonzero flat ExtraRange makes
+    // a pure multiplier unrepresentable, so the read is Unknown (Unsupported).
+    scene
+        .sim
+        .entities_mut_for_test()
+        .get_mut(own)
+        .unwrap()
+        .phobos_attach_effects_mut()
+        .instance_mut(1)
+        .unwrap()
+        .initialize_undelayed();
+    scene
+        .sim
+        .entities_mut_for_test()
+        .get_mut(own)
+        .unwrap()
+        .recalculate_phobos_stat_multipliers(&effects);
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(own as i64, property_id("AttachEffectCount").unwrap()).unwrap(), (2, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("AttachEffectRemaining").unwrap()).unwrap(), (30, Status::Ok));
+        assert_eq!(host.get(own as i64, property_id("EffectiveWeaponRangeMultiplier").unwrap()).unwrap(), (0, Status::Unsupported));
+    });
+}
+
+#[test]
+fn round32_radiation_positive_exposure_and_fog_cell_are_current_sight() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let own = scene.own;
+    let visible = scene.visible_enemy;
+    let hidden = scene.hidden_enemy;
+    // Real stock radiation site at our own tank cell, spread 10 covers (6,6)
+    // and the fogged (10,10) cell; rad_level 100 is below Rules RadLevelMax.
+    scene.sim.apply_radiation_detonation_for_test(
+        crate::sim::radiation::RadDetonation {
+            rx: 4,
+            ry: 4,
+            rad_level: 100,
+            spread: 10,
+            rad_type: None,
+            firing_house: None,
+            invoker: None,
+        },
+        "TEMPERATE",
+        &scene.rules,
+    );
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        let level = host
+            .get(cell_ref(4, 4), property_id("RadiationLevel").unwrap())
+            .unwrap();
+        assert!(level.0 > 0 && level.1 == Status::Ok, "{level:?}");
+        // A fogged cell with a real site contribution still answers HIDDEN.
+        assert_eq!(
+            host.get(cell_ref(10, 10), property_id("RadiationLevel").unwrap()).unwrap(),
+            HIDDEN,
+        );
+        assert_eq!(
+            host.get(own as i64, property_id("RadiationExposed").unwrap()).unwrap(),
+            (1, Status::Ok),
+        );
+        assert_eq!(
+            host.get(visible as i64, property_id("RadiationExposed").unwrap()).unwrap(),
+            (1, Status::Ok),
+        );
+        assert_eq!(
+            host.get(hidden as i64, property_id("RadiationExposed").unwrap()).unwrap(),
+            (0, Status::Gone),
+        );
     });
 }

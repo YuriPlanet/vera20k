@@ -4765,9 +4765,14 @@ impl<'a> StandardSeatView<'a> {
                             .and_then(|head| sim.entities().get(head))
                             .and_then(|head| head.temporal().link())
                             .map(|link| link.warp_remaining())
-                            .or_else(|| entity.temporal().warp_remaining())
-                            .unwrap_or(0);
-                        (i64::from(remaining), Status::Ok)
+                            .or_else(|| entity.temporal().warp_remaining());
+                        match remaining {
+                            Some(remaining) => (i64::from(remaining), Status::Ok),
+                            // A targeted object whose head/link does not resolve
+                            // is Unknown; never present a fabricated 0 remainder.
+                            None if targeted => (0, Status::Unsupported),
+                            None => (0, Status::Ok),
+                        }
                     }
                 }
             }
@@ -4781,6 +4786,12 @@ impl<'a> StandardSeatView<'a> {
                 }
             }
             "Operational" | "OperationalReason" => {
+                // Operational/Reason model only status offline / PoweredBy /
+                // building online+derelict+Ares toggle. It intentionally does
+                // NOT include house LowPower, EMP or Temporal targeting: a
+                // consumer must combine it with EmpActive/TemporalTargeted (and
+                // house power) and must not treat true as can-fire/full
+                // capability.
                 if !visible_public { return Some(HIDDEN); }
                 if name == "OperationalReason" && !own { return Some(HIDDEN); }
                 let structure = entity.category().is_structure();
@@ -4843,6 +4854,13 @@ impl<'a> StandardSeatView<'a> {
                                 crate::sim::ext_state::Stat::RangeMultiplier,
                                 1.0,
                             );
+                        // Module WeaponRangeExtra is a flat additive term in
+                        // leptons, just like Phobos flat ExtraRange; a pure
+                        // multiplier cannot encode it. Refuse rather than
+                        // publish a value that omits an active flat extra.
+                        if entity.module_range_terms().is_some_and(|(_, extra)| extra != 0) {
+                            return Some((0, Status::Unsupported));
+                        }
                         if self.rules.phobos()
                             && entity.phobos_stat_multipliers().has_range_modifier
                         {
@@ -4856,6 +4874,16 @@ impl<'a> StandardSeatView<'a> {
                                 if !effect.weapon_range_allow_weapons.is_empty()
                                     || !effect.weapon_range_disallow_weapons.is_empty()
                                 {
+                                    return Some((0, Status::Unsupported));
+                                }
+                                // This property is a pure multiplier. Native
+                                // range composition multiplies first and then
+                                // adds `sum(ExtraRange) * 256` leptons (flat
+                                // cells); that additive term cannot be encoded
+                                // as a multiplier without a weapon base range.
+                                // Refuse rather than publish a value missing an
+                                // active flat ExtraRange.
+                                if effect.weapon_range_extra_range != 0.0 {
                                     return Some((0, Status::Unsupported));
                                 }
                                 multiplier *= effect.weapon_range_multiplier.max(0.0);
@@ -4876,8 +4904,26 @@ impl<'a> StandardSeatView<'a> {
                 // not legally observable. Keep all three own-only.
                 if !own { return Some(HIDDEN); }
                 let ares = entity.seldom.ares.attach_effects.entries();
-                let phobos = entity.phobos_attach_effects().instances();
-                let count = ares.len() + phobos.len();
+                // Phobos instances can be pending in an initial delay, a
+                // recreation/refresh delay or uninitialized; `active_effects`
+                // applies the same IsActive (delay + online) predicate as stat
+                // folds. Only active instances count.
+                // Ares `entries()` is the in-force list: its only pending
+                // state is the separate type self-effect (`self_effect`), which
+                // is not an entry until delay==0 admission and has no per-entry
+                // pending/announce flag. That residual limitation is documented
+                // in status.md (HOOK if Ares exposes a per-entry pending state).
+                // Both sources remain own-only (Lead Round31 ACL tightening).
+                let effects = self.rules.attach_effect_types().types();
+                let phobos_active: Vec<_> = if self.rules.phobos() {
+                    entity
+                        .phobos_attach_effects()
+                        .active_effects(effects)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let count = ares.len() + phobos_active.len();
                 match name {
                     "AttachEffectActive" => (i64::from(count > 0), Status::Ok),
                     "AttachEffectCount" => (i64::try_from(count).unwrap_or(i64::MAX), Status::Ok),
@@ -4886,7 +4932,11 @@ impl<'a> StandardSeatView<'a> {
                         for remaining in ares
                             .iter()
                             .map(|entry| entry.remaining())
-                            .chain(phobos.iter().map(|instance| instance.remaining()))
+                            .chain(
+                                phobos_active
+                                    .iter()
+                                    .map(|(instance, _)| instance.remaining()),
+                            )
                             .filter(|remaining| *remaining > 0)
                         {
                             shortest = Some(
@@ -4905,6 +4955,10 @@ impl<'a> StandardSeatView<'a> {
             }
             "InvulnerabilityKind" | "ForceShieldActive" | "IronCurtainActive" => {
                 if !visible_public { return Some(HIDDEN); }
+                // Exact kind and kind-specific activity are own-only; a visible
+                // foreign object uses the existing public bool
+                // `VisibleEnemyInvulnerable` instead.
+                if !own { return Some(HIDDEN); }
                 let frame = sim.session().binary_frame();
                 let active = crate::sim::superweapon::invulnerability::is_invulnerable(
                     entity.invulnerability(),
