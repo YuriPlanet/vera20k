@@ -10,11 +10,12 @@
 //!
 //! - [`app_state_takers_are_pinned_per_file`]: only the entry points take
 //!   the whole client: the frame loop, the window-event handler and its
-//!   routing by screen, and the steps that rebuild several owners at once
-//!   (starting, leaving or restoring a match, loading a save, a shell route
-//!   change that tears one page down and builds the next, and the deferred
-//!   continuations the frame loop runs). Every other function takes the
-//!   owners or parts it uses. Later chains replace the per-file counts with
+//!   routing by screen, the desktop startup-recovery dialog's window/event
+//!   driver (`app/startup_popup.rs`), and the steps that rebuild several
+//!   owners at once (starting, leaving or restoring a match, loading a save,
+//!   a shell route change that tears one page down and builds the next, and
+//!   the deferred continuations the frame loop runs). Every other function
+//!   takes the owners or parts it uses. Later chains replace the per-file counts with
 //!   those entry points by name, each with its reason.
 //! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
 //!   types that hand the whole client to code that runs later only fall: a
@@ -712,6 +713,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/shell_wol/lobby.rs", "WolLobbyGlobals"),
     ("app/shell_wol_driver/mod.rs", "WolTestHarnessOwner"),
     ("app/startup.rs", "Startup"),
+    ("app/startup_popup.rs", "StartupPopup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
     ("ui/shell/controller.rs", "DialogController"),
