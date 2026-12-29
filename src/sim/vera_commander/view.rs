@@ -589,6 +589,8 @@ impl View {
                 on_bridge: status.on_bridge(),
                 passengers: entity.passenger_role().passenger_count(),
                 cargo,
+                // A change of owner can leave a radio reservation at
+                // the former owner's dock. A physical tether still counts.
                 docked: !profile.flies
                     && (entity.seldom.tether.partner().is_some()
                         || entity
@@ -597,7 +599,7 @@ impl View {
                             .slot(0)
                             .and_then(|contact| entities.get(contact))
                             .is_some_and(|contact| {
-                                contact.category().is_structure()
+                                !relations.enemy(contact.owner()) && contact.category().is_structure()
                             })),
                 deployed: entity.infantry_deploy_doing()
                     || entity
@@ -904,5 +906,26 @@ impl<'a> Relations<'a> {
             || self.enemies.contains(&house),
             |bits| bits & Self::ENEMY != 0,
         )
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_foreign_radio_reservation_does_not_dock_a_ship() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &data.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(&mut sim, rules, 64,
+        (20..53).flat_map(|x| (20..53).map(move |y| (x,y))));
+    let owner = sim.interner().get("Americans").unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    for (x, house, expected) in [(29, "Americans", true), (39, "Russians", false)] {
+        let ship = sim.spawn_object("SUB", "Americans", x, 27, 0, rules).unwrap();
+        let yard = sim.spawn_object("NAYARD", house, x, 38, 0, rules).unwrap();
+        sim.entity_mut_for_test(ship).unwrap().seldom.radio_contacts.insert(yard);
+        let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+        assert_eq!(v.unit(ship).unwrap().docked, expected);
     }
 }
