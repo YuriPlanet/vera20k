@@ -192,7 +192,7 @@ pub(super) fn subscribe(
     events(server, client, &bytes, now_ms)
 }
 
-fn pause_control(
+pub(super) fn pause_control(
     server: &mut RelayServer,
     client: &mut ClientSession,
     id: u64,
@@ -207,7 +207,7 @@ fn pause_control(
     events(server, client, &bytes, now_ms).remove(0)
 }
 
-fn speed_control(
+pub(super) fn speed_control(
     server: &mut RelayServer,
     client: &mut ClientSession,
     id: u64,
@@ -819,7 +819,14 @@ fn queued_federated_rate_changes_apply_in_order_on_one_timeline() {
     let room = server.rooms.get_mut(&[5; 16]).unwrap();
     let ordering = room.ordering.as_mut().unwrap();
     let start = ordering.starts_at.unwrap();
-    ordering.pace.scheduled.extend([(90, 30, 1), (180, 20, 1)]);
+    ordering
+        .pace
+        .scheduled
+        .extend([(90, 30), (180, 20)].map(|(frame, rate)| ScheduledRate {
+            frame,
+            rate,
+            ceiling: false,
+        }));
     // 90 frames at 45 Hz are due 2 s in; 90 more at 30 Hz, 3 s later.
     ordering.apply_scheduled_rate(start + 4_999, start);
     assert_eq!(
@@ -3667,6 +3674,56 @@ fn a_leave_before_any_ready_keeps_the_start_closed_once_its_room_is_gone() {
             ..
         }]
     ));
+}
+
+/// A match that cannot load has no Ready to send: its player leaves with the
+/// admitted hop alone, and the start is off for the one who can play.
+#[test]
+fn a_player_leaves_a_start_it_was_never_ready_for() {
+    let key = SecretKey::new([73; 32]);
+    let cert = certificate(&key, 3, 2000);
+    for waits_already in [true, false] {
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut players = [client(&key, 0), client(&key, 1)];
+        let mut leave = Vec::new();
+        assert_eq!(
+            players[0].leave_ordering(&mut leave),
+            Err(RelayError::Unregistered),
+            "a hop the relay never let in has no place to leave"
+        );
+        for player in &mut players {
+            assert!(!player.is_admitted());
+            connect(&mut server, player, 0);
+            assert!(player.is_admitted());
+        }
+        let [leaver, other] = &mut players;
+        if waits_already {
+            configure(&mut server, other, &cert, 500);
+        }
+        leaver.leave_ordering(&mut leave).unwrap();
+        assert!(!leaver.ordering_is_configured());
+        // The first acknowledgement is lost, and the same datagram goes again.
+        server
+            .process_at(endpoint(leaver), &leave, unix(1000), 1000)
+            .unwrap();
+        let mut again = Vec::new();
+        leaver.leave_ordering(&mut again).unwrap();
+        assert_eq!(again, leave);
+        assert!(matches!(
+            events(&mut server, leaver, &again, 1256).as_slice(),
+            [OrderEvent::Left]
+        ));
+        assert!(
+            matches!(
+                configure(&mut server, other, &cert, 2000).as_slice(),
+                [OrderEvent::Error {
+                    code: OrderError::Inactive,
+                    ..
+                }]
+            ),
+            "waits_already {waits_already}"
+        );
+    }
 }
 
 #[test]
