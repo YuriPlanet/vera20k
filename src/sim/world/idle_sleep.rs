@@ -144,7 +144,7 @@ pub(super) struct SleepCheck {
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The object's sinking column value the turn must leave.
-    expected_sinking: crate::sim::world::sinking_state::SinkingState,
+    expected_sinking: vera20k_sim_world::sim::world::sinking_state::SinkingState,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,

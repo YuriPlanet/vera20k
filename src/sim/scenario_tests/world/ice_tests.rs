@@ -617,7 +617,7 @@ fn bundled_ice_slows_the_whole_sink_without_extending_the_drift() {
             .set_binary_frame_for_test(start);
         place(&mut sim, 1, "HEAVY", (5, 5));
         arrive(&mut sim, &rules, 1);
-        assert!(sim.entities().get(1).unwrap().sinking().is_ice());
+        assert!(sim.entities().sinking(1).is_ice());
         let coord =
             |sim: &Simulation| position_world_coord(&sim.entities().get(1).unwrap().position);
         let before = coord(&sim);
@@ -781,8 +781,9 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
     );
     assert!(!sim.entities().sinking_is_active(grizzly));
     assert!(sim.entities().sinking(rhino).is_ice());
+    let rhino_entity = sim.entities().get(rhino).unwrap();
     assert_eq!(
-        tile(sim, (rhino.position.rx(), rhino.position.ry())).1,
+        tile(sim, (rhino_entity.position.rx(), rhino_entity.position.ry())).1,
         LandType::Water.as_index()
     );
 }
@@ -929,7 +930,7 @@ fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
                 return path;
             }
             let unit = sim.entities().get(tank).unwrap();
-            assert!(unit.sinking().is_ice());
+            assert!(sim.entities().sinking(tank).is_ice());
             path.push((
                 sim.session().binary_frame(),
                 position_world_coord(&unit.position),
