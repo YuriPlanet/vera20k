@@ -2,7 +2,7 @@
 //!
 //! Runs a mod-supplied `net.wasm` on a dedicated worker thread using Wasmtime 51
 //! (Cranelift on Windows/Linux, Pulley on hardened macOS) with epoch interruption
-//! for guaranteed shutdown. Completely separate from `vera20k-wasm-ext`'s
+//! on shutdown. Completely separate from `vera20k-wasm-ext`'s
 //! deterministic `rules.wasm`/`ui.wasm` simulation sandbox.
 
 pub mod abi;
@@ -166,6 +166,9 @@ impl NetTransportHandle {
     }
 
     pub fn status(&self) -> NetTransportStatus {
+        if self.worker.is_none() {
+            return NetTransportStatus::Idle;
+        }
         self.status
             .lock()
             .map(|guard| guard.clone())
@@ -208,11 +211,18 @@ impl NetTransportHandle {
         self.io.try_recv()
     }
 
-    /// Signal graceful shutdown, trigger Wasmtime epoch interruption, and join.
+    fn request_stop(&self) {
+        if self.worker.is_some() {
+            self.stop_flag.store(true, Ordering::Release);
+            let _ = self.control_tx.try_send(ControlCmd::Stop);
+            (self.interrupt)();
+        }
+    }
+
+    /// Wait for termination when the caller needs a synchronous shutdown.
+    /// A system lookup or connection can still be in progress.
     pub fn stop(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
-        let _ = self.control_tx.try_send(ControlCmd::Stop);
-        (self.interrupt)();
+        self.request_stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -221,7 +231,9 @@ impl NetTransportHandle {
 
 impl Drop for NetTransportHandle {
     fn drop(&mut self) {
-        self.stop();
+        // A lobby closes on the game thread. The worker owns its sockets
+        // and store, and can finish an outstanding system call on its own.
+        self.request_stop();
     }
 }
 
@@ -336,6 +348,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 }
             };
             drop(wasm_bytes);
+            if stop_worker.load(Ordering::Acquire) {
+                return;
+            }
             struct HostState {
                 policy: NetPolicy,
                 limits: wasmtime::StoreLimits,
@@ -395,7 +410,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 abi::NET_IMPORT_MODULE,
                 "udp_bind",
                 |mut caller: Caller<'_, HostState>, family: i32, port: i32| -> i32 {
-                    if port != 0 && !(1024..=65535).contains(&port) {
+                    if caller.data().stop_flag.load(Ordering::Acquire)
+                        || (port != 0 && !(1024..=65535).contains(&port))
+                    {
                         return abi::errno::EACCES;
                     }
                     let state = caller.data_mut();
@@ -473,7 +490,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                  data_ptr: i32,
                  data_len: i32|
                  -> i32 {
-                    if data_len < 0 || data_len as usize > policy::MAX_GAME_DATAGRAM_BYTES {
+                    if data_len < 0 || data_len as usize > policy::MAX_GAME_DATAGRAM_BYTES
+                        || !(1..=128).contains(&addr_len)
+                    {
                         return abi::errno::EINVAL;
                     }
                     let (Some(addr_bytes), Some(data)) = (
@@ -490,7 +509,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     };
                     let res = {
                         let state = caller.data();
-                        if !state.policy.check_addr(target) {
+                        if state.stop_flag.load(Ordering::Acquire) || !state.policy.check_addr(target) {
                             return abi::errno::EACCES;
                         }
                         let Some(socket) = state.udp.get(&handle) else {
@@ -584,7 +603,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                  port: i32,
                  _use_tls: i32|
                  -> i32 {
-                    if !(1..=65535).contains(&port) {
+                    if !(1..=65535).contains(&port) || !(1..=255).contains(&host_len) {
                         return abi::errno::EINVAL;
                     }
                     let Some(host_bytes) = read_mem(&mut caller, host_ptr, host_len) else {
@@ -594,7 +613,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                         return abi::errno::EINVAL;
                     };
                     let state = caller.data_mut();
-                    if !state.policy.check_host(host) {
+                    if state.stop_flag.load(Ordering::Acquire) || !state.policy.check_host(host) {
                         return abi::errno::EACCES;
                     }
                     if state.open_sockets() >= state.policy.max_open_sockets {
@@ -613,11 +632,17 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     let Some(target) = validated.first().copied() else {
                         return abi::errno::ECONNRESET;
                     };
+                    // A shutdown while resolving a name must not initiate a connection.
+                    if state.stop_flag.load(Ordering::Acquire) {
+                        return abi::errno::ECONNRESET;
+                    }
                     let Ok(stream) = TcpStream::connect_timeout(&target, Duration::from_secs(10)) else {
                         return abi::errno::ECONNRESET;
                     };
+                    if state.stop_flag.load(Ordering::Acquire) || stream.set_nonblocking(true).is_err() {
+                        return abi::errno::ECONNRESET;
+                    }
                     let _ = stream.set_nodelay(true);
-                    let _ = stream.set_nonblocking(true);
                     let h = state.next_handle;
                     state.next_handle = state.next_handle.saturating_add(1);
                     state.tcp.insert(h, stream);
@@ -673,6 +698,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 abi::NET_IMPORT_MODULE,
                 "tcp_write",
                 |mut caller: Caller<'_, HostState>, handle: i32, data_ptr: i32, data_len: i32| -> i32 {
+                    if caller.data().stop_flag.load(Ordering::Acquire) {
+                        return abi::errno::ECONNRESET;
+                    }
                     if data_len < 0 || data_len as usize > 256 * 1024 {
                         return abi::errno::EINVAL;
                     }
@@ -978,8 +1006,15 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
             let _ = linker.func_wrap(
                 abi::WASI_PREVIEW1_MODULE,
                 "proc_exit",
-                |caller: Caller<'_, HostState>, _code: i32| {
-                    caller.data().stop_flag.store(true, Ordering::Release);
+                |caller: Caller<'_, HostState>, _code: i32| -> wasmtime::Result<()> {
+                    // Exiting must stop both the current call and the worker.
+                    // Even an exit during a connection must retire its invitation.
+                    let state = caller.data();
+                    state.stop_flag.store(true, Ordering::Release);
+                    if let Ok(mut status) = state.status.lock() {
+                        *status = NetTransportStatus::Error("transport exited".into());
+                    }
+                    Err(wasmtime::Error::msg("transport exited"))
                 },
             );
             // Safe no-filesystem stubs for Go 1.27 wasip1 stdlib static imports.
@@ -1001,6 +1036,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
             let _ = linker.func_wrap(abi::WASI_PREVIEW1_MODULE, "sock_shutdown", |_c: Caller<'_, HostState>, _fd: i32, _how: i32| -> i32 { 8 });
 
             let limits = wasmtime::StoreLimitsBuilder::new()
+                // The byte limit applies to each memory separately. The
+                // transport ABI reads one exported linear memory.
+                .memories(1)
                 .memory_size(policy.max_linear_memory_bytes)
                 .build();
             let host_state = HostState {
@@ -1029,6 +1067,12 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 }
             });
 
+            // The interrupt may have arrived before the store acquired
+            // its deadline. In that case even a Wasm start function must
+            // stay uncalled.
+            if stop_worker.load(Ordering::Acquire) {
+                return;
+            }
             let instance = match linker.instantiate(&mut store, &module) {
                 Ok(inst) => inst,
                 Err(err) => {
@@ -1084,6 +1128,9 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
 
             while !stop_worker.load(Ordering::Acquire) {
                 while let Ok(cmd) = control_rx.try_recv() {
+                    if stop_worker.load(Ordering::Acquire) {
+                        break;
+                    }
                     match cmd {
                         ControlCmd::StartHost {
                             primary_port,
@@ -1144,23 +1191,36 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                                             } else {
                                                 Err("failed to copy address into net.wasm memory".into())
                                             };
-                                            if let Some(free_fn) = &free {
-                                                let _ = free_fn.call(&mut store, (ptr, bytes.len() as i32));
+                                            if !stop_worker.load(Ordering::Acquire)
+                                                && let Some(free_fn) = &free
+                                                && free_fn.call(&mut store, (ptr, bytes.len() as i32)).is_err()
+                                            {
+                                                Err("transport address cleanup failed".into())
+                                            } else {
+                                                out
                                             }
-                                            out
                                         }
                                         _ => Err("net.wasm alloc failed".into()),
                                     }
                                 }
                                 _ => Err("net.wasm missing vera_net_connect or vera_net_alloc".into()),
                             };
-                            let _ = reply.send(res);
+                            // A result obtained before shutdown is no
+                            // longer a usable peer once the worker exits.
+                            let _ = reply.send(if stop_worker.load(Ordering::Acquire) {
+                                Err("transport stopped".into())
+                            } else {
+                                res
+                            });
                         }
                         ControlCmd::Stop => {
                             stop_worker.store(true, Ordering::Release);
                             break;
                         }
                     }
+                }
+                if stop_worker.load(Ordering::Acquire) {
+                    break;
                 }
                 if let Some(poll_fn) = &poll {
                     store.data_mut().did_io = false;
@@ -1180,7 +1240,11 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     thread::sleep(Duration::from_millis(2));
                 }
             }
-            if let Some(f) = &stop_fn {
+            // Do not call back into a module that exited or trapped.
+            // A normal stop from the application already interrupts Wasm.
+            if let Some(f) = &stop_fn
+                && status_worker.lock().is_ok_and(|s| !matches!(*s, NetTransportStatus::Error(_)))
+            {
                 let _ = f.call(&mut store, ());
             }
         })
