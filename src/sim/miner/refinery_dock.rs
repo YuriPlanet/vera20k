@@ -854,8 +854,10 @@ pub(crate) fn clear_unload_anim_for_destination(
     let harvester = interner
         .object_type(entity.type_ref(), rules)
         .is_some_and(|object| object.harvester);
+    let undocked = entity.seldom.radio_contacts.slot(0).is_none();
     if let Some(building) = unload_building(&substrate.occupancy, &substrate.entities, terrain, id)
         && harvester
+        && !(undocked && rules.undocked_miners_leave_the_unload_anim())
     {
         clear_building_anim_slot(
             substrate,

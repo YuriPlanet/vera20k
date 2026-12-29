@@ -364,6 +364,16 @@ impl RuleSet {
         self.recorded_with(CncnetClient::V9_5_4)
     }
 
+    /// Whether a harvester called away while it unloads leaves the refinery's
+    /// unload animation running, once it has broken contact with the refinery.
+    /// The original ends the animation of the building west of the harvester
+    /// without asking for a contact (`0x00741BDB..0x00741C23`), but Ares has a
+    /// hook on that lookup, and in a recording of the 9.5.3 client the
+    /// animation goes on.
+    pub fn undocked_miners_leave_the_unload_anim(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a damaged building picks its smoke from
     /// `DamageParticleSystems=` as written. The original gathers the list from
     /// its end (`0x007028A0..0x00702932`), but Ares has a hook just before

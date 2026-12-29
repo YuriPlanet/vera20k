@@ -1053,3 +1053,45 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
         .expect("the concrete Building postlude reaches UnInit");
     assert!(expiry < run_away && run_away < uninit);
 }
+
+/// A recording's harvester that is called away while it unloads leaves the
+/// refinery's animation alone once their contact is broken, with Ares.
+#[test]
+fn an_undocked_harvester_leaves_a_recordings_unload_anim() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for ares in [false, true] {
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            for linked in [false, true] {
+                let mut s = scene(&serde_json::json!({
+                    "name": "called_away",
+                    "linked": linked,
+                    "mission": "unload",
+                    "status": 1,
+                    "miner_cell": [9, 10],
+                    "special_anim": 1,
+                }));
+                s.rules.set_ares_for_test(ares);
+                s.rules
+                    .set_recording_for_test(client.map(RecordingRules::new));
+                let anim = |s: &Scene| {
+                    let refinery = s.sim.substrate.entities.get(s.refinery).unwrap();
+                    refinery.building_art.anim_slots()[10]
+                };
+                assert!(anim(&s).is_some());
+                s.sim.set_unit_destination(
+                    s.miner,
+                    crate::sim::components::NavTargetRef::cell(14, 12),
+                    &s.rules,
+                    true,
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
+                assert_eq!(
+                    anim(&s).is_some(),
+                    ares && client.is_some() && !linked,
+                    "{ares} {client:?} {linked}"
+                );
+            }
+        }
+    }
+}
