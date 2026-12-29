@@ -104,6 +104,7 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "sim/command.rs",
     "sim/replay/yrrp.rs",
     "sim/replay/yrrp/client.rs",
+    "sim/replay/yrrp/frames.rs",
     "sim/replay/yrrp/settings.rs",
     "sim/snapshot.rs",
     "sim/snapshot/object_references.rs",

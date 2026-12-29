@@ -5,10 +5,9 @@
 //! module only reads the file. It never touches a simulation.
 //!
 //! Layout, all little-endian: a fixed header, the deflated `spawn.ini`, the
-//! deflated `spawnmap.ini`, the deflated frame stream with the orders and, for
-//! a recording that was closed normally, a deflated statistics section
-//! ([`client`]). The header locates each part. The frame stream is not read
-//! yet.
+//! deflated `spawnmap.ini`, the deflated frame stream ([`frames`]) and, for a
+//! recording that was closed normally, a deflated statistics section
+//! ([`client`]). The header locates each part.
 //!
 //! The settings also hold the players' network addresses and session tokens.
 //! Nothing here returns or prints them.
@@ -32,8 +31,10 @@ use crate::rules::ini_parser::IniFile;
 use crate::util::read_helpers::{read_i32_le, read_u32_le};
 
 mod client;
+mod frames;
 mod settings;
 
+pub use frames::{DroppedHouse, RecordedEvent, RecordedFrame};
 pub use settings::{RecordedPlayer, RecordedSettings};
 
 /// `YRRP` in file order.
@@ -44,6 +45,8 @@ const FORMAT: u32 = 1;
 const HEADER_LEN: usize = 1096;
 /// The header number of a match over the Internet.
 const INTERNET: u32 = 4;
+/// Header flag bit 0: the recorder closed the file itself.
+const CLOSED: u32 = 1;
 const RNG_WORDS: usize = 250;
 
 const MAX_FILE: usize = 256 << 20;
@@ -51,6 +54,7 @@ const MAX_FILE: usize = 256 << 20;
 /// Those seen so far stay under 5 KiB.
 const MAX_SETTINGS: usize = 256 << 10;
 const MAX_MAP: usize = 32 << 20;
+const MAX_STREAM: usize = 160 << 20;
 const MAX_STATISTICS: usize = 8 << 20;
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +73,10 @@ pub enum RecordingError {
     TooLarge { part: &'static str, limit: usize },
     #[error("the recording's {0} is damaged")]
     Damaged(&'static str),
+    #[error("frame {frame} of the recording is damaged: {what}")]
+    DamagedFrame { frame: u32, what: &'static str },
+    #[error("frame {frame} holds an order this version does not know (0x{opcode:02X})")]
+    UnknownOrder { frame: u32, opcode: u8 },
     #[error("the recording comes from a CnCNet client this version does not know ({0})")]
     UnknownClient(String),
     #[error("the recording does not say which CnCNet client made it")]
@@ -86,7 +94,7 @@ pub struct RecordedRng {
     pub words: Vec<u32>,
 }
 
-/// A recording without its orders.
+/// One whole recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recording {
     pub client: CncnetClient,
@@ -101,6 +109,10 @@ pub struct Recording {
     pub settings: RecordedSettings,
     /// `spawnmap.ini`: the map with the lobby's rule options merged in.
     pub map: Vec<u8>,
+    pub frames: Vec<RecordedFrame>,
+    /// False for a recording cut off by a crash. [`Self::frames`] then ends
+    /// with the last whole frame.
+    pub complete: bool,
 }
 
 impl Recording {
@@ -117,6 +129,7 @@ impl Recording {
         let ini = file.settings()?;
         let settings = RecordedSettings::read(&ini)?;
         let client = client::identify(file.statistics()?.as_deref(), &ini)?;
+        let (frames, complete) = file.frames()?;
         Ok(Self {
             client,
             seed: file.seed,
@@ -126,6 +139,8 @@ impl Recording {
             started_unix: file.started_unix,
             settings,
             map: file.map()?,
+            frames,
+            complete,
         })
     }
 }
@@ -137,8 +152,11 @@ struct Container<'a> {
     next_object_id: i32,
     game_speed: u32,
     started_unix: u64,
+    last_frame: u32,
+    closed: bool,
     settings: Packed<'a>,
     map: Packed<'a>,
+    stream: &'a [u8],
     statistics: Option<Packed<'a>>,
 }
 
@@ -211,20 +229,29 @@ impl<'a> Container<'a> {
             if start < stream_start {
                 return Err(RecordingError::Damaged("header"));
             }
-            part(name, start, len).map(Some)
+            part(name, start, len).map(|bytes| Some((start, bytes)))
         };
-        trailing("saved positions", 1060, 1068)?;
+        let saves = trailing("saved positions", 1060, 1068)?;
         let statistics = trailing("statistics", 1072, 1080)?;
+        let stream_end = [saves, statistics]
+            .into_iter()
+            .flatten()
+            .map(|(start, _)| start)
+            .min()
+            .unwrap_or(bytes.len());
         Ok(Self {
             bytes,
             seed: signed(20)?,
             next_object_id: signed(16)?,
             game_speed,
             started_unix: wide(1044)?,
+            last_frame: word(1052)?,
+            closed: word(1056)? & CLOSED != 0,
             settings,
             map,
+            stream: part("frames", stream_start, stream_end - stream_start)?,
             statistics: match statistics {
-                Some(bytes) => Some(Packed {
+                Some((_, bytes)) => Some(Packed {
                     bytes,
                     raw: size(1092)?,
                 }),
@@ -259,6 +286,30 @@ impl<'a> Container<'a> {
         self.statistics
             .map(|part| part.unpack("statistics", MAX_STATISTICS))
             .transpose()
+    }
+
+    /// The frames, and whether the recording was closed normally.
+    fn frames(&self) -> Result<(Vec<RecordedFrame>, bool)> {
+        let (stream, packed_end) = inflate(self.stream, "frames", MAX_STREAM)?;
+        let (frames, end) = frames::read(&stream)?;
+        // An interrupted file may hold more bytes after its compressed stream.
+        if !self.closed {
+            return Ok((frames, false));
+        }
+        match (packed_end, end) {
+            (End::Exact, End::Exact) => {}
+            (End::Missing, _) | (_, End::Missing) => {
+                return Err(RecordingError::Truncated("frames"));
+            }
+            _ => return Err(RecordingError::Damaged("end of frames")),
+        }
+        if frames
+            .last()
+            .is_none_or(|last| last.frame != self.last_frame)
+        {
+            return Err(RecordingError::Damaged("frame count"));
+        }
+        Ok((frames, true))
     }
 }
 

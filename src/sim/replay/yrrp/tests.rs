@@ -4,6 +4,8 @@ use std::io::Write;
 
 use super::*;
 
+mod frames;
+
 const OLD: (u32, u32) = (2_117_632, 1_797_132_344);
 const NEW: (u32, u32) = (2_260_992, 1_797_969_287);
 const NEW_SHA1: &str = "fdbb0134f3942021b55953b75044d6a3fde30770";
@@ -42,6 +44,9 @@ fn spawner(module: (u32, u32)) -> Vec<u8> {
 struct Sample {
     settings: String,
     map: Vec<u8>,
+    stream: Vec<u8>,
+    last_frame: u32,
+    closed: bool,
     statistics: Option<Vec<u8>>,
 }
 
@@ -50,6 +55,9 @@ impl Default for Sample {
         Self {
             settings: SETTINGS.into(),
             map: b"[Map]\nSize=0,0,50,50\n".to_vec(),
+            stream: frames::sample(),
+            last_frame: 3,
+            closed: true,
             statistics: Some(spawner(NEW)),
         }
     }
@@ -57,7 +65,10 @@ impl Default for Sample {
 
 impl Sample {
     fn build(&self) -> Vec<u8> {
-        let stream = deflate(b"frames");
+        self.pack(deflate(&self.stream))
+    }
+
+    fn pack(&self, stream: Vec<u8>) -> Vec<u8> {
         let settings = deflate(self.settings.as_bytes());
         let map = deflate(&self.map);
         let mut out = vec![0; HEADER_LEN];
@@ -78,6 +89,8 @@ impl Sample {
         word(1036, map.len() as u32);
         word(1040, 1);
         word(1044, 1_800_000_000);
+        word(1052, self.last_frame);
+        word(1056, u32::from(self.closed));
         word(1084, self.settings.len() as u32);
         word(1088, self.map.len() as u32);
         if let Some(statistics) = &self.statistics {
