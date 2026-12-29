@@ -2227,7 +2227,8 @@ impl Simulation {
     /// on the spot; otherwise the order ends there. A released object goes
     /// on to its MegaDestination for its old owner; CaptureUnit resets a
     /// captive's orders to Guard afterwards (`0x00471EA5`), which drops the
-    /// resumed NavCom but keeps the MegaMission.
+    /// resumed NavCom but keeps the MegaMission
+    /// ([`RuleSet::captive_keeps_orders`] leaves that out).
     ///
     /// Callers: engineer capture and garrison transfer, and mind control's
     /// CaptureUnit and FreeUnit. No stock miner is ever mind-controlled: HARV,

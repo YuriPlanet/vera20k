@@ -903,6 +903,14 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             && self.piggyback_active()
             && !self.locomotor_source()
     }
+    fn owner_shut_down(&self) -> bool {
+        let entities = &self.sim.substrate.entities;
+        entities
+            .get_with_status(self.stable_id)
+            .is_some_and(|(_, status)| status.is_offline())
+            || entities.is_under_emp(self.stable_id)
+    }
+
     fn crashing(&self) -> bool {
         self.owner().crash.is_crashing()
     }
@@ -1247,6 +1255,31 @@ pub(in crate::sim::world) fn cruise_process(
     if let Some(error) = host.per_cell_error {
         return Err(error);
     }
+    // The end-of-frame check cannot distinguish arrival from a later
+    // descent. Once the first descent step has run, a lifted vehicle
+    // close enough to the ground must already be back on its cell.
+    #[cfg(debug_assertions)]
+    if entry_state == STATE_DESCEND
+        && state == STATE_DESCEND
+        // A crash can interrupt descent and land on a deck in this
+        // same step. In that case descent has yet to run there.
+        && !host.crash_latched
+        && let Some((unit, hot)) = host.sim.substrate.entities.get_with_hot(stable_id)
+        && unit.lift().swap_active()
+        && hot.status().is_live_on_map(hot.is_alive())
+        && hot.status().cell_marked()
+        && !unit.passenger_role().is_inside_transport()
+        && let Some(((x, y), _)) = crate::sim::movement::foot_mark::foot_mark_cell(
+            &host.sim.substrate.entities,
+            host.sim.map.resolved_terrain.as_ref(),
+            stable_id,
+        )
+    {
+        debug_assert!(
+            host.sim.substrate.occupancy.contains_entity(x, y, stable_id),
+            "descending vehicle {stable_id} missing from ({x}, {y})"
+        );
+    }
     let ended_cruise =
         entry_state == STATE_TRANSLATE && matches!(state, STATE_HOLD | STATE_DESCEND);
     if host.crash_latched
@@ -1265,16 +1298,32 @@ pub(in crate::sim::world) fn cruise_process(
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_wreck_tests.rs"]
+mod phobos_wreck_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_cruise_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_turret_tests.rs"]
+mod phobos_turret_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_smooth_facing_tests.rs"]
 mod smooth_facing_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_takeoff_tests.rs"]
+mod phobos_takeoff_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_land_nearby_tests.rs"]
 mod land_nearby_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_bob_tests.rs"]
+mod phobos_bob_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {

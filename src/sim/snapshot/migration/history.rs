@@ -1381,6 +1381,19 @@ const HISTORY: &[Writer] = &[
         after: &[0xED77_ADE3, 0xBCC8_2534],
         adds: &[],
     },
+    // Nobody in an older save has begun to back out of a jam. A vehicle under
+    // way then is watched from its next order.
+    Writer {
+        layout: 0x9AF0_7497,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // Retain unit assignments and vehicle progress through traffic jams.
+    Writer {
+        layout: 0x8046_DF88,
+        after: &[0xAE19_1FF5, 0x9AF0_7497],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

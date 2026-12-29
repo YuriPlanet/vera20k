@@ -66,6 +66,9 @@ pub(crate) struct Orders<'a> {
     /// Projected damage from this decision only. Siege, individual fire and
     /// the final group order all need to know which targets are covered.
     assigned_damage: BTreeMap<u64, i64>,
+    /// Live requests from staged spies. Rebuilt every think, never an order
+    /// to walk past a detector on the assumption a missile will hit.
+    pub(super) spy_cover: BTreeMap<u64, u64>,
 }
 
 impl<'a> Orders<'a> {
@@ -82,6 +85,7 @@ impl<'a> Orders<'a> {
             hold: BTreeSet::new(),
             firing: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
+            spy_cover: BTreeMap::new(),
         }
     }
 

@@ -41,6 +41,10 @@ KillPassengers 调用者。
 两个键都继承 `[General]`，全局默认都是 true；类型自己的值覆盖全局值。
 Phobos 开关关闭时，两个取值函数都不读取这些键，原版死亡逻辑不变。
 
+Phobos 开启时，死亡武器还会在其主人所在位置爆炸（`0x0070D77F`）：动画按当地
+地形选取，因此坠入水中的飞机使用弹头的 `SplashList=`，弹片也从该处射出。原版从不
+把死亡武器的弹体移离地图原点，地形和弹片起点都在原点读取。
+
 ## 原生位置
 
 Phobos 的 `TechnoClass_ReceiveDamage_Explodes` 位于 `0x702603`

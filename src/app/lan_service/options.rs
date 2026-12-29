@@ -46,6 +46,10 @@ pub struct ExtendedOptions {
     /// themselves; sent only while off, and missing is on, as before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_ready: Option<bool>,
+    /// VERA: ordered Multi-Mod folder stack active on the host when Multi-Mod
+    /// Mode is in use, so guests can diagnose load-order mismatches in chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_mod_order: Option<Vec<String>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -340,6 +344,17 @@ pub fn admit_host_room(
         options.admissions.len() <= NETWORK_PLAYER_SLOT_COUNT,
         "too many LAN admission proofs"
     );
+    if let Some(mod_order) = options.host_mod_order.as_ref() {
+        ensure!(
+            mod_order.len() <= crate::util::multi_mod_manifest::MAX_MOD_LAYERS
+                && mod_order.iter().all(|name| {
+                    !name.is_empty()
+                        && name.len() <= 64
+                        && !name.chars().any(char::is_control)
+                }),
+            "invalid LAN host mod order"
+        );
+    }
     let mut endpoints = std::collections::BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for admission in &options.admissions {
@@ -356,7 +371,7 @@ pub fn admit_host_room(
         }
         ensure!(
             super::lobby::direct_target(endpoint) == Some(endpoint)
-                && super::lobby::same_lan_route(host.1, endpoint)
+                && service.same_lan_route(host.1, endpoint)
                 && endpoint != host.1
                 && endpoints.insert(endpoint, admission).is_none()
                 && names.insert(admission.name.to_ascii_lowercase())
@@ -749,6 +764,7 @@ mod tests {
                 room,
             },
             auto_ready: None,
+            host_mod_order: None,
         }
     }
 

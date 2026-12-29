@@ -340,6 +340,11 @@ Event kinds and payloads:
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
+Joining or creating a channel leaves the last one: `channel_left` and the `joined` or
+`created` after it arrive together, unless a full response leaves the second to the next.
+So a client takes a player who left a room back to the public lobby only once it has read
+all events it was sent and none of the player's joins or creates is unanswered.
+
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
 show it, in the player's local time, before each line of the chat lobby.
 
@@ -414,9 +419,10 @@ and the relay accepts no other FPS (`FRAME_RATES` in `services/relay-protocol`).
 The certificate lasts 24 hours;
 every UDP control still needs a live authenticated short-lived ticket. The relay
 binds the first matching startup agreement to this roster/clock and starts once
-every remaining signed source is ready. A source that never becomes ready leaves
-in the first frame after 60 seconds of silence, or 3 minutes after the first
-Ready; a match federated over several relays is cancelled instead. Renewals
+every signed source it still waits for is ready. It stops waiting for a source after
+60 seconds of silence, or 3 minutes after the first Ready, if two others remain; that
+source keeps its place and can still become ready (relay README "Missing players"). A
+match federated over several relays is cancelled instead. Renewals
 preserve the timeline and batch IDs.
 `federation`, present only in a federated match, is the same base64url roster
 in every grant: `VO1F`, room UUID16, relay count (2–6), then per relay IPv4,

@@ -830,6 +830,10 @@ impl SpawnFill for WorldSpawn<'_, '_> {
 }
 
 impl SpawnHost for WorldSpawn<'_, '_> {
+    fn holds_at_launch_cell(&self) -> bool {
+        self.context.rules().phobos()
+    }
+
     fn pool_is_cmisl(&self) -> bool {
         let rules = self.context.rules();
         cmisl_pool(&self.sim.interner, rules, self.manager_ref().spawn_type())
@@ -1024,9 +1028,10 @@ impl SpawnHost for WorldSpawn<'_, '_> {
         // (`0x00414310`) reaches Object's class +1AC query (`0x005F4F1B`),
         // AircraftClass::Can_Enter_Cell, which can refuse it. The request
         // keeps the owner's coarse level; a `MissileSpawn=` type keeps its Z
-        // whole (`unlimbo_z`), an aircraft's is replaced. A placed child snaps
-        // its body to the direction (`0x006F6DAA`). The original ignores the
-        // answer: a refused child stays in limbo where it was.
+        // whole (`unlimbo_z`), an aircraft's is replaced unless Ares is on. A
+        // placed child snaps its body to the direction (`0x006F6DAA`). The
+        // original ignores the answer: a refused child stays in limbo where it
+        // was.
         let Some(mut requested) = self
             .sim
             .substrate

@@ -41,6 +41,9 @@ Phobos 时，保持原版行为。
 在那里会让飞机高出一个桥高，因此停在桥上的航母永远收不回子机（钩子
 `0x4CF3F9`，`src/sim/world/fly_process.rs`）。
 
+启用 Phobos 时，先起飞的飞机在母舰北侧一格（起飞时的目的地）等待同队其余飞机；
+原版会让它改到母舰南侧一格（挂点 `0x6B769F`）。
+
 ## 来源
 
 Phobos `BuildingExt::ApplyPoweredKillSpawns`（钩子 `0x0043FBEF`，在
