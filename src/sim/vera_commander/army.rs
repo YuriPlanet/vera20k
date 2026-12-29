@@ -2744,7 +2744,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(sim, view, profiles, state, orders);
+        bridges::protect_recapture(sim, rules, view, profiles, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;
