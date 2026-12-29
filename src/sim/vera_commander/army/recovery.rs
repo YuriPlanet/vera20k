@@ -28,11 +28,10 @@ fn sortie_order(order: &LastOrder, frame: u32) -> bool {
         && frame.saturating_sub(order.frame) <= 300
 }
 
-// Losing a target can leave an attacking ship in Move or AreaGuard for
-// one think. A nearby port does not end a live sortie. An idle ship
-// returning through home waters can still request service after a lull.
+// A ship crossing its own port or pausing offshore after a kill is
+// still on sortie. Only idle ships in home waters get routine top-ups.
 fn on_sortie(home: bool, recent_attack: bool, nearby_fight: bool, moving: bool) -> bool {
-    nearby_fight || recent_attack || (!home && moving)
+    !home || nearby_fight || recent_attack || moving
 }
 
 fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -> bool {
@@ -41,24 +40,26 @@ fn needs_service(hp: i32, max: i32, incoming: i64, resting: bool, naval: bool) -
     }
     let max = i64::from(max);
     let hp = i64::from(hp);
-    let (low, high) = if naval { (55, 80) } else { (35, 55) };
-    let threshold = (low * max).saturating_add(incoming.saturating_mul(75) / 10).min(high * max);
+    // Allow a little more turning time at sea. Even concentrated
+    // fire cannot send a fighting hull for repairs above 55% HP.
+    let low = if naval { 40 } else { 35 };
+    let threshold = (low * max).saturating_add(incoming.saturating_mul(75) / 10).min(55 * max);
     resting || hp * 100 <= threshold
 }
 
 // A shore launcher may outrange the weapon that actually engages a ship.
-fn support_range(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen)
-    -> Option<i32> {
+fn weapon_between<'a>(sim: &Simulation, rules: &'a RuleSet, attacker: u64, target: u64)
+    -> Option<&'a crate::rules::weapon_type::WeaponType> {
     use crate::sim::combat::{TargetKind, combat_weapon};
-    let ent = sim.entities().get(ship.id)?;
-    let ty = sim.interner().object_type(ship.type_id, rules)?;
-    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(ship.id)?, ty);
+    let ent = sim.entities().get(attacker)?;
+    let ty = sim.interner().object_type(ent.type_ref(), rules)?;
+    let facts = combat_weapon::attacker_facts(ent, sim.entities().mission(attacker)?, ty);
     let (_, selected) = combat_weapon::select_weapon_against_in_query(
         rules,
         ent,
         ty,
         &facts,
-        Some(&TargetKind::Entity(enemy.id)),
+        Some(&TargetKind::Entity(target)),
         sim.entities(),
         sim.terrain_objects(),
         sim.overlay_grid(),
@@ -67,7 +68,23 @@ fn support_range(sim: &Simulation, rules: &RuleSet, ship: &Own, enemy: &Seen)
         sim.resolved_terrain().map(crate::map::resolved_terrain::NativeCellQuery::canonical).as_ref(),
         Some(sim.house_alliances()),
     )?;
-    Some(selected?.weapon.range_leptons / 256)
+    Some(selected?.weapon)
+}
+
+// Coverage is useful for picking a safe berth. For a repair decision,
+// charge each ship only for shots aimed at it with a weapon in range.
+fn under_fire(sim: &Simulation, rules: &RuleSet, enemy: &Seen, ship: &Own) -> bool {
+    if sim.entities().attack_target_of(enemy.id)
+        != Some(crate::sim::combat::TargetKind::Entity(ship.id))
+    {
+        return false;
+    }
+    let Some(weapon) = weapon_between(sim, rules, enemy.id, ship.id) else { return false };
+    let reach = weapon.range_leptons;
+    let distance = i64::from(distance_sq(enemy.cell, ship.cell)) * 256 * 256;
+    reach > 0 && distance <= i64::from(reach).pow(2)
+        && (enemy.kind != Kind::Naval || !rules.weapon_projectile(weapon).is_some_and(|p| p.level)
+            || counterbattery::same_sea(sim, enemy.cell, ship.cell))
 }
 
 // A coordinated strike can afford to take another volley. Never press
@@ -620,10 +637,9 @@ pub(super) fn pull_back(
                 {
                     return false;
                 }
-                // An offshore group can take longer to assemble than a
-                // transient loss of contact. Keep the shared assignment
-                // until the group leaves, disperses or returns to port.
-                if same_station(state.orders.get(&u.id), state.orders.get(&s.id))
+                // A delayed formation may still be assembling near port.
+                if matches!(s.mission, Some(MissionType::Move | MissionType::AttackMove))
+                    && same_station(state.orders.get(&u.id), state.orders.get(&s.id))
                     && counterbattery::same_sea(sim, u.cell, s.cell)
                 {
                     return true;
@@ -638,12 +654,12 @@ pub(super) fn pull_back(
                 {
                     return false;
                 }
-                support_range(sim, rules, s, target)
+                weapon_between(sim, rules, s.id, target.id).map(|w| w.range_leptons / 256)
                     .is_some_and(|reach| reach > 0
                         && distance_sq(s.cell, target.cell) <= (reach.min(24) + 1).pow(2))
             };
             !at_shore && (on_sortie(home, recent, near, moving)
-                || (!home && p.hits_ships && view.army().any(active_peer)))
+                || (p.hits_ships && view.army().any(active_peer)))
         } else { out_with_attack(state,u.id)
             || state.raiders.contains_key(&u.id)
             || state.orders.get(&u.id).is_some_and(|o| matches!(o.kind, INTERCEPT | ATTACK)
@@ -691,30 +707,46 @@ pub(super) fn pull_back(
                 }
             }
         }
-        if !continuing && !needs_service(u.hp, p.hp, incoming, quiet, naval) {
+        // Avoid resolving enemy weapons when even maximum pressure
+        // cannot change this decision.
+        if !continuing && !quiet && !needs_service(u.hp, p.hp, i64::MAX, false, naval) {
             continue;
         }
-        if naval && !continuing && !quiet && (committed || engaged) && p.hits_ships {
-            let threats: Vec<_> = view.contacts().filter(|e| e.kind == Kind::Naval
-                && !e.invulnerable && distance_sq(u.cell, e.cell) <= 14 * 14)
-                .filter_map(|e| profiles.get(e.type_id).filter(|enemy| enemy.rate_vs(p) > 0)
-                    .map(|enemy| (e, enemy))).collect();
-            if !threats.is_empty() {
-                let escorts = view.army().filter(|s| s.kind == Kind::Naval && !s.docked
-                    && s.id != u.id && !queue.contains_key(&s.id) && !trips.contains_key(&s.id)
-                    && !state.orders.get(&s.id).is_some_and(|o| matches!(o.kind, ENTER | WITHDRAW))
-                    && distance_sq(u.cell, s.cell) <= 12 * 12
-                    && profiles.get(s.type_id).is_some_and(|gun| gun.hits_ships && s.hp > gun.hp / 3
-                        && threats.iter().any(|(e, target)| gun.rate_vs(target) > 0
-                            && counterbattery::same_sea(sim, s.cell, u.cell)
-                            && counterbattery::same_sea(sim, s.cell, e.cell)
-                            && support_range(sim, rules, s, e)
-                                .is_some_and(|reach| reach > 0
-                                    && distance_sq(s.cell, e.cell) <= (reach.min(24) + 3).pow(2)))))
-                    .count();
-                if supported_hull(u.hp, p.hp, incoming, escorts, threats.len()) {
-                    continue;
+        let mut attackers = Vec::new();
+        let pressure = if naval && !continuing && !quiet {
+            let mut rate = 0i64;
+            for e in view.contacts() {
+                let Some(gun) = profiles.get(e.type_id) else { continue };
+                let damage = gun.rate_vs(p);
+                if damage > 0 && under_fire(sim, rules, e, u) {
+                    rate = rate.saturating_add(damage);
+                    if e.kind == Kind::Naval && !e.invulnerable {
+                        attackers.push((e, gun));
+                    }
                 }
+            }
+            rate
+        } else {
+            incoming
+        };
+        if !continuing && !needs_service(u.hp, p.hp, pressure, quiet, naval) {
+            continue;
+        }
+        if !attackers.is_empty() && (committed || engaged) && p.hits_ships {
+            let escorts = view.army().filter(|s| s.kind == Kind::Naval && !s.docked
+                && s.id != u.id && !queue.contains_key(&s.id) && !trips.contains_key(&s.id)
+                && !state.orders.get(&s.id).is_some_and(|o| matches!(o.kind, ENTER | WITHDRAW))
+                && distance_sq(u.cell, s.cell) <= 12 * 12
+                && profiles.get(s.type_id).is_some_and(|gun| gun.hits_ships && s.hp > gun.hp / 3
+                    && attackers.iter().any(|(e, target)| gun.rate_vs(target) > 0
+                        && counterbattery::same_sea(sim, s.cell, u.cell)
+                        && counterbattery::same_sea(sim, s.cell, e.cell)
+                        && weapon_between(sim, rules, s.id, e.id).map(|w| w.range_leptons / 256)
+                            .is_some_and(|reach| reach > 0
+                                && distance_sq(s.cell, e.cell) <= (reach.min(24) + 3).pow(2)))))
+                .count();
+            if supported_hull(u.hp, p.hp, pressure, escorts, attackers.len()) {
+                continue;
             }
         }
         let reach = reach_of(sim, profiles, u);
@@ -1060,7 +1092,7 @@ fn regrouping_is_not_a_lull_immediately_after_losing_a_target() {
     assert!(needs_service(400, 1200, 0, rest(false, 150), true));
     assert!(!needs_service(950, 1200, 0, rest(true, 150), true));
     assert!(needs_service(950, 1200, 0, rest(true, 391), true));
-    assert!(needs_service(950, 1200, 0, rest(false, 391), true));
+    assert!(!needs_service(950, 1200, 0, rest(false, 391), true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1079,14 +1111,72 @@ fn withdraw_earlier_under_fire_and_top_up_in_quiet() {
         }
     }
     assert!(!needs_service(400, 400, 0, true, false));
-    assert!(needs_service(280, 400, 1000, false, true));
+    assert!(!needs_service(280, 400, 1000, false, true));
+    for (hp, max) in [(478, 600), (465, 600), (927, 1200), (900, 1200), (221, 400)] {
+        assert!(!needs_service(hp, max, i64::MAX, false, true));
+        assert!(needs_service(hp, max, 0, true, true));
+    }
+    assert!(needs_service(220, 400, 1000, false, true));
+    assert!(!needs_service(220, 400, 0, false, true));
+    assert!(needs_service(160, 400, 0, false, true));
     for busy in [on_sortie(false,true,false,false), on_sortie(true,false,true,false),
-        on_sortie(false,false,false,true)] {
+        on_sortie(false,false,false,true), on_sortie(true,false,false,true)] {
         assert!(!needs_service(479,600,0,!busy,true));
-        assert!(needs_service(300,600,0,!busy,true));
+        assert!(needs_service(240,600,0,!busy,true));
     }
     assert!(!needs_service(479,600,0,!on_sortie(true,true,false,false),true));
-    assert!(needs_service(479,600,0,!on_sortie(false,false,false,false),true));
+    assert!(!needs_service(479,600,0,!on_sortie(false,false,false,false),true));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_ship_ignores_fire_on_its_neighbor_but_leaves_under_direct_fire() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
+    use crate::sim::combat::TargetKind;
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=PATROL\n1=SCREEN\n[Water]\nFloat=100%\n\
+         [PATROL]\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nStrength=600\nSpeed=7\nPrimary=Gun\n\
+         [SCREEN]\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nStrength=900\nSpeed=6\nPrimary=Gun\n\
+         [Gun]\nDamage=60\nRange=5\nROF=30\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [BuildingTypes]\n0=PIER\n[PIER]\nNaval=yes\nUnitRepair=yes\nStrength=1000\nNumberOfDocks=1\n",
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 7, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    flood(&mut sim, &rules, 64, (0..64).flat_map(|y| (24..64).map(move |x| (x,y))));
+    let pier = sim.spawn_object("PIER", "Russians", 26, 30, 0, &rules).unwrap();
+    let ship = sim.spawn_object("PATROL", "Russians", 40, 30, 0, &rules).unwrap();
+    let peer = sim.spawn_object("SCREEN", "Russians", 40, 31, 0, &rules).unwrap();
+    let foe = sim.spawn_object("SCREEN", "Americans", 43, 30, 0, &rules).unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mut view = huts_view(90, vec![
+        Own { type_id: sim.interner().get("PIER").unwrap(), kind: Kind::Building,
+            hp: 1000, ..engineer_at(pier, (26, 30)) },
+        Own { type_id: sim.interner().get("PATROL").unwrap(), kind: Kind::Naval,
+            hp: 300, mission: Some(MissionType::Attack), ..engineer_at(ship, (40, 30)) },
+    ], vec![]);
+    view.owner = sim.interner().get("Russians").unwrap();
+    view.seen.push(Seen { id: foe, owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("SCREEN").unwrap(), kind: Kind::Naval,
+        cell: (43,30), hp: 900, on_bridge: false, cargo: vec![], invulnerable: false });
+    for (target, range, hp, leave) in [
+        (peer, 3, 300, false), (ship, 7, 300, false), (ship, 3, 478, false),
+        (ship, 3, 300, true), (peer, 3, 220, true),
+    ] {
+        view.own[1].hp = hp;
+        view.seen[0].cell.0 = 40 + range;
+        sim.entities_mut_for_test().attack_target_mut_for_test(foe).unwrap()
+            .set_for_test(Some(TargetKind::Entity(target)));
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 90, 90);
+        let held = pull_back(&sim, &rules, &view, &profiles, &mut state, &mut orders);
+        assert_eq!(held.contains(&ship), leave, "target={target} range={range} hp={hp}");
+        assert_eq!(state.orders.get(&ship).map(|o| (o.kind,o.target)), leave.then_some((ENTER,pier)));
+        assert!(state.repair_queue.is_empty());
+    }
 }
 
 #[cfg(all(test, tests_sim_commander))]
