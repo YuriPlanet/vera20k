@@ -1768,3 +1768,46 @@ impl NuclearImpact<'_> {
             })
     }
 }
+
+/// Would the next radiation pulse on this cell hurt this ground unit?
+/// Resolve rank and runtime immunity just as the Foot receiver does.
+pub fn radiation_hurts(sim: &Simulation, rules: &RuleSet, id: u64, cell: (u16, u16)) -> bool {
+    use crate::sim::combat::{damage, world_receiver};
+    use crate::sim::ext_modules::modifiers::Immunity;
+    let field = sim.radiation();
+    if field.is_empty() || sim.session().no_damage() {
+        return false;
+    }
+    world_receiver::radiation_hazard(field, rules, cell, |wh, damage, owner| {
+        let Some(unit) = sim.entities().get(id) else {
+            return false;
+        };
+        let Some(ty) = sim.interner().object_type(unit.type_ref(), rules) else {
+            return false;
+        };
+        let flags = unit.immunity_flags(ty, rules);
+        let immune = |kind: Immunity| flags & (1_i64 << (kind as u32)) != 0;
+        if immune(Immunity::Radiation)
+            || (wh.poison && immune(Immunity::Poison))
+            || (wh.psychic_damage && immune(Immunity::Psychic))
+            || (!wh.affects_allies
+                && owner.is_some_and(|h| {
+                    h == unit.owner()
+                        || sim
+                            .house_alliances()
+                            .is_allied(sim.interner(), h, unit.owner())
+                }))
+        {
+            return false;
+        }
+        damage::kernel::apply_warhead_damage(
+            damage,
+            wh.cell_spread_f64,
+            wh.percent_at_max_f64,
+            wh.interaction(ty.armor_id()).multiplier(),
+            0,
+            false,
+            rules.combat_damage.max_damage,
+        ) > 0
+    })
+}

@@ -247,6 +247,48 @@ fn cell_radiation_groups<'r>(
     groups
 }
 
+/// Test a future Foot position between damage pulses. Frame zero admits
+/// every enabled type's cadence. Never intern a warhead just to plan a move.
+pub(crate) fn radiation_hazard(
+    radiation: &RadiationState,
+    rules: &RuleSet,
+    cell: (u16, u16),
+    harmful: impl Fn(&WarheadType, i32, Option<InternedId>) -> bool,
+) -> bool {
+    if !rules.phobos() {
+        let level = radiation.damaging_level(cell, rules.radiation.level_max);
+        return level > 0
+            && rules.radiation_site_warhead().is_some_and(|wh| {
+                harmful(
+                    wh,
+                    scale_rad_level(level, rules.radiation.level_factor),
+                    None,
+                )
+            });
+    }
+    cell_radiation_groups(radiation, rules, 0, cell, false)
+        .into_iter()
+        .any(|group| {
+            let settings = group.effective;
+            let Some(wh) = site_warhead(rules, settings.site_warhead) else {
+                return false;
+            };
+            let mut remain = settings.level_max;
+            for (id, level) in group.sites {
+                let (used, damage) = rad_damage(level, remain, settings.level_factor);
+                let house = radiation.site(id).and_then(|site| site.firing_house());
+                if harmful(wh, damage, house) {
+                    return true;
+                }
+                if used >= remain {
+                    break;
+                }
+                remain -= used;
+            }
+            false
+        })
+}
+
 /// One site's share of the damage, by the warhead of its type.
 struct SiteHit<'r> {
     warhead: &'r WarheadType,
