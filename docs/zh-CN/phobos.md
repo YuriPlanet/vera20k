@@ -72,6 +72,7 @@ lang: zh-CN
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
+- 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
