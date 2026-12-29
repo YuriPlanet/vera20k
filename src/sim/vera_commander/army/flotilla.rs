@@ -5,6 +5,38 @@ const MAX_WAIT: u32 = 2700;
 
 use crate::sim::commander_state::NavalWave;
 
+/// A ship can fire from open water without entering the shore guns
+/// guarding its target. Never use a bombardment weapon's range for a
+/// torpedo shot or the engine's unlimited aircraft launch range.
+fn approach(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    ship: &Own,
+    gun: &Profile,
+    target: &Seen,
+) -> Option<(u16, u16)> {
+    if !strikes::shore_blocked(view, profiles, gun, ship.cell, target.cell) {
+        return Some(target.cell);
+    }
+    let weapon = strikes::selected_weapon(sim, rules, ship, target)?;
+    let range = if weapon.spawner {
+        crate::sim::commander_bridge::anti_sub_patrol_radius(
+            sim.entities(),
+            sim.interner(),
+            rules,
+            ship.id,
+        )?
+    } else {
+        (weapon.range_leptons / 256).clamp(1, 24)
+    };
+    let at = strikes::approach_cell(ship.cell, target.cell, (range - 1).max(1));
+    (counterbattery::same_sea(sim, ship.cell, at)
+        && !strikes::shore_blocked(view, profiles, gun, ship.cell, at))
+    .then_some(at)
+}
+
 // A shot or detour replaces LastOrder. It must not turn each survivor
 // into a new recruit at the oldest waiting ship's station.
 fn sail(
@@ -70,10 +102,13 @@ fn sail(
     };
     // A moving target can cross the formation. Never send the front rank
     // backwards through it just to reach a now obsolete rendezvous.
+    let forming = !wave.stations.is_empty() || wave.started == view.frame;
     if wave.target != target.id {
         wave.target = target.id;
         wave.stations.clear();
-        wave.started = view.frame;
+        if forming {
+            wave.started = view.frame;
+        }
     }
     // An escort can cover the station even if the objective cannot.
     // Ask which weapon actually engages a hull, not its shore range.
@@ -165,12 +200,16 @@ fn sail(
             continue;
         }
         let gun = profiles.get(s.type_id).unwrap();
-        if !orders.held(s.id)
-            && wave.stations.is_empty()
-            && strikes::shore_blocked(view, profiles, gun, s.cell, target.cell)
-        {
-            continue;
+        if !orders.held(s.id) && wave.stations.is_empty() {
+            let Some(at) = approach(sim, rules, view, profiles, s, gun, target) else {
+                continue;
+            };
+            if at != target.cell && !contacts::in_range(sim, rules, s, target) {
+                orders.move_to_exact(state, s, at);
+                orders.hold(s.id);
+            }
         }
+        state.naval_muster.remove(&s.id);
         wave.ships.push(s.id);
         if orders.held(s.id) {
             continue;
@@ -211,6 +250,11 @@ pub(super) fn assemble(
     orders: &mut Orders<'_>,
     fleet: &mut Vec<&Own>,
 ) {
+    state.naval_muster.retain(|&id, _| {
+        view.unit(id)
+            .or_else(|| fleet.iter().copied().find(|s| s.id == id))
+            .is_some_and(|s| !s.docked && s.mission != Some(MissionType::Enter))
+    });
     for wave in std::mem::take(&mut state.naval_waves) {
         sail(sim, rules, view, profiles, state, orders, fleet, wave);
     }
@@ -271,7 +315,8 @@ pub(super) fn assemble(
             // wave. Their own planner checks firing water, cover and
             // readiness. Dual-role ships can still join the hunters.
             if gun.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
-                && gun.rate_vs_buildings() > 0 && !gun.hits_submerged
+                && gun.rate_vs_buildings() > 0
+                && !gun.hits_submerged
             {
                 if waiting(s.id).is_some() {
                     released.push(s.id);
@@ -395,6 +440,7 @@ pub(super) fn assemble(
                 })
             {
                 for s in fresh {
+                    state.naval_muster.remove(&s.id);
                     if state
                         .orders
                         .get(&s.id)
@@ -413,7 +459,15 @@ pub(super) fn assemble(
                     && counterbattery::urgency(e, view, profiles) >= 2
             });
             let limit = if funded { MAX_WAIT * 2 } else { MAX_WAIT };
-            let expired = first.is_some_and(|o| view.frame.saturating_sub(o.frame) >= limit);
+            // A local shot or course correction replaces LastOrder. It
+            // must not restart the clock for the ships still at this port.
+            let oldest = fresh
+                .iter()
+                .filter(|s| near(s.cell, station))
+                .filter_map(|s| state.naval_muster.get(&s.id).copied())
+                .chain(first.map(|o| o.frame))
+                .min();
+            let expired = oldest.is_some_and(|start| view.frame.saturating_sub(start) >= limit);
             // A live coastal emergency and an uncontested sea still allow
             // independent missions. An expired timer cannot launch lone ships.
             let contested = opposition.iter().any(|e| {
@@ -433,6 +487,9 @@ pub(super) fn assemble(
                     || first.is_some_and(|o| view.frame.saturating_sub(o.frame) >= MAX_WAIT / 2));
             if urgent || quiet_release {
                 for s in &fresh {
+                    if quiet_release {
+                        state.naval_muster.remove(&s.id);
+                    }
                     if state
                         .orders
                         .get(&s.id)
@@ -443,7 +500,7 @@ pub(super) fn assemble(
                 }
                 continue;
             }
-            if arrived >= desired || (expired && arrived >= 3) {
+            if arrived >= desired || expired {
                 // Do not hand a ready wave straight back to unrelated patrol
                 // and bombardment objectives before it leaves the station.
                 let group: Vec<_> = fresh
@@ -457,7 +514,7 @@ pub(super) fn assemble(
                         .zip(profiles.get(e.type_id))
                         .is_some_and(|(gun, target)| {
                             counterbattery::hunter(gun, target)
-                                && !strikes::shore_blocked(view, profiles, gun, station, e.cell)
+                                && approach(sim, rules, view, profiles, s, gun, e).is_some()
                         })
                 };
                 if let Some(e) = opposition
@@ -469,29 +526,124 @@ pub(super) fn assemble(
                             .iter()
                             .filter(|other| distance_sq(e.cell, other.cell) <= 12 * 12)
                             .count();
-                        ready >= 3.max(group.len().div_ceil(2))
-                            && ready >= opposition_here.min(desired)
+                        if ready >= 3 {
+                            return ready >= group.len().div_ceil(2)
+                                && ready >= opposition_here.min(desired);
+                        }
+                        // Never peel a pair off a larger formation. Only
+                        // release a small reserve against a weaker patrol.
+                        if !expired || ready != group.len() || ready == 0 || ready < opposition_here
+                        {
+                            return false;
+                        }
+                        let mut enemy = Force::default();
+                        for other in opposition
+                            .iter()
+                            .filter(|o| distance_sq(e.cell, o.cell) <= 12 * 12)
+                        {
+                            if let Some(p) = profiles.get(other.type_id) {
+                                enemy.add(other.type_id, p, other.hp);
+                            }
+                        }
+                        ratio(&force_of(&group, profiles), &enemy, profiles) >= 100
                     })
                     .min_by_key(|e| (distance_sq(station, e.cell), e.hp, e.id))
                 {
                     let wave: Vec<_> = group.into_iter().filter(|s| attacks(s, e)).collect();
-                    sail(
-                        sim,
-                        rules,
-                        view,
-                        profiles,
-                        state,
-                        orders,
-                        &wave,
-                        NavalWave {
-                            ships: wave.iter().map(|u| u.id).collect(),
-                            started: view.frame,
-                            target: e.id,
-                            stations: BTreeMap::new(),
-                        },
-                    );
+                    if wave.len() < 3 {
+                        // Recheck the odds on every scan instead of
+                        // committing a lone hunter after its target shifts.
+                        for s in wave {
+                            let gun = profiles.get(s.type_id).unwrap();
+                            let Some(at) = approach(sim, rules, view, profiles, s, gun, e) else {
+                                continue;
+                            };
+                            if at == e.cell || contacts::in_range(sim, rules, s, e) {
+                                orders.attack(state, &[s], e);
+                            } else {
+                                orders.move_to_exact(state, s, at);
+                            }
+                            orders.hold(s.id);
+                        }
+                    } else {
+                        sail(
+                            sim,
+                            rules,
+                            view,
+                            profiles,
+                            state,
+                            orders,
+                            &wave,
+                            NavalWave {
+                                ships: wave.iter().map(|u| u.id).collect(),
+                                started: view.frame,
+                                target: e.id,
+                                stations: BTreeMap::new(),
+                            },
+                        );
+                    }
                     fleet.retain(|u| !orders.held(u.id));
                 }
+            }
+            // An outmatched pair guards the approach to its own port.
+            // Anchor the patrol to the port, not to the moving ships, so
+            // each scan cannot walk the patrol into the opposing fleet.
+            if expired && arrived == fresh.len() {
+                let port = view
+                    .own
+                    .iter()
+                    .filter(|u| {
+                        profiles.get(u.type_id).is_some_and(|p| p.naval_factory)
+                            && distance_sq(u.cell, station) <= 24 * 24
+                    })
+                    .min_by_key(|u| (distance_sq(u.cell, station), u.id));
+                let mut posts = BTreeSet::new();
+                for &s in &fresh {
+                    if orders.held(s.id) {
+                        continue;
+                    }
+                    if state
+                        .orders
+                        .get(&s.id)
+                        .is_some_and(|o| o.kind == WAIT_FOR_FLEET)
+                    {
+                        state.orders.remove(&s.id);
+                    }
+                    // Leave full waves without a safe approach available
+                    // for other objectives. Never stop a live local shot.
+                    if fresh.len() >= 3 || s.mission == Some(MissionType::Attack) {
+                        continue;
+                    }
+                    let Some(port) = port else { continue };
+                    let gun = profiles.get(s.type_id).unwrap();
+                    let Some(enemy) = opposition
+                        .iter()
+                        .min_by_key(|e| (distance_sq(port.cell, e.cell), e.id))
+                    else {
+                        continue;
+                    };
+                    let watch = toward(port.cell, enemy.cell, 12);
+                    if let Some(post) = strikes::firing_water(s.cell, watch, 3, |c| {
+                        !posts.contains(&c)
+                            && here(c)
+                            && !strikes::shore_blocked(view, profiles, gun, s.cell, c)
+                            && opposition.iter().all(|e| {
+                                profiles.get(e.type_id).is_none_or(|p| {
+                                    p.rate_vs(gun) <= 0
+                                        || distance_sq(e.cell, c)
+                                            > (p.ground_range.clamp(1, 24) + 2).pow(2)
+                                })
+                            })
+                    }) {
+                        posts.insert(post);
+                        if distance_sq(s.cell, post) > 4 {
+                            orders.move_to_exact(state, s, post);
+                        }
+                        orders.hold(s.id);
+                    }
+                }
+                fleet.retain(|s| !orders.held(s.id));
+                continue;
             }
             // Only released ships leave the reserve. Distant reinforcements
             // and hulls that cannot hit this target wait for a compatible wave.
@@ -518,16 +670,20 @@ pub(super) fn assemble(
                             _ => false,
                         }
                     });
-                if !near(s.cell, station)
-                    && (!moving || old.is_none() || departing)
-                    && let Some(dest) = strikes::firing_water(s.cell, station, 5, |c| {
+                if !near(s.cell, station) && (!moving || old.is_none() || departing) {
+                    let Some(dest) = strikes::firing_water(s.cell, station, 5, |c| {
                         !occupied.contains(&c)
                             && here(c)
                             && profiles.get(s.type_id).is_some_and(|p| {
                                 !strikes::shore_blocked(view, profiles, p, s.cell, c)
                             })
-                    })
-                {
+                    }) else {
+                        state.naval_muster.remove(&s.id);
+                        if old.is_some() {
+                            state.orders.remove(&s.id);
+                        }
+                        continue;
+                    };
                     occupied.insert(dest);
                     orders.move_to_exact(state, s, dest);
                 } else if near(s.cell, station)
@@ -539,17 +695,21 @@ pub(super) fn assemble(
                 {
                     orders.push([Command::Stop { entity_id: s.id }]);
                 }
+                let since = *state
+                    .naval_muster
+                    .entry(s.id)
+                    .or_insert_with(|| old.map_or(view.frame, |o| o.frame));
                 state.orders.insert(
                     s.id,
                     LastOrder {
                         kind: WAIT_FOR_FLEET,
                         target: cell_key(station),
-                        frame: old.map_or(view.frame, |o| o.frame),
+                        frame: since,
                     },
                 );
                 orders.hold(s.id);
             }
-            fleet.retain(|s| !fresh.iter().any(|w| w.id == s.id));
+            fleet.retain(|s| !orders.held(s.id));
         }
     }
 }
@@ -609,11 +769,22 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
         })
         .collect();
     for name in ["DRED", "CARRIER"] {
-        let platform = Own { type_id: key(name), ..ships[0].clone() };
+        let platform = Own {
+            type_id: key(name),
+            ..ships[0].clone()
+        };
         let mut fleet = vec![&platform];
         let mut isolated = ArmyState::default();
         let mut orders = Orders::new(view.owner, 90, 90);
-        assemble(&sim, rules, &view, &profiles, &mut isolated, &mut orders, &mut fleet);
+        assemble(
+            &sim,
+            rules,
+            &view,
+            &profiles,
+            &mut isolated,
+            &mut orders,
+            &mut fleet,
+        );
         assert!(!orders.held(platform.id), "{name}");
         assert_eq!(fleet.len(), 1);
     }
@@ -790,7 +961,35 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
             assert_eq!(state.naval_waves[0].stations.len(), 4);
         }
         assert_eq!(fleet.len(), expected, "frame {frame}");
+        if frame == 3000 {
+            assert!(ships[..2].iter().all(|s| state.orders[&s.id].kind == MOVE));
+        }
     }
+
+    // A local order replaced the wait. Do not make a pair wait another
+    // minute when only one vulnerable ship is left.
+    let rest = view.seen.split_off(1);
+    view.seen[0].hp = 1;
+    view.frame += 30;
+    let mut orders = Orders::new(view.owner, 0, view.frame);
+    let mut pair: Vec<_> = ships[..2].iter().collect();
+    assemble(
+        &sim,
+        rules,
+        &view,
+        &profiles,
+        &mut state,
+        &mut orders,
+        &mut pair,
+    );
+    assert!(
+        ships[..2]
+            .iter()
+            .all(|s| state.orders[&s.id].kind == ATTACK)
+    );
+    view.seen[0].hp = 500;
+    view.seen.extend(rest);
+    state.naval_muster.clear();
 
     view.owner = sim.interner().get("Russians").unwrap();
     sim.houses_mut_for_test()

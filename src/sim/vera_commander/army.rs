@@ -1454,6 +1454,9 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen {
+        air_screen::evade(sim, view, profiles, state, orders);
+    }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
     });

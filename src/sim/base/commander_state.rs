@@ -412,6 +412,9 @@ pub struct ArmyState {
     pub naval_target: Option<u64>,
     #[serde(default)]
     pub naval_waves: Vec<NavalWave>,
+    /// First assembly frame by ship. Local shots can replace its last order.
+    #[serde(default)]
+    pub naval_muster: BTreeMap<u64, u32>,
     /// Ship to (target, target health, first frame without progress).
     #[serde(default)]
     pub torpedo_watch: BTreeMap<u64, (u64, i32, u32)>,

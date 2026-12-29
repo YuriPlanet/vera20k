@@ -1389,6 +1389,12 @@ const HISTORY: &[Writer] = &[
         after: &[0x8E09_5012, 0xBCC8_2534],
         adds: &[],
     },
+    // Older fleets begin timing their next assembly on the first scan.
+    Writer {
+        layout: 0x9531_59D7,
+        after: &[0xB463_C294],
+        adds: &[Fields("ArmyState", &["naval_muster"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
