@@ -1227,6 +1227,60 @@ fn an_equal_range_duel_can_resume_after_withdrawing_one_cell_too_far() {
 }
 
 #[test]
+fn a_local_gun_releases_a_departed_contact_without_blocking_new_orders() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    let t = f.sim.spawn_object("TANK", "Russians", 18, 10, 0, &f.rules).unwrap();
+    view.seen.push(f.enemy(t, "TANK", (18, 10), 300));
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    tactics::cover_local_guns(
+        &f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders,
+        &view.army().collect::<Vec<_>>(),
+    );
+    assert_eq!(state.orders[&id].target, t);
+    view.frame += 30;
+    view.seen[0].cell = (35, 10);
+    let group: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, 2, view.frame);
+    tactics::cover_local_guns(
+        &f.sim, &f.rules, &view, &f.profiles, &mut state, &mut orders, &group,
+    );
+    assert!(!orders.held(id));
+    assert_eq!(orders.groups()[0][0].payload, Command::Stop { entity_id: id });
+    orders.move_to(&mut state, &group, (7, 20));
+    assert_eq!(state.orders[&id].kind, MOVE);
+}
+
+#[test]
+fn a_local_gun_cannot_cover_a_second_alarm_out_of_range() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    f.tuning.base_radius = 8;
+    f.tuning.defend_percent = 50;
+    let base = Own { type_id: f.key("FACTORY"), kind: Kind::Building,
+        cell: (26, 10), ..f.tank(90) };
+    let backup = Own { cell: (44, 10), ..f.tank(91) };
+    let mut view = huts_view(1000, vec![gun, base, backup], vec![]);
+    view.owner = f.key("Americans");
+    view.enemies.push(f.key("Russians"));
+    view.base_center = (26, 10);
+    let plant = f.sim.spawn_object("PLANT", "Russians", 17, 10, 0, &f.rules).unwrap();
+    view.seen.push(f.enemy(plant, "PLANT", (17, 10), 600));
+    view.seen.push(f.enemy(101, "TANK", (24, 10), 300));
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    think(&f.sim, &f.rules, &view, &f.memory(&view.seen), &f.profiles,
+        &f.tuning, &mut state, &mut orders, &[], &mut Dice::new(1), &mut vec![]);
+    assert_eq!(state.orders[&id].target, plant);
+    assert_eq!(state.orders[&91].kind, ATTACK_MOVE);
+    assert_eq!(decode_cell_key(state.orders[&91].target), (24, 10));
+}
+
+#[test]
 fn changing_gunners_can_add_or_remove_a_battery() {
     for (name, long_when_loaded) in [("SWITCH", true), ("SWAP", false)] {
         let mut f = Field::new();

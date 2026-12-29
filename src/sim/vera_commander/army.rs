@@ -2117,6 +2117,11 @@ pub(crate) fn think_keeping(
             } else {
                 land.clone()
             };
+            // A gun covering another contact and its screen cannot
+            // receive this order. Count only available responders.
+            if tuning.next_gen {
+                pool.retain(|unit| !orders.held(unit.id));
+            }
             // Only those that reach it and hit what comes, nearest first,
             // until they outweigh it by DefendPercent with the defenses
             // there.

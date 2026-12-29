@@ -246,6 +246,18 @@ pub(super) fn direct(
             Siege::Firing
         });
     }
+    // An explicit attack can chase after a contact leaves range. Drop
+    // it without reserving the gun against a fresh alarm or march.
+    if goal.is_none()
+        && !covered
+        && state
+            .orders
+            .get(&unit.id)
+            .is_some_and(|last| last.kind == ATTACK)
+    {
+        orders.push([Command::Stop { entity_id: unit.id }]);
+        state.orders.remove(&unit.id);
+    }
     if blocked {
         return Some(Siege::Unscreened);
     }
