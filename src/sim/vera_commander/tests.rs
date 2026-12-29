@@ -4180,12 +4180,12 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
     assert!(requested(&queued));
     assert!(queued.production_mut_for_test().factories_mut()
         .test_enqueue_kernel(owner,category,ty,1,500));
-    assert_eq!(engineers_on_order(&queued,owner,&profiles),1);
+    assert_eq!(engineer_orders(&queued,owner,&profiles).count(),1);
     assert!(!requested(&queued));
     queued.spawn_object("CAOILD","Russians",25,15,0,&rules).unwrap();
     assert!(requested(&queued));
     queued.production_mut_for_test().factories_mut().test_enqueue_kernel(owner,category,ty,2,500);
-    assert_eq!(engineers_on_order(&queued,owner,&profiles),2);
+    assert_eq!(engineer_orders(&queued,owner,&profiles).count(),2);
     assert!(!requested(&queued));
 
     // Once that tech building is shunned (hut_fails), engineer production stops again.
@@ -6639,4 +6639,13 @@ fn expansion_defense_checks_weapon_power_and_spending_limits() {
     sim.spawn_object("TOWER", "Russians", 50, 20, 0, &rules)
         .unwrap();
     assert_ne!(decide(&mut sim, 2200, 60, true), Some(tower));
+}
+
+
+#[test]
+fn a_bridge_trip_does_not_staff_a_tech_capture() {
+    let sites = [(19, (12, 9))];
+    assert!(covers_tech(None, &sites));
+    assert!(covers_tech(Some(19), &sites));
+    assert!(!covers_tech(Some(23), &sites));
 }

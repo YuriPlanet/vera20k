@@ -884,6 +884,11 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
         after.infantry.first(),
         Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
     );
+    let passenger = sim.interner().get("MECH").unwrap();
+    assert!(sim.production_mut_for_test().factories_mut().test_enqueue_kernel(
+        owner, crate::sim::production::ProductionCategory::Infantry, passenger, 1, 500
+    ));
+    assert!(!request(&sim).0.wants_engineer);
 }
 
 #[test]

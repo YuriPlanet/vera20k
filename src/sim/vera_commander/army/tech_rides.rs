@@ -150,7 +150,9 @@ pub(crate) fn request_shuttle(
             && profiles.get(u.type_id).is_some_and(crosses)
             && carries(u.type_id)
     }) {
-        situation.wants_engineer |= waiting.is_none();
+        let on_order = super::super::engineer_orders(sim, view.owner, profiles)
+            .any(|id| id == passenger);
+        situation.wants_engineer |= waiting.is_none() && !on_order;
         return false;
     }
     // A combat drop, a replacement yard or an MCV crossing takes priority.

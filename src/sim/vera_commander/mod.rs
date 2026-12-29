@@ -931,16 +931,19 @@ fn think_and_route(
 
 /// A completed recruit may take the last free slot before the next
 /// commander update. Count both the current order and the sidebar queue.
-fn engineers_on_order(sim: &Simulation, owner: InternedId, profiles: &model::Profiles) -> usize {
+fn engineer_orders<'a>(
+    sim: &'a Simulation, owner: InternedId, profiles: &'a model::Profiles,
+) -> impl Iterator<Item = InternedId> + 'a {
     sim.production().factories().holders_insertion_ordered()
-        .filter(|(_, f)| f.owner() == owner
+        .filter(move |(_, f)| f.owner() == owner
             && f.category() == crate::sim::production::ProductionCategory::Infantry)
-        .map(|(_, f)| {
-            let engineer = |id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Engineer);
-            usize::from(f.object().is_some_and(|u| engineer(u.type_id)))
-                + f.queue().iter().filter(|u| engineer(u.type_id)).count()
-        })
-        .sum()
+        .flat_map(|(_, f)| f.object().map(|u| u.type_id).into_iter()
+            .chain(f.queue().iter().map(|u| u.type_id)))
+        .filter(move |&id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Engineer))
+}
+
+fn covers_tech(trip: Option<u64>, tech: &[(u64, (u16, u16))]) -> bool {
+    trip.is_none_or(|goal| tech.iter().any(|&(id, _)| id == goal))
 }
 
 /// Use the same guards when training an engineer and sending one out.
@@ -1248,6 +1251,7 @@ fn think_with_cache(
     }
     let factories = production::Factories::of(&view, profiles, rules, sim);
     let mut free_engineers = 0usize;
+    let mut covering_tech = 0usize;
     let mut has_engineer = false;
     let mut engineers = 0usize;
     let mut transports = 0i32;
@@ -1268,6 +1272,11 @@ fn think_with_cache(
                         && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
                     {
                         free_engineers += 1;
+                        if !tuning.next_gen || covers_tech(
+                            state.army.hut_trips.get(&object.id).map(|trip| trip.hut), &view.tech,
+                        ) {
+                            covering_tech += 1;
+                        }
                     }
                 }
             }
@@ -1319,7 +1328,7 @@ fn think_with_cache(
             })
     };
     let pending_engineers = if tuning.next_gen {
-        engineers_on_order(sim, owner, profiles)
+        engineer_orders(sim, owner, profiles).count()
     } else {
         0
     };
@@ -1333,7 +1342,7 @@ fn think_with_cache(
                     && reachable_tech(tech)
             })
             .count();
-        free_engineers + pending_engineers < nearby_tech.min(2)
+        covering_tech + pending_engineers < nearby_tech.min(2)
     } else {
         !has_engineer && pending_engineers == 0
             && view.tech.iter().any(|tech| {
