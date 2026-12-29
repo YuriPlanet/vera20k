@@ -5125,6 +5125,7 @@ pub(crate) fn repair_need(
     let mut value: i64 = 0;
     let mut have: i64 = 0;
     let mut patients = 0_i64;
+    let mut local = 0_i64;
     for unit in view.army() {
         let Some(profile) = fighting_profile(profiles, unit) else {
             continue;
@@ -5137,6 +5138,7 @@ pub(crate) fn repair_need(
                 && !out_with_attack(state, unit.id))
             {
                 have += 1;
+                local += i64::from(recovery::home_crew(view, state, unit));
             }
         } else if kit.repair[profile.armor] > 0 {
             let surface = tuning.next_gen && unit.kind == Kind::Naval && !profile.underwater
@@ -5153,26 +5155,21 @@ pub(crate) fn repair_need(
         }
     }
     // Gunners on their way into a carrier that make it a repairer.
-    have += state
-        .boarding
-        .iter()
-        .filter(|&(id, &(to, _))| {
-            let type_of = |id: u64| {
-                view.own
-                    .iter()
-                    .find(|unit| unit.id == id)
-                    .map(|unit| unit.type_id)
-            };
-            type_of(*id).is_some_and(|gunner| profiles.repairs_in(carrier, gunner))
-                && type_of(to) == Some(carrier)
-        })
-        .count() as i64;
+    for (&id, &(to, _)) in &state.boarding {
+        if let Some(car) = view.unit(to).filter(|u| u.type_id == carrier)
+            && view.unit(id).is_some_and(|r| profiles.repairs_in(carrier, r.type_id))
+        {
+            have += 1;
+            local += i64::from(distance_sq(car.cell,view.base_center) <= 26 * 26);
+        }
+    }
     // Budget for one active repair and one waiting patient per crew.
     // A damaged surface fleet can justify crews even without a tank column.
-    let wanted = (value / REPAIR_VALUE).max((patients + 1) / 2).min(REPAIRERS_MOST);
+    let field = (value / REPAIR_VALUE).min(REPAIRERS_MOST) - have;
+    let home = ((patients + 1) / 2).min(REPAIRERS_MOST) - local;
     Some(RepairNeed {
         carrier,
-        more: (wanted - have).max(0),
+        more: field.max(home).max(0),
     })
 }
 

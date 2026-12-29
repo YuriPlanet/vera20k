@@ -275,36 +275,45 @@ pub(super) fn manage_raids(
         }
     }
     let launch = launch && enabled;
-    let need = (launch && tuning.next_gen && frame >= s.insertion_retry)
-        .then(|| repair_need(v, p, tuning, s)).flatten().filter(|n| n.more > 0);
+    let mut home_crew = BTreeSet::new();
+    let starting = launch && frame >= s.insertion_retry && s.mode != Mode::Retreat;
+    // The boarding pass runs after raid selection. Reserve distinct pairs
+    // up to its actual crew allowance before raids take either member.
+    if starting && let Some(need) = repair_need(v,p,tuning,s).filter(|n| n.more > 0) {
+        let (cars, mut filled) = gunner_carriers(v,p,tuning,s);
+        let pool: Vec<_> = free.iter().copied()
+            .filter(|car| available(v,p,s,car,false) && !o.held(car.id)
+                && distance_sq(car.cell,v.base_center) <= 26 * 26).collect();
+        for car in repair_seats(v,p,s,&pool,&need) {
+            if tuning.crew_plan && !super::super::crew_plan::may_crew(cars,filled) {
+                break;
+            }
+            if let Some(u) = v.own.iter()
+                .filter(|u| u.kind == Kind::Engineer && !u.in_team && !u.docked
+                    && !o.held(u.id) && !s.boarding.contains_key(&u.id)
+                    && !s.hut_trips.contains_key(&u.id) && !home_crew.contains(&u.id)
+                    && !tech_rides::committed_to_trip(v,s,u)
+                    && s.tech_ride.is_none_or(|r| r.engineer != u.id)
+                    && !reserved(s,u.id) && u.mission != Some(MissionType::Capture)
+                    && p.repairs_in(car.type_id,u.type_id)
+                    && tech_rides::fits(sim,rules,car,u)
+                    && distance_sq(u.cell,car.cell) <= BOARD_CELLS * BOARD_CELLS
+                    && unit_reaches(sim,p,u,car.cell,2))
+                .min_by_key(|u| (distance_sq(u.cell,car.cell),u.id))
+            {
+                home_crew.extend([car.id,u.id]);
+                filled += 1;
+            }
+        }
+    }
     let mut raids = std::mem::take(&mut s.insertions);
-    if launch && frame >= s.insertion_retry && s.mode != Mode::Retreat {
-        // Boarding for repairs runs after raid selection. Leave the first
-        // available crew together if the base has no free repair service.
-        let home_pair = need
-            .and_then(|need| repair_seats(v, p, s, free, &need).into_iter()
-                .filter(|car| available(v, p, s, car, false) && !o.held(car.id)
-                    && distance_sq(car.cell, v.base_center) <= 26 * 26
-                    && !raids.iter().any(|r| r.carrier == car.id))
-                .find_map(|car| v.own.iter()
-                    .filter(|u| u.kind == Kind::Engineer && !u.in_team && !u.docked
-                        && !o.held(u.id) && !s.boarding.contains_key(&u.id)
-                        && !s.hut_trips.contains_key(&u.id)
-                        && !tech_rides::committed_to_trip(v, s, u)
-                        && s.tech_ride.is_none_or(|r| r.engineer != u.id)
-                        && !raids.iter().any(|r| r.passenger == u.id)
-                        && u.mission != Some(MissionType::Capture)
-                        && p.repairs_in(car.type_id, u.type_id) && tech_rides::fits(sim,rules,car,u)
-                        && distance_sq(u.cell, car.cell) <= BOARD_CELLS * BOARD_CELLS
-                        && unit_reaches(sim, p, u, car.cell, 2))
-                    .min_by_key(|u| (distance_sq(u.cell, car.cell), u.id))
-                    .map(|u| (car.id, u.id))));
+    if starting {
         for rider in &v.own {
             if raids.len() >= 3 {
                 break;
             }
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
-            if home_pair.is_some_and(|(_, id)| id == rider.id)
+            if home_crew.contains(&rider.id)
                 || !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
@@ -332,7 +341,7 @@ pub(super) fn manage_raids(
                 .iter()
                 .filter(|u| {
                     !o.held(u.id)
-                        && home_pair.is_none_or(|(id, _)| id != u.id)
+                        && !home_crew.contains(&u.id)
                         && !raids
                             .iter()
                             .any(|r| r.released.is_none() && r.carrier == u.id)
@@ -1398,4 +1407,51 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     }
     assert!(sim.entities().get_if_object_alive(plant).is_none());
     assert!(sim.houses()[&owner].economy().available_money() > cash_before);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn two_available_kits_stay_home_for_three_damaged_ships() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n\
+         [VehicleTypes]\n0=VAN\n1=BOAT\n[VAN]\nSpeed=8\nStrength=200\nSizeLimit=1\nPassengers=1\nGunner=yes\nWeaponCount=2\nTurretCount=2\nWeapon1=Gun\nWeapon2=Kit\n\
+         [BOAT]\nStrength=500\nSpeed=5\nNaval=yes\nArmor=heavy\nPrimary=Gun\n\
+         [InfantryTypes]\n0=WORKER\n[WORKER]\nStrength=75\nSpeed=5\nEngineer=yes\nIFVMode=1\n\
+         [BuildingTypes]\n0=WAR\n[WAR]\nStrength=1000\nCapturable=yes\nCost=2000\nFactory=UnitType\n\
+         [Gun]\nRange=6\nDamage=25\nROF=15\nWarhead=AP\nProjectile=Shot\n\
+         [Kit]\nRange=1\nDamage=-25\nROF=10\nWarhead=AP\nProjectile=Shot\n[Shot]\nAG=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let p = Profiles::new(sim.interner(), &rules);
+    let tuning = BrainTuning {next_gen:true,multi_tactics:true,fill_carriers:true,crew_plan:true,..Default::default()};
+    let ty = |name| sim.interner().get(name).unwrap();
+    let mut v = huts_view(3000,vec![],vec![]);
+    v.owner=ty("Americans");
+    v.enemies=vec![ty("Russians")];
+    v.map_size=(64,64);
+    for id in 1..=7 {
+        let (kind,name,hp) = match id {
+            1|2 => (Kind::Engineer,"WORKER",75),
+            3|4 => (Kind::Vehicle,"VAN",200),
+            _ => (Kind::Naval,"BOAT",500),
+        };
+        v.own.push(Own{kind, type_id:ty(name), hp,..engineer_at(id,(10,10))});
+    }
+    for (id,cell) in [(60,(40,30)),(61,(40,40))] {
+        v.seen.push(Seen{id,cell,kind:Kind::Building,owner:v.enemies[0],type_id:ty("WAR"),
+            hp:1000,on_bridge:false,invulnerable:false,cargo:vec![]});
+    }
+    for (damaged,raids) in [(0,2),(1,1),(3,0)] {
+        for u in v.own.iter_mut().skip(4).take(damaged) {u.hp=120;}
+        let mut state=ArmyState::default();
+        let mut orders=Orders::new(v.owner,1,v.frame);
+        manage_raids(&sim,&rules,&v,&p,None,&mut state,&mut orders,
+            &[&v.own[2],&v.own[3]],&tuning,true);
+        assert_eq!(state.insertions.len(),raids,"{damaged} damaged ships");
+    }
 }

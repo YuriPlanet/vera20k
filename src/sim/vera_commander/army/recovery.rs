@@ -135,7 +135,12 @@ fn free_repairs_take_priority_in_safety_but_the_nearest_cover_wins_under_fire() 
 }
 
 fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -> bool {
-    m.kind == Kind::Vehicle && !m.in_team && !m.docked && !orders.held(m.id)
+    home_crew(view, state, m) && !orders.held(m.id)
+        && matches!(orders.duty_of(state, m.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
+}
+
+pub(super) fn home_crew(view: &View, state: &ArmyState, m: &Own) -> bool {
+    m.kind == Kind::Vehicle && !m.in_team && !m.docked
         && distance_sq(m.cell, view.base_center) <= 26 * 26
         && !out_with_attack(state, m.id)
         && !insertion::reserved(state, m.id)
@@ -145,7 +150,6 @@ fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -
         && !state.raiders.contains_key(&m.id)
         && !state.boarding.contains_key(&m.id)
         && !state.boarding.values().any(|&(id, _)| id == m.id)
-        && matches!(orders.duty_of(state, m.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
 }
 
 // Keep the original line on ties. A shorter queue can absorb overflow
