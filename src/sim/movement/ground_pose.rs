@@ -333,23 +333,14 @@ pub(crate) fn foot_set_location(
     let changed = position_world_coord(&entity.position) != coord;
     entity.position.put_location(coord);
     if changed {
-        let limbo_only = rules.parasite_follows_only_in_limbo();
-        let eater = rules
-            .parasite_follows_set_location()
-            .then(|| entity.parasite().eater())
-            .flatten();
+        let eater = entity.parasite().eater();
         let has_passengers = entity
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty());
         // A parasite eating this unit follows its updated position before riders.
-        if let Some(eater) = eater
-            && (!limbo_only
-                || entities
-                    .status(eater)
-                    .is_some_and(|status| status.in_limbo()))
-        {
-            foot_set_location(entities, eater, coord, rules, interner);
+        if let Some(eater) = eater {
+            parasite_follow(entities, eater, coord, rules, interner);
         }
         if has_passengers {
             crate::sim::passenger::open_topped_riders_follow(entities, id, rules, interner);
@@ -357,7 +348,24 @@ pub(crate) fn foot_set_location(
     }
 }
 
-
+/// Moves a parasite to its victim's new coordinate, where the rules have it
+/// follow ([`crate::rules::ruleset::RuleSet::parasite_follows_set_location`]).
+pub(super) fn parasite_follow(
+    entities: &mut crate::sim::entity_store::EntityStore,
+    eater: u64,
+    coord: DriveCoord,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+) {
+    if rules.parasite_follows_set_location()
+        && (!rules.parasite_follows_only_in_limbo()
+            || entities
+                .status(eater)
+                .is_some_and(|status| status.in_limbo()))
+    {
+        foot_set_location(entities, eater, coord, rules, interner);
+    }
+}
 
 /// Building render-coordinate459EF0 and GetYSort449410's type adjustment.
 /// One459EF0 port for ART, damage fires, destruction, muzzle coordinates,

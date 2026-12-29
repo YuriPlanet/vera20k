@@ -1519,3 +1519,95 @@ fn rest_and_idle_steps_leave_only_skips_and_world_visits() {
     assert_eq!(admitted, vec![true, true, true, true, false, false]);
     assert_eq!(deferred, vec![5]);
 }
+
+/// A recording moves the parasite with every step of a victim on foot, in
+/// 9.5.4 only one in limbo. Any other match moves it from cell to cell.
+#[test]
+fn a_recordings_parasite_follows_each_step_inside_a_cell() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::components::DriveCoord;
+    let old = Some(CncnetClient::V9_5_3);
+    let new = Some(CncnetClient::V9_5_4);
+    for (client, ares, limbo, follows) in [
+        (None, true, true, false),
+        (old, true, true, true),
+        (old, true, false, true),
+        (old, false, true, false),
+        (new, true, true, true),
+        (new, true, false, false),
+        (new, false, true, true),
+    ] {
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
+            "[Clear]\nFoot=100%\n[InfantryTypes]\n0=E1\n\
+             [E1]\nStrength=125\nSpeed=6\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        rules.set_ares_form_for_test(ares);
+        rules.general.fix_original_bugs = false;
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut sim = rival_arena(&rules, 0xA7);
+        let mut spawn = |rx| {
+            sim.spawn_object("E1", "Americans", rx, 10, 0, &rules)
+                .unwrap()
+        };
+        let (host, dog) = (spawn(10), spawn(8));
+        let entities = &mut sim.substrate.entities;
+        entities
+            .status_mut_for_test(dog)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(limbo);
+        let at = |entities: &crate::sim::entity_store::EntityStore, id| {
+            super::super::ground_pose::position_world_coord(&entities.get(id).unwrap().position)
+        };
+        let lair = at(entities, dog);
+        let entity = entities.get_mut(host).unwrap();
+        entity.parasite_mut().set_eater_for_test(Some(dog));
+        // Off the ground, so that the step also changes the height.
+        let start = DriveCoord {
+            z: 5,
+            ..DriveCoord::cell(10, 10, 0)
+        };
+        entity.position.put_location(start);
+        let mut walk = LocomotorState::for_test_kind(LocomotorKind::Walk);
+        walk.set_walk_destination(Some(DriveCoord::cell(12, 10, 0)));
+        walk.set_step_head(Some(DriveCoord::cell(11, 10, 0)));
+        entity.locomotor = Some(walk);
+
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let view = move_view(&sim, &rules, &dummy);
+        let entities = &sim.substrate.entities;
+        let slot = entities.get_in_hot_slot(host).unwrap().0;
+        let status = entities.status(host).unwrap();
+        let plan = compute_walk(&view, host, slot, entities.get(host).unwrap(), status);
+        let kept = client.is_some() && rules.parasite_follows_set_location();
+        assert_eq!(matches!(plan, MovePlan::Deferred), kept, "{client:?}");
+
+        let bounds = sim.playfield_bounds();
+        let _pending = super::super::movement_tick::begin_movement(
+            &mut sim.substrate.entities,
+            host,
+            sim.map.path_grid.as_deref(),
+            sim.session.binary_frame(),
+            sim.map.resolved_terrain.as_ref(),
+            bounds,
+            &sim.interner,
+            &rules,
+            &sim.houses,
+            None,
+        );
+        let end = at(&sim.substrate.entities, host);
+        assert!(end.x > start.x && end.x / 256 == 10 && end.z == 0);
+        let stepped = DriveCoord { z: start.z, ..end };
+        let expected = if follows { stepped } else { lair };
+        assert_eq!(
+            at(&sim.substrate.entities, dog),
+            expected,
+            "{client:?} {ares} {limbo}"
+        );
+    }
+}

@@ -373,6 +373,13 @@ impl RuleSet {
         self.ares && self.recording.is_some()
     }
 
+    /// Whether a parasite follows every step of a victim on foot
+    /// (`SetLocation` at `0x0075C20F`), not only those into another cell. The
+    /// checksum holds a parasite's coordinate even in limbo.
+    pub fn parasite_follows_inside_a_cell(&self) -> bool {
+        self.recording.is_some() && self.parasite_follows_set_location()
+    }
+
     /// Whether a Chronosphere passenger whose landing cell is taken looks for
     /// a free one in the zone it lands in, and stays where it is when there is
     /// none, as the 9.5.4 client's hooks at `0x007184CE` and `0x007185DA` have

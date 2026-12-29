@@ -607,6 +607,15 @@ fn advance_ordinary_mover(
             != super::ground_pose::position_world_xy(&entity.position)
     {
         entity.navigation.path_runtime_mut().clear_blockage();
+        // SetLocation (0x75C20F) precedes SetHeight (0x75C21C), so a parasite
+        // gets the new XY at the old Z.
+        if rules.parasite_follows_inside_a_cell()
+            && let Some(eater) = entity.parasite().eater()
+        {
+            let mut coord = super::ground_pose::position_world_coord(&entity.position);
+            coord.z = super::ground_pose::position_world_coord(before).z;
+            super::ground_pose::parasite_follow(entities, eater, coord, rules, interner);
+        }
     }
 }
 

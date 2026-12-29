@@ -1264,6 +1264,10 @@ fn compute_walk(
             },
         };
     }
+    // Only the visit in place moves a parasite along.
+    if view.entry.rules.parasite_follows_inside_a_cell() && entity.parasite().eater().is_some() {
+        return MovePlan::Deferred;
+    }
     MovePlan::Pure {
         slot,
         update: PureMove::WalkSameCell {
