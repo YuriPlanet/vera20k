@@ -406,7 +406,7 @@ vera20k_sdk::on_rules!(rules);
 
 只用原版动作和模块里已有的函数时，可以直接在 mod 的 `rulesmd.ini` 里声明触发器，不用改代码。
 
-**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从完整副本开始改。在游戏里点 **Options → Mods → New Mod** 可以新建一个带原版文件的 mod，详见 [docs/en/modding.md](../../en/modding.md)。
+**先准备好 mod 的 `rulesmd.ini`**：mod 里的 `rulesmd.ini` 会整个替换原版的，所以要从完整副本开始改。在游戏里点 **Options → Mods → Add Mod → Make Your Own** 可以新建一个带原版文件的 mod，详见 [docs/en/modding.md](../../en/modding.md)。
 
 例子：美国大兵血量掉到 30% 以下时，自动回 50 血，每个大兵只触发一次。
 

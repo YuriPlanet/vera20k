@@ -727,9 +727,9 @@ pub struct HostRules {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automation_allowed: bool,
     /// The host's VERARULES.INI in base64, which games sent until the file
-    /// was retired for New Mod. Never sent now; read only so that a room or a
-    /// replay from such a game is refused by [`Self::personal_rules`] with a
-    /// reason rather than unread.
+    /// was retired for mods of the player's own. Never sent now; read only so
+    /// that a room or a replay from such a game is refused by
+    /// [`Self::personal_rules`] with a reason rather than unread.
     #[serde(rename = "personal_rules", default, skip_serializing)]
     pub retired_personal_rules: Option<String>,
 }

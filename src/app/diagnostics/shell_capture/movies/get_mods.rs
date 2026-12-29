@@ -27,7 +27,8 @@ pub const GET_MODS_CHECKPOINTS: &[(&str, GetModsTarget)] = &[
     ("get-mods-downloaded", GetModsTarget::Downloaded),
 ];
 
-fn press(host: &mut dyn ShellCaptureHost, rect: RectPx) {
+/// A press and release at `rect`'s centre on the Mods page or Get Mods.
+pub(super) fn press(host: &mut dyn ShellCaptureHost, rect: RectPx) {
     host.owners_mut()
         .match_state
         .input
