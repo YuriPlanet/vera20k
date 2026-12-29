@@ -267,6 +267,17 @@ pub(super) fn assemble(
             if matches!(s.mission, Some(MissionType::Enter | MissionType::Unload)) {
                 continue;
             }
+            // Surface bombardment ships do not fill an anti-submarine
+            // wave. Their own planner checks firing water, cover and
+            // readiness. Dual-role ships can still join the hunters.
+            if gun.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
+                && gun.rate_vs_buildings() > 0 && !gun.hits_submerged
+            {
+                if waiting(s.id).is_some() {
+                    released.push(s.id);
+                }
+                continue;
+            }
             let local = opposition.iter().any(|e| {
                 let Some(target) = profiles.get(e.type_id) else {
                     return false;
@@ -597,6 +608,15 @@ fn pairs_wait_at_port_but_a_wave_or_local_alarm_sails() {
             on_bridge: false,
         })
         .collect();
+    for name in ["DRED", "CARRIER"] {
+        let platform = Own { type_id: key(name), ..ships[0].clone() };
+        let mut fleet = vec![&platform];
+        let mut isolated = ArmyState::default();
+        let mut orders = Orders::new(view.owner, 90, 90);
+        assemble(&sim, rules, &view, &profiles, &mut isolated, &mut orders, &mut fleet);
+        assert!(!orders.held(platform.id), "{name}");
+        assert_eq!(fleet.len(), 1);
+    }
     // A fresh group at the opposite shore must not get a port waypoint.
     let mut state = ArmyState::default();
     state.orders.insert(

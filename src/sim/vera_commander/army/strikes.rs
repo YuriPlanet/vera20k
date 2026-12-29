@@ -806,7 +806,7 @@ pub(super) fn safe_advance<'a>(
 
 /// Check each cell on the intended course. A ship already under fire can
 /// leave a gun's arc, but cannot approach it or enter a different arc.
-fn safe_course(
+pub(super) fn safe_course(
     from: (u16, u16),
     to: (u16, u16),
     threats: &[((u16, u16), i32)],
@@ -1244,16 +1244,35 @@ fn patrol_aircraft(
             .is_some_and(|w| !w.never_use && w.damage>0)) {
         return false;
     }
+    // A returning wing has to catch the moving parent. Keep a safe
+    // rendezvous even if its last contact has vanished. Threatened
+    // ships still kite, and a docked wing can reload while sailing.
+    if manager.slots().iter().any(|s| s.state() == SpawnSlotState::ComingHome)
+        && !manager.slots().iter().any(|s| s.state() == SpawnSlotState::ReadyDocked)
+    {
+        let guns = firing_arcs(view, profiles, hull, false);
+        if guns.iter().all(|&(cell, r)| distance_sq(ship.cell, cell) > r*r) {
+            if matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove))
+                && !state.orders.get(&ship.id).is_some_and(|o| o.kind == ENTER)
+            {
+                orders.push([Command::Stop { entity_id: ship.id }]);
+                state.orders.remove(&ship.id);
+            }
+            return true;
+        }
+    }
     let assigned = manager.current_target().and_then(|t| t.object_id())
         .or_else(|| state.orders.get(&ship.id).filter(|o|o.kind==ATTACK).map(|o|o.target));
     let armed=manager.slots().iter().filter(|s|s.state()==SpawnSlotState::ReadyDocked).count();
     let ready = armed > 0;
     let contact = view.contacts().filter_map(|e|{
         let dist=distance_sq(ship.cell,e.cell);
-        if e.kind!=Kind::Naval || e.invulnerable || (ready && !orders.needs_fire(e)) || dist>24*24 {return None;}
+        if e.kind!=Kind::Naval || e.invulnerable || (ready && !orders.needs_fire(e)) {return None;}
         let enemy=profiles.get(e.type_id)?;
         if !enemy.underwater || !counterbattery::same_sea(sim,ship.cell,e.cell)
             || crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id) {return None;}
+        let urgent = counterbattery::urgency(e, view, profiles) >= 2;
+        if dist > 24 * 24 && !urgent { return None; }
         let gun=selected_weapon(sim,rules,ship,e)?;
         if !gun.spawner || gun.never_use {return None;}
         let attacked=sim.entities().attack_target_of(e.id).and_then(|t|t.object_id())==Some(ship.id);
@@ -1264,7 +1283,7 @@ fn patrol_aircraft(
             let blow = i64::from(w.damage)*i64::from(w.burst.max(1))*i64::from(wing.ammo.max(1));
             Some((blow as f64*factor).round() as i64)
         }).max().filter(|&d|d>0)?;
-        Some(((!attacked,assigned!=Some(e.id),dist,e.id),e,gun,payload))
+        Some(((!attacked,!urgent,assigned!=Some(e.id),dist,e.id),e,gun,payload))
     }).min_by_key(|(key,_,_,_)| *key);
     let Some((_,enemy,launcher,payload))=contact else {return false};
     let Some(mut r) = anti_sub_patrol_radius(sim.entities(), sim.interner(), rules, ship.id) else { return false };
@@ -1302,11 +1321,33 @@ fn patrol_aircraft(
     }
     if r > 0 && dist > r * r {
         let at = approach_cell(ship.cell, enemy.cell, r);
-        let guns = firing_arcs(view, profiles, hull, false);
-        // The last safe cell may lie exactly on the one-cell safety margin.
-        if wet(at) && guns.iter().all(|&(gun, reach)| distance_sq(at, gun) >= reach * reach)
-            && safe_course(ship.cell, at, &guns, wet) {
-            orders.move_to_exact(state,ship,at);
+        let urgent = counterbattery::urgency(enemy, view, profiles) >= 2;
+        let mut guns = firing_arcs(view, profiles, hull, false);
+        // The shore missile and the torpedo can have very different
+        // ranges. Check the weapon the submarine can turn on this hull.
+        if let Some(w) = weapon_between(sim, rules, enemy.id, ship.id)
+            && !w.never_use && w.range_leptons > 0
+        {
+            for (gun, reach) in &mut guns {
+                if *gun == enemy.cell {
+                    *reach = (*reach).min((w.range_leptons + 255) / 256 + 1);
+                }
+            }
+        }
+        let safe = |cell| wet(cell) && guns.iter()
+            .all(|&(gun, reach)| distance_sq(cell, gun) >= reach * reach)
+            && safe_course(ship.cell, cell, &guns, |_| true);
+        // In an emergency the engine can sail around an island to a
+        // launch position on the same sea. Never attack from out of range.
+        let post = if safe(at) && safe_course(ship.cell, at, &guns, wet) {
+            Some(at)
+        } else if urgent {
+            firing_water(ship.cell, enemy.cell, r, safe)
+        } else {
+            None
+        };
+        if let Some(post) = post {
+            orders.move_to_exact(state, ship, post);
             return true;
         }
     }
@@ -1484,7 +1525,7 @@ fn opening(
 
 // Withdraw from a closed gap. Prefer the nearest clear cell and
 // make progress out of the overlapping arcs if none is close.
-fn escape(
+pub(super) fn escape(
     from: (u16, u16),
     guns: &[FireArc],
     wet: impl Fn((u16, u16)) -> bool,
@@ -2115,7 +2156,7 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
     let mut sim=crate::sim::arena_fixture::rival_arena_with_size(rules,7,96);
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
-    crate::sim::arena_fixture::flood(&mut sim,rules,96,(32..70).flat_map(|x|(32..70).map(move|y|(x,y))));
+    crate::sim::arena_fixture::flood(&mut sim,rules,96,(32..70).flat_map(|x|(32..70).filter(move |&y| x != 59 || y != 46).map(move|y|(x,y))));
     let id=sim.spawn_object("DEST","Americans",46,46,0,rules).unwrap();
     let sub=sim.spawn_object("SUB","Russians",50,46,0,rules).unwrap();
     let profiles=Profiles::new(sim.interner(),rules);
@@ -2147,6 +2188,25 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
                 assert_eq!(orders.remaining_hp(&v.seen[0]), 600);
             }
         }
+    }
+    // The geometric projection (59,46) is inland on the next approach.
+    v.seen[0].cell.0 = 67;
+    sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(67);
+    let avoid = StructureAvoidance::new(&sim, rules, &v, &profiles);
+    let at = avoid.patrol_approach(&ship, sub).unwrap();
+    assert_ne!(at, (59,46));
+    assert!(counterbattery::same_sea(&sim, ship.cell, at));
+    assert!(distance_sq(at, (67,46)) <= 64);
+    let mut empty = huts_view(2000, vec![ship.clone()], vec![]);
+    empty.owner = v.owner;
+    for (stage, wait) in [(SpawnSlotState::ComingHome, true), (SpawnSlotState::Reloading, false)] {
+        sim.spawn_manager_mut_for_test(id).unwrap().slots_mut_for_test()[0].set_state_for_test(stage);
+        let mut orders = Orders::new(v.owner, 0, empty.frame);
+        let moving = Own { mission: Some(MissionType::Move), ..ship.clone() };
+        assert_eq!(reposition(&sim, rules, &empty, &profiles, &mut state, &mut orders, &moving), wait);
+        let stopped = orders.into_groups().into_iter().flatten().any(|o|
+            matches!(o.payload, Command::Stop { entity_id } if entity_id == id));
+        assert_eq!(stopped, wait);
     }
     v.seen[0].cell.0 = 50;
     sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(50);

@@ -45,6 +45,7 @@ pub(super) mod shipyard;
 mod support;
 pub(crate) use strikes::{AIR_LESSON_HOLD, air_marks, coastal_raid};
 pub(crate) mod counterbattery;
+pub(crate) mod air_screen;
 mod contacts;
 pub(crate) mod flotilla;
 pub(crate) mod air_alarm;
@@ -1541,6 +1542,7 @@ pub(crate) fn think_keeping(
                 orders.hold(ship.id);
             }
         }
+        air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
         contacts::engage(sim, rules, view, profiles, state, orders, &naval);
         counterbattery::coastal_support(sim, rules, view, profiles, state, orders, &naval, &walkers);

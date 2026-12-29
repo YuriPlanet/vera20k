@@ -30,7 +30,7 @@ pub(crate) fn threatens(e: &Seen, view: &View, profiles: &Profiles) -> bool {
 
 // Leave time for a surface intercept. Distinguish approaching ships from
 // launchers already in range of a yard, instead of sorting only by HP.
-pub(super) fn urgency(e: &Seen, view: &View, profiles: &Profiles) -> u8 {
+pub(crate) fn urgency(e: &Seen, view: &View, profiles: &Profiles) -> u8 {
     if e.invulnerable || !matches!(e.kind, Kind::Naval | Kind::Vehicle) {
         return 0;
     }

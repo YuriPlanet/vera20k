@@ -1832,6 +1832,45 @@ pub(crate) fn plan_with_roster(
             }
         }
     }
+    // The infantry line can reinforce a coast while the yard builds
+    // hunters. Count active and queued orders against the same demand.
+    if tuning.next_gen && !situation.wants_mcv && !situation.save_for_mcv
+        && !situation.income_inactive && plan.lead[2] == 0
+    {
+        use super::army::air_screen::{patrol, raiders};
+        let siege: Vec<_> = raiders(view, profiles).collect();
+        if let Some(&(enemy, target)) = siege.iter()
+            .min_by_key(|(e, _)| (distance_sq(e.cell, view.base_center), e.id))
+        {
+            let is_cover = |id| profiles.get(id).is_some_and(|p| patrol(p, target));
+            let nearby = view.own.iter().filter(|u| !u.docked && is_cover(u.type_id)
+                && distance_sq(u.cell, enemy.cell) <= 32 * 32).count();
+            let pending: usize = sim.production().factories().holders_insertion_ordered()
+                .filter(|(_, f)| f.owner() == owner)
+                .map(|(_, f)| usize::from(f.object().is_some_and(|o| is_cover(o.type_id)))
+                    + f.queue().iter().filter(|o| is_cover(o.type_id)).count())
+                .sum();
+            let cap = (siege.len() * 3).min(12);
+            if nearby + pending < cap
+                && view.own.iter().filter(|u| is_cover(u.type_id)).count() + pending < cap * 2
+                && let Some((_, index)) = profiles.production_candidates(UnitChoiceKind::Infantry)
+                    .iter().filter_map(|&(index, _, slot)| {
+                        let p = profiles.profile_at(slot);
+                        if !patrol(p, target) { return None; }
+                        let ty = rules.type_array_at(crate::rules::object_type::ObjectCategory::Infantry, index as i32)?;
+                        let cost = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+                        (!super::national::skip(rules, ty, p) && can_build_obj(ty)
+                            && cost <= money.saturating_sub(situation.building_reserve))
+                            .then_some((cost, index as i32))
+                    }).min()
+            {
+                plan.infantry.retain(|&id| id != index);
+                plan.infantry.insert(0, index);
+                plan.lead[2] = 1;
+                plan.near[2] = 0;
+            }
+        }
+    }
     // Advertise the first amphibious tank only when there is a factory,
     // a surface target and enough money for the unlock and the tank.
     // The chooser checks prerequisites again before starting production.
