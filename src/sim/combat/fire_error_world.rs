@@ -1808,7 +1808,7 @@ mod terrain_target_tests {
             rules,
             firer,
             obj,
-            &combat_weapon::attacker_facts(
+            &combat_weapon::attacker_facts_with_gattling_stage(
                 firer,
                 world
                     .substrate
@@ -1816,6 +1816,7 @@ mod terrain_target_tests {
                     .mission(firer_id)
                     .unwrap_or_default(),
                 obj,
+                world.substrate.entities.gattling(firer_id).stage(),
             ),
             Some(&target),
             &world.substrate.entities,

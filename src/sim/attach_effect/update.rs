@@ -199,7 +199,10 @@ fn phobos_discard_facts(
                 rules,
                 entity,
                 object,
-                &crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object),
+                &crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+                    entity, hot.mission(), object,
+                    entities.gattling(id).stage(),
+                ),
                 Some(&target),
                 entities,
                 terrain_objects,

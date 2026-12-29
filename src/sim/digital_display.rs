@@ -139,8 +139,8 @@ pub fn values_for_display(
                 return None;
             }
             (
-                if entity.gattling().value() != 0 {
-                    entity.gattling().stage() + 1
+                if sim.entities().gattling(entity.stable_id()).value() != 0 {
+                    sim.entities().gattling(entity.stable_id()).stage() + 1
                 } else {
                     0
                 },
@@ -210,9 +210,9 @@ pub fn values_for_display(
             if !object.is_gattling {
                 return None;
             }
-            let stage = entity.gattling().stage();
+            let stage = sim.entities().gattling(entity.stable_id()).stage();
             let elite = entity.veterancy.rank_kind() == VeterancyRank::Elite;
-            let mut value = entity.gattling().value();
+            let mut value = sim.entities().gattling(entity.stable_id()).value();
             let mut maximum = object.gattling_stages.threshold(stage, elite);
             if stage > 0 {
                 let previous = object.gattling_stages.threshold(stage - 1, elite);
