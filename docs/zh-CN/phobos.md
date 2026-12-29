@@ -68,6 +68,7 @@ lang: zh-CN
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
 - [自定义水面尾迹](phobos-custom-wake.md)
+- 坡道倾角：车辆在四种直坡上倾斜得更平缓（21 度，原为 29 度），与普通转角坡一致。车辆炮口，以及从这种坡面弹起的毒气、碎片和炮弹，也按同一角度计算
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）

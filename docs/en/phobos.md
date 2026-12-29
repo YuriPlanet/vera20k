@@ -75,6 +75,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
 - [Custom water wakes](phobos-custom-wake.md)
+- Ramp tilt: vehicles lie flatter on the four straight ramps (21 degrees instead of 29), as they already do on the ordinary corner ramps. Their muzzles, and gas, debris and shells bouncing off such a ramp, follow the same angle
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)

@@ -39,6 +39,7 @@ use crate::app::renderer_state::RendererState;
 use crate::map::entities::EntityCategory;
 use crate::map::lighting;
 use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
+use crate::map::voxel_slope::ramp_row;
 use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
 use crate::render::native_z::{ZGradient, pack_voxel_z_gradient, pack_z_gradient};
@@ -137,6 +138,26 @@ enum UnitRenderSlopeState {
         phase_num: i32,
         phase_den: u8,
     },
+}
+
+impl UnitRenderSlopeState {
+    /// The ramp table rows these slopes are drawn from (`voxel_slope::ramp_row`).
+    fn on_ramp_rows(self, phobos: bool) -> Self {
+        match self {
+            Self::Stable(slope) => Self::Stable(ramp_row(slope, phobos)),
+            Self::Transition {
+                from_slope,
+                to_slope,
+                phase_num,
+                phase_den,
+            } => Self::Transition {
+                from_slope: ramp_row(from_slope, phobos),
+                to_slope: ramp_row(to_slope, phobos),
+                phase_num,
+                phase_den,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1045,7 +1066,12 @@ pub(crate) fn unit_visitor<'a>(
                             })
                     },
                 );
-                let aircraft_shadow = aircraft_draw_shadow(entity, object_type, terrain, &geometry);
+                let phobos = rules.is_some_and(|rules| rules.phobos());
+                let mut aircraft_shadow =
+                    aircraft_draw_shadow(entity, object_type, terrain, &geometry);
+                if let Some(shadow) = &mut aircraft_shadow {
+                    shadow.slope = ramp_row(shadow.slope, phobos);
+                }
                 let mut render_pose = geometry.pose;
                 // The array and its field share one bearing, independent of the hull.
                 let array = object_type
@@ -1169,12 +1195,14 @@ pub(crate) fn unit_visitor<'a>(
                             band,
                             render_pose.angles,
                         )
-                    });
+                    })
+                    .on_ramp_rows(phobos);
                 // Lifted shadows read their own slope at the projected point.
                 let shadow_slope = if no_shadow || shadows::has_lifted_unit_shadow(entity) {
                     0
                 } else {
-                    unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz)
+                    let slope = unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz);
+                    ramp_row(slope, phobos)
                 };
                 let interp_z = pos.z();
                 let draw_state = draw_decision.state;
@@ -1499,7 +1527,14 @@ pub(crate) fn unit_visitor<'a>(
                             return None;
                         }
                         let xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
-                        shadows::carried_shadow_pose(entity, terrain?, xyz, [center_x, center_y])
+                        let mut shadow = shadows::carried_shadow_pose(
+                            entity,
+                            terrain?,
+                            xyz,
+                            [center_x, center_y],
+                        )?;
+                        shadow.slope = ramp_row(shadow.slope, phobos);
+                        Some(shadow)
                     })
                 } else if declared_model.is_none() {
                     let flat_level = depth_pages
@@ -3525,6 +3560,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Phobos tilts a body less on the four straight ramps, standing on one
+    /// or driving on to it, and nowhere else.
+    #[test]
+    fn phobos_draws_vehicles_flatter_on_straight_ramps() {
+        use crate::map::voxel_pose::compute_slope_rotation;
+        let tilt = |state: UnitRenderSlopeState| {
+            let slope = stable_slope_for_key(state);
+            let up = compute_slope_rotation(slope).transform_vector3(glam::Vec3::Z);
+            up.z.acos().to_degrees().round() as i32
+        };
+        for (slope, stock, phobos) in [
+            (0, 0, 0),
+            (1, 29, 21),
+            (4, 29, 21),
+            (5, 21, 21),
+            (13, 29, 29),
+        ] {
+            let state = UnitRenderSlopeState::Stable(slope);
+            assert_eq!(state.on_ramp_rows(false), state);
+            assert_eq!(tilt(state), stock, "slope {slope}");
+            assert_eq!(tilt(state.on_ramp_rows(true)), phobos, "slope {slope}");
+        }
+        let onto = |to_slope| UnitRenderSlopeState::Transition {
+            from_slope: 0,
+            to_slope,
+            phase_num: 1,
+            phase_den: 3,
+        };
+        assert_eq!(onto(2).on_ramp_rows(false), onto(2));
+        assert_eq!(onto(2).on_ramp_rows(true), onto(22));
+        assert!(slope_blend_for_render_state(onto(22)).is_some());
     }
 
     #[test]

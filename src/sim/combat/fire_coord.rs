@@ -793,6 +793,7 @@ fn fire_coordinate_base<'r>(
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
+        use crate::map::voxel_slope::ramp_row;
         use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
         if !matches!(
             kind,
@@ -837,9 +838,14 @@ fn fire_coordinate_base<'r>(
                 None => (0, None),
             }
         };
+        let phobos = rules.phobos();
         Some(ground_locomotor_matrix(
-            slope,
-            blend,
+            ramp_row(slope, phobos),
+            blend.map(|blend| VxlSlopeBlend {
+                from_slope: ramp_row(blend.from_slope, phobos),
+                to_slope: ramp_row(blend.to_slope, phobos),
+                ..blend
+            }),
             crate::util::direction_tables::step32_from_facing16(body_facing16),
             angles,
             half_sizes,

@@ -112,10 +112,12 @@ pub struct UnitSpriteKey {
     pub layer: VxlLayer,
     /// HVA animation frame index. 0 for most units; >0 for multi-frame animations.
     pub frame: u32,
-    /// Terrain slope type (0–16). 0 = flat, 1-4 = edge ramps, 5-8 = corner
-    /// ramps, 9-12 = corner tilt at NW/NE/SE/SW (alias of 5-8 in gamemd.exe),
-    /// 13-16 = edge tilt at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
-    /// clamps any value ≥ 17 to 0 before constructing this key. Different
+    /// Slope table row (`voxel_slope::ramp_row`): the terrain slope type
+    /// (0–16), or 21–24 for an edge ramp with Phobos on. 0 = flat,
+    /// 1-4 = edge ramps, 5-8 = corner ramps, 9-12 = corner tilt at
+    /// NW/NE/SE/SW (alias of 5-8 in gamemd.exe), 13-16 = edge tilt
+    /// at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
+    /// clamps any slope type ≥ 17 to 0 before constructing this key. Different
     /// slopes produce distinct sprites with tilted models.
     pub slope_type: u8,
     /// A barrel's pitch step, `d32 - 8` of the unit's barrel elevation
