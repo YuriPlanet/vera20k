@@ -246,3 +246,112 @@ fn retail_controller_uses_a_live_link_against_the_other_tank() {
         assert!(linked);
     }
 }
+
+#[test]
+fn retail_controller_only_orders_a_legal_building_capture_then_sells() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let mut stock = data.rules.clone();
+    // The rules-only arena has no SHP catalogue. The retail art entry
+    // names GAWEAPMK. Supply a sale animation as in captured_sites tests.
+    stock.set_buildup_control_for_test("GAWEAP", [0, 17, 3]);
+    let rules = &stock;
+    for name in ["PTROOP", "YURIPR"] {
+        let mut sim = rival_arena(rules, 37);
+        let grid = flat_arena(&mut sim, rules);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        let controller = sim
+            .spawn_object(name, "Americans", 9, 16, 0, rules)
+            .unwrap();
+        sim.spawn_object("GACNST", "Americans", 4, 5, 0, rules)
+            .unwrap();
+        let target = sim
+            .spawn_object("GAWEAP", "Russians", 13, 16, 0, rules)
+            .unwrap();
+        let profiles = Profiles::new(sim.interner(), rules);
+        let mut state = ArmyState::default();
+        let mut attack = false;
+        let mut sold = false;
+        for f in 0..120 {
+            if f % 3 == 0 {
+                let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+                let mut orders = Orders::new(owner, sim.session().tick(), f);
+                act(
+                    &sim,
+                    rules,
+                    &v,
+                    &profiles,
+                    &mut state,
+                    &mut orders,
+                    &mut BTreeSet::new(),
+                );
+                captured_sites::sell_captures(
+                    &sim,
+                    rules,
+                    &v,
+                    &profiles,
+                    &mut state,
+                    &mut orders,
+                    true,
+                );
+                for e in orders.into_groups().into_iter().flatten() {
+                    if matches!(e.payload,Command::Attack{attacker_id,target_id} if attacker_id==controller && target_id==target)
+                    {
+                        attack = true;
+                    }
+                    if matches!(e.payload,Command::SellBuilding{entity_id} if entity_id==target) {
+                        assert!(v.unit(target).is_some());
+                        sold = true;
+                    }
+                    assert!(sim.apply_command("Americans", &e.payload, Some(rules)));
+                }
+            }
+            sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
+        }
+        assert_eq!(sim.entities().get(target).is_none(), name == "YURIPR");
+        assert_eq!((attack, sold), (name == "YURIPR", name == "YURIPR"));
+    }
+}
+
+#[test]
+fn a_covered_rifle_does_not_hide_an_exposed_power_plant() {
+    let patch = crate::rules::ini_parser::IniFile::from_str("[105mm]\nRange=10\n");
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
+        "amazon.mmx",
+        &patch,
+    ) else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = rival_arena(rules, 37);
+    let _grid = flat_arena(&mut sim, rules);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let unit = sim
+        .spawn_object("CCOMAND", "Americans", 15, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("E1", "Russians", 24, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("MTNK", "Russians", 26, 16, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Russians", 3, 16, 0, rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), rules);
+    let v = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+    let mut orders = Orders::new(owner, sim.session().tick(), 0);
+    act(
+        &sim,
+        rules,
+        &v,
+        &profiles,
+        &mut ArmyState::default(),
+        &mut orders,
+        &mut BTreeSet::new(),
+    );
+    assert!(orders.into_groups().into_iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==unit && target_rx<15)));
+}

@@ -374,21 +374,40 @@ pub(super) fn act(
                     return false;
                 }
                 if controller {
-                    return !e.kind.building()
-                        && t.kind.fights()
-                        && p.rate_vs(t) > 0
+                    // Only a controller whose own weapon works on the
+                    // structure's armor can claim it. The regular sale
+                    // pass will revalidate the actual change of owner.
+                    let valuable = e.kind.building()
+                        && !t.capturable_tech
+                        && !t.bridge_hut
+                        && t.tech_site.is_none()
+                        && !danger(e.cell).fixed
+                        && view.enemies.contains(&e.owner)
+                        && (t.factory.is_some()
+                            || t.construction_yard
+                            || t.refinery
+                            || t.is_tech_building
+                            || t.cost >= 500)
+                        && wh.verses_f64[t.armor] > 0.0
+                        && sim
+                            .entities()
+                            .get(e.id)
+                            .is_some_and(|b| view.enemies.contains(&b.initial_owner()))
+                        && crate::sim::production::can_sell_building(sim, rules, e.id);
+                    return (valuable
+                        || (!e.kind.building() && t.kind.fights() && p.rate_vs(t) > 0))
                         && distance_sq(u.cell, e.cell) <= (range + 4).pow(2)
                         && can_link(sim, rules, u.id, e.id);
                 }
-                // A post covering every possible firing tile must not
+                // A tank or post covering every firing tile must not
                 // shield an unrelated exposed objective from selection.
                 if e.kind == Kind::Infantry
-                    && danger(e.cell).fixed
-                    && !disk(e.cell, range.min(12)).any(|c| !danger(c).fixed && valid(c))
+                    && danger(e.cell).armor
+                    && !disk(e.cell, range.min(12)).any(|c| !danger(c).armor && valid(c))
                 {
                     return false;
                 }
-                if e.kind.building() && danger(e.cell).fixed {
+                if e.kind.building() && danger(e.cell).armor {
                     return false;
                 }
                 if wh.ivan_bomb {
@@ -400,7 +419,7 @@ pub(super) fn act(
                 let d = distance_sq(u.cell, e.cell);
                 let cost = profiles.get(e.type_id).map_or(0, |q| q.cost.max(0));
                 (
-                    if !controller && e.kind.building() {
+                    if e.kind.building() {
                         d > range * range || !tactics::in_firing_position(sim, rules, u.id, e.id)
                     } else {
                         d > range * range
@@ -530,7 +549,7 @@ pub(super) fn act(
             let stand = toward(
                 goal,
                 u.cell,
-                if e.kind.building() {
+                if !controller && e.kind.building() {
                     if step > short { short + 1 } else { 1 }
                 } else {
                     range
