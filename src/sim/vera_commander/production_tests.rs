@@ -1323,3 +1323,56 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         true
     ));
 }
+
+#[test]
+fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
+    use super::super::army::rewards::{follow_up, score};
+    let (rules, mut sim, owner) = arena_with(18000,
+        "[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
+         [BuildingTypes]\n3=ALPHA\n4=BETA\n5=GAMMA\n\
+         [ALPHA]\nAIBasePlanningSide=0\n[BETA]\nAIBasePlanningSide=1\n[GAMMA]\nAIBasePlanningSide=2\n\
+         [InfantryTypes]\n1=RAIDER\n2=WALKER\n3=FOREIGN\n4=DISABLED\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenSovietTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [WALKER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [FOREIGN]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans\nRequiredHouses=Americans\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n\
+         [DISABLED]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=-1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n");
+    let rival = sim.interner().get("Americans").unwrap();
+    let rank = |s: &Simulation, name: &str, d| {
+        score(s, &rules, owner, rival, rules.object(name).unwrap(), false, d)
+    };
+    assert_eq!(rank(&sim,"BETA",0), None);
+    sim.spawn_object("GAPILE","Russians",10,12,0,&rules).unwrap();
+    let raid = rank(&sim,"BETA",0).unwrap();
+    assert!(rank(&sim,"GAWEAP",100).unwrap() > raid);
+    assert!(rank(&sim,"GAPILE",100).unwrap() > raid);
+    assert!(rank(&sim,"BETA",100).unwrap() > rank(&sim,"ALPHA",1).unwrap());
+    assert_eq!(rank(&sim,"GAMMA",1),None);
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.grant_veteran_infantry();
+    house.grant_veteran_units();
+    assert_eq!(rank(&sim,"GAPILE",1),None);
+    assert_eq!(rank(&sim,"GAWEAP",1),None);
+    assert!(follow_up(&sim,&rules,owner,rules.object("BETA").unwrap()));
+    assert_eq!(rank(&sim,"BETA",0),Some(raid));
+}
+
+#[test]
+fn spy_retail_lab_rewards_follow_the_unlocked_weapon() {
+    use super::super::army::rewards::score;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx") else {return};
+    let rules = &retail.rules;
+    let mut sim = rival_arena(rules, 42);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let victim = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive,rules,0,0);
+    sim.spawn_object("GAPILE","Americans",8,8,0,rules).unwrap();
+    let rank = |id: &str| score(&sim,rules,owner,victim,rules.object(id).unwrap(),false,25);
+    let raid = rank("GATECH").unwrap();
+    assert!(rank("GAPILE").unwrap()>raid && rank("GAWEAP").unwrap()>raid);
+    assert!(raid>rank("YATECH").unwrap());
+    assert!(rank("YATECH").unwrap()>rank("NATECH").unwrap());
+}

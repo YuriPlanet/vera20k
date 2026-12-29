@@ -653,6 +653,34 @@ impl Simulation {
     }
 }
 
+/// Rank only products this lab could unlock at a factory we actually own.
+/// Let CanBuild check ownership, scenario bans, limits and prerequisites.
+pub fn lab_products<'a>(
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    owner: InternedId,
+    side: i32,
+) -> impl Iterator<Item = &'a ObjectType> {
+    let us = sim.houses().get(&owner);
+    let roster = PlayerBuildRoster::of(sim, rules, owner);
+    rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
+        .iter()
+        .filter_map(|name| rules.object(name))
+        .filter(move |unit| {
+            if !us.is_some_and(|h| h.lab_completes_tech(side, unit))
+                || roster.can_build(sim, rules, unit)
+            {
+                return false;
+            }
+            // All stolen prerequisites would be met. Keep the other gates.
+            let mut projected = (*unit).clone();
+            projected.requires_stolen_allied_tech = false;
+            projected.requires_stolen_soviet_tech = false;
+            projected.requires_stolen_third_tech = false;
+            roster.can_build(sim, rules, &projected)
+        })
+}
+
 /// Pre-collected factory roster for one house, reused across repeated
 /// [`player_can_build_with_roster`] checks within a commander think.
 pub struct PlayerBuildRoster<'a> {
