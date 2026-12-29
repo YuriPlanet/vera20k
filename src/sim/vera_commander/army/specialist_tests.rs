@@ -355,3 +355,37 @@ fn a_covered_rifle_does_not_hide_an_exposed_power_plant() {
     );
     assert!(orders.into_groups().into_iter().flatten().any(|e|matches!(e.payload,Command::Move{entity_id,target_rx,..} if entity_id==unit && target_rx<15)));
 }
+
+#[test]
+fn a_single_link_switches_only_for_a_clear_improvement_at_safe_range() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return; };
+    let rules = &data.rules;
+    for (x, next, switch) in [(25,"HTK",false), (25,"APOC",true), (10,"APOC",false)] {
+        let mut sim = rival_arena(rules, 37);
+        let grid = flat_arena(&mut sim, rules);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        let unit = sim.spawn_object("YURIPR","Americans",9,16,0,rules).unwrap();
+        let old = sim.spawn_object("HTK","Russians",x,16,0,rules).unwrap();
+        assert!(sim.capture_unit_for_test(unit,old,rules,None,&mut Default::default()));
+        let better = sim.spawn_object(next,"Russians",15,16,0,rules).unwrap();
+        let profiles = Profiles::new(sim.interner(),rules);
+        let mut state = ArmyState::default();
+        for f in 0..45 {
+            if f%3==0 {
+                let v = View::read(&sim,rules,&profiles,owner,true,true).unwrap();
+                let mut orders = Orders::new(owner,sim.session().tick(),f);
+                act(&sim,rules,&v,&profiles,&mut state,&mut orders,&mut BTreeSet::new());
+                for e in orders.into_groups().into_iter().flatten() {
+                    sim.apply_command("Americans",&e.payload,Some(rules));
+                }
+            }
+            sim.advance_tick(&[],Some(rules),Some(&grid),None,67);
+            if sim.entities().get(better).is_some_and(|e|e.owner()==owner) { break; }
+        }
+        assert_eq!(sim.entities().get(better).is_some_and(|e|e.owner()==owner),switch,"{x} {next}");
+        if switch { assert_ne!(sim.entities().get(old).unwrap().owner(),owner); }
+    }
+}

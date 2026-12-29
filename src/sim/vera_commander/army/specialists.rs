@@ -309,6 +309,23 @@ pub(super) fn act(
         };
         let manager = sim.entities().get(u.id).and_then(|e| e.capture_manager());
         let busy = controller && manager.is_some_and(|m| m.has_any());
+        // Replacing a single link releases its old victim. Do not give
+        // back an armed threat beside its controller, interrupt a sale
+        // or recycle a link that is already being cleared locally.
+        let replace = manager.filter(|m| controller && !m.infinite() && m.max_control() == 1)
+            .and_then(|m| m.victims().next()).and_then(|id| view.unit(id))
+            .filter(|c| !c.kind.building() && !orders.held(c.id) && !reserved.contains(&c.id)
+                && !c.invulnerable && !c.docked && c.passengers == 0
+                && !matches!(c.mission, Some(MissionType::Enter | MissionType::Eaten))
+                && !view.own.iter().any(|a| sim.entities().attack_target_of(a.id)
+                    == Some(crate::sim::combat::TargetKind::Cell(c.cell.0, c.cell.1))))
+            .and_then(|c| {
+                let old = profiles.get(c.type_id)?;
+                let safe = old.rate_vs(p) <= 0
+                    || distance_sq(c.cell, u.cell) > (old.ground_range.clamp(1,64) + 2).pow(2);
+                (safe && !old.construction_yard && !old.spy && !old.c4 && !old.can_c4)
+                    .then_some(old.cost.max(1))
+            });
         if busy {
             for id in manager.into_iter().flat_map(|m| m.victims()) {
                 let Some(c) = view.army().find(|c| c.id == id && !c.docked && !c.airborne) else {
@@ -364,7 +381,7 @@ pub(super) fn act(
         let target = view
             .contacts()
             .filter(|e| {
-                if busy || taken.contains(&e.id) || e.invulnerable || e.hp <= 0 {
+                if (busy && replace.is_none()) || taken.contains(&e.id) || e.invulnerable || e.hp <= 0 {
                     return false;
                 }
                 let Some(t) = profiles.get(e.type_id) else {
@@ -374,6 +391,16 @@ pub(super) fn act(
                     return false;
                 }
                 if controller {
+                    if let Some(old) = replace {
+                        // Confirm a materially better legal shot now.
+                        // The old unit can immediately fight for its owner.
+                        let value = if e.kind.building() { t.cost / 2 } else { t.cost };
+                        if value < old.saturating_mul(2) || value <= old.saturating_add(250)
+                            || !tactics::in_firing_position(sim, rules, u.id, e.id)
+                        {
+                            return false;
+                        }
+                    }
                     // Only a controller whose own weapon works on the
                     // structure's armor can claim it. The regular sale
                     // pass will revalidate the actual change of owner.
@@ -418,13 +445,27 @@ pub(super) fn act(
             .min_by_key(|e| {
                 let d = distance_sq(u.cell, e.cell);
                 let cost = profiles.get(e.type_id).map_or(0, |q| q.cost.max(0));
+                // A sale releases the slot immediately. A unit already
+                // in weapon range of either line can be spent locally.
+                let slow_release = controller && !e.kind.building()
+                    && profiles.get(e.type_id).is_some_and(|victim| {
+                        !view.own.iter().any(|a| a.id != u.id && !a.docked
+                            && profiles.get(a.type_id).is_some_and(|gun|
+                                gun.rate_vs(victim) > 0 && distance_sq(a.cell, e.cell)
+                                    <= gun.ground_range.clamp(0,64).pow(2)))
+                            && !view.contacts().any(|a| a.id != e.id
+                                && profiles.get(a.type_id).is_some_and(|gun|
+                                    gun.rate_vs(victim) > 0 && distance_sq(a.cell, e.cell)
+                                        <= gun.ground_range.clamp(0,64).pow(2)))
+                    });
                 (
-                    if e.kind.building() {
+                    if controller || e.kind.building() {
                         d > range * range || !tactics::in_firing_position(sim, rules, u.id, e.id)
                     } else {
                         d > range * range
                     },
-                    !controller && e.kind.building(),
+                    controller != e.kind.building(),
+                    slow_release,
                     if controller || wh.ivan_bomb { -cost } else { 0 },
                     d,
                     e.id,
@@ -551,6 +592,8 @@ pub(super) fn act(
                 u.cell,
                 if !controller && e.kind.building() {
                     if step > short { short + 1 } else { 1 }
+                } else if controller {
+                    (range - 1).max(1)
                 } else {
                     range
                 },
@@ -569,7 +612,8 @@ pub(super) fn act(
                 })
                 .filter_map(|c| {
                     let r = danger(c);
-                    let fires = distance_sq(c, goal) <= range * range;
+                    let reach = if controller { (range - 1).max(1) } else { range };
+                    let fires = distance_sq(c, goal) <= reach * reach;
                     let trades = distance_sq(c, goal) < range * range
                         && e.kind == Kind::Infantry
                         && step == short
@@ -612,6 +656,7 @@ pub(super) fn act(
         }
         if acted
             || busy
+            || (controller && target.is_some() && state.mode != Mode::Retreat)
             || (raider && (target.is_some() || here.incoming > 0) && state.mode != Mode::Retreat)
         {
             orders.hold(u.id);
