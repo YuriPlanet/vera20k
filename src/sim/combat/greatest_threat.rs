@@ -2274,7 +2274,9 @@ pub(crate) fn greatest_threat(
     let airborne = air_center
         .as_ref()
         .zip(air_extent)
-        .map(|(center, extent)| entities.airborne_in_query_order(center, radius, extent))
+        .map(|(center, extent)| {
+            entities.airborne_in_query_order(center, radius, extent, rules.phobos())
+        })
         .into_iter()
         .flatten();
     for candidate_id in airborne {
