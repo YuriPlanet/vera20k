@@ -272,6 +272,9 @@ pub struct ReplayStartup {
     /// Map marks influence both the initial hash and later random draws.
     #[serde(default)]
     direct_map_smudges: bool,
+    /// Older recorded routes assumed crate cells blocked computer infantry.
+    #[serde(default)]
+    commander_crate_entry: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -480,6 +483,7 @@ impl ReplayStartup {
             checkpoint: None,
             per_house_starting_armies: true,
             direct_map_smudges: true,
+            commander_crate_entry: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
@@ -548,6 +552,7 @@ impl ReplayStartup {
             "the loaded match does not run as a normal match"
         );
         sim.resume_action_recording()?;
+        start.commander_crate_entry = true;
         start.checkpoint = Some(ReplayCheckpoint::with_actions(sim.recording_boundary()?)?);
         start.every_frame_network = every_frame_network;
         start.saved_loads += 1;
@@ -1204,7 +1209,7 @@ impl ReplayPlayback {
                 sim.ext_modules().status().is_empty(),
                 "live extension in computer replay"
             );
-            sim.play_computer_inputs()?;
+            sim.play_computer_inputs_with_crate_entry(startup.commander_crate_entry)?;
         }
         if startup.checkpoint.is_some() {
             anyhow::ensure!(
