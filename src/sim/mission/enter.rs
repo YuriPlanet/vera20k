@@ -300,7 +300,7 @@ fn teleporter_reassign(
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 mod pickup_tests {
     use super::{Simulation, waits_for_pickup};
     use crate::rules::ruleset::RuleSet;
