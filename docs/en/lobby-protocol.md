@@ -711,13 +711,16 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
     when the system named none from 20 to 1000 Hz, and `vsync` the player's
     VSync setting.
 
-A start cancelled before play and a locally timed solo game have no network
-sample. A launched game with a live lobby visit can attach the same report to
-its finish. The service may keep reports for its operator without the player's
-name or address. If the service cannot read one it drops that report and the
-match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
-game sends it, every field filled, kept current by the game's tests.
+A start cancelled before the map has loaded and a locally timed solo game have no
+network sample. A game that a launcher started in a room of this lobby
+([`[Relay] Room`](spawn.md#online-rooms)) sends its report the same way; one played
+through a launcher's own game service sends none. A game that came back to a running
+match reports what it played since it caught up, with the return among its `reconnects`.
+The service may keep reports for its operator without the player's name or address. If
+the service cannot read one it drops that report and the match still finishes. A
+service that refuses the field gets the same finish again without it.
+`tests/fixtures/lobby/network_quality.json` is a report as a game sends it, every field
+filled, kept current by the game's tests.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
