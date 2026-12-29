@@ -291,7 +291,12 @@ pub(super) fn pull_back(
     // before it can move. Keep the pad closed until it actually clears.
     let mut failed_entries = BTreeMap::new();
     let mut meeting_cells = BTreeMap::new();
-    for u in view.army().filter(|u| matches!(u.kind, Kind::Vehicle | Kind::Naval)) {
+    // Unarmed carriers are absent from view.army(), but an empty one
+    // parked at a factory exit can still block the exact service cell.
+    let on_pad = |u: &Own| !u.in_team && !u.on_bridge && waiting_pads.contains_key(&u.cell)
+        && matches!(u.kind, Kind::Vehicle | Kind::Naval | Kind::Transport);
+    for u in view.own.iter().filter(|u| on_pad(u)
+        || (!u.in_team && matches!(u.kind, Kind::Vehicle | Kind::Naval))) {
         if let Some(&(id, next)) = waiting_pads.get(&u.cell)
             && next != u.id
         {
@@ -309,8 +314,8 @@ pub(super) fn pull_back(
     // radio links still occupy the dock. It may even heal there without
     // the depot. A normal move breaks that stale contact. Never pull a
     // tethered patient, a factory exit or an active approach off its path.
-    for u in view.army().filter(|u| (u.docked || waiting_pads.contains_key(&u.cell))
-        && matches!(u.kind, Kind::Vehicle | Kind::Naval)
+    for u in view.own.iter().filter(|u| !u.in_team
+        && if u.docked { matches!(u.kind, Kind::Vehicle | Kind::Naval) } else { on_pad(u) }
         && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Enter)))
     {
         let Some(actor) = sim.entities().get(u.id) else { continue };
@@ -319,7 +324,11 @@ pub(super) fn pull_back(
             id
         } else {
             let (id, next) = waiting_pads[&u.cell];
-            if next == u.id || u.in_team || actor.seldom.radio_contacts.iter_live().next().is_some()
+            if next == u.id || actor.seldom.radio_contacts.iter_live().next().is_some()
+                || (u.kind == Kind::Transport && (u.passengers != 0
+                    || state.trips.iter().any(|trip| trip.transport == u.id)
+                    || state.boarding.values().any(|&(carrier, _)| carrier == u.id)
+                    || !orders.available_for(u.id, Duty::Service)))
                 || !matches!(orders.duty_of(state, u.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
             {
                 continue;
@@ -1495,6 +1504,18 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
                 assert_eq!(line.1, 900);
                 assert_ne!(exit, line.2);
             }
+        }
+        // A parked unarmed carrier can block either kind of repair pad.
+        // Clear only an empty one, without turning it into a patient.
+        here.own[1].kind = Kind::Transport;
+        for loaded in [true, false] {
+            here.own[1].passengers = if loaded { 1 } else { 0 };
+            let mut line = ArmyState::default();
+            line.repair_queue.insert(view.own[index].id, (provider, 900, closest_exit));
+            let mut out = Orders::new(here.owner, 1500, 1500);
+            pull_back(&sim, &rules, &here, &profiles, &mut line, &mut out);
+            assert_eq!(line.orders.get(&id).map(|o| o.kind), (!loaded).then_some(MOVE));
+            assert!(!line.repair_queue.contains_key(&id));
         }
     }
     // A full vehicle on guard kept the depot reserved while aircraft waited.
