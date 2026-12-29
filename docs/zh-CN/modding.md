@@ -245,7 +245,7 @@ Mod=MyMod
 
 mod 可以附带文件清单 `mod-files.txt`，让别人能看出自己的副本是否完整。它是可选的。VERA20k 只读取清单，不会生成清单，所以请让打包 mod 的脚本来写（[示例](https://github.com/YuriPlanet/vera20k/blob/main/tools/bullion_vault/package.py)）。
 
-第一行是 `VERA20K mod files 1`，之后每行一个文件：`<sha256> <bytes> <path>`，文件夹之间用 `/`。顶层的 `mod.ini`、`veraui.ini`、`veraprofile.json`、`strings.ini`、`strings.<language>.ini`、`mod-files.txt` 和 `hd_art/`，以及 `Thumbs.db` 之类的系统文件不要写进去。
+第一行是 `VERA20K mod files 1`，之后每行一个文件：`<sha256> <bytes> <path>`，文件夹之间用 `/`。顶层的 `mod.ini`、`veraui.ini`、`veraprofile.json`、`strings.ini`、`strings.<language>.ini`、`mod-files.txt` 和 `hd_art/`，以及 `Thumbs.db` 之类的系统文件不要写进去。每次改动后都要重新生成清单，或者删除它，旧版 VERA20k 写下的清单也一样。否则日志会把你自己的改动也报告出来。
 
 玩家使用该 mod 并打开多人游戏菜单时，VERA20k 会把他的副本与清单比较。VERA20k 文件夹中的日志文件 `logs/ra2.log` 会逐个列出被改动、缺失或不在清单中的文件，启动器也可以用 `mod_check` 显示同样的结果（[Rules parts](spawn.md#rules-parts)）。
 

@@ -208,7 +208,7 @@ Um von vorne zu beginnen, löschen Sie den Ordner und drücken Sie erneut **Eige
 
 Ein Mod kann eine Liste seiner Dateien enthalten, `mod-files.txt`, damit andere erkennen, ob ihre Kopie vollständig ist. Sie ist optional. VERA20k liest die Liste, schreibt aber keine. Lassen Sie sie von dem Skript erstellen, das Ihren Mod packt ([Beispiel](https://github.com/YuriPlanet/vera20k/blob/main/tools/bullion_vault/package.py)).
 
-Die erste Zeile lautet `VERA20K mod files 1`. Jede weitere Zeile steht für eine Datei: `<sha256> <bytes> <path>`, mit `/` zwischen den Ordnern. Lassen Sie `mod.ini`, `veraui.ini`, `veraprofile.json`, `strings.ini`, `strings.<language>.ini`, `mod-files.txt` und `hd_art/` der obersten Ebene weg, ebenso Systemdateien wie `Thumbs.db`.
+Die erste Zeile lautet `VERA20K mod files 1`. Jede weitere Zeile steht für eine Datei: `<sha256> <bytes> <path>`, mit `/` zwischen den Ordnern. Lassen Sie `mod.ini`, `veraui.ini`, `veraprofile.json`, `strings.ini`, `strings.<language>.ini`, `mod-files.txt` und `hd_art/` der obersten Ebene weg, ebenso Systemdateien wie `Thumbs.db`. Erstellen Sie die Liste nach jeder Änderung neu oder löschen Sie sie, auch eine, die eine ältere VERA20k-Version geschrieben hat. Sonst meldet das Protokoll Ihre eigenen Änderungen.
 
 Öffnet ein Spieler mit dem Mod ein Mehrspielermenü, vergleicht VERA20k seine Kopie mit der Liste. Die Protokolldatei `logs/ra2.log` im VERA20k-Ordner nennt jede geänderte, fehlende oder nicht aufgeführte Datei, und ein Launcher kann dasselbe als `mod_check` anzeigen ([Rules parts](spawn.md#rules-parts)).
 

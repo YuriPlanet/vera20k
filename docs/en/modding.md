@@ -908,6 +908,8 @@ packs your mod make it
   `<sha256> <bytes> <path>`, with `/` between folders.
 - Leave out top-level `mod.ini`, `veraui.ini`, `veraprofile.json`, `strings.ini`,
   `strings.<language>.ini`, `mod-files.txt` and `hd_art/`, and OS junk files.
+- Make the list again after every change, or delete it, even one that an older VERA20k wrote for
+  you. An outdated list makes the log report your own changes.
 - When a player opens a multiplayer menu with the mod in use, VERA20k compares their copy with
   the list. `logs/ra2.log` names each changed, missing or unlisted file, and a launcher can show
   the same as `mod_check` ([rules parts](spawn.md#rules-parts)).
