@@ -961,7 +961,9 @@ impl ObjectRecord {
             building_art: entity.building_art.clone(),
             animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
+                // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
+                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
@@ -971,7 +973,8 @@ impl ObjectRecord {
                             at.sim.houses(),
                         ),
                         at.binary_frame.wrapping_sub(1),
-                    ),
+                    )
+                    && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
@@ -1347,7 +1350,7 @@ pub(crate) struct Miner {
 }
 
 impl Miner {
-    /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
+    /// The miner is at rest on its resource layer in this frame.
     pub(crate) fn is_harvesting_at_rest(self) -> bool {
         self.harvesting_at_rest
     }

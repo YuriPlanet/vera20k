@@ -1,5 +1,6 @@
 //! Blocking HTTPS is confined to this worker. Session bearer tokens never
-//! enter Debug output, file storage, error strings, or the gameplay client state.
+//! enter Debug output, file storage, error strings, or the gameplay client state
+//! ([`session_id`] does).
 
 use crate::util::time::{Duration, Instant};
 use base64::Engine;
@@ -363,6 +364,8 @@ pub enum Response {
         attempt: u64,
         generated_guest: bool,
         player_id: String,
+        /// This session's [`session_id`].
+        session_id: String,
         nickname: String,
         motd: Option<String>,
         /// A password sign-in with `remember`: what signs this computer in
@@ -379,6 +382,8 @@ pub enum Response {
         chat_box: bool,
         /// The lobby offers `start_prompt`.
         start_prompt: bool,
+        /// The lobby offers `match_exit`.
+        match_exit: bool,
     },
     LoginFailed {
         attempt: u64,
@@ -887,6 +892,13 @@ fn spawned_request_prefix() -> String {
     }
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("g{hex}-")
+}
+
+/// What the lobby knows a session by: its bearer's SHA-256. It opens nothing,
+/// and no other player can tell it.
+pub fn session_id(token: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(crate::util::sha256::sha256_bytes(token.as_bytes()))
 }
 
 fn decode_session(value: Value, requested_nickname: &str) -> Result<Session, RequestFailure> {
@@ -1482,6 +1494,7 @@ macro_rules! serial_driver {
                 }));
                 match result {
                     Ok(session) => {
+                        let session_id = session_id(&session.token);
                         client.token = Some(session.token);
                         failed_polls = 0;
                         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1491,12 +1504,14 @@ macro_rules! serial_driver {
                                 attempt,
                                 generated_guest: matches!(credential, Credential::GeneratedGuest),
                                 player_id: session.player_id,
+                                session_id,
                                 nickname: session.nickname,
                                 motd: session.motd,
                                 lobby_visits: session.features.iter().any(|feature| feature == "visit_lobby"),
                                 official_rulesets: session.features.iter().any(|feature| feature == "official_rulesets"),
                                 auto_ready_option: session.features.iter().any(|feature| feature == "auto_ready_option"),
                                 start_prompt: session.features.iter().any(|feature| feature == "start_prompt"),
+                                match_exit: session.features.iter().any(|feature| feature == "match_exit"),
                                 campaign_rooms: session.features.iter().any(|feature| feature == "campaign_rooms"),
                                 chat_box: session.features.iter().any(|feature| feature == "chat_box"),
                                 sign_in_token: session

@@ -428,6 +428,7 @@ impl Simulation {
                         let house = self.houses.get(&unit.owner())?;
                         ares_techno_crew_type(
                             &mut self.scenario_rng,
+                            &self.session,
                             rules,
                             unit,
                             object,

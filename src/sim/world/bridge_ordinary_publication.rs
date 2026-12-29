@@ -55,7 +55,13 @@ pub fn repair_from_engineer(
         changed: false,
     };
     ramp_repair::repair(&mut host, input, family)?;
-    Ok(host.changed)
+    let changed = host.changed;
+    if changed {
+        // The span validated its bridge record before it built the deck, and
+        // asks for no connectivity when another route already joins the banks.
+        live.update_bridge_connectivity(false)?;
+    }
+    Ok(changed)
 }
 
 /// Infantry519C07..519D12 selects the receiver from every cell in the 5x5

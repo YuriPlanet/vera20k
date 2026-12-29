@@ -219,11 +219,11 @@ pub(crate) fn launch(
     // `StartSound=` (`0x006CD176`) plays at the deck coordinate
     // `0x006CD07D..0x006CD0D3` built.
     let [x, y, z] = deck;
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(super_weapons.launched_event(
         owner,
         sw_type,
-        world: crate::sim::anim_class::AnimWorldCoord { x, y, z },
-    });
+        crate::sim::anim_class::AnimWorldCoord { x, y, z },
+    ));
 
     log::info!(
         "ForceShield launched at ({}, {}) by '{}', {} buildings shielded",

@@ -77,6 +77,27 @@ pub struct ReplayTick {
     pub scenario_services: Vec<RecordedServiceInput>,
 }
 
+/// Informational provenance of a recording. This is never a playback
+/// requirement and does not affect simulation hashes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayMetadata {
+    pub game_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vera20k_commit: Option<String>,
+}
+
+impl ReplayMetadata {
+    pub fn current() -> Self {
+        Self {
+            game_version: crate::util::version::GAME_VERSION.to_owned(),
+            vera20k_commit: option_env!("VERA20K_COMMIT")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        }
+    }
+}
+
 /// Rich Rust-only command/hash log used by tests and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayLog {
@@ -85,6 +106,8 @@ pub struct ReplayLog {
     #[serde(skip)]
     pub(super) archive: Option<std::sync::Arc<dyn ReplayArchive>>,
     pub header: ReplayHeader,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ReplayMetadata>,
     /// Present only for a self-contained, freshly constructed authored match.
     /// Diagnostic segments without a fresh launch record commands and hashes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +272,9 @@ pub struct ReplayStartup {
     /// Map marks influence both the initial hash and later random draws.
     #[serde(default)]
     direct_map_smudges: bool,
+    /// Older recorded routes assumed crate cells blocked computer infantry.
+    #[serde(default)]
+    commander_crate_entry: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -457,6 +483,7 @@ impl ReplayStartup {
             checkpoint: None,
             per_house_starting_armies: true,
             direct_map_smudges: true,
+            commander_crate_entry: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
@@ -525,6 +552,7 @@ impl ReplayStartup {
             "the loaded match does not run as a normal match"
         );
         sim.resume_action_recording()?;
+        start.commander_crate_entry = true;
         start.checkpoint = Some(ReplayCheckpoint::with_actions(sim.recording_boundary()?)?);
         start.every_frame_network = every_frame_network;
         start.saved_loads += 1;
@@ -753,6 +781,7 @@ impl ReplayLog {
         });
         startup.validate_header(&self.header)?;
         let mut log = Self::new(self.header.clone());
+        log.metadata = self.metadata.clone();
         log.startup = Some(Box::new(startup));
         log.finish(sim);
         Ok(log)
@@ -768,6 +797,7 @@ impl ReplayLog {
         Self {
             archive: None,
             header,
+            metadata: None,
             startup: None,
             ticks: Vec::new(),
             initial_scenario_services: Vec::new(),
@@ -1179,7 +1209,7 @@ impl ReplayPlayback {
                 sim.ext_modules().status().is_empty(),
                 "live extension in computer replay"
             );
-            sim.play_computer_inputs()?;
+            sim.play_computer_inputs_with_crate_entry(startup.commander_crate_entry)?;
         }
         if startup.checkpoint.is_some() {
             anyhow::ensure!(
