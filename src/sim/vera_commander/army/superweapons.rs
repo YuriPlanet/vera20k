@@ -353,13 +353,20 @@ fn try_chronosphere(
         return Vec::new();
     };
 
+    let siege_at = |src| {
+        view.contacts().any(|e| grid::inside(e.cell, src) && siege_in_range(e, view, profiles))
+    };
+    let emergency_at = |src| {
+        siege_at(src) || (distance_sq(src, view.base_center) <= 16 * 16
+            && view.contacts().any(|e| grid::inside(e.cell, src) && e.kind.fights() && !e.invulnerable))
+    };
     let armor = enemy_cluster(view, profiles, false, tuning.next_gen)
         .filter(|&(cell, _, _)| !tuning.next_gen || !pure_terrain(sim, cell, true));
     let navy = tuning.next_gen.then(|| enemy_cluster(view, profiles, true, true)).flatten();
     let target = if tuning.next_gen {
         [(armor, true), (navy, false)].into_iter()
             .filter_map(|(cluster, water)| removal(sim, rules, view, memory, profiles, cluster?, water))
-            .max_by_key(|&((src, value, _), _, _)| (distance_sq(src, view.base_center) <= 16 * 16, value))
+            .max_by_key(|&((src, value, _), _, _)| (siege_at(src), emergency_at(src), value))
     } else {
         armor.zip(find_water_3x3(sim, view)).map(|(cluster, dest)| (cluster, dest, "sinks"))
     };
@@ -374,7 +381,7 @@ fn try_chronosphere(
     // Do not project the positions of mobile enemy units through a
     // recharge. A current threat to the base can interrupt assembly.
     let kill = target.map_or(0, |((_, value, _), _, _)| value);
-    let emergency = target.is_some_and(|((src, _, _), _, _)| distance_sq(src, view.base_center) <= 16 * 16);
+    let emergency = target.is_some_and(|((src, _, _), _, _)| emergency_at(src));
     if (!tuning.next_gen && target.is_some()) || tuning.next_gen && (state.mode == Mode::Retreat || emergency) {
         return remove_enemy(orders, log);
     }
@@ -496,12 +503,25 @@ fn is_sinkable_enemy_vehicle(profile: &Profile) -> bool {
         )
 }
 
+// A ship can bombard an outlying building from beyond the base radius.
+// Use the effective weapon and armor, not the distance to the yard.
+fn siege_in_range(enemy: &Seen, view: &View, profiles: &Profiles) -> bool {
+    let Some(gun) = profiles.get(enemy.type_id) else { return false };
+    enemy.kind == Kind::Naval && !enemy.invulnerable && gun.hits_land
+        && gun.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
+        && view.own.iter().any(|u| {
+            u.kind.building() && distance_sq(enemy.cell, u.cell) <= (gun.ground_range.min(64) + 2).pow(2)
+                && profiles.get(u.type_id).is_some_and(|asset| gun.rate_vs(asset) > 0)
+        })
+}
+
 fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) -> Option<((u16, u16), i64, usize)> {
     // Tally each cell once. Score the nine cells around each tank,
     // keeping friendly fire exclusions and a total tie break by cell.
     use vera20k_util::util::lookup_hash::LookupMap;
     let mut cells = LookupMap::<(u16, u16), (i64, usize, bool)>::default();
-    for enemy in view.contacts().filter(|e| !e.invulnerable) {
+    let mut urgent = BTreeSet::new();
+    for enemy in view.contacts().filter(|e| !e.invulnerable && !e.on_bridge && e.hp > 0) {
         if let Some(profile) = profiles
             .get(enemy.type_id)
             .filter(|p| if ships {
@@ -512,11 +532,10 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
             })
         {
             let (worth, count, _) = cells.entry(enemy.cell).or_default();
-            *worth += if adaptive && profile.kind == Kind::Harvester {
-                i64::from(profile.cost) / 4
-            } else {
-                i64::from(profile.cost)
-            };
+            if adaptive && ships && siege_in_range(enemy, view, profiles) {
+                urgent.insert(enemy.cell);
+            }
+            *worth += i64::from(profile.cost.max(0));
             *count += 1;
         }
     }
@@ -540,21 +559,26 @@ fn enemy_cluster(view: &View, profiles: &Profiles, ships: bool, adaptive: bool) 
                 return None;
             }
             let (mut value, mut tanks) = (0, 0);
+            let mut siege = false;
             for row in y.saturating_sub(1)..=y.saturating_add(1) {
                 for col in x.saturating_sub(1)..=x.saturating_add(1) {
                     if let Some(&(worth, n, friendly)) = cells.get(&(col, row)) {
                         if friendly {
                             return None;
                         }
+                        siege |= urgent.contains(&(col, row));
                         value += worth;
                         tanks += n;
                     }
                 }
             }
-            (value >= if ships { 2000 } else { MIN_CLUSTER_VALUE }).then_some((value, tanks, std::cmp::Reverse((x, y))))
+            // Score miners at replacement cost against the same cast
+            // budget as tanks. Only a siege in progress bypasses it.
+            let floor = if siege { 1 } else if ships { 2000 } else { MIN_CLUSTER_VALUE };
+            (value >= floor).then_some((siege, value, tanks, std::cmp::Reverse((x, y))))
         })
         .max()
-        .map(|(value, count, std::cmp::Reverse(cell))| (cell, value, count))
+        .map(|(_, value, count, std::cmp::Reverse(cell))| (cell, value, count))
 }
 
 fn is_pure_water_3x3(sim: &Simulation, center: (u16, u16)) -> bool {
@@ -1096,11 +1120,11 @@ fn warp_values_only_enemies_under_actual_tank_offsets() {
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn chrono_targets_warships_and_discounts_miners() {
+fn chrono_values_miners_and_prioritizes_an_exposed_siege_ship() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use super::tests::huts_view;
     let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[VehicleTypes]\n0=SHIP\n1=MINER\n[SHIP]\nPrimary=Gun\nNaval=yes\nMovementZone=Water\nCost=2000\nStrength=600\nSpeed=4\n[Gun]\nDamage=50\nRange=5\nROF=20\nProjectile=SHELL\nWarhead=AP\n[SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[MINER]\nHarvester=yes\nCost=1400\nStrength=600\nSpeed=4\n"
+        "[BuildingTypes]\n0=HOME\n[HOME]\nStrength=500\n[VehicleTypes]\n0=SHIP\n1=MINER\n2=RAIDER\n[RAIDER]\nPrimary=Long\nNaval=yes\nMovementZone=Water\nCost=1600\nStrength=400\nSpeed=4\n[Long]\nDamage=50\nRange=18\nROF=20\nProjectile=SHELL\nWarhead=AP\n[SHIP]\nPrimary=Gun\nNaval=yes\nMovementZone=Water\nCost=2000\nStrength=600\nSpeed=4\n[Gun]\nDamage=50\nRange=5\nROF=20\nProjectile=SHELL\nWarhead=AP\n[SHELL]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n[MINER]\nHarvester=yes\nCost=1400\nStrength=600\nSpeed=4\n"
     )).unwrap();
     let mut sim = rival_arena_with_size(&rules, 7, 40);
     sim.intern_rule_type_ids(&rules);
@@ -1114,8 +1138,24 @@ fn chrono_targets_warships_and_discounts_miners() {
         });
     }
     assert!(enemy_cluster(&v, &profiles, false, false).is_some());
-    assert!(enemy_cluster(&v, &profiles, false, true).is_none());
+    assert_eq!(enemy_cluster(&v, &profiles, false, true), Some(((10, 10), 2800, 2)));
     assert_eq!(enemy_cluster(&v, &profiles, true, true), Some(((10, 10), 2000, 1)));
+    v.seen.remove(0);
+    assert!(enemy_cluster(&v, &profiles, false, true).is_none());
+    let mut raider = v.seen[1].clone();
+    raider.type_id = sim.interner().get("RAIDER").unwrap();
+    raider.id = 40;
+    raider.cell = (31, 12);
+    v.seen.push(raider);
+    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (10, 10));
+    v.own.push(Own {
+        kind: Kind::Building,
+        type_id: sim.interner().get("HOME").unwrap(),
+        ..super::tests::engineer_at(71, (30, 26))
+    });
+    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (31, 12));
+    v.seen[2].invulnerable = true;
+    assert_eq!(enemy_cluster(&v, &profiles, true, true).unwrap().0, (10, 10));
 }
 
 fn exposed_gap(center: (u16, u16), offsets: &[(i32, i32)], blockers: &BTreeSet<(u16, u16)>) -> bool {
