@@ -36,7 +36,7 @@ pub(in super::super) fn receive_landing(
             return true;
         }
         view.unit(id).is_some_and(|u| {
-            u.kind != Kind::Vehicle || (!u.docked && !u.in_team && u.hp > 0
+            u.kind == Kind::Infantry || (u.kind == Kind::Vehicle && !u.docked && !u.in_team && u.hp > 0
                 && !near_base(view, u.cell) && can_raid(profiles, u, None))
         })
     });
@@ -2040,8 +2040,9 @@ pub(super) fn air_drops(
         let Some(unit) = own(id) else {
             continue;
         };
-        let viable = |type_id| !tuning.next_gen || unit.kind != Kind::Vehicle
-            || profiles.get(type_id).is_some_and(|p| can_raid(profiles, unit, Some(p)));
+        let viable = |type_id| !tuning.next_gen || unit.kind == Kind::Infantry
+            || (unit.kind == Kind::Vehicle
+                && profiles.get(type_id).is_some_and(|p| can_raid(profiles, unit, Some(p))));
         let is_c4 = profiles.get(unit.type_id).is_some_and(|p| p.c4);
         let next = if memory
             .objects
@@ -3513,5 +3514,14 @@ fn raid_fire_checks_the_matching_armor_and_the_current_crew() {
     u.cargo.push(rider);
     assert!(can_raid(&profiles, &u, Some(building)));
     u.cargo.clear();
+    u.kind = profiles.get(platform).unwrap().field_kind(&profiles, platform, &u.cargo);
+    assert_ne!(u.kind, Kind::Vehicle);
     assert!(!can_raid(&profiles, &u, Some(building)));
+    let sim = Simulation::with_seed(9);
+    let mut state = ArmyState::default();
+    state.raiders.insert(u.id, 42);
+    let view = super::tests::huts_view(0, vec![u], vec![]);
+    let mut orders = Orders::new(view.owner, 0, 0);
+    receive_landing(&sim, &view, &profiles, &mut state, &mut orders);
+    assert!(state.raiders.is_empty());
 }

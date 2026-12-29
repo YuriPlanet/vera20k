@@ -1142,7 +1142,10 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
         assert!(!work.during(Duty::Service, |o| o.reserve(80, Duty::Engage)));
         assert!(!work.reserve(80, Duty::Defend));
         assert!(work.reserve(80, Duty::Engage));
-        assert!(work.reserve(80, Duty::Evade));
+        work.dodge(&mut raid, away.unit(80).unwrap(), (27, 24));
+        assert_eq!(work.duty_of(&raid, 80), Some(Duty::Evade));
+        assert_eq!(raid.orders[&80].kind, orders::DODGE);
+        assert!(raid.raiders.contains_key(&80));
         assert!(!work.reserve(80, Duty::Recall));
         work.finish_tasks(&mut raid, &mut Vec::new());
         raid.raiders.clear();

@@ -353,6 +353,7 @@ pub(super) fn actor(c: &Command) -> Option<u64> {
 
 pub(super) fn duty(state: &ArmyState, id: u64, kind: u8) -> Duty {
     match kind {
+        orders::DODGE => Evade,
         WITHDRAW => Withdraw,
         INTERCEPT => Intercept,
         GUARD_AREA | WATCH_MOVE => Guard,
