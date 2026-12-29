@@ -72,6 +72,7 @@ lang: zh-CN
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
+- 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
@@ -189,6 +190,7 @@ lang: zh-CN
 - [FireOnce 重置序列、充能炮塔间隔与飞机踢出乘客](phobos-fireonce-charge-kick.md)（`FireOnce.ResetSequence`、`ChargeTurret.Delays`、`KickOutPassengers` 与 `[General] AircraftWeapon.KickOutPassengers`）
 - [被心控单位的自动攻击延迟](phobos-mind-control-threat-delay.md)（`[General]` 与按弹头的 `MindControl.ThreatDelay`）
 - [Nonprovocative 弹头](phobos-nonprovocative-warheads.md)（`[Warhead] Nonprovocative`）
+- 桥上防空：高桥上的单位可以射击同一座桥上空的飞行单位。原版不允许开火
 - [对友军施加狂暴](phobos-allow-berzerk-on-allies.md)（`[CombatDamage] AllowBerzerkOnAllies`）
 - [火焰子动画与碎片水面撞击行为](phobos-anim-fire-and-water.md)（`Scorch=`/`Flamer=` 的 `SmallFire*`/`LargeFire*`、`FireAnimDisallowedLandTypes`、`ConstrainFireAnimsToCellSpots`、`AttachFireAnimsToParent`，以及 `ExplodeOnWater`、`Warhead.Detonate`、`WakeAnim`、`SplashAnims*` 与 `ExtraShadow`）
 - [动画武器、伤害与附着](phobos-animation-weapon-attach.md)（`Animation.Weapon=`、Phobos `Damage.*` 键、`AttachedAnimPosition=` 与 `Layer.UseObjectLayer=`）
@@ -196,6 +198,7 @@ lang: zh-CN
 - [动画色盘与光照增强](phobos-anim-palette.md)（`AltPalette` 所属方/默认配色、`NO_REMAP` 与迷雾层级、格子抽屉判定优先于 `AltPalette`、`AltPalette.ApplyLighting=`、`[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`、建筑槽与 `TheaterPalette=`）
 - [Tiled 动画间距与对齐](phobos-tiled-anim.md)（`Tiled.Interval=`、`Tiled.AlignToCenter=` 与 Tiled `CustomPalette=` 色盘钩子）
 - [隐形附着动画透明度与关键帧](phobos-cloaked-translucency.md)（`Translucency.Cloaked=`、`Translucency`/`Translucency.Cloaked` 关键帧、`Absolute=` 延迟解析、建筑槽帧与插值）
+- [上了运输工具的伊文仍保有炸弹](ares-ivan-bomb-abductor.md)（安放者登车后仍记击杀；没有对应的键）
 
 <a id="reference-only"></a>
 ## 仅供参考

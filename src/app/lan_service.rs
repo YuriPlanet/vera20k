@@ -200,6 +200,9 @@ pub struct LanService {
     // This process replaces one that left the match: the others are already
     // playing, and its loading is nobody's business but its own.
     online_restore: bool,
+    // A player gave the online start up before this game's loading screen was
+    // there to end. The load takes it first.
+    early_departure: Option<GlobalMessage>,
     games: Vec<DiscoveryRecord>,
     /// Radio observations for BB only; never admitted as gameplay endpoints.
     observed_participants: Vec<ObservedParticipant>,
@@ -301,6 +304,7 @@ impl LanService {
             online_closing: false,
             online_timing: None,
             online_restore: false,
+            early_departure: None,
             games: Vec::new(),
             observed_participants: Vec::new(),
             selected_game: None,
@@ -341,6 +345,20 @@ impl LanService {
 
     pub fn pop_global_received(&mut self) -> Option<GlobalMessage> {
         self.transport.as_mut()?.pop_global_received()
+    }
+
+    /// The next message of an online match for a game that is `loading` it or
+    /// not there yet. A start can be given up while this game's room page
+    /// still slides out: that departure waits here for the load it ends.
+    pub fn pop_online_received(&mut self, loading: bool) -> Option<GlobalMessage> {
+        if loading && let Some(departure) = self.early_departure.take() {
+            return Some(departure);
+        }
+        let incoming = self.pop_global_received()?;
+        if !loading && is_departure(&incoming.payload) {
+            self.early_departure.get_or_insert_with(|| incoming.clone());
+        }
+        Some(incoming)
     }
 
     fn send(&mut self, payload: &[u8], destination: GlobalDestination, reliable: bool) -> bool {
@@ -1301,6 +1319,7 @@ impl LanService {
         self.maps.cancel();
         self.online_timing = None;
         self.online_restore = false;
+        self.early_departure = None;
         self.setup_scope = None;
         self.automation_consent = Default::default();
         self.setup_agreement = None;
@@ -1667,11 +1686,13 @@ pub fn service_transport(
 }
 
 pub fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) -> bool {
-    live || loading::is_progress(payload)
-        || (loading
-            && payload
-                .get(..4)
-                .is_some_and(|kind| kind == LanMessageKind::Departure.raw().to_le_bytes()))
+    live || loading::is_progress(payload) || (loading && is_departure(payload))
+}
+
+fn is_departure(payload: &[u8]) -> bool {
+    payload
+        .get(..4)
+        .is_some_and(|kind| kind == LanMessageKind::Departure.raw().to_le_bytes())
 }
 
 /// A LAN stage continues on the same socket and admitted global scope.
@@ -1728,8 +1749,8 @@ pub use lobby::{
 };
 pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
-    install_online_transport, mark_online_restore, online_peer_round_trips, online_restore,
-    renew_online_relay,
+    install_online_transport, leave_failed_start, mark_online_restore, online_peer_round_trips,
+    online_restore, renew_online_relay,
 };
 pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,

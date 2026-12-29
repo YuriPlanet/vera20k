@@ -952,6 +952,7 @@ fn signed_rot_reaches_spawn_combat_turn_and_snapshot_restore() {
                 hull_destination: Some(0xC000),
                 turret_destination_is_idle_return: false,
                 held: None,
+                halted: false,
             }],
             &rules,
             &sim.interner,

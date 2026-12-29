@@ -86,6 +86,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
+- Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
@@ -199,6 +200,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [FireOnce-Reset, Ladegeschwindigkeit des Ladeturms und Auswurf von Flugzeugpassagieren](phobos-fireonce-charge-kick.md) (`FireOnce.ResetSequence`, `ChargeTurret.Delays` und `KickOutPassengers` mit `[General] AircraftWeapon.KickOutPassengers`)
 - [Verzögerte automatische Angriffe auf ferngesteuerte Einheiten](phobos-mind-control-threat-delay.md) (`[General]` und pro Warhead `MindControl.ThreatDelay`)
 - [Nonprovocative-Warheads](phobos-nonprovocative-warheads.md) (`[Warhead] Nonprovocative`)
+- Flugabwehr auf Brücken: Eine Einheit auf einer hohen Brücke kann Flugzeuge über derselben Brücke beschießen. Das Original verweigert den Schuss
 - [Berserk auf Verbündete](phobos-allow-berzerk-on-allies.md) (`[CombatDamage] AllowBerzerkOnAllies`)
 - [Feuer-Kinderanimationen und Trümmer-Wasseraufprall](phobos-anim-fire-and-water.md) (`SmallFire*`/`LargeFire*` für `Scorch=`/`Flamer=`, `FireAnimDisallowedLandTypes`, `ConstrainFireAnimsToCellSpots`, `AttachFireAnimsToParent` sowie `ExplodeOnWater`, `Warhead.Detonate`, `WakeAnim`, `SplashAnims*` und `ExtraShadow`)
 - [Animationswaffen, Schaden und Anhängen](phobos-animation-weapon-attach.md) (`Animation.Weapon=`, Phobos-`Damage.*`-Schlüssel, `AttachedAnimPosition=` und `Layer.UseObjectLayer=`)
@@ -206,6 +208,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Animationspaletten und Beleuchtung](phobos-anim-palette.md) (`AltPalette` Besitzer-/Standardschema, `NO_REMAP` und Nebelschicht, Vorrang des Zellzeichners, `AltPalette.ApplyLighting=`, `[AudioVisual] AnimRemapDefaultColorScheme=`/`AnimRemapUseInvokerFallback=`, Gebäudeslots und `TheaterPalette=`)
 - [Tiled-Animationsabstand und -ausrichtung](phobos-tiled-anim.md) (`Tiled.Interval=`, `Tiled.AlignToCenter=` und der Tiled-`CustomPalette=`-Palettenhook)
 - [Transparenz getarnter Anhänge und Keyframes](phobos-cloaked-translucency.md) (`Translucency.Cloaked=`, Keyframes für `Translucency`/`Translucency.Cloaked`, verzögerte `Absolute=`-Auflösung, Gebäudeslot-Frames und Interpolation)
+- [Ein Ivan im Transporter behält seine Bomben](ares-ivan-bomb-abductor.md) (wer einsteigt, bekommt die Abschüsse weiter gutgeschrieben; kein Schlüssel)
 
 <a id="reference-only"></a>
 ## Nur zur Referenz

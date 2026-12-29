@@ -434,6 +434,68 @@ fn fix_original_bugs_naval_targeting_six_refuses_the_water_surface() {
     npatch_naval_targeting_six_refuses_the_water_surface_with(false, true);
 }
 
+/// A Flak Track on a high bridge, ordered to shoot down an airship that hangs
+/// over the same bridge.
+#[test]
+fn a_flak_track_on_a_bridge_shoots_an_airship_over_it_with_phobos() {
+    for phobos in [false, true] {
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos={phobos}\n[VehicleTypes]\n0=HTK\n1=ZEP\n\
+             [HTK]\nStrength=180\nArmor=heavy\nSpeed=8\nSight=8\nPrimary=FlakGun\nTurret=yes\nROT=10\n\
+             Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+             [ZEP]\nStrength=2000\nArmor=heavy\nSpeed=5\nSight=8\nBalloonHover=yes\n\
+             JumpJet=yes\nJumpjetHeight=1500\nJumpjetClimb=20\n\
+             Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\nMovementZone=Fly\n\
+             [FlakGun]\nDamage=50\nROF=30\nRange=10\nSpeed=100\nProjectile=Flak\nWarhead=AP\n\
+             [Flak]\nInviso=yes\nAA=yes\nAG=yes\n\
+             [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+        )))
+        .expect("bridge anti-air rules");
+        assert_eq!(rules.phobos(), phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6FCBE6);
+        let mut terrain = sim.map.resolved_terrain.take().unwrap();
+        for x in 6..=14 {
+            let cell = terrain.cell_mut_for_test(x, 10).unwrap();
+            cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+            cell.has_bridge_deck = true;
+            cell.bridge_deck_level = 4;
+        }
+        sim.install_resolved_terrain_for_new_map(terrain);
+        let flak = sim
+            .spawn_object_at_height("HTK", "Americans", 8, 10, 64, 4, &rules)
+            .expect("Flak Track");
+        sim.substrate
+            .entities
+            .status_mut_for_test(flak)
+            .unwrap()
+            .set_on_bridge_for_test(true);
+        let airship = sim
+            .spawn_object_at_height("ZEP", "Russians", 12, 10, 0, 14, &rules)
+            .expect("airship");
+        crate::sim::arena_fixture::discover(&mut sim, airship);
+        assert!(!sim.substrate.entities.status(airship).unwrap().on_bridge());
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: flak,
+                target_id: airship,
+            },
+            Some(&rules),
+        ));
+        let mut fired = false;
+        for _ in 0..200 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            fired |= sim
+                .fire_events
+                .iter()
+                .any(|event| event.attacker_id == flak);
+        }
+        assert_eq!(fired, phobos, "Phobos {phobos}");
+        assert!(sim.substrate.entities.status(flak).unwrap().on_bridge());
+    }
+}
+
 /// NPATCH #2963: a crash-latched aircraft is no firer and no target. Native
 /// T19 tests only `+0x8D` (falling), and the native target gates test
 /// `in_limbo`, not the crash latch the wreck keeps until impact.

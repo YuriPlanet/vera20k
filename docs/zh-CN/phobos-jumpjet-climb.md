@@ -71,6 +71,13 @@ techno 加 85 leptons，若该格含桥再相加 `CellClass::BridgeHeight`。对
 `CellClass::GetGroundHeight`，而不是建筑顶。单位于是穿过建筑上层而不是从
 上方飞过，可能看起来像穿模。
 
+## 首次起飞
+
+Phobos 开启时，Jumpjet 进入地图会把车身当前朝向交给飞行朝向（`0x007ECDB8`），
+因此按这个方向起飞。原版的飞行朝向一律从正东开始，首次起飞时车身会转向正东。
+兵营出来的飞行步兵，以及地图上朝其他方向放置的 Jumpjet 能看出差别；战车工厂的
+单位出厂时本来就朝正东。
+
 ## 坠毁旋转与图层
 
 `JumpjetRotateOnCrash=yes` 是原版行为：State 5 每帧给动画朝向加 `0x2D00`。
@@ -94,6 +101,9 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 构造器自身值。`Crash` 和 `NoWobbles` 是原版从未在此读取的新标签，
 `RotateOnCrash` 和 `AllowLayerDeviation` 则供给两个类型标志。
 
+Phobos 开启时，受 EMP 影响或因缺少供能建筑而停机的 Jumpjet 不再上下浮动，
+等同于 `JumpjetNoWobbles=yes`（`0x0054D208`）。
+
 只有游戏的 Phobos 开关打开时，该段才作为类型默认值。开关关闭时，gamemd 的
 构造器种子继续生效；修改过的 `[JumpjetControls]` 只影响原版单独读取的
 `CruiseHeight` 显示阈值。
@@ -113,6 +123,11 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 `State != Cruising` 时转 locomotor；处于 `Ground` 时还会设置 `PrimaryFacing`。
 无炮塔普通单位分支只在静止且无目的地时写 `PrimaryFacing` 和
 `SecondaryFacing`。处于 `Cruising` 的无炮塔 Jumpjet 不写任何朝向。
+
+Phobos 开启时，没有目标的 Jumpjet 无论飞行还是悬停，炮塔都回到车身方向
+（`0x00736BA3`）。
+原版让炮塔指向移动目的地，而悬停时目的地仍然保留；单位已在目的格时，这个方向是
+正东。
 
 ## VERA20K 中的归属
 

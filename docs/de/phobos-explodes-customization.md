@@ -50,6 +50,12 @@ Typs überschreibt den globalen. Bei ausgeschaltetem Phobos-Schalter lesen die
 beiden Zugriffsfunktionen die Schlüssel nicht, und der unveränderte
 Standard-Tod läuft.
 
+Mit aktivem Phobos detoniert eine Todeswaffe außerdem am Ort ihres Besitzers
+(`0x0070D77F`): Die Animation richtet sich nach dem Gelände dort, ein ins Wasser
+stürzendes Flugzeug nutzt also `SplashList=` des Gefechtskopfs, und Splitter
+starten von dort. Das Original bewegt das Geschoss der Todeswaffe nie vom
+Kartenursprung weg und liest dort Gelände und Startpunkt der Splitter.
+
 ## Native Stellen
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` bei `0x702603`

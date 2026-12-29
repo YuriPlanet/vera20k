@@ -35,7 +35,9 @@ ab, während das Flugzeug weiter kreist.
 
 - **Wegpunkte und Wasserziele.** Der Planer akzeptiert Wegpunkte, und die
   Landezonenprüfung verwendet `SpeedType=`/`MovementZone=` des Flugzeugs statt
-  `Track`/`Normal`, sodass ein Winged-Flugzeug ein Wasserziel behalten kann.
+  `Track`/`Normal`, sodass ein Winged-Flugzeug ein Wasser- oder Baumziel
+  behalten kann. Wie in Phobos genügt dafür eingeschaltetes Phobos, dieser
+  Schalter ist nicht nötig.
 - **Guard / Area Guard.** `[G]` und `[Ctrl]+[Alt]` suchen um die aktuelle
   Position und kehren sofort zurück, wenn das Ziel zerstört ist oder die
   Munition ausgeht. Guard legt das Ziel in `ArchiveTarget`; Area Guard kreist
@@ -84,7 +86,8 @@ ab, während das Flugzeug weiter kreist.
   Zugriffe.
 - `sim/world/planning.rs` — Wegpunkt-Zulassung, Schleifenstopp bei leerer
   Munition, `Simulation::try_next_planning_node`.
-- `sim/world/fly_landing.rs` — eigener SpeedType / eigene MovementZone.
+- `sim/world/fly_landing.rs` — eigener SpeedType / eigene MovementZone,
+  für jedes Flugzeug, solange Phobos eingeschaltet ist.
 - `sim/world/aircraft_move.rs`, `sim/aircraft/move_mission.rs` — SmoothMoving.
 - `sim/aircraft/guard_mission.rs`,
   `sim/world/techno_ai/aircraft_guard.rs` — Guard / Area Guard und seitliches

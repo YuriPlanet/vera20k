@@ -703,7 +703,6 @@ pub(super) struct ClientOrdering {
     // own source are that one's, and they set the counter instead of being
     // receipts of what this process sent.
     pub(super) restoring: bool,
-    pub(super) leave: Option<(u64, Vec<u8>)>,
     // Path measurement carried across hop renewals (spec §4.7).
     pub(super) link: crate::link::ClientLink,
 }
@@ -718,7 +717,6 @@ impl ClientOrdering {
             next_batch: 1,
             accepted_through: 0,
             restoring: false,
-            leave: None,
             link: crate::link::ClientLink::new(certificate.tick_hz),
         }
     }
@@ -757,6 +755,7 @@ impl ClientSession {
             return Err(RelayError::Authentication);
         }
         self.ordering = previous.ordering.take();
+        self.leave = previous.leave.take();
         let previous_received = previous.hop_received();
         if let Some(ordering) = self.ordering.as_mut() {
             ordering.link.earlier_hops_received += previous_received;
@@ -927,26 +926,28 @@ impl ClientSession {
         self.encode(CONTROL, &payload, out)
     }
 
+    /// Needs only the hop's session: a player whose match cannot start leaves
+    /// before its first Ready.
     pub(super) fn leave_ordering(&mut self, out: &mut Vec<u8>) -> Result<(), RelayError> {
-        let Some(ordering) = self.ordering.as_ref() else {
-            return Err(RelayError::Unregistered);
-        };
-        if let Some((_, bytes)) = &ordering.leave {
+        if let Some((_, bytes)) = &self.leave {
             out.clone_from(bytes);
             return Ok(());
         }
         // Only this irreversible capability can be sent after readiness or
         // ticket expiry. Cache exact bytes for idempotent terminal retries.
         self.encode(CONTROL, &[LEAVE_REQUEST], out)?;
-        self.ordering
-            .as_mut()
-            .ok_or(RelayError::Unregistered)?
-            .leave = Some((self.sent, out.clone()));
+        self.leave = Some((self.sent, out.clone()));
         Ok(())
     }
 
     pub fn ordering_is_configured(&self) -> bool {
         self.ordering.is_some()
+    }
+
+    /// Whether the relay let this hop in, so that it has a place to leave.
+    /// It stays so while an answer is awaited (`is_ready` does not).
+    pub fn is_admitted(&self) -> bool {
+        self.session.is_some()
     }
 
     /// The last of this source's batches the relay has accepted, from its
@@ -960,12 +961,9 @@ impl ClientSession {
     }
 
     pub(super) fn accepts_ordering_leave_ack(&self, sequence: u64) -> bool {
-        self.ordering.as_ref().is_some_and(|ordering| {
-            ordering
-                .leave
-                .as_ref()
-                .is_some_and(|(sent, _)| *sent == sequence)
-        })
+        self.leave
+            .as_ref()
+            .is_some_and(|(sent, _)| *sent == sequence)
     }
 
     pub(super) fn receive_ordering(&mut self, payload: &[u8]) -> Result<OrderEvent, RelayError> {
