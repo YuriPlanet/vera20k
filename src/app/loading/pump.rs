@@ -18,6 +18,8 @@ pub(crate) use super::progress_state::{
 };
 use super::render;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::lan_service::LanService;
+use crate::app::match_runtime::session::MatchSession;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use screen::{CampaignButton, LoadingScreen};
 
@@ -41,7 +43,7 @@ use crate::app::loading::composition::{
 };
 use crate::app::loading::fresh_scenario::FreshScenarioLoadContextDescriptor;
 use crate::app::loading::init::{self, MapLoadInitial, MapLoadResult};
-use crate::app::loading::part::{InPart, LoadPart, failure_code};
+use crate::app::loading::part::{InPart, LoadPart, failed_part, failure_code};
 use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 use crate::app::match_bootstrap::{LoadingStartup, PreparedMatchStartup};
 use crate::app::match_runtime::network_quality::{GRAPHICS_LOST, NetworkQualityReport};
@@ -1114,7 +1116,7 @@ pub(crate) fn network_loading_active(screen: &GameScreen, loading: &LoadingScree
 
 /// UDP Departure or a definitive HTTPS start/channel/session rejection uses the
 /// same failed-load retirement, asset return and shell reentry as loader errors.
-/// `failed` names what failed on this side, if anything did.
+/// `failed` is what the lobby hears of it, if anything.
 pub(crate) fn cancel_network_loading(
     state: &mut AppState,
     text: &str,
@@ -1127,11 +1129,31 @@ pub(crate) fn cancel_network_loading(
     if let Some(part) = failed {
         error = part.failed(error);
     }
-    // No box: the lobby line below is this cancellation's message.
+    // No box: what follows is this cancellation's message.
     fail_loading_with(state, LoadingFailurePolicy::RetryNetworkShell, error, false);
+    if state.external_launch.is_external() {
+        // A launcher shows why a launch failed, but a start that another
+        // player ended is no failed launch (`record_failed_load`). Its player
+        // reads why here before the game closes
+        // (`shell_wol_driver::live_service`).
+        if failed == Some(LoadPart::Players) {
+            crate::app::shell_main_menu::open_shell_notice(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                text.to_owned(),
+            );
+        }
+        return true;
+    }
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
-    if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
+    if !state.shell_layout.native_controls() {
         let session_mode = state.match_state.session_mode();
         let mut targets = state.frontend.chat_targets();
         crate::app::shell_lan::append_chat(
@@ -3602,26 +3624,54 @@ pub(crate) fn report_graphics_lost(
     }
 }
 
-/// Tell the lobby, with this match's `finish`, why it did not begin here.
-pub(crate) fn report_failed_start(
-    lan_service: Option<&crate::app::lan_service::LanService>,
+/// A network match does not begin here: tell the lobby why, with this match's
+/// `finish`, and leave the other players' start.
+pub(crate) fn give_up_start(
+    gpu_lost: bool,
+    lan_service: Option<&mut LanService>,
+    session: &MatchSession,
     wol: Option<&mut crate::app::shell_wol::WolVisit>,
     err: &anyhow::Error,
 ) {
     let policy = LoadingFailurePolicy::RetryNetworkShell;
-    report_failed_load(lan_service, wol, policy, err, true);
+    give_up_load(gpu_lost, lan_service, session, wol, policy, err, true);
 }
 
-fn report_failed_load(
-    lan_service: Option<&crate::app::lan_service::LanService>,
+fn give_up_load(
+    gpu_lost: bool,
+    lan_service: Option<&mut LanService>,
+    session: &MatchSession,
     wol: Option<&mut crate::app::shell_wol::WolVisit>,
     policy: LoadingFailurePolicy,
     err: &anyhow::Error,
     notify: bool,
 ) {
-    let returning = crate::app::lan_service::online_restore(lan_service);
+    let returning = crate::app::lan_service::online_restore(lan_service.as_deref());
     if let Some(report) = failed_load_report(policy, err, notify, returning) {
         crate::app::shell_wol::keep_network_report(wol, &report);
+    }
+    // The other players must not wait for a game that is no longer coming.
+    // One whose graphics device is lost closes without a word, as it does
+    // later in a match: its player can come back.
+    if policy == LoadingFailurePolicy::RetryNetworkShell && !gpu_lost {
+        crate::app::lan_service::leave_failed_start(lan_service, session);
+    }
+}
+
+/// What a load that failed with `err` leaves as the match's result. After a
+/// start that another player ended it is the one the relay's own cancellation
+/// leaves: this player neither won nor gave up, and a launcher hears of no
+/// failed launch. Any other failure is the launch's own.
+fn record_failed_load(
+    launch: &mut crate::app::external_launch::ExternalLaunch,
+    err: &anyhow::Error,
+    failure: impl FnOnce() -> String,
+) {
+    use crate::app::external_launch::ExternalMatchResult;
+    if failed_part(err) == Some(LoadPart::Players) {
+        launch.record_result(|| Some((ExternalMatchResult::Disconnected, None)));
+    } else if launch.is_external() {
+        launch.replace_failure(failure());
     }
 }
 
@@ -3636,8 +3686,10 @@ fn fail_loading_with(
     notify: bool,
 ) {
     log::warn!("Could not load map: {err:#}");
-    report_failed_load(
-        state.match_state.lan_service.as_ref(),
+    give_up_load(
+        state.renderer.gpu.device_lost().is_some(),
+        state.match_state.lan_service.as_mut(),
+        &state.match_state.session,
         state.frontend.wol.as_mut(),
         policy,
         &err,
@@ -3689,13 +3741,13 @@ fn fail_loading_with(
     if is_replay_load {
         state.process_assets.use_own_personal_rules();
     }
+    record_failed_load(&mut state.external_launch, &err, || {
+        campaign_notice.map_or_else(
+            || format!("Spawn map loading failed: {err:#}"),
+            crate::i18n::tr,
+        )
+    });
     if state.external_launch.is_external() {
-        state
-            .external_launch
-            .replace_failure(campaign_notice.map_or_else(
-                || format!("Spawn map loading failed: {err:#}"),
-                crate::i18n::tr,
-            ));
         crate::app::App::return_to_main_menu(state);
         return;
     }
