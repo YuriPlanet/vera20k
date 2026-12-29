@@ -1470,6 +1470,11 @@ impl ScenarioSession {
         matches!(self.game_mode, ScenarioGameMode::Skirmish)
     }
 
+    /// A local network room's match.
+    pub const fn is_lan_match(&self) -> bool {
+        matches!(self.game_mode, ScenarioGameMode::Lan)
+    }
+
     /// A match between lobby seats, offline or over a network. Campaign
     /// missions keep their triggers and teams outside an action recording.
     pub const fn is_battle(&self) -> bool {
@@ -2562,6 +2567,19 @@ impl ScenarioSession {
     /// Scenario+34A8, which the Firestorm ice chain's Grow and Solidify read.
     pub const fn ice_growth_enabled(&self) -> bool {
         self.ice_growth != 0
+    }
+
+    /// Weak patches belong to the map. Its size and first start survive
+    /// player loads even when the process replaces the random seed.
+    pub fn ice_layout_seed(&self) -> u32 {
+        let size = (u32::from(self.map_width) << 16) | u32::from(self.map_height);
+        let (x, y) = self
+            .mp_start_waypoints
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_default();
+        size.rotate_left(7) ^ (u32::from(x) << 16) ^ u32::from(y)
     }
 
     /// Execute97@6DD8EE and its shared6E3B20 entry: ignore all operands.

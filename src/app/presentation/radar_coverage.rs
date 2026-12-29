@@ -566,7 +566,7 @@ impl RadarCoverage {
         let airborne = |record: &ObjectRecord| {
             has_arrays
                 && !record.crashing
-                && record.category() != EntityCategory::Structure
+                && !record.category().is_structure()
                 && record.high_flying
         };
         for record in inputs.frame.objects() {
@@ -632,7 +632,7 @@ impl RadarCoverage {
             use crate::rules::locomotor_type::LocomotorKind;
             let lock = locks.get(&id).copied();
             let search = !air_receivers.is_empty()
-                && (record.category() == EntityCategory::Aircraft
+                && (record.category().is_aircraft()
                     || matches!(
                         record.locomotor,
                         Some(LocomotorKind::Fly | LocomotorKind::Jumpjet | LocomotorKind::Rocket)
@@ -907,6 +907,7 @@ impl RadarCoverage {
             focus.selected_id?;
             let source = focus.radar.source;
             let air_only = self.air_only();
+            let axis = source.sector.map_or([0.; 2], |sector| sector.axis());
             let cycles = if source.sector.is_some() && !air_only {
                 ARRAY_PULSE_CYCLES
             } else {
@@ -916,7 +917,8 @@ impl RadarCoverage {
                 air_beams: self.air_beams,
                 air_only,
                 center: source.emitter.center,
-                axis: source.sector.map_or([0.; 2], |sector| sector.axis()),
+                axis,
+                ground_axis: source.drawn_bearing.map_or(axis, steering::bearing_axis),
                 half_angle: source.sector.map_or(0., |sector| sector.half_angle()),
                 sweep_radius: self.sweep.radius_at(source.reach()),
                 pulse_phase: (self.now / PULSE_SECONDS % cycles) as f32,

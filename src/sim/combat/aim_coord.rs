@@ -1,13 +1,12 @@
 //! Read-only target aim shared by FireAt and selected attack-line drawing.
 
 use super::TargetKind;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
-use crate::sim::movement::{ground_pose, motion_query, owner_current_speed};
+use crate::sim::movement::{ground_pose, motion_query, target_lead_speed};
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::projectile::launch::{LaunchSpeedProjectile, lead_aim, weapon_launch_speed};
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -77,15 +76,14 @@ pub fn led_target_coordinate(
     let Some((target_slot, target)) = entities.get_in_hot_slot(target_id) else {
         return target_coord;
     };
-    if target.category() != EntityCategory::Unit || motion_query::is_moving(target) != Some(true) {
+    if !target.category().is_unit() || motion_query::is_moving(target) != Some(true) {
         return target_coord;
     }
 
     // 70BD44..70BD74 samples the live Foot getter, Object::Distance, then
     // GetCurrentWeapon.
     let target_type = interner.object_type(target.type_ref(), rules);
-    let target_speed =
-        owner_current_speed(target, target_type, rules.general.veteran_speed, houses);
+    let target_speed = target_lead_speed(target, target_type, rules.general.veteran_speed, houses);
     let (firer, firer_status) = entities
         .get_with_status(firer_id)
         .unwrap_or_else(|| panic!("70BCB0 firer {firer_id} must remain live during its query"));

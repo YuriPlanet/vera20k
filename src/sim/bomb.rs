@@ -80,7 +80,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -546,7 +545,7 @@ pub(crate) fn bomb_attach(
     let Some((planter_entity, _)) = live(planter) else {
         return;
     };
-    if !ares && planter_entity.category() != EntityCategory::Infantry {
+    if !ares && !planter_entity.category().is_infantry() {
         return;
     }
     let planter_house = planter_entity.owner();
@@ -980,10 +979,27 @@ impl Simulation {
             session.binary_frame(),
             bomb.planter(),
         );
-        let bridge_hut = entity.category() == EntityCategory::Structure
+        let bridge_hut = entity.category().is_structure()
             && interner
                 .object_type(entity.type_ref(), rules)
                 .is_some_and(|object| object.bridge_repair_hut);
+        let location = object_location(entity, status.on_bridge(), resolved_terrain.as_ref());
+        Some(Self::bomb_blast_at(
+            interner,
+            rules,
+            &bomb,
+            ProjectileCoord::new(location.x, location.y, location.z),
+            bridge_hut,
+        ))
+    }
+
+    fn bomb_blast_at(
+        interner: &StringInterner,
+        rules: &RuleSet,
+        bomb: &Bomb,
+        location: ProjectileCoord,
+        bridge_hut: bool,
+    ) -> BombBlast {
         // Ares BombClass_Detonate1/2/3 (10056770, 100567F0, 10056870; hooks
         // 0x438799, 0x438843, 0x438879): the weapon's damage and warhead
         // over the Rules ones, and `IvanBomb.DestroysBridges=no` skips the
@@ -1005,16 +1021,15 @@ impl Simulation {
                 bridge_hut,
             )
         };
-        let location = object_location(entity, status.on_bridge(), resolved_terrain.as_ref());
-        Some(BombBlast {
+        BombBlast {
             source: bomb
                 .planter()
                 .unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-            location: ProjectileCoord::new(location.x, location.y, location.z),
+            location,
             bridge_hut,
             damage,
             warhead,
-        })
+        }
     }
 
     /// The fuse check in `TechnoClass::AI_Update` (`0x006FA6F5..0x006FA717`),
@@ -1064,6 +1079,16 @@ impl Simulation {
             carrier,
             rules,
         )
+    }
+
+    /// Run one invocation of the actual attachment sight sampler, without
+    /// advancing unrelated systems. Used by host observation fixtures only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sample_bomb_sight_for_test(&mut self, rules: &RuleSet) {
+        Self::bomb_list_update(
+            &self.interner, &mut self.substrate, &self.houses,
+            &self.map.resolved_terrain, &mut self.bombs, &mut self.sound_events, rules,
+        );
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1147,11 +1172,39 @@ impl Simulation {
         ) else {
             return false;
         };
+        self.explode_bomb(blast, Some(carrier), rules, overlay_registry, frame_effects)
+            .unwrap_or(false)
+    }
+
+    /// None means the rules gave this bomb no blast warhead. A real
+    /// blast may open the ice even when it changed no bridge.
+    pub(crate) fn detonate_ice_charge(
+        &mut self,
+        bomb: &Bomb,
+        location: ProjectileCoord,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> Option<bool> {
+        let blast = Self::bomb_blast_at(&self.interner, rules, bomb, location, false);
+        self.explode_bomb(blast, None, rules, overlay_registry, effects)
+    }
+
+    fn explode_bomb(
+        &mut self,
+        blast: BombBlast,
+        carrier: Option<u64>,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Option<bool> {
         let Some(warhead) = blast.warhead(rules) else {
-            self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
-                owner: ticking_sound_owner(carrier),
-            });
-            return false;
+            if let Some(carrier) = carrier {
+                self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
+                    owner: ticking_sound_owner(carrier),
+                });
+            }
+            return None;
         };
         let origin = blast.origin(&mut self.interner, warhead);
         let receipt = apply_area_damage(
@@ -1165,15 +1218,15 @@ impl Simulation {
             origin,
             frame_effects,
         );
-        receipt.bridge_state_changed
-            | self.bomb_blast_tail(
-                &blast,
-                carrier,
-                warhead,
-                rules,
-                receipt.crit_active,
-                frame_effects,
-            )
+        let bridge_changed = self.bomb_blast_tail(
+            &blast,
+            carrier,
+            warhead,
+            rules,
+            receipt.crit_active,
+            frame_effects,
+        );
+        Some(receipt.bridge_state_changed | bridge_changed)
     }
 
     /// A dying carrier's bomb (`TechnoClass::ReceiveDamage` `0x0070267F`,
@@ -1218,8 +1271,14 @@ impl Simulation {
             None,
             pings,
         );
-        effects.bridge_state_changed |=
-            self.bomb_blast_tail(&blast, carrier, warhead, rules, crit_active, run.effects());
+        effects.bridge_state_changed |= self.bomb_blast_tail(
+            &blast,
+            Some(carrier),
+            warhead,
+            rules,
+            crit_active,
+            run.effects(),
+        );
         Some(effects)
     }
 
@@ -1232,7 +1291,7 @@ impl Simulation {
     fn bomb_blast_tail(
         &mut self,
         blast: &BombBlast,
-        carrier: u64,
+        carrier: Option<u64>,
         warhead: &WarheadType,
         rules: &RuleSet,
         crit_active: bool,
@@ -1293,9 +1352,11 @@ impl Simulation {
         } else {
             false
         };
-        self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
-            owner: ticking_sound_owner(carrier),
-        });
+        if let Some(carrier) = carrier {
+            self.sound_events.emit(SimSoundEvent::ObjectSoundDetached {
+                owner: ticking_sound_owner(carrier),
+            });
+        }
         bridge_changed
     }
 }

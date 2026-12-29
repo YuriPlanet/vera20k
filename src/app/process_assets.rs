@@ -433,6 +433,16 @@ impl ProcessAssets {
         };
         self.map_additions
             .get_or_init(|| {
+                if let Some(manifest) =
+                    crate::util::multi_mod_manifest::MapAdditionsManifest::read_from_mod_dir(dir)?
+                    && !manifest.files.is_empty()
+                {
+                    return crate::app::mod_additions::MapAdditions::read_explicit(
+                        dir,
+                        &manifest.files,
+                    )
+                    .map(|additions| additions.map(std::sync::Arc::new));
+                }
                 let mut names = Vec::from(assets.ini_roots().files().map(str::to_owned));
                 names.extend(crate::map::theater::theater_ini_names(assets));
                 crate::app::mod_additions::MapAdditions::read(dir, &names)
@@ -522,6 +532,15 @@ impl ProcessAssets {
         self.personal_rules.set_unit_rebalance(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_unit_rebalance(on);
+        }
+    }
+
+    /// The skirmish Game Options' Dropships box: the next offline scenario's
+    /// rules read it.
+    pub fn set_dropship_loadout(&mut self, on: bool) {
+        self.personal_rules.set_dropship_loadout(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_dropship_loadout(on);
         }
     }
 
@@ -863,8 +882,8 @@ impl ProcessAssets {
         self.campaigns.as_ref()
     }
 
-    /// The media choice startup resolved: New Mod opens the game folder again
-    /// with it (`App::make_new_mod`).
+    /// The media choice startup resolved: a new mod opens the game folder
+    /// again with it (`shell_mods::make_new_mod`).
     pub fn media_archive_mode(&self) -> MediaArchiveMode {
         self.media_archive_mode
     }
@@ -1280,6 +1299,7 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
             unit_rebalance: rules.personal_rules().unit_rebalance(),
+            dropship_loadout: rules.personal_rules().dropship_loadout(),
             retail_pathfinding: rules.personal_rules().retail_pathfinding(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
             production_queue_limit: rules.personal_rules().production_queue_limit(),

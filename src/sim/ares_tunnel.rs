@@ -26,7 +26,6 @@
 //! is dropped from its network (`TunnelData::InvalidatePointer @
 //! 100091E0`).
 
-use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -134,7 +133,7 @@ pub(crate) fn ares_tunnel_type(
     rules: &RuleSet,
 ) -> Option<usize> {
     let entity = entities.get(building)?;
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return None;
     }
     let tunnel = interner
@@ -297,15 +296,13 @@ impl Simulation {
             .map(|(entity, mission)| {
                 entity.set_archive_target(None);
                 mission.clear_ai_counter();
-                if let Some(gattling) = entity.gattling_if_stored_mut() {
-                    gattling.set_value(0);
-                    gattling.set_stage(0);
-                }
                 entity.category()
             })
         else {
             return false;
         };
+        // Value + stage, after the borrow drops (mission clear first).
+        self.substrate.entities.clear_gattling_stage_value(foot);
         if let Some(controller) = self
             .substrate
             .entities
@@ -347,7 +344,7 @@ impl Simulation {
         }
         if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(foot) {
             status.on_bridge_mut().store(false);
-            if category == EntityCategory::Unit {
+            if category.is_unit() {
                 // AbortMotion (vt+0x4C0).
                 entity.navigation.stop_moving();
             }

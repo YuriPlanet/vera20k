@@ -36,21 +36,27 @@
 pub use vera20k_sim_storage::sim::slots::EntitySlot;
 use vera20k_sim_storage::sim::slots::Slots;
 
+mod berserk;
 mod blocker_changes;
 mod classes;
 mod components;
+mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod gattling;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
 mod layout;
+mod low_bridge_tube;
 mod mut_views;
 mod records;
 mod rest;
+mod rocking;
 mod turn;
 mod views;
+mod voxel_recoil;
 mod walks;
 
 pub use walks::DescendingIds;
@@ -67,9 +73,16 @@ pub use rest::{RestDecision, RestState};
 pub use views::ChecksumColumns;
 
 use crate::map::entities::EntityCategory;
+use crate::sim::anim_class::damage_fire_state::DamageFires;
+use crate::sim::combat::BerserkState;
+use crate::sim::combat::gattling_state::GattlingState;
+use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::state::LowBridgeTubeMovementState;
+use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
+use crate::util::sparse::Sparse;
 
 pub use crate::sim::authority_tokens::{
     AirMembershipAuthority, AnimHolderAuthority, OwnerChangeAuthority, UnreadNamesAuthority,
@@ -146,6 +159,34 @@ struct Columns {
     /// Dense slot-indexed SoA hot per-frame component columns (authoritative,
     /// joined to each actor when saving). Row placement keeps the columns aligned.
     hot: components::HotComponents,
+    /// Damage-fire transition cache and animation slots, slot-aligned with
+    /// `slots.ids()`. An absent row reads as the default; `insert` stores
+    /// `Sparse::EMPTY` and a load transfers the wire's value by move.
+    damage_fires: Vec<Sparse<DamageFires>>,
+    /// Voxel turret/barrel recoil, slot-aligned with `slots.ids()`.
+    /// `Some` only for types enabling `TurretRecoil` at construction; the
+    /// payload is boxed so ordinary actors carry only the 8-byte pointer.
+    voxel_recoil: Vec<Option<Box<VoxelRecoil>>>,
+    /// Body rocking, slot-aligned with `slots.ids()`. `None` until a
+    /// producer's first write materialises a `Box`; `Some(default)` is a
+    /// real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    rocking: Vec<Option<Box<RockingState>>>,
+    /// Berserk status and countdown, slot-aligned with `slots.ids()`. A
+    /// dense value column: `CALM` is a real value, and an inactive state
+    /// with a nonzero timer is distinct from `CALM`. `insert` installs
+    /// `CALM` and a load transfers the wire's value by move.
+    berserk: Vec<BerserkState>,
+    /// Low-bridge tube transit, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even `cursor: 0`) is a real saved/hash state, distinct
+    /// from `None`. `insert` installs `None` and a load transfers the
+    /// wire's value by move.
+    low_bridge_tube_state: Vec<Option<Box<LowBridgeTubeMovementState>>>,
+    /// Gattling wind-up, slot-aligned with `slots.ids()`. An absent row
+    /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
+    /// transfers the wire's value by move.
+    gattling: Vec<Sparse<GattlingState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.
@@ -270,7 +311,7 @@ impl EntityStore {
     #[inline]
     fn note_blocker_source(&mut self, id: u64, slot: usize) {
         self.touched.record_access();
-        if !self.touched.buildings_only || self.cols.classes.live(slot) == EntityCategory::Structure
+        if !self.touched.buildings_only || self.cols.classes.live(slot).is_structure()
         {
             self.touched
                 .blockers

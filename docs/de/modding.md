@@ -83,7 +83,7 @@ Die Vorschau beginnt in der Reihenfolge der Dateinamen, wobei die Groß-/Kleinsc
 
 Sie können einen Mod auch manuell installieren.
 
-1. Erstellen Sie einen Ordner in `Mods` und geben Sie ihm den Namen Ihres Mods, z. B. `Mods/MyMod`. Oder drücken Sie im Mods-Menü auf **Neuer Mod**, um einen mit den Dateien des Originalspiels zu erstellen: siehe [Start a new mod](#start-a-new-mod).
+1. Erstellen Sie einen Ordner in `Mods` und geben Sie ihm den Namen Ihres Mods, z. B. `Mods/MyMod`. Oder drücken Sie im Mods-Menü auf **Mod hinzufügen** und dort auf **Eigene erstellen**, um einen mit den Dateien des Originalspiels zu erstellen: siehe [Start a new mod](#start-a-new-mod).
 2. Legen Sie die Dateien des Mods hinein. Behalten Sie die ursprünglichen Dateinamen bei oder deklarieren Sie andere Namen in [`mod.ini`](#modini).
 3. [Pick the mod](#pick-a-mod).
 
@@ -107,7 +107,7 @@ Es gelten weiterhin die eigenen Bedingungen eines Mods. Einige Autoren erlauben 
 | Nur INI-Dateien, die das Spiel nicht liest, z. B. eine von einem anderen Autor erstellte KI | Fügt sie der Karte jedes Scharmützels und Online-Spiels hinzu. Siehe [Add to every map](#add-to-every-map). |
 | `veraui.ini` | Legt den Match-Bildschirm fest: Auf welcher Kante befinden sich die Seitenleiste und der Befehlsleiste, wo befinden sich die Teile der Seitenleiste, was hat sie und wie groß ist sie? Siehe [interface layout](interface-layout.md). |
 | `mod.ini` | Bietet Anzeigeinformationen, Ressourcendateinamen und Erweiterungsanforderungen. Optional. |
-| `mod-files.txt` | Listet die Dateien des Mods auf, damit Spieler ihre Kopie überprüfen können. Das Spiel schreibt es für Sie: siehe [Check a mod's files](#check-a-mods-files). Optional. |
+| `mod-files.txt` | Listet die Dateien des Mods auf, damit andere erkennen, ob ihre Kopie vollständig ist: siehe [Die Dateiliste eines Mods](#a-mods-file-list). Optional. |
 
 <a id="mods-distributed-in-parts"></a>
 #### Mods in Teilen verteilt
@@ -196,21 +196,21 @@ Ein Schalter hinter dem Programmnamen wählt einen Mod für einen Start aus, ega
 
 #### Einen neuen Mod starten <a id="start-a-new-mod"></a>
 
-Drücken Sie im Mods-Menü auf **Neuer Mod**. Das Spiel erstellt in `Mods` einen Ordner namens `New Mod` (`New Mod 2` und weitere, falls dieser Name verwendet wird) und kopiert diese Dateien aus Ihrem Originalspiel hinein: `rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini` und `thememd.ini`. Es schreibt außerdem ein `mod.ini` und ein `veraui.ini`, wobei jede Zeile auskommentiert ist und von Ihnen eingegeben werden kann: Name und Hersteller des Mods, [match screen layout](interface-layout.md) und ein Beispiel zum Ausprobieren. Die Kopien sind das, was das Spiel ohne Mod spielt. Bis Sie sie ändern, spielt sich der neue Mod wie das Originalspiel.
+Drücken Sie im Mods-Menü auf **Mod hinzufügen** und dort auf **Eigene erstellen**. Ist in der Liste ein Mod ausgewählt, wählen Sie zuerst **Neue Mod**. Das Spiel erstellt in `Mods` einen Ordner namens `New Mod` (`New Mod 2` und weitere, falls dieser Name verwendet wird) und kopiert diese Dateien aus Ihrem Originalspiel hinein: `rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini` und `thememd.ini`. Es schreibt außerdem ein `mod.ini` und ein `veraui.ini`, wobei jede Zeile auskommentiert ist und von Ihnen eingegeben werden kann: Name und Hersteller des Mods, [match screen layout](interface-layout.md) und ein Beispiel zum Ausprobieren. Die Kopien sind das, was das Spiel ohne Mod spielt. Bis Sie sie ändern, spielt sich der neue Mod wie das Originalspiel.
 
 1. Klicken Sie im daraufhin angezeigten Feld auf **Ordner öffnen** oder auf **Mods-Ordner öffnen**.
 2. Benennen Sie den Ordner bei Bedarf um und ändern Sie die Dateien.
 3. [Pick the mod](#pick-a-mod).
 
-Um von vorne zu beginnen, löschen Sie den Ordner und drücken Sie erneut **Neuer Mod**. Der neue Mod schreibt niemals in einen Ordner, der bereits vorhanden ist, und Ihr ursprüngliches Spiel wird nicht verändert.
+Um von vorne zu beginnen, löschen Sie den Ordner und drücken Sie erneut **Eigene erstellen**. Das Spiel schreibt dabei niemals in einen Ordner, der bereits vorhanden ist, und Ihr ursprüngliches Spiel wird nicht verändert.
 
-#### Die Dateien eines Mods überprüfen <a id="check-a-mods-files"></a>
+#### Die Dateiliste eines Mods <a id="a-mods-file-list"></a>
 
-Wählen Sie im Mods-Menü einen Mod aus und klicken Sie auf **Dateien prüfen**. Das Spiel liest jede Datei im Mod-Ordner und sagt Ihnen, wie viele es sind und welchen **Code** sie haben, wie zum Beispiel `4F2A-91C3`. Bei einem in Teilen verteilten Mod werden die zusammengestellten Dateien überprüft. Zwei Kopien mit demselben Code enthalten die gleichen verglichenen Datendateien: Der Code lässt weg, was [playing with others](#playing-with-others) auslässt, wie zum Beispiel ein übersetztes `.csf`, obwohl die Liste und die Anzahl jede Datei benennen. Halten Sie auch ihre `mod.ini` Ladedeklarationen synchron; die Anzeigemetadaten können unterschiedlich sein.
+Ein Mod kann eine Liste seiner Dateien enthalten, `mod-files.txt`, damit andere erkennen, ob ihre Kopie vollständig ist. Sie ist optional. VERA20k liest die Liste, schreibt aber keine. Lassen Sie sie von dem Skript erstellen, das Ihren Mod packt ([Beispiel](https://github.com/YuriPlanet/vera20k/blob/main/tools/bullion_vault/package.py)).
 
-Ein Mod kann eine Liste seiner Dateien enthalten, `mod-files.txt`. Bei einem davon sagt Check Files auch, ob es sich bei Ihrer Kopie um den Mod handelt, wie ihn der Hersteller aufgelistet hat. Ist dies nicht der Fall, wird angezeigt, wie viele Dateien geändert wurden, fehlen oder nicht in der Liste enthalten sind. Die Protokolldatei `logs/ra2.log` im VERA20k-Ordner benennt jeden einzelnen. Holen Sie sich den Mod erneut, um Ihre Kopie zu reparieren.
+Die erste Zeile lautet `VERA20K mod files 1`. Jede weitere Zeile steht für eine Datei: `<sha256> <bytes> <path>`, mit `/` zwischen den Ordnern. Lassen Sie `mod.ini`, `veraui.ini`, `veraprofile.json`, `strings.ini`, `strings.<language>.ini`, `mod-files.txt` und `hd_art/` der obersten Ebene weg, ebenso Systemdateien wie `Thumbs.db`. Erstellen Sie die Liste nach jeder Änderung neu oder löschen Sie sie, auch eine, die eine ältere VERA20k-Version geschrieben hat. Sonst meldet das Protokoll Ihre eigenen Änderungen.
 
-Wenn Sie den Mod erstellt haben, klicken Sie in diesem Feld auf **Dateiliste erstellen**, bevor Sie ihn teilen, und auf **Dateiliste aktualisieren**, nachdem Sie den Mod geändert haben. Die Liste enthält eine Zeile für jede Datei: den SHA-256-Wert der Datei, ihre Größe in Bytes und ihren Pfad. `mod.ini`, `veraui.ini` und die Liste selbst sind nicht darin. Bearbeiten Sie es nicht von Hand.
+Öffnet ein Spieler mit dem Mod ein Mehrspielermenü, vergleicht VERA20k seine Kopie mit der Liste. Die Protokolldatei `logs/ra2.log` im VERA20k-Ordner nennt jede geänderte, fehlende oder nicht aufgeführte Datei, und ein Launcher kann dasselbe als `mod_check` anzeigen ([Rules parts](spawn.md#rules-parts)).
 
 Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die Dateien selbst, wie [Playing with others](#playing-with-others) sagt.
 
@@ -238,7 +238,7 @@ Sie müssen nichts in diesen Ordner einfügen. Eine Datei, die Sie dort ablegen,
 
 ### Herausfinden, was geändert werden soll
 
-Mods ändern die Einstellungen in den INI-Dateien des Spiels, also lesen Sie sie zunächst durch. Das meiste, was Sie brauchen, finden Sie in `rulesmd.ini` (Einheiten, Gebäude und Waffen) und `artmd.ini` (wie sie aussehen). [New Mod](#start-a-new-mod) kopiert diese und vier weitere für Sie in einen Mod-Ordner.
+Mods ändern die Einstellungen in den INI-Dateien des Spiels, also lesen Sie sie zunächst durch. Das meiste, was Sie brauchen, finden Sie in `rulesmd.ini` (Einheiten, Gebäude und Waffen) und `artmd.ini` (wie sie aussehen). [Eigene erstellen](#start-a-new-mod) kopiert diese und vier weitere für Sie in einen Mod-Ordner.
 
 Sie sind in den `.mix`-Dateien des Spiels enthalten: `rulesmd.ini` befindet sich normalerweise in `expandmd01.mix` und `artmd.ini` befindet sich in `localmd.mix` innerhalb von `ra2md.mix`. Für andere Dateien:
 
@@ -251,7 +251,7 @@ Kopieren Sie diejenigen, die Sie ändern möchten, in den Ordner Ihres Mods.
 
 ### Eine Einheit ändern
 
-Erstellen Sie einen Mod mit [New Mod](#start-a-new-mod), öffnen Sie dessen `rulesmd.ini` und suchen Sie den Abschnitt der Einheit, z. B. `[E1]` für den GI. Ändern Sie die gewünschten Schlüssel und lassen Sie den Rest unverändert. Dadurch wird der GI günstiger und robuster:
+Erstellen Sie einen Mod mit [Eigene erstellen](#start-a-new-mod), öffnen Sie dessen `rulesmd.ini` und suchen Sie den Abschnitt der Einheit, z. B. `[E1]` für den GI. Ändern Sie die gewünschten Schlüssel und lassen Sie den Rest unverändert. Dadurch wird der GI günstiger und robuster:
 
 ```ini
 [E1]
@@ -311,7 +311,7 @@ Quick Match bringt Sie mit jemandem zusammen, der die gleiche VERA20k-Version ve
 
 - Geben Sie den Leuten den Ordner Ihres Mods, der nur die Dateien enthält, die Sie erstellt oder geändert haben. Sie legen es in ihrem eigenen `Mods`-Ordner ab und wählen es im Mods-Menü aus.
 - Sagen Sie in `mod.ini`s `Terms=`, was andere mit Ihrer Arbeit machen dürfen. Das Mods-Menü zeigt es.
-- Erstellen Sie zunächst eine Dateiliste ([Check a mod's files](#check-a-mods-files)), damit die Benutzer überprüfen können, ob ihre Kopie vollständig ist.
+- Wenn Sie möchten, legen Sie eine [Dateiliste](#a-mods-file-list) bei, damit andere erkennen, ob ihre Kopie vollständig ist.
 - Jeder braucht sein eigenes Exemplar des Spiels. Teilen Sie VERA20k nicht zusammen mit den Spieldateien.
 - Wenn Sie ein geändertes VERA20k-Programm teilen, müssen Sie auch seinen Quellcode teilen und ihm Ihren eigenen Namen geben. Siehe [legal notice](../../LEGAL.md).
 

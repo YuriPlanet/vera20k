@@ -63,6 +63,8 @@ pub enum AdmittedSnapshotCheckError {
 /// Structural failures found before a deserialized simulation is admitted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotRestoreError {
+    #[error("invalid match cheat in saved world: {0}")]
+    InvalidMatchCheat(String),
     #[error("a Wasm extension module in the save cannot run: {0}")]
     ExtModule(String),
     #[error(transparent)]
@@ -426,7 +428,7 @@ impl Simulation {
             .entities
             .iter_sorted()
             .find(|(_, entity)| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
+                entity.category().is_structure()
             })
             .map(|(id, _)| id)
             .expect("simulation has a structure");

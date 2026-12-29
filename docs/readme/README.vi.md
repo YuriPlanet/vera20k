@@ -128,7 +128,7 @@ Mặc định, VERA20K dùng luật chơi của bản Yuri's Revenge gốc. Tron
 âm thanh, đồ họa và cách điều khiển hoặc bật các tính năng của VERA. Trò chơi lưu các tùy chọn
 trong `VERA.INI`. Các tùy chọn riêng của VERA nằm trong mục `[VERA]`.
 
-- **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, còn **New Mod** bắt đầu một mod của riêng bạn. Mỗi mod có thư mục riêng trong `Mods`.
+- **Mod:** trong **Options → Mods**, **Add Mod** cài một mod bạn đã tải về, hoặc bắt đầu một mod của riêng bạn bằng **Make Your Own**. Mỗi mod có thư mục riêng trong `Mods`.
 - **Bản đồ:** đặt tệp `.map`, `.mpr` hoặc `.yrm` vào `Maps` để chơi trong Skirmish. Bản đồ bạn tải về khi chơi trực tuyến cũng được lưu ở đó.
 - **Nhạc:** đặt tệp WAV hoặc AUD vào `musics` và thêm tệp `music.ini` vào đó với `enable=yes` trong mục `[Music]`. Nhạc của bạn sẽ phát trong trận cùng với nhạc của trò chơi; với `ExclusiveMode=yes`, chỉ nhạc của bạn được phát.
 - **Đồ họa HD:** [gói đồ họa HD](../en/hd-art.md) được cài và chọn giống như một mod. Sau đó bật **HD art** trong **Options**.

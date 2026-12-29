@@ -149,11 +149,16 @@ fn fixture(input: &Value) -> (Simulation, RuleSet) {
     (sim, rules)
 }
 
-/// Dispatches every aircraft once; a strike fires inside its dispatch.
-/// Returns the FireAt events the strikes emitted.
+/// Dispatches aircraft 1 once; a strike fires inside its dispatch.
+/// Returns the FireAt events the strike emitted.
 fn dispatch(sim: &mut Simulation, rules: &RuleSet) -> Vec<SimFireEvent> {
     let before = sim.fire_events.len();
-    crate::sim::aircraft::tick_aircraft_missions(sim, rules);
+    crate::sim::aircraft::dispatch_mission(
+        sim,
+        1,
+        rules,
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
     let mut events = sim.fire_events.take_for_test();
     let fired = events.split_off(before);
     sim.fire_events.emit_all(events);
@@ -280,7 +285,12 @@ fn aircraft_release_snapshot_retains_burst_pending_and_mission_delay() {
     assert_eq!(restored.state_hash(), sim.state_hash());
     for world in [&mut sim, &mut restored] {
         world.session.set_binary_frame_for_test(20);
-        crate::sim::aircraft::tick_aircraft_missions(world, &rules);
+        crate::sim::aircraft::dispatch_mission(
+            world,
+            1,
+            &rules,
+            &mut crate::sim::world::ObjectAiCtx::default(),
+        );
         let entity = world.substrate.entities.get(1).unwrap();
         assert_eq!(entity.seldom.weapon_burst.index(), 1);
         assert_eq!(entity.ammo().unwrap().current(), 1);

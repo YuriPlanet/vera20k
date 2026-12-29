@@ -411,7 +411,7 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
-                | ShellMessageBoxPurpose::ModFiles(_)
+                | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
             || self.is_android_mods_box()
@@ -445,6 +445,21 @@ impl ShellMessageBox {
             target_os = "android"
         )))]
         false
+    }
+
+    /// A mod of the library on its way here: how many of its bytes have
+    /// arrived, and of how many.
+    pub fn mod_download(&self) -> Option<(u64, u64)> {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        if let ShellMessageBoxPurpose::ModImport(import) = &self.purpose {
+            return import.download_progress();
+        }
+        None
     }
 
     pub fn menu_settings(
@@ -482,6 +497,7 @@ pub enum ShellMessageBoxPurpose {
     UpdateCheck,
     Notice,
     ModRestart(Option<String>),
+    MultiModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",
@@ -498,19 +514,10 @@ pub enum ShellMessageBoxPurpose {
     ModAddChoice(String),
     #[cfg(target_os = "android")]
     ModExportChoice(String),
-    ModFiles(ModFilesBox),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     ModMade(std::path::PathBuf),
     #[cfg(target_os = "android")]
     ModNotice,
     #[cfg(target_os = "android")]
     ModDelete(String),
-}
-
-/// The boxes of the Mods page's Check Files, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModFilesBox {
-    Reading,
-    Found,
-    Offer,
 }

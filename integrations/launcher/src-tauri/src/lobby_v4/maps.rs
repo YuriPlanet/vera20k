@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::AppHandle;
 
 use super::{
@@ -13,6 +14,13 @@ use super::{
     OnlineMapCatalogResponse, RoomMapDownloadResult, RoomMapUploadResult, MAP_CHUNK_SIZE,
     MAX_ROOM_MAP_BYTES, OFFICIAL_CATEGORIES_URL, OFFICIAL_LOBBY_URL,
 };
+
+/// Pauses before sending a map chunk again after a temporary failure.
+const UPLOAD_RETRY_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(8),
+];
 
 pub fn is_safe_catalog_filename(name: &str) -> bool {
     if name.is_empty() || name.starts_with('.') || name.ends_with('.') || name.ends_with(' ') {
@@ -369,18 +377,24 @@ impl LobbyManager {
             let end = (offset + MAP_CHUNK_SIZE).min(bytes.len());
             let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(&bytes[offset..end]);
-            let reply = self
-                .send_command(
-                    app,
-                    "map_upload",
-                    json!({
-                        "digest": sha256,
-                        "byte_length": byte_length,
-                        "offset": offset as u64,
-                        "data": encoded,
-                    }),
-                )
-                .await?;
+            let chunk = json!({
+                "digest": sha256,
+                "byte_length": byte_length,
+                "offset": offset as u64,
+                "data": encoded,
+            });
+            // The lobby accepts a chunk it already has, so a lost reply is safe
+            // to send again.
+            let mut waits = UPLOAD_RETRY_WAITS.iter();
+            let reply = loop {
+                match self.try_command(app, "map_upload", chunk.clone()).await {
+                    Ok(reply) => break reply,
+                    Err(e) => match waits.next().filter(|_| e.temporary) {
+                        Some(wait) => tokio::time::sleep(*wait).await,
+                        None => return Err(e.message),
+                    },
+                }
+            };
             chunks_uploaded += 1;
             offset = end;
 

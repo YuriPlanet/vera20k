@@ -7,7 +7,6 @@
 //! arrival).
 
 use super::ground_pose;
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -62,7 +61,7 @@ pub(super) fn foot_per_cell_range_stop(
     let Some(target_entity) = entities.get(target_id) else {
         return false;
     };
-    if target_entity.category() == EntityCategory::Structure {
+    if target_entity.category().is_structure() {
         return false;
     }
     let Some(actor_type) = interner.object_type(actor.type_ref(), rules) else {

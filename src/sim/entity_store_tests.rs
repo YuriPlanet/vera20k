@@ -111,7 +111,7 @@ fn the_descending_cursor_walks_as_a_snapshot_would() {
         EntityCategory::Infantry,
     ));
     let mut visited = Vec::new();
-    let mut cursor = EntityStore::descending_ids(|category| category == EntityCategory::Unit);
+    let mut cursor = EntityStore::descending_ids(|category| category.is_unit());
     while let Some(id) = cursor.next(&store) {
         visited.push(id);
         if id == 90 {
@@ -379,7 +379,22 @@ fn saved_form_is_the_ordered_map_form() {
         .map(|id| {
             (
                 id,
-                GameEntityWireRef::from_parts(store.get(id).unwrap(), store.hot_of(id).unwrap()),
+                GameEntityWireRef::from_parts(
+                    store.get(id).unwrap(),
+                    store.hot_of(id).unwrap(),
+                    // This store never lit a damage fire.
+                    &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed voxel recoil.
+                    None,
+                    // This store never installed rocking.
+                    None,
+                    // This store never installed berserk.
+                    crate::sim::combat::BerserkState::CALM,
+                    // This store never installed low-bridge tube state.
+                    None,
+                    // This store never installed gattling.
+                    &crate::util::sparse::Sparse::EMPTY,
+                ),
             )
         })
         .collect();
@@ -1320,25 +1335,45 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     use crate::map::tube_facts::TubeId;
     use crate::sim::components::DriveCoord;
     use crate::sim::movement::state::LowBridgeTubeMovementState;
+    use crate::sim::rocking::rocking_state::RockingState;
+    use crate::util::native_x87::NativeF32Bits;
 
     let mut store = EntityStore::new();
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
-    entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
-    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(2),
-        3,
-        DriveCoord::cell(5, 6, 0),
-    )));
     store.insert(entity);
+    // Low-bridge tube state and rocking live in store columns, not on
+    // the record; only the door legitimately materialises
+    // `Attachments`.
+    store.set_low_bridge_tube_state(
+        42,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(2),
+            3,
+            DriveCoord::cell(5, 6, 0),
+        )),
+    );
+    assert!(store.set_rocking_for_test(
+        42,
+        Some(RockingState::from_native_for_test(
+            NativeF32Bits::from_bits(0.25f32.to_bits()),
+            NativeF32Bits::from_bits((-0.5f32).to_bits()),
+            NativeF32Bits::POSITIVE_ZERO,
+            NativeF32Bits::POSITIVE_ZERO,
+        )),
+    ));
 
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     let orig = store.get(42).unwrap();
     let got = restored.get(42).unwrap();
     assert_eq!(got.door_timer_fields(), orig.door_timer_fields());
-    assert_eq!(got.rocking(), orig.rocking());
-    assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
+    assert_eq!(restored.rocking(42), store.rocking(42));
+    assert_eq!(
+        restored.rocking_angles_native(42),
+        store.rocking_angles_native(42)
+    );
+    assert_eq!(restored.low_bridge_tube_state(42), store.low_bridge_tube_state(42));
     assert_eq!(save(&restored), bytes);
 }
 
@@ -1451,4 +1486,1349 @@ fn the_blocker_filter_never_filters_pointer_expiry_or_unclassified_edits() {
     store.remove(3);
     assert_eq!(store.take_blocker_sources(true), Touched::Ids(vec![3]));
     assert_eq!(store.take_expiry_touches_for_test(), Touched::Ids(vec![3]));
+}
+
+#[test]
+fn damage_fires_absent_reads_default_and_never_allocates_or_wakes() {
+    let mut store = store_of([1, 2]);
+    assert!(!store.damage_fires(42).is_active());
+    assert_eq!(store.damage_fires(42).anim_ids(), &[None; 8]);
+    assert!(!store.damage_fires_is_stored(42));
+    assert!(!store.damage_fires_is_stored(1));
+    assert_eq!(store.damage_fire_slot_id(42, 0), None);
+    assert_eq!(store.damage_fire_slot_id(1, 0), None);
+    assert_eq!(store.damage_fire_slot_id(1, 8), None);
+    assert!(store.damage_fires_stored_mut(42).is_none());
+    assert!(store.damage_fires_stored_mut(1).is_none());
+    let slot = store.slot_of(1).unwrap();
+    assert!(!store.damage_fires_at(slot).is_active());
+    assert!(!store.damage_fires_at_slot_is_stored(slot));
+    assert!(store.get(1).unwrap().has_attachments() == false);
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    let _ = store.damage_fires(1);
+    let _ = store.damage_fires_at(slot);
+    let _ = store.damage_fires_is_stored(1);
+    let _ = store.damage_fire_slot_id(1, 3);
+    assert!(store.damage_fires_stored_mut(1).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads and stored-mut no-ops hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // The hand-out that may write wakes and stores.
+    assert!(store.damage_fires_mut(1).is_some());
+    assert!(store.damage_fires_is_stored(1));
+    assert!(store.sleeps_until(1).is_none());
+}
+
+#[test]
+fn damage_fires_helpers_fill_clear_and_transition() {
+    let mut store = store_of([1, 2]);
+    store.store_damage_fire_transition(1, false);
+    assert!(!store.damage_fires_is_stored(1), "inactive store on an absent row allocates nothing");
+    store.store_damage_fire_transition(1, true);
+    assert!(store.damage_fires_is_stored(1));
+    assert!(store.damage_fires(1).is_active());
+
+    store.fill_damage_fire_slot(1, 0, 77);
+    store.fill_damage_fire_slot(1, 2, 78);
+    store.fill_damage_fire_slot(1, 8, 79);
+    assert_eq!(store.damage_fire_slot_id(1, 0), Some(77));
+    assert_eq!(store.damage_fire_slot_id(1, 2), Some(78));
+    assert_eq!(store.damage_fire_slot_id(1, 1), None);
+    store.fill_damage_fire_slot(42, 0, 80);
+    assert!(!store.contains(42));
+
+    store.clear_damage_fire_slot_if_stored(1, 0);
+    store.clear_damage_fire_slot_if_stored(1, 0);
+    assert_eq!(store.damage_fire_slot_id(1, 0), None);
+    assert_eq!(store.damage_fire_slot_id(1, 2), Some(78));
+    store.clear_damage_fire_slot_if_stored(2, 0);
+    assert!(!store.damage_fires_is_stored(2), "clearing an absent row allocates nothing");
+
+    store.store_damage_fire_transition(1, false);
+    assert!(store.damage_fires_is_stored(1), "a stored row keeps storage when cleared to default");
+    assert!(!store.damage_fires(1).is_active());
+    assert_eq!(store.damage_fire_slot_id(1, 2), Some(78));
+}
+
+#[test]
+fn damage_fires_follow_replace_remove_reinsert_and_holes() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4, 5] {
+        store.insert(make_entity(id));
+    }
+    store.fill_damage_fire_slot(3, 1, 31);
+    store.fill_damage_fire_slot(5, 0, 51);
+    store.store_damage_fire_transition(3, true);
+
+    // Replacing a row resets the column to empty.
+    store.insert(make_entity(3));
+    assert!(!store.damage_fires_is_stored(3));
+    assert_eq!(store.damage_fire_slot_id(3, 1), None);
+    assert_eq!(store.damage_fire_slot_id(5, 0), Some(51), "neighbours untouched by a replace");
+
+    store.fill_damage_fire_slot(3, 1, 31);
+    store.remove(2);
+    store.remove(4);
+    assert_eq!(store.damage_fire_slot_id(3, 1), Some(31), "holes keep live rows aligned");
+    assert_eq!(store.damage_fire_slot_id(5, 0), Some(51));
+    assert!(!store.contains(2));
+    store.compact();
+    assert_eq!(store.damage_fire_slot_id(3, 1), Some(31), "compaction moves the column by value");
+    assert_eq!(store.damage_fire_slot_id(5, 0), Some(51));
+    assert_eq!(store.damage_fire_slot_id(1, 0), None);
+    assert_eq!(store.damage_fires(1).anim_ids(), &[None; 8]);
+
+    // Re-inserting a removed id starts empty.
+    store.insert(make_entity(2));
+    assert!(!store.damage_fires_is_stored(2));
+    assert_eq!(store.damage_fire_slot_id(2, 0), None);
+    assert_eq!(store.damage_fire_slot_id(3, 1), Some(31));
+}
+
+#[test]
+fn damage_fires_shift_with_out_of_order_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(3));
+    store.fill_damage_fire_slot(3, 4, 34);
+    store.insert(make_entity(1));
+    assert_eq!(store.damage_fire_slot_id(3, 4), Some(34), "insert shifting rows keeps the column aligned");
+    assert_eq!(store.damage_fire_slot_id(1, 4), None);
+    assert!(!store.damage_fires_is_stored(1));
+}
+
+#[test]
+fn damage_fires_clone_is_independent() {
+    let mut store = store_of([1, 2]);
+    store.fill_damage_fire_slot(1, 0, 11);
+    store.store_damage_fire_transition(1, true);
+    let mut clone = store.clone();
+    clone.clear_damage_fire_slot_if_stored(1, 0);
+    clone.store_damage_fire_transition(1, false);
+    clone.fill_damage_fire_slot(2, 1, 22);
+    assert_eq!(store.damage_fire_slot_id(1, 0), Some(11));
+    assert!(store.damage_fires(1).is_active());
+    assert_eq!(store.damage_fire_slot_id(2, 1), None);
+    assert_eq!(clone.damage_fire_slot_id(1, 0), None);
+    assert!(!clone.damage_fires(1).is_active());
+    assert_eq!(clone.damage_fire_slot_id(2, 1), Some(22));
+}
+
+#[test]
+fn damage_fires_round_trip_through_the_store_without_materializing_attachments() {
+    let mut store = store_of([1, 2, 3]);
+    store.fill_damage_fire_slot(2, 3, 23);
+    store.store_damage_fire_transition(2, true);
+    store.body_frame_counter_mut(1).unwrap().set_for_test(9);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.damage_fire_slot_id(2, 3), Some(23));
+    assert!(restored.damage_fires(2).is_active());
+    assert!(restored.damage_fires_is_stored(2));
+    assert!(!restored.damage_fires_is_stored(1));
+    assert_eq!(restored.damage_fire_slot_id(1, 3), None);
+    assert_eq!(restored.body_frame_counter(1), store.body_frame_counter(1));
+    // A fire-only load transfers the column, not an Attachments box.
+    assert!(!restored.get(2).unwrap().has_attachments());
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn damage_fires_writes_leave_other_components_untouched() {
+    let mut store = store_of([1, 2]);
+    store.body_frame_counter_mut(1).unwrap().set_for_test(12);
+    let hot_before = store.hot_of(1).unwrap();
+    let position_before = store.get(1).unwrap().position.rx();
+    store.fill_damage_fire_slot(1, 0, 99);
+    store.store_damage_fire_transition(1, true);
+    assert_eq!(store.hot_of(1), Some(hot_before));
+    assert_eq!(store.get(1).unwrap().position.rx(), position_before);
+}
+
+fn recoil_for_test() -> Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>> {
+    use crate::rules::recoil::RecoilControl;
+    use crate::sim::game_entity::voxel_recoil_state::{Recoil, VoxelRecoil};
+    Some(Box::new(VoxelRecoil::new([
+        Recoil::new(RecoilControl::default()),
+        Recoil::new(RecoilControl::default()),
+    ])))
+}
+
+fn insert_with_recoil(store: &mut EntityStore, id: u64, recoil: Option<Box<crate::sim::game_entity::voxel_recoil_state::VoxelRecoil>>) {
+    store.insert_with_hot_and_voxel_recoil(make_entity(id), HotRow::constructed(0, 100), recoil);
+}
+
+#[test]
+fn voxel_recoil_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 5, None);
+    assert!(store.voxel_recoil_is_present(1));
+    assert!(!store.voxel_recoil_is_present(5));
+    assert!(!store.voxel_recoil_is_present(42));
+    assert_eq!(store.voxel_recoil(42), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_moves(42));
+
+    // Middle-row insert shifts the `None` row right, keeping alignment.
+    insert_with_recoil(&mut store, 3, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(1));
+    assert!(store.voxel_recoil_is_present(3));
+    assert!(!store.voxel_recoil_is_present(5));
+    assert_eq!(store.voxel_recoil(1), ([0.0; 2], false));
+    assert_eq!(store.voxel_recoil(3), ([0.0; 2], false));
+    assert_eq!(store.voxel_recoil(5), ([0.0; 2], false));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.voxel_recoil_at(slot), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_moves_at(slot));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+}
+
+#[test]
+fn voxel_recoil_replace_and_disabled_insert_stay_none() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    store.fire_voxel_recoil(2, true);
+    assert!(store.voxel_recoil_moves(2));
+
+    // Replacement overwrites the column wholesale.
+    insert_with_recoil(&mut store, 2, None);
+    assert!(!store.voxel_recoil_is_present(2));
+    assert!(!store.voxel_recoil_moves(2));
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(2));
+    assert!(!store.voxel_recoil_moves(2));
+
+    // `insert_with_hot` (no staged recoil) always passes `None`.
+    store.insert(make_entity(2));
+    assert!(!store.voxel_recoil_is_present(2));
+    store.insert(make_entity(4));
+    assert!(!store.voxel_recoil_is_present(4));
+    assert_eq!(store.voxel_recoil(4), ([0.0; 2], false));
+}
+
+#[test]
+fn voxel_recoil_remove_deferred_compaction_and_reinsert() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        insert_with_recoil(&mut store, id, if id % 2 == 0 { recoil_for_test() } else { None });
+    }
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(!store.voxel_recoil_is_present(2));
+    assert_eq!(store.voxel_recoil(2), ([0.0; 2], false));
+    // Neighbours keep their rows in the hole.
+    assert!(store.voxel_recoil_is_present(4));
+    assert!(!store.voxel_recoil_is_present(3));
+    assert!(store.slot_ids().contains(&2), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert!(!store.voxel_recoil_is_present(2));
+    assert!(store.voxel_recoil_is_present(4));
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+
+    // Re-inserting a removed id starts from the staged value, not the hole.
+    insert_with_recoil(&mut store, 2, None);
+    assert!(!store.voxel_recoil_is_present(2));
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+    assert!(store.voxel_recoil_is_present(2));
+}
+
+#[test]
+fn voxel_recoil_clone_is_independent() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+    let mut clone = store.clone();
+    clone.fire_voxel_recoil(1, true);
+    assert!(clone.voxel_recoil_moves(1));
+    assert!(!store.voxel_recoil_moves(1));
+    assert_eq!(store.voxel_recoil(1), ([0.0; 2], false));
+    assert!(!store.voxel_recoil_is_present(2));
+}
+
+#[test]
+fn voxel_recoil_round_trip_some_zeroed_some_active_and_none_without_attachments() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test()); // Some(zeroed)
+    insert_with_recoil(&mut store, 2, recoil_for_test()); // Some(active)
+    insert_with_recoil(&mut store, 3, None);
+    store.fire_voxel_recoil(2, true);
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.voxel_recoil(1), ([0.0; 2], false));
+    assert!(restored.voxel_recoil_is_present(1));
+    assert_eq!(restored.voxel_recoil(2), ([2.0; 2], true));
+    assert!(restored.voxel_recoil_is_present(2));
+    assert_eq!(restored.voxel_recoil(3), ([0.0; 2], false));
+    assert!(!restored.voxel_recoil_is_present(3));
+    // A recoil-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn voxel_recoil_update_no_wake_at_rest_and_wake_when_moving() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.update_voxel_recoil_if_moving(1), "at rest");
+    assert!(!store.update_voxel_recoil_if_moving(2), "None row");
+    assert!(!store.update_voxel_recoil_if_moving(42), "absent");
+    assert_eq!(store.hand_outs(), hand_outs, "refused updates hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "at-rest update does not wake");
+
+    store.fire_voxel_recoil(1, true);
+    assert!(store.voxel_recoil_moves(1));
+    store.sleep_until(1, 50, 0);
+    assert!(store.update_voxel_recoil_if_moving(1));
+    assert!(store.sleeps_until(1).is_none(), "moving update wakes");
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true));
+}
+
+#[test]
+fn voxel_recoil_fire_wakes_once_and_respects_has_turret() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, None);
+
+    // `!has_turret` wakes (the old hand-out did) but does not arm.
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    store.fire_voxel_recoil(1, false);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "fire wakes exactly once");
+    assert!(store.sleeps_until(1).is_none());
+    assert!(!store.voxel_recoil_moves(1));
+
+    // A `None` row also wakes and stays `None`.
+    store.sleep_until(2, 50, 0);
+    store.fire_voxel_recoil(2, true);
+    assert!(store.sleeps_until(2).is_none());
+    assert!(!store.voxel_recoil_is_present(2));
+
+    // Absent id: no wake, no allocation, no panic.
+    store.fire_voxel_recoil(42, true);
+    assert!(!store.contains(42));
+
+    store.fire_voxel_recoil(1, true);
+    assert!(store.voxel_recoil_moves(1));
+}
+
+#[test]
+fn voxel_recoil_phobos_zeroes_then_arms_and_stock_refire_preserves_travel() {
+    let mut store = EntityStore::new();
+    insert_with_recoil(&mut store, 1, recoil_for_test());
+    insert_with_recoil(&mut store, 2, recoil_for_test());
+
+    // Stock: fire, advance into recovery (travel 2), refire preserves it.
+    store.fire_voxel_recoil(1, true);
+    assert!(store.update_voxel_recoil_if_moving(1));
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true));
+    store.fire_voxel_recoil(1, true);
+    assert_eq!(store.voxel_recoil(1), ([2.0; 2], true), "stock refire preserves travel");
+
+    // Phobos: zero travel, then arm.
+    store.fire_voxel_recoil(2, true);
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+    store.record_phobos_voxel_recoil(2, true);
+    assert_eq!(store.voxel_recoil(2), ([0.0; 2], true), "Phobos zeroes before arming");
+    assert!(store.update_voxel_recoil_if_moving(2));
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+
+    // `!has_turret` Phobos wakes but neither zeroes nor arms.
+    store.record_phobos_voxel_recoil(2, false);
+    assert_eq!(store.voxel_recoil(2), ([2.0; 2], true));
+}
+
+fn rocking_state_for_test(
+    angle_sideways: f32,
+    angle_forwards: f32,
+    vel_sideways: f32,
+    vel_forwards: f32,
+) -> crate::sim::rocking::rocking_state::RockingState {
+    use crate::util::native_x87::NativeF32Bits;
+    crate::sim::rocking::rocking_state::RockingState::from_native_for_test(
+        NativeF32Bits::from_bits(angle_sideways.to_bits()),
+        NativeF32Bits::from_bits(angle_forwards.to_bits()),
+        NativeF32Bits::from_bits(vel_sideways.to_bits()),
+        NativeF32Bits::from_bits(vel_forwards.to_bits()),
+    )
+}
+
+fn rocking_object_type() -> crate::rules::object_type::ObjectType {
+    let ini = crate::rules::ini_parser::IniFile::from_str("[TEST]\n");
+    let mut object = crate::rules::object_type::ObjectType::from_ini_section(
+        "TEST",
+        ini.section_or_empty("TEST"),
+        crate::rules::object_type::ObjectCategory::Vehicle,
+    );
+    object.balloon_hover = false;
+    object
+}
+
+#[test]
+fn rocking_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking(5).is_none());
+    assert!(store.rocking(42).is_none());
+    assert_eq!(store.rocking_angles_native(42), [0.0; 2]);
+    assert!(!store.rocking_updates(1));
+    assert!(store.set_rocking_for_test(1, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    assert_eq!(store.rocking_angles_native(1), [0.25, 0.0]);
+    assert_eq!(store.rocking_angles_native(5), [0.0; 2]);
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert!(store.set_rocking_for_test(3, Some(rocking_state_for_test(0.0, -0.5, 0.0, 0.0))));
+    assert_eq!(store.rocking_angles_native(1), [0.25, 0.0]);
+    assert_eq!(store.rocking_angles_native(3), [0.0, -0.5]);
+    assert_eq!(store.rocking_angles_native(5), [0.0; 2]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.rocking_at(slot).unwrap().angles_native(), [0.0, -0.5]);
+    assert_eq!(store.rocking_angles_native_at(slot), [0.0, -0.5]);
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.rocking().unwrap().angles_native(), [0.0, -0.5]);
+}
+
+#[test]
+fn rocking_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.set_rocking_for_test(2, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    assert!(store.set_rocking_for_test(4, Some(rocking_state_for_test(0.0, 0.5, 0.0, 0.0))));
+    assert!(store.rocking(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(store.rocking(2).is_none(), "replace resets rocking to None");
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.rocking(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking(3).is_none());
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.rocking(4).is_none());
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.rocking(4).is_none());
+}
+
+#[test]
+fn rocking_follows_live_rows_through_holes_and_compaction() {
+    let third = rocking_state_for_test(0.25, -0.125, 0.0, 0.5);
+    let fifth = rocking_state_for_test(0.0, 0.5, -0.25, 0.0);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    assert!(store.set_rocking_for_test(3, Some(third)));
+    assert!(store.set_rocking_for_test(5, Some(fifth)));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.rocking(3), Some(&third), "holes keep live rows aligned");
+    assert_eq!(store.rocking(5), Some(&fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.rocking(1).is_none());
+    assert_eq!(store.rocking(3), Some(&third), "compaction moves the column with its row");
+    assert_eq!(store.rocking(5), Some(&fifth));
+}
+
+#[test]
+fn rocking_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_rocking_for_test(1, Some(rocking_state_for_test(0.25, 0.0, 0.0, 0.0))));
+    let mut clone = store.clone();
+    clone.set_vel_sideways_native(
+        1,
+        crate::util::native_x87::NativeF32Bits::from_bits(0.5f32.to_bits()),
+    );
+    assert_eq!(store.rocking(1).unwrap().angles_native(), [0.25, 0.0]);
+    assert_ne!(clone.rocking(1), store.rocking(1));
+    assert!(clone.rocking(1).is_some());
+    assert!(store.rocking(2).is_none());
+    assert!(clone.rocking(2).is_none());
+}
+
+#[test]
+fn rocking_round_trip_some_default_some_active_and_none_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    assert!(store.set_rocking_for_test(1, Some(crate::sim::rocking::rocking_state::RockingState::default())));
+    assert!(store.set_rocking_for_test(
+        2,
+        Some(rocking_state_for_test(0.25, -0.5, 0.1, -0.2)),
+    ));
+    // 3 stays None.
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.rocking(1), Some(&crate::sim::rocking::rocking_state::RockingState::default()));
+    assert_eq!(restored.rocking_angles_native(1), [0.0, 0.0]);
+    assert_eq!(restored.rocking_angles_native(2), [0.25, -0.5]);
+    assert!(restored.rocking(3).is_none());
+    // A rocking-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn rocking_rejected_impulse_and_ion_allocate_nothing_but_wake() {
+    use crate::sim::rocking::impulse::RockerImpulse;
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    // Pre-existing state on 2 must survive a rejected impulse.
+    assert!(store.set_rocking_for_test(2, Some(rocking_state_for_test(0.25, 0.0, 0.1, 0.0))));
+    let hand_outs = store.hand_outs();
+    let rejected = RockerImpulse {
+        position: [0, 0, 0],
+        origin: [0, 0, 0],
+        body_facing: 0,
+        force: NativeF32Bits::from_bits(0x3fc0_0000),
+        weight: SimFixed::ONE,
+        no_dampen: false,
+        has_loaded_voxel: false,
+    };
+    assert!(!store.apply_rocker_impulse(1, rejected));
+    assert!(store.rocking(1).is_none(), "rejected impulse allocates nothing");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "rejected impulse wakes first");
+    assert!(!store.apply_rocker_impulse(2, rejected));
+    assert_eq!(store.rocking_angles_native(2), [0.25, 0.0]);
+
+    // Distance gate: identical origin/position.
+    let zero_distance = RockerImpulse {
+        has_loaded_voxel: true,
+        ..rejected
+    };
+    assert!(!store.apply_rocker_impulse(1, zero_distance));
+    assert!(store.rocking(1).is_none());
+
+    // Ion distance gate: origin == position.
+    let hand_outs = store.hand_outs();
+    assert!(!store.apply_ion_blast_rocking(1, [0, 0, 0], [0, 0, 0], 0, 0));
+    assert!(store.rocking(1).is_none(), "rejected ion allocates nothing");
+    assert_eq!(store.hand_outs(), hand_outs + 1, "rejected ion wakes first");
+    assert!(!store.apply_rocker_impulse(42, rejected), "absent id: no wake, no panic");
+}
+
+#[test]
+fn rocking_update_no_wake_at_rest_and_wake_when_moving() {
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_rocking_for_test(1, Some(crate::sim::rocking::rocking_state::RockingState::default())));
+    let object = rocking_object_type();
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0), "Some(default) at rest");
+    assert!(!store.update_rocking(2, &object, SimFixed::ONE, 0), "None row");
+    assert!(!store.update_rocking(42, &object, SimFixed::ONE, 0), "absent");
+    assert_eq!(store.hand_outs(), hand_outs, "refused updates hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "at-rest update does not wake");
+    assert_eq!(store.sleeps_until(2), Some((50, 0)));
+
+    store.set_vel_sideways_native(1, NativeF32Bits::from_bits(0.1f32.to_bits()));
+    assert!(store.rocking_updates(1));
+    store.sleep_until(1, 50, 0);
+    // Admitted (wakes), but the small angle requests no damage.
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0));
+    assert!(store.sleeps_until(1).is_none(), "moving update wakes");
+    assert!(store.rocking(1).is_some());
+}
+
+#[test]
+fn rocking_update_sinking_materialises_and_returns_no_damage() {
+    use crate::util::fixed_math::SimFixed;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    {
+        let entity = store.get_mut_for_test(1).unwrap();
+        *entity.sinking_mut() = crate::sim::world::sinking_state::SinkingState::active_for_test();
+    }
+    assert!(store.rocking(1).is_none());
+    assert!(store.rocking_updates(1), "sinking admits a visit");
+    store.sleep_until(1, 50, 0);
+    let object = rocking_object_type();
+    assert!(!store.update_rocking(1, &object, SimFixed::ONE, 0));
+    assert!(store.rocking(1).is_some(), "sinking materialises the zero state");
+    assert!(store.sleeps_until(1).is_none(), "sinking visit wakes");
+}
+
+#[test]
+fn rocking_materialising_writers_and_stored_only_angle() {
+    use crate::util::fixed_math::SimFixed;
+    use crate::util::native_x87::NativeF32Bits;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    // tilt_after_unit_crush creates the state, and a new one takes the rate.
+    store.tilt_after_unit_crush(1, NativeF32Bits::from_bits((-0.05f32).to_bits()), false);
+    assert!(store.rocking(1).is_some());
+    assert_eq!(store.rocking(1).unwrap().native_bits()[3], (-0.05f32).to_bits());
+    // Stored-only writer leaves a None row unwritten.
+    store.set_angle_sideways_if_stored(2, SimFixed::from_num(0.5));
+    assert!(store.rocking(2).is_none());
+    store.set_angle_sideways(2, SimFixed::from_num(0.5));
+    assert_eq!(store.rocking_angles_native(2), [0.5, 0.0]);
+    store.set_angle_sideways_if_stored(2, SimFixed::ZERO);
+    assert_eq!(store.rocking_angles_native(2), [0.0, 0.0]);
+    // spin_for_crash always materialises (exact I16F16 rates).
+    store.spin_for_crash(1, SimFixed::from_num(0.25), SimFixed::from_num(-0.5));
+    assert_eq!(store.rocking(1).unwrap().native_bits()[2], 0.25f32.to_bits());
+    assert_eq!(store.rocking(1).unwrap().native_bits()[3], (-0.5f32).to_bits());
+    // Absent ids do nothing.
+    store.set_vel_forwards_native(42, NativeF32Bits::POSITIVE_ZERO);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn berserk_interleaved_calm_active_inactive_nonzero_and_middle_insert() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.berserk(1), BerserkState::CALM);
+    assert_eq!(store.berserk(5), BerserkState::CALM);
+    assert_eq!(store.berserk(42), BerserkState::CALM, "absent reads as CALM");
+    assert!(!store.berserk_is_active(1));
+    assert!(!store.berserk_is_active(42));
+    assert!(!store.set_berserk_for_test(42, BerserkState::for_test(true, 1)));
+
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    assert!(store.set_berserk_for_test(5, BerserkState::for_test(false, -5)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert!(store.berserk_is_active(1));
+    assert_eq!(store.berserk(5), BerserkState::for_test(false, -5));
+    assert_ne!(store.berserk(5), BerserkState::CALM, "inactive nonzero is not CALM");
+    assert!(!store.berserk_is_active(5));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 3)));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(true, 3));
+    assert_eq!(store.berserk(5), BerserkState::for_test(false, -5));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.berserk_at(slot), BerserkState::for_test(true, 3));
+    assert!(store.berserk_is_active_at(slot));
+    assert!(!store.berserk_is_active_at(store.slot_of(5).unwrap()));
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.berserk(), BerserkState::for_test(true, 3));
+}
+
+#[test]
+fn berserk_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 20)));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(false, -7)));
+    assert!(store.set_berserk_for_test(4, BerserkState::for_test(true, 40)));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.berserk(2), BerserkState::CALM, "replace resets to CALM");
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+
+    // Leave a hole before both a dormant timer and an active effect.
+    assert!(store.apply_psychedelic(2, 7, true));
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert!(store.slot_ids().contains(&2));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 4]);
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+
+    store.insert(make_entity(2));
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert_eq!(store.berserk(3), BerserkState::for_test(false, -7));
+    assert_eq!(store.berserk(4), BerserkState::for_test(true, 40));
+}
+
+#[test]
+fn berserk_clone_is_independent() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(true, 10)));
+    let mut clone = store.clone();
+    assert!(clone
+        .set_berserk_for_test(1, BerserkState::for_test(false, -4)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert_eq!(clone.berserk(1), BerserkState::for_test(false, -4));
+    assert_eq!(store.berserk(2), BerserkState::CALM);
+    assert_eq!(clone.berserk(2), BerserkState::CALM);
+}
+
+#[test]
+fn berserk_round_trip_calm_active_inactive_nonzero_without_attachments() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // 1 stays CALM.
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 30)));
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(false, -17)));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.berserk(1), BerserkState::CALM);
+    assert_eq!(restored.berserk(2), BerserkState::for_test(true, 30));
+    assert_eq!(restored.berserk(3), BerserkState::for_test(false, -17));
+    assert_ne!(restored.berserk(3), BerserkState::CALM);
+    // A berserk-only load materialises no Attachments box.
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn berserk_apply_psychedelic_wakes_on_calm_write() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+
+    // A write that leaves CALM still wakes, like the old get_mut hand-out.
+    assert!(store.apply_psychedelic(1, 0, false));
+    assert_eq!(store.berserk(1), BerserkState::CALM);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+
+    let hand_outs = store.hand_outs();
+    assert!(!store.apply_psychedelic(42, 10, true), "absent id: no wake");
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    assert!(store.apply_psychedelic(1, 10, true));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 10));
+    assert!(store.berserk_is_active(1));
+}
+
+#[test]
+fn berserk_phobos_nonpositive_write_keeps_active_flag() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+
+    // Inactive actor acquires a nonzero timer; `active` stays false.
+    assert!(store.apply_psychedelic(1, -5, false));
+    assert_eq!(store.berserk(1), BerserkState::for_test(false, -5));
+    assert!(!store.berserk_is_active(1));
+
+    // An already-active actor keeps its flag on a nonpositive write.
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(true, 10)));
+    assert!(store.apply_psychedelic(2, -3, false));
+    assert_eq!(store.berserk(2), BerserkState::for_test(true, -3));
+    assert!(store.berserk_is_active(2));
+    assert!(store.apply_psychedelic(2, 0, false));
+    assert_eq!(store.berserk(2), BerserkState::for_test(true, 0));
+}
+
+#[test]
+fn berserk_refresh_replaces_the_timer_and_nonpositive_active_timers_expire() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    assert!(store.apply_psychedelic(1, 8, true));
+    assert!(store.apply_psychedelic(1, 2, true));
+    assert!(!store.count_down_berserk(1));
+    assert_eq!(store.berserk(1), BerserkState::for_test(true, 1));
+    assert!(store.count_down_berserk(1));
+    for timer in [0, -3] {
+        assert!(store.apply_psychedelic(1, 8, true));
+        assert!(store.apply_psychedelic(1, timer, false));
+        assert!(store.count_down_berserk(1));
+        assert_eq!(store.berserk(1), BerserkState::CALM);
+    }
+    assert!(!store.get(1).unwrap().has_attachments());
+}
+
+#[test]
+fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
+    use crate::sim::combat::BerserkState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+
+    // Inactive (including inactive-nonzero) countdown wakes nothing.
+    assert!(store.set_berserk_for_test(1, BerserkState::for_test(false, -5)));
+    assert!(store.set_berserk_for_test(2, BerserkState::for_test(false, 9)));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.count_down_berserk(1));
+    assert!(!store.count_down_berserk(2));
+    assert!(!store.count_down_berserk(42), "absent: no wake");
+    assert_eq!(store.hand_outs(), hand_outs, "inactive countdown hands nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    assert_eq!(store.sleeps_until(2), Some((50, 0)));
+    assert_eq!(store.berserk(1), BerserkState::for_test(false, -5), "timer untouched");
+    assert_eq!(store.berserk(2), BerserkState::for_test(false, 9), "timer untouched");
+
+    // Active countdown wakes and decrements.
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 3)));
+    store.sleep_until(3, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.count_down_berserk(3));
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(3), None);
+    assert_eq!(store.berserk(3), BerserkState::for_test(true, 2));
+
+    // Expiry resets to CALM.
+    assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
+    assert!(store.count_down_berserk(3));
+    assert_eq!(store.berserk(3), BerserkState::CALM);
+}
+
+fn low_bridge_tube_state_for_test(
+    tube_id: u16,
+    cursor: u8,
+) -> crate::sim::movement::state::LowBridgeTubeMovementState {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    crate::sim::movement::state::LowBridgeTubeMovementState::for_test(
+        TubeId(tube_id),
+        cursor,
+        DriveCoord::cell(5, 6, 0),
+    )
+}
+
+#[test]
+fn low_bridge_tube_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert!(store.low_bridge_tube_state(42).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.active_tube(42).is_none());
+
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(5, None);
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_low_bridge_tube_state(3, Some(low_bridge_tube_state_for_test(3, 1)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.low_bridge_tube_state_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.active_tube_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.low_bridge_tube_slot_at(slot).as_deref().map(|state| state.cursor()),
+        Some(1)
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(
+        live.low_bridge_tube_state(),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+}
+
+#[test]
+fn low_bridge_tube_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(4, Some(low_bridge_tube_state_for_test(4, 0)));
+    assert!(store.low_bridge_tube_state(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.low_bridge_tube_state(2).is_none(),
+        "replace resets low-bridge tube state to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.low_bridge_tube_state(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(3).is_none());
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.low_bridge_tube_state(4).is_none());
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.low_bridge_tube_state(4).is_none());
+}
+
+#[test]
+fn low_bridge_tube_follows_live_rows_through_holes_and_compaction() {
+    let third = low_bridge_tube_state_for_test(3, 1);
+    let fifth = low_bridge_tube_state_for_test(5, 2);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.set_low_bridge_tube_state(3, Some(third));
+    store.set_low_bridge_tube_state(5, Some(fifth));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "holes keep live rows aligned"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "compaction moves the column with its row"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+}
+
+#[test]
+fn low_bridge_tube_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    let mut clone = store.clone();
+    clone.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 7)));
+    clone.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        clone.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 7))
+    );
+    assert!(store.low_bridge_tube_state(2).is_none());
+    assert!(clone.low_bridge_tube_state(2).is_some());
+}
+
+#[test]
+fn low_bridge_tube_round_trip_some_none_and_tube_only_load_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // `Some` with `cursor: 0` is a real saved state, distinct from
+    // `None`; 3 stays `None`.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 4)));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(restored.low_bridge_tube_state(id), store.low_bridge_tube_state(id));
+        // A tube-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn low_bridge_tube_write_wakes_and_exit_no_alloc_on_absent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.low_bridge_tube_state_at(slot).is_none());
+    assert!(store.active_tube_at(slot).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Clearing an already-`None` row wakes nothing.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs,
+        "exit on an unwritten row hands nothing out"
+    );
+    assert_eq!(
+        store.sleeps_until(1),
+        Some((50, 0)),
+        "exit on an unwritten row wakes nothing"
+    );
+
+    // Installing `Some` wakes unconditionally.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Clearing a `Some` row wakes.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clearing a stored row wakes");
+    assert!(store.low_bridge_tube_state(1).is_none());
+
+    // Absent ids are no-ops either way.
+    store.set_low_bridge_tube_state(42, None);
+    store.set_low_bridge_tube_state(42, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn low_bridge_tube_some_vs_none_distinction_and_gated_vs_raw() {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::state::LowBridgeTubeMovementState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    // Raw presence, not the signed-byte gate: `TubeId(128)` is stored
+    // but not active.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(128, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(128, 0))
+    );
+    assert!(store.active_tube(1).is_none(), "128 exceeds the signed-byte gate");
+    let slot = store.slot_of(1).unwrap();
+    assert!(store.active_tube_at(slot).is_none());
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(127, 0)));
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(127, 0))
+    );
+
+    // The `Option` discriminant is saved: `Some` (even `cursor: 0`)
+    // differs from `None` on the wire, as the hash fold requires.
+    let some_bytes = save(&store);
+    store.set_low_bridge_tube_state(1, None);
+    assert_ne!(save(&store), some_bytes, "`None` vs `Some` must differ");
+    // `entered()` yields `None` only on the `u8::MAX` byte.
+    assert!(LowBridgeTubeMovementState::entered(
+        TubeId(u16::from(u8::MAX)),
+        DriveCoord::cell(5, 6, 0),
+    )
+    .is_none());
+}
+
+#[test]
+fn gattling_interleaved_stored_and_absent_and_middle_insert() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.gattling(1), &GattlingState::default());
+    assert!(!store.gattling_is_stored(1));
+    assert_eq!(store.gattling(42), &GattlingState::default());
+    assert!(!store.gattling_is_stored(42));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, false));
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    // Storing the default frees storage.
+    store.set_gattling(5, GattlingState::default());
+    assert!(!store.gattling_is_stored(5));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_gattling(3, GattlingState::from_fields(1, 10, true));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 10));
+    assert!(store.gattling(3).report_latched());
+    assert_eq!(store.gattling(5), &GattlingState::default());
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.gattling_at(slot), store.gattling(3));
+
+    // A materialising hand-out stores even a default value.
+    store.gattling_mut(5).unwrap().set_stage(1);
+    assert!(store.gattling_is_stored(5));
+    assert_eq!(store.gattling(5).stage(), 1);
+}
+
+#[test]
+fn gattling_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_gattling(2, GattlingState::from_fields(1, 20, false));
+    store.set_gattling(4, GattlingState::from_fields(2, 40, true));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(!store.gattling_is_stored(2));
+    assert_eq!((store.gattling(4).stage(), store.gattling(4).value()), (2, 40));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4), "hole reset before compaction");
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.gattling(4), &GattlingState::default());
+
+    // Re-inserting a removed id starts from the default, not the hole.
+    store.insert(make_entity(4));
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4));
+}
+
+#[test]
+fn gattling_clone_is_independent() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    let mut clone = store.clone();
+    clone.set_gattling(1, GattlingState::from_fields(0, 0, false));
+    clone.set_gattling(2, GattlingState::from_fields(1, 10, false));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert!(store.gattling(1).report_latched());
+    assert_eq!(clone.gattling(1), &GattlingState::default());
+    assert!(!clone.gattling_is_stored(1));
+    assert_eq!((clone.gattling(2).stage(), clone.gattling(2).value()), (1, 10));
+}
+
+#[test]
+fn gattling_round_trips_stage_and_value_and_clears_latch_without_attachments() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(2, GattlingState::from_fields(1, 321, true));
+    store.set_gattling(3, GattlingState::from_fields(2, 50, false));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!((restored.gattling(2).stage(), restored.gattling(2).value()), (1, 321));
+    assert!(!restored.gattling(2).report_latched(), "serde skip clears the latch");
+    assert!(restored.gattling_is_stored(2));
+    assert_eq!((restored.gattling(3).stage(), restored.gattling(3).value()), (2, 50));
+    assert_eq!(restored.gattling(1), &GattlingState::default());
+    assert!(!restored.gattling_is_stored(1));
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn gattling_set_wakes_on_nondefault_and_stored_mut_and_clears_on_absent_do_not() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    assert!(store.sleeps_until(1).is_none(), "set_gattling wakes");
+    assert!(store.gattling_is_stored(1));
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.gattling_stored_mut(1).is_none());
+    assert!(store.gattling_mut(42).is_none());
+    store.clear_gattling_stage(1);
+    store.clear_gattling_stage_value(1);
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    let _ = store.gattling(1);
+    let _ = store.gattling_is_stored(1);
+    assert_eq!(store.hand_outs(), hand_outs, "stored-only and absent ops hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "no wake on absent rows");
+    assert!(!store.gattling_is_stored(1), "no allocation on absent rows");
+    assert!(!store.contains(42));
+
+    // A stored hand-out wakes and retains storage even at the default.
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    store.sleep_until(1, 50, 0);
+    let state = store.gattling_stored_mut(1).expect("stored row hands out");
+    state.set_value(0);
+    state.set_stage(0);
+    assert!(store.sleeps_until(1).is_none(), "stored hand-out wakes");
+    assert!(store.gattling_is_stored(1), "in-place edit retains storage at default");
+    assert_eq!(store.gattling(1), &GattlingState::default());
+}
+
+#[test]
+fn gattling_clears_keep_latch_and_stage_clear_keeps_value() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage(1);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 50));
+    assert!(store.gattling(1).report_latched(), "stage clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage_value(1);
+    assert_eq!(store.gattling(1), &GattlingState::from_fields(0, 0, true));
+    assert!(store.gattling(1).report_latched(), "stage+value clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    assert!(!store.contains(42));
+    assert!(!store.gattling_is_stored(2));
+}
+
+#[test]
+fn gattling_resume_rearms_latch_from_unwritten_and_default_but_stored_rows() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    // Unwritten row: the latch makes the value non-default, so it stores.
+    store.resume_gattling_report_loop(1);
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 0));
+    assert!(store.gattling(1).report_latched());
+
+    // A stored default (materialised by a hand-out) re-arms in place.
+    store.gattling_mut(2).unwrap();
+    assert!(store.gattling_is_stored(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    store.resume_gattling_report_loop(2);
+    assert!(store.gattling(2).report_latched());
+    assert!(store.gattling_is_stored(2));
+
+    // Stage and value are kept when re-arming a latched row.
+    store.set_gattling(3, GattlingState::from_fields(1, 321, false));
+    store.resume_gattling_report_loop(3);
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 321));
+    assert!(store.gattling(3).report_latched());
+
+    store.resume_gattling_report_loop(42);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
+    use crate::rules::gattling_type::GattlingStages;
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let table = GattlingStages::from_fields(3, [50, 100, 150, 0, 0, 0], [50, 100, 150, 0, 0, 0], 10, 5);
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(1, GattlingState::from_fields(1, 52, true));
+    assert!(store.idle_decay_gattling(1, &table, false), "47 > 0 after decay");
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 47));
+    assert!(store.gattling(1).report_latched(), "decay leaves the latch");
+
+    store.set_gattling(2, GattlingState::from_fields(0, 3, false));
+    assert!(!store.idle_decay_gattling(2, &table, false), "decays to zero");
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(store.gattling_is_stored(2), "stored row keeps storage at default");
+
+    assert!(!store.idle_decay_gattling(3, &table, false), "unwritten row is at zero");
+    assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
+    assert!(!store.idle_decay_gattling(42, &table, false));
+    assert!(!store.contains(42));
 }

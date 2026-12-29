@@ -1,6 +1,8 @@
-//! The IPv4 socket pair of UDPInterfaceClass (`0x007B30B0`, `0x007B3450`,
-//! `0x007B3AA0`): it queues raw datagram attempts and adds/checks their
-//! four-byte UDP checksum. On LAN they go straight to peers; online they go
+//! The dual-family socket pair of UDPInterfaceClass (`0x007B30B0`,
+//! `0x007B3450`, `0x007B3AA0`): a wildcard bind opens an IPv4 and an IPv6
+//! socket on the same port, while an explicit address binds its own family.
+//! It queues raw datagrams and checks their four-byte UDP checksum.
+//! LAN packets go straight to peers. Online packets go
 //! through the client relay route (`RelayRoute`: the relay session, its
 //! renewal, Leave retries, the absence release, the ordering inbox and peer
 //! probes). Reliable queues and endpoint identity stay in `LanConnections`,
@@ -20,7 +22,9 @@ use std::collections::VecDeque;
 use std::io;
 #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
 use std::net::UdpSocket;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use socket2::{Domain, Protocol, Socket, Type};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -49,8 +53,24 @@ use vera20k_relay_protocol::{
 };
 pub use vera20k_relay_protocol::{
     CertificatePacing, MAX_PEERS as RELAY_MAX_PEERS, OrderingCertificate, Ticket as RelayTicket,
-    WatchTicket as RelayWatchTicket, peer_endpoint as relay_peer_endpoint,
+    WatchTicket as RelayWatchTicket,
 };
+use vera20k_relay_protocol::peer_endpoint as protocol_peer_endpoint;
+
+/// The immutable virtual endpoint of one relay source, carried from the
+/// transport into the reliable/global owners. Relay sources keep their
+/// traditional IPv4 labels even when the physical relay socket uses IPv6.
+pub fn relay_peer_endpoint(source: u8) -> Result<SocketAddr, RelayError> {
+    protocol_peer_endpoint(source).map(SocketAddr::from)
+}
+
+/// The relay source for a virtual peer label, if it is one.
+pub(super) fn relay_peer_source(endpoint: SocketAddr) -> Option<u8> {
+    match endpoint {
+        SocketAddr::V4(endpoint) => vera20k_relay_protocol::endpoint_peer(endpoint),
+        SocketAddr::V6(_) => None,
+    }
+}
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
@@ -197,16 +217,236 @@ struct RetiredLanReceipts {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UdpBindConfig {
-    pub primary: SocketAddrV4,
-    pub alternate: SocketAddrV4,
+    pub primary: SocketAddr,
+    pub alternate: SocketAddr,
 }
 
 impl Default for UdpBindConfig {
     fn default() -> Self {
         Self {
-            primary: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DEFAULT_LAN_PORT),
-            alternate: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DEFAULT_ALTERNATE_PORT),
+            primary: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_LAN_PORT)),
+            alternate: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_ALTERNATE_PORT)),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddressFamily {
+    V4,
+    V6,
+}
+
+impl AddressFamily {
+    fn of(address: SocketAddr) -> Self {
+        match address {
+            SocketAddr::V4(_) => Self::V4,
+            SocketAddr::V6(_) => Self::V6,
+        }
+    }
+}
+
+/// One logical UDP channel. An unspecified bind address listens on both
+/// families at the same port; an explicit address binds only its own family.
+#[derive(Debug)]
+struct SocketSet {
+    // The requested family comes first when available.
+    sockets: Vec<(AddressFamily, UdpSocket)>,
+}
+
+impl SocketSet {
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    fn bind(address: SocketAddr, channel: &'static str) -> io::Result<Self> {
+        Self::bind_with(address, channel, bind_udp_socket)
+    }
+
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    fn bind_with(
+        address: SocketAddr,
+        channel: &'static str,
+        mut bind: impl FnMut(SocketAddr) -> io::Result<UdpSocket>,
+    ) -> io::Result<Self> {
+        let family = AddressFamily::of(address);
+        let single = |addr, socket| Self {
+            sockets: vec![(AddressFamily::of(addr), socket)],
+        };
+        if !address.ip().is_unspecified() {
+            return Ok(single(address, bind(address)?));
+        }
+        let other = |port| match family {
+            AddressFamily::V4 => SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+            AddressFamily::V6 => SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        };
+        // The OS chooses an ephemeral port from one family. Another process
+        // may already own that number in the other family.
+        let mut retries = if address.port() == 0 { 7 } else { 0 };
+        loop {
+            let primary = match bind(address) {
+                Ok(socket) => socket,
+                Err(error) if family_unavailable(&error) => {
+                    log::debug!("LAN {channel}: {family:?} socket unavailable: {error}");
+                    let fallback = other(address.port());
+                    return Ok(single(fallback, bind(fallback)?));
+                }
+                Err(error) => return Err(error),
+            };
+            let companion = other(primary.local_addr()?.port());
+            match bind(companion) {
+                Ok(socket) => {
+                    return Ok(Self {
+                        sockets: vec![(family, primary), (AddressFamily::of(companion), socket)],
+                    });
+                }
+                Err(error) if family_unavailable(&error) => {
+                    log::debug!("LAN {channel}: companion socket unavailable: {error}");
+                    return Ok(single(address, primary));
+                }
+                Err(error) if retries > 0 && error.kind() == io::ErrorKind::AddrInUse => {
+                    retries -= 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+    fn bind(address: SocketAddr, channel: &'static str) -> io::Result<Self> {
+        let socket = UdpSocket::bind(address, channel)?;
+        Ok(Self {
+            sockets: vec![(AddressFamily::V4, socket)],
+        })
+    }
+
+    fn set_nonblocking(&self, enabled: bool) -> io::Result<()> {
+        for (_, socket) in &self.sockets {
+            socket.set_nonblocking(enabled)?;
+        }
+        Ok(())
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.sockets[0].1.local_addr()
+    }
+
+    fn set_broadcast(&self, enabled: bool) -> io::Result<()> {
+        for (family, socket) in &self.sockets {
+            if *family == AddressFamily::V4 {
+                socket.set_broadcast(enabled)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn socket_for(&self, endpoint: SocketAddr) -> io::Result<&UdpSocket> {
+        let family = AddressFamily::of(endpoint);
+        self.sockets
+            .iter()
+            .find(|(candidate, _)| *candidate == family)
+            .map(|(_, socket)| socket)
+            .or_else(|| self.fallback_socket())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    format!("no {family:?} UDP socket is bound for this channel"),
+                )
+            })
+    }
+
+    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+    fn fallback_socket(&self) -> Option<&UdpSocket> {
+        // The browser WebSocket transport is family-agnostic; only relay
+        // addresses ever reach its relay check.
+        self.sockets.first().map(|(_, socket)| socket)
+    }
+
+    #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
+    fn fallback_socket(&self) -> Option<&UdpSocket> {
+        None
+    }
+
+    fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
+        self.socket_for(endpoint)?.send_to(bytes, endpoint)
+    }
+
+    fn take_error_for(&self, endpoint: SocketAddr) -> io::Result<Option<io::Error>> {
+        match self.socket_for(endpoint) {
+            Ok(socket) => socket.take_error(),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Reserve a share for each family under load. When the companion
+    /// is idle, let the first socket use the rest of the channel budget.
+    fn drain_ready(&self, budget: usize, mut drain: impl FnMut(&UdpSocket, usize) -> usize) {
+        let first = &self.sockets[0].1;
+        let Some((_, second)) = self.sockets.get(1) else {
+            drain(first, budget);
+            return;
+        };
+        let share = budget.div_ceil(2);
+        let used = drain(first, share);
+        let left = budget.saturating_sub(used);
+        let remaining = left.saturating_sub(drain(second, left));
+        if used == share && remaining != 0 {
+            drain(first, remaining);
+        }
+    }
+
+    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+    fn take_route_change(&self) -> bool {
+        self.sockets
+            .iter()
+            .any(|(_, socket)| socket.take_route_change())
+    }
+
+    #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
+    fn set_relay(&mut self, endpoint: SocketAddr, gateway: &str) -> io::Result<()> {
+        for (_, socket) in &mut self.sockets {
+            socket.set_relay(endpoint, gateway)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn bind_udp_socket(address: SocketAddr) -> io::Result<UdpSocket> {
+    match address {
+        SocketAddr::V4(_) => UdpSocket::bind(address),
+        SocketAddr::V6(_) => {
+            let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+            socket.set_only_v6(true)?;
+            let sock_addr: socket2::SockAddr = address.into();
+            socket.bind(&sock_addr)?;
+            Ok(socket.into())
+        }
+    }
+}
+
+/// Single-player browser builds keep the std socket stub but have no socket2.
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(feature = "wasm-net")
+))]
+fn bind_udp_socket(address: SocketAddr) -> io::Result<UdpSocket> {
+    UdpSocket::bind(address)
+}
+
+/// Whether a companion bind error means the OS does not offer that family,
+/// rather than a real socket failure on a family the host does offer.
+fn family_unavailable(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::Unsupported
+    ) {
+        return true;
+    }
+    let raw = error.raw_os_error();
+    if cfg!(windows) {
+        matches!(raw, Some(10047 | 10049)) // WSAEAFNOSUPPORT / WSAEADDRNOTAVAIL
+    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
+        matches!(raw, Some(47 | 49)) // EAFNOSUPPORT / EADDRNOTAVAIL
+    } else {
+        matches!(raw, Some(97 | 99))
     }
 }
 
@@ -291,7 +531,7 @@ pub struct GlobalTransportObservation {
 
 #[derive(Debug)]
 struct PendingDatagram {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     bytes: [u8; UDP_DATAGRAM_CAPACITY],
     length: usize,
     failed_attempts: u8,
@@ -316,12 +556,12 @@ struct UdpSendQueue {
 impl UdpSendQueue {
     fn send(
         &mut self,
-        mut endpoint: SocketAddrV4,
+        mut endpoint: SocketAddr,
         frame: &[u8],
         lan_scope: Option<SessionScope>,
         channel: UdpChannel,
         report: &mut UdpServiceReport,
-        send: &mut impl FnMut(&[u8], SocketAddrV4) -> io::Result<usize>,
+        send: &mut impl FnMut(&[u8], SocketAddr) -> io::Result<usize>,
     ) {
         let scope_len = if lan_scope.is_some() {
             LAN_SCOPE_HEADER_LEN
@@ -372,7 +612,7 @@ impl UdpSendQueue {
         &mut self,
         channel: UdpChannel,
         report: &mut UdpServiceReport,
-        send: &mut impl FnMut(&[u8], SocketAddrV4) -> io::Result<usize>,
+        send: &mut impl FnMut(&[u8], SocketAddr) -> io::Result<usize>,
     ) {
         let Some(head) = self.pending.front_mut() else {
             return;
@@ -415,13 +655,13 @@ pub struct LanUdpTransport {
 
 #[derive(Debug)]
 struct UdpIo {
-    primary: UdpSocket,
-    alternate: UdpSocket,
+    primary: SocketSet,
+    alternate: SocketSet,
     primary_send: UdpSendQueue,
     alternate_send: UdpSendQueue,
     connections: LanConnections,
     global: GlobalChannel,
-    broadcast_targets: Vec<SocketAddrV4>,
+    broadcast_targets: Vec<SocketAddr>,
     relay: Option<RelayRoute>,
     // The last route was released for silence (`RELAY_ABSENT_TICKS`).
     relay_absent: bool,
@@ -492,8 +732,8 @@ impl std::fmt::Debug for LanUdpTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let io = self.lock();
         f.debug_struct("LanUdpTransport")
-            .field("primary", &ipv4_addr(&io.primary))
-            .field("alternate", &ipv4_addr(&io.alternate))
+            .field("primary", &io.primary.local_addr())
+            .field("alternate", &io.alternate.local_addr())
             .field("background_io", &self.pump.is_some())
             .finish_non_exhaustive()
     }
@@ -653,7 +893,7 @@ impl LanUdpTransport {
     pub fn send_terminal_global(
         &mut self,
         payload: &[u8],
-        recipients: &[SocketAddrV4],
+        recipients: &[SocketAddr],
     ) -> io::Result<()> {
         let io = &mut *self.lock();
         let frame = io.global.terminal_frame(payload).ok_or_else(|| {
@@ -745,7 +985,7 @@ impl LanUdpTransport {
 
     pub fn enable_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         packet_key: [u8; 32],
         payload_key: [u8; 32],
@@ -1060,7 +1300,7 @@ impl LanUdpTransport {
 
     pub fn renew_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         key: [u8; 32],
         payload_key: [u8; 32],
@@ -1091,10 +1331,10 @@ impl LanUdpTransport {
     pub fn relay_peer_round_trips(&self) -> Option<Vec<(u8, u32)>> {
         self.lock().relay_peer_round_trips()
     }
-    pub fn primary_addr(&self) -> io::Result<SocketAddrV4> {
+    pub fn primary_addr(&self) -> io::Result<SocketAddr> {
         self.lock().primary_addr()
     }
-    pub fn alternate_addr(&self) -> io::Result<SocketAddrV4> {
+    pub fn alternate_addr(&self) -> io::Result<SocketAddr> {
         self.lock().alternate_addr()
     }
     pub fn retry_timing(&self) -> super::reliable::RetryTiming {
@@ -1106,7 +1346,7 @@ impl LanUdpTransport {
     pub fn reset_session(&mut self) {
         self.lock().reset_session();
     }
-    pub fn set_broadcast_targets(&mut self, targets: &[SocketAddrV4]) -> io::Result<()> {
+    pub fn set_broadcast_targets(&mut self, targets: &[SocketAddr]) -> io::Result<()> {
         self.lock().set_broadcast_targets(targets)
     }
     pub fn response_time(&self) -> u32 {
@@ -1195,7 +1435,7 @@ fn next_relay_hop_generation() -> u32 {
 /// Only the physical route changes. Reliable delivery, endpoint lookup and
 /// all game bytes retain their existing owners above this authenticated layer.
 struct RelayRoute {
-    address: SocketAddrV4,
+    address: SocketAddr,
     session: ClientSession,
     /// Monotonic counter incremented on every relay route creation and hop renewal.
     hop_generation: u32,
@@ -1277,7 +1517,7 @@ struct RelayRetirement {
 
 struct PeerProbe {
     source: u8,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     sequence: u32,
     elapsed: Option<u32>,
     replacements: u8,
@@ -1327,15 +1567,9 @@ impl UdpIo {
         all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")
     ))]
     fn bind(config: UdpBindConfig, connections: LanConnections) -> io::Result<Self> {
-        #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-        let primary = UdpSocket::bind(config.primary)?;
-        #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-        let primary = UdpSocket::bind(config.primary, "primary")?;
+        let primary = SocketSet::bind(config.primary, "primary")?;
         primary.set_nonblocking(true)?;
-        #[cfg(not(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown")))]
-        let alternate = UdpSocket::bind(config.alternate)?;
-        #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-        let alternate = UdpSocket::bind(config.alternate, "alternate")?;
+        let alternate = SocketSet::bind(config.alternate, "alternate")?;
         alternate.set_nonblocking(true)?;
         let global = GlobalChannel::new(GlobalConfig::default(), connections.retry_timing());
         Ok(Self {
@@ -1418,7 +1652,7 @@ impl UdpIo {
     /// `relay_ready` changes only after a real UDP challenge/response round trip.
     fn enable_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         packet_key: [u8; 32],
         payload_key: [u8; 32],
@@ -1441,7 +1675,7 @@ impl UdpIo {
         }
         if address.port() == 0
             || address.ip().is_unspecified()
-            || address.ip().is_broadcast()
+            || is_broadcast_address(address)
             || address.ip().is_multicast()
         {
             return Err(io::Error::new(
@@ -1483,7 +1717,7 @@ impl UdpIo {
         });
         self.relay_absent = false;
         self.global.require_authenticated_acknowledgments();
-        self.broadcast_targets = vec![SocketAddrV4::new(Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT)];
+        self.broadcast_targets = vec![SocketAddr::from((Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT))];
         Ok(())
     }
 
@@ -1505,7 +1739,7 @@ impl UdpIo {
     /// packet sequence numbers, sockets and virtual endpoints remain intact.
     fn renew_relay(
         &mut self,
-        address: SocketAddrV4,
+        address: SocketAddr,
         ticket: &[u8],
         key: [u8; 32],
         payload_key: [u8; 32],
@@ -1670,12 +1904,12 @@ impl UdpIo {
             .collect()
     }
 
-    fn primary_addr(&self) -> io::Result<SocketAddrV4> {
-        ipv4_addr(&self.primary)
+    fn primary_addr(&self) -> io::Result<SocketAddr> {
+        self.primary.local_addr()
     }
 
-    fn alternate_addr(&self) -> io::Result<SocketAddrV4> {
-        ipv4_addr(&self.alternate)
+    fn alternate_addr(&self) -> io::Result<SocketAddr> {
+        self.alternate.local_addr()
     }
 
     /// Timing is manager state; constructing private peers after GO inherits
@@ -1706,11 +1940,11 @@ impl UdpIo {
     /// UDPInterface's target list7B2FF0/7B2F90. The caller explicitly chooses
     /// IPv4 LAN discovery targets; retail LAN's IPX broadcast is excluded.
     /// Preserve insertion order while avoiding duplicate wire broadcasts.
-    fn set_broadcast_targets(&mut self, targets: &[SocketAddrV4]) -> io::Result<()> {
+    fn set_broadcast_targets(&mut self, targets: &[SocketAddr]) -> io::Result<()> {
         self.primary.set_broadcast(!targets.is_empty())?;
         self.broadcast_targets.clear();
         for target in targets {
-            if !self.broadcast_targets.contains(target) {
+            if self.primary.socket_for(*target).is_ok() && !self.broadcast_targets.contains(target) {
                 self.broadcast_targets.push(*target);
             }
         }
@@ -1962,36 +2196,30 @@ impl UdpIo {
             &mut self.alternate_send,
             &mut report,
         );
-        drain_socket(
-            &self.primary,
-            &self.primary,
-            &mut self.relay,
-            &mut self.primary_send,
-            self.lan_scope,
-            self.retired_lan_receipts.as_ref(),
-            UdpChannel::Primary,
-            &mut self.connections,
-            &mut self.global,
-            &self.broadcast_targets,
-            now_ticks,
-            receive_budget,
-            &mut report,
-        );
-        drain_socket(
-            &self.alternate,
-            &self.primary,
-            &mut self.relay,
-            &mut self.primary_send,
-            self.lan_scope,
-            self.retired_lan_receipts.as_ref(),
-            UdpChannel::Alternate,
-            &mut self.connections,
-            &mut self.global,
-            &self.broadcast_targets,
-            now_ticks,
-            receive_budget,
-            &mut report,
-        );
+        for (channel, sockets) in [
+            (UdpChannel::Primary, &self.primary),
+            (UdpChannel::Alternate, &self.alternate),
+        ] {
+            sockets.drain_ready(receive_budget, |socket, allowance| {
+                let before = report.received_datagrams;
+                drain_socket(
+                    socket,
+                    &self.primary,
+                    &mut self.relay,
+                    &mut self.primary_send,
+                    self.lan_scope,
+                    self.retired_lan_receipts.as_ref(),
+                    channel,
+                    &mut self.connections,
+                    &mut self.global,
+                    &self.broadcast_targets,
+                    now_ticks,
+                    allowance,
+                    &mut report,
+                );
+                report.received_datagrams - before
+            });
+        }
         // Manager542197 services the global channel first, discarding failed
         // global sends through5402D0 while continuing every private channel.
         if !self.global.service(now_ticks, &mut |destination, frame| {
@@ -2047,13 +2275,20 @@ impl UdpIo {
     }
 }
 
-fn ipv4_addr(socket: &UdpSocket) -> io::Result<SocketAddrV4> {
-    match socket.local_addr()? {
-        SocketAddr::V4(address) => Ok(address),
-        SocketAddr::V6(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "LAN socket must be IPv4",
-        )),
+/// IPv4 limited broadcast is the only address this transport broadcasts to.
+pub(super) fn is_broadcast_address(address: SocketAddr) -> bool {
+    matches!(address.ip(), IpAddr::V4(ip) if ip.is_broadcast())
+}
+
+/// Same host identity ignoring the port, while keeping an IPv6 scope id so
+/// two interfaces using the same link-local address stay distinct.
+pub fn same_host_address(a: SocketAddr, b: SocketAddr) -> bool {
+    match (a, b) {
+        (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip() == b.ip(),
+        (SocketAddr::V6(a), SocketAddr::V6(b)) => {
+            a.ip() == b.ip() && a.scope_id() == b.scope_id()
+        }
+        _ => false,
     }
 }
 
@@ -2073,7 +2308,7 @@ fn recv_from_at(socket: &UdpSocket, buffer: &mut [u8]) -> io::Result<(usize, Soc
 
 fn drain_socket(
     socket: &UdpSocket,
-    ack_socket: &UdpSocket,
+    ack_socket: &SocketSet,
     relay: &mut Option<RelayRoute>,
     ack_queue: &mut UdpSendQueue,
     lan_scope: Option<LanScopeState>,
@@ -2081,7 +2316,7 @@ fn drain_socket(
     channel: UdpChannel,
     connections: &mut LanConnections,
     global: &mut GlobalChannel,
-    broadcast_targets: &[SocketAddrV4],
+    broadcast_targets: &[SocketAddr],
     now_ticks: u32,
     receive_budget: usize,
     report: &mut UdpServiceReport,
@@ -2117,10 +2352,6 @@ fn drain_socket(
             }
         };
         report.received_datagrams += 1;
-        let SocketAddr::V4(source) = source else {
-            report.malformed_datagrams += 1;
-            continue;
-        };
         let (datagram, source, received_scope) = if let Some(route) = relay.as_mut() {
             if source != route.address || length > vera20k_relay_protocol::MAX_DATAGRAM {
                 report.malformed_datagrams += 1;
@@ -2213,7 +2444,7 @@ fn drain_socket(
                 }
                 Ok(ServerEvent::Payload { source, bytes }) => {
                     route.last_response = Some(now_ticks);
-                    let Ok(source) = relay_peer_endpoint(source) else {
+                    let Ok(source) = relay_peer_endpoint(source).map(SocketAddr::from) else {
                         report.malformed_datagrams += 1;
                         continue;
                     };
@@ -2346,7 +2577,8 @@ fn drain_socket(
         if is_global {
             //7B4038..408C stores a zero-port endpoint and the recvfrom port
             //separately;5418FB passes that override to53FCB0.
-            let endpoint = SocketAddrV4::new(*source.ip(), 0);
+            let mut endpoint = source;
+            endpoint.set_port(0);
             if let Err(error) =
                 global.receive(endpoint, source.port(), frame, &mut |destination, ack| {
                     send_global_frame(
@@ -2384,13 +2616,13 @@ fn drain_socket(
 }
 
 fn send_global_frame(
-    socket: &UdpSocket,
+    socket: &SocketSet,
     relay: &mut Option<RelayRoute>,
     lan_scope: Option<SessionScope>,
     channel: UdpChannel,
     queue: &mut UdpSendQueue,
     destination: GlobalDestination,
-    targets: &[SocketAddrV4],
+    targets: &[SocketAddr],
     frame: &[u8],
     report: &mut UdpServiceReport,
 ) {
@@ -2416,12 +2648,12 @@ fn send_global_frame(
 }
 
 fn send_frame(
-    socket: &UdpSocket,
+    socket: &SocketSet,
     relay: &mut Option<RelayRoute>,
     lan_scope: Option<SessionScope>,
     channel: UdpChannel,
     queue: &mut UdpSendQueue,
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     frame: &[u8],
     report: &mut UdpServiceReport,
 ) {
@@ -2436,7 +2668,7 @@ fn send_frame(
 }
 
 fn service_send_queue(
-    socket: &UdpSocket,
+    socket: &SocketSet,
     relay: &mut Option<RelayRoute>,
     channel: UdpChannel,
     queue: &mut UdpSendQueue,
@@ -2448,22 +2680,22 @@ fn service_send_queue(
 }
 
 fn send_datagram(
-    socket: &UdpSocket,
+    socket: &SocketSet,
     relay: &mut Option<RelayRoute>,
     bytes: &[u8],
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
 ) -> io::Result<usize> {
-    let result = if let Some(route) = relay.as_mut() {
+    let (destination, result) = if let Some(route) = relay.as_mut() {
         if route.retiring.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "Waiting to confirm departure from the previous online match.",
             ));
         }
-        let target = if endpoint.ip().is_broadcast() {
+        let target = if is_broadcast_address(endpoint) {
             vera20k_relay_protocol::BROADCAST
         } else {
-            vera20k_relay_protocol::endpoint_peer(endpoint).ok_or_else(|| {
+            relay_peer_source(endpoint).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "relay destination is not an admitted peer endpoint",
@@ -2475,16 +2707,18 @@ fn send_datagram(
             .session
             .data_at(target, bytes, now_ms, &mut route.encoded)
             .map_err(relay_io_error)?;
-        socket.send_to(&route.encoded, route.address)
+        let destination = route.address;
+        let result = socket.send_to(&route.encoded, destination);
+        (destination, result)
     } else {
-        socket.send_to(bytes, endpoint)
+        (endpoint, socket.send_to(bytes, endpoint))
     };
     if let Err(error) = &result
         && error.kind() != io::ErrorKind::WouldBlock
     {
         //7B3DA4 ->7B25E0 clears SO_ERROR on the selected send socket. Keep
         //the original send error, independently of whether clearing succeeds.
-        let _ = socket.take_error();
+        let _ = socket.take_error_for(destination);
     }
     result
 }
@@ -2562,8 +2796,8 @@ mod close_tests {
         sink.set_nonblocking(true).unwrap();
         let mut wire = LanUdpTransport::bind(
             UdpBindConfig {
-                primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-                alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+                primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             },
             LanConnections::new(
                 LanConnectionConfig::default(),
@@ -2579,7 +2813,7 @@ mod close_tests {
             primary: wire.primary_addr().unwrap(),
             alternate: wire.alternate_addr().unwrap(),
         };
-        wire.set_broadcast_targets(&[ipv4_addr(&sink).unwrap()])
+        wire.set_broadcast_targets(&[sink.local_addr().unwrap()])
             .unwrap();
         wire.start_io_pump(paused_bucket).unwrap();
         let payload = LanMessage::named(LanNamedMessage::Departure, "ClosingPeer")
@@ -2618,7 +2852,7 @@ mod close_tests {
         sink.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut datagram = [0; UDP_DATAGRAM_CAPACITY];
         let (length, source) = sink.recv_from(&mut datagram).unwrap();
-        assert_eq!(source, SocketAddr::V4(binds.primary));
+        assert_eq!(source, binds.primary);
         let frame = &datagram[CHECKSUM_LEN..length];
         assert_eq!(
             u32::from_le_bytes(datagram[..CHECKSUM_LEN].try_into().unwrap()),

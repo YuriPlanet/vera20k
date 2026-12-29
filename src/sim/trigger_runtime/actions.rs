@@ -221,8 +221,7 @@ impl Simulation {
             let mut ordinal = 0;
             while let Some(id) = self.substrate.entities.techno_registry_at(ordinal) {
                 let eligible = self.substrate.entities.get(id).is_some_and(|entity| {
-                    let powered = entity.category()
-                        == crate::map::entities::EntityCategory::Structure
+                    let powered = entity.category().is_structure()
                         && self
                             .interner
                             .object_type(entity.type_ref(), rules)
@@ -1500,7 +1499,7 @@ impl Simulation {
                 while let Some(id) = self.substrate.entities.building_registry_at(ordinal) {
                     let eligible = self.substrate.entities.get_with_status(id).is_some_and(
                         |(entity, status)| {
-                            entity.category() == crate::map::entities::EntityCategory::Structure
+                            entity.category().is_structure()
                                 && status.is_object_alive()
                                 && status.cell_marked()
                                 && !status.in_limbo()
@@ -1606,7 +1605,7 @@ impl Simulation {
                             .entities
                             .get_with_status(id)
                             .is_some_and(|(e, status)| {
-                                e.category() == crate::map::entities::EntityCategory::Structure
+                                e.category().is_structure()
                                     && status.is_object_alive()
                                     && status.cell_marked()
                                     && !status.in_limbo()
@@ -1690,7 +1689,6 @@ impl Simulation {
                 return Some(found);
             }
             81..=84 => {
-                use crate::map::entities::EntityCategory;
                 use crate::sim::mission::{MissionId, MissionType};
 
                 // Steam gamemd: Execute6DDB67 ->6E01C0 (81),
@@ -1719,7 +1717,7 @@ impl Simulation {
                                 status.is_object_alive()
                                     && status.cell_marked()
                                     && if action.kind == 81 {
-                                        entity.category() != EntityCategory::Structure
+                                        !entity.category().is_structure()
                                             && matches!(
                                                 mission,
                                                 Some(MissionType::Sleep | MissionType::Harmless)

@@ -566,7 +566,7 @@ impl App {
                 setup::route(state, input);
             }
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
-            ScreenPage::Mods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Mods | ScreenPage::GetMods if left => Self::handle_mods_mouse(state, down),
             ScreenPage::PlayProfiles if left => {
                 let rules = crate::app::shell_rules::active_rules(
                     state.frontend.chrome.rules_source(),
@@ -1065,6 +1065,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::GetMods
                 | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
                 | ScreenPage::LoadSavedGame
@@ -1183,6 +1184,11 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
+            ScreenPage::GetMods => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::GetMods,
+                ShellExitThen::CloseGetMods,
+            ),
             ScreenPage::PlayProfiles => {
                 if let Some(action) = super::shell_play_profiles::handle_play_profiles_key(
                     &mut state.platform,
@@ -1379,6 +1385,7 @@ impl App {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::GetMods
             | ScreenPage::PlayProfiles
             | ScreenPage::Replays => super::shell_movies_credits::poll_family_list(window, dialogs),
             // A mission catalog's or Ares's list, which shows no emblem.

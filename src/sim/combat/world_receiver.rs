@@ -935,7 +935,7 @@ fn area_record_dispatches(
         .get_with_core(event.target_id)
         .is_some_and(|(target, core)| {
             core.status().is_live_on_map(core.is_alive())
-                && !(target.category() == EntityCategory::Structure
+                && !(target.category().is_structure()
                     && interner
                         .object_type(target.type_ref(), rules)
                         .is_some_and(|object| object.invisible_in_game))
@@ -2336,6 +2336,24 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
+            // Only an explicit ice target plants on the sheet. Object shots
+            // keep their carrier, including a tank standing on the ice.
+            if let ProjectileTarget::Cell { rx, ry } = detonation.target
+                && detonation.payload.ice_charge_cell() == Some((rx, ry))
+                && crate::sim::world::ice::plant_ice_charge(
+                    &mut world.map,
+                    &world.substrate.entities,
+                    &world.interner,
+                    &mut world.sound_events,
+                    world.session.binary_frame(),
+                    owner,
+                    (rx, ry),
+                    detonation.payload.installed_weapon(),
+                    rules,
+                )
+            {
+                return;
+            }
             // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
             if rules.ares() {
                 ares_ivan_bomb_detonation(
@@ -2574,7 +2592,7 @@ fn nuke_maker(
 }
 
 /// The weapon NukeMaker drops, named by the literal `0x0081AFA0`.
-const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
+pub(crate) const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
 
 /// Snapshot the native primary-cell wall branch before its receiver collection
 /// mutates the overlay. Its return skips the bridge tail even if the wall dies.

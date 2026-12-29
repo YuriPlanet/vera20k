@@ -100,7 +100,8 @@ und das Foot-Flag gesetzt bleibt.
 - `rules/object_type/queries.rs` — die wirksamen Werte und Original-Rückfälle.
 - `rules/ruleset/config_hash.rs` — globale und Typwerte gehen in den
   Mehrspieler-Regel-Digest ein.
-- `sim/rocking/mod.rs` — der Original-Ratenschreiber und die Extra-Addition.
+- `sim/rocking/rocking_state.rs`, `sim/entity_store/rocking.rs` — der
+  Original-Ratenschreiber und die Extra-Addition.
 - `sim/movement/per_cell.rs` — die Kippschreibvorgänge pro Zelle und die
   bedingungslose Original-Addition.
 - `sim/movement/track_host.rs` — Basis-Kippschreiben und Ratenauswahl.

@@ -108,17 +108,17 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## Android 上的 Mods 页面
 
-应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表与 Use This Mod、Check Files、New Mod；右栏其他行是 Android 自己的：
+应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表与 Use This Mod；右栏其他行是 Android 自己的：
 
 | 行 | 动作 |
 |---|---|
-| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。 |
+| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。Make Your Own 则改为新建一个 mod。 |
 | Export Mod | 询问导出 ZIP 还是文件夹副本。ZIP 会打包进自己的缓存文件夹，使更早的分享仍可读。取消或返回会停止打包。结果在系统分享面板打开（`VeraActivity.exportModZip`，FileProvider）；文件夹副本走 `ACTION_OPEN_DOCUMENT_TREE`（`exportMod`）。 |
 | Rename Mod | 询问新名称；重命名文件夹，并让已显示的 `mod.ini` `Name=` 与下次启动的选择保持同步。 |
 | Delete Mod | 先询问，再删除文件夹及其主屏快捷方式。 |
 | Add Desktop Entry | 为所选 mod 固定一个主屏快捷方式（`VeraActivity.pinMod`）。 |
 
-New Mod 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
+Make Your Own 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
 
 ## 从快捷方式启动 mod
 

@@ -883,6 +883,11 @@ pub trait SearchFootEntry {
         self.corridor_peer(pos, layer)
     }
 
+    /// Whether a friendly vehicle or soldier is parked in this cell.
+    fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
+        self.corridor_traffic(pos, layer) == Some(pos)
+    }
+
     /// Vehicle groups may widen the corridor early at a shared opening.
     fn passage(&self, _grid: &PathGrid, _start: (u16, u16), _goal: (u16, u16)) -> Option<Passage> {
         None
@@ -990,6 +995,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         (**self).corridor_traffic(pos, layer)
+    }
+    #[inline]
+    fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
+        (**self).corridor_parked(pos, layer)
     }
     #[inline]
     fn passage(&self, grid: &PathGrid, start: (u16, u16), goal: (u16, u16)) -> Option<Passage> {
@@ -2514,11 +2523,6 @@ impl PathGrid {
         }
         self.cells
             .get(y as usize * self.width as usize + x as usize)
-    }
-
-    #[inline]
-    pub fn bridge_deck_level(&self, x: u16, y: u16) -> Option<u8> {
-        self.cell(x, y).and_then(PathCell::bridge_deck_level_if_any)
     }
 
     /// Build from resolved terrain without a live overlay surface: a bridge

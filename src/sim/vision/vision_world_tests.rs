@@ -526,41 +526,48 @@ fn shroud_current_sight_matches_original_native_sequences() {
                         count -= 1;
                     }
                     fog = std::mem::take(&mut sight_world.fog);
-                    apply_gap_generators(&mut fog, &HouseAlliances::default(), &gaps, &interner);
                 }
                 "unshroud" => reveal_radius(&mut fog, owner, 10, 10, 2),
                 "map_reveal_bulk" => fog.reveal_all_for_owner(owner),
                 "map_reset_bulk" => fog.reset_explored_for_owner(owner),
                 "gap" => {
-                    gaps.push((gapper, 10, 10, 3));
-                    apply_gap_generators(&mut fog, &HouseAlliances::default(), &gaps, &interner);
-                }
-                "remove" | "remove_mapclear" => {
-                    gaps.pop();
-                    let sources: Vec<_> = gaps
-                        .iter()
-                        .enumerate()
-                        .map(|(index, &(owner, rx, ry, radius))| GapGeneratorSource {
-                            stable_id: index as u64,
-                            owner,
-                            rx,
-                            ry,
-                            radius,
-                        })
-                        .collect();
-                    let map_clear = if op == "remove_mapclear" {
-                        std::collections::BTreeSet::from([owner])
-                    } else {
-                        Default::default()
+                    let source = GapGeneratorSource {
+                        stable_id: gaps.len() as u64,
+                        owner: gapper,
+                        rx: 10,
+                        ry: 10,
+                        radius: 3,
                     };
-                    apply_gap_generator_sources_with_spy_sat(
+                    gaps.push(source);
+                    publish_gap_generator_event(
                         &mut fog,
                         &HouseAlliances::default(),
-                        &sources,
+                        owner,
+                        source,
+                        true,
+                        false,
                         &interner,
-                        &map_clear,
-                        &std::collections::BTreeSet::new(),
+                        &Default::default(),
                     );
+                }
+                "remove" | "remove_mapclear" => {
+                    if let Some(source) = gaps.pop() {
+                        let map_clear = if op == "remove_mapclear" {
+                            std::collections::BTreeSet::from([owner])
+                        } else {
+                            Default::default()
+                        };
+                        publish_gap_generator_event(
+                            &mut fog,
+                            &HouseAlliances::default(),
+                            owner,
+                            source,
+                            false,
+                            false,
+                            &interner,
+                            &map_clear,
+                        );
+                    }
                 }
                 frame if frame.starts_with("frame") => {
                     fog.flush_pending_gap_conceal(frame[5..].parse().unwrap())
@@ -629,19 +636,34 @@ fn shroud_current_sight_provenance_changes_future_conceal_and_hash() {
     }
     let sight = std::mem::replace(&mut sim.fog, mapped);
     assert_ne!(sim.state_hash(), sight_hash);
-    apply_gap_generators(
+    let gap = GapGeneratorSource {
+        stable_id: 0,
+        owner: gapper,
+        rx: 10,
+        ry: 10,
+        radius: 3,
+    };
+    publish_gap_generator_event(
         &mut sim.fog,
         &sim.house_alliances,
-        &[(gapper, 10, 10, 3)],
+        owner,
+        gap,
+        true,
+        false,
         &sim.interner,
+        &Default::default(),
     );
     assert!(!sim.fog.is_cell_revealed(owner, 10, 10));
     sim.fog = sight;
-    apply_gap_generators(
+    publish_gap_generator_event(
         &mut sim.fog,
         &sim.house_alliances,
-        &[(gapper, 10, 10, 3)],
+        owner,
+        gap,
+        true,
+        false,
         &sim.interner,
+        &Default::default(),
     );
     assert!(sim.fog.is_cell_revealed(owner, 10, 10));
 }

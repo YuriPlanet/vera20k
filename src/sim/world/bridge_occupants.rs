@@ -104,7 +104,7 @@ impl BridgeOccupantHost for Occupants<'_, '_> {
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(|e| e.category() != EntityCategory::Structure),
+                .is_some_and(|e| !e.category().is_structure()),
             CellObjectMember::Terrain(_) => false,
         }
     }

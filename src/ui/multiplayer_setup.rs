@@ -60,6 +60,11 @@ pub const AUTO_READY: u16 = 0x7F1E;
 /// VERA-only: over the local guest's own ready star, in a room whose guests
 /// do not accept by themselves; a click accepts or takes the ready back.
 pub const READY_STAR: u16 = 0x7F1F;
+pub const LAN_AI_FILE:u16=0x7F21;
+pub const LAN_AI_REVIEW:u16=0x7F22;
+pub const LAN_AI_ACCEPT:u16=0x7F23;
+pub const LAN_AI_OFF:u16=0x7F24;
+pub const LAN_AI_CONTROLS:[u16;4]=[LAN_AI_FILE,LAN_AI_REVIEW,LAN_AI_ACCEPT,LAN_AI_OFF];
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
 pub const LOBBY: u16 = 0x7F16;
@@ -623,6 +628,8 @@ pub const FIX_ORIGINAL_BUGS: u16 = 0x7F1C;
 pub const VERA_PATHFINDING: u16 = 0x7F1D;
 /// The room's Unit Rebalance ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const UNIT_REBALANCE: u16 = 0x7F20;
+/// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
+pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -659,7 +666,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 10] = [
+pub const ROOM_CHECKBOXES: [u16; 11] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -670,10 +677,11 @@ pub const ROOM_CHECKBOXES: [u16; 10] = [
     BUILDING_QUEUE,
     FIX_ORIGINAL_BUGS,
     UNIT_REBALANCE,
+    DROPSHIP_LOADOUT,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
-pub const ROOM_CHECKBOX_LABELS: [&str; 10] = [
+pub const ROOM_CHECKBOX_LABELS: [&str; ROOM_CHECKBOXES.len()] = [
     "VERA:DestroyableBridges",
     "VERA:InGameAllying",
     "VERA:NoYuri",
@@ -684,6 +692,7 @@ pub const ROOM_CHECKBOX_LABELS: [&str; 10] = [
     "VERA:BuildingProductionQueue",
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
     crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
+    crate::ui::skirmish_shell::game_options::DROPSHIP_LOADOUT_LABEL,
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -1258,7 +1267,7 @@ pub struct SetupView {
     /// [`SESSION_CHECKBOXES`]' states.
     pub session_checks: [bool; 5],
     /// [`ROOM_CHECKBOXES`]' states.
-    pub room_checks: [bool; 10],
+    pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
@@ -1342,6 +1351,9 @@ impl SetupView {
             }
             ACCEPT => !self.dialog.host && self.accept_enabled,
             AUTO_READY => self.dialog.host && self.auto_ready.switchable,
+            id if LAN_AI_CONTROLS.contains(&id) => self.dialog.modern && !self.dialog.wol()
+                && !self.campaign && (id!=LAN_AI_FILE || self.dialog.host)
+                && cfg!(any(target_os="windows",target_os="linux",target_os="macos")),
             // Ready again takes what Accept takes; the ready star is always
             // the player's own to take back.
             READY_STAR => self.ready_star.is_some_and(|row| {
@@ -1374,6 +1386,7 @@ impl SetupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupAction {
     Start,
+    LanAutomation(u16),
     Accept,
     /// The local guest's ready star ([`READY_STAR`]): Accept, or Not ready
     /// once accepted.
@@ -1776,13 +1789,16 @@ pub struct MultiplayerSetupLayout {
     send_key: Option<RectPx>,
     pub chat: RectPx,
     pub chat_log: RectPx,
+    /// The LAN AI buttons' own row over the chat edit, where the edit is too
+    /// narrow to hold them beside its text.
+    ai_row: Option<RectPx>,
     /// In the room, or in [`Self::game_options`] when it is `Some`, with
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
     pub checkboxes: [RectPx; 5],
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
     pub session_checkboxes: [RectPx; 5],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
-    pub room_checkboxes: [RectPx; 10],
+    pub room_checkboxes: [RectPx; ROOM_CHECKBOXES.len()],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
     pub tech_level_label: RectPx,
     /// [`SUPERWEAPON_LIMIT`]'s label, on Game Options' second page.
@@ -1901,9 +1917,10 @@ impl MultiplayerSetupLayout {
             send_key: None,
             chat: at(CHAT),
             chat_log: at(CHAT_LOG),
+            ai_row: None,
             checkboxes: CHECKBOXES.map(at),
             session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
-            room_checkboxes: [RectPx::new(0, 0, 0, 0); 10],
+            room_checkboxes: [RectPx::new(0, 0, 0, 0); ROOM_CHECKBOXES.len()],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
             team_bar: None,
@@ -1986,7 +2003,28 @@ impl MultiplayerSetupLayout {
     }
 
     /// The chat edit leaves room for the LAN send button when it is shown.
+    fn lan_ai_row(&self,dialog:SetupDialog)->Option<(RectPx,i32)> {
+        if !dialog.modern || dialog.wol() || self.campaign.is_some()
+            || !cfg!(any(target_os="windows",target_os="linux",target_os="macos")) {
+            return None;
+        }
+        if let Some(row)=self.ai_row {return Some((row,row.w/4));}
+        let unit=self.ai_button_width();
+        (unit>0 && self.chat.w>=unit*5).then_some((self.chat,unit))
+    }
+    fn ai_button_width(&self)->i32 {self.page.scale.scale_rect(RectPx::new(0,0,64,0)).w}
+    pub fn lan_ai_rect(&self,dialog:SetupDialog,id:u16)->Option<RectPx> {
+        let (rect,unit)=self.lan_ai_row(dialog)?;
+        if id==LAN_AI_FILE && !dialog.host {return None;}
+        let index=LAN_AI_CONTROLS.iter().position(|candidate|*candidate==id)? as i32;
+        let gap=self.page.scale.scale_rect(RectPx::new(0,0,3,0)).w.max(1);
+        Some(RectPx::new(rect.x+rect.w-unit*(4-index),rect.y,unit-gap,rect.h))
+    }
+
     pub fn chat_text(&self, dialog: SetupDialog) -> RectPx {
+        if let Some((rect,unit))=self.lan_ai_row(dialog).filter(|_|self.ai_row.is_none()) {
+            return RectPx::new(rect.x,rect.y,rect.w-unit*4,rect.h);
+        }
         // The room's chat row is the same online and on the LAN: `chat` is
         // already narrowed for the key beside it.
         if self.roster {
@@ -2123,8 +2161,8 @@ impl MultiplayerSetupLayout {
             *checkbox = column(false, 154, index as i32);
         }
         // The second page: Destroyable Bridges, In-game Allying, Terrain
-        // Deformation, Building Production Queue and Unit Rebalance on the
-        // left, then the four bans and, in the wider column its label needs,
+        // Deformation, Building Production Queue, Unit Rebalance and
+        // Dropships on the left, then the four bans and, in the wider column its label needs,
         // Fix Original Gameplay Bugs on the right.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
@@ -2138,6 +2176,7 @@ impl MultiplayerSetupLayout {
             more(true, 3),
             more(false, 4),
             more(true, 4),
+            more(true, 5),
         ];
         self.game_options = Some(GameOptionsLayout {
             dialog: popup(0, 0, options.w, options.h),
@@ -2220,6 +2259,16 @@ impl MultiplayerSetupLayout {
         self.chat.w += input_extension + input_gap_rounding;
         if lan {
             self.send_key = self.emote.take();
+            // The host's team bar leaves a chat edit of about 270 authored
+            // pixels: the buttons take a row off the log's foot instead.
+            if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos"))
+                && self.chat.w < self.ai_button_width() * 5
+            {
+                let gap = scale.scale_rect(RectPx::new(0, 0, 0, CHAT_INPUT_GAP)).h;
+                self.chat_log.h -= self.chat.h + gap;
+                let y = self.chat_log.y + self.chat_log.h + gap;
+                self.ai_row = Some(RectPx::new(self.chat_log.x, y, self.chat_log.w, self.chat.h));
+            }
         }
         // The status line along the bottom from the window's left edge.
         self.page.status_help = scale.derive_rect(self.page.status_help, |line| {
@@ -2645,7 +2694,9 @@ impl MultiplayerSetupLayout {
             .scale
             .scale_rect(RectPx::new(0, 0, 10, CHAT_LOG_REST_H))
             .h;
-        self.chat_log.h > resting_height
+        // A row of AI buttons at the foot is part of the same panel.
+        let bottom = self.ai_row.map_or(self.chat_log.y + self.chat_log.h, |row| row.y + row.h);
+        bottom - self.chat_log.y > resting_height
     }
     /// VERA's roster's scroll geometry: its scrollbar shows when its
     /// entries do not all fit.
@@ -2703,6 +2754,7 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let buttons = rows
         .map(team_join)
         .chain([PREVIOUS_ROWS, NEXT_ROWS, EMOTE])
+        .chain(LAN_AI_CONTROLS)
         .chain(dialog.page().buttons().map(|button| button.id));
     let list = |id| {
         node(NodeKind::List, id)
@@ -2712,6 +2764,10 @@ fn page_spec(dialog: SetupDialog) -> NodeSpec {
     let button = |id| match id {
         PREVIOUS_ROWS => node(NodeKind::Button, id).label("VERA:Previous"),
         NEXT_ROWS => node(NodeKind::Button, id).label("VERA:Next"),
+        LAN_AI_FILE=>node(NodeKind::Button,id).label("VERA:LanAiFile"),
+        LAN_AI_REVIEW=>node(NodeKind::Button,id).label("VERA:LanAiReview"),
+        LAN_AI_ACCEPT=>node(NodeKind::Button,id).label("VERA:LanAiAccept"),
+        LAN_AI_OFF=>node(NodeKind::Button,id).label("VERA:LanAiOff"),
         id => node(NodeKind::Button, id),
     };
     let help = tooltip_key(dialog, CHAT).unwrap_or_default();
@@ -3089,6 +3145,9 @@ fn map_offer_spec() -> NodeSpec {
 /// one, Previous and Next on a roster of pages while they lead to
 /// one, and VERA's roster's scrollbar.
 fn control_rect(view: &SetupView, layout: &MultiplayerSetupLayout, id: u16) -> Option<RectPx> {
+    if LAN_AI_CONTROLS.contains(&id) {
+        return (!view.campaign).then(||layout.lan_ai_rect(view.dialog,id)).flatten();
+    }
     if let Some(rect) = painted_rect(view, layout, id) {
         return rect;
     }
@@ -3611,6 +3670,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
     Some(match event {
         PageEvent::Activated(control) => match control {
             START => SetupAction::Start,
+            id if LAN_AI_CONTROLS.contains(&id) && view.enabled(id)=>SetupAction::LanAutomation(id),
             ACCEPT if view.dialog.modern => SetupAction::ToggleReady,
             ACCEPT => SetupAction::Accept,
             READY_STAR => SetupAction::ToggleReady,
@@ -3683,6 +3743,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     }
     if control == UNIT_REBALANCE {
         return Some(game_options::UNIT_REBALANCE_HELP.into());
+    }
+    if control == DROPSHIP_LOADOUT {
+        return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
     }
     let host = dialog.host;
     if control == AUTO_READY {

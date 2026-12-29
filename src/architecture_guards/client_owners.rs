@@ -108,6 +108,7 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/sim_bench_bots.rs",
     "bin/sim_bench_isolation.rs",
     "bin/sim_bench_match.rs",
+    "bin/sim_bench_samples.rs",
     "bin/snapshot-layout.rs",
     "bin/vera20k-play.rs",
     "i18n_build.rs",

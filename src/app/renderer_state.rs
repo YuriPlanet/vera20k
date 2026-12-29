@@ -88,8 +88,6 @@ pub struct RendererState {
     /// gamemd's Z-buffer row seed, which lives as long as its Z buffer: one
     /// per process, until the view's size changes.
     pub native_z_seed: crate::render::native_z::ZSeed,
-    /// What the camera's zoom has done for HD art this run.
-    pub hd_art_zoom: HdArtZoom,
     /// Replay-video-only presentation gates and clock.
     #[cfg(feature = "video")]
     pub video: VideoCapture,
@@ -206,10 +204,9 @@ impl UnitFrameCaches {
         &mut self.models
     }
 
-    /// This frame's HD voxel switches for its posed bodies:
-    /// [`VxlPoseFrameCache::set_hd_switches`].
-    pub fn set_hd_switches(&mut self, hd: crate::render::unit_pose_cache::HdSwitches) {
-        self.poses.set_hd_switches(hd);
+    /// Whether posed bodies need HD coverage in this view.
+    pub fn set_hd_voxels(&mut self, hd: bool) {
+        self.poses.set_hd_voxels(hd);
     }
 
     /// Start the frame's models: [`ModelFrame::begin_frame`].
@@ -268,24 +265,6 @@ impl UnitFrameCaches {
     /// The new device owns fresh GPU pages, but the same CPU drawing state.
     pub fn recover_images(&mut self, previous: &mut Self) {
         std::mem::swap(&mut self.images, &mut previous.images);
-    }
-}
-
-/// What the camera's zoom has done for HD art (`render::hd_switch`) this run.
-pub struct HdArtZoom {
-    /// Whether the camera has zoomed in, or HD art has been on, during this
-    /// run: voxels then keep making their 2x pictures (`UnitAtlas::set_hd_voxels`,
-    /// `VxlPoseFrameCache::set_hd_switches`), so zooming in again shows them
-    /// at once.
-    voxels_seen: bool,
-}
-
-impl HdArtZoom {
-    /// Note whether the camera zooms in (or HD art is on) this frame; whether
-    /// voxels make their 2x pictures: once either has happened in this run.
-    pub fn note_camera_zoom(&mut self, zooms_in: bool) -> bool {
-        self.voxels_seen |= zooms_in;
-        self.voxels_seen
     }
 }
 
@@ -507,7 +486,6 @@ impl RendererState {
             retail_screenshot_frame_cache: Default::default(),
             terrain_picture: Default::default(),
             native_z_seed: Default::default(),
-            hd_art_zoom: HdArtZoom { voxels_seen: false },
             #[cfg(feature = "video")]
             video: Default::default(),
             #[cfg(feature = "telemetry-dashboard")]
@@ -521,7 +499,7 @@ impl RendererState {
         self.gpu.resize(width, height);
         self.depth_target.window = self.gpu.create_depth_texture();
         self.depth_target.window_size = (width.max(1), height.max(1));
-        self.depth_target.surface = self.gpu.create_depth_texture();
+        self.depth_target.surface = self.depth_target.window.clone();
         self.shell_surface_presenter.resize(&self.gpu);
     }
 
@@ -532,7 +510,13 @@ impl RendererState {
     pub fn ensure_depth_target(&mut self, size: (u32, u32)) {
         let size = (size.0.max(1), size.1.max(1));
         if self.depth_target.window_size != size {
-            self.depth_target.window = self.gpu.create_depth_texture_of(size);
+            let surface = &self.depth_target.surface;
+            let extent = surface.texture().size();
+            self.depth_target.window = if size == (extent.width, extent.height) {
+                surface.clone()
+            } else {
+                self.gpu.create_depth_texture_of(size)
+            };
             self.depth_target.window_size = size;
         }
     }

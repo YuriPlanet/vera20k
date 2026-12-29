@@ -549,7 +549,16 @@ impl Simulation {
                         }
                     }
                 }
+                // DockNow queued Sleep during PerCell. An idle guard would
+                // immediately send the patient back to its archived post.
                 if track_navigation_idles(&self.substrate.entities, id)
+                    && !(rules.general.fix_original_bugs
+                        && crate::sim::docking::building_dock::waiting_for_repair(
+                            &self.substrate.entities,
+                            &self.interner,
+                            rules,
+                            id,
+                        ))
                     && crate::sim::world::enter_idle_mode(
                         self,
                         id,
@@ -1115,6 +1124,9 @@ impl Simulation {
         if crossing && self.foot_mark_put(id, rules, registry) {
             observe(self, id, TrackWorldEvent::MarkPut);
         }
+        if crossing && rules.general.ice.ship_channels && paid != Some(TrackFamily::Drive) {
+            self.cut_ship_channel(id, old, rules, registry, effects);
+        }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before
             // SetHeight/track continuation. Type+D2B is TiltsWhenCrushes;
@@ -1184,11 +1196,12 @@ impl Simulation {
                 if slowdown {
                     entity.foot_speed.arm_crush_slowdown();
                 }
-                if let Some(rate) = tilt_rate {
-                    entity.rocking_mut().set_vel_forwards_native(
-                        crate::util::native_x87::NativeF32Bits::from_bits(rate.to_bits()),
-                    );
-                }
+            }
+            if let Some(rate) = tilt_rate {
+                self.substrate.entities.set_vel_forwards_native(
+                    id,
+                    crate::util::native_x87::NativeF32Bits::from_bits(rate.to_bits()),
+                );
             }
         }
     }
@@ -1513,13 +1526,18 @@ fn track_reached_destination(
     } else {
         coord
     };
-    let destination = entity
+    let Some(loco) = entity
         .locomotor
         .as_ref()
-        .and_then(|loco| loco.track_destination(family));
-    let Some(destination) = destination else {
+        .filter(|loco| loco.has_track_state(family))
+    else {
         return Ok(false);
     };
+    // No null test here: an empty destination is the zero coordinate
+    // (Drive 0x004AF4E0, Ship 0x0069EBF0), so its Z compares as 0.
+    let destination = loco
+        .track_destination(family)
+        .unwrap_or(super::foot_coordinate::NULL_COORD);
     // Drive4B2180..2194 / Ship6A17C3..17D7 query OWNER +4C for Z.
     // The cleared head makes ordinary +4C resolve to the placed owner;
     // NavCom contributes only the horizontal cell test.
@@ -1643,7 +1661,7 @@ impl Simulation {
             .get_with_hot(id)
             .and_then(|(entity, hot)| {
                 let status = hot.status();
-                if entity.category() != EntityCategory::Infantry
+                if !entity.category().is_infantry()
                     || entity.seldom.slave.owner().is_some()
                 {
                     return None;
@@ -1890,7 +1908,7 @@ impl Simulation {
                             .entities
                             .get(contact)
                             .is_some_and(|building| {
-                                building.category() == EntityCategory::Structure
+                                building.category().is_structure()
                                     && entity_object_type(&self.interner, building, rules)
                                         .is_some_and(|object| object.bunker)
                             })

@@ -270,7 +270,7 @@ pub(crate) fn wrap_drone_stage(
         return;
     };
     if entities.stage_at(slot).value() < 10
-        || entity.category() != crate::map::entities::EntityCategory::Unit
+        || !entity.category().is_unit()
         || !interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| object.is_limpet_drone)

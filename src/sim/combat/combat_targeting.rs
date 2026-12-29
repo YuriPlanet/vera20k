@@ -34,7 +34,8 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
+    what_weapon_should_i_use,
 };
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
@@ -214,10 +215,11 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
+            entities.gattling(victim.stable_id()).stage(),
         ),
         Some(&source_as_target),
         |index| {
@@ -413,8 +415,8 @@ pub(crate) fn should_retaliate(
     if human {
         // `0x00708905..0x007089A5`: a human's C4 infantryman, or a rank that
         // holds C4, leaves a building source alone.
-        if source.category() == EntityCategory::Structure
-            && ((victim.category() == EntityCategory::Infantry && victim_type.c4)
+        if source.category().is_structure()
+            && ((victim.category().is_infantry() && victim_type.c4)
                 || super::veterancy::has_weapon_ability(
                     victim.veterancy.rank_kind(),
                     victim_type,
@@ -425,7 +427,7 @@ pub(crate) fn should_retaliate(
         }
         // `0x007089AF..0x007089E2`: a human's unit that deploys into an
         // `Artillary=` building (none in retail).
-        if victim.category() == EntityCategory::Unit
+        if victim.category().is_unit()
             && victim_type
                 .deploys_into
                 .as_deref()
@@ -444,7 +446,7 @@ pub(crate) fn should_retaliate(
         Some(alliances),
         rules,
         victim.owner(),
-        victim.berserk().is_active(),
+        entities.berserk_is_active(victim_id),
         source,
         session.binary_frame() as i32,
     ) {
@@ -454,7 +456,7 @@ pub(crate) fn should_retaliate(
         // 0x007089E8..0x00708A26 admits Guard, Area Guard and Patrol.
         // Attack-move travels on Move. Outside campaigns its scans skip passive houses.
         // Let the hit itself identify a neutral attacker during that order.
-        if !rules.general.player_return_fire && victim.category() != EntityCategory::Structure {
+        if !rules.general.player_return_fire && !victim.category().is_structure() {
             use crate::sim::mission::MissionType;
             match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
@@ -468,7 +470,7 @@ pub(crate) fn should_retaliate(
         }
     }
     // `0x00708A2C..0x00708A54`: a member of a `Suicide=` team.
-    if victim.category() != EntityCategory::Structure
+    if !victim.category().is_structure()
         && teams
             .member_team_type(victim_id)
             .is_some_and(|team_type| team_type.suicide)
@@ -879,7 +881,7 @@ pub(crate) fn maybe_queue_slave_miner_return_fire(
                 Some(alliances),
                 rules,
                 retaliator.owner(),
-                retaliator.berserk().is_active(),
+                substrate.entities.berserk_is_active(target_id),
                 controlled,
                 session.binary_frame() as i32,
             )
@@ -940,7 +942,7 @@ pub(crate) fn mark_slave_miner_return_fire_acquired(
     if entities
         .get_with_core(target_id)
         .is_some_and(|(entity, core)| {
-            entity.category() == EntityCategory::Unit
+            entity.category().is_unit()
                 && core.attack_target().target() == Some(TargetKind::Entity(attacker_id))
         })
         && let Some(scan) = entities.passive_scan_mut(target_id)

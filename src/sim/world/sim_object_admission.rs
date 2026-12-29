@@ -2,8 +2,6 @@
 //! construction, logic-membership and lifecycle consistency checks, the live
 //! object walk, and debris voxel admission.
 
-#[cfg(debug_assertions)]
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
@@ -491,6 +489,11 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         }
         if !status.cell_marked()
             || entity.passenger_role().is_inside_transport()
+            // A death can take an object that is still marked off its list
+            // (`OccupancyGrid::bypass_expired`).
+            || entities
+                .core_of(entity.stable_id())
+                .is_some_and(|core| core.health().current() == 0)
             // A Jumpjet's hold and cruise (states 2 and 3) move it with
             // no Mark pair (0x0054D0FF..0x0054D134), so one flown onto a
             // cliff answers Ground with no list entry, in gamemd too.
@@ -504,7 +507,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         }
         // A marked Foot sits where its Mark put it: the Mark owner's own
         // list decision, which the Ground answer makes rules-independent.
-        let listed = if entity.category() == EntityCategory::Structure {
+        let listed = if entity.category().is_structure() {
             if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_some()
             {
                 crate::sim::occupancy::entity_occupancy_cells(entity)

@@ -47,7 +47,7 @@ pub(crate) fn death_announcement_event(
     owner: InternedId,
     ares: bool,
 ) -> Option<UnitLostEvent> {
-    if category == EntityCategory::Structure || obj.spawned {
+    if category.is_structure() || obj.spawned {
         return None;
     }
     if ares {

@@ -463,7 +463,7 @@ fn delete_passenger(
     // passenger's UnInit applies changes nothing.
     let building_extra_power = entities
         .get(transport)
-        .filter(|entity| entity.category() == crate::map::entities::EntityCategory::Structure)
+        .filter(|entity| entity.category().is_structure())
         .and_then(|entity| interner.object_type(entity.type_ref(), rules))
         .is_some_and(|object| object.extra_power.output() != 0 || object.extra_power.drain() != 0);
     if building_extra_power && let Some(power) = power_states.get_mut(&owner) {

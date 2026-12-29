@@ -120,7 +120,7 @@ fn lowest_frame_projection_uses_existing_signed_progress_and_first_tie() {
         wire.connections_mut()
             .add_peer(
                 house,
-                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 20000 + house as u16),
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 20000 + house as u16)),
             )
             .unwrap();
     }
@@ -194,7 +194,7 @@ fn invalid_roster_context_and_initial_seed_are_explicit_failures() {
     );
     let mut wire = transport();
     wire.connections_mut()
-        .add_peer(200, SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234))
+        .add_peer(200, SocketAddr::from((Ipv4Addr::LOCALHOST, 1234)))
         .unwrap();
     assert!(matches!(
         LiveCommandSession::new(
@@ -210,7 +210,7 @@ fn invalid_roster_context_and_initial_seed_are_explicit_failures() {
     ));
     let mut wire = transport();
     wire.connections_mut()
-        .add_peer(1, SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
+        .add_peer(1, SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))
         .unwrap();
     assert!(matches!(
         LiveCommandSession::new(

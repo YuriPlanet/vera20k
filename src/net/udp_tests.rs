@@ -1,12 +1,13 @@
 use super::*;
 use crate::net::global::GlobalDestination;
 use crate::net::reliable::{Delivery, LanConnectionConfig, RetryTiming};
+use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};
 
 fn loopback_config() -> UdpBindConfig {
     UdpBindConfig {
-        primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+        primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
     }
 }
 
@@ -47,6 +48,298 @@ fn datagram(frame: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A valid unreliable global frame (discriminator 0x1236, LAN product 0xaa04).
+fn global_frame(payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x36, 0x12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0xaa];
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn collect_global(transport: &mut LanUdpTransport, expected: usize) -> Vec<GlobalMessage> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut messages = Vec::new();
+    while messages.len() < expected && Instant::now() < deadline {
+        let report = transport.service(1);
+        assert!(report.first_io_error.is_none(), "{report:?}");
+        while let Some(message) = transport.pop_global_received() {
+            messages.push(message);
+        }
+        std::thread::yield_now();
+    }
+    messages
+}
+
+#[test]
+fn wildcard_bind_listens_for_ipv4_and_ipv6_on_the_same_ports() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 wildcard bind test: IPv6 is unavailable");
+        return;
+    }
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let mut receiver = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: wildcard,
+            alternate: wildcard,
+        },
+        connections(),
+    )
+    .unwrap();
+    let primary = receiver.primary_addr().unwrap();
+    let alternate = receiver.alternate_addr().unwrap();
+    assert!(primary.is_ipv4());
+    assert!(alternate.is_ipv4());
+    assert_ne!(primary.port(), 0);
+    assert_ne!(alternate.port(), 0);
+
+    let v4 = raw_peer();
+    let v6 = UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).unwrap();
+    v4.send_to(
+        &datagram(&global_frame(b"from v4 primary")),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, primary.port())),
+    )
+    .unwrap();
+    v6.send_to(
+        &datagram(&global_frame(b"from v6 primary")),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, primary.port())),
+    )
+    .unwrap();
+    v6.send_to(
+        &datagram(&global_frame(b"from v6 alternate")),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, alternate.port())),
+    )
+    .unwrap();
+
+    let messages = collect_global(&mut receiver, 3);
+    assert_eq!(
+        messages.len(),
+        3,
+        "wildcard binds must receive IPv4 and IPv6 on both logical channels"
+    );
+    let received: Vec<(Vec<u8>, SocketAddr)> = messages
+        .into_iter()
+        .map(|message| (message.payload, message.source))
+        .collect();
+    assert!(received.iter().any(|(payload, source)| {
+        payload == b"from v4 primary" && source.is_ipv4() && source.port() != 0
+    }));
+    assert!(received.iter().any(|(payload, source)| {
+        payload == b"from v6 primary" && source.is_ipv6() && source.port() != 0
+    }));
+    assert!(received.iter().any(|(payload, source)| {
+        payload == b"from v6 alternate" && source.is_ipv6() && source.port() != 0
+    }));
+}
+
+#[test]
+fn explicit_ipv6_loopback_pair_exchanges_reliable_messages() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 loopback exchange test: IPv6 is unavailable");
+        return;
+    }
+    let bind = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    let config = UdpBindConfig {
+        primary: bind,
+        alternate: bind,
+    };
+    let mut left = LanUdpTransport::bind(config, connections()).unwrap();
+    let mut right = LanUdpTransport::bind(config, connections()).unwrap();
+    let left_addr = left.primary_addr().unwrap();
+    let right_addr = right.primary_addr().unwrap();
+    assert!(left_addr.is_ipv6());
+    assert!(right_addr.is_ipv6());
+    left.connections_mut().add_peer(1, right_addr).unwrap();
+    right.connections_mut().add_peer(0, left_addr).unwrap();
+    assert!(left.connections_mut().send_to(1, b"hello ipv6", Delivery::Reliable));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = None;
+    let mut acknowledged = false;
+    while Instant::now() < deadline && (received.is_none() || !acknowledged) {
+        left.service(1);
+        let report = right.service(1);
+        assert!(report.first_io_error.is_none(), "{report:?}");
+        if received.is_none() {
+            received = right.pop_received();
+        }
+        acknowledged = left.connections().queued_send_count(1) == Some(0);
+        std::thread::yield_now();
+    }
+    let message = received.expect("IPv6 loopback datagram reaches the admitted peer");
+    assert_eq!(message.peer_id, 0);
+    assert_eq!(message.payload, b"hello ipv6");
+    assert!(acknowledged, "the reliable IPv6 ACK returns to the sender");
+}
+
+#[test]
+fn wildcard_pair_exchanges_reliable_messages_over_ipv6_loopback() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 loopback exchange: IPv6 is unavailable");
+        return;
+    }
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let config = UdpBindConfig {
+        primary: wildcard,
+        alternate: wildcard,
+    };
+    let mut left = LanUdpTransport::bind(config, connections()).unwrap();
+    let mut right = LanUdpTransport::bind(config, connections()).unwrap();
+    let left_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, left.primary_addr().unwrap().port()));
+    let right_v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, right.primary_addr().unwrap().port()));
+    left.connections_mut().add_peer(1, right_v6).unwrap();
+    right.connections_mut().add_peer(0, left_v6).unwrap();
+    assert!(
+        left.connections_mut()
+            .send_to(1, b"wildcard ipv6", Delivery::Reliable)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut received = None;
+    while Instant::now() < deadline && received.is_none() {
+        left.service(1);
+        let report = right.service(1);
+        assert!(report.first_io_error.is_none(), "{report:?}");
+        received = right.pop_received();
+        std::thread::yield_now();
+    }
+    let message = received.expect("wildcard IPv6 loopback datagram reaches the admitted peer");
+    assert_eq!(message.peer_id, 0);
+    assert_eq!(message.payload, b"wildcard ipv6");
+}
+
+#[test]
+fn wildcard_bind_configures_ipv4_broadcast_targets() {
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let mut receiver = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: wildcard,
+            alternate: wildcard,
+        },
+        connections(),
+    )
+    .unwrap();
+    let target = SocketAddr::from((Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT));
+    receiver.set_broadcast_targets(&[target]).unwrap();
+    receiver.set_broadcast_targets(&[]).unwrap();
+}
+
+#[test]
+fn explicit_ipv6_bind_accepts_unicast_discovery_targets() {
+    if UdpSocket::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).is_err() {
+        eprintln!("skipping IPv6 discovery target test: IPv6 is unavailable");
+        return;
+    }
+    let bind = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    let mut transport = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: bind,
+            alternate: bind,
+        },
+        connections(),
+    )
+    .unwrap();
+    let target = SocketAddr::from((Ipv6Addr::LOCALHOST, DEFAULT_LAN_PORT));
+    let broadcast = SocketAddr::from((Ipv4Addr::BROADCAST, DEFAULT_LAN_PORT));
+    transport.set_broadcast_targets(&[broadcast, target]).unwrap();
+    assert_eq!(transport.lock().broadcast_targets, [target]);
+    transport.set_broadcast_targets(&[]).unwrap();
+}
+
+#[test]
+fn only_an_ephemeral_pair_retries_a_companion_port_collision() {
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let mut collisions = 0;
+    let pair = SocketSet::bind_with(wildcard, "test", |address| {
+        if address.is_ipv6() {
+            collisions += 1;
+            if collisions == 1 {
+                return Err(io::ErrorKind::AddrInUse.into());
+            }
+        }
+        bind_udp_socket(address)
+    })
+    .unwrap();
+    assert!(collisions >= 2);
+    assert_ne!(pair.local_addr().unwrap().port(), 0);
+
+    for (port, limit) in [(1234, 1), (0, 8)] {
+        let mut attempts = 0;
+        let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+        let error = SocketSet::bind_with(address, "test", |candidate| {
+            if candidate.is_ipv4() {
+                // Reserve a local port for the first socket without claiming
+                // the game's real LAN port from another process.
+                return Ok(raw_peer());
+            }
+            attempts += 1;
+            assert!(attempts <= limit);
+            Err(io::ErrorKind::AddrInUse.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(attempts, limit);
+    }
+}
+
+#[test]
+fn unavailable_requested_family_falls_back_only_for_wildcards() {
+    let unavailable = |address: SocketAddr| {
+        if address.is_ipv6() {
+            Err(io::ErrorKind::AddrNotAvailable.into())
+        } else {
+            bind_udp_socket(address)
+        }
+    };
+    let wildcard = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
+    let sockets = SocketSet::bind_with(wildcard, "test", unavailable).unwrap();
+    assert!(sockets.local_addr().unwrap().is_ipv4());
+    let explicit = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    assert_eq!(
+        SocketSet::bind_with(explicit, "test", unavailable)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AddrNotAvailable
+    );
+}
+
+#[test]
+fn an_idle_companion_leaves_the_whole_receive_budget_to_ipv4() {
+    let wildcard = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+    let wire = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: wildcard,
+            alternate: wildcard,
+        },
+        connections(),
+    )
+    .unwrap();
+    let sender = raw_peer();
+    let target = (Ipv4Addr::LOCALHOST, wire.primary_addr().unwrap().port());
+    for i in 0..5 {
+        sender
+            .send_to(&datagram(&global_frame(&[i])), target)
+            .unwrap();
+    }
+    test_support::settle_loopback();
+    assert_eq!(wire.lock().service(1, 4).received_datagrams, 4);
+    assert_eq!(wire.lock().service(2, 4).received_datagrams, 1);
+}
+
+#[test]
+fn companion_bind_only_ignores_unavailable_family_errors() {
+    assert!(family_unavailable(&io::Error::from(
+        io::ErrorKind::AddrNotAvailable
+    )));
+    assert!(family_unavailable(&io::Error::from(
+        io::ErrorKind::Unsupported
+    )));
+    assert!(!family_unavailable(&io::Error::from(
+        io::ErrorKind::AddrInUse
+    )));
+    assert!(!family_unavailable(&io::Error::from(
+        io::ErrorKind::PermissionDenied
+    )));
+}
+
 /// The route keeps only a certificate its session admits: one for the
 /// ticket's room that names its source.
 #[test]
@@ -66,7 +359,7 @@ fn a_relay_route_refuses_an_ordering_certificate_for_another_room() {
     .unwrap();
     let mut wire = transport();
     wire.enable_relay(
-        SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
         &ticket,
         *derive_packet_key(&key, &ticket).expose_for_https(),
         [29; 32],
@@ -97,8 +390,8 @@ fn a_relay_route_refuses_an_ordering_certificate_for_another_room() {
 fn raw_send_errors_preserve_owned_bytes_destination_and_fifo_order() {
     let mut queue = UdpSendQueue::default();
     let mut report = UdpServiceReport::default();
-    let first = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
-    let second = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4321);
+    let first = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let second = SocketAddr::from((Ipv4Addr::LOCALHOST, 4321));
     let mut frame = connection_frame(1, 4, b"unreliable");
     let original = datagram(&frame);
     let ack = connection_frame(2, 8, &[]);
@@ -144,7 +437,7 @@ fn raw_send_errors_preserve_owned_bytes_destination_and_fifo_order() {
     });
     assert_eq!(report.sent_datagrams, 2);
     assert!(queue.pending.is_empty());
-    let normalized = SocketAddrV4::new(Ipv4Addr::LOCALHOST, DEFAULT_LAN_PORT);
+    let normalized = SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_LAN_PORT));
     assert_eq!(attempts[..3], vec![(normalized, original); 3]);
     assert_eq!(attempts[3], (second, datagram(&ack)));
 }
@@ -152,7 +445,7 @@ fn raw_send_errors_preserve_owned_bytes_destination_and_fifo_order() {
 #[test]
 fn would_block_retires_raw_attempt_while_reliable_owner_can_retry() {
     let mut connections = connections();
-    let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4321);
+    let endpoint = SocketAddr::from((Ipv4Addr::LOCALHOST, 4321));
     connections.add_peer(1, endpoint).unwrap();
     assert!(connections.send_to(1, b"retry", Delivery::Reliable));
     let mut queue = UdpSendQueue::default();
@@ -207,7 +500,7 @@ fn response_time_matches_native_private_maximum_excluding_primary_global() {
         let mut wire = transport();
         for (index, mean) in case["private"].as_array().unwrap().iter().enumerate() {
             let id = index as i32;
-            let peer = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 10000 + index as u16);
+            let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, 10000 + index as u16));
             let mean = mean.as_u64().unwrap() as u32;
             wire.connections_mut().add_peer(id, peer).unwrap();
             assert!(
@@ -223,7 +516,7 @@ fn response_time_matches_native_private_maximum_excluding_primary_global() {
             assert_eq!(wire.connections().mean_response_time(id), Some(mean));
         }
         let primary = case["primary"].as_u64().unwrap() as u32;
-        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 20000);
+        let endpoint = SocketAddr::from((Ipv4Addr::LOCALHOST, 20000));
         assert!(wire.global_mut().send(
             b"primary sample",
             GlobalDestination::direct(endpoint),
@@ -256,7 +549,7 @@ fn response_time_matches_native_private_maximum_excluding_primary_global() {
 #[test]
 fn port_unreachable_from_an_earlier_send_does_not_end_the_receive_pass() {
     let mut receiver = transport();
-    let closed = ipv4_addr(&raw_peer()).unwrap();
+    let closed = raw_peer().local_addr().unwrap();
     receiver.lock().primary.send_to(b"gone", closed).unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let mut frame = vec![0x36, 0x12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0xaa];
@@ -280,7 +573,7 @@ fn malformed_checksum_unknown_source_and_oversize_never_enter_reliable_delivery(
     let sender = raw_peer();
     receiver
         .connections_mut()
-        .add_peer(3, ipv4_addr(&sender).unwrap())
+        .add_peer(3, sender.local_addr().unwrap())
         .unwrap();
     let destination = receiver.primary_addr().unwrap();
     sender.send_to(&[1, 2, 3], destination).unwrap();
@@ -322,7 +615,7 @@ fn dropping_transport_closes_both_bound_sockets_and_all_connection_state() {
     };
     first
         .connections_mut()
-        .add_peer(10, SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234))
+        .add_peer(10, SocketAddr::from((Ipv4Addr::LOCALHOST, 1234)))
         .unwrap();
     assert!(
         first
@@ -341,7 +634,7 @@ fn dropping_transport_closes_both_bound_sockets_and_all_connection_state() {
         (alternate_send, UdpChannel::Alternate),
     ] {
         queue.send(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 1234)),
             b"old raw attempt",
             None,
             channel,

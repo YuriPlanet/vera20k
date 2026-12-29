@@ -286,7 +286,7 @@ impl Simulation {
                 }
                 let contact = unit.seldom.radio_contacts.slot(0)?;
                 let building = self.substrate.entities.get(contact)?;
-                if building.category() != EntityCategory::Structure {
+                if !building.category().is_structure() {
                     return None;
                 }
                 let at = super::ground_pose::object_get_coords(
@@ -782,7 +782,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &mut self.sound_events,
                     &mut self.map,
-                    self.session.binary_frame(),
+                    &self.session,
                     id,
                     rules,
                 )
@@ -922,8 +922,7 @@ impl Simulation {
             cursor = self
                 .substrate
                 .occupancy
-                .get(at.0, at.1)
-                .and_then(|list| list.next_on_layer(layer, victim));
+                .next_entity(at.0, at.1, layer, victim);
             if victim == id {
                 continue;
             }
@@ -997,7 +996,7 @@ impl Simulation {
                 .substrate
                 .entities
                 .get(victim)
-                .is_some_and(|entity| entity.category() == EntityCategory::Unit)
+                .is_some_and(|entity| entity.category().is_unit())
             {
                 crushed_unit = true;
                 self.unit_death_explosion(rules, victim, &mut Vec::new(), registry, effects);
@@ -1056,10 +1055,10 @@ impl Simulation {
         } else {
             None
         };
-        if let Some((rate, force)) = unit_tilt
-            && let Some(crusher) = self.substrate.entities.get_mut(id)
-        {
-            crusher.rocking_mut().tilt_after_unit_crush(rate, force);
+        if let Some((rate, force)) = unit_tilt {
+            self.substrate
+                .entities
+                .tilt_after_unit_crush(id, rate, force);
         }
         if ran_crush_kill {
             alive_after_crush = per_cell_owner_alive(&self.substrate.entities, id);
@@ -1224,12 +1223,10 @@ fn unit_per_cell_overlay_crush(
     let overlay_extra = crate::util::native_x87::NativeF32Bits::from_bits(
         object.crush_overlay_extra_forward_tilt(rules).to_bits(),
     );
+    if overlay_extra_enabled {
+        entities.recoil_after_overlay_crush(id, overlay_extra);
+    }
     if let Some(actor) = entities.get_mut(id) {
-        if overlay_extra_enabled {
-            actor
-                .rocking_mut()
-                .recoil_after_overlay_crush(overlay_extra);
-        }
         //73B067 clears Foot+6B5 after the damage call, even when the
         //Cell refuses a non-Wall overlay. TiltsWhenCrushes is not a gate.
         actor.foot_speed.clear_crush_slowdown();
@@ -1742,7 +1739,7 @@ impl Simulation {
                             return None;
                         }
                         let entity = self.substrate.entities.get(candidate)?;
-                        if entity.category() == EntityCategory::Structure
+                        if entity.category().is_structure()
                             && !entity_object_type(&self.interner, entity, rules)
                                 .is_some_and(|ty| ty.is_1x1_with_undeploy())
                         {
@@ -2152,7 +2149,7 @@ impl Simulation {
             return Ok(None);
         };
         let cell = (infantry.position.rx(), infantry.position.ry());
-        if carrier.category() == EntityCategory::Structure {
+        if carrier.category().is_structure() {
             if self.substrate.occupancy.first_building_on_layer(
                 cell.0,
                 cell.1,
@@ -2508,7 +2505,7 @@ impl Simulation {
                 self.substrate
                     .entities
                     .get(building)
-                    .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+                    .is_some_and(|entity| entity.category().is_structure())
             })
         else {
             return Ok(false);

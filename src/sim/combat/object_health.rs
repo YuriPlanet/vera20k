@@ -381,7 +381,7 @@ impl crate::sim::world::Simulation {
             return Status::Gone;
         };
         entity_health.set(health);
-        if entity.category() == crate::map::entities::EntityCategory::Structure {
+        if entity.category().is_structure() {
             let owner = entity.owner();
             Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
         }

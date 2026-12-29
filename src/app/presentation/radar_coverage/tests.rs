@@ -673,17 +673,13 @@ fn a_relay_in_a_road_tunnel_or_transport_stops_reporting() {
     let tube = LowBridgeTubeMovementState::for_test(TubeId(0), 1, DriveCoord::cell(26, 32, 0));
     game.sim
         .entities_mut_for_test()
-        .get_mut_for_test(truck)
-        .unwrap()
-        .set_low_bridge_tube_state(Some(tube));
+        .set_low_bridge_tube_state(truck, Some(tube));
     game.run(0.4);
     assert!(!game.covers([50.5, 32.5]));
     assert!(game.coverage.focus.is_none());
     game.sim
         .entities_mut_for_test()
-        .get_mut_for_test(truck)
-        .unwrap()
-        .set_low_bridge_tube_state(None);
+        .set_low_bridge_tube_state(truck, None);
     game.run(0.02);
     assert!(game.covers([50.5, 32.5]));
     game.sim
@@ -1007,6 +1003,27 @@ fn only_a_pure_friendly_array_selection_opens_the_console() {
     select(&mut game, first, false);
     game.run(0.22);
     assert_eq!(game.coverage.controls.current, Some(second));
+}
+
+#[test]
+fn ground_lighting_uses_the_drawn_bearing_while_the_minimap_keeps_the_scan() {
+    let (mut game, _) = Match::with_radar();
+    let truck = game.spawn("ARRAY", "Americans", [32, 32]);
+    game.sim
+        .entities_mut_for_test()
+        .set_selected_for_test(truck, true);
+    game.run(0.6);
+    let settled = game.coverage.moment().selection.unwrap();
+    assert_eq!(settled.ground_axis, settled.axis);
+
+    // Halfway through a turn the terrain mask can trail the scan by half a tick.
+    let source = &mut game.coverage.focus.as_mut().unwrap().radar.source;
+    let drawn = source.sector.unwrap().bearing.wrapping_sub(256);
+    source.drawn_bearing = Some(drawn);
+    let turning = game.coverage.moment().selection.unwrap();
+    assert_eq!(turning.axis, settled.axis);
+    assert_eq!(turning.ground_axis, steering::bearing_axis(drawn));
+    assert_ne!(turning.axis, turning.ground_axis);
 }
 
 #[test]
@@ -1473,9 +1490,7 @@ fn temporary_unavailability_preserves_operators_settings_but_removal_clears_them
         let enabled = state.is_none();
         game.sim
             .entities_mut_for_test()
-            .get_mut_for_test(id)
-            .unwrap()
-            .set_low_bridge_tube_state(state);
+            .set_low_bridge_tube_state(id, state);
         game.run(0.04);
         check(&game, enabled);
     }
@@ -1509,16 +1524,12 @@ fn hostile_vehicle_cannot_be_tracked_in_a_road_tube() {
     assert_eq!(game.reports().len(), 1);
     game.sim
         .entities_mut_for_test()
-        .get_mut_for_test(id)
-        .unwrap()
-        .set_low_bridge_tube_state(Some(tube));
+        .set_low_bridge_tube_state(id, Some(tube));
     game.run(0.02);
     assert!(game.reports().is_empty() && game.coverage.anchors().next().is_none());
     game.sim
         .entities_mut_for_test()
-        .get_mut_for_test(id)
-        .unwrap()
-        .set_low_bridge_tube_state(None);
+        .set_low_bridge_tube_state(id, None);
     game.run(0.02);
     assert_eq!(game.reports(), [(id, ContactIcon::Unknown)]);
 }

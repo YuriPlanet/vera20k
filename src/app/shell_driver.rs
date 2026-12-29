@@ -1580,19 +1580,26 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
-            Purpose::ModFiles(which) => super::shell_mods::answer_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-                which,
-                yes,
-            ),
+            Purpose::MultiModRestart(folders) => {
+                if super::shell_mods::answer_multi_mod_restart(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &mut state.exit,
+                    folders,
+                    yes,
+                ) {
+                    ShellExitThen::ConfirmQuit.run(state);
+                }
+            }
             #[cfg(target_os = "android")]
             Purpose::ModNotice => state.platform.window.request_redraw(),
             #[cfg(target_os = "android")]
@@ -1630,6 +1637,39 @@ impl App {
                 &dir,
                 yes,
             ),
+            // Android asks for the new mod's name first.
+            #[cfg(target_os = "android")]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                crate::util::mod_actions::clear_picked();
+                super::shell_mods::open_name_dialog(
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    crate::app::mods::NameDialog::New,
+                );
+                state.platform.window.request_redraw();
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                let on_mods_page = crate::app::input::precedence::route_page(
+                    &state.frontend,
+                    &state.saved_games,
+                    &state.movies,
+                ) == ScreenPage::Mods;
+                super::shell_mods::make_new_mod(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    on_mods_page,
+                    &crate::i18n::tr("VERA:ModNewFolder"),
+                );
+            }
             #[cfg(any(
                 windows,
                 target_os = "macos",
@@ -1655,27 +1695,31 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => match answer {
-                0 => super::shell_mod_import::open_add_mod(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                ),
-                2 => super::shell_mod_import::open_append_import(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                    folder,
-                ),
-                _ => {}
+            Purpose::ModAddChoice(folder) => {
+                if !state.settings.effective_multi_mod_mode() {
+                    match answer {
+                        0 => super::shell_mod_import::open_add_mod(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                        ),
+                        2 => super::shell_mod_import::open_append_import(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                            folder,
+                        ),
+                        _ => {}
+                    }
+                }
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {
@@ -2638,6 +2682,7 @@ impl App {
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
             ScreenPage::LoadSavedGame => {
                 super::shell_load_saved_game::load_saved_game_leaves_escape(saved_games.browser())
@@ -2919,20 +2964,44 @@ impl App {
         polled.next
     }
 
-    // --- Mods page mouse driver ---
+    // --- Mods and Get Mods page mouse driver ---
 
     pub(super) fn handle_mods_mouse(state: &mut AppState, down: Option<bool>) {
-        let on_mods_page = crate::app::input::precedence::route_page(
+        let page = crate::app::input::precedence::route_page(
             &state.frontend,
             &state.saved_games,
             &state.movies,
-        ) == ScreenPage::Mods;
+        );
         let rules = crate::app::shell_rules::active_rules(
             state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        if let Some(ModsAction::BackToOptions) = super::shell_mods::handle_mods_mouse(
+        if page == ScreenPage::GetMods {
+            if super::shell_get_mods::handle_get_mods_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.input,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                down,
+            ) {
+                let then = ShellExitThen::CloseGetMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::GetMods, then);
+            }
+            return;
+        }
+        let then = match super::shell_mods::handle_mods_mouse(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2948,11 +3017,14 @@ impl App {
             &state.strings,
             &mut state.audio.sfx_player,
             &state.settings,
-            on_mods_page,
             down,
         ) {
-            Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods);
-        }
+            Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Some(ModsAction::GetMods) => ShellExitThen::OpenGetMods,
+            None => return,
+        };
+        Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, then);
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---
@@ -3317,12 +3389,29 @@ impl App {
         }
         .with_accepted_random_map(accepted_random_map)
         .with_start_staging(rematch_staging);
-        state.frontend.chrome.set_shell_route(ShellRoute::Skirmish);
-        state.frontend.chrome.set_first_paint_slide(None);
-        state.shell_art.clear_map_preview();
+        Self::prepare_skirmish_loading_handoff(
+            &mut state.frontend.chrome,
+            &mut state.shell_art,
+            &mut state.match_state.input,
+            ShellRoute::Skirmish,
+        );
         crate::app::loading::pump::begin_loading(state, request);
-        state.match_state.input.set_zoom_immediate(1.0);
         Ok(())
+    }
+
+    /// Shared frontend-to-loading handoff for both ordinary Skirmish Start Game
+    /// (`ShellRoute::Skirmish`) and hidden tactical capture (`ShellRoute::MainMenu`,
+    /// which intentionally bypasses the 0x102 Start Game input/slide transaction).
+    pub(crate) fn prepare_skirmish_loading_handoff(
+        chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+        shell_art: &mut ShellArt,
+        input: &mut MatchInputState,
+        return_route: ShellRoute,
+    ) {
+        chrome.set_shell_route(return_route);
+        chrome.set_first_paint_slide(None);
+        shell_art.clear_map_preview();
+        input.set_zoom_immediate(1.0);
     }
 
     /// One pointer message on the Skirmish page (`down`: `None` moves). The

@@ -133,11 +133,13 @@ impl ParallelMoveView<'_> {
         request: WaitingRequest,
         installing: bool,
     ) -> Option<WaitingRequest> {
+        let active_tube = self.entry.entities.active_tube_at(slot);
         deferred_path_request(
             self.path_batch,
             self.entry.terrain,
             self.entry.overlays,
             entity,
+            active_tube,
             Some(slot),
             request,
             installing,
@@ -732,7 +734,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
                 || (matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
-                ) && entity.active_tube().is_some())))
+                ) && view.entry.entities.active_tube_at(slot).is_some())))
     {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
@@ -869,7 +871,7 @@ fn unit_turn_complete_per_cell_is_noop(
     entity: &GameEntity,
     status: HotStatus,
 ) -> bool {
-    if entity.category() != EntityCategory::Unit || entity.seldom.mcv_deploy_pending.is_pending() {
+    if !entity.category().is_unit() || entity.seldom.mcv_deploy_pending.is_pending() {
         return false;
     }
     let Some(object) = view
@@ -959,7 +961,7 @@ fn peek_unredirected_batched_route<'a>(
     {
         return None;
     }
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && view.entry.entities.foot_occupation_enabled_at(slot)
     {
         // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
@@ -1161,7 +1163,7 @@ fn compute_walk(
 
     // Active Walk step (`step_head.is_some()`).
     let body_facing = view.entry.entities.body_facing_at(slot);
-    if entity.category() != EntityCategory::Infantry && body_facing.is_rotating(frame) {
+    if !entity.category().is_infantry() && body_facing.is_rotating(frame) {
         return MovePlan::Pure {
             slot,
             update: PureMove::NoOp,
@@ -1170,7 +1172,7 @@ fn compute_walk(
     if let Some(head) =
         super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
     {
-        return if entity.category() == EntityCategory::Infantry {
+        return if entity.category().is_infantry() {
             MovePlan::Arrival(Arrival::Walk(head))
         } else {
             MovePlan::Deferred
@@ -1208,7 +1210,7 @@ fn compute_walk(
         view.path_grid,
     );
     if !step.same_cell {
-        if entity.category() != EntityCategory::Infantry {
+        if !entity.category().is_infantry() {
             return MovePlan::Deferred;
         }
         let coord = super::ground_pose::position_world_coord(&step.new_pos);
@@ -1467,16 +1469,18 @@ fn compute_track(
                     super::navcom::retained_cell_coord(rx, ry, Some(&cells))
                 }
                 NavTargetRef::Object { id: target_id } => {
+                    let target_active_tube = view.entry.entities.active_tube(target_id);
                     let Some(target_entity) = view.entry.entities.get(target_id) else {
                         return MovePlan::Deferred;
                     };
                     // Only stationary Structures keep a fixed coordinate across earlier
                     // pure movers in the same frame; mobile targets defer to serial order.
-                    if target_entity.category() != EntityCategory::Structure {
+                    if !target_entity.category().is_structure() {
                         return MovePlan::Deferred;
                     }
                     let Ok(coord) = super::navcom::object_navigation_coordinate(
                         target_entity,
+                        target_active_tube,
                         Some(id),
                         view.entry.terrain,
                         Some((view.entry.rules, view.entry.interner)),
@@ -1518,6 +1522,7 @@ fn compute_track(
             view.zone_grid,
             view.entry.terrain,
             id,
+            view.entry.entities.active_tube_at(slot),
             entity,
             status,
             entity_mission,
@@ -1802,7 +1807,7 @@ fn compute_walk_fresh_accept(
     bridge_mismatch: bool,
     install_batched_path: bool,
 ) -> MovePlan {
-    if entity.category() != EntityCategory::Infantry
+    if !entity.category().is_infantry()
         || packed.0 < 0
         || packed.1 < 0
         || [7, 8, 9, 11, 25].contains(&view.entry.entities.mission_at(slot).current().raw())
@@ -1945,6 +1950,17 @@ impl TrackStep {
         let new_cell = ((target.x / 256) as u16, (target.y / 256) as u16);
         self.new_pos.put_location(target);
         if new_cell != old_cell {
+            // Cutting ice changes terrain, occupancy and the navigation grid.
+            // Let the ordered track visit own just these ship crossings.
+            if self.family == TrackFamily::Ship
+                && view.entry.rules.general.ice.ship_channels
+                && view
+                    .entry
+                    .terrain
+                    .is_some_and(|terrain| terrain.ship_step_touches_ice(old_cell, new_cell))
+            {
+                return None;
+            }
             if !may_cross
                 || self.crossing.is_some()
                 || !can_pure_cross_cell(
@@ -2728,7 +2744,7 @@ fn cell_has_gate(view: &ParallelMoveView<'_>, cell: (i16, i16), mover_id: u64) -
                 .entry
                 .entities
                 .get(occupant.entity_id)
-                .filter(|other| other.category() == EntityCategory::Structure)
+                .filter(|other| other.category().is_structure())
                 .and_then(|other| {
                     view.entry
                         .interner
@@ -2762,6 +2778,7 @@ fn register_deferred(
             resolved_terrain,
             overlay_grid,
             foot,
+            entities.active_tube(id),
             Some(slot),
             asked,
             false,

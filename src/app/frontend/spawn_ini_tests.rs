@@ -291,6 +291,82 @@ fn relay_spawn_admission_timeout_defaults_to_a_minute_and_honors_overrides() {
 }
 
 #[test]
+fn spawn_ini_accepts_ipv6_direct_peer_and_relay_addresses() {
+    let direct = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=2001:db8::2");
+    let network = parse_network(&direct);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(spawn.local_port, 1300);
+    assert_eq!(
+        spawn.peers,
+        vec![None, Some("[2001:db8::2]:1234".parse().unwrap())]
+    );
+    let invalid = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=224.0.0.1");
+    assert!(SpawnRequest::parse(&invalid).is_err());
+
+    let mapped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=::ffff:10.0.0.2");
+    let network = parse_network(&mapped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::from((Ipv4Addr::new(10, 0, 0, 2), 1234)))
+        ]
+    );
+
+    let scoped = network_spawn(2, 0, "").replace("Ip=10.0.0.2", "Ip=fe80::1%3");
+    let network = parse_network(&scoped);
+    let SpawnTransport::Direct(spawn) = network.transport else {
+        panic!("direct transport")
+    };
+    assert_eq!(
+        spawn.peers,
+        vec![
+            None,
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                1234,
+                0,
+                3
+            )))
+        ]
+    );
+
+    for invalid in [
+        "::",
+        "ff02::1",
+        "fe80::1",
+        "fe80::1%0",
+        "::ffff:255.255.255.255",
+        "::ffff:255.255.255.255%3",
+        "::ffff:224.0.0.1%3",
+        "2001:db8::2%3",
+    ] {
+        let text = network_spawn(2, 0, "").replace("Ip=10.0.0.2", &format!("Ip={invalid}"));
+        assert!(
+            SpawnRequest::parse(&text).is_err(),
+            "{invalid} must not be a direct peer"
+        );
+    }
+
+    let relay = network_spawn(2, 0, &relay_section(0, 0b11))
+        .replace("Address=203.0.113.5:5000", "Address=[2001:db8::5]:5000");
+    let network = parse_network(&relay);
+    let SpawnTransport::Relay(spawn) = network.transport else {
+        panic!("relay transport")
+    };
+    assert_eq!(spawn.address, "[2001:db8::5]:5000".parse().unwrap());
+    for invalid in ["[fe80::1]:5000", "[::1]:0", "[::ffff:224.0.0.1]:5000"] {
+        let text = relay.replace("[2001:db8::5]:5000", invalid);
+        assert!(SpawnRequest::parse(&text).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn one_human_with_ai_uses_the_certified_relay_transport() {
     let text = network_spawn(1, 0, &relay_section(0, 1)).replacen(
         "[Settings]\n",
@@ -647,6 +723,7 @@ fn a_room_file_seats_the_rooms_bots() {
         raw_slot_index: 1,
         file: "alpha.wasm".into(),
         sha256: digest.clone(),
+        policy: Default::default(),
     }];
     // spawn.ini's computer player, after its two people.
     let computer =
@@ -907,6 +984,7 @@ fn house_bots_seat_a_bot_with_its_digest() {
             raw_slot_index: 2,
             file: "alpha.wasm".into(),
             sha256: "ab".repeat(32),
+            policy: Default::default(),
         }]
     );
     let json = serde_json::to_value(&*session).unwrap();
@@ -973,4 +1051,44 @@ fn a_preview_reads_the_launch_without_its_transport() {
     let refused =
         SpawnRequest::read_preview(&directory.path().join("room-preview.ini")).unwrap_err();
     assert!(format!("{refused:#}").contains("cannot play [Relay] Room"));
+}
+
+/// H19: the room-owned bot seat is the launch input; its selected host
+/// policy survives JSON transport while Compatibility keeps the old shape.
+#[test]
+fn bot_seat_policy_roundtrips_through_launch_json() {
+    use crate::skirmish_launch::{BotSeatPolicy, SkirmishLaunchSession};
+
+    let digest = "AB".repeat(32);
+    let bots =
+        format!("[HouseBots]\nMulti3=alpha.wasm\n[HouseBotDigests]\nMulti3={digest}\n");
+    let request = SpawnRequest::parse(&(SKIRMISH.to_owned() + &bots)).unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("expected skirmish");
+    };
+    assert_eq!(
+        session.bot_seats()[0].policy,
+        BotSeatPolicy::Compatibility,
+        "an old launch without a policy stays Compatibility"
+    );
+    let mut json = serde_json::to_value(&*session).unwrap();
+    assert!(
+        json["bot_seats"][0].get("policy").is_none(),
+        "Compatibility keeps the historical launch JSON shape"
+    );
+    json["bot_seats"][0]["policy"] = serde_json::json!("StandardPlayer");
+    let standard: SkirmishLaunchSession =
+        serde_json::from_value(json).expect("StandardPlayer launch JSON decodes");
+    assert_eq!(standard.bot_seats()[0].policy, BotSeatPolicy::StandardPlayer);
+    let roundtrip = serde_json::to_value(&standard).expect("StandardPlayer launch re-encodes");
+    assert_eq!(
+        roundtrip["bot_seats"][0]["policy"],
+        serde_json::json!("StandardPlayer"),
+        "StandardPlayer is explicit in the transport"
+    );
+    assert_eq!(
+        serde_json::from_value::<SkirmishLaunchSession>(roundtrip).unwrap(),
+        standard,
+        "a second decode preserves the selected policy and launch"
+    );
 }

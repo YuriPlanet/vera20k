@@ -474,7 +474,7 @@ impl ResolvedTerrainGrid {
 
         // Fill the final chunks directly. Converting a temporary flat array
         // would keep two complete cell arrays alive at the load peak.
-        let mut cells = crate::util::synced::ChunkedVec::new();
+        let mut cells = crate::util::synced::SharedChunks::new();
         let mut picture = (projection == TerrainBuildProjection::PendingPicture)
             .then(|| super::terrain_cells::TerrainCells::start_picture(width, count));
         let mut picture_span = LevelSpan::default();

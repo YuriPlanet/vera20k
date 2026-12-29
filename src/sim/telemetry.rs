@@ -1035,7 +1035,7 @@ impl Simulation {
         let mut entities_total = 0u32;
         for entity in self.entities().values() {
             entities_total = entities_total.saturating_add(1);
-            if entity.category() == EntityCategory::Structure
+            if entity.category().is_structure()
                 && let Some(&row) = index.get(&entity.owner())
             {
                 rows[row].structures = rows[row].structures.saturating_add(1);

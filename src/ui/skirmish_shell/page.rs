@@ -1384,7 +1384,7 @@ mod tests {
     }
 
     #[test]
-    fn copilot_menu_stays_hidden_in_simple_and_full_even_when_installed() {
+    fn copilot_menu_is_available_for_modules_saved_choices_and_revocation() {
         use crate::util::play_profiles::MenuPlan;
 
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
@@ -1395,15 +1395,34 @@ mod tests {
         assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
         assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
 
-        // Stays hidden in both Advanced and Basic even when co-pilots are installed or saved.
+        state.set_copilots(Vec::new(), String::new(), true);
+        assert!(rect(&state, &layout, &[], COPILOT_MENU).is_some());
+        assert!(rect(&state, &wide, &[], COPILOT_MENU).is_some());
+        state.set_copilots(Vec::new(), String::new(), false);
+        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
+
+        // Installed modules make the menu available in either layout.
         state.set_copilots(
             vec!["autoplay_copilot.wasm".into()],
             "autoplay_copilot.wasm".into(),
+            false,
         );
         for plan in [MenuPlan::full(), MenuPlan::simple()] {
             state.set_menu_plan(plan);
-            assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
-            assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+            for page in [&layout, &wide] {
+                let pilot = rect(&state, page, &[], COPILOT_MENU).unwrap();
+                assert!(pilot.y + pilot.h <= page.status_help.y);
+                for id in [TEAM_MENU, SEAT_MENU, PROFILE_MENU] {
+                    if let Some(tool) = rect(&state, page, &[], id) {
+                        assert!(
+                            tool.x + tool.w <= pilot.x
+                                || pilot.x + pilot.w <= tool.x
+                                || tool.y + tool.h <= pilot.y
+                                || pilot.y + pilot.h <= tool.y
+                        );
+                    }
+                }
+            }
             assert_eq!(
                 rect(&state, &layout, &[], PROFILE_MENU),
                 layout.statics.get(PROFILE_MENU)

@@ -2,6 +2,7 @@
 //! roster, targeting sweeps, per-entity and anim expiry forwards, and
 //! projectile target loss.
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use crate::map::entities::EntityCategory;
@@ -29,6 +30,7 @@ use crate::sim::airstrike::airstrike_detach_preserves_target;
 use crate::sim::airstrike::airstrike_pointer_expired;
 use crate::sim::anim_class::AnimStore;
 use crate::sim::intern::StringInterner;
+use crate::sim::occupancy::{OccupancyGrid, entity_occupancy_cells};
 use crate::sim::particles::ParticleSystemStore;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
@@ -469,7 +471,7 @@ impl Simulation {
         // PointerExpired receivers do not construct/delete registry entries;
         // stable construction IDs therefore preserve its descending cursor.
         let mut listeners =
-            EntityStore::descending_ids(|category| category == EntityCategory::Infantry);
+            EntityStore::descending_ids(|category| category.is_infantry());
         while let Some(listener_id) = listeners.next(&self.substrate.entities) {
             let Some((hut, hut_hot)) = self.substrate.entities.get_with_hot(hut_id) else {
                 return;
@@ -780,7 +782,7 @@ impl Simulation {
         let clear_suspended_nav_com = listener.navigation.suspended_nav_com() == Some(expired_nav);
         let current_nav_matches = listener.navigation.nav_com() == Some(expired_nav);
         let retain_capture_nav = current_nav_matches
-            && listener.category() == EntityCategory::Infantry
+            && listener.category().is_infantry()
             && listener.seldom.removal_facts.occupier()
             && listener_hot.mission().current().known()
                 == Some(crate::sim::mission::MissionType::Capture)
@@ -838,7 +840,7 @@ impl Simulation {
         // BuildingPointerExpired44EAB8..44EB02 removes a matching Occupant
         // only inside ScenarioInit(A8E7AC), after inherited Techno cleanup.
         // It neither depends on removed/control nor rewrites the fire cursor.
-        let clear_occupant = listener.category() == EntityCategory::Structure
+        let clear_occupant = listener.category().is_structure()
             && object_placement_scope_active(self.object_placement_scope.depth())
             && listener
                 .passenger_role()
@@ -847,7 +849,7 @@ impl Simulation {
                 .contains(&expired_id);
         // BuildingPointerExpired44E932..44E93A clears its owned child for
         // either control, before that storage is physically removed.
-        let clear_spotlight = listener.category() == EntityCategory::Structure
+        let clear_spotlight = listener.category().is_structure()
             && listener.building.building_light.light() == Some(expired_id);
         if !(clear_suspended_target
             || clear_fire_system
@@ -1009,6 +1011,13 @@ impl Simulation {
             });
         }
 
+        bypass_casualty_in_cell_lists(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &self.terrain_objects,
+            expired_id,
+        );
+
         // gamemd-derived: the House pointer-expiry handler reached by this
         // synchronous broadcast stable-removes a BuildConst Building while it
         // is still alive, marked, and resolvable. Keeping the House mutation
@@ -1085,6 +1094,37 @@ pub(in crate::sim::world) fn announce_detach_all(
     }
 }
 
+/// The killing hit's Detach_All(1) (`0x005F57A7..0x005F57AF`) has each
+/// object standing before the casualty in a cell's list link past it
+/// (`0x005F5230`), so the body or wreck that stays marked for its death
+/// frames no longer covers what stands behind it.
+fn bypass_casualty_in_cell_lists(
+    entities: &mut EntityStore,
+    occupancy: &mut OccupancyGrid,
+    terrain_objects: &TerrainObjectStore,
+    expired_id: u64,
+) {
+    let Some((entity, hot)) = entities.get_with_hot(expired_id) else {
+        return;
+    };
+    if hot.health().current() != 0 {
+        return;
+    }
+    let building = entity.category() == EntityCategory::Structure;
+    let mut bypassed = BTreeSet::new();
+    for cell in entity_occupancy_cells(entity) {
+        let terrain_ahead = terrain_objects.members_at(cell).next().is_some();
+        if occupancy.bypass_expired(cell.0, cell.1, expired_id, terrain_ahead) {
+            bypassed.insert(cell);
+        }
+    }
+    if building {
+        // An object at rest behind it may now count as hidden
+        // (`HiddenOccupationGrid::cell_hides_objects`).
+        entities.wake_hidden_cells(&bypassed);
+    }
+}
+
 /// Teleport Process7193CC..7193F4 calls Bullet::LoseTarget468430 on every
 /// matching Bullet in reverse construction order, including non-Logic
 /// bullets. Stable IDs retain that construction order in the store.
@@ -1150,7 +1190,7 @@ fn projectile_lost_target(
     // off too; an aircraft in the air already loses the target below.
     if context.rules().drops_expired_low_aircraft_target()
         && let Some((entity, status)) = entity_with_status
-        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.category().is_aircraft()
         && (status.is_dying() || entity.ammo().is_some_and(|ammo| ammo.dock().is_some()))
     {
         return ProjectileTarget::None;
@@ -1362,7 +1402,7 @@ impl Simulation {
         // would wait on an object that no longer exists.
         let expired_category = self.substrate.entities.category_of(expired_id);
         let techno = expired_category.is_some();
-        let is_structure = expired_category == Some(EntityCategory::Structure);
+        let is_structure = expired_category.is_some_and(|c| c.is_structure());
         let team_object = techno || self.terrain_objects.objects().contains_key(&expired_id);
         let checked = crate::sim::live_read_check_enabled();
         // `TeamClass::PointerExpired @ 0x006EAE60`, each team a listener.
@@ -1912,7 +1952,7 @@ impl Simulation {
                 // first, then clears matching +6C8 at7446FF for either control
                 // value. It leaves the independent +6D0 byte alone (gamemd).
                 if let Some(entity) = self.substrate.entities.get_mut_if(listener_id, |entity| {
-                    entity.category() == EntityCategory::Unit
+                    entity.category().is_unit()
                         && entity.unit_follower() == Some(expired_id)
                 }) {
                     entity.set_unit_follower(None);

@@ -191,8 +191,6 @@ pub use receiver_call::{
 };
 pub(crate) use receiver_call::current_armor_multiplier;
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
-#[cfg(test)]
-pub(crate) use receiver_health::BerserkState;
 pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
@@ -226,6 +224,8 @@ use receiver_call::{
 use shrapnel::emit_projectile_shrapnel;
 use techno_death::ConcreteDeathSmudgePlan;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use vera20k_sim_world::sim::combat::BerserkState;
 #[cfg(any(test, feature = "test-support"))]
 pub use attack_target::{
     install_cell_attack_target_for_test, install_entity_attack_target_for_test,
@@ -509,4 +509,23 @@ pub fn can_target_house(
     } else {
         flags.contains(AffectedHouse::ENEMIES)
     }
+}
+
+/// Preview a single receiver packet without mutating health or firing callbacks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn forecast_packet(
+    event: &EntityDamageEvent,
+    entities: &EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    no_damage: bool,
+    tick: u64,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<i32> {
+    let hit = receiver_call::resolve_receive_damage(
+        event, entities, rules, interner, houses, alliances, no_damage, tick, terrain, None,
+    )?.outcome;
+    hit.apply_object_damage.then_some(hit.hp_delta)
 }

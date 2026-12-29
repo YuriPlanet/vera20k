@@ -10,8 +10,9 @@ pacing, checksums, disconnects, results and rematches.
 
 Legacy IPX sockets and the IPX protocol are excluded. Shared behavior in
 IPX-named classes remains relevant. Retail's Network menu constructs the IPX
-interface (`52E3D2`); VERA uses IPv4 UDP for this LAN entry point. That replacement,
-including limited broadcast on port 1234, is an explicit transport adaptation.
+interface (`52E3D2`); VERA uses dual-family UDP for this LAN entry point. That
+replacement, with IPv4 limited broadcast on port 1234 for automatic discovery
+and IPv4 or IPv6 for gameplay and Direct Connect, is an explicit transport adaptation.
 Online play uses the Cloudflare HTTPS lobby and authenticated UDP gameplay relays;
 the lobby gives each match a relay near its players, or spreads it over several
 relays when they are far apart. Relay admission handles client source-address changes;
@@ -28,6 +29,21 @@ which opens the account page: sign in there, or create an account, reset its
 password or delete it ([Accounts](lobby-protocol.md#accounts)). Players then create
 or join a game. A host can select Easy, Normal or Hard AI from an open player slot in
 Battle or Free For All.
+
+**Direct Connect** is a third button on the LAN lobby's right panel. It opens an
+address box whose text is passed to the OS resolver as typed: an IPv4 or IPv6
+address (an IPv6 link-local address needs a scope or zone id such as
+`fe80::1%3`), a hostname, or either with an explicit port (default port 1234;
+IPv6 literals with a port use brackets, such as `[2001:db8::1]:1234`, and an
+unbracketed colon-separated IPv6 string is read as one address with the default
+port). The result must identify a single host with a nonzero port. Confirming sends a
+unicast join request straight to the resolved endpoint, skipping broadcast
+discovery; the normal join timeout, denial and cancellation paths still apply.
+A hostname with both A and AAAA records keeps the IPv4 preference; an
+AAAA-only hostname resolves to IPv6. Automatic LAN discovery still uses IPv4
+broadcast, so use Direct Connect for IPv6. All guests in a room must use
+the same address family because they send game traffic directly to each
+other. For link-local play, use the interface number on your own computer.
 
 In Skirmish or as host of an online room, **Choose Map → Online Maps** shows
 the website's categories on native builds. Skirmish fetches the library only
@@ -284,10 +300,23 @@ reasons (a player left, cancelled, could not reach the relay or could not finish
 latency check) show as their own lines ([lobby protocol](lobby-protocol.md)); any other
 reason keeps the general line. A start that times out connecting also names, in
 `start_rejected`'s optional `phrases`, the players whose games never sent `relay_ready`,
-so every player reads the same names after their line. A failed start leaves the room and
-its chat, so the game keeps its line for the chat the player lands in next. Released games
+so every player reads the same names after their line. Released games
 read only `message` and show their earlier line, and a lobby rolled back to before this
 sends no names, so current games show their own line alone. Nothing else new travels.
+
+A start that fails in a VERA Online room ends in that room: everyone still there stays
+signed in and reads the line in the room's chat. The lobby gives the room a new revision,
+so each game sends its map status and Ready again, as after any settings change, and the
+host can press Start again. The original game leaves the room and signs out here. What
+the start drew for the Random picks (country, colour, start position) goes back to Random,
+and the host's game publishes its options once more to say so. A game whose own deadline
+passes before the lobby's `start_rejected` arrives also finishes the pending match, and
+sends nothing for the room but a leave until the lobby has ended that start.
+
+Two failed starts still leave their room, and keep their line for the chat the player
+lands in next. A Quick Match start returns to the online lobby, still signed in. A game
+whose match the lobby began without it finishes that match for itself, leaves and signs
+out, since its room is closed until the match ends.
 
 In network games, the trigger actions that only play audio (19, 20, 21, 98 and 99)
 keep the map's sound, EVA or theme name, or its numeric sound slot, until the local
@@ -1195,9 +1224,10 @@ A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
 Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
 [Building Production Queue](phobos-building-queue.md),
 [Fix Original Gameplay Bugs](original-bug-fixes.md), Unit Rebalance,
-Allow Automation, and `[VERA] WasmBudget=` (read from `VERA.INI`). The room switches
-open as the host's skirmish Game Options and Options page have them (except Allow
-Automation, which opens off in every hosted room so a host opts in per room), and the
+[Dropships](dropship-loadout.md), Allow Automation, and `[VERA] WasmBudget=` (read from
+`VERA.INI`). The room switches
+open as the host's skirmish Game Options and Options page have them (except Dropships and
+Allow Automation, which open off so a host opts in per room), and the
 host can change them in the room's Game Options. The **VERA20K Pathfinding** checkbox applies to the whole room.
 Each room starts on VERA20K, independent of the last skirmish.
 These choices travel with the host's options, online as
@@ -1215,7 +1245,7 @@ are (`MatchSession::network_personal_rules`). A launcher's network game
 room's official ruleset ([external launches](spawn.md#online-rooms)). Without one it has no host
 to share them, so each player plays their own, which its
 `ExpectedRulesDigest` compares, and the start barrier compares again; it plays
-without the Building Production Queue, which its probe leaves out too, so a player's
+without the Building Production Queue and Dropships, which its probe leaves out too, so a player's
 Options page cannot keep a launch from starting. Each computer uses the
 [AI selected in its slot](vera-ai.md). The probe also reports the digest in
 [parts](spawn.md#rules-parts), which only explain a difference; a launch the digest
@@ -1283,6 +1313,16 @@ and Allow Automation make online custom rooms unranked and ineligible for surviv
 On refusal from an older lobby, the host drops `automation_allowed` first, then
 `unit_rebalance`, and then `fix_original_bugs`, so a lobby that supports Retail can keep the
 selected pathfinder.
+
+Dropships came after that, as `host_rules.dropship_loadout` (`true`, left out while off). It
+gives two dropships where no mod, mode or map sets its own count, through
+`[General] DropshipDefaultCount=2` in the scenario root, so the network rules digest covers it. It opens off in every new hosted room; a room that
+comes back after a match keeps it for the player who hosted that match
+(`MatchSession::keep_network_dropships`). In the game's own rooms, a player who takes over as
+host starts with it off. It makes online custom rooms unranked and ineligible for survival scores. An older guest cannot read options
+that carry it, and an older LAN guest is refused at the build check. A lobby from before it
+refuses the field; the host's game turns Dropships off before any other option, says so and
+sends its options again.
 
 Clearing **VERA20K Pathfinding** sends `host_rules.retail_pathfinding=true`. Every peer applies
 `[General] AStarCorridor=no` to the scenario root and includes the override in the
@@ -1386,7 +1426,7 @@ already know, so nothing new is exchanged; this version's `LobbyChangeIniRoots` 
 names RA2 Mode with the INI files. An older game reads no RA2 Mode and plays
 Yuri's Revenge; it has another build and is refused by the build check first.
 
-Until VERARULES.INI was retired for [New Mod](modding.md#start-a-new-mod), `host_rules`
+Until VERARULES.INI was retired for [new mods](modding.md#start-a-new-mod), `host_rules`
 also carried the host's file as `personal_rules`. This version never sends it, and
 refuses a room or a replay whose `host_rules` still has it: an older host's room is
 refused at the build check before that, and an older replay plays without it and fails
@@ -1701,7 +1741,7 @@ command stream above is an intentional adaptation.
   retaining the portable socket bindings. A returning guest waits for the
   admitted host's discovery ID. Same-named games keep their own advertisements.
 - The lobby lists at most 64 advertised games and keeps at most 256 player
-  observations, and at most 4 games and 8 observations from one IPv4 address.
+  observations, and at most 4 games and 8 observations from one IP address.
   While a list (or an address's share) is full, a new sender is ignored until a
   listed one stops sending and expires; listed rows keep refreshing.
 

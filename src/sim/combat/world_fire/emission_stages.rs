@@ -376,8 +376,17 @@ pub(super) fn prepare_bullet<'r>(
         ),
     };
     if let Some((velocity, launch_speed)) = launch {
-        let (weapon_id, payload) =
+        let (weapon_id, mut payload) =
             shot_phases::shot_payload(substrate, interner, rules, snap, selected, prepared, head);
+        // A disappearing object can leave the bullet aimed at its last
+        // cell. Only an original order to attack the ice may plant on it.
+        if obj.ivan
+            && let TargetKind::Cell(x, y) = snap.target
+            && let Some(terrain) = map.resolved_terrain()
+            && crate::sim::world::ice::supports_ice_charge(terrain, (x, y))
+        {
+            payload = payload.with_ice_charge_cell((x, y));
+        }
         let bullet = super::super::FiredBullet {
             native_unique_id,
             source_id: snap.stable_id,
@@ -672,6 +681,7 @@ pub(super) fn schedule_rearm_and_last_fire(
     // other writer).
     // The remainder (`0x006FF2C5`) divides by the Burst of the weapon fired,
     // where GetROF's mid-burst test read the (next) weapon GetWeapon answers.
+    let berserk = substrate.entities.berserk_is_active(snap.stable_id);
     shot_phases::rearm_firer(
         &mut substrate.entities,
         rules,
@@ -680,7 +690,7 @@ pub(super) fn schedule_rearm_and_last_fire(
         binary_frame,
         next_index,
         alternate_single_burst,
-        |firer| shot_phases::berserk_rearm(rules, obj, firer, rof),
+        |_| shot_phases::berserk_rearm(rules, obj, berserk, rof),
     );
     if let Some(last_fire) = substrate.entities.last_fire_frame_mut(snap.stable_id) {
         last_fire.record(binary_frame);
@@ -870,7 +880,7 @@ pub(super) fn debit_ammo_and_reveal(
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
     if let Some(entity) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
-        && entity.category() != EntityCategory::Aircraft
+        && !entity.category().is_aircraft()
         && let Some(ammo) = entity.ammo_mut()
     {
         ammo.decrease_by(weapon.ammo_cost());
@@ -933,7 +943,7 @@ pub(super) fn settle_after_shot(
     // (UnitType+0xD32) starts its disguise blink for the weapon's
     // DisguiseFakeBlinkTime= (+0x13C), read by IsClearlyVisibleTo and the
     // computer's disguise detection.
-    if snap.category == EntityCategory::Unit
+    if snap.category.is_unit()
         && obj.disguise_when_still
         && let Some(disguise) = entities
             .get_mut_if_object_alive(snap.stable_id)

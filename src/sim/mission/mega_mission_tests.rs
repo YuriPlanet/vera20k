@@ -161,7 +161,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         category,
         0,
         0,
-        category != EntityCategory::Infantry,
+        !category.is_infantry(),
     );
     entity_hot
         .mission_mut_for_test()
@@ -180,7 +180,7 @@ fn fixture(row: &Value, owner_type: &str, unread_mission: Option<i64>) -> Option
         EntityCategory::Unit => LocomotorKind::Drive,
         _ => LocomotorKind::Walk,
     });
-    if category == EntityCategory::Unit {
+    if category.is_unit() {
         assert!(locomotor.install_drive_state_for_test(Some(Default::default())));
     }
     entity.locomotor = Some(locomotor);

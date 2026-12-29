@@ -44,9 +44,11 @@ aircraft, hover and other locomotor families do not consume the value. Phobos
 holds the per-type key on `UnitTypeExt`, so a `[VehicleTypes]` section carries
 it; a key repeated on another family is ignored and does not switch Phobos on.
 
-The multiplier is the last operation in the speed prefix. It is not followed by
-a combined `1.0` clamp: a downhill row can still leave a damaged mover above its
-base speed, exactly as the original `fmul` does.
+The multiplier is the last operation on the requested speed. It is not followed
+by a combined `1.0` clamp, so a downhill request can stay above `1.0`, exactly as
+the original `fmul` leaves it. It never moves the vehicle faster than its full
+speed on flat ground, though: the original setter caps the applied fraction at
+`1.0` before each step is paid.
 
 ## Native hooks
 

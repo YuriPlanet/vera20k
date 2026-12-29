@@ -7,7 +7,7 @@ use crate::net::lan_messages::SessionScope;
 use crate::net::live_commands::LiveCommandSession;
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use super::{
     LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, online_retirement_pending,
@@ -86,9 +86,9 @@ pub struct DirectAdmission {
     /// The local source's pair, as carried by its control proofs.
     pub(super) local: PeerAdmission,
     /// Source 0's name and endpoint; `None` at the host itself.
-    pub(super) host: Option<(String, SocketAddrV4)>,
+    pub(super) host: Option<(String, SocketAddr)>,
     /// Every remote source: endpoint, name and that source's nonce pair.
-    pub(super) peers: Vec<(SocketAddrV4, String, PeerAdmission)>,
+    pub(super) peers: Vec<(SocketAddr, String, PeerAdmission)>,
 }
 
 impl DirectAdmission {
@@ -97,7 +97,7 @@ impl DirectAdmission {
     pub fn derive(
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
         seed: u32,
-        peers: &[Option<SocketAddrV4>],
+        peers: &[Option<SocketAddr>],
         map: &[u8],
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
@@ -181,8 +181,8 @@ impl LanService {
     ) -> std::io::Result<Self> {
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
-                primary: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, local_port),
-                alternate: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
+                primary: SocketAddr::from((Ipv4Addr::UNSPECIFIED, local_port)),
+                alternate: SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
             },
             LanConnections::new(LanConnectionConfig::default(), LOBBY_RETRY_TIMING),
         )?;
@@ -262,7 +262,7 @@ pub fn has_online_relay_route(
 pub fn renew_online_relay(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
-    address: SocketAddrV4,
+    address: SocketAddr,
     ticket: &[u8],
     key: [u8; 32],
     payload_key: [u8; 32],

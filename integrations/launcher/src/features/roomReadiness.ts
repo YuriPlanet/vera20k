@@ -53,6 +53,12 @@ export function noteCompatibility(room: Room, payload: Record<string, unknown>):
   }
 }
 
+/** The lobby never says when a version or rules difference is gone. Its notice
+ * is for show, and only the lobby can judge whether a match may start. */
+export function withoutNotices(room: Room): Room {
+  return { ...room, compatibility: new Map() };
+}
+
 export function roomReadiness(room: Room, name: string, local: boolean, host: boolean): Readiness {
   const issue = room.compatibility.get(name);
   if (issue) return issue;

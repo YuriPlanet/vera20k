@@ -449,7 +449,7 @@ pub(crate) fn announce_super_weapon_building_complete(
 ) {
     let Some((building, _)) = entities
         .get_with_status(stable_id)
-        .filter(|(e, status)| e.category() == EntityCategory::Structure && !status.is_dying())
+        .filter(|(e, status)| e.category().is_structure() && !status.is_dying())
     else {
         return;
     };
@@ -637,6 +637,7 @@ pub(crate) fn spawn_wakes_for_frame(
             let underwater = object.underwater;
             let (world, name) = wake_anchor_for(
                 entity,
+                substrate.entities.active_tube(slot.id()),
                 slot.body_facing(),
                 false,
                 object,

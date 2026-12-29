@@ -97,6 +97,10 @@ impl AudioServiceClock {
 /// Priority rows in `g_PriorityVolumeBuckets @ 0x0087DE38` (row stride 0x78).
 pub const PRIORITY_ROWS: usize = 7;
 
+/// The rank of a far-off rumble ([`SoundArbiter::rank_at`]): below even
+/// `Priority=lowest`, as an equal rank would win a full channel.
+const BACKGROUND_PRIORITY: i32 = -1;
+
 /// Volume buckets per priority row (bucket stride 0x0C).
 pub const VOLUME_BUCKETS: usize = 10;
 
@@ -432,12 +436,15 @@ pub enum ArbiterAction {
     Start {
         event: EventId,
         volume_linear: i32,
+        /// The volume it is compared by ([`SoundArbiter::rank_at`]).
+        ranked_linear: i32,
         pan: i32,
     },
     /// Live gain update while playing (the `VolumeInterp` glide).
     Gain {
         event: EventId,
         volume_linear: i32,
+        ranked_linear: i32,
         pan: i32,
     },
     /// Released state3 stops its current buffer and selects decay4058E5.
@@ -511,9 +518,25 @@ struct EventRec {
     suspend_depth: i32,
     /// The owner that holds this event's `VocHandle` (`+0x278`).
     handle_owner: Option<HandleOwner>,
+    /// VERA's own: the original's volume for a sound Distance Sound plays
+    /// louder ([`SoundArbiter::rank_at`]). 0 is a far-off rumble the original
+    /// would not play at all.
+    original: Option<i32>,
 }
 
 impl EventRec {
+    fn in_background(&self) -> bool {
+        self.original == Some(0)
+    }
+
+    /// The volume it is compared by: its own, or the original's where it
+    /// plays louder. Rumbles in the background only meet each other.
+    fn ranked_volume(&self) -> i32 {
+        self.original
+            .filter(|&original| original > 0)
+            .unwrap_or_else(|| self.volume.value())
+    }
+
     fn is_dead(&self) -> bool {
         self.flags & event_flags::DEAD != 0
     }
@@ -710,6 +733,7 @@ impl SoundArbiter {
             priority_bonus: 0,
             suspend_depth: 0,
             handle_owner: None,
+            original: None,
         });
         self.order.push(id);
         Some(id)
@@ -977,6 +1001,57 @@ impl SoundArbiter {
         }
     }
 
+    /// With Distance Sound off, a sound it played louder ([`Self::rank_at`])
+    /// is the original's again: at the volume and pan just set for it, at once
+    /// and not in a glide.
+    pub fn restore_original(&mut self, id: EventId, now_ms: u64) {
+        let Some(event) = self.event_mut(id) else {
+            return;
+        };
+        if event.original.is_none() {
+            return;
+        }
+        for glide in [&mut event.volume, &mut event.pan] {
+            glide.set_target_immediate(glide.target_value());
+            glide.tick(now_ms);
+        }
+        self.rank_at(id, None);
+    }
+
+    /// Rank a sound that Distance Sound plays louder by the spatial volume
+    /// the original gives it, so it costs other sounds no more than it does
+    /// there. `None` ranks it by its own.
+    ///
+    /// At 0 the original would not play it. It then ranks under every other
+    /// sound ([`BACKGROUND_PRIORITY`]), comes after every other copy of itself
+    /// at `Limit=`, and stays out of the many-sounds sum: a distant rumble
+    /// takes only a channel nobody wants, and never cuts off a sound close by
+    /// or turns one down.
+    pub fn rank_at(&mut self, id: EventId, original: Option<i32>) {
+        let Some(event) = self.event(id) else {
+            return;
+        };
+        let authored = self.facts_of(event).entry_volume_linear;
+        let original = original.map(|linear| combine_linear(linear, authored));
+        let Some(event) = self.event_mut(id) else {
+            return;
+        };
+        if event.original == original {
+            return;
+        }
+        event.original = original;
+        // The channel it may hold already ranks as it now does.
+        let Some(event) = self.event(id) else {
+            return;
+        };
+        let (index, priority) = (event.channel, self.effective_priority(event));
+        if let Some(channel) = index.and_then(|index| self.channels.get_mut(index))
+            && channel.event == Some(id)
+        {
+            channel.priority = priority;
+        }
+    }
+
     /// Current glide values, as the device layer must apply them.
     #[cfg(test)]
     pub fn live_gain(&self, id: EventId) -> Option<(i32, i32)> {
@@ -1201,6 +1276,9 @@ impl SoundArbiter {
     }
 
     fn effective_priority(&self, event: &EventRec) -> i32 {
+        if event.in_background() {
+            return BACKGROUND_PRIORITY;
+        }
         self.facts_of(event).priority + event.priority_bonus
     }
 
@@ -1380,7 +1458,7 @@ impl SoundArbiter {
             }
 
             let facts = self.facts_of(event);
-            let volume = event.volume.value();
+            let volume = event.ranked_volume();
             let interrupt = facts.control & control::INTERRUPT != 0;
             // `iVar2 < (Voc+0x1c / 0xa0000)`: the tie-break band is a tenth
             // of the entry's own authored volume.
@@ -1393,7 +1471,10 @@ impl SoundArbiter {
                     let Some(other) = self.event(*other) else {
                         return true;
                     };
-                    let other_volume = other.volume.value();
+                    if other.in_background() != event.in_background() {
+                        return other.in_background();
+                    }
+                    let other_volume = other.ranked_volume();
                     let gap = (other_volume - volume).abs();
                     if gap < band {
                         if interrupt {
@@ -1633,12 +1714,12 @@ impl SoundArbiter {
             // `(Volume=linear * 5) >> 12` — about `VolumePercent / 5` — to the
             // budget the limiter holds at 100.
             let facts = self.facts_of(event);
-            if event.suspend_depth == 0 {
+            if event.suspend_depth == 0 && !event.in_background() {
                 volume_sum = volume_sum.saturating_add((facts.entry_volume_linear * 5) >> 12);
             }
 
             let priority = self.effective_priority(event);
-            let bucket = event.volume.value() / BUCKET_DIVISOR;
+            let bucket = event.ranked_volume() / BUCKET_DIVISOR;
             let entry_index = event.entry as usize;
             let entry = &mut self.entries[entry_index];
             let rank_epoch = self.rank_epoch;
@@ -1669,10 +1750,11 @@ impl SoundArbiter {
             // data — `Priority=` parses to `LOWEST(0)..CRITICAL(4)` and the
             // spill costs one row, so the highest slot a stock cue can reach
             // is row 5, bucket 0. Trigger: an effective priority of 6 or more,
-            // or a negative one. Player effect if it ever fired: the entry is
-            // simply not rankable, so `preempt_for_playout` cannot pick
-            // it. Frequency: never on stock `soundmd.ini`. Downstream risk:
-            // none — nothing else reads the bucket array.
+            // or a negative one, which only VERA's far-off rumbles have.
+            // Player effect if it ever fired: the entry is simply not
+            // rankable, so `preempt_for_playout` cannot pick it. Frequency:
+            // never on stock `soundmd.ini`. Downstream risk: none — nothing
+            // else reads the bucket array.
             let Ok(slot) = usize::try_from(slot) else {
                 continue;
             };
@@ -1805,7 +1887,7 @@ impl SoundArbiter {
             event.pan.tick(now_ms);
             event.flags |= event_flags::STARTED | event_flags::PLAYING;
             event.state = EventState::Playing;
-            let volume_linear = event.volume.value();
+            let (volume_linear, ranked_linear) = (event.volume.value(), event.ranked_volume());
             let pan = event.pan.value();
             if let Some(index) = event.channel {
                 self.channels[index].playing = true;
@@ -1820,6 +1902,7 @@ impl SoundArbiter {
             actions.push(ArbiterAction::Start {
                 event: id,
                 volume_linear,
+                ranked_linear,
                 pan,
             });
         }
@@ -1846,6 +1929,7 @@ impl SoundArbiter {
             actions.push(ArbiterAction::Gain {
                 event: id,
                 volume_linear: event.volume.value(),
+                ranked_linear: event.ranked_volume(),
                 pan: event.pan.value(),
             });
         }
@@ -1967,6 +2051,138 @@ mod tests {
             let actions = arbiter.update_tick(150, &mut playback);
             assert_eq!(stopped(&actions), [old[evicted]]);
             assert_eq!(started(&actions), [next]);
+        }
+    }
+
+    /// A far-off rumble gives its channel to any newcomer, takes none from a
+    /// full pool, and ranks as usual once the original would play it. The
+    /// others here are `Priority=lowest`, as rivers and birds are.
+    #[test]
+    fn a_background_rumble_gives_way_to_every_other_sound() {
+        let quiet = facts(0, 0);
+        let boom = facts(4, 0);
+        // The full pool: a rumble first, or a sound close by in its place.
+        let full = |background: bool| {
+            let mut arbiter = SoundArbiter::new(0);
+            let first = arbiter
+                .submit(&request("BOOM", boom, VOLUME_SCALE), 0)
+                .unwrap();
+            arbiter.rank_at(first, background.then_some(0));
+            for index in 1..MAX_CHANNELS {
+                arbiter
+                    .submit(&request(&format!("NEAR{index}"), quiet, VOLUME_SCALE), 0)
+                    .unwrap();
+            }
+            let actions = arbiter.update_tick(100, &mut TestPlayback::default());
+            assert_eq!(started(&actions).len(), MAX_CHANNELS);
+            (arbiter, first)
+        };
+        let newcomer = |arbiter: &mut SoundArbiter, background: bool| {
+            let next = arbiter
+                .submit(
+                    &request("NEXT", if background { boom } else { quiet }, VOLUME_SCALE),
+                    110,
+                )
+                .unwrap();
+            arbiter.rank_at(next, background.then_some(0));
+            let actions = arbiter.update_tick(150, &mut TestPlayback::default());
+            (next, started(&actions), stopped(&actions))
+        };
+
+        let (mut arbiter, rumble) = full(true);
+        let (next, started, stopped) = newcomer(&mut arbiter, false);
+        assert_eq!((started, stopped), (vec![next], vec![rumble]));
+
+        let (mut arbiter, _) = full(false);
+        let (next, started, stopped) = newcomer(&mut arbiter, true);
+        assert_eq!((started, stopped), (vec![], vec![next]));
+
+        // Scrolled to while it plays: its channel is no longer the first to go.
+        let (mut arbiter, rumble) = full(true);
+        arbiter.rank_at(rumble, None);
+        let (next, started, stopped) = newcomer(&mut arbiter, false);
+        assert_eq!(started, [next]);
+        assert!(!stopped.contains(&rumble));
+    }
+
+    /// Of more copies of one sound than its `Limit=` lets play, a rumble goes
+    /// before any the original plays, however loud it is and whenever it came.
+    #[test]
+    fn a_background_rumble_is_the_first_to_go_at_the_limit() {
+        let boom = facts(2, 2);
+        for rumble_at in 0..3 {
+            let mut arbiter = SoundArbiter::new(0);
+            let copies = [0, 1, 2].map(|index| {
+                let rumble = index == rumble_at;
+                let volume = VOLUME_SCALE / if rumble { 2 } else { 5 };
+                let event = arbiter.submit(&request("BOOM", boom, volume), 0).unwrap();
+                arbiter.rank_at(event, rumble.then_some(0));
+                event
+            });
+            let actions = arbiter.update_tick(100, &mut TestPlayback::default());
+            assert_eq!(stopped(&actions), [copies[rumble_at]], "{rumble_at}");
+            assert_eq!(started(&actions).len(), 2, "{rumble_at}");
+        }
+    }
+
+    /// Where the original plays a blast too, its louder rumble still ranks by
+    /// the original's volume. At the limit it goes before a nearer copy that
+    /// is less loud than the rumble, whichever came first.
+    #[test]
+    fn a_louder_rumble_ranks_by_the_originals_volume() {
+        let (rumble, near, original) = (VOLUME_SCALE / 2, VOLUME_SCALE / 3, VOLUME_SCALE / 5);
+        for far_first in [true, false] {
+            let mut arbiter = SoundArbiter::new(0);
+            let mut copy = |far: bool| {
+                let volume = if far { rumble } else { near };
+                let event = arbiter
+                    .submit(&request("BOOM", facts(2, 1), volume), 0)
+                    .unwrap();
+                arbiter.rank_at(event, far.then_some(original));
+                event
+            };
+            let copies = [copy(far_first), copy(!far_first)];
+            let far = copies[usize::from(!far_first)];
+            let actions = arbiter.update_tick(100, &mut TestPlayback::default());
+            assert_eq!(stopped(&actions), [far], "{far_first}");
+            assert_eq!(started(&actions).len(), 1, "{far_first}");
+        }
+
+        // Alone it plays at its own, and says what it is compared by.
+        let mut arbiter = SoundArbiter::new(0);
+        let event = arbiter
+            .submit(&request("BOOM", facts(2, 1), rumble), 0)
+            .unwrap();
+        arbiter.rank_at(event, Some(original));
+        let actions = arbiter.update_tick(100, &mut TestPlayback::default());
+        let start = ArbiterAction::Start {
+            event,
+            volume_linear: rumble,
+            ranked_linear: original,
+            pan: VOLUME_SCALE / 2,
+        };
+        assert_eq!(actions, [start]);
+    }
+
+    /// Five full-volume sounds are all the original plays before it turns
+    /// everything down. Rumbles beside them change nothing.
+    #[test]
+    fn background_rumbles_leave_the_many_sounds_scaler_alone() {
+        for (background, turned_down) in [(true, false), (false, true)] {
+            let mut arbiter = SoundArbiter::new(0);
+            for index in 0..10 {
+                let event = arbiter
+                    .submit(
+                        &request(&format!("BOOM{index}"), facts(2, 0), VOLUME_SCALE),
+                        0,
+                    )
+                    .unwrap();
+                arbiter.rank_at(event, (background && index >= 5).then_some(0));
+            }
+            for now in [100, 200, 5_000, 10_000] {
+                arbiter.update_tick(now, &mut TestPlayback::default());
+            }
+            assert_eq!(arbiter.many_sounds_linear() < VOLUME_SCALE, turned_down);
         }
     }
 
