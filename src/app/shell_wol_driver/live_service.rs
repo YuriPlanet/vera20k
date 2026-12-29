@@ -985,6 +985,7 @@ mod tests {
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
             true,
+            true,
             "m-watch",
         );
         assert!(suppresses_setup_requests(&service));

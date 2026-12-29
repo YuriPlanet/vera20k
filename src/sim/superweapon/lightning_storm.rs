@@ -1293,7 +1293,7 @@ fn create_cloud_bolt_on(
 ///    constructed at the strike coordinate with the row `(0, 1, 0x600, 0, 0)`.
 ///
 /// Returns whether the area damage changed a bridge.
-pub(super) fn ground_strike(
+pub(crate) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
     slot: usize,

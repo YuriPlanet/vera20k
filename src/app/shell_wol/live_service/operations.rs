@@ -188,6 +188,7 @@ impl LiveService {
             finish_decided: None,
             finish_opponents_left: false,
             network_quality: None,
+            vera_lobby: true,
             relay_timeout: super::RELAY_ADMISSION_TIMEOUT,
             outdated_notice: None,
             left_for_match: false,
@@ -603,15 +604,18 @@ impl LiveService {
     }
 
     /// Configure an external launch's worker state before adopting its bearer.
+    /// `room` tells a match in a room of VERA's lobby (`[Relay] Room`).
     pub fn configure_spawned(
         &mut self,
         back_to_room: bool,
         admission_timeout: Duration,
         player_id: String,
         watch: bool,
+        room: bool,
         match_id: &str,
     ) {
         self.spawned = true;
+        self.vera_lobby = room;
         self.back_to_room = back_to_room;
         self.relay_timeout = admission_timeout;
         self.player_id = player_id;
@@ -881,20 +885,22 @@ impl LiveService {
         result
     }
 
-    /// Keep the network report of the lobby match whose transport just
-    /// returned, for its `finish`; a finish already sent stays as it was.
+    /// Keep the network report of the match whose transport just returned, for
+    /// its `finish`; a finish already sent stays as it was. Neither a watched
+    /// match nor a start cancelled before the map loads holds a match here.
     pub fn keep_network_report(&mut self, report: Value) {
-        if self.match_unfinished() {
+        if self.vera_lobby && self.match_id.is_some() && self.finishing.is_none() {
             self.network_quality = Some(report);
         }
     }
 
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
-    /// played; a spawned match adds its local result for the launcher
-    /// (docs/en/spawn.md), and a lobby match that ended its local result,
-    /// `winners` and `ended_ago`, the whole seconds since its result was
-    /// decided at `now`, for the ranked ladder (docs/en/lobby-protocol.md).
+    /// played; a spawned match adds its local result and, for a launcher's own
+    /// game service, `opponents_left` (docs/en/spawn.md), and a lobby match
+    /// that ended its local result, `winners` and `ended_ago`, the whole
+    /// seconds since its result was decided at `now`, for the ranked ladder
+    /// (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
         let mut payload = json!({"match_id":match_id});
         if self.back_to_room {
@@ -905,7 +911,9 @@ impl LiveService {
         }
         if self.spawned {
             payload["result"] = json!(self.finish_result.unwrap_or("quit"));
-            payload["opponents_left"] = json!(self.finish_opponents_left);
+            if !self.vera_lobby {
+                payload["opponents_left"] = json!(self.finish_opponents_left);
+            }
         } else if let Some(result) = self.finish_result {
             payload["result"] = json!(result);
             if let Some(winners) = &self.finish_winners {
@@ -966,8 +974,8 @@ impl LiveService {
         if !matches!(failure, http::CommandFailure::Rejected(_)) {
             return false;
         }
-        // VERA20k Online's lobby refuses a launched game's `opponents_left`,
-        // which a launcher's own game service may take. A lobby from before
+        // A service that a launcher names without a room may not take
+        // `opponents_left`, and VERA's lobby does not. A lobby from before
         // leaving was timed by the game refuses `ended_ago`, one from before
         // team ladders `winners`, one from before match reports
         // `network_quality` and one from before rooms came back

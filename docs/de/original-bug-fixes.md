@@ -38,6 +38,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Hunde und Terrordrohnen beschießen kein Wasser
 - U-Boote und Delfine beschießen keine Bäume
 - Zerstörte Mauern werden nicht weiter beschossen
+- Einheiten behalten ihr Ziel, wenn sie auf eine Brücke fahren
 - Eroberte Gebäude bleiben von Feuer und C4 verschont
 - Nighthawks von außerhalb sind angreifbar
 - Harrier und Black Eagle schießen nicht doppelt
@@ -53,6 +54,7 @@ Was das Original jeweils tut, was die Korrektur ändert und woher sie stammt, st
 - Magnetrons heben keine Panzer aus Bunkern
 - Sammler finden auf Riesenkarten die nächste Raffinerie
 - Schwebe-Sammler parken nicht mehr vor der Fabrik
+- Ohne Schützen befreite Sklaven gehen an die richtige Seite
 - Baufahrzeuge nehmen beim Entfalten keinen Schaden
 - Abschüsse außerhalb der Karte verschwinden
 - Stopp lässt keine Passagiere mehr stehen
