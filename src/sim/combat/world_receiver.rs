@@ -128,7 +128,7 @@ pub(super) use receiver_fixture_gates::{
     callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
 };
 pub(crate) use receiver_radiation::radiation_reaches_building;
-pub(crate) use receiver_radiation::radiation_reaches_foot;
+pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 pub(crate) use receiver_radiation::{
     apply_radiation, building_radiation_dose, foot_radiation_dose,
 };

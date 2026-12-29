@@ -44,9 +44,15 @@ sole owner of balances, spending and score:
   sidebar and automatic-launch admission (`0x10034E2F`, `0x100382F2`).
   A positive reward can be selected while the balance is negative.
   Queued ordinary zero-cost launches retain their native event handling.
-- Negative amounts use the existing Spend_Money owner. The full fee must be
-  available; no partial payment is accepted. The minimum signed i32 amount is
-  safely unaffordable by a signed wallet, never negated into an overflow.
+- Negative amounts use the existing Spend_Money owner. Sidebar and command
+  admission require the full fee and refuse with the superweapon's
+  owner-local `EVA.InsufficientFunds` cue; automatic launch checks also
+  require the full fee. These paths accept no partial payment. A Phobos
+  action 506 trigger launch calls Ares `Launch` directly: after a successful
+  Activate, the fee settles unconditionally through `TransactMoney`, so an
+  insufficient balance is spent down to zero without that refusal cue.
+  The minimum signed i32 amount is safely unaffordable by a signed wallet,
+  never negated into an overflow.
 - Positive amounts use Add_Credits and its existing wrapping i32 semantics.
   Rewards do not increment spending or score.
 - Readiness, supported configuration, required buildings and target/payload

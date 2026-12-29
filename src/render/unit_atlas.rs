@@ -707,8 +707,8 @@ impl Resident {
                     );
                     return;
                 };
-                let page = self.page_slots.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+let page = self.page_slots.len();
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
                 self.page_slots.push(PageSlot {
                     size,
                     shared_with: None,

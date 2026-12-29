@@ -64,6 +64,7 @@ fn bind_saved_rules(
     rules_owner: &NativeRulesProcessOwner,
     processed: &ProcessedRulesLayers,
     scheduler_anim_roots: &[String],
+    phase: TerrainAssetLoadPhase,
     assets: &AssetManager,
     theater_extension: &str,
     theater_name: &str,
@@ -83,7 +84,7 @@ fn bind_saved_rules(
         assets,
         theater_extension,
         theater_name,
-        TerrainAssetLoadPhase::Saved,
+        phase,
     )
     .map_err(|error| PlayerSavePrepareError::Resources(error.to_string()))?;
     Ok(rules)
@@ -120,6 +121,11 @@ pub fn rules_after_loads(
         rules_owner,
         &processed,
         &roots,
+        if loads == 0 {
+            TerrainAssetLoadPhase::VerifySaved
+        } else {
+            TerrainAssetLoadPhase::Saved
+        },
         assets,
         extension,
         theater_name,
@@ -257,6 +263,7 @@ impl StagedPlayerSave {
             rules_owner,
             saved.processed_rules(),
             saved.scheduler_anim_roots(),
+            TerrainAssetLoadPhase::VerifySaved,
             assets,
             theater.extension,
             &theater_name,
@@ -291,6 +298,7 @@ impl StagedPlayerSave {
             rules_owner,
             saved.processed_rules(),
             saved.scheduler_anim_roots(),
+            TerrainAssetLoadPhase::Saved,
             assets,
             theater.extension,
             &theater_name,
