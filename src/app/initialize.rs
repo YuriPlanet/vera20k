@@ -235,7 +235,12 @@ where
     LoadProfile: FnOnce(&Path, &RetailStartupOptions) -> RetailOptionsLoad,
 {
     if capture_dimensions.is_some() {
-        RetailOptionsLoad::without_settings(&RetailStartupOptions::default())
+        let mut load = RetailOptionsLoad::without_settings(&RetailStartupOptions::default());
+        // A hidden run cannot know the player's choice, and its few frames
+        // would show the pack half read: it keeps the original art unless
+        // `VERA20K_HD_ART` asks for the pack's.
+        load.retained_profile.show_hd_art(false);
+        load
     } else if let Some(ra2_dir) = ra2_dir {
         load_profile(ra2_dir, startup_options)
     } else {
@@ -2415,10 +2420,11 @@ mod tests {
         );
 
         assert!(!profile_loader_called.get());
-        assert_eq!(
-            options_load,
-            RetailOptionsLoad::without_settings(&RetailStartupOptions::default())
-        );
+        // The defaults, but for HD art: a hidden run keeps the original art.
+        let mut expected = RetailOptionsLoad::without_settings(&RetailStartupOptions::default());
+        assert!(expected.retained_profile.hd_art_on());
+        expected.retained_profile.show_hd_art(false);
+        assert_eq!(options_load, expected);
         assert_eq!(
             startup_window_projection(options_load.startup_shell_screen, capture_dimensions),
             (1024, 768, false)

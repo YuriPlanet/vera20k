@@ -121,10 +121,12 @@ pub fn touch_hud_sidebar_percent(
 pub fn hd_art_on(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> (bool, bool) {
-    if !crate::render::hd_art::pack_available() {
-        return (false, false);
-    }
-    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
+    use crate::render::{hd_art, hd_switch};
+    hd_switch::drawn(
+        hd_art::pack_available(),
+        hd_switch::env_override(),
+        settings.hd_art_on(),
+    )
 }
 
 /// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
