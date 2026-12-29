@@ -1022,14 +1022,15 @@ fn hull_space_facings(
 /// `isFoot` is `AbstractFlags::Foot`, so only a building passes without
 /// `Turret=yes`: `pType->Turret || !isFoot`
 /// (`Ext/Techno/Body.Internal.cpp:48-66`). Stock always keeps its old turret
-/// transform when Phobos is off.
+/// transform when Phobos is off, and so does a match played from a recording.
 fn flh_turret_space(
     rules: &RuleSet,
     obj: &ObjectType,
     category: EntityCategory,
     on_turret: bool,
 ) -> bool {
-    !rules.phobos() || (on_turret && (category.is_structure() || obj.has_turret))
+    !rules.turretless_shots_leave_the_hull()
+        || (on_turret && (category.is_structure() || obj.has_turret))
 }
 
 /// `AlternateFLH.OnTurret`: the type's ART override, else `[General]`, default
@@ -1709,6 +1710,24 @@ mod tests {
             alternate_shot(&phobos_off, "SHIP_BURST", -1, 1),
             "stock keeps the burst-parity mirror on that alternate FLH"
         );
+    }
+
+    /// In a recording the shot of a type without a turret still turns about
+    /// its `TurretOffset=`, as in the original.
+    #[test]
+    fn a_recorded_turretless_shot_keeps_its_turret_offset() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        let shots = |client: Option<CncnetClient>, phobos: &str| {
+            let mut rules = alternate_flh_rules(&format!("[General]\nPhobos={phobos}\n"));
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            [0, -1].map(|weapon| alternate_shot(&rules, "SHIP_NOTURRET", weapon, 0))
+        };
+        let stock = shots(None, "no");
+        assert_ne!(shots(None, "yes"), stock);
+        for client in CncnetClient::ALL {
+            assert_eq!(shots(Some(client), "yes"), stock, "{client:?}");
+        }
     }
 
     /// Phobos reads `TurretOffset` as a three-axis coordinate; stock gamemd

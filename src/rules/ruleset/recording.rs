@@ -251,6 +251,13 @@ impl RuleSet {
         self.newer_phobos()
     }
 
+    /// Whether the shot of a vehicle, soldier or aircraft without a turret
+    /// leaves from its hull. Older Phobos keeps the original's way
+    /// (`0x006F3C52`), where `TurretOffset=` moves it even then.
+    pub fn turretless_shots_leave_the_hull(&self) -> bool {
+        self.newer_phobos()
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.
