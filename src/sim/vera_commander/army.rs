@@ -69,6 +69,7 @@ pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
+mod intercept;
 mod escorts;
 mod lift;
 mod orders;
@@ -1454,6 +1455,9 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
+        if state.mode != Mode::Retreat {
+            intercept::local(sim, rules, view, profiles, state, orders, &mut resting);
+        }
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
