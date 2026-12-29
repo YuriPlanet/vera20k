@@ -14,6 +14,12 @@ impl RulesLayerStack {
         art: &IniFile,
         sounds: &SoundRegistry,
     ) {
+        // A map module can change the building after the last map INI pass.
+        let family = RulesTypeFamily::Building;
+        let Some(index) = processor.find_existing(family, "GAWEAT") else {
+            return;
+        };
+        let image = processor.families[&family][index].object_image.image();
         let root = &self.layers[0].ini;
         let list = root.section_or_empty("Animations");
         let building = art.section_or_empty("GAWETH");
@@ -21,11 +27,7 @@ impl RulesLayerStack {
             || list.read_name("783", 32) != Some("GAWETH_G")
             || list.read_name("841", 32) != Some("CAPARS12D")
             || list.read_name("844", 32) != Some("CACHIG04D")
-            || self
-                .iter_passes()
-                .filter_map(|(_, ini)| ini.section_or_empty("GAWEAT").read_name("Image", 25))
-                .last()
-                != Some("GAWETH")
+            || !image.eq_ignore_ascii_case("GAWETH")
         {
             return;
         }
@@ -131,6 +133,40 @@ mod tests {
                 saved.anim_type_art_read_states(),
                 fresh.anim_type_art_read_states()
             );
+        });
+    }
+
+    #[test]
+    fn damaged_weather_respects_a_map_module_replacing_the_building_image() {
+        use crate::rules::native_processing::{ExtRulesHook, ExtRulesLayer};
+
+        struct ReplaceImage;
+        impl ExtRulesHook for ReplaceImage {
+            fn runs_at(&self, layer: ExtRulesLayer) -> bool {
+                layer == ExtRulesLayer::Map
+            }
+
+            fn on_rules(
+                &mut self,
+                _: ExtRulesLayer,
+                _: &IniFile,
+                _: &RuleSet,
+            ) -> Result<Option<IniFile>, String> {
+                Ok(Some(IniFile::from_str("[GAWEAT]\nImage=CUSTOM\n")))
+            }
+        }
+
+        crate::test_fixture::on_game_stack(|| {
+            let (loaded, _) = owner(RULES)
+                .load_scenario_with_ext_rules(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                    None::<(&IniFile, fn(RuleSet))>,
+                    &mut ReplaceImage,
+                )
+                .unwrap();
+            assert!(!loaded.rules.has_anim_type("GAWETH_ED"));
+            assert!(!loaded.rules.has_anim_type("GAWETH_GD"));
         });
     }
 
