@@ -601,16 +601,15 @@ fn fly_update_flight_motion(
 
 /// The leptons a Fly pays this frame (`0x004CDA70`): the type's speed at
 /// CurrentSpeed. Phobos `FlyLocomotionClass_MovementAI_SpeedModifiers` (hook
-/// `0x4CDA78`) also applies what a ground unit's speed gets: its house's and
-/// its own multiplier (a speed crate), AttachEffects and a `FASTER` rank. A
-/// bomb released in level flight leaves at the same speed (hook `0x415F5C`).
+/// `0x4CDA78`) also applies what a ground unit's speed gets
+/// ([`crate::sim::movement::phobos_speed_factor`]). A bomb released in level
+/// flight leaves at the same speed (hook `0x415F5C`).
 pub(crate) fn paid_fly_speed(
     houses: &Houses,
     entity: &crate::sim::game_entity::GameEntity,
     object: Option<&crate::rules::object_type::ObjectType>,
     rules: &RuleSet,
 ) -> i32 {
-    use crate::sim::combat::veterancy::has_weapon_ability;
     let type_speed = object.map_or(0, |object| {
         crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
     });
@@ -622,22 +621,7 @@ pub(crate) fn paid_fly_speed(
     if !rules.phobos() {
         return air_movement::current_fly_speed(type_speed, fraction);
     }
-    let faster = object.is_some_and(|object| {
-        has_weapon_ability(
-            entity.veterancy.rank_kind(),
-            object,
-            crate::rules::object_type::Ability::Faster,
-        )
-    });
-    let house = crate::sim::movement::owner_speed_bonus(houses, entity, object);
-    let factor = f64::from(f32::from_bits(house.bits()))
-        * f64::from_bits(entity.speed_multiplier().bits())
-        * entity.phobos_speed_multiplier()
-        * if faster {
-            rules.general.veteran_speed
-        } else {
-            1.0
-        };
+    let factor = crate::sim::movement::phobos_speed_factor(houses, entity, object, rules);
     (f64::from(type_speed) * f64::from_bits(fraction.bits()) * factor) as i32
 }
 
