@@ -976,6 +976,31 @@ impl Simulation {
     /// has temporarily lent that grid through UninitContext. The remaining arms
     /// read the object's liveness, health and mission from the same world.
     pub(crate) fn notify_pointer_expired(&mut self, expired_id: u64, context: UninitContext<'_>) {
+        self.announce_removal(expired_id, true, context);
+    }
+
+    /// ObjectClass::Limbo's own announcement (`0x005F530B`), for an object
+    /// that may come back. Phobos has a Foot leaving the map this way announce
+    /// that it is not removed, so its bombs keep their planter while it rides
+    /// a transport. UnInit and a killing hit announce
+    /// the removal themselves before their Limbo. VERA applies this to the
+    /// bombs only; the other listeners still hear a removal.
+    pub(super) fn notify_limbo_expired(&mut self, expired_id: u64, context: UninitContext<'_>) {
+        let keeps_bombs = context.rules.phobos()
+            && self
+                .substrate
+                .entities
+                .get(expired_id)
+                .is_some_and(|entity| entity.category().is_foot());
+        self.announce_removal(expired_id, !keeps_bombs, context);
+    }
+
+    fn announce_removal(
+        &mut self,
+        expired_id: u64,
+        announce_to_bombs: bool,
+        context: UninitContext<'_>,
+    ) {
         // A VoxelAnim (WhatAmI 0x29, `0x0074AB20`) takes the generic arm at
         // `0x00725925` too, which reaches every particle system, so an
         // AttachedSystem's owner hears of the anim's death.
@@ -1025,6 +1050,9 @@ impl Simulation {
         // Conceal's already-limbo return never reaches it.
         Self::remove_build_const_from_owner(&self.substrate, &mut self.houses, expired_id);
         Self::remove_house_base_membership(&self.substrate, &mut self.houses, expired_id);
+        if announce_to_bombs {
+            Self::bomb_planter_expired(&mut self.bombs, expired_id);
+        }
         self.broadcast_pointer_expired(expired_id, PointerExpiryControl::Uninit, context);
     }
 
@@ -1316,7 +1344,7 @@ pub(crate) fn notify_anim_pointer_expired(
         // A held Anim cannot be a Techno/terrain target or firer. The
         // expired RTTI is Anim4, so the Scalable Bullet arm stays off.
         projectiles
-            .pointer_expired(id, expired_id, ProjectileTarget::None, false)
+            .pointer_expired(id, expired_id, ProjectileTarget::None, false, false)
             .expect("indexed Bullet remains stored during Anim expiry");
     }
 }
@@ -1382,10 +1410,12 @@ impl Simulation {
         // loop (0x00725961) whatever the control, so a cloaking planter loses
         // its bombs' credit as a removed one does. No listener reads a planter,
         // so running it first changes nothing. Ares
-        // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) skips it
-        // unless the object is removed: a cloaking planter keeps its credit.
-        let announce_to_bombs = !context.rules.ares() || control == PointerExpiryControl::Uninit;
-        if announce_to_bombs {
+        // AnnounceInvalidPointer_BombCloak (10056750, hook 0x725961) and
+        // Phobos' hook there skip it unless the object is removed: a cloaking
+        // planter keeps its credit. `announce_removal` runs a removal's own.
+        if control == PointerExpiryControl::DetachAll
+            && !(context.rules.ares() || context.rules.phobos())
+        {
             Self::bomb_planter_expired(&mut self.bombs, expired_id);
         }
         // The three listener families below compare the expired object with
@@ -2014,6 +2044,7 @@ impl Simulation {
                         expired_id,
                         projectile_replacement_target,
                         scalable_expiry_pending,
+                        context.rules().phobos() && control == PointerExpiryControl::DetachAll,
                     )
                     .expect("present Bullet subscriber");
                 scalable_expiry_pending = remaining;

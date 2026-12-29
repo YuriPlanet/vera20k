@@ -2982,6 +2982,7 @@ impl Simulation {
                 // Foot4DA554..629 runs before movement and before the class's fire
                 // suffix. A field created by a later Logic slot cannot hit this Foot
                 // retroactively. Complete its receiver/lifecycle callbacks now.
+                let mut foot_ai_ended = false;
                 if !tube_active_at_entry
                     && let Some(dose) = foot_radiation_dose(
                         &sim.receiver_fixture,
@@ -2994,17 +2995,21 @@ impl Simulation {
                         rules,
                         stable_id,
                     )
-                    && let Some(receipt) = apply_radiation(
+                {
+                    // A direct Phobos kill skips this step even if the
+                    // unit stays active to play its death animation.
+                    foot_ai_ended = apply_radiation(
                         sim,
                         rules,
                         stable_id,
                         dose,
                         overlay_registry,
                         &mut object_ctx.effects,
-                    )
-                {
-                    outcome.destroyed_structure |= receipt.structure_destroyed;
-                    outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                        |receipt| {
+                            outcome.destroyed_structure |= receipt.structure_destroyed;
+                            outcome.bridge_state_changed |= receipt.bridge_state_changed;
+                        },
+                    );
                 }
                 // Foot4DA62F reloads Object+90 after the synchronous receiver.
                 if !tube_active_at_entry
@@ -3022,7 +3027,7 @@ impl Simulation {
                     return Ok(outcome);
                 }
 
-                if !tube_active_at_entry {
+                if !tube_active_at_entry && !foot_ai_ended {
                     // Foot4DA63B..670 precedes the high-flight sight block and
                     // Process. Cruise crossing itself has no PerCell promotion.
                     promote_balloon_playfield_membership_before_process(
@@ -3074,11 +3079,15 @@ impl Simulation {
                 // finish inline here because they bypass FootClass::AI.
                 if matches!(stage, TurnStage::PreMovement { .. }) && !tube_active_at_entry {
                     if let Some(slot) = sim.substrate.entities.slot_of(stable_id) {
-                        outcome.suspended = Some(movement::parallel_pass::MoveCandidate::new(
+                        let mut candidate = movement::parallel_pass::MoveCandidate::new(
                             stable_id,
                             slot,
                             entered_quiet,
-                        ));
+                        );
+                        if foot_ai_ended {
+                            candidate.finish(false, false);
+                        }
+                        outcome.suspended = Some(candidate);
                     }
                     return Ok(outcome);
                 }
@@ -3129,6 +3138,8 @@ impl Simulation {
                         per_cell_ran: tube.per_cell_ran,
                         ..LocomotorProcess::default()
                     }
+                } else if foot_ai_ended {
+                    LocomotorProcess::default()
                 } else {
                     sim.process_active_locomotor(stable_id, rules, object_ctx)?
                 };

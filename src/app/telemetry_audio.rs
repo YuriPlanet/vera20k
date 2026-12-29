@@ -69,7 +69,7 @@ impl AudioPump {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = thread::Builder::new()
-            .name("vera-audio-pump".to_owned())
+            .name("audio".to_owned())
             .spawn(move || wait_for_mixer(sink, &flag))
             .ok();
         Self { stop, handle }

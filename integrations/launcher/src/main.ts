@@ -445,8 +445,13 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       authModals.openOnlineAuthModal('signin');
       return;
     }
+    const targetLower = action.roomName.toLowerCase();
+    // Joining the room again would bring it back without its settings.
+    if (hasActiveRoom() && state.online.room.channelName.toLowerCase() === targetLower) {
+      openActiveRoom();
+      return;
+    }
     if (!action.password) {
-      const targetLower = action.roomName.toLowerCase();
       const lockedMatch = getDisplayLobbies().find(
         (r) => r.name.toLowerCase() === targetLower && r.locked
       );

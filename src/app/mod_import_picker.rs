@@ -1,12 +1,15 @@
-//! The desktop's chooser for Add Mod. The Mods page owns the selection and
-//! passes it to the same importer as files dropped on the window. Android
-//! picks through the activity instead (`App::browse_mod_parts`).
+//! The desktop's chooser for Add Mod and the startup recovery card's game
+//! folder. The Mods page owns the selection and passes it to the same importer
+//! as files dropped on the window. Android picks through the activity instead
+//! (`App::browse_mod_parts`).
 
 #[cfg(not(target_os = "android"))]
 use std::{io, path::PathBuf};
 
 #[cfg(not(target_os = "android"))]
 use crate::app::state::PlatformWindow;
+#[cfg(not(target_os = "android"))]
+use winit::window::Window;
 
 /// Android: the system file manager, through the activity
 /// (`util::mod_actions`); its copy reaches Add Mod later.
@@ -25,70 +28,77 @@ pub fn available() -> bool {
     super::system_dialog::DialogTool::installed().is_some()
 }
 
-#[cfg(target_os = "macos")]
-pub fn pick(_window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
-    use objc2_foundation::{NSArray, NSString};
-
-    let main = MainThreadMarker::new()
-        .ok_or_else(|| io::Error::other("the file chooser needs the main thread"))?;
-    let panel = NSOpenPanel::openPanel(main);
-    panel.setCanChooseFiles(true);
-    panel.setCanChooseDirectories(true);
-    panel.setAllowsMultipleSelection(true);
-    panel.setResolvesAliases(false);
-    panel.setTitle(Some(&NSString::from_str(title)));
-    let message = crate::i18n::tr("VERA:ModImportMacMultiSelect");
-    panel.setMessage(Some(&NSString::from_str(&message)));
-    let types = NSArray::from_retained_slice(&[
-        NSString::from_str("zip"),
-        NSString::from_str("public.folder"),
-    ]);
-    // AppKit accepts filename extensions and UTIs here with the existing
-    // Foundation bindings. Keep ordinary folders available alongside ZIPs.
-    #[expect(
-        deprecated,
-        reason = "takes extensions; its UTType replacement is not bound here"
-    )]
-    panel.setAllowedFileTypes(Some(&types));
-    if panel.runModal() != NSModalResponseOK {
-        return Ok(Vec::new());
-    }
-    panel
-        .URLs()
-        .to_vec()
-        .into_iter()
-        .map(|url| {
-            url.to_file_path()
-                .ok_or_else(|| io::Error::other("the chooser returned an item without a file path"))
-        })
-        .collect()
-}
-
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selection {
     Zips,
     Folders,
+    OneFolder,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+/// The parent window a desktop chooser attaches to. Only Windows needs the
+/// native handle; macOS and Linux run the chooser app-modally.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+trait PickerParent {
+    #[cfg(windows)]
+    fn raw_owner(&self) -> io::Result<raw_window_handle::RawWindowHandle>;
+}
+
+#[cfg(windows)]
+impl PickerParent for PlatformWindow {
+    fn raw_owner(&self) -> io::Result<raw_window_handle::RawWindowHandle> {
+        self.window_handle()
+            .map(|handle| handle.as_raw())
+            .map_err(io::Error::other)
+    }
+}
+
+#[cfg(windows)]
+impl PickerParent for Window {
+    fn raw_owner(&self) -> io::Result<raw_window_handle::RawWindowHandle> {
+        use winit::raw_window_handle::HasWindowHandle;
+        self.window_handle()
+            .map(|handle| handle.as_raw())
+            .map_err(io::Error::other)
+    }
+}
+
+#[cfg(all(not(windows), any(target_os = "macos", target_os = "linux")))]
+impl PickerParent for PlatformWindow {}
+
+#[cfg(all(not(windows), any(target_os = "macos", target_os = "linux")))]
+impl PickerParent for Window {}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn pick(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Zips)
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn pick_folders(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Folders)
 }
 
+/// One folder for the startup card, owned by the game window (the in-window
+/// status card fallback).
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub fn pick_single_folder_in(window: &PlatformWindow, title: &str) -> io::Result<Option<PathBuf>> {
+    pick_kind(window, title, Selection::OneFolder).map(|mut paths| paths.drain(..).next())
+}
+
+/// One folder for the startup recovery window, owned by that modal window.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub fn pick_single_folder_for_window(window: &Window, title: &str) -> io::Result<Option<PathBuf>> {
+    pick_kind(window, title, Selection::OneFolder).map(|mut paths| paths.drain(..).next())
+}
+
 #[cfg(windows)]
-fn pick_kind(
-    window: &PlatformWindow,
+fn pick_kind<P: PickerParent>(
+    window: &P,
     title: &str,
     selection: Selection,
 ) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
     use raw_window_handle::RawWindowHandle;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -113,11 +123,10 @@ fn pick_kind(
         }
     }
 
-    let handle = window.window_handle().map_err(io::Error::other)?;
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return Err(io::Error::other("the chooser needs a Win32 window"));
+    let owner = match window.raw_owner()? {
+        RawWindowHandle::Win32(handle) => HWND(handle.hwnd.get() as *mut std::ffi::c_void),
+        _ => return Err(io::Error::other("the chooser needs a Win32 window")),
     };
-    let owner = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
 
     // The modern dialog preserves the game's working directory.
     // https://learn.microsoft.com/windows/win32/shell/common-file-dialog
@@ -130,15 +139,17 @@ fn pick_kind(
             let _apartment = Apartment;
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let mut options =
-                dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_NOCHANGEDIR;
-            if selection == Selection::Folders {
-                options |= FOS_PICKFOLDERS;
-            } else {
-                dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-                    pszName: w!("ZIP"),
-                    pszSpec: w!("*.zip"),
-                }])?;
+            let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+            match selection {
+                Selection::Zips => {
+                    options |= FOS_ALLOWMULTISELECT;
+                    dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                        pszName: w!("ZIP"),
+                        pszSpec: w!("*.zip"),
+                    }])?;
+                }
+                Selection::Folders => options |= FOS_ALLOWMULTISELECT | FOS_PICKFOLDERS,
+                Selection::OneFolder => options |= FOS_PICKFOLDERS,
             }
             dialog.SetOptions(options)?;
             dialog.SetTitle(&HSTRING::from(title))?;
@@ -167,12 +178,62 @@ fn pick_kind(
     choose().map_err(io::Error::other)
 }
 
-#[cfg(target_os = "linux")]
-fn pick_kind(
-    _window: &PlatformWindow,
+#[cfg(target_os = "macos")]
+fn pick_kind<P: PickerParent>(
+    _window: &P,
     title: &str,
     selection: Selection,
 ) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString};
+
+    let main = MainThreadMarker::new()
+        .ok_or_else(|| io::Error::other("the file chooser needs the main thread"))?;
+    let panel = NSOpenPanel::openPanel(main);
+    let directories = matches!(selection, Selection::Folders | Selection::OneFolder);
+    panel.setCanChooseFiles(!directories);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(matches!(selection, Selection::Zips | Selection::Folders));
+    panel.setResolvesAliases(false);
+    panel.setTitle(Some(&NSString::from_str(title)));
+    if selection == Selection::Zips {
+        let message = crate::i18n::tr("VERA:ModImportMacMultiSelect");
+        panel.setMessage(Some(&NSString::from_str(&message)));
+        let types = NSArray::from_retained_slice(&[
+            NSString::from_str("zip"),
+            NSString::from_str("public.folder"),
+        ]);
+        // AppKit accepts filename extensions and UTIs here with the existing
+        // Foundation bindings. Keep ordinary folders available alongside ZIPs.
+        #[expect(
+            deprecated,
+            reason = "takes extensions; its UTType replacement is not bound here"
+        )]
+        panel.setAllowedFileTypes(Some(&types));
+    }
+    if panel.runModal() != NSModalResponseOK {
+        return Ok(Vec::new());
+    }
+    panel
+        .URLs()
+        .to_vec()
+        .into_iter()
+        .map(|url| {
+            url.to_file_path()
+                .ok_or_else(|| io::Error::other("the chooser returned an item without a file path"))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn pick_kind<P: PickerParent>(
+    _window: &P,
+    title: &str,
+    selection: Selection,
+) -> io::Result<Vec<PathBuf>> {
+    let _modal = crate::util::observability::ModalGuard::enter();
     use super::system_dialog::DialogTool;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -188,14 +249,24 @@ fn pick_kind(
         DialogTool::Zenity => {
             let program = "zenity";
             let mut command = Command::new(program);
-            command
-                .args(["--file-selection", "--multiple", "--separator=\x1f"])
-                .arg(format!("--title={title}"));
-            match selection {
-                Selection::Zips => command.arg("--file-filter=ZIP | *.[zZ][iI][pP]"),
-                Selection::Folders => command.arg("--directory"),
+            command.arg("--file-selection");
+            command.arg(format!("--title={title}"));
+            let separator = match selection {
+                Selection::Zips => {
+                    command.args(["--multiple", "--separator=\x1f"]);
+                    command.arg("--file-filter=ZIP | *.[zZ][iI][pP]");
+                    Some(b'\x1f')
+                }
+                Selection::Folders => {
+                    command.args(["--multiple", "--separator=\x1f", "--directory"]);
+                    Some(b'\x1f')
+                }
+                Selection::OneFolder => {
+                    command.arg("--directory");
+                    None
+                }
             };
-            (program, command, Some(b'\x1f'))
+            (program, command, separator)
         }
         DialogTool::Kdialog => {
             let program = "kdialog";
@@ -213,7 +284,7 @@ fn pick_kind(
                     Some(b'\n')
                 }
                 // KDE's folder picker returns one path at a time.
-                Selection::Folders => {
+                Selection::Folders | Selection::OneFolder => {
                     command.args(["--getexistingdirectory", "."]);
                     None
                 }

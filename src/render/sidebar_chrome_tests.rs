@@ -459,6 +459,125 @@ fn fourth_side_gets_its_sidebar_without_ares() {
     assert_eq!(super::ares_sidebar_config(&rules, 0), None);
 }
 
+/// One Ares key in a map turns Ares on without `ares.mix`, so no side's sidebar
+/// data is read. The first three sides draw the stock sidebar; asking for MIX
+/// index 0 instead failed the match load.
+#[test]
+fn a_map_key_alone_keeps_the_stock_sidebar() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[Sides]\nGDI=x\nNod=x\nThirdSide=x\nCivilian=x\nMutant=x\n\
+         [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n",
+    ));
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[GUN]\nProjectileRange=8\n"),
+    );
+    let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+    assert!(rules.ares());
+    for side in 0..3 {
+        assert_eq!(super::ares_sidebar_config(&rules, side), None, "{side}");
+    }
+    for side in 3..5 {
+        assert_eq!(
+            super::ares_sidebar_config(&rules, side),
+            Some((1, false)),
+            "{side}"
+        );
+    }
+}
+
+/// Only the side's own MIX group holds the beacons' pictures. The stock sidebar,
+/// which the first three sides keep when one Ares key turns Ares on, leaves the
+/// group off the ordinary file search. A side whose own group lacks them
+/// borrows no other side's.
+#[test]
+fn every_game_reads_beacon_files_from_its_sides_mix_group() {
+    use crate::assets::asset_manager::test_support::audio_test_install;
+    use crate::assets::mix_archive::test_support::make_new_format_mix_bytes;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    const FILES: [&str; 2] = ["PBEACON.SHP", "RDRBEACN.SHP"];
+    let install = audio_test_install("beacon-side-files");
+    let group = |side: &[u8]| make_new_format_mix_bytes(&FILES.map(|name| (name, side)));
+    let (allied, soviet) = (group(b"Allied"), group(b"Soviet"));
+    let fourth = make_new_format_mix_bytes(&[("OTHER.SHP", b"Fourth".as_slice())]);
+    let groups = make_new_format_mix_bytes(&[
+        ("sidec01.mix", allied.as_slice()),
+        ("sidec02.mix", soviet.as_slice()),
+        ("sidec04.mix", fourth.as_slice()),
+    ]);
+    std::fs::write(install.path().join("ra2.mix"), groups).unwrap();
+
+    let stock = || {
+        RulesLayerStack::new(IniFile::from_str(
+            "[Sides]\nGDI=x\nNod=x\nThirdSide=x\nCivilian=x\nMutant=x\n\
+             [VehicleTypes]\n0=UNIT\n[UNIT]\nPrimary=GUN\n",
+        ))
+    };
+    let mut one_key = stock();
+    one_key.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[GUN]\nProjectileRange=8\n"),
+    );
+    let npatch = RulesLayerStack::new(IniFile::from_str(
+        "[General]\nNPatch=yes\n[Sides]\nGDI=x\nNod=x\nThirdSide=x\nFourthSide=x\n\
+         [FourthSide]\nSidebar.MixFileIndex=4\n",
+    ));
+    let stock_sides: &[(i32, Option<&[u8]>)] = &[
+        (0, Some(b"Allied")),
+        (1, Some(b"Soviet")),
+        (2, Some(b"Soviet")),
+    ];
+    // `ordinary`: whether the ordinary search has the files.
+    for (game, layers, ares, ordinary, sides) in [
+        ("stock", stock(), false, false, stock_sides),
+        ("one Ares key", one_key, true, false, stock_sides),
+        (
+            "ares.mix",
+            stock().with_ares_mix(true),
+            true,
+            true,
+            stock_sides,
+        ),
+        ("NPatch alone", npatch, false, false, &[(3, None)][..]),
+    ] {
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert_eq!(rules.ares(), ares, "{game}");
+        for &(side, expected) in sides {
+            let mut assets =
+                AssetManager::new(install.path(), MediaArchiveMode::STOCK_DIGITAL).unwrap();
+            // The arm `build_sidebar_chrome_set` takes, without its pictures.
+            let config = super::ares_sidebar_config(&rules, side);
+            if let Some((mix_index, _)) = config {
+                assert!(assets.activate_sidebar_archives(mix_index).unwrap());
+            }
+            let sidebar = super::SidebarChromeSet {
+                atlases: Vec::new(),
+                missing: Vec::new(),
+                ares: config.is_some(),
+                layouts: Default::default(),
+            };
+            for name in FILES {
+                assert_eq!(
+                    assets.get_ref(name).is_some(),
+                    ordinary,
+                    "{game}, side {side}: {name} in the ordinary search"
+                );
+                assert_eq!(
+                    super::side_mix_file(&assets, side, Some(&sidebar), name),
+                    expected,
+                    "{game}, side {side}: {name}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn chrome_shelves_stay_within_8192_when_vertical_strip_would_overflow() {
     // Representative mix of 157 sidebar chrome pieces (including large panels

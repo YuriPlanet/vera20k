@@ -1269,8 +1269,16 @@ pub(in crate::sim::world) fn cruise_process(
 mod native_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_turret_tests.rs"]
+mod phobos_turret_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_smooth_facing_tests.rs"]
 mod smooth_facing_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_takeoff_tests.rs"]
+mod phobos_takeoff_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_land_nearby_tests.rs"]

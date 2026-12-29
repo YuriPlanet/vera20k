@@ -341,6 +341,13 @@ impl JumpjetFlight {
         self.facing.set(facing, frame);
     }
 
+    /// Phobos: the heading and the turn in progress come from the body; the
+    /// locomotor keeps its own turn rate.
+    pub fn take_body_facing(&mut self, body: FacingClass, frame: u32) {
+        self.facing.snap(body.current(frame), frame);
+        self.facing.set(body.destination(), frame);
+    }
+
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn current_speed_bits(&self) -> u64 {
@@ -3433,6 +3440,23 @@ mod tests {
         flight.facing.snap(0x4000, 0);
         flight.current_speed_bits = speed.to_bits();
         flight
+    }
+
+    /// Phobos `JumpjetLocomotionClass_Unlimbo`: the current heading and the
+    /// turn in progress come from the body, the turn rate stays.
+    #[test]
+    fn taking_the_body_facing_keeps_the_locomotors_turn_rate() {
+        let mut body = FacingClass::new(0xC000, 5);
+        body.set(0x8000, 10);
+        let mut flight = JumpjetFlight::linked(&JumpjetFlightParams::default());
+        flight.take_body_facing(body, 13);
+        assert!(flight.facing.current(13).abs_diff(body.current(13)) < 0x100);
+        assert_ne!(body.current(13), 0x8000, "the body still turns");
+        assert_eq!(flight.facing.destination(), 0x8000);
+        assert_eq!(
+            flight.facing.rot_per_frame(),
+            JumpjetFlight::default().facing.rot_per_frame()
+        );
     }
 
     /// A higher cell five cells along the heading raises the reference before

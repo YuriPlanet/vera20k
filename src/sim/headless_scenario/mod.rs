@@ -256,6 +256,7 @@ pub fn load_replay_start(
         std::sync::Arc::clone(audio_definitions.eva()),
     )
     .ok_or_else(|| anyhow::anyhow!("load native startup rules"))?;
+    rules_owner.use_legacy_weather_control(startup.legacy_weather_control());
     let mut scene = load_with_inputs(
         plugins,
         retail_dir,
@@ -633,6 +634,7 @@ pub fn record_authored_match(
         rules_hash: scene.runtime.resources.rules.simulation_config_hash(),
         pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
     });
+    log.metadata = Some(crate::sim::replay::ReplayMetadata::current());
     log.startup = Some(Box::new(crate::sim::replay::ReplayStartup::capture(
         &scene.runtime,
         launch,

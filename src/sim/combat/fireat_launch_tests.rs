@@ -3,6 +3,7 @@
 //! barrel's FLH, and the moving-target lead (`0x0070BCB0`). Skipped without
 //! the retail `ini/rulesmd.ini` and `ini/artmd.ini`.
 
+use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::projectile::ProjectileCoord;
@@ -841,4 +842,120 @@ fn a_chaos_drone_gasses_its_own_cell() {
         duel.actor_state(drone),
         duel.actor_state(target)
     );
+}
+
+/// Phobos replaces a Building's aim point at `0x0070BCE6`; everything else
+/// keeps the original's.
+#[test]
+fn phobos_aims_at_a_buildings_target_coord_offset() {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n[AircraftTypes]\n[Warheads]\n\
+         [VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=YARD\n1=PLAIN\n\
+         [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [YARD]\nStrength=1500\nArmor=concrete\nTargetCoordOffset=300,200,40\n\
+         [PLAIN]\nStrength=1500\nArmor=concrete\n",
+    );
+    let art = IniFile::from_str("");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).expect("rules");
+    rules.set_phobos_for_test(false);
+    let mut duel = Duel::with_rules(rules);
+    let firer = duel.spawn("TANK", "Americans", 10, 10, 64);
+    for (kind, ry, offset) in [
+        ("YARD", 10, [300, 200, 40]),
+        ("PLAIN", 15, [0, 0, 0]),
+        ("TANK", 20, [0, 0, 0]),
+    ] {
+        let target = duel.spawn(kind, "Russians", 20, ry, 0);
+        let mut aim = |phobos| {
+            duel.rules.set_phobos_for_test(phobos);
+            super::aim_coord::led_target_coordinate(
+                &duel.sim.substrate.entities,
+                &duel.sim.substrate.voxel_anims,
+                &duel.sim.interner,
+                &duel.sim.terrain_objects,
+                &duel.sim.houses,
+                duel.sim.map.resolved_terrain.as_ref(),
+                duel.sim.session.binary_frame(),
+                &duel.rules,
+                firer,
+                Some(super::TargetKind::Entity(target)),
+            )
+        };
+        let (stock, phobos) = (aim(false), aim(true));
+        assert_eq!(
+            [phobos.x - stock.x, phobos.y - stock.y, phobos.z - stock.z],
+            offset,
+            "{kind}"
+        );
+    }
+}
+
+/// Tanks and Destroyers fire on each retail Shipyard. With Phobos on the shell
+/// leaves toward the yard's `TargetCoordOffset=` point, not its centre.
+#[test]
+fn retail_shells_leave_for_the_shipyards_target_point_with_phobos() {
+    use super::TargetKind;
+    use super::world_fire::FireVisit;
+    use crate::sim::world::FrameEffects;
+
+    let Some(_) = Duel::new() else { return };
+    for (firer, victim, offset) in [
+        ("HTNK", "GAYARD", [300, 200]),
+        ("DEST", "GAYARD", [300, 200]),
+        ("DLPH", "NAYARD", [256, 256]),
+        ("DEST", "YAYARD", [300, 200]),
+        ("HTNK", "GAPILL", [0, 0]),
+        ("HTNK", "MTNK", [0, 0]),
+    ] {
+        let fire = |phobos: bool| {
+            let mut duel = Duel::new().unwrap();
+            duel.rules.set_phobos_for_test(phobos);
+            // The arena is dry land; ships and yards need no water here.
+            let terrain = duel.sim.map.resolved_terrain.take();
+            let id = duel.spawn(firer, "Americans", 16, 16, 64);
+            let target = duel.spawn(victim, "Russians", 21, 14, 0);
+            duel.sim.map.resolved_terrain = terrain;
+            let sim = &mut duel.sim;
+            let centre = {
+                let (target, status) = sim.substrate.entities.get_with_status(target).unwrap();
+                crate::sim::movement::ground_pose::object_get_coords(
+                    target,
+                    status.on_bridge(),
+                    None,
+                )
+            };
+            let target = TargetKind::Entity(target);
+            let mut effects = FrameEffects::default();
+            sim.assign_target_represented(id, Some(target), &duel.rules, &mut effects)
+                .unwrap();
+            sim.commit_fire_visit(
+                FireVisit::Direct {
+                    id,
+                    target,
+                    weapon_index: 0,
+                },
+                &duel.rules,
+                None,
+                &mut effects,
+            );
+            let (_, bullet) = sim.projectiles.iter().next().expect(firer);
+            let [x, y, _] = bullet.velocity().native().map(|v| f64::from_bits(v.bits()));
+            let heading = y.atan2(x);
+            let from = bullet.launch_origin();
+            let toward = |[dx, dy]: [i32; 2]| {
+                let (dx, dy) = (centre.x + dx - from.x, centre.y + dy - from.y);
+                (f64::from(dy).atan2(f64::from(dx)) - heading).abs()
+            };
+            (toward([0, 0]), toward(offset))
+        };
+        let (stock, phobos) = (fire(false), fire(true));
+        // The muzzle is a little off the firing line, up to 0.02 radians here;
+        // the other point is 0.1 away.
+        assert!(stock.0 < 0.03, "{firer} {victim}: {stock:?}");
+        assert!(phobos.1 < 0.03, "{firer} {victim}: {phobos:?}");
+        if offset != [0, 0] {
+            assert!(phobos.0 > 0.05, "{firer} {victim}: {phobos:?}");
+        }
+    }
 }

@@ -332,17 +332,25 @@ fn phobos_merge_caps_at_level_max_and_retains_integer_level() {
     assert_eq!(site.duration(), 200);
     assert_eq!(state.cell_site_levels(center).next().unwrap().1, 10);
 
-    // A later merge computes the retained level as integer
-    // `level × remaining / duration`: 10 × 100 / 200 = 5, plus a capped zero.
-    state.sites.get_mut(&site.id()).unwrap().remaining = 100;
-    detonate(
-        &mut state,
-        &rules,
-        det(center.0, center.1, 8, 1, "Toxic", None, None),
-        1,
-    );
-    assert_eq!(state.site_at(center).unwrap().level(), 5);
-    assert_eq!(state.site_at(center).unwrap().duration(), 100);
+    // Half faded, the site is worth `10 x 100 / 200 = 5`. The cap counts that
+    // remainder, so the shot adds `min(4, 10 - 5) = 4`, then `min(8, 10 - 4)`.
+    let mut frame = 0;
+    for (remaining, rad_level, merged) in [(100, 4, 9), (90, 8, 10)] {
+        while state.site_at(center).unwrap().remaining > remaining {
+            frame += 1;
+            state.tick_decay(frame, &rules, None, &mut Vec::new());
+        }
+        detonate(
+            &mut state,
+            &rules,
+            det(center.0, center.1, rad_level, 1, "Toxic", None, None),
+            frame,
+        );
+        let merged_site = state.site_at(center).unwrap();
+        assert_eq!(merged_site.level(), merged);
+        assert_eq!(merged_site.duration(), merged * 20);
+        assert_eq!(state.cell_site_levels(center).next().unwrap().1, merged);
+    }
 }
 
 #[test]
@@ -537,8 +545,8 @@ fn a_dead_phobos_site_drops_a_retained_stock_cell_total() {
 }
 
 #[test]
-fn phobos_deploy_guard_reads_the_full_site_level_not_the_decayed_share() {
-    let rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
+fn phobos_deploy_guard_reads_what_is_left_of_the_site() {
+    let mut rules = rules_from(&format!("[RadiationTypes]\n0=Radiation\n{GLOBALS}"));
     let center = (3, 3);
     let mut state = RadiationState::default();
     detonate(
@@ -553,11 +561,14 @@ fn phobos_deploy_guard_reads_the_full_site_level_not_the_decayed_share() {
     }
     let site = state.site_at(center).expect("the field is still alive");
     assert_eq!(RadiationState::current_site_level(site), 10);
-    assert_eq!(
-        state.deployment_site_level(center, 2, Some("Radiation"), &rules),
-        20,
-        "native 0x5213B4 reads RadSiteClass::GetRadLevel(), not RadSite65B510"
-    );
+    for (ares, level) in [(true, 10), (false, 20)] {
+        rules.set_ares_for_test(ares);
+        assert_eq!(
+            state.deployment_site_level(center, 2, Some("Radiation"), &rules),
+            level,
+            "what the deploy check reads (Ares {ares})"
+        );
+    }
 }
 
 #[test]

@@ -82,6 +82,15 @@ ursprüngliche Referenzhöhe an `CellClass::GetGroundHeight` statt am Gebäudeda
 Die Einheit fliegt dann durch die oberen Gebäudestockwerke statt darüber,
 was wie ein Clipping aussehen kann.
 
+## Erster Start
+
+Mit aktivem Phobos übernimmt ein Jumpjet beim Betreten der Karte die Richtung
+seines Rumpfs als Flugrichtung (`0x007ECDB8`) und hebt in dieser Richtung ab.
+Im Original beginnt jede Flugrichtung im Osten; beim ersten Start dreht der
+Rumpf dorthin. Sichtbar ist das bei fliegender Infanterie aus der Kaserne und bei
+Jumpjets, die eine Karte in anderer Richtung platziert; eine Waffenfabrik
+schickt ihre Einheiten immer nach Osten hinaus.
+
 ## Absturzrotation und Ebene
 
 `JumpjetRotateOnCrash=yes` ist das ursprüngliche Verhalten: State 5 addiert
@@ -137,6 +146,11 @@ Jumpjet-Zweig ohne Turm dreht seinen Locomotor nur außerhalb von `Cruising`; im
 Zustand `Ground` setzt er außerdem `PrimaryFacing`. Der normale Zweig ohne Turm
 schreibt `PrimaryFacing` und `SecondaryFacing` nur stehend ohne Ziel. Ein
 `Cruising`-Jumpjet ohne Turm bleibt unverändert.
+
+Mit aktivem Phobos ruht der Turm eines Jumpjets ohne Ziel auf dem Rumpf, im Flug
+wie beim Schweben (`0x00736BA3`). Das Original richtet ihn auf das Bewegungsziel,
+das beim Schweben gesetzt bleibt; von der Zielzelle selbst aus zeigt das nach
+Osten.
 
 ## Wo VERA20K es besitzt
 

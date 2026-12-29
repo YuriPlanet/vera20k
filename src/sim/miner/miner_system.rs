@@ -1249,6 +1249,23 @@ fn load_rate(
     }
 }
 
+/// Whether the miner stands on its resource layer. A trip to another cell
+/// can end before the next harvest dispatch rechecks the resource.
+pub fn on_harvest_field(
+    sim: &Simulation,
+    rules: &RuleSet,
+    unit: &crate::sim::game_entity::GameEntity,
+) -> bool {
+    !sim.entities().on_bridge(unit.stable_id())
+        && super::ore_scan::cell_has_harvest_field(
+            harvest_field(sim.interner(), unit.type_ref(), rules),
+            sim.resolved_terrain(),
+            sim.overlay_grid(),
+            Some(rules.overlay_registry()),
+            (unit.position.rx(), unit.position.ry()),
+        )
+}
+
 /// The resource arm a miner works: a `Weeder=` type reads weeds at three
 /// times the stage rate (`0x0073D4F4`), every other `Harvester=` type ore.
 fn harvest_field(

@@ -94,6 +94,71 @@ pub fn fixture_with_rules_and_fixed_art(
     (sim, rules, parts.rules.overlay_registry().clone())
 }
 
+/// The row of the bridge in [`broken_bridge_beside_a_ford`].
+pub const FORD_BRIDGE_ROW: u16 = 19;
+
+/// A river over columns 18 to 21 with a broken high bridge across it on
+/// [`FORD_BRIDGE_ROW`] and a ford from row 26 on, and an Engineer at the
+/// bridge's west end.
+pub fn broken_bridge_beside_a_ford() -> (Simulation, RuleSet, u64) {
+    use crate::map::bridge_rim_tiles::HighBridgeRimTiles;
+    use crate::map::resolved_terrain::zone_class;
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::sim_geo::{BridgeEndpointRecord, BridgeRecordKind};
+
+    let (mut sim, rules, _) =
+        fixture_with_rules("[Water]\nFoot=0%\nTrack=0%\nWheel=0%\nFloat=100%\nBuildable=no\n");
+    sim.native_unique_ids =
+        Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(1000));
+    let engineer = sim
+        .spawn_object("ENGINEER", "Americans", 17, FORD_BRIDGE_ROW, 0, &rules)
+        .unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    crate::map::resolved_terrain::install_water_repair_test_catalog_with_rules(
+        terrain,
+        &rules.terrain_rules,
+    );
+    terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+    let water = LandType::Water.as_index();
+    let costs = terrain.land_speed_costs(i32::from(water));
+    for y in 0..26 {
+        for x in 18..=21 {
+            let cell = terrain.cell_mut_for_test(x, y).unwrap();
+            cell.final_tile_index = 1;
+            cell.land_type = water;
+            cell.base_land_type = water;
+            cell.speed_costs = costs;
+            cell.base_speed_costs = costs;
+            cell.zone_type = zone_class::WATER;
+            cell.ground_walk_blocked = true;
+        }
+    }
+    terrain.test_set_high_bridge_rim_tiles(HighBridgeRimTiles {
+        base: 100,
+        top_left: [8, 8],
+        bottom_right: [7, 7],
+        ..HighBridgeRimTiles::ABSENT
+    });
+    for (x, tile, sub, flags) in [(17, 107, 8, 0x180), (22, 106, 4, 0)] {
+        let cell = terrain.cell_mut_for_test(x, FORD_BRIDGE_ROW).unwrap();
+        cell.final_tile_index = tile;
+        cell.final_sub_tile = sub;
+        cell.bridge_facts.raw_flags |= flags;
+    }
+    sim.map
+        .bridge_state
+        .as_mut()
+        .unwrap()
+        .test_set_endpoint_records(vec![BridgeEndpointRecord {
+            endpoint_a: (17, FORD_BRIDGE_ROW),
+            endpoint_b: (22, FORD_BRIDGE_ROW),
+            active: false,
+            bridge_kind: BridgeRecordKind::High,
+        }]);
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    (sim, rules, engineer)
+}
+
 /// The rules and map of one entry fixture.
 struct FixtureParts {
     rules: RuleSet,

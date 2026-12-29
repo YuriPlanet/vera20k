@@ -1,38 +1,29 @@
 //! Distance Sound (`[VERA] DistanceSound=`): VERA's own layer over the
 //! original's volume rule, on by default.
 //!
-//! The original fades a sound past the edge of the view and changes nothing
-//! else about it. With the setting on:
-//! - a sound past the edge also loses its treble, so a fight off the screen
-//!   turns into dull thuds;
-//! - zooming out makes the battle quieter and a little duller, and zooming in
-//!   past the normal view makes it a little louder;
-//! - a loud blast the player saw go off carries on past its `Range=` as a low
-//!   rumble. It is only louder, not more important: it ranks by the volume the
-//!   original gives it, and under every other sound where that is none.
+//! The original fades a sound past the edge of the view. With the setting on:
+//! - zooming out makes the battle quieter, and zooming in past the normal view
+//!   makes it a little louder;
+//! - a loud blast the player saw go off carries on past its `Range=`, called
+//!   its rumble here. It is only louder, not more important: it ranks by the
+//!   volume the original gives it, and under every other sound where that is
+//!   none.
+//!
+//! It changes only volumes, and moves a rumble's pan towards the centre, so
+//! every sound stays as clear as the original's.
 //!
 //! Sounds with no place on the map (unit replies, EVA, the interface), cues
 //! for one player alone (the repair wrench's click) and `Type=GLOBAL` ones,
 //! which the original plays everywhere, keep their sound. With the setting
-//! off, nothing here touches a sample or a volume.
+//! off, a sound starts as the original's. One already playing gets that volume
+//! back at once, and its pan when it is next placed.
 
 use super::{
-    MIN_VOLUME_CUTOFF, PAN_CENTRE, RANGE_MULTIPLIER, SpatialGain, SpatialListener, SpatialSource,
-    VOLUME_SCALE, spatial_gain,
+    MIN_VOLUME_CUTOFF, PAN_CENTRE, SpatialGain, SpatialListener, SpatialSource, VOLUME_SCALE,
+    spatial_gain,
 };
 use crate::rules::sound_ini::{SoundEntry, control, sound_type};
 
-/// The treble of a sound with nothing taken off. Retail samples run at 22 kHz
-/// and hold nothing above half of that.
-const OPEN_HZ: f32 = 11_025.0;
-/// The most that comes off, down to about 560 Hz. Any lower and a laptop's
-/// speakers would play nothing at all.
-const MOST_OCTAVES: f32 = 4.3;
-/// Octaves lost one cell past the edge of the view. The loss grows with the
-/// square root of the distance, so leaving the screen is heard at once.
-const OCTAVES_PAST_EDGE: f32 = 1.2;
-/// Octaves lost each time the zoom halves.
-const OCTAVES_PER_ZOOM_OUT: f32 = 0.9;
 /// Decibels lost each time the zoom halves from the normal view.
 const ZOOM_OUT_DB: f32 = 5.0;
 /// Decibels won each time it doubles past the normal view.
@@ -49,30 +40,14 @@ const RUMBLE_VOLUME: f32 = 0.6;
 const CARRYING_VOLUME: i32 = VOLUME_SCALE * 45 / 100;
 
 /// What Distance Sound does to one sound with a place on the map.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Distance {
-    /// Octaves of treble taken off for how far past the view it plays.
-    octaves: f32,
     /// A blast the player saw go off. It keeps its longer reach while it
     /// plays, whatever becomes of whoever saw it.
     pub(super) seen_blast: bool,
     /// What the original gives a blast whose rumble is louder, on the scale
     /// of [`SpatialGain::volume_linear`]; 0 where it would be silent.
     pub(super) original: Option<i32>,
-}
-
-impl Distance {
-    /// A sound at view-relative pixel `client` against a view of `view`
-    /// world pixels, measured past the edge as the original's fade is.
-    pub(super) fn of(client: (i32, i32), view: (f32, f32)) -> Self {
-        let past = |at: i32, size: f32| ((at as f32 - size * 0.5).abs() - size * 0.5).max(0.0);
-        let pixels = past(client.0, view.0).max(past(client.1, view.1) * 2.0);
-        Self {
-            octaves: OCTAVES_PAST_EDGE * (pixels / RANGE_MULTIPLIER as f32).sqrt(),
-            seen_blast: false,
-            original: None,
-        }
-    }
 }
 
 /// Whether a blast with this sound is one that carries: a loud one that plays
@@ -116,7 +91,8 @@ fn rumble(
     };
     let mut rumble = spatial_gain(far, screen_x, screen_y, listener, false)?;
     rumble.volume *= RUMBLE_VOLUME;
-    // Low sounds reach both ears: keep the side, but not all in one of them.
+    // Out here the original's pan leaves one ear with nothing. Keep the side,
+    // but not all in one of them.
     rumble.pan = PAN_CENTRE + (rumble.pan - PAN_CENTRE) * 3 / 5;
     (f64::from(rumble.volume) >= MIN_VOLUME_CUTOFF).then_some(rumble)
 }
@@ -125,7 +101,6 @@ fn rumble(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraHeight {
     gain: f32,
-    octaves: f32,
 }
 
 impl CameraHeight {
@@ -135,94 +110,27 @@ impl CameraHeight {
         let db = out * if out > 0.0 { -ZOOM_OUT_DB } else { -ZOOM_IN_DB };
         Self {
             gain: 10.0_f32.powf(db / 20.0),
-            octaves: OCTAVES_PER_ZOOM_OUT * out.max(0.0),
         }
     }
 }
 
-/// What becomes of a sound as it plays: the factor on its loudness, after every
-/// volume of the original's, and the octaves of treble to take off.
+/// The factor on a sound's loudness as it plays, after every volume of the
+/// original's.
 ///
 /// `camera` is `None` with the setting off. A sound that started before it was
 /// switched off is the original's again at once, and the original would not
 /// play one it gives no volume.
-pub(super) fn shape(camera: Option<CameraHeight>, distance: Option<Distance>) -> (f32, f32) {
+pub(super) fn loudness(camera: Option<CameraHeight>, distance: Option<Distance>) -> f32 {
     match (distance, camera) {
-        (None, _) => (1.0, 0.0),
-        (Some(distance), None) if distance.original == Some(0) => (0.0, 0.0),
-        (Some(_), None) => (1.0, 0.0),
-        (Some(distance), Some(camera)) => (
-            camera.gain,
-            (distance.octaves + camera.octaves).min(MOST_OCTAVES),
-        ),
-    }
-}
-
-/// Takes the treble off one playing sound: two one-pole low-passes in a row
-/// for each ear. They never ring and stay steady while the cutoff moves.
-pub(super) struct LowPass {
-    /// What `target` was worked out from.
-    tuned: (f32, u32),
-    /// How far each sample moves the filter: 1 is wide open and leaves the
-    /// samples exactly as they are.
-    target: f32,
-    current: f32,
-    ears: [[f32; 2]; 2],
-    started: bool,
-}
-
-/// Share of the way to a new cutoff covered per frame: two thirds of it takes
-/// about 25 ms.
-const GLIDE: f32 = 0.002;
-
-impl LowPass {
-    pub(super) const OPEN: Self = Self {
-        tuned: (0.0, 0),
-        target: 1.0,
-        current: 1.0,
-        ears: [[0.0; 2]; 2],
-        started: false,
-    };
-
-    /// Head for `octaves` below [`OPEN_HZ`]. A sound that has not started
-    /// yet starts there; a playing one glides, so nothing clicks.
-    pub(super) fn tune(&mut self, octaves: f32, sample_rate: u32) {
-        if self.tuned == (octaves, sample_rate) {
-            return;
-        }
-        self.tuned = (octaves, sample_rate);
-        self.target = if octaves > 0.0 {
-            let cutoff = OPEN_HZ * (-octaves).exp2();
-            1.0 - (-std::f32::consts::TAU * cutoff / sample_rate as f32).exp()
-        } else {
-            1.0
-        };
-        if !self.started {
-            self.current = self.target;
-        }
-    }
-
-    pub(super) fn pass(&mut self, ear: usize, sample: f32) -> f32 {
-        self.started = true;
-        if ear == 0 && self.current != self.target {
-            self.current += (self.target - self.current) * GLIDE;
-            if (self.target - self.current).abs() < 0.001 {
-                self.current = self.target;
-            }
-        }
-        let [first, second] = &mut self.ears[ear.min(1)];
-        if self.current >= 1.0 {
-            (*first, *second) = (sample, sample);
-            return sample;
-        }
-        *first += (sample - *first) * self.current;
-        *second += (*first - *second) * self.current;
-        *second
+        (Some(distance), None) if distance.original == Some(0) => 0.0,
+        (Some(_), Some(camera)) => camera.gain,
+        (None, _) | (Some(_), None) => 1.0,
     }
 }
 
 #[cfg(all(test, tests_audio))]
 mod tests {
+    use super::super::RANGE_MULTIPLIER;
     use super::*;
     use crate::rules::ini_parser::IniFile;
     use crate::rules::sound_ini::SoundRegistry;
@@ -250,10 +158,6 @@ mod tests {
         [gain, blast_gain(gain, BLAST, x, y, &listener)]
     }
 
-    fn octaves(x: i32, y: i32) -> f32 {
-        Distance::of((x, y), VIEW).octaves
-    }
-
     /// The setting adds to the original's volume and pan and never replaces
     /// them; off, it adds nothing.
     #[test]
@@ -268,18 +172,6 @@ mod tests {
                 off.map(|gain| (gain.volume, gain.pan))
             );
         }
-    }
-
-    #[test]
-    fn treble_goes_with_the_distance_past_the_edge() {
-        for on_screen in [(600, 450), (0, 0), (1200, 900)] {
-            assert_eq!(octaves(on_screen.0, on_screen.1), 0.0);
-        }
-        // One cell is 60 pixels across and 30 down, as the original counts.
-        for one_cell in [(1260, 450), (-60, 450), (600, 930), (600, -30)] {
-            assert_eq!(octaves(one_cell.0, one_cell.1), OCTAVES_PAST_EDGE);
-        }
-        assert!((octaves(1200 + 4 * 60, 450) - 2.0 * OCTAVES_PAST_EDGE).abs() < 1e-5);
     }
 
     /// On the screen a blast is the original's. Past its range it goes on as
@@ -362,10 +254,8 @@ mod tests {
 
     #[test]
     fn the_cameras_height_follows_the_zoom() {
-        let far = Distance::of((100_000, 0), VIEW);
-        let near = Distance::of((600, 450), VIEW);
-        let normal = Some(CameraHeight::at_zoom(1.0));
-        assert_eq!(shape(normal, Some(near)), (1.0, 0.0));
+        let on_map = Some(Distance::default());
+        assert_eq!(loudness(Some(CameraHeight::at_zoom(1.0)), on_map), 1.0);
         let db = |zoom| 20.0 * CameraHeight::at_zoom(zoom).gain.log10();
         for (zoom, expected) in [
             (0.25, -2.0 * ZOOM_OUT_DB),
@@ -375,86 +265,23 @@ mod tests {
         ] {
             assert!((db(zoom) - expected).abs() < 1e-3, "{zoom}");
         }
-        assert_eq!(CameraHeight::at_zoom(4.0).octaves, 0.0);
 
         // A sound with no place on the map hears none of it.
-        let high = Some(CameraHeight::at_zoom(0.25));
-        assert_eq!(shape(high, None), (1.0, 0.0));
-        assert_eq!(shape(high, Some(far)).1, MOST_OCTAVES);
+        let high = CameraHeight::at_zoom(0.25);
+        assert_eq!(loudness(Some(high), None), 1.0);
+        assert_eq!(loudness(Some(high), on_map), high.gain);
     }
 
     /// Switched off in the middle of a match, a sound already playing is the
     /// original's again. The original would not play one that only carried.
     #[test]
     fn switching_it_off_brings_the_original_back() {
-        for (cells, loudness) in [(8, 1.0), (15, 0.0)] {
+        for (cells, expected) in [(8, 1.0), (15, 0.0)] {
             let [_, blast] = past_edge(cells, true);
             let distance = blast.and_then(|gain| gain.distance);
             assert!(distance.is_some());
-            assert_eq!(shape(None, distance), (loudness, 0.0), "{cells}");
+            assert_eq!(loudness(None, distance), expected, "{cells}");
         }
-        assert_eq!(shape(None, None), (1.0, 0.0));
-    }
-
-    /// The loudest sample of a tone once the filter has settled on it.
-    fn filtered(hz: f32, octaves: f32) -> f32 {
-        const RATE: u32 = 22_050;
-        let mut filter = LowPass::OPEN;
-        filter.tune(octaves, RATE);
-        (0..RATE)
-            .map(|frame| {
-                let tone = (std::f32::consts::TAU * hz * frame as f32 / RATE as f32).sin();
-                (frame, filter.pass(0, tone).abs())
-            })
-            .filter(|(frame, _)| *frame > RATE / 2)
-            .fold(0.0, |loudest, (_, sample)| loudest.max(sample))
-    }
-
-    #[test]
-    fn a_far_sound_loses_its_treble_and_keeps_its_bass() {
-        assert!(filtered(100.0, MOST_OCTAVES) > 0.9);
-        assert!(filtered(4_000.0, MOST_OCTAVES) < 0.05);
-        // Nearer, more of it is left.
-        assert!(filtered(4_000.0, 1.2) > 4.0 * filtered(4_000.0, MOST_OCTAVES));
-    }
-
-    /// Off the filter is not there at all: every sample comes out as it went
-    /// in, also once it has opened again.
-    #[test]
-    fn an_open_filter_changes_no_sample() {
-        let samples: Vec<f32> = (0..500)
-            .map(|i| ((i * 7919) % 1000) as f32 / 1000.0 - 0.5)
-            .collect();
-        let mut filter = LowPass::OPEN;
-        let mut play = |octaves, times: usize| {
-            filter.tune(octaves, 22_050);
-            let mut last = Vec::new();
-            for _ in 0..times {
-                last = samples
-                    .iter()
-                    .map(|&sample| filter.pass(0, sample))
-                    .collect();
-            }
-            last
-        };
-        assert_eq!(play(0.0, 1), samples);
-        assert_ne!(play(MOST_OCTAVES, 1), samples);
-        assert_eq!(play(0.0, 20), samples);
-    }
-
-    /// Scrolling away glides: a playing sound never jumps, so nothing clicks.
-    #[test]
-    fn a_moving_camera_makes_no_click() {
-        let mut filter = LowPass::OPEN;
-        let mut last = 0.0;
-        for step in 0..4_000 {
-            let octaves = [0.0, MOST_OCTAVES, 1.0, 0.0][step / 1_000];
-            filter.tune(octaves, 22_050);
-            let tone = (std::f32::consts::TAU * 200.0 * step as f32 / 22_050.0).sin();
-            let sample = filter.pass(0, tone);
-            // The tone itself moves by 0.057 at most.
-            assert!((sample - last).abs() < 0.07, "{step}: {last} to {sample}");
-            last = sample;
-        }
+        assert_eq!(loudness(None, None), 1.0);
     }
 }

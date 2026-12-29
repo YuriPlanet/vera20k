@@ -36,6 +36,10 @@ step (`JumpjetLocomotionClass::Update_Coordinates_And_Altitude`,
   instead of in one step. Passengers leave as before, by the heading the body
   has when each one gets out.
 
+With Phobos on, the Unload turn is gradual without this option as well, and the
+locomotor's heading turns with the body (vtable slot `0x7ECDB4`), so the next
+take-off keeps it.
+
 Not changed: turning in flight, and the turns of other orders that face a
 Jumpjet on the ground (a simple deployer, team script action 42).
 
