@@ -1523,8 +1523,25 @@ impl ScanContext<'_> {
         // `0x006F7FC5..0x006F7FDD`: anything else answers vt+0x80. Ares 3.0
         // TechnoClass_CanAutoTargetObject_Heal (1004E490, hook 0x6F7FC5)
         // jumps past it to 0x006F7FDF, so a healing vehicle may take any
-        // damaged ally.
+        // damaged ally ([`Self::heals_unscored`]).
         !self.rules.ares() && !vehicle_like(self, candidate, candidate_status, candidate_obj)
+    }
+
+    /// Whether Evaluate_Candidate ends in the ally arm for an ally that
+    /// [`Self::ally_arm_refuses`] let through. `0x006F7FDF`, where Ares sends
+    /// a healing vehicle (hook 0x6F7FC5), is the function's epilogue, not the
+    /// next gate: it answers yes with AL still holding the ally's nonzero
+    /// class id, and with the score the caller zeroed (`0x006F8979`). Every
+    /// such ally ties at 0, so the first one the walk meets is kept. A
+    /// grounded aircraft took its own arm (`0x006F7F85`) to the later gates.
+    fn heals_unscored(&self, state: &mut ScanState, candidate: &GameEntity) -> bool {
+        self.rules.repair_ifvs_take_the_first_friend()
+            && self.healer
+            && self.attacker.category.is_unit()
+            && !candidate.category().is_aircraft()
+            && !self.psycho
+            && !self.attacks_allies()
+            && self.is_ally(state, candidate)
     }
 
     /// The candidate's owner is `MultiplayPassive` (HouseType `+0x1A6`).
@@ -4071,6 +4088,19 @@ impl<'a> AdmittedCandidate<'a> {
     }
 }
 
+/// How [`admit_candidate`] admits a candidate.
+enum Admission<'a> {
+    Scored(AdmittedCandidate<'a>),
+    /// Taken in the ally arm with a score of 0 ([`ScanContext::heals_unscored`]).
+    Unscored,
+}
+
+/// [`Admission`] as [`admit_spatial_allegiance_and_range_gates`] answers it.
+enum SpatialAdmission {
+    Scored(Option<DriveCoord>),
+    Unscored,
+}
+
 /// Resolved G1 weapon choice for a candidate before G2b..G27 admission gates.
 struct CandidateWeaponChoice<'a> {
     weapon_index: i32,
@@ -4101,8 +4131,10 @@ fn evaluate_candidate(
     candidate: &GameEntity,
     candidate_slot: Option<crate::sim::entity_store::EntitySlot>,
 ) -> Option<f64> {
-    let admitted = admit_candidate(ctx, state, walk, candidate, candidate_slot)?;
-    score_admitted_candidate(ctx, state, walk, admitted)
+    match admit_candidate(ctx, state, walk, candidate, candidate_slot)? {
+        Admission::Scored(admitted) => score_admitted_candidate(ctx, state, walk, admitted),
+        Admission::Unscored => Some(0.0),
+    }
 }
 
 /// Admission half of `Evaluate_Candidate` (G1..G27 + Firestorm webbing).
@@ -4114,7 +4146,7 @@ fn admit_candidate<'a>(
     walk: WalkArgs,
     candidate: &'a GameEntity,
     candidate_slot: Option<crate::sim::entity_store::EntitySlot>,
-) -> Option<AdmittedCandidate<'a>> {
+) -> Option<Admission<'a>> {
     let candidate_obj = ctx.interner.object_type(candidate.type_ref(), ctx.rules)?;
     let candidate_slot = candidate_slot.or_else(|| {
         ctx.entities
@@ -4158,18 +4190,22 @@ fn admit_candidate<'a>(
         candidate_obj,
         &weapon,
     )?;
-    let candidate_coords_cache = admit_spatial_allegiance_and_range_gates(
-        ctx,
-        state,
-        walk,
-        candidate,
-        candidate_status,
-        candidate_health,
-        candidate_obj,
-        &weapon,
-        candidate_xy,
-        candidate_cell_real_present,
-    )?;
+    let SpatialAdmission::Scored(candidate_coords_cache) =
+        admit_spatial_allegiance_and_range_gates(
+            ctx,
+            state,
+            walk,
+            candidate,
+            candidate_status,
+            candidate_health,
+            candidate_obj,
+            &weapon,
+            candidate_xy,
+            candidate_cell_real_present,
+        )?
+    else {
+        return Some(Admission::Unscored);
+    };
     let building = candidate.category().is_structure();
     if !admit_target_policy_and_layer_gates(
         ctx,
@@ -4187,7 +4223,7 @@ fn admit_candidate<'a>(
         return None;
     }
 
-    Some(AdmittedCandidate {
+    Some(Admission::Scored(AdmittedCandidate {
         candidate,
         candidate_slot,
         candidate_status,
@@ -4199,7 +4235,7 @@ fn admit_candidate<'a>(
         selected_owned: weapon.selected_owned,
         selected_from_ctx: weapon.selected_from_ctx,
         building,
-    })
+    }))
 }
 
 /// G1 — select the weapon this attacker would use against `candidate`.
@@ -4617,7 +4653,8 @@ fn candidate_high_flying(
 
 /// G12 (movement zone), G10/G11 (ally arm and self), HarvesterImmune /
 /// NoHarvesterAutoAttack, and G13 (range cutoff / `InRange`). Returns
-/// `Some(candidate_coords_cache)` when admitted.
+/// the candidate's coordinate cache when admitted, or `Unscored` for the ally
+/// Ares takes in the ally arm ([`ScanContext::heals_unscored`]).
 #[allow(clippy::too_many_arguments)]
 fn admit_spatial_allegiance_and_range_gates(
     ctx: &ScanContext<'_>,
@@ -4630,7 +4667,7 @@ fn admit_spatial_allegiance_and_range_gates(
     weapon: &CandidateWeaponChoice<'_>,
     candidate_xy: [i32; 2],
     candidate_cell_real_present: bool,
-) -> Option<Option<DriveCoord>> {
+) -> Option<SpatialAdmission> {
     let selected = weapon.selected();
     // G12 — the movement-zone gate, `0x006F7E32`-`0x006F7E9C`, in its native
     // slot (between the in-transport reject and the ally arm).
@@ -4688,6 +4725,9 @@ fn admit_spatial_allegiance_and_range_gates(
     ) || candidate.stable_id() == ctx.attacker.stable_id
     {
         return None;
+    }
+    if ctx.heals_unscored(state, candidate) {
+        return Some(SpatialAdmission::Unscored);
     }
 
     // The HarvesterImmune gate (`0x006F8009..0x006F8047`), in its native
@@ -4799,7 +4839,7 @@ fn admit_spatial_allegiance_and_range_gates(
             }
         },
     };
-    in_range.then_some(candidate_coords_cache)
+    in_range.then_some(SpatialAdmission::Scored(candidate_coords_cache))
 }
 
 /// Campaign discovery, `InvisibleInGame`, class mask, `LegalTarget`, Ares

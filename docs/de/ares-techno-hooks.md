@@ -25,7 +25,7 @@ HasSpotlight=yes             ; any Techno, made at Unlimbo
 
 ## Heiler
 
-Jede Heilwaffe (`GetWeaponDamageValue` unter Null) scannt die Infanterie-, Fahrzeug- und Flugzeugklassen (`or ebx,403Ch`, 1004E4A0, Haken 0x6F8EE3/0x6F8F1F), ein Heilfahrzeug akzeptiert jeden beschädigten Verbündeten in Evaluate_Candidate (1004E490, 0x6F7FC5) und der Heiler eines Computerhauses behält ein verbündetes Ziel und lässt ein Nicht-Alliierte auf einmal (1004E4C0, 0x6FA361). Die Feuerfehler akzeptieren alle beschädigten Techno (Einheit 1004E540, 0x741113; Infanterie 1004E270, 0x51C913) und der Feuerstatus ILLEGAL behält sie bei (1004E6E0, 0x736E8E; 1004E420, 0x520731). Eine sich bewegende Einheit mit Turm und einer Temporal-Klasse feuert, es sei denn, ihre SelectWeapon(NULL)-Waffe ist Temporal (1004BC80, 0x741206). Ein Schützenpanzer mit einem Chrono-Schützen bewegt sich also immer noch und feuert seine anderen Modi ab.
+Jede Heilwaffe (`GetWeaponDamageValue` unter Null) scannt die Infanterie-, Fahrzeug- und Flugzeugklassen (`or ebx,403Ch`, 1004E4A0, Haken 0x6F8EE3/0x6F8F1F), ein Heilfahrzeug akzeptiert jeden beschädigten Verbündeten in Evaluate_Candidate (1004E490, 0x6F7FC5; in einer CnCNet-Aufzeichnung überspringt es auch die späteren Reichweiten- und Wertungsschritte und nimmt den ersten, auf den seine Suche trifft) und der Heiler eines Computerhauses behält ein verbündetes Ziel und lässt ein Nicht-Alliierte auf einmal (1004E4C0, 0x6FA361). Die Feuerfehler akzeptieren alle beschädigten Techno (Einheit 1004E540, 0x741113; Infanterie 1004E270, 0x51C913) und der Feuerstatus ILLEGAL behält sie bei (1004E6E0, 0x736E8E; 1004E420, 0x520731). Eine sich bewegende Einheit mit Turm und einer Temporal-Klasse feuert, es sei denn, ihre SelectWeapon(NULL)-Waffe ist Temporal (1004BC80, 0x741206). Ein Schützenpanzer mit einem Chrono-Schützen bewegt sich also immer noch und feuert seine anderen Modi ab.
 
 ## Kampf, Transporte und Stimmen
 
@@ -269,7 +269,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `51C913` | InfantryClass_CanFire_Heal | `1004E270` | portiert: Sanitäter feuert auf jeden beschädigten Techno |
 | `51E710` | InfantryClass_GetActionOnObject_Heal | `1004E2E0` | ported: `Simulation::infantry_heal_action` (see Residuals) |
 | `520731` | InfantryClass_UpdateFiringState_Heal | `1004E420` | portiert: Sanitäter behält jedes beschädigte Techno-Ziel |
-| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | portiert: Heilfahrzeug nimmt jeden beschädigten Verbündeten auf |
+| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | portiert: Heilfahrzeug nimmt jeden beschädigten Verbündeten auf, in einer CnCNet-Aufzeichnung den ersten, auf den seine Suche trifft |
 | `6F8EE3` | TechnoClass_FindTargetType_Heal | `1004E4A0` | portiert: Heiler-Zielklassen 0x403C |
 | `6F8F1F` | TechnoClass_FindTargetType_Heal | `1004E4A0` | portiert: Heiler-Zielklassen 0x403C |
 | `6FA361` | TechnoClass_Update_LoseTarget | `1004E4C0` | portiert: Computerheiler behält Verbündete, lässt Feinde fallen |

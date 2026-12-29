@@ -25,7 +25,7 @@ HasSpotlight=yes             ; 任意 Techno，在 Unlimbo 时创建
 
 ## 治疗单位
 
-每个治疗武器（`GetWeaponDamageValue` 小于零）都会扫描步兵、车辆和飞机类别（`or ebx,403Ch`、1004E4A0、钩子 0x6F8EE3/0x6F8F1F）；治疗车辆在 Evaluate_Candidate 中接受任何受损盟友（1004E490、0x6F7FC5），电脑阵营的治疗单位会保留盟友目标、放走非盟友目标（1004E4C0、0x6FA361）。开火错误接受任何受损的 Techno（单位 1004E540、0x741113；步兵 1004E270、0x51C913），ILLEGAL 开火状态会保留它（1004E6E0、0x736E8E；1004E420、0x520731）。携带 TemporalClass 的移动炮塔单位会开火，除非其 SelectWeapon(NULL) 武器是 Temporal（1004BC80、0x741206），因此带 Chrono 炮手的 IFV 仍会移动并发射其他模式。
+每个治疗武器（`GetWeaponDamageValue` 小于零）都会扫描步兵、车辆和飞机类别（`or ebx,403Ch`、1004E4A0、钩子 0x6F8EE3/0x6F8F1F）；治疗车辆在 Evaluate_Candidate 中接受任何受损盟友（1004E490、0x6F7FC5；在 CnCNet 录像里还会跳过之后的射程与评分步骤，选扫描时最先遇到的那个），电脑阵营的治疗单位会保留盟友目标、放走非盟友目标（1004E4C0、0x6FA361）。开火错误接受任何受损的 Techno（单位 1004E540、0x741113；步兵 1004E270、0x51C913），ILLEGAL 开火状态会保留它（1004E6E0、0x736E8E；1004E420、0x520731）。携带 TemporalClass 的移动炮塔单位会开火，除非其 SelectWeapon(NULL) 武器是 Temporal（1004BC80、0x741206），因此带 Chrono 炮手的 IFV 仍会移动并发射其他模式。
 
 ## 战斗、运输和声音
 
@@ -269,7 +269,7 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 | `51C913` | InfantryClass_CanFire_Heal | `1004E270` | 移植：医疗人员向任何受损的 Techno 开火 |
 | `51E710` | InfantryClass_GetActionOnObject_Heal | `1004E2E0` | ported: `Simulation::infantry_heal_action` (see Residuals) |
 | `520731` | InfantryClass_UpdateFiringState_Heal | `1004E420` | 移植：军医保留任何受损的技术目标 |
-| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | 移植：治疗车可以带走任何受损的盟友 |
+| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | 已移植：治疗车接受任何受损的盟友，在 CnCNet 录像里选扫描时最先遇到的那个 |
 | `6F8EE3` | TechnoClass_FindTargetType_Heal | `1004E4A0` | 移植：治疗单位目标类别 0x403C |
 | `6F8F1F` | TechnoClass_FindTargetType_Heal | `1004E4A0` | 移植：治疗单位目标类别 0x403C |
 | `6FA361` | TechnoClass_Update_LoseTarget | `1004E4C0` | 移植：电脑治疗单位保留盟友、放走敌人 |

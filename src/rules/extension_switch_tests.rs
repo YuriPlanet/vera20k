@@ -956,6 +956,7 @@ fn both_clients_recordings_have_these_rules() {
         RuleSet::open_topped_riders_show_no_marker,
         RuleSet::queued_building_modes_keep_their_rate,
         RuleSet::miners_unload_only_at_their_own_refinery,
+        RuleSet::repair_ifvs_take_the_first_friend,
     ];
     let of_phobos: &[Rule] = &[RuleSet::transports_range_by_the_weapons_fired_inside];
     for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {

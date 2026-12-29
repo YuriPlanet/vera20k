@@ -471,6 +471,15 @@ impl RuleSet {
         self.ares && self.recording.is_some()
     }
 
+    /// Whether a repair IFV takes the first damaged friendly vehicle its search
+    /// meets, in range or not. Ares sends a healing vehicle past the original's
+    /// test of its ally (`0x006F7FC5..0x006F7FDD`) to the end of the function
+    /// (`0x006F7FDF`), with the score still at zero. VERA's IFVs take the ally
+    /// with the highest score within range.
+    pub fn repair_ifvs_take_the_first_friend(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

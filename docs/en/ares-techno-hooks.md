@@ -26,7 +26,9 @@ HasSpotlight=yes             ; any Techno, made at Unlimbo
 Every healing weapon (`GetWeaponDamageValue` below zero) scans the
 infantry, vehicle and aircraft classes (`or ebx,403Ch`, 1004E4A0, hooks
 0x6F8EE3/0x6F8F1F), a healing vehicle accepts any damaged ally in
-Evaluate_Candidate (1004E490, 0x6F7FC5), and a computer house's healer keeps
+Evaluate_Candidate (1004E490, 0x6F7FC5; in a CnCNet recording it skips the
+later range and scoring steps too, so it takes the first one its scan meets),
+and a computer house's healer keeps
 an allied target and lets a non-allied one go (1004E4C0, 0x6FA361). The fire
 errors accept any damaged Techno (Unit 1004E540, 0x741113; Infantry
 1004E270, 0x51C913) and the ILLEGAL firing state keeps it (1004E6E0,
@@ -385,7 +387,7 @@ Hooks the 3.0 DLL removed (34 in these files) are not listed.
 | `51C913` | InfantryClass_CanFire_Heal | `1004E270` | ported: medic fires on any damaged Techno |
 | `51E710` | InfantryClass_GetActionOnObject_Heal | `1004E2E0` | ported: `Simulation::infantry_heal_action` (see Residuals) |
 | `520731` | InfantryClass_UpdateFiringState_Heal | `1004E420` | ported: medic keeps any damaged Techno target |
-| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | ported: healing vehicle takes any damaged ally |
+| `6F7FC5` | TechnoClass_CanAutoTargetObject_Heal | `1004E490` | ported: healing vehicle takes any damaged ally, in a CnCNet recording the first one its scan meets |
 | `6F8EE3` | TechnoClass_FindTargetType_Heal | `1004E4A0` | ported: healer target classes 0x403C |
 | `6F8F1F` | TechnoClass_FindTargetType_Heal | `1004E4A0` | ported: healer target classes 0x403C |
 | `6FA361` | TechnoClass_Update_LoseTarget | `1004E4C0` | ported: computer healer keeps allies, drops enemies |
