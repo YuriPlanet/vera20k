@@ -308,14 +308,15 @@ pub(super) fn pull_back(
         let Some(p) = profiles.get(u.type_id) else { continue };
         // An Enter order can retain both the radio link and the bay as
         // its navigation target long after the building has gone idle.
-        // Only clear the front patient at the apron, never an approach
-        // across the map or a facility that has accepted the repair.
+        // A hit can displace the front patient beyond the apron and
+        // leave it linked with no navigation target. Observe that case
+        // too. A live approach farther away still owns its destination.
         let entering = u.mission == Some(MissionType::Enter);
         if entering && !(u.docked
             && facility.seldom.radio_contacts.slot(0) == Some(u.id)
-            && distance_sq(u.cell, bay.cell) <= 4 * 4
             && actor.navigation.nav_com().is_none_or(|n|
-                n == crate::sim::components::NavTargetRef::object(id))
+                distance_sq(u.cell, bay.cell) <= 4 * 4
+                    && n == crate::sim::components::NavTargetRef::object(id))
             && state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id
                 && view.frame.saturating_sub(o.frame) >= TRIP_FRAMES)
             && sim.entities().mission(id).is_some_and(|m|
@@ -1284,7 +1285,24 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             pull_back(&sim, &rules, &entry, &profiles, &mut line, &mut out);
             assert_eq!(line.orders[&id].kind == MOVE, clear, "{mission:?} after {age}");
         }
-        sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(None);
+        // Displacement outside the old four-cell radius must not block
+        // the next patient indefinitely. Travel and progress remain safe.
+        let mut displaced = entry;
+        displaced.own[1].cell = (29, 25);
+        let mut stalled = ArmyState::default();
+        stalled.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 10 });
+        for scan in 0..5 {
+            displaced.frame += REVIEW_FRAMES;
+            if scan == 2 {
+                sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(None);
+            }
+            if scan == 3 {
+                displaced.own[1].cell.0 += 1;
+            }
+            let mut out = Orders::new(displaced.owner, u64::from(displaced.frame), displaced.frame);
+            pull_back(&sim, &rules, &displaced, &profiles, &mut stalled, &mut out);
+            assert_eq!(stalled.orders[&id].kind == MOVE, scan == 4, "{name} scan {scan}");
+        }
         sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Repair), 2);
         let mut q = ArmyState::default();
