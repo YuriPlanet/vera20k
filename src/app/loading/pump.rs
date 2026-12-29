@@ -229,6 +229,7 @@ impl ReplayLaunch {
 
 pub(crate) struct LoadingRequest {
     replay_map_hash: Option<u64>,
+    legacy_weather_control: bool,
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     startup: LoadingStartup,
@@ -295,6 +296,7 @@ impl LoadingRequest {
             recorded_room_rules: startup.room_inis.clone(),
             recorded_phobos_setting: startup.phobos_setting(),
             replay_map_hash: Some(startup.parsed_map_hash()),
+            legacy_weather_control: startup.legacy_weather_control(),
         })
     }
 
@@ -309,6 +311,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -327,6 +330,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -341,6 +345,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -361,6 +366,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -378,6 +384,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -2469,6 +2476,10 @@ fn ensure_session_job_asset_manager(
         }
         if let Some(setting) = request.recorded_phobos_setting {
             process_assets.use_phobos_setting(setting);
+        }
+        // Generated maps already read scenario rules during preparation.
+        if let Some(owner) = process_assets.native_rules_mut_with_tile_cache().0 {
+            owner.use_legacy_weather_control(request.legacy_weather_control);
         }
     }
     Ok(())

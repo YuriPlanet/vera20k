@@ -257,6 +257,7 @@ pub fn load_replay_start(
         std::sync::Arc::clone(audio_definitions.eva()),
     )
     .ok_or_else(|| anyhow::anyhow!("load native startup rules"))?;
+    rules_owner.use_legacy_weather_control(startup.legacy_weather_control());
     let mut scene = load_with_inputs(
         plugins,
         retail_dir,
