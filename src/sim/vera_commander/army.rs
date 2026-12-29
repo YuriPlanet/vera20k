@@ -3731,6 +3731,13 @@ fn advance_with_team(
         hold_elsewhere(sim, profiles, state, orders, &away, tuning);
         return;
     }
+    // The artillery can clear a defended position before the escorts move on.
+    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
+    let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
+    if tuning.next_gen && tuning.multi_tactics {
+        let goal = if close { target_cell } else { state.step };
+        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
+    }
     if tuning.next_gen && tuning.group_forces
         && staging::regroup(sim, view, profiles, state, orders, &group, center)
     {
@@ -3752,13 +3759,6 @@ fn advance_with_team(
             state.step,
             missions(&group)
         ));
-    }
-    // The artillery can clear a defended position before the escorts move on.
-    let firing = tactics::focus_siege_standoff(sim, rules, view, profiles, tuning, state, orders, &group);
-    let close = distance_sq(center, target_cell) <= tuning.step_cells * tuning.step_cells;
-    if tuning.next_gen && tuning.multi_tactics {
-        let goal = if close { target_cell } else { state.step };
-        escorts::advance(sim, view, profiles, state, orders, &group, &firing, goal);
     }
     if tuning.next_gen {
         let contested = !local.is_empty();

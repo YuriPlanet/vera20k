@@ -1109,6 +1109,188 @@ fn occupied_post(f: &mut Field, x: u16) -> (Own, Seen) {
 }
 
 #[test]
+fn ground_guns_use_the_nearest_unit_then_buildings_without_advancing() {
+    let mut f = Field::new();
+    let (mut gun, mut post) = occupied_post(&mut f, 16);
+    post.cargo.clear();
+    gun.mission = Some(MissionType::Move);
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    let mut ids = Vec::new();
+    for x in [21, 18, 13, 24] {
+        let name = if x == 13 { "ARTYTRUCK" } else { "TANK" };
+        let id = f
+            .sim
+            .spawn_object(name, "Russians", x, 10, 0, &f.rules)
+            .unwrap();
+        view.seen.push(f.enemy(id, name, (x, 10), 300));
+        ids.push(id);
+    }
+    let post_id = post.id;
+    view.seen.push(post);
+    let group: Vec<_> = view.army().collect();
+    let gun = group[0].id;
+    // The truck has a five-cell minimum and a twelve-cell maximum.
+    // Both trucks are inside minimum range. The last tank is two cells too far.
+    for (already_assigned, expected) in [
+        (0, Some(ids[1])),
+        (1, Some(ids[0])),
+        (2, Some(post_id)),
+        (3, None),
+    ] {
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let mut state = ArmyState::default();
+        for i in [1, 0, 4].into_iter().take(already_assigned) {
+            orders.assign_damage(&view.seen[i], 1000);
+        }
+        let firing = tactics::focus_siege_standoff(
+            &f.sim,
+            &f.rules,
+            &view,
+            &f.profiles,
+            &f.tuning,
+            &mut state,
+            &mut orders,
+            &group,
+        );
+        assert!(firing.contains_key(&gun) && orders.held(gun));
+        orders.attack_move(&mut state, &group, (29, 10));
+        assert_eq!(state.orders.get(&gun).map(|o| o.target), expected);
+        if expected.is_none() {
+            assert!(
+                orders
+                    .groups()
+                    .iter()
+                    .flatten()
+                    .any(|e| e.payload == Command::Stop { entity_id: gun })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_short_range_vehicle_and_a_reserved_gun_keep_their_assignments() {
+    let mut f = Field::new();
+    let (gun, mut post) = occupied_post(&mut f, 18);
+    let gun_id = gun.id;
+    let tank = f
+        .sim
+        .spawn_object("TANK", "Americans", 11, 10, 0, &f.rules)
+        .unwrap();
+    post.cargo.clear();
+    let mut view = huts_view(1000, vec![gun, f.tank(tank)], vec![]);
+    view.seen.push(post);
+    let group: Vec<_> = view.army().collect();
+    let mut orders = Orders::new(view.owner, 1, view.frame);
+    orders.hold(gun_id);
+    let mut state = ArmyState::default();
+    let firing = tactics::focus_siege_standoff(
+        &f.sim,
+        &f.rules,
+        &view,
+        &f.profiles,
+        &f.tuning,
+        &mut state,
+        &mut orders,
+        &group,
+    );
+    assert!(firing.is_empty());
+    assert!(orders.groups().is_empty());
+    assert!(!orders.held(tank));
+}
+
+#[test]
+fn mobile_artillery_fires_at_the_threat_then_backs_off_while_reloading() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    for (name, x) in [("TANK", 16), ("ARTYTRUCK", 18)] {
+        let target = f
+            .sim
+            .spawn_object(name, "Russians", x, 10, 0, &f.rules)
+            .unwrap();
+        view.seen.push(f.enemy(target, name, (x, 10), 300));
+    }
+    let group: Vec<_> = view.army().collect();
+    for reloading in [false, true] {
+        if reloading {
+            f.sim
+                .entities_mut_for_test()
+                .rearm_timer_mut_for_test(id)
+                .unwrap()
+                .set_for_test(crate::sim::timer::CdTimer::started(0, 90));
+        }
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        let mut state = ArmyState::default();
+        let firing = tactics::focus_siege_standoff(
+            &f.sim,
+            &f.rules,
+            &view,
+            &f.profiles,
+            &f.tuning,
+            &mut state,
+            &mut orders,
+            &group,
+        );
+        assert_eq!(firing.get(&id), Some(&tactics::Siege::Screen((18, 10))));
+        if reloading {
+            assert_eq!(state.orders[&id].kind, MOVE);
+            let cell = decode_cell_key(state.orders[&id].target);
+            assert!(distance_sq(cell, (18, 10)) > 8 * 8);
+        } else {
+            assert_eq!(state.orders[&id].target, view.seen[1].id);
+        }
+    }
+}
+
+#[test]
+fn a_gun_finishes_a_building_before_stepping_toward_the_nearest_forward_unit() {
+    let mut f = Field::new();
+    let (gun, _) = occupied_post(&mut f, 22);
+    let id = gun.id;
+    let mut view = huts_view(1000, vec![gun], vec![]);
+    for (x, y) in [(27, 10), (24, 10), (10, 23)] {
+        let t = f
+            .sim
+            .spawn_object("TANK", "Russians", x, y, 0, &f.rules)
+            .unwrap();
+        view.seen.push(f.enemy(t, "TANK", (x, y), 300));
+    }
+    let building = f
+        .sim
+        .spawn_object("PLANT", "Russians", 18, 10, 0, &f.rules)
+        .unwrap();
+    view.seen.push(f.enemy(building, "PLANT", (18, 10), 600));
+    for visible in [true, false] {
+        if !visible {
+            view.seen.pop();
+        }
+        let group: Vec<_> = view.army().collect();
+        let mut state = ArmyState {
+            target_cell: (30, 10),
+            ..ArmyState::default()
+        };
+        let mut orders = Orders::new(view.owner, 1, view.frame);
+        tactics::focus_siege_standoff(
+            &f.sim,
+            &f.rules,
+            &view,
+            &f.profiles,
+            &f.tuning,
+            &mut state,
+            &mut orders,
+            &group,
+        );
+        if visible {
+            assert_eq!(state.orders[&id].target, building);
+        } else {
+            assert_eq!(state.orders[&id].kind, MOVE);
+            assert_eq!(decode_cell_key(state.orders[&id].target), (12, 10));
+        }
+    }
+}
+
+#[test]
 fn an_occupied_post_keeps_the_column_behind_its_battery() {
     let mut f = Field::new();
     let trailing = f

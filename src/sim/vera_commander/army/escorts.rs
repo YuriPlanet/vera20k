@@ -1,7 +1,7 @@
 //! Keep the screen close to mobile batteries, including during approach.
 use super::*;
 
-fn battery(p: &Profile) -> bool {
+pub(super) fn battery(p: &Profile) -> bool {
     !p.flies
         && p.hits_land
         && !p.only_submerged
@@ -42,6 +42,8 @@ pub(super) fn advance(
         };
         let (moving, pinned) = match firing.get(&u.id) {
             Some(Siege::Unscreened) => continue,
+            Some(Siege::Screen(_)) => (false, true),
+            Some(Siege::Approach) => (true, false),
             Some(Siege::ClearingGarrison) => (false, true),
             Some(Siege::Firing) => (false, false),
             None if orders.held(u.id) || u.deployed || p.speed <= 0 || !battery(p) => continue,
@@ -89,12 +91,17 @@ pub(super) fn advance(
     let mut reserve = quota(line);
     let contacts = super::super::view::ContactGrid::new(
         view.contacts()
-            .filter(|e| e.kind.fights() && !e.invulnerable && e.hp > 0),
+            .filter(|e| (e.kind.fights() || e.kind == Kind::Defense)
+                && !e.invulnerable && e.hp > 0),
     );
     for (gun, launcher, moving, pinned) in guns {
         if !pinned && reserve == 0 {
             break;
         }
+        let screen = match firing.get(&gun.id) {
+            Some(Siege::Screen(at)) => Some(*at),
+            _ => None,
+        };
         let (x, y) = gun.cell;
         let lo = (x.saturating_sub(8), y.saturating_sub(8));
         let hi = (x.saturating_add(8), y.saturating_add(8));
@@ -112,11 +119,16 @@ pub(super) fn advance(
         let mut threats: Vec<_> = contacts
             .within(gun.cell, 8)
             .filter_map(|e| {
+                if !e.kind.fights() && screen != Some(e.cell) {
+                    return None;
+                }
                 let their = profiles.get(e.type_id)?;
                 (their.rate_vs(launcher) > 0).then_some((e, their))
             })
             .collect();
-        threats.sort_unstable_by_key(|(e, _)| (distance_sq(e.cell, gun.cell), e.id));
+        threats.sort_unstable_by_key(|(e, _)| {
+            (screen != Some(e.cell), distance_sq(e.cell, gun.cell), e.id)
+        });
         let next_target = |u: &Own, p: &Profile, orders: &Orders<'_>| {
             threats.iter().find_map(|&(enemy, their)| {
                 if !orders.needs_fire(enemy) {
@@ -177,7 +189,7 @@ pub(super) fn advance(
                         .map(|o| decode_cell_key(o.target));
                     naval_station(sim, u.cell, gun.cell, goal, previous)
                 } else {
-                    station(sim, profiles, u, gun, moving.then_some(goal))
+                    station(sim, profiles, u, gun, screen.or(moving.then_some(goal)))
                         .map_or(Station::Hold, Station::Move)
                 };
                 match action {

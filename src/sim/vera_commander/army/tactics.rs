@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 
 use super::*;
 
+#[path = "ground_guns.rs"]
+mod ground_guns;
+
 /// Minimum attacking-wave size and value before splitting a second prong.
 const FLANK_MAIN_MIN_UNITS: usize = 8;
 const FLANK_MAIN_MIN_VALUE: i64 = 10_000;
@@ -854,6 +857,8 @@ fn record_siege_damage(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Siege {
+    Screen((u16, u16)),
+    Approach,
     Firing,
     ClearingGarrison,
     // Even if the gun fires elsewhere, its escorts need to be free to
@@ -861,7 +866,7 @@ pub(super) enum Siege {
     Unscreened,
 }
 
-fn reaches_garrison(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
+fn in_firing_position(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
     use crate::sim::combat::{
         self, TargetKind,
         line_of_fire::{CellBuildings, LineOfFireInputs},
@@ -893,7 +898,7 @@ fn reaches_garrison(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) ->
     )
 }
 
-/// Focus defenses and power plants at standoff range. An occupied post
+/// Resolve local shots before committing to a distant objective. An occupied post
 /// can stop the whole local column, so use the selected weapon's actual
 /// firing range before asking the escorts to wait.
 #[allow(
@@ -926,6 +931,18 @@ pub(super) fn focus_siege_standoff(
             continue;
         }
         let reach = profile.siege_range.saturating_add(2).saturating_pow(2);
+        if tuning.next_gen && unit.kind == Kind::Vehicle
+            && escorts::battery(profile)
+            && sim.interner().object_type(unit.type_id, rules)
+                .is_some_and(|ty| ty.spawns.is_none())
+        {
+            if let Some(task) = ground_guns::direct(
+                sim, rules, view, profiles, state, orders, unit, profile,
+            ) {
+                assignments.insert(unit.id, task);
+            }
+            continue;
+        }
         let mut blocked = false;
         let target = view
             .seen
@@ -943,7 +960,7 @@ pub(super) fn focus_siege_standoff(
                 }
                 let effective = profile.rate_vs(their) > 0;
                 let task = if occupied {
-                    if !effective || !reaches_garrison(sim, rules, unit.id, enemy.id) {
+                    if !effective || !in_firing_position(sim, rules, unit.id, enemy.id) {
                         // Outside maximum range the battery is still approaching.
                         blocked |= distance <= profile.siege_range.saturating_pow(2);
                         return None;
