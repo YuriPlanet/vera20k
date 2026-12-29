@@ -128,6 +128,11 @@ when it is `Ground` it also turns `PrimaryFacing`. The turretless ordinary arm
 writes `PrimaryFacing` and `SecondaryFacing` only while stationary with no
 destination. A `Cruising` turretless Jumpjet is left alone.
 
+With Phobos on, the turret of a Jumpjet without a target rests on the hull, in
+flight as well as while hovering (`0x00736BA3`). The original aims it at the
+unit's destination, which stays set while it hovers; from the destination cell
+itself that aim is east.
+
 ## Where VERA20K owns it
 
 - `src/rules/jumpjet_params.rs`: `JumpjetDefaults` and the per-type reader with

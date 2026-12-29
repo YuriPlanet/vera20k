@@ -114,6 +114,11 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 无炮塔普通单位分支只在静止且无目的地时写 `PrimaryFacing` 和
 `SecondaryFacing`。处于 `Cruising` 的无炮塔 Jumpjet 不写任何朝向。
 
+Phobos 开启时，没有目标的 Jumpjet 无论飞行还是悬停，炮塔都回到车身方向
+（`0x00736BA3`）。
+原版让炮塔指向移动目的地，而悬停时目的地仍然保留；单位已在目的格时，这个方向是
+正东。
+
 ## VERA20K 中的归属
 
 - `src/rules/jumpjet_params.rs`：`JumpjetDefaults` 与带继承默认值的逐类型

@@ -368,8 +368,17 @@ fn facing_update_with_hot(
             // Imbue710326/710352 sets the destination and latch, and
             // Jumpjet End_Piggyback54DA50 clears the latch on landing.
             // Native controls: turret_cadence.json idle_navcom_magnetron.
-            let lifted_with_destination =
-                entity.lift().swap_active() && entity.navigation.nav_com().is_some();
+            // Phobos `UnitClass_UpdateRotation_TurretFacing_Jumpjet` skips
+            // both the hold and the destination aim for whatever flies on a
+            // Jumpjet locomotor, its own or a Magnetron's: a hovering Jumpjet
+            // keeps its NavCom, and the direction to its own cell is east.
+            let jumpjet_rests_on_hull = rules.phobos()
+                && entity.locomotor.as_ref().is_some_and(|locomotor| {
+                    locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+                });
+            let lifted_with_destination = !jumpjet_rests_on_hull
+                && entity.lift().swap_active()
+                && entity.navigation.nav_com().is_some();
             // RA2's Facing_Update (game.exe 0x006FB890) has none of these
             // holds: its idle path (0x006FBA1F..0x006FBA7E) has no dwell,
             // bunker or deployed-simple-deployer test (YR 0x00736B2F..
@@ -383,7 +392,11 @@ fn facing_update_with_hot(
             if idle_return_allowed {
                 let hull = body_facing.current(binary_frame);
                 let native = || {
-                    nav_destination_facing(entity, entity_store, terrain_objects, terrain)
+                    (!jumpjet_rests_on_hull)
+                        .then(|| {
+                            nav_destination_facing(entity, entity_store, terrain_objects, terrain)
+                        })
+                        .flatten()
                         .unwrap_or(hull)
                 };
                 out.turret_destination = Some(match out.held {
@@ -662,5 +675,60 @@ mod tests {
             .unwrap();
         assert_eq!(ra2.current(100), expected, "RA2 must snap the spin step");
         assert!(!ra2.is_rotating(100), "RA2's snap starts no arc");
+    }
+
+    /// Phobos `UnitClass_UpdateRotation_TurretFacing_Jumpjet`: with a NavCom
+    /// still set, whatever flies on a Jumpjet locomotor rests its turret on
+    /// the hull. A ground vehicle keeps aiming at its destination, and with
+    /// the switch off a lifted vehicle keeps its last aim.
+    #[test]
+    fn phobos_rests_an_idle_jumpjet_turret_on_the_hull() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::sim::movement::FacingClass;
+        use crate::sim::world::Simulation;
+        const HULL: u16 = 0xC000;
+        const NAV: u16 = 0x3FFF;
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+             [MTNK]\nStrength=300\nSpeed=6\nROT=5\nTurret=yes\n",
+        ))
+        .unwrap();
+        for (phobos, kind, lifted, expected) in [
+            (true, LocomotorKind::Jumpjet, false, Some(HULL)),
+            (true, LocomotorKind::Jumpjet, true, Some(HULL)),
+            (true, LocomotorKind::Drive, false, Some(NAV)),
+            (false, LocomotorKind::Jumpjet, false, Some(NAV)),
+            (false, LocomotorKind::Jumpjet, true, None),
+        ] {
+            rules.set_phobos_for_test(phobos);
+            let mut sim = Simulation::new();
+            sim.interner = crate::sim::intern::test_interner();
+            let id = sim
+                .spawn_object("MTNK", "Russians", 5, 5, 0, &rules)
+                .unwrap();
+            let entities = &mut sim.substrate.entities;
+            let tank = entities.get_mut(id).unwrap();
+            tank.barrel_facing = Some(FacingClass::new(0, 5));
+            tank.lift_mut().set_swap_active_for_test(lifted);
+            tank.locomotor =
+                Some(crate::sim::movement::locomotor::LocomotorState::for_test_kind(kind));
+            tank.navigation
+                .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(10, 5)));
+            *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(HULL, 5);
+            let update = facing_update(
+                sim.substrate.entities.get(id).unwrap(),
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                None,
+                &rules,
+                &sim.interner,
+                1_000,
+            );
+            assert_eq!(
+                update.turret_destination, expected,
+                "Phobos {phobos}, {kind:?}, lifted {lifted}"
+            );
+        }
     }
 }
