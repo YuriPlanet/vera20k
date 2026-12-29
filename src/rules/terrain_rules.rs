@@ -264,9 +264,22 @@ const fn ground_blocked(land_type: LandType) -> bool {
 
 /// The scenario's land-type table (`0x0089EA40`): one row per `LandType`,
 /// read from its section or, for an unauthored section, the zero row.
-#[derive(Debug, Clone, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TerrainRules {
     rows: [LandTypeSemantics; LandType::ALL.len()],
+    /// The map's ground as the original has it: road ramps with the slope in
+    /// their files and no deck height of its own for a high bridge. Follows
+    /// [`RuleSet::recording`], which is saved and hashed, so neither is this.
+    ///
+    /// [`RuleSet::recording`]: crate::rules::ruleset::RuleSet::recording
+    #[serde(skip)]
+    original_ground: bool,
+}
+
+impl std::hash::Hash for TerrainRules {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.rows.hash(state);
+    }
 }
 
 impl Default for TerrainRules {
@@ -274,11 +287,28 @@ impl Default for TerrainRules {
     fn default() -> Self {
         Self {
             rows: LandType::ALL.map(LandTypeSemantics::zero),
+            original_ground: false,
         }
     }
 }
 
 impl TerrainRules {
+    pub fn original_ground(&self) -> bool {
+        self.original_ground
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_original_ground_for_test(&mut self, original: bool) {
+        self.original_ground = original;
+    }
+
+    pub(super) fn follow_recording(
+        &mut self,
+        recording: Option<crate::rules::recording_rules::RecordingRules>,
+    ) {
+        self.original_ground = recording.is_some();
+    }
+
     /// On the ice variant, use the spare naval speed column for icebreakers.
     /// Keep the ordinary ship cost on every other surface, including beach.
     pub(crate) fn prepare_icebreaker_speeds(&mut self) {

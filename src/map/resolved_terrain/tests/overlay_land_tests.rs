@@ -435,3 +435,88 @@ fn test_canonical_ramp_is_ground_passable_but_stays_non_buildable() {
     assert!(!cell.ground_walk_blocked);
     assert_eq!(map.header.width, 4);
 }
+
+/// A high bridge over a dip gets one deck level from the map, and keeps it
+/// when it is stamped or flagged again. On original ground it never has one:
+/// each cell's own ground plus four levels is its deck.
+#[test]
+fn original_ground_gives_a_high_bridge_no_deck_of_its_own() {
+    use crate::map::bridge_facts::{BRIDGE_FLAG_ANCHOR_SELF, BRIDGE_FLAG_STRUCTURAL};
+
+    const BRIDGE: u8 = 24;
+    let list: String = (0..=BRIDGE).map(|id| format!("{id}=O{id}\n")).collect();
+    let reg =
+        OverlayTypeRegistry::from_ini(&IniFile::from_str(&format!("[OverlayTypes]\n{list}")), None);
+    let cells = (0..9)
+        .flat_map(|ry| (0..9).map(move |rx| (rx, ry)))
+        .map(|(rx, ry)| MapCell {
+            legacy_ice_byte: 0,
+            rx,
+            ry,
+            tile_index: 0,
+            sub_tile: 0,
+            z: if (rx, ry) == (4, 4) || (rx, ry) == (4, 5) {
+                1
+            } else {
+                3
+            },
+        })
+        .collect();
+    let bridge = (3..6)
+        .flat_map(|x| [(x, 4), (4, x)])
+        .map(|(rx, ry)| OverlayEntry {
+            rx,
+            ry,
+            overlay_id: BRIDGE.into(),
+            frame: 0,
+        })
+        .collect();
+    let map = make_map(cells, bridge, Vec::new());
+    for original in [false, true] {
+        let mut rules = TerrainRules::default();
+        rules.set_original_ground_for_test(original);
+        let mut grid =
+            ResolvedTerrainGrid::build(&map, None, None, Some(&rules), Some(&reg), false, 0);
+        let decks = |grid: &ResolvedTerrainGrid| {
+            grid.cells()
+                .iter()
+                .filter(|cell| cell.bridge_facts.fixed_deck_level.is_some())
+                .count()
+        };
+        assert_eq!(decks(&grid) == 0, original);
+        let anchor = grid.native_cell_identity((4, 4));
+        assert_eq!(
+            grid.corrected_high_bridge_deck_at(anchor).is_none(),
+            original
+        );
+        let run = [(4, 4)].map(|at| (at, (BridgeStampFamily::Nesw, 0)));
+        assert_eq!(
+            grid.recover_authored_high_bridge_decks(run, |_| true)
+                .is_empty(),
+            original
+        );
+
+        // A later bridge constructor and a later flag write.
+        let stamp = BridgeFlagStamp::new((7, 2), 6, true);
+        grid.apply_runtime_bridge_mark_stamp(stamp, BridgeStampFamily::Nesw);
+        let built = grid.native_cell_identity((7, 2));
+        assert_eq!(
+            grid.corrected_high_bridge_deck_at(built).is_none(),
+            original
+        );
+        let authored = grid.native_cell_identity((1, 7));
+        grid.apply_authored_bridge_flag_slot(
+            authored,
+            BridgeFlagStamp::new((1, 7), 6, true),
+            BridgeStampFamily::Nesw,
+            crate::map::bridge_facts::BridgeStampSlot::Anchor,
+            Some((1, 7)),
+        );
+        let level = grid.cell(1, 7).unwrap().bridge_facts.fixed_deck_level;
+        assert_eq!(level, (!original).then_some(7));
+        let flagged = grid.native_cell_identity((7, 7));
+        grid.write_native_cell_flags(flagged, BRIDGE_FLAG_ANCHOR_SELF | BRIDGE_FLAG_STRUCTURAL);
+        let level = grid.cell(7, 7).unwrap().bridge_facts.fixed_deck_level;
+        assert_eq!(level, (!original).then_some(7));
+    }
+}

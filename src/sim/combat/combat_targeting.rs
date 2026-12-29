@@ -461,7 +461,8 @@ pub(crate) fn should_retaliate(
             match victim_mission.current().known() {
                 Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Patrol) => {}
                 Some(MissionType::Move)
-                    if victim.seldom.mega_mission.is_attack_move()
+                    if rules.attack_move_answers_neutrals()
+                        && victim.seldom.mega_mission.is_attack_move()
                         && houses
                             .get(&source.owner())
                             .is_some_and(|h| h.multiplay_passive()) => {}

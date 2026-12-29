@@ -153,7 +153,11 @@ pub(super) fn apply_native_bridge_flag_stamp_to_parts(
 /// High bridge stamping (47E040/47E470) is the one point that establishes
 /// the deck. Start from the anchor's authored geometry and retain that level
 /// when the native bridge routines subsequently change Cell+11B or its flags.
-fn establish_high_bridge_deck(cell: &mut ResolvedTerrainCell) {
+/// `original` ground has no deck of its own (`TerrainRules::original_ground`).
+fn establish_high_bridge_deck(cell: &mut ResolvedTerrainCell, original: bool) {
+    if original {
+        return;
+    }
     let facts = &mut cell.bridge_facts;
     if facts.has_structural_bridge() && facts.has_flag(BRIDGE_FLAG_ANCHOR_SELF) {
         facts.fixed_deck_level.get_or_insert_with(|| {
@@ -165,8 +169,9 @@ fn establish_high_bridge_deck(cell: &mut ResolvedTerrainCell) {
 pub(super) fn refresh_runtime_bridge_projection(
     cell: &mut ResolvedTerrainCell,
     structural_removed: bool,
+    original_ground: bool,
 ) {
-    establish_high_bridge_deck(cell);
+    establish_high_bridge_deck(cell, original_ground);
     let facts = cell.bridge_facts;
     if facts.has_structural_bridge() {
         cell.has_bridge_deck = true;
@@ -199,6 +204,9 @@ impl ResolvedTerrainGrid {
         admits: impl Fn((u16, u16)) -> bool,
     ) -> std::collections::BTreeMap<(u16, u16), i16> {
         use std::collections::BTreeMap;
+        if self.original_ground {
+            return BTreeMap::new();
+        }
         let terrain_cell = |(x, y)| {
             if x >= self.width || y >= self.height || !admits((x, y)) {
                 return None;
@@ -386,7 +394,7 @@ impl ResolvedTerrainGrid {
             if slot.writes_native_anchor() {
                 self.cells[index].bridge_facts.native_anchor = stamp.set.then_some(anchor);
             }
-            establish_high_bridge_deck(&mut self.cells[index]);
+            establish_high_bridge_deck(&mut self.cells[index], self.original_ground);
             Some(index)
         } else {
             self.shared_cell_dummy.stamp_coord(x, y);
@@ -416,7 +424,7 @@ impl ResolvedTerrainGrid {
         );
         for &(index, _) in &updates {
             if let Some(cell) = self.cells.get_mut(index) {
-                refresh_runtime_bridge_projection(cell, false);
+                refresh_runtime_bridge_projection(cell, false, self.original_ground);
             }
         }
         self.cells.refresh_hot();

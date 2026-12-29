@@ -9,9 +9,9 @@ fn replacement_roads_keep_their_authored_slope() {
     for (name, slope) in [("Prslpe02.ubn", 1), ("Prslpe04.ubn", 3)] {
         let mut bytes = gsi_04_02_last_tiles_tmp_bytes(11, [0; 3], [0; 3]);
         bytes[20 + 42] = slope;
-        let tmp = parse_terrain_tmp(name, &bytes).unwrap();
+        let tmp = parse_terrain_tmp(name, &bytes, false).unwrap();
         assert_eq!(tmp.tiles[0].as_ref().unwrap().ramp_type, slope);
-        assert!(parse_terrain_tmp(name, &bytes[..16]).is_err());
+        assert!(parse_terrain_tmp(name, &bytes[..16], false).is_err());
     }
 }
 
@@ -63,5 +63,39 @@ fn downtown_roads_follow_the_pavement_across_cell_boundaries() {
         assert_eq!(height(x, 102, 128), 676);
         assert_eq!(height(x, 102, 255), 624);
         assert_eq!(height(x, 103, 0), 624);
+    }
+}
+
+/// Original ground (`TerrainRules::original_ground`) keeps the slopes the two
+/// New Urban roads have in their files, at load and in later recalculations.
+#[test]
+fn original_ground_keeps_the_new_urban_road_slopes() {
+    let Some((_, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let td = theater::load_theater(&mut assets, "NEWURBAN").unwrap();
+    for original in [false, true] {
+        let mut rules = TerrainRules::default();
+        rules.set_original_ground_for_test(original);
+        let catalog = BridgeRecalcCatalog::for_tiles(&td, &assets, &rules, true, 0, 535..=538);
+        let slopes = if original { [1, 1, 3, 3] } else { [1, 2, 3, 4] };
+        for (id, slope) in (535..).zip(slopes) {
+            for sub_tile in 0..3 {
+                let key = TileKey {
+                    tile_id: id,
+                    sub_tile,
+                    variant: 0,
+                };
+                let loaded = super::super::build::load_tile_metadata(
+                    Some(&td),
+                    Some(&assets),
+                    Some(&rules),
+                    key,
+                );
+                assert_eq!(loaded.slope_type, slope, "{id}");
+                let resident = catalog.metadata(id.into(), sub_tile).unwrap().unwrap();
+                assert_eq!(resident.slope_type, slope, "{id}");
+            }
+        }
     }
 }

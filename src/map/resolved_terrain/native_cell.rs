@@ -1607,7 +1607,11 @@ impl ResolvedTerrainGrid {
                 // unrelated ramp projections when F3/extra only change markers.
                 let structural_removed =
                     previous & BRIDGE_FLAG_STRUCTURAL != 0 && flags & BRIDGE_FLAG_STRUCTURAL == 0;
-                refresh_runtime_bridge_projection(&mut self.cells[index], structural_removed);
+                refresh_runtime_bridge_projection(
+                    &mut self.cells[index],
+                    structural_removed,
+                    self.original_ground,
+                );
                 if structural_removed
                     || (previous ^ flags) & crate::map::bridge_facts::BRIDGE_FLAG_TRANSITION != 0
                 {

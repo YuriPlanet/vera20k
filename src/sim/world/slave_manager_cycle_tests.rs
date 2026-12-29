@@ -1486,6 +1486,154 @@ fn refinery_perched_on_cliff_relocates_and_travelling_miner_does_not_deploy_on_c
     );
 }
 
+/// The original weighs distance alone, cliffs or not, and a recorded match
+/// does so too: the deploy cell nearest the ore (`0x006B03CF`), the
+/// arrived miner deploying where it stands (`0x006AFEC0`), the ore within the
+/// short scan keeping the refinery (`0x006B0062`), the relocation toward ore
+/// behind a wall (`0x006B01A3`) and the slave's nearest ore (`0x006AF73B`).
+#[test]
+fn a_recorded_slave_miner_weighs_distance_alone_across_cliffs() {
+    let scene = |recorded: bool, mut input: serde_json::Value| {
+        input["name"] = "recorded_cliff".into();
+        let mut s = cliff_and_valley_scene(&input);
+        if recorded {
+            s.scene.rules.set_recording_for_test(Some(
+                crate::rules::recording_rules::RecordingRules::new(
+                    crate::rules::cncnet_client::CncnetClient::V9_5_3,
+                ),
+            ));
+        }
+        s
+    };
+    let level = |s: &SlaveScene, nav: Option<NavTargetRef>| {
+        let Some(NavTargetRef::Cell { rx, ry }) = nav else {
+            panic!("no destination");
+        };
+        s.scene
+            .sim
+            .map
+            .resolved_terrain
+            .as_ref()
+            .unwrap()
+            .cell(rx, ry)
+            .unwrap()
+            .level
+    };
+    let nav = |s: &SlaveScene, id: u64| {
+        s.scene
+            .sim
+            .substrate
+            .entities
+            .get(id)
+            .unwrap()
+            .navigation
+            .nav_com()
+    };
+    for recorded in [false, true] {
+        let ore: Vec<_> = (11..=17)
+            .flat_map(|y| (16..=18).map(move |x| [x, y, 0, 0, 5]))
+            .collect();
+        let mut s = scene(
+            recorded,
+            serde_json::json!({
+                "owner": "unit", "manager_state": 1, "ore": ore,
+                "nodes": [{"state": 0, "cell": [15, 15], "limbo": true}],
+            }),
+        );
+        s.scene
+            .sim
+            .slave_manager_step(
+                s.master,
+                &s.scene.rules,
+                Some(registry()),
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap();
+        let destination = nav(&s, s.master);
+        assert_eq!(
+            level(&s, destination),
+            if recorded { 4 } else { 0 },
+            "{destination:?}"
+        );
+
+        let valley = serde_json::json!([[17, 13, 0, 0, 5], [17, 14, 0, 0, 5]]);
+        let mut s = scene(
+            recorded,
+            serde_json::json!({
+                "owner": "unit", "manager_state": 2, "ore": valley,
+                "nodes": [{"state": 0, "cell": [15, 15], "limbo": true}],
+            }),
+        );
+        for _ in 0..11 {
+            frame(&mut s);
+        }
+        // A manager that deployed belongs to the refinery now.
+        let managers = &s.scene.sim.substrate.slave_managers;
+        let rescans = managers
+            .get(s.master)
+            .is_some_and(|manager| manager.state() == ManagerState::Scanning);
+        assert_eq!(rescans, !recorded);
+
+        // The valley's ore lies within the short scan of 8, and its deploy
+        // cell would be a shorter trip.
+        let mut s = scene(
+            recorded,
+            serde_json::json!({
+                "manager_state": 5, "slave_ranges": [8, 14, 48, 3], "ore": valley,
+                "nodes": [{"state": 0, "cell": [13, 13], "limbo": true}],
+            }),
+        );
+        let master = s.master;
+        let kept = (0..20).all(|_| {
+            frame(&mut s);
+            let managers = &s.scene.sim.substrate.slave_managers;
+            managers
+                .get(master)
+                .is_some_and(|manager| manager.state() == ManagerState::Working)
+        });
+        assert_eq!(kept, recorded);
+
+        // Ore beyond the short scan of 8, behind a wall along x = 16.
+        let mut s = scene(
+            recorded,
+            serde_json::json!({
+                "manager_state": 5, "slave_ranges": [8, 8, 48, 3], "ore": [[17, 24, 0, 0, 5]],
+                "nodes": [{"state": 0, "cell": [13, 13], "limbo": true}],
+            }),
+        );
+        let grid = std::sync::Arc::make_mut(s.scene.sim.map.path_grid.as_mut().unwrap());
+        for y in 0..grid.height() {
+            grid.set_blocked(16, y, true);
+        }
+        let zones = crate::sim::pathfinding::zone_map::ZoneGrid::following_path_grid(grid);
+        s.scene.sim.map.zone_grid = Some(zones);
+        let master = s.master;
+        let left = (0..20).any(|_| {
+            frame(&mut s);
+            let managers = &s.scene.sim.substrate.slave_managers;
+            managers
+                .get(master)
+                .is_none_or(|manager| manager.state() != ManagerState::Working)
+        });
+        assert_eq!(left, recorded);
+
+        let mut s = scene(
+            recorded,
+            serde_json::json!({
+                "manager_state": 5, "nodes": [{"state": 1, "cell": [14, 13]}],
+                "ore": [[16, 13, 0, 0, 5], [11, 13, 0, 0, 5]],
+            }),
+        );
+        let slave = s.slaves[&0];
+        let chosen = (0..12).find_map(|_| {
+            frame(&mut s);
+            nav(&s, slave)
+        });
+        let nearest = if recorded { 16 } else { 11 };
+        assert_eq!(chosen, Some(NavTargetRef::cell(nearest, 13)));
+    }
+}
+
 /// Issue 2: On a map with cliffs, a scanning slave on the plateau (`level = 4`)
 /// must prefer reachable ore on its own elevation over closer 2D ore down in a
 /// cliff-separated valley (`level = 0`).

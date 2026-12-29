@@ -2334,7 +2334,7 @@ fn unit_destination_power_on(
     id: u64,
     rules: &RuleSet,
 ) {
-    let Some(actor) = entities.get(id) else {
+    let Some((actor, status)) = entities.get_with_status(id) else {
         return;
     };
     if !actor
@@ -2348,6 +2348,11 @@ fn unit_destination_power_on(
         return;
     };
     let cells = NativeCellQuery::canonical(terrain);
+    if rules.sinking_hover_counts_as_powered()
+        && super::motion_query::is_powered(actor, status.on_bridge(), Some(&cells)) == Some(true)
+    {
+        return;
+    }
     let cell =
         ground_pose::query_object_cell(&cells, ground_pose::position_world_coord(&actor.position));
     if cells.flags(cell) & 0x100 != 0 {

@@ -68,7 +68,7 @@ pub(super) fn fresh_track_target_pure(
             speed_type,
             (xy[0], xy[1]),
             next_cell,
-            [on_bridge, next_on_bridge],
+            [on_bridge, next_on_bridge].map(|on_deck| on_deck && rules.bridge_deck_sets_grade()),
             road_row,
             terrain,
             terrain_speed,
@@ -683,21 +683,21 @@ mod tests {
         let terrain = ResolvedTerrainGrid::from_cells(2, 2, vec![src, deck, approach, raised_deck]);
         let grid = PathGrid::from_resolved_terrain(&terrain);
 
-        let rules = RuleSet::from_ini(&IniFile::from_str("[Road]\nTrack=50%\n")).unwrap();
+        let mut rules = RuleSet::from_ini(&IniFile::from_str("[Road]\nTrack=50%\n")).unwrap();
         let speed = TerrainSpeedConfig {
             tracked_uphill: NativeF64Bits::from_bits(0.75_f64.to_bits()),
             tracked_downhill: NativeF64Bits::from_bits(1.25_f64.to_bits()),
             ..Default::default()
         };
         let mut mover = entity(LocomotorKind::Drive, 0, SIM_ONE);
-        let mut target = |xy, on_bridge, next, road| {
+        let mut target = |rules: &RuleSet, xy, on_bridge, next, road| {
             mover.position.put_world_xy(xy);
             publish_fresh_track_target(
                 &mut mover,
                 crate::sim::combat::Health::new(100),
                 on_bridge,
                 100,
-                &rules,
+                rules,
                 &terrain,
                 Some(&grid),
                 &speed,
@@ -715,30 +715,47 @@ mod tests {
         let native = |value: f64| NativeF64Bits::from_bits(value.to_bits());
         let deck_xy = [200, 200];
         assert_eq!(
-            target(deck_xy, true, (1, 0), false),
+            target(&rules, deck_xy, true, (1, 0), false),
             native(1.0),
             "level deck"
         );
         assert_eq!(
-            target(deck_xy, true, (1, 1), true),
+            target(&rules, deck_xy, true, (1, 1), true),
             native(0.375),
             "uphill deck on Road"
         );
         assert_eq!(
-            target(deck_xy, true, (0, 1), false),
+            target(&rules, deck_xy, true, (0, 1), false),
             native(1.0),
             "level exit"
         );
         assert_eq!(
-            target([128, 384], false, (0, 0), false),
+            target(&rules, [128, 384], false, (0, 0), false),
             native(1.0),
             "level entry"
         );
         assert_eq!(
-            target(deck_xy, false, (1, 0), false),
+            target(&rules, deck_xy, false, (1, 0), false),
             native(0.75),
             "underpass grade"
         );
+        // 0x004B3CEC and 0x004B3D1A compare the ground under both ends.
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            crate::rules::cncnet_client::CncnetClient::V9_5_3,
+        )));
+        for (xy, on_bridge, next, factor) in [
+            (deck_xy, true, (1, 0), 0.75),
+            (deck_xy, true, (1, 1), 1.25),
+            (deck_xy, true, (0, 1), 0.75),
+            ([128, 384], false, (0, 0), 1.25),
+            (deck_xy, false, (1, 0), 0.75),
+        ] {
+            assert_eq!(
+                target(&rules, xy, on_bridge, next, false),
+                native(factor),
+                "{next:?}"
+            );
+        }
     }
 
     #[test]

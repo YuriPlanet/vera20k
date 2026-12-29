@@ -1037,7 +1037,7 @@ impl NativeRulesProcessOwner {
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
         rules.match_cheat=processed.saved_match_cheat()?;
-        rules.recording = processed.saved_recording()?;
+        rules.apply_recording(processed.saved_recording()?);
         if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && (rules.ares_form() || rules.npatch()) {
             return Err(RulesError::InvalidSavedState("stock mobile clones do not support Ares or NPatch"));
         }
@@ -1538,7 +1538,7 @@ impl NativeRulesProcessOwner {
                 return Err(RulesError::ExtModule("stock mobile clones do not support Ares or NPatch".into()));
             }
             rules.match_cheat=approved;
-            rules.recording = recording;
+            rules.apply_recording(recording);
             Ok(rules)
         });
         let mut rules = match projected {

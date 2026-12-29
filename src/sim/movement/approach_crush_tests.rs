@@ -237,3 +237,38 @@ fn a_crush_charge_takes_the_per_cell_range_stop() {
         Some(NavTargetRef::object(gi))
     );
 }
+
+/// A tank that reaches the cell it predicted for a soldier turns to where he
+/// now stands. The original (`0x004B05D0..0x004B063B`), and so a recorded
+/// match, keeps the predicted coordinate.
+#[test]
+fn a_recorded_crusher_keeps_the_predicted_coordinate() {
+    let Some(mut rules) = retail_unlayered_rules() else {
+        return;
+    };
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4B05D0);
+    let tank = spawn(&mut sim, &rules, "HTNK", "Russians", (10, 10));
+    let soldier = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
+    let nav = NavTargetRef::object(soldier);
+    set_nav_com(&mut sim, tank, nav);
+    start_mission(&mut sim, tank, MissionType::Move);
+    let predicted = crate::sim::components::DriveCoord::cell(10, 10, 0);
+    let pursued = |rules: &RuleSet| {
+        crate::sim::movement::track_continuation::crush_pursuit_coordinate(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.house_alliances,
+            sim.session.binary_frame(),
+            sim.substrate.entities.get(tank).unwrap(),
+            nav,
+            predicted,
+            rules,
+        )
+    };
+    let live = pursued(&rules);
+    assert_eq!((live.x / 256, live.y / 256), (11, 10));
+    rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+        crate::rules::cncnet_client::CncnetClient::V9_5_3,
+    )));
+    assert_eq!(pursued(&rules), predicted);
+}

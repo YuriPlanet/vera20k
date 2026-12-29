@@ -247,7 +247,8 @@ pub(super) fn crush_pursuit_coordinate(
     let mover_core = entities.core_at(mover_slot);
     let mover_facts = mover_core.mover_facts();
     let mover_mission = entities.mission_at(mover_slot);
-    if mover_mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
+    if !rules.crushers_follow_their_victim()
+        || mover_mission.effective().known() != Some(crate::sim::mission::MissionType::Move)
         || !(mover_facts.regular_crusher() || mover_facts.omni_crusher())
     {
         return predicted;

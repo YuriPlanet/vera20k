@@ -46,6 +46,7 @@
 //!   when no shift fits moves single Foots inward, onto cells no other Foot
 //!   lands on (`clamp_unit_cell_into_playfield`). The shift tests the
 //!   playfield only, not what stands on or covers the new cells.
+//!   A recorded match lands them outside (`landing_bounds`).
 //!
 //! The other warp-latch writers, Foot4DF7F0 and Infantry522FE0, share the
 //! same Teleport state through `Simulation::foot_chrono_warp_to`; House
@@ -332,7 +333,7 @@ pub(super) fn launch_warp(
         &sim.substrate.occupancy,
         &sim.interner,
         sim.map.resolved_terrain.as_ref(),
-        sim.playfield_bounds(),
+        landing_bounds(sim, rules),
         sim.session.binary_frame(),
         rules,
         source,
@@ -644,7 +645,7 @@ fn arm_chrono_warp(
     let (mut cx, mut cy) = warp.destination_cell;
     if category.is_unit()
         && let Some(clamped) = clamp_unit_cell_into_playfield(
-            sim.playfield_bounds(),
+            landing_bounds(sim, rules),
             sim.map.resolved_terrain.as_ref(),
             (i32::from(cx), i32::from(cy)),
             claimed,
@@ -732,7 +733,7 @@ fn arm_chrono_warp(
         // negative coordinate truncates one cell high.
         let floor_cell = (destination.x.div_euclid(256), destination.y.div_euclid(256));
         if let Some(clamped) = clamp_unit_cell_into_playfield(
-            sim.playfield_bounds(),
+            landing_bounds(sim, rules),
             sim.map.resolved_terrain.as_ref(),
             floor_cell,
             claimed,
@@ -984,7 +985,7 @@ pub(super) fn ares_launch_warp(
         &sim.interner,
         &sim.house_alliances,
         sim.map.resolved_terrain.as_ref(),
-        sim.playfield_bounds(),
+        landing_bounds(sim, rules),
         sim.session.binary_frame(),
         rules,
         owner,
@@ -1774,7 +1775,7 @@ fn ares_arm_chrono_warp(
         z: here.z,
     };
     if let Some(clamped) = clamp_unit_cell_into_playfield(
-        sim.playfield_bounds(),
+        landing_bounds(sim, rules),
         sim.map.resolved_terrain.as_ref(),
         (i32::from(cx), i32::from(cy)),
         claimed,
@@ -2009,6 +2010,13 @@ fn initial_playfield_shift(
     let base_sx = delta_sum.saturating_add(delta_diff) / 2;
     let base_sy = delta_sum.saturating_sub(base_sx);
     (base_sx, base_sy)
+}
+
+/// The playfield a warped Foot is kept in; `None` where the match lands it
+/// outside, as the original does.
+fn landing_bounds(sim: &Simulation, rules: &RuleSet) -> Option<PlayfieldBounds> {
+    sim.playfield_bounds()
+        .filter(|_| rules.chronosphere_keeps_to_playfield())
 }
 
 /// Shift a ChronoWarp `target` minimally inward when any warped Foot would

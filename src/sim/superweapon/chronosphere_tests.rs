@@ -985,6 +985,11 @@ fn retail_chrono_warp_destinations_match_native_rows() {
 /// edge-bounds regression tests always run without needing extracted retail
 /// `ini/` files.
 fn chrono_edge_rules(ares: bool) -> RuleSet {
+    chrono_rules_with(ares, "")
+}
+
+/// [`chrono_edge_rules`] with the `extra` sections.
+fn chrono_rules_with(ares: bool, extra: &str) -> RuleSet {
     const RULES: &str = "\
 [General]\nChronoDelay=4\n\
 [CombatDamage]\nC4Warhead=Super\n\
@@ -1007,8 +1012,10 @@ Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
 [CLEG]\nStrength=125\nArmor=none\nSpeed=4\nSelectable=yes\nTeleporter=yes\nOrganic=yes\n\
 Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
     let _ares = crate::rules::ares_switch::read_ares_way(ares);
-    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(RULES))
-        .expect("chrono edge rules");
+    let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&format!(
+        "{RULES}{extra}"
+    )))
+    .expect("chrono edge rules");
     assert_eq!(rules.ares(), ares);
     rules
 }
@@ -1362,4 +1369,136 @@ fn chrono_warp_predicts_a_negative_coordinate_by_its_floor_cell() {
                 .in_playfield()
         );
     }
+}
+
+fn recording() -> Option<crate::rules::recording_rules::RecordingRules> {
+    Some(crate::rules::recording_rules::RecordingRules::new(
+        crate::rules::cncnet_client::CncnetClient::V9_5_3,
+    ))
+}
+
+/// Units warped to the top margin, outside the playfield, land there in a
+/// recorded match, each at its own offset, and stop counting as inside.
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn a_recorded_chrono_warp_may_land_outside_the_playfield() {
+    let (source, target) = ((30, 30), (20, 14));
+    for ares in [false, true] {
+        for recorded in [false, true] {
+            let (mut rules, mut sim, americans, _) = edge_playfield_world(ares, &[]);
+            if recorded {
+                rules.set_recording_for_test(recording());
+            }
+            let units = [("MTNK", (30, 30)), ("MTNK", (29, 30)), ("CLEG", (30, 31))]
+                .map(|(kind, at)| spawn(&mut sim, &rules, kind, "Americans", at));
+            charge_chronosphere(&mut sim, americans);
+            click(&mut sim, &rules, americans, "ChronoSphereSpecial", source);
+            step(&mut sim, &rules);
+            click(&mut sim, &rules, americans, "ChronoWarpSpecial", target);
+            for _ in 0..85 {
+                step(&mut sim, &rules);
+            }
+            let landed = units.map(|id| cell(&sim, id));
+            let inside = units.map(|id| sim.substrate.entities.in_playfield(id));
+            if recorded {
+                assert_eq!(landed, [(20, 14), (19, 14), (20, 15)], "ares={ares}");
+                assert_eq!(inside, [false; 3], "ares={ares}");
+            } else {
+                assert_eq!(inside, [true; 3], "ares={ares}");
+            }
+        }
+    }
+}
+
+/// A tank warped onto a building on an island more than 32 cells from any
+/// ground of its own zone finds no cell nearby, so the search answers cell
+/// (0, 0), off the map (`0x007185D5`). PostWarpValidation (`0x007187A0`)
+/// then asks the shared Dummy, whose Clear land admits it: in a recorded
+/// match the tank is not killed, and stays there off the playfield.
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn a_tank_warped_onto_an_island_building_survives_off_the_map_when_recorded() {
+    for recorded in [false, true] {
+        tank_warped_onto_an_island_building(recorded);
+    }
+}
+
+#[cfg(tests_sim_superweapon)]
+fn tank_warped_onto_an_island_building(recorded: bool) {
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::world::SimSoundEvent;
+
+    const SIZE: u16 = 121;
+    const MAINLAND: (u16, u16) = (38, 38);
+    const ISLAND: (u16, u16) = (78, 78);
+    let mut rules = chrono_rules_with(
+        false,
+        "[BuildingTypes]\n0=HUT\n[HUT]\nStrength=500\nArmor=wood\nFoundation=1x1\n\
+         [Clear]\nTrack=100%\nBuildable=yes\n[Water]\nTrack=0%\n",
+    );
+    if recorded {
+        rules.set_recording_for_test(recording());
+    }
+    let water = rules
+        .terrain_rules
+        .semantics_for_land_type(LandType::Water.as_index())
+        .unwrap()
+        .speed_costs;
+    let (rules, mut sim, americans) =
+        world_with_cells(rules, SIZE, ("strait", Vec::new()), |x, y| {
+            let mut cell = test_terrain_cell(x, y);
+            if (84..137).contains(&(x + y)) {
+                cell.land_type = LandType::Water.as_index();
+                cell.base_land_type = cell.land_type;
+                cell.speed_costs = water;
+                cell.base_speed_costs = water;
+                cell.ground_walk_blocked = true;
+                cell.base_ground_walk_blocked = true;
+                cell.zone_type = crate::map::resolved_terrain::recalc_zone_type(
+                    false,
+                    None,
+                    cell.land_type,
+                    water.wheel,
+                    None,
+                );
+            }
+            cell
+        });
+    // The isometric map's own cells: the array's corner (0, 0) holds none.
+    let allocated: Vec<_> = (0..SIZE)
+        .flat_map(|y| (0..SIZE).map(move |x| (x, y)))
+        .filter(|&(x, y)| (61..=180).contains(&(x + y)) && x.abs_diff(y) < 60)
+        .collect();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    terrain.set_land_speed_rules_for_test(&rules.terrain_rules);
+    terrain.test_set_native_allocated_cells(&allocated);
+    sim.set_playfield_bounds_for_test(Some(
+        crate::sim::cell_rect::PlayfieldBounds::from_normalized_local_size(60, 2, 2, 56, 52),
+    ));
+
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", MAINLAND);
+    let hut = spawn(&mut sim, &rules, "HUT", "Russians", ISLAND);
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", MAINLAND);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", ISLAND);
+    let mut lost = false;
+    for _ in 0..85 {
+        step(&mut sim, &rules);
+        lost |= sim
+            .sound_events
+            .iter()
+            .any(|event| matches!(event, SimSoundEvent::UnitLost { .. }));
+    }
+    assert!(!dead(&sim, hut));
+    assert_eq!(dead(&sim, tank), !recorded, "recorded: {recorded}");
+    assert_eq!(lost, !recorded, "recorded: {recorded}");
+    if !recorded {
+        return;
+    }
+    let (entity, hot) = sim.substrate.entities.get_with_hot(tank).unwrap();
+    assert!(entity.chrono_warp().is_none(), "the warp ended");
+    assert_eq!(hot.health().current(), 300);
+    assert!(!hot.status().in_playfield());
+    assert_eq!(cell(&sim, tank), (0, 0));
 }

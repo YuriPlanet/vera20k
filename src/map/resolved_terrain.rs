@@ -952,6 +952,9 @@ pub struct ResolvedTerrainGrid {
     /// Rebuilt with the grid on each scenario load, including empty grids;
     /// independent of whether a theater/bridge asset catalog was available.
     land_speed_costs: [SpeedCostProfile; LandType::ALL.len()],
+    /// [`TerrainRules::original_ground`], bound beside `land_speed_costs`: no
+    /// bridge gets a deck height of its own.
+    original_ground: bool,
     /// Immutable projection of the scenario's `[OverlayTypes]` `Wall=` and
     /// `Crushable=`, in registry order. CheckCellPassability4834A0 reads the
     /// type through the live `CellClass+0x44` identity (`OverlayGrid` for a
@@ -1495,6 +1498,7 @@ impl ResolvedTerrainGrid {
             level_span: LevelSpan::of_terrain(&cells),
             cells: terrain_cells::TerrainCells::new(cells),
             land_speed_costs: land_speed_cost_profiles(None),
+            original_ground: false,
             overlay_passability: Default::default(),
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy: SharedCellDummy::fresh(),

@@ -68,6 +68,7 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 /// fail the deploy key's CanDeploySlashUnload query; their externally supplied
 /// DEPLOY events remain outside these represented Unload arms. Self-click uses
 /// its separate clicked-Mission owner and requires cargo for a transport.
+/// Only a recorded match takes them ([`RuleSet::deploy_order_stops_any_vehicle`]).
 pub(crate) fn issue_order(
     sim: &mut Simulation,
     id: u64,
@@ -90,7 +91,8 @@ pub(crate) fn issue_order(
                 || crate::sim::unit_simple_deploy::is_simple_deployer(&sim.interner, e, rules)
                 || unit_fires_on_deploy(&sim.interner, e, rules)
                 || (e.category().is_unit()
-                    && (e.bunker.link().installed_in().is_some()
+                    && (rules.deploy_order_stops_any_vehicle()
+                        || e.bunker.link().installed_in().is_some()
                         || crate::sim::transport_unload::is_vehicle_transport_type(&sim.interner, e, rules))))
     }) {
         return false;

@@ -24,7 +24,7 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
     let mut open = OpenList::new(OPEN_LIST_SIZE);
     let mut held = None;
     for (x, f_cost) in [(1, 5.0), (2, 3.0), (3, 3.0)] {
-        offer_child(&mut held, &mut open, node(f_cost, x));
+        offer_child(&mut held, &mut open, node(f_cost, x), false);
     }
     // The first 3.0 replaced 5.0 as the held child; the second went to the
     // open list.
@@ -36,6 +36,87 @@ fn the_held_child_gives_way_to_an_equal_open_root() {
         next_node(Some(node(1.0, 4)), &mut open).map(|n| n.x),
         Some(4)
     );
+}
+
+/// `0x0042A05F` never branches, so gamemd holds the newest child whatever it
+/// costs. A cheapest node is still expanded next.
+#[test]
+fn the_held_child_can_be_the_newest() {
+    let mut open = OpenList::new(OPEN_LIST_SIZE);
+    let mut held = None;
+    for (x, f_cost) in [(1, 3.0), (2, 3.0), (3, 5.0)] {
+        offer_child(&mut held, &mut open, open_node(f_cost, x), true);
+    }
+    assert_eq!(held.map(|n| n.x), Some(3));
+    assert_eq!(next_node(held, &mut open).map(|n| n.x), Some(1));
+}
+
+/// Random entry classes, and the order the cells are expanded in.
+struct Classes {
+    seed: u32,
+    newest: bool,
+    expanded: std::cell::RefCell<Vec<(u16, u16)>>,
+}
+
+impl SearchFootEntry for Classes {
+    fn holds_newest(&self) -> bool {
+        self.newest
+    }
+
+    fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
+        let SearchEntryCandidate::CopiedCoord((x, y)) = query.candidate else {
+            panic!("A* asks copied coordinates");
+        };
+        let from = query.from.unwrap();
+        let mut expanded = self.expanded.borrow_mut();
+        if expanded.last() != Some(&from) {
+            expanded.push(from);
+        }
+        let cell = u32::from(x) + 31 * u32::from(y);
+        let mixed = (cell ^ self.seed.wrapping_mul(0x9E37_79B9)).wrapping_mul(0x85EB_CA6B);
+        Ok(match (mixed >> 13) % 8 {
+            0 | 1 => 7,
+            2 => 5,
+            _ => 0,
+        })
+    }
+}
+
+/// The stock search asks the Foot which child it holds; the corridor search
+/// always holds its cheapest.
+#[test]
+fn only_the_stock_search_asks_for_the_newest_child() {
+    let grid = PathGrid::new(24, 24);
+    let expanded = |seed, newest, corridor| {
+        let entry = Classes {
+            seed,
+            newest,
+            expanded: Default::default(),
+        };
+        let search = if corridor {
+            astar_search_along_route_in::<_, true>
+        } else {
+            astar_search_along_route_in::<_, false>
+        };
+        let _ = search(
+            &grid,
+            (2, 2),
+            MovementLayer::Ground,
+            (20, 17),
+            &entry,
+            None,
+            0,
+            None,
+            None,
+            None,
+        );
+        entry.expanded.into_inner()
+    };
+    let differs = |corridor| {
+        (0..600).any(|seed| expanded(seed, false, corridor) != expanded(seed, true, corridor))
+    };
+    assert!(differs(false));
+    assert!(!differs(true));
 }
 
 /// An open-list node told apart by its column.
@@ -108,7 +189,7 @@ fn the_held_child_gives_way_to_an_equal_corridor_root() {
     let mut open = QuadHeap::default();
     let mut held = None;
     for (x, f_cost) in [(1, 5.0), (2, 3.0), (3, 3.0)] {
-        offer_child(&mut held, &mut open, open_node(f_cost, x));
+        offer_child(&mut held, &mut open, open_node(f_cost, x), false);
     }
     assert_eq!(held.map(|n| n.x), Some(2));
     assert_eq!(next_node(held, &mut open).map(|n| n.x), Some(3));

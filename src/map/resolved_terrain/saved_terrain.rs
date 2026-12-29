@@ -287,6 +287,7 @@ impl SavedTerrainTemplate {
             level_span: LevelSpan::of_terrain(&self.cells),
             cells: super::terrain_cells::TerrainCells::new(self.cells),
             land_speed_costs: land_speed_cost_profiles(None),
+            original_ground: false,
             overlay_passability: Default::default(),
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
@@ -416,6 +417,7 @@ impl ResolvedTerrainGrid {
         selector: TileVariantSelector,
     ) {
         self.land_speed_costs = land_speed_cost_profiles(rules);
+        self.original_ground = rules.is_some_and(TerrainRules::original_ground);
         self.overlay_passability = overlay_passability_flags(overlay_types).into();
         self.clear_tile_id = theater.and_then(|td| td.rmg_tiles.clear_tile).unwrap_or(0);
         self.water_tiles = theater.map_or_else(

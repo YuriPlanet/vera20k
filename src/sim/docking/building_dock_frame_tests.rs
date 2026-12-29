@@ -639,3 +639,41 @@ fn a_robot_tank_ordered_away_while_landing_can_return_for_repair() {
     }
     panic!("the depot never served the returning Robot Tank");
 }
+
+/// In a recorded match a Robot Tank ordered away while it sinks gets no power
+/// back: `0x00742F65` asks Hover's `0x00516C70`, which answers yes above the
+/// ground. On the ground both answer no, and the order powers it.
+#[test]
+fn a_recorded_robot_tank_ordered_away_while_landing_stays_unpowered() {
+    for (recorded, landed) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut rules = robot_tank_rules();
+        if recorded {
+            rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )));
+        }
+        let (mut sim, _, tank) = robot_tank_over_the_pad(&rules, false);
+        for _ in 0..3 {
+            advance(&mut sim, &rules);
+        }
+        while landed && height(&sim, tank) > 0 {
+            advance(&mut sim, &rules);
+        }
+        assert!(!powered(&sim, tank));
+        assert_eq!(height(&sim, tank) > 0, !landed);
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Move {
+                entity_id: tank,
+                target_rx: 5,
+                target_ry: 15
+            },
+            Some(&rules)
+        ));
+        assert_eq!(
+            powered(&sim, tank),
+            landed || !recorded,
+            "recorded {recorded}, landed {landed}"
+        );
+    }
+}

@@ -504,10 +504,20 @@ impl OpenSet for QuadHeap {
 /// The node an expansion makes is held while it is the cheapest so far; a
 /// cheaper one takes its place and sends it to the open list
 /// (`0x0042A037..0x0042A0CB`, the held child at `[ESP+0x1C]`).
+///
+/// With `newest` every later child does. gamemd compares the two totals at
+/// `0x0042A04C`, but `INC ECX` (`0x0042A05C`) overwrites the flags before the
+/// `JE` at `0x0042A05F`, which is then never taken. [`next_node`] still
+/// expands a cheapest node, so this decides only between equal ones.
 #[inline]
-fn offer_child<O: OpenSet>(held: &mut Option<AStarNode>, open: &mut O, child: AStarNode) {
+fn offer_child<O: OpenSet>(
+    held: &mut Option<AStarNode>,
+    open: &mut O,
+    child: AStarNode,
+    newest: bool,
+) {
     match held {
-        Some(best) if child.f_cost < best.f_cost => {
+        Some(best) if newest || child.f_cost < best.f_cost => {
             open.insert(std::mem::replace(best, child));
         }
         Some(_) => {
@@ -898,6 +908,13 @@ pub trait SearchFootEntry {
         None
     }
 
+    /// [`RuleSet::path_search_holds_newest`], which only the stock search asks.
+    ///
+    /// [`RuleSet::path_search_holds_newest`]: crate::rules::ruleset::RuleSet::path_search_holds_newest
+    fn holds_newest(&self) -> bool {
+        false
+    }
+
     fn classify(&self, query: SearchEntryQuery) -> Result<u8, String>;
 
     /// Fast-path classification for an interior compass edge on a regular
@@ -1007,6 +1024,10 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn train_pose(&self) -> Option<TrainSearchPose> {
         (**self).train_pose()
+    }
+    #[inline]
+    fn holds_newest(&self) -> bool {
+        (**self).holds_newest()
     }
     #[inline]
     fn classify(&self, query: SearchEntryQuery) -> Result<u8, String> {
@@ -1372,6 +1393,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
     let sqrt_table = sqrt_approx_table_ref();
     let has_tubes = !FLAT && resolved_terrain.is_some_and(ResolvedTerrainGrid::has_tubes);
     let has_bridges = !FLAT && grid.has_structural_bridges();
+    let holds_newest = foot_entry.holds_newest();
     let corrected_deck = |coord, cell: &PathCell| {
         if !cell.has_structural_bridge() {
             return None;
@@ -1997,9 +2019,9 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 deferred: 0,
             };
             if WIDEN {
-                offer_child(&mut held, corridor_open, child);
+                offer_child(&mut held, corridor_open, child, false);
             } else {
-                offer_child(&mut held, open, child);
+                offer_child(&mut held, open, child, holds_newest);
             }
             if let (Some(gate), Some(progress)) = (hierarchy_gate, progress.as_deref_mut()) {
                 gate.advance(progress, (nx, ny));

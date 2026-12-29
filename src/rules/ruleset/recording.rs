@@ -12,9 +12,15 @@ impl RuleSet {
         self.recording
     }
 
+    /// The one writer of [`Self::recording`].
+    pub(in crate::rules) fn apply_recording(&mut self, recording: Option<RecordingRules>) {
+        self.recording = recording;
+        self.terrain_rules.follow_recording(recording);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_recording_for_test(&mut self, recording: Option<RecordingRules>) {
-        self.recording = recording;
+        self.apply_recording(recording);
     }
 
     /// Whether Phobos plays as VERA follows it. The CnCNet clients ship
@@ -233,6 +239,72 @@ impl RuleSet {
 
     /// Whether a chat message's record draws its random numbers.
     pub fn draws_for_recorded_chat(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    // The rest is where VERA plays differently from the original on purpose.
+    // The ground itself is `TerrainRules::original_ground`.
+
+    /// Whether Slave Miners and their slaves tell ore and deploy cells beyond
+    /// a cliff from those on their own level. The original looks at distance
+    /// alone (`0x006AF73B`, `0x006AFEC0`, `0x006B0062`, `0x006B01A3`,
+    /// `0x006B03CF`).
+    pub fn slave_miners_mind_cliffs(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether a tank running down a soldier turns to where the soldier is
+    /// once it reaches the cell it predicted. The original keeps the
+    /// prediction.
+    pub fn crushers_follow_their_victim(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether a player's unit on attack-move fires back at a neutral
+    /// attacker. The original answers only on Guard, Area Guard and Patrol
+    /// (`0x007089E8..0x00708A26`).
+    pub fn attack_move_answers_neutrals(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether a tank's uphill and downhill speed on a bridge goes by the
+    /// deck. The original compares the ground below (`0x004B3CEC`,
+    /// `0x004B3D1A`).
+    pub fn bridge_deck_sets_grade(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether the Chronosphere moves a landing cell outside the playable
+    /// area inside. The original and Ares land it there.
+    pub fn chronosphere_keeps_to_playfield(&self) -> bool {
+        self.recording.is_none()
+    }
+
+    /// Whether the stock path search holds the newest of the nodes an
+    /// expansion makes, not the cheapest (`0x0042A05C`). It changes
+    /// the order of nodes whose estimates are equal.
+    pub fn path_search_holds_newest(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a received deploy order stops a vehicle that has nothing to
+    /// deploy or unload, and drops its target. The original refuses only an
+    /// aircraft by class (`0x004C777E`).
+    pub fn deploy_order_stops_any_vehicle(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether the shared cell off the map has the speed row of its land for
+    /// a unit already outside, as `0x0073FA9E..0x0073FAD0` and
+    /// `0x0051C7AB..0x0051C7D3` read it. Otherwise nothing can stand there.
+    pub fn off_map_cell_has_land_speed(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a hovercraft still sinking onto a Service Depot counts as
+    /// powered when it is ordered away, and so gets no power back
+    /// (`0x00742F65` asks Hover's `0x00516C70`).
+    pub fn sinking_hover_counts_as_powered(&self) -> bool {
         self.recording.is_some()
     }
 }

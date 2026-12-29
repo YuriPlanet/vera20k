@@ -137,6 +137,8 @@ struct FootSearchEntry<'a> {
     /// Who counts as friendly traffic for a corridor driver.
     friends: (&'a HouseAlliances, &'a StringInterner),
     group: super::path_batch::GroupRoute,
+    /// [`RuleSet::path_search_holds_newest`].
+    holds_newest: bool,
     approach_zones: Option<&'a ZoneMap>,
     /// A Unit whose type is `Passive=`.
     passive_unit: bool,
@@ -243,6 +245,10 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
 
     fn coordinated_departure(&self) -> bool {
         self.group.departing
+    }
+
+    fn holds_newest(&self) -> bool {
+        self.holds_newest
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -1565,6 +1571,7 @@ pub(super) fn foot_core_search(
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
         group,
+        holds_newest: rules.path_search_holds_newest(),
         approach_zones: if rules.general.astar_corridor && grid.has_structural_bridges() {
             zone_grid.and_then(|zones| zones.map_for(request.snapshot().movement_zone))
         } else {

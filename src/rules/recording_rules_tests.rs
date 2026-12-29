@@ -54,6 +54,7 @@ fn a_match_carries_its_recording_into_a_save_and_not_into_the_next_match() {
         owner.use_personal_rules(PersonalRules::default());
         let restored = owner.project_saved_scenario_rules(&saved).unwrap();
         assert_eq!(restored.recording(), rules.recording());
+        assert!(restored.terrain_rules.original_ground());
         assert_eq!(restored.simulation_config_hash(), digest);
 
         assert_eq!(play(&mut owner, PHOBOS).unwrap().recording(), None);
@@ -155,5 +156,46 @@ fn a_recorded_match_plays_the_originals_choices_and_the_clients_phobos() {
             rules.lands_fly_wreck_outside_playfield(),
             client == CncnetClient::V9_5_4
         );
+    }
+}
+
+/// One entry per behaviour where VERA differs from the original on purpose.
+/// The value of `TerrainRules::original_ground` stays out of the rules digest
+/// and the save, which carry the recording itself.
+#[test]
+fn only_a_recorded_match_drops_veras_own_behaviour() {
+    let own = |rules: &RuleSet| {
+        [
+            rules.slave_miners_mind_cliffs(),
+            rules.crushers_follow_their_victim(),
+            rules.attack_move_answers_neutrals(),
+            rules.bridge_deck_sets_grade(),
+            rules.chronosphere_keeps_to_playfield(),
+            !rules.deploy_order_stops_any_vehicle(),
+            !rules.off_map_cell_has_land_speed(),
+            !rules.sinking_hover_counts_as_powered(),
+            !rules.path_search_holds_newest(),
+            !rules.terrain_rules.original_ground(),
+        ]
+    };
+    let digest = |rules: &crate::rules::terrain_rules::TerrainRules| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        rules.hash(&mut hasher);
+        hasher.finish()
+    };
+    let mut ordinary = owner(PersonalRules::default());
+    let ordinary = play(&mut ordinary, "").unwrap();
+    assert_eq!(own(&ordinary), [true; 10]);
+    let save = |rules: &RuleSet| crate::util::save_codec::serialize(&rules.terrain_rules).unwrap();
+    for client in CncnetClient::ALL {
+        let mut owner = owner(recorded(client));
+        let rules = play(&mut owner, "").unwrap();
+        assert_eq!(own(&rules), [false; 10]);
+        assert_eq!(
+            digest(&rules.terrain_rules),
+            digest(&ordinary.terrain_rules)
+        );
+        assert_eq!(save(&rules), save(&ordinary));
     }
 }

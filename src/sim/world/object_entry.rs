@@ -360,7 +360,8 @@ impl EntryCell<'_> {
         }
     }
 
-    /// Whether the cell's land row for `speed` is nonzero; the Dummy has none.
+    /// Whether the cell's land row for `speed` is nonzero; the Dummy has none
+    /// outside a recorded match ([`RuleSet::off_map_cell_has_land_speed`]).
     #[inline]
     fn row_nonzero(&self, live: &EntryReadContext<'_>, speed: SpeedType) -> Result<bool, String> {
         let nonzero = match self {
@@ -369,7 +370,14 @@ impl EntryCell<'_> {
                 .speed_costs
                 .cost_for_speed_type(speed)
                 .map(|bits| !bits.is_zero()),
-            Self::Live(Cell::Dummy) => return Ok(false),
+            Self::Live(Cell::Dummy) => {
+                let terrain = live.terrain();
+                return Ok(live.rules.off_map_cell_has_land_speed()
+                    && terrain
+                        .land_speed_costs(terrain.shared_cell_dummy().land_type())
+                        .cost_for_speed_type(speed)
+                        .is_some_and(|bits| !bits.is_zero()));
+            }
         };
         nonzero.ok_or_else(|| "repair admission has no resolved speed row".into())
     }
@@ -2755,6 +2763,65 @@ mod tests {
             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
         )
         .map(|code| code == 7)
+    }
+
+    /// Unit `0x0073FA9E..0x0073FAD0` and Infantry `0x0051C7AB..0x0051C7D3`
+    /// index the speed table by the Dummy's own LandType, once an owner that
+    /// is off the playfield (`0x0073F37B`) gets past the playfield test.
+    #[test]
+    fn a_recorded_off_map_cell_admits_by_its_land_and_the_movers_speed_type() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::terrain_rules::{LandType, TerrainRules};
+        use crate::sim::movement::infantry_entry::InfantryEntryArgs;
+
+        let (mut sim, mut rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[VehicleTypes]\n0=TANK\n1=BOAT\n\
+             [TANK]\nStrength=200\nSpeedType=Track\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [BOAT]\nStrength=200\nSpeedType=Float\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        );
+        let mut spawn = |kind, x| {
+            sim.spawn_object(kind, "Americans", x, 15, 0, &rules)
+                .unwrap()
+        };
+        let movers = [spawn("TANK", 15), spawn("ENGINEER", 16), spawn("BOAT", 17)];
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.test_set_native_allocated_cells(&[(15, 15), (16, 15), (17, 15)]);
+        terrain.set_land_speed_rules_for_test(&TerrainRules::from_ini(&IniFile::from_str(
+            "[Clear]\nFoot=100%\nTrack=100%\nFloat=0%\n\
+             [Water]\nFoot=0%\nTrack=0%\nFloat=100%\n",
+        )));
+        let dummy = terrain.shared_cell_dummy();
+        let mut refused = |rules: &RuleSet, in_playfield, land: LandType| {
+            dummy.test_set_land_type(i32::from(land.as_index()));
+            movers.map(|id| {
+                sim.substrate
+                    .entities
+                    .status_mut_for_test(id)
+                    .unwrap()
+                    .set_in_playfield_for_test(in_playfield);
+                let live = sim.entry_reads(rules);
+                let cell = live.terrain().native_cell_identity((0, 0));
+                assert_eq!(cell, Cell::Dummy);
+                live.foot_can_enter(id, cell, InfantryEntryArgs::REPAIR)
+                    .unwrap()
+                    == 7
+            })
+        };
+        // Outside a recorded match nothing can stand there.
+        assert_eq!(refused(&rules, false, LandType::Clear), [true; 3]);
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            crate::rules::cncnet_client::CncnetClient::V9_5_3,
+        )));
+        // Tank, Engineer, boat.
+        assert_eq!(
+            refused(&rules, false, LandType::Clear),
+            [false, false, true]
+        );
+        assert_eq!(refused(&rules, false, LandType::Water), [true, true, false]);
+        // On the playfield no one may leave it.
+        assert_eq!(refused(&rules, true, LandType::Clear), [true, true, true]);
     }
 
     #[test]

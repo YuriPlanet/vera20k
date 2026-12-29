@@ -286,6 +286,7 @@ impl ResolvedTerrainGrid {
                 cells: super::terrain_cells::TerrainCells::default(),
                 level_span: LevelSpan::of([]),
                 land_speed_costs: land_speed_cost_profiles(None),
+                original_ground: false,
                 overlay_passability: Default::default(),
                 native_tmp_draw_heights: Default::default(),
                 shared_cell_dummy,
@@ -891,13 +892,14 @@ impl ResolvedTerrainGrid {
             }
         }
 
+        let original_ground = terrain_rules.is_some_and(TerrainRules::original_ground);
         for cell in projection
             .is_eager()
             .then_some(cells.iter_mut())
             .into_iter()
             .flatten()
         {
-            refresh_runtime_bridge_projection(cell, false);
+            refresh_runtime_bridge_projection(cell, false, original_ground);
         }
 
         {
@@ -1051,6 +1053,7 @@ impl ResolvedTerrainGrid {
             level_span,
             cells,
             land_speed_costs: land_speed_cost_profiles(None),
+            original_ground: false,
             overlay_passability: Default::default(),
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
@@ -1512,7 +1515,9 @@ pub(super) fn load_tile_metadata(
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };
-    let Ok(tmp) = crate::map::retail_asset_fixes::parse_terrain_tmp(filename, &bytes) else {
+    let original = terrain_rules.is_some_and(TerrainRules::original_ground);
+    let Ok(tmp) = crate::map::retail_asset_fixes::parse_terrain_tmp(filename, &bytes, original)
+    else {
         mark_invalid_subtile_metadata(&mut metadata, terrain_rules);
         return metadata;
     };

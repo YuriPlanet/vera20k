@@ -1184,3 +1184,81 @@ fn toggle_infantry_deploy_applies_event9_click_and_mission_gates() {
     assert!(!sim.apply_command("Americans", &toggle(id), Some(&rules)));
     assert_eq!(sim.entities().mission(id).unwrap().queued().known(), None);
 }
+
+/// The DEPLOY receiver refuses an aircraft (`0x004C777E`) and no other class.
+/// CanDeploySlashUnload is the sender's test (`0x00730C74`): a plain vehicle
+/// that fails it drops its destination and target and queues Unload, but only
+/// in a recorded match.
+#[test]
+fn a_recorded_deploy_stops_a_plain_vehicle_and_refuses_an_aircraft() {
+    use crate::sim::components::NavTargetRef;
+    use crate::sim::mission::{MissionId, MissionType};
+
+    let text = recalc_mcv_text("0,0,0").replace("[AircraftTypes]\n", "")
+        + "[AircraftTypes]\n0=HELI\n[HELI]\nOwner=Americans\nStrength=100\nSpeed=10\n";
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&text),
+        &IniFile::from_str(MCV_ART),
+    )
+    .expect("DEPLOY receiver fixture");
+    for (type_id, recorded, accepted) in [
+        ("HARV", false, false),
+        ("HARV", true, true),
+        ("HELI", true, false),
+    ] {
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let mut sim = deploy_sim(&rules);
+        add_house(&mut sim, "Americans", true);
+        let id = sim
+            .spawn_object(type_id, "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let foe = sim
+            .spawn_object("HARV", "Americans", 14, 10, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .mission_assign_exact(id, MissionId::from_known(MissionType::Guard), 0)
+            .unwrap();
+        let destination = NavTargetRef::cell(16, 10);
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .navigation
+            .set_nav_com_for_test(Some(destination));
+        assert!(crate::sim::combat::install_entity_attack_target_for_test(
+            &mut sim.substrate.entities,
+            id,
+            foe,
+        ));
+        assert!(
+            !sim.can_deploy_slash_unload(id, &rules),
+            "{type_id}: the deploy key does not send for it"
+        );
+
+        let order = Command::DeployMcv { entity_id: id };
+        assert_eq!(
+            sim.apply_command("Americans", &order, Some(&rules)),
+            accepted,
+            "{type_id}"
+        );
+        assert_eq!(
+            sim.entities().get(id).unwrap().navigation.nav_com(),
+            (!accepted).then_some(destination),
+            "{type_id}"
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(id),
+            (!accepted).then_some(TargetKind::Entity(foe)),
+            "{type_id}"
+        );
+        assert_eq!(
+            sim.entities().mission(id).unwrap().queued().known(),
+            accepted.then_some(MissionType::Unload),
+            "{type_id}"
+        );
+    }
+}

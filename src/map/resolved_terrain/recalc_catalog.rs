@@ -85,7 +85,7 @@ fn read_resident_tmp(
             tile,
             reason: format!("missing {filename}"),
         })?;
-    let tmp = parse_terrain_tmp(filename, &bytes).map_err(|error| {
+    let tmp = parse_terrain_tmp(filename, &bytes, rules.original_ground()).map_err(|error| {
         BridgeRecalcCatalogError::Unavailable {
             tile,
             reason: format!("{filename}: {error}"),

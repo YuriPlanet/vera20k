@@ -151,11 +151,12 @@ const MAX_DEPLOY_ELEVATION_DELTA: i16 = 1;
 /// Whether `terrain` spans more than [`MAX_DEPLOY_ELEVATION_DELTA`] levels, so
 /// cliff/elevated-crossing separation is possible. Flat maps stay on the single
 /// native scan/search pass with zero extra Dummy/zone work.
-fn terrain_has_cliff_elevation(terrain: Option<&ResolvedTerrainGrid>) -> bool {
-    terrain.is_some_and(|grid| {
-        i16::from(grid.level_span_max()) - i16::from(grid.level_span_min())
-            > MAX_DEPLOY_ELEVATION_DELTA
-    })
+fn terrain_has_cliff_elevation(terrain: Option<&ResolvedTerrainGrid>, rules: &RuleSet) -> bool {
+    rules.slave_miners_mind_cliffs()
+        && terrain.is_some_and(|grid| {
+            i16::from(grid.level_span_max()) - i16::from(grid.level_span_min())
+                > MAX_DEPLOY_ELEVATION_DELTA
+        })
 }
 
 /// World-owned master→SlaveManagerClass records, the only owner of the
@@ -489,14 +490,15 @@ impl Simulation {
                 // band before falling back to an unrestricted scan so slaves do
                 // not take a long detour around a cliff when ore lies on their
                 // own level.
-                let native = if terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref()) {
-                    match scan_slave(Some(MAX_DEPLOY_ELEVATION_DELTA))? {
-                        Some(cell) => Some(cell),
-                        None => scan_slave(None)?,
-                    }
-                } else {
-                    scan_slave(None)?
-                };
+                let native =
+                    if terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref(), rules) {
+                        match scan_slave(Some(MAX_DEPLOY_ELEVATION_DELTA))? {
+                            Some(cell) => Some(cell),
+                            None => scan_slave(None)?,
+                        }
+                    } else {
+                        scan_slave(None)?
+                    };
                 // Wasm module `HarvestCell` on the scan's answer
                 // (`ext_modules::control`).
                 let answer = harvest_cell_ask(&self.trigger_runtime, slave, native)
@@ -971,7 +973,7 @@ impl Simulation {
                     // the ore field.
                     if !deploy_pending
                         && !unloading
-                        && terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref())
+                        && terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref(), rules)
                         && let Some((own, own_on_bridge, short, long)) =
                             self.substrate.entities.get_with_status(master).map(|(owner, status)| {
                                 let object = entity_object_type(&self.interner, owner, rules);
@@ -1160,7 +1162,7 @@ impl Simulation {
                 // to the ore field instead of treating cliff-separated ore as
                 // nearby.
                 let short_level_diff =
-                    terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref())
+                    terrain_has_cliff_elevation(self.map.resolved_terrain.as_ref(), rules)
                         .then_some(MAX_DEPLOY_ELEVATION_DELTA);
                 let native = crate::sim::miner::ore_scan::scan_for_tiberium_within_elevation(
                     self.playfield_bounds(),
@@ -1427,6 +1429,9 @@ fn refinery_should_relocate(
             rules.general.slave_miner_scan_correction,
         ));
     let closer = correction.wrapping_add(to_spot) < to_own;
+    if !rules.slave_miners_mind_cliffs() {
+        return closer;
+    }
     let Some(real_field) = field_opt else {
         return closer;
     };
@@ -1912,7 +1917,7 @@ fn find_deploy_cell(
     // elevation (`|seed_level - candidate_level| < 2`) so Slave Miners do not
     // deploy atop elevated crossings/cliffs overlooking a valley ore field,
     // falling back to the unrestricted native search only if none exists.
-    let found = if terrain_has_cliff_elevation(resolved_terrain) {
+    let found = if terrain_has_cliff_elevation(resolved_terrain, rules) {
         run_search(true).or_else(|| run_search(search.check_height))
     } else {
         run_search(search.check_height)

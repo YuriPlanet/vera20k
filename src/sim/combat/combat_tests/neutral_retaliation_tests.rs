@@ -55,9 +55,26 @@ fn health(sim: &Simulation, id: u64) -> i32 {
 
 #[test]
 fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
-    let Some(battle) = retail_battle_rules() else {
+    neutral_map_guard_fight(false);
+}
+
+/// `0x007089E8..0x00708A26`: attack-move is no order that answers a hit.
+#[test]
+fn a_recorded_attack_move_does_not_answer_a_neutral_map_guard() {
+    neutral_map_guard_fight(true);
+}
+
+fn neutral_map_guard_fight(recorded: bool) {
+    let Some(mut battle) = retail_battle_rules() else {
         return;
     };
+    if recorded {
+        battle.rules.set_recording_for_test(Some(
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            ),
+        ));
+    }
     let rules = &battle.rules;
     let destination = (16, 29);
     for order in [
@@ -65,6 +82,7 @@ fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
         MissionType::AttackMove,
         MissionType::Move,
     ] {
+        let answers = order == MissionType::Guard || order == MissionType::AttackMove && !recorded;
         let mut sim = skirmish(rules);
         let defender = sim
             .spawn_object("MTNK", "Americans", 16, 16, 0, rules)
@@ -162,7 +180,7 @@ fn a_neutral_map_guard_draws_return_fire_on_guard_and_attack_move() {
             health(&sim, defender) < defender_start,
             "the Rhino must land a shot on {order:?}"
         );
-        assert_eq!(fired_back, order != MissionType::Move, "{order:?}");
+        assert_eq!(fired_back, answers, "{order:?}");
         assert_eq!(
             health(&sim, guard) < start,
             fired_back,

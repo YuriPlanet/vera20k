@@ -78,7 +78,7 @@ impl TheaterTileBlocks {
             let Some(bytes) = load(filename) else {
                 continue;
             };
-            let Ok(tmp) = parse_terrain_tmp(filename, bytes) else {
+            let Ok(tmp) = parse_terrain_tmp(filename, bytes, false) else {
                 continue;
             };
             blocks.insert(tile_id as i32, tile_block_from_tmp(&tmp));
@@ -103,7 +103,7 @@ impl TheaterTileBlocks {
             let Some(bytes) = load(filename) else {
                 continue;
             };
-            let Ok(tmp) = parse_terrain_tmp(filename, &bytes) else {
+            let Ok(tmp) = parse_terrain_tmp(filename, &bytes, false) else {
                 continue;
             };
             blocks.insert(tile_id as i32, tile_block_from_tmp(&tmp));
