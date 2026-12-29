@@ -9,12 +9,14 @@
 //!   volume the original gives it, and under every other sound where that is
 //!   none.
 //!
-//! It changes volumes alone, so every sound stays as clear as the original's.
+//! It changes only volumes, and moves a rumble's pan towards the centre, so
+//! every sound stays as clear as the original's.
 //!
 //! Sounds with no place on the map (unit replies, EVA, the interface), cues
 //! for one player alone (the repair wrench's click) and `Type=GLOBAL` ones,
 //! which the original plays everywhere, keep their sound. With the setting
-//! off, nothing here touches a sample or a volume.
+//! off, a sound starts as the original's. One already playing gets that volume
+//! back at once, and its pan when it is next placed.
 
 use super::{
     MIN_VOLUME_CUTOFF, PAN_CENTRE, SpatialGain, SpatialListener, SpatialSource, VOLUME_SCALE,
