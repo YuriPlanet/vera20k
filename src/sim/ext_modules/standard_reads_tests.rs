@@ -10650,7 +10650,7 @@ fn round32_radiation_positive_exposure_and_fog_cell_are_current_sight() {
 #[test]
 fn round36_gas_cloud_positive_density_and_fog_hidden() {
     let ini = rules_ini_with_extra(
-        "[Particles]\n0=GasP\n[GasP]\nBehavesLike=Gas\nMaxEC=0\n",
+        "[Particles]\n0=GasP\n1=SmokeP\n[GasP]\nBehavesLike=Gas\nMaxEC=0\n[SmokeP]\nBehavesLike=Smoke\nMaxEC=0\n",
     );
     let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("gas rules");
     let mut scene = arena_with_rules(BotSeatPolicy::StandardPlayer, false, rules);
@@ -10660,6 +10660,8 @@ fn round36_gas_cloud_positive_density_and_fog_hidden() {
         .install_gas_cloud_for_test(&scene.rules, &[((4, 4), 3), ((10, 10), 2)])
         .expect("gas cloud fixture");
     assert_ne!(system, 0);
+    assert!(scene.sim.particle_systems_mut_for_test()
+        .push_non_gas_particle_for_test(&scene.rules, system, (4, 4)));
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
         // Current-sight cell reports live gas particle density; the same
         // cloud on a fogged cell stays HIDDEN, and off-map is NotFound.
