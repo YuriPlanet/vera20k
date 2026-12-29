@@ -697,6 +697,53 @@ fn phobos_super_house_selectors() {
     }
 }
 
+/// Phobos action 506 calls Launch directly, so Ares' paid fee settles
+/// unconditionally after a successful Activate: an insufficient balance is
+/// spent down to zero without the ClickFire refusal cue.
+#[test]
+fn phobos_action_506_paid_ares_super_spends_whole_balance_without_full_fee_admission() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    for (credits, remaining, taken) in [(700, 200, 500), (300, 0, 300)] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\
+             [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+             [SuperWeaponTypes]\n0=PaidScan\n\
+             [PaidScan]\nType=PsychicReveal\nRechargeTime=1\nIsPowered=no\n\
+             Action=PsychicReveal\nMoney.Amount=-500\n",
+        ))
+        .unwrap();
+        rules.set_phobos_for_test(true);
+        let (mut sim, rules, _, owner, id) = scene_with_action(rules, 0, "506,0,0,0,0,3,0,A");
+        install_waypoints(&mut sim);
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(credits);
+
+        spring(&mut sim, &rules);
+
+        let economy = sim.houses[&owner].economy();
+        assert_eq!(economy.credits(), remaining, "{credits}");
+        assert_eq!(economy.spent_credits(), taken, "{credits}");
+        assert!(
+            sim.sound_events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::SuperWeaponLaunchedByTrigger { sw_type, .. }
+                    if *sw_type == id
+            )),
+            "{credits}: launched"
+        );
+        assert!(
+            !sim.sound_events.iter().any(|event| matches!(
+                event,
+                crate::sim::world::SimSoundEvent::SuperWeaponInsufficientFunds { .. }
+            )),
+            "{credits}: no refusal cue"
+        );
+    }
+}
+
 fn storm_rules() -> RuleSet {
     RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n[Sides]\nAllied=Americans\nSoviet=Russians\n\

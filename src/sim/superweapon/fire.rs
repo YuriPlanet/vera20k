@@ -671,6 +671,7 @@ fn click_fire(
                 overlay_registry,
                 frame_effects,
                 payment,
+                false,
             );
         }
         return called_launch;
@@ -734,6 +735,7 @@ fn click_fire(
         overlay_registry,
         frame_effects,
         payment,
+        false,
     );
     // `0x006CBBDE..0x006CBC34`: a type that is neither pairs no anim.
     let one_time = super_instance(&mut sim.super_weapons, owner, sw_type_id)
@@ -808,6 +810,7 @@ pub(crate) fn launch_from_trigger(
         overlay_registry,
         frame_effects,
         Some((id, sw)),
+        true,
     );
     sim.super_weapons.trigger_launch = outer;
     super::reset_super(
@@ -826,6 +829,8 @@ pub(crate) fn launch_from_trigger(
 }
 
 /// Keep launch callbacks and settlement in the same order for both timer paths.
+/// `trigger_launch` marks Phobos action 506, whose direct Ares `Launch`
+/// bypasses ClickFire's full-fee admission at settlement.
 fn dispatch_launch(
     sim: &mut Simulation,
     rules: &RuleSet,
@@ -836,6 +841,7 @@ fn dispatch_launch(
     overlay_registry: Option<&OverlayTypeRegistry>,
     frame_effects: &mut FrameEffects<'_>,
     payment: Option<(InternedId, &SuperWeaponType)>,
+    trigger_launch: bool,
 ) {
     let launched_by = launch(
         sim,
@@ -859,13 +865,17 @@ fn dispatch_launch(
             .ares_flags()
             .has(crate::rules::superweapon_type::AresSuperWeaponFlags::NO_MONEY)
     {
-        super::money::transact(
-            &mut sim.sound_events,
-            &mut sim.houses,
-            owner,
-            money_type,
-            money_sw,
-        );
+        if trigger_launch {
+            super::money::transact_trigger_launch(&mut sim.houses, owner, money_sw);
+        } else {
+            super::money::transact(
+                &mut sim.sound_events,
+                &mut sim.houses,
+                owner,
+                money_type,
+                money_sw,
+            );
+        }
     }
     // An immediate module action can change the wallet. Notify listeners
     // after settling the accepted launch so they cannot invalidate its fee.
