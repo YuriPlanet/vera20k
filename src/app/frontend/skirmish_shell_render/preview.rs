@@ -564,7 +564,7 @@ pub fn decode_preview_from_map_bytes(bytes: &[u8], source: &str) -> Option<Decod
 }
 
 pub fn decode_preview_from_ini(ini: &IniFile, source: &str) -> Option<DecodedPreview> {
-    match crate::map::preview::decode_preview_image_from_ini(ini) {
+    match crate::map::preview::decode_menu_preview(ini) {
         Ok(preview) => preview,
         Err(err) => {
             log::warn!("Failed to lazily decode map PreviewPack for {source}: {err}");
