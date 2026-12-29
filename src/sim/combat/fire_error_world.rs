@@ -6,8 +6,8 @@
 //! owning row in `fire_error.rs`):
 //! - `deploy_cell_ok` answers true: `CellClass 0x00487C10` is not ported, and
 //!   only U4's dormant DeployToFire reads it.
-//! - `locomotor_can_fire` answers OK: only the Tunnel locomotor, unused in
-//!   retail, refuses.
+//! - `locomotor_can_fire` answers OK: natively only the Tunnel locomotor,
+//!   unused in retail, refuses; Phobos adds a crashing Jumpjet.
 
 use super::combat_weapon::SelectedWeapon;
 use super::fire_error::{
@@ -1508,9 +1508,23 @@ impl FireQuery for WorldQuery<'_, '_> {
     }
 
     /// Every retail locomotor answers Ok; Tunnel's (`0x0072A1C0`) answers
-    /// FIRE_MOVING while its State is set.
+    /// FIRE_MOVING while its State is set. Phobos
+    /// `JumpjetLocomotionClass_Can_Fire` (vtable slot `0x007ECDF4`) answers
+    /// CANT while a Jumpjet falls in its crash state.
     #[inline]
     fn locomotor_can_fire(&mut self) -> FireError {
+        use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_CRASH;
+        if self.subject.rules.phobos()
+            && self
+                .subject
+                .firer
+                .locomotor
+                .as_ref()
+                .and_then(|locomotor| locomotor.jumpjet_runtime())
+                .is_some_and(|flight| flight.phase() == STATE_CRASH)
+        {
+            return FireError::Cant;
+        }
         let digging = self
             .subject
             .firer

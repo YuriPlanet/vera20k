@@ -106,6 +106,12 @@ lesbar.
 ursprüngliche Zielversatz `0x2D00` erhalten bleibt. `JumpjetRotateOnCrash=no`
 gewinnt weiterhin und unterdrückt jede Drehung.
 
+Mit aktivem Phobos misst ein Wrack seine Höhe vom Boden aus und fällt durch ein
+Gebäude so schnell wie im Freien (`0x0054D326`). Das Wrack
+des Originals steigt beim Fallen gegen das Gebäudedach an und sinkt langsam
+hindurch. Ein abstürzender Jumpjet feuert außerdem nicht mehr (`0x007ECDF4`).
+Beides gilt auch für ein intaktes Fahrzeug, das ein Magnetron fallen lässt.
+
 `JumpjetAllowLayerDeviation=no` sperrt einen luftgestützten Jumpjet in die
 Air-Anzeigeeebene. Das Original wechselt zwischen Air und Top, indem es die
 aktuelle Höhe mit `JumpjetHeight=` vergleicht; Phobos übergibt stattdessen

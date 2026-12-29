@@ -98,6 +98,12 @@ value is passed to `LocomotionFacing.SetROT` (which clamps values at 127 and
 shifts the low byte), while the stock `0x2D00` target offset remains. The
 `JumpjetRotateOnCrash=no` gate still wins and suppresses all rotation.
 
+With Phobos on, a wreck measures its height from the ground, so it falls
+through a building as fast as it does in the open (`0x0054D326`). The
+original wreck climbs against the building's top while it falls and sinks
+through it slowly. A crashing Jumpjet also stops firing (`0x007ECDF4`). Both
+also apply to a live vehicle that a Magnetron drops.
+
 `JumpjetAllowLayerDeviation=no` locks an airborne Jumpjet to the Air display
 layer. Stock switches between Air and Top by comparing the current height with
 `JumpjetHeight=`; Phobos passes `INT32_MAX` as the cruise height to

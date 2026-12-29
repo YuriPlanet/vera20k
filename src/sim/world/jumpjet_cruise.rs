@@ -1273,6 +1273,10 @@ pub(in crate::sim::world) fn cruise_process(
 }
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_wreck_tests.rs"]
+mod phobos_wreck_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_cruise_native_tests.rs"]
 mod native_tests;
 

@@ -89,6 +89,11 @@ Phobos 开启且该键为 `no` 时，坠毁会直落，不再发生不可控旋�
 127 并对低字节左移 8），原版 `0x2D00` 目标偏移仍然保留。
 `JumpjetRotateOnCrash=no` 仍然优先，完全禁止旋转。
 
+Phobos 开启时，残骸从地面计算高度，因此落在建筑上方时
+与空地上下落得一样快（`0x0054D326`）。原版残骸会一边下落一边相对建筑顶爬升，缓慢穿过
+建筑。坠毁中的 Jumpjet 也不再开火（`0x007ECDF4`）。被磁电坦克扔下的活车同样
+适用这两点。
+
 `JumpjetAllowLayerDeviation=no` 会把空中的 Jumpjet 锁定在 Air 显示图层。
 原版通过比较当前高度与 `JumpjetHeight=` 在 Air 和 Top 间切换；Phobos 改为
 向 `In_Which_Layer` 传入 `INT32_MAX` 作为巡航高度。已落地的 Jumpjet 仍画在
