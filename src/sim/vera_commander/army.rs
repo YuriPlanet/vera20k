@@ -1408,9 +1408,6 @@ pub(crate) fn think_keeping(
     // Strike aircraft lost since the last think mark where (`AirLessons=`).
     note_strike_losses(view, memory, tuning, state, log);
     state.orders.retain(|id, _| view.unit(*id).is_some());
-    if tuning.next_gen {
-        transports::hold_raid_targets(sim, view, profiles, state, orders);
-    }
     // A queued expansion vehicle gets first pick of unassigned landing
     // craft. A shuttle already boarding an engineer stays with that crew.
     let mut transports: Vec<&Own> = view
@@ -1469,6 +1466,10 @@ pub(crate) fn think_keeping(
     }
     if tuning.kite_air {
         kite::kite_air(sim, tuning.next_gen, view, profiles, state, orders, log);
+    }
+    // Finish urgent evasions before reserving stationary raid shots.
+    if tuning.next_gen {
+        transports::hold_raid_targets(sim, view, profiles, state, orders);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
     // The enemy fire its units go around (`Routes=`).
