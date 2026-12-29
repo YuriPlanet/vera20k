@@ -895,7 +895,12 @@ pub(super) fn select_weapon(
         rules,
         firer,
         obj,
-        &combat_weapon::attacker_facts(firer, entities.mission_at(slot), obj),
+        &combat_weapon::attacker_facts_with_gattling_stage(
+            firer,
+            entities.mission_at(slot),
+            obj,
+            entities.gattling_at(slot).stage(),
+        ),
         target.as_ref(),
         entities,
         terrain_objects,

@@ -784,6 +784,9 @@ mod tests {
             // GameSnapshot serializes this entity through EntityStore's
             // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
+            let gattling = crate::util::sparse::Sparse::from_value(
+                *sim.substrate.entities.gattling(GATE),
+            );
             let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
                 entity,
                 hot,
@@ -792,9 +795,11 @@ mod tests {
                 None,
                 sim.substrate.entities.rocking(GATE),
                 sim.substrate.entities.berserk(GATE),
+                None,
+                &gattling,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

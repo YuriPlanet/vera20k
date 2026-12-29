@@ -370,6 +370,7 @@ impl ActionHeld {
                 super::ModuleSource::Mod => out.extend_from_slice(&[0, 0]),
                 super::ModuleSource::Map => out.extend_from_slice(&[1, 0]),
                 super::ModuleSource::Bot(seat) => out.extend_from_slice(&[2, seat]),
+                super::ModuleSource::ModLayer(layer) => out.extend_from_slice(&[3, layer]),
             }
             out.extend_from_slice(&r.house.to_le_bytes());
             out.extend_from_slice(&r.params.health_floor.to_le_bytes());

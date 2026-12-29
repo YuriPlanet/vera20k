@@ -67,7 +67,12 @@ pub enum SkirmishLeave {
     OpenPlayProfiles,
     /// Select or turn off the local co-pilot from the Skirmish Co-pilot dropdown
     /// (empty string turns it off).
-    SelectCopilot(String),
+    SelectCopilot(CopilotPick),
+}
+
+pub enum CopilotPick {
+    File(String),
+    ToggleAutomation,
 }
 
 /// Sync the Skirmish setup Co-pilot dropdown with installed modules and the active selection.
@@ -80,20 +85,22 @@ pub fn refresh_skirmish_copilots(
         .game_config()
         .map(|cfg| crate::bot_files::list_wasm_files_in_dirs(&cfg.paths.copilots_dirs()))
         .unwrap_or_default();
-    skirmish_shell.set_copilots(copilots, settings.copilot().to_owned());
+    skirmish_shell.set_copilots(
+        copilots,
+        settings.copilot().to_owned(),
+        settings.automation_allowed(),
+    );
 }
 
 /// Apply a Co-pilot pick from the Skirmish setup dropdown, persisting `VERA.INI`,
-/// syncing the active Play Profile and Skirmish menu plan, and automatically
-/// enabling `Allow Automation` for offline Skirmish when an installed co-pilot
-/// module is turned on.
+/// keeping module selection separate from permission to issue orders.
 pub fn select_copilot_from_skirmish(
     window: &crate::app::state::PlatformWindow,
     config: &crate::app::config::Config,
     skirmish_shell: &mut SkirmishShellState,
     process_assets: &mut ProcessAssets,
     settings: &mut RetailOptionsProfile,
-    file: String,
+    pick: CopilotPick,
 ) {
     let settings_dir = config
         .game_config()
@@ -109,7 +116,7 @@ pub fn select_copilot_from_skirmish(
         skirmish_shell,
         process_assets,
         settings,
-        file,
+        pick,
     );
     if settings_dir.is_none() {
         crate::app::persistence::options::persist_options_profile(config, settings);
@@ -128,22 +135,17 @@ fn apply_skirmish_copilot_selection(
     skirmish_shell: &mut SkirmishShellState,
     process_assets: &mut ProcessAssets,
     settings: &mut RetailOptionsProfile,
-    file: String,
+    pick: CopilotPick,
 ) -> Option<String> {
     let before_settings = settings.clone();
     let session = *skirmish_shell.session();
-    let is_installed = !file.is_empty()
-        && installed_copilots
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(&file));
-    settings.choose_copilot(file);
-    if SkirmishShellState::COPILOT_UI_VISIBLE
-        && is_installed
-        && !settings.copilot().is_empty()
-        && !settings.automation_allowed()
-    {
-        settings.set_automation_allowed(true);
-        process_assets.set_automation_allowed(true);
+    match pick {
+        CopilotPick::File(file) => settings.choose_copilot(file),
+        CopilotPick::ToggleAutomation => {
+            let allowed = !settings.automation_allowed();
+            settings.set_automation_allowed(allowed);
+            process_assets.set_automation_allowed(allowed);
+        }
     }
     let automation_changed = settings.automation_allowed() != before_settings.automation_allowed();
     let forked_name = if automation_changed {
@@ -175,7 +177,11 @@ fn apply_skirmish_copilot_selection(
         skirmish_shell,
         settings,
     );
-    skirmish_shell.set_copilots(installed_copilots.to_vec(), settings.copilot().to_owned());
+    skirmish_shell.set_copilots(
+        installed_copilots.to_vec(),
+        settings.copilot().to_owned(),
+        settings.automation_allowed(),
+    );
     forked_name
 }
 
@@ -2402,10 +2408,17 @@ pub fn skirmish_page_pointer(
             platform.window.request_redraw();
             return Some(SkirmishLeave::OpenPlayProfiles);
         }
+        Some(crate::ui::skirmish_shell::MenuPick::ToggleAutomation) => {
+            let _ = skirmish_shell.take_menu_pick();
+            platform.window.request_redraw();
+            return Some(SkirmishLeave::SelectCopilot(CopilotPick::ToggleAutomation));
+        }
         Some(crate::ui::skirmish_shell::MenuPick::CopilotOff) => {
             let _ = skirmish_shell.take_menu_pick();
             platform.window.request_redraw();
-            return Some(SkirmishLeave::SelectCopilot(String::new()));
+            return Some(SkirmishLeave::SelectCopilot(CopilotPick::File(
+                String::new(),
+            )));
         }
         Some(crate::ui::skirmish_shell::MenuPick::Copilot(index)) => {
             let _ = skirmish_shell.take_menu_pick();
@@ -2415,7 +2428,7 @@ pub fn skirmish_page_pointer(
                 .get(index)
                 .map(|&name| name.to_owned())
             {
-                return Some(SkirmishLeave::SelectCopilot(file));
+                return Some(SkirmishLeave::SelectCopilot(CopilotPick::File(file)));
             }
             return None;
         }
@@ -2891,7 +2904,7 @@ mod tests {
     }
 
     #[test]
-    fn selecting_skirmish_copilot_updates_settings_without_surfacing_hidden_ui() {
+    fn selecting_a_copilot_and_granting_automation_are_separate() {
         let dir = crate::assets::asset_manager::test_support::TestDirectory::new(
             "skirmish-copilot-selection",
         );
@@ -2921,24 +2934,20 @@ mod tests {
             &mut skirmish_shell,
             &mut process_assets,
             &mut settings,
-            "autoplay_copilot.wasm".into(),
+            CopilotPick::File("autoplay_copilot.wasm".into()),
         );
         assert_eq!(settings.copilot(), "autoplay_copilot.wasm");
         assert!(
             !settings.automation_allowed(),
-            "Hidden AutomationAllowed must not be silently flipped on while co-pilot UI is hidden"
+            "Picking a module must not grant automated orders"
         );
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
-        assert!(
-            !skirmish_shell.shows_copilot_menu(),
-            "Co-pilot dropdown stays hidden from Skirmish UI"
-        );
+        assert!(skirmish_shell.shows_copilot_menu());
         assert!(skirmish_shell.shows_game_options_button());
         assert!(skirmish_shell.profile_choices().is_empty());
         assert!(forked.is_none());
 
-        // An explicitly configured AutomationAllowed=yes flag is preserved when turning co-pilot off.
-        settings.set_automation_allowed(true);
+        // Only the explicit permission row can turn on automated orders.
         apply_skirmish_copilot_selection(
             Some(dir.path()),
             None,
@@ -2946,10 +2955,36 @@ mod tests {
             &mut skirmish_shell,
             &mut process_assets,
             &mut settings,
-            String::new(),
+            CopilotPick::ToggleAutomation,
+        );
+        assert!(settings.automation_allowed() && skirmish_shell.automation_allowed());
+        // Removing the co-pilot leaves a separately granted permission alone.
+        apply_skirmish_copilot_selection(
+            Some(dir.path()),
+            None,
+            &installed,
+            &mut skirmish_shell,
+            &mut process_assets,
+            &mut settings,
+            CopilotPick::File(String::new()),
         );
         assert!(settings.copilot().is_empty());
         assert!(settings.automation_allowed());
+
+        // Removing the last file must leave a way to revoke the permission.
+        skirmish_shell.set_copilots(Vec::new(), String::new(), settings.automation_allowed());
+        assert!(skirmish_shell.shows_copilot_menu());
+        apply_skirmish_copilot_selection(
+            Some(dir.path()),
+            None,
+            &[],
+            &mut skirmish_shell,
+            &mut process_assets,
+            &mut settings,
+            CopilotPick::ToggleAutomation,
+        );
+        assert!(!settings.automation_allowed());
+        assert!(!skirmish_shell.shows_copilot_menu());
 
         // Missing or invalid filenames must not flip automation on.
         let mut fresh = RetailOptionsProfile::default();
@@ -2961,7 +2996,7 @@ mod tests {
             &mut fresh_shell,
             &mut process_assets,
             &mut fresh,
-            "missing_copilot.wasm".into(),
+            CopilotPick::File("missing_copilot.wasm".into()),
         );
         assert_eq!(fresh.copilot(), "missing_copilot.wasm");
         assert!(!fresh.automation_allowed());
@@ -2973,7 +3008,7 @@ mod tests {
             &mut fresh_shell,
             &mut process_assets,
             &mut fresh,
-            "../bad.wasm".into(),
+            CopilotPick::File("../bad.wasm".into()),
         );
         assert!(fresh.copilot().is_empty());
         assert!(!fresh.automation_allowed());

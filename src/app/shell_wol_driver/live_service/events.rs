@@ -11,6 +11,7 @@ use crate::app::match_protocol::maps::GeneratedMapManifest;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
+use crate::app::shell_network_setup::{NetworkSetupProtocol, start_keeps_room};
 use crate::app::shell_wol::live_service::match_start::StartDataMismatch;
 use crate::app::shell_wol::live_service::requests::{
     canonical_options, local_agreement, local_map_status,
@@ -22,7 +23,7 @@ use crate::app::shell_wol::live_service::{
     LiveService, WATCH_CHAT_MAX_CHARS, WATCH_CHAT_MAX_NAME_CHARS, lobby_names,
     sanitize_watch_chat_text, wire,
 };
-use crate::app::shell_wol::{WolServiceEvent, lobby, quick_match};
+use crate::app::shell_wol::{WolServiceEvent, WolVisit, lobby, quick_match};
 use crate::app::state::PlatformWindow;
 use crate::i18n::tr;
 use crate::rules::room_inis::OfficialRuleset;
@@ -792,7 +793,7 @@ pub(super) fn decide(
             let id = payload["match_id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("missing match"))?;
-            if service.start_confirmed_needs_probes(id)? {
+            if start_needs_probes(service, id)? {
                 crate::app::lan_service::begin_online_latency_probe(
                     match_state.lan_service.as_mut(),
                     &match_state.session,
@@ -810,6 +811,11 @@ pub(super) fn decide(
                 ranked: bool,
             }
             let timing: TimingConfirmed = decode(payload)?;
+            if service.given_up_start() == Some(timing.match_id.as_str()) {
+                let protocol = frontend.network_setup_protocol.as_ref();
+                effects.extend(began_after_giving_up(protocol, service));
+                return Ok(effects);
+            }
             service.validate_timing_confirmed(&timing.match_id)?;
             let grant = decode_relay_grant(&timing.relay, &timing.match_id, service.player_id())?;
             crate::app::lan_service::renew_online_relay(
@@ -840,38 +846,72 @@ pub(super) fn decide(
             }
         }
         "start_rejected" => {
-            if service.take_locally_refused_start() {
-                // Our finish (or a simultaneous peer cancellation) released
-                // this start. Keep the reason this game already showed.
-                return Ok(effects);
-            }
-            let reason = payload["message"].as_str().unwrap_or_default();
-            let names = lobby_names(&payload);
-            log::warn!(
-                "The lobby refused the online start: {reason} {}",
-                names.as_deref().unwrap_or_default()
+            let ended = start_rejected(
+                &mut frontend.wol,
+                frontend.network_setup_protocol.as_ref(),
+                service,
+                &payload,
             );
-            if service.pending().is_none()
-                && crate::app::shell_network_setup::verify(frontend.network_setup_protocol.as_ref())
-                    .is_none()
-                && frontend.network_setup_protocol.is_none()
-            {
-                // This game already failed the start and left the room: only
-                // the lobby's names are new.
-                if let Some(names) = names {
-                    crate::app::shell_wol::add_problem_line(frontend.wol.as_mut(), names);
-                }
-                return Ok(effects);
+            if matches!(ended, Some(Effect::FailStart(_))) {
+                cancel_pending(frontend, match_state, service);
             }
-            let line = tr(service.start_rejected_line(reason));
-            let text = names.map_or_else(|| line.clone(), |names| format!("{line} {names}"));
-            cancel_pending(frontend, match_state, service);
-            effects.push(Effect::FailStart(text));
+            effects.extend(ended);
         }
         "error" => effects.push(Effect::Notice(tr("VERA:OnlineServiceRefused"))),
         _ => {}
     }
     Ok(effects)
+}
+
+/// Every player reached the relay: whether this game has yet to check its
+/// connections to them. Not for a start it gave up, whose `finish` is on its
+/// way.
+fn start_needs_probes(service: &LiveService, id: &str) -> Result<bool> {
+    if service.given_up_start() == Some(id) {
+        return Ok(false);
+    }
+    service.start_confirmed_needs_probes(id)
+}
+
+/// The match of a start this game gave up began before its `finish` arrived.
+/// The room is closed until that match ends, so this game leaves it, unless
+/// its player already has.
+fn began_after_giving_up(
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &LiveService,
+) -> Option<Effect> {
+    let in_room = start_keeps_room(protocol) && !service.leaving();
+    in_room.then(|| Effect::LeaveStart(tr("VERA:StartLatencyCheckFailed")))
+}
+
+/// The lobby ended a start, which fails here with its reason and the names of
+/// the players it waited on. A start this game failed first has its reason
+/// shown already, and only those names are new: they go to the room's chat, or
+/// join the line that waits for the next chat once the room was left.
+fn start_rejected(
+    wol: &mut Option<WolVisit>,
+    protocol: Option<&NetworkSetupProtocol>,
+    service: &mut LiveService,
+    payload: &Value,
+) -> Option<Effect> {
+    let reason = payload["message"].as_str().unwrap_or_default();
+    let names = lobby_names(payload);
+    log::warn!(
+        "The lobby refused the online start: {reason} {}",
+        names.as_deref().unwrap_or_default()
+    );
+    let room_open = protocol.is_some();
+    if service.given_up_start_ended() || !room_open && service.pending().is_none() {
+        let names = names?;
+        if room_open {
+            return Some(Effect::Notice(names));
+        }
+        crate::app::shell_wol::add_problem_line(wol.as_mut(), names);
+        return None;
+    }
+    let line = tr(service.start_rejected_line(reason));
+    let text = names.map_or_else(|| line.clone(), |names| format!("{line} {names}"));
+    Some(Effect::FailStart(text))
 }
 
 /// The room this game was in is gone: its map transfer and any start stop,
@@ -1034,7 +1074,7 @@ fn refused_start(
     service: &LiveService,
     error: anyhow::Error,
 ) -> Result<Vec<Effect>> {
-    if !service.locally_refused_start() {
+    if service.given_up_start().is_none() {
         return Err(error);
     }
     log::warn!("Online match start refused locally: {error:#}");
@@ -1147,7 +1187,286 @@ fn post_in_game_watcher_message(
 
 #[cfg(all(test, tests_app))]
 mod tests {
+    use super::super::{abandon_admission, failed_start, setup_requests};
     use super::*;
+    use crate::app::match_runtime::session::{NetworkReturnContext, SessionMode};
+    use crate::app::shell_network_setup::{
+        NetworkSetupEvent, NetworkSetupRequest, StartPhase, start_phase, verify,
+    };
+    use crate::app::shell_wol::live_service::match_start::bind_relay_roster;
+    use crate::app::shell_wol::live_service::{RELAY_TIMEOUT, http};
+    use crate::net::reliable::{LanConnections, RetryTiming};
+    use crate::net::udp::{LanUdpTransport, UdpBindConfig};
+    use serde_json::json;
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::sync::mpsc::Receiver;
+
+    const MATCH: &str = "11111111-1111-1111-1111-111111111111";
+    const NEXT: &str = "22222222-2222-2222-2222-222222222222";
+
+    /// A hosted room right after its `game_started`: its guests' Random
+    /// colours are drawn, its players' connections are being checked, and this
+    /// game waits for the relay.
+    struct Starting {
+        protocol: Option<NetworkSetupProtocol>,
+        session: MatchSession,
+        service: LiveService,
+        requests: Receiver<http::Request>,
+        since: Instant,
+    }
+
+    impl Starting {
+        fn new(quick_match: bool) -> Self {
+            let names = ["Host", "Alex", "Sam"].map(str::to_owned).to_vec();
+            let mut launch = crate::skirmish_launch::battle_session("WIDE.MAP", &[]);
+            let player = launch.local_player().clone();
+            launch.humans = (0..)
+                .zip(&names)
+                .map(|(row, name)| {
+                    let mut human = player.clone();
+                    human.name = name.clone();
+                    human.raw_slot_index = Some(row);
+                    human.slot.color_random = row != 0;
+                    human
+                })
+                .collect();
+            let mut session = MatchSession::default();
+            session.enter_network(NetworkReturnContext::Wol);
+            session
+                .accept_network_setup(launch, true, Some(7), true)
+                .unwrap();
+            let picked = session.network_setup().unwrap().clone();
+            let mut drawn = picked.clone();
+            for (color, human) in (0..).zip(&mut drawn.humans) {
+                human.slot.color_index = color;
+                human.slot.color_random = false;
+            }
+            session.accept_network_assignments(drawn).unwrap();
+            session.keep_start_draw(picked);
+            bind_relay_roster(&mut session, &names, 9).unwrap();
+
+            let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into();
+            let transport = LanUdpTransport::bind(
+                UdpBindConfig {
+                    primary: local,
+                    alternate: local,
+                },
+                LanConnections::new(Default::default(), RetryTiming::LAN_GUEST_COMPLETED_GLOBAL),
+            )
+            .unwrap();
+            let (mut service, requests, _output) = LiveService::test_detached();
+            let since = Instant::now();
+            service.begin_pending_start(MATCH.into(), "Host".into(), transport, None, since);
+            Self {
+                protocol: Some(NetworkSetupProtocol::verifying_for_test(quick_match, names)),
+                session,
+                service,
+                requests,
+                since,
+            }
+        }
+
+        /// The relay answered every game: they check their connections.
+        fn connect(&mut self) {
+            self.service.acknowledge_pending_relay();
+            self.service.mark_pending_probes_started(self.since);
+        }
+
+        /// This game's own deadline for the start passes, as `poll` handles it.
+        fn time_out(&mut self) -> Vec<Effect> {
+            let now = self.since + self.service.relay_timeout().max(RELAY_TIMEOUT);
+            let line = self.service.expired_admission(now).expect("timed out");
+            let ended = abandon_admission(self.protocol.as_ref(), &mut self.service, line, now);
+            self.end(Some(ended))
+        }
+
+        /// The lobby's `start_rejected`, as [`decide`] handles it.
+        fn reject(&mut self, payload: Value) -> Vec<Effect> {
+            let protocol = self.protocol.as_ref();
+            let ended = start_rejected(&mut None, protocol, &mut self.service, &payload);
+            self.end(ended)
+        }
+
+        fn end(&mut self, ended: Option<Effect>) -> Vec<Effect> {
+            match ended {
+                Some(Effect::FailStart(text)) => {
+                    self.service.take_pending();
+                    failed_start(&mut None, &mut self.protocol, &mut self.session, text)
+                }
+                ended => ended.into_iter().collect(),
+            }
+        }
+
+        /// What this room's setup sends the lobby at the next poll.
+        fn setup_requests(&mut self) -> Vec<NetworkSetupRequest> {
+            setup_requests(self.protocol.as_mut(), SessionMode::Wol, &self.service)
+        }
+
+        /// The `finish` this game sent for the start, which ends it for all.
+        fn finish_sent(&self) -> bool {
+            self.requests.try_iter().any(|request| {
+                matches!(request, http::Request::Command { operation: "finish", payload, .. }
+                    if payload == json!({"match_id": MATCH}))
+            })
+        }
+
+        /// The room takes input again with its guests' colours back on Random,
+        /// which it hears once, and its next start gets under way.
+        fn assert_starts_again(&mut self, names: &[&str]) {
+            let protocol = self.protocol.as_ref();
+            assert!(protocol.is_some_and(NetworkSetupProtocol::editable));
+            assert_eq!(start_phase(protocol), StartPhase::Idle);
+            assert!(verify(protocol).is_none());
+            let launch = self.session.network_setup().unwrap();
+            let random = launch.humans.iter().map(|human| human.slot.color_random);
+            assert!(random.eq((0..names.len()).map(|row| row != 0)));
+            let requests = self.setup_requests();
+            assert_eq!(requests, [NetworkSetupRequest::PublishOptions]);
+            assert!(self.setup_requests().is_empty());
+
+            // The next start is taken up, here to refuse its empty terms.
+            let start = json!({"match_id": NEXT});
+            let admitted = self.service.receive_lobby_start(start, |_, _| Ok(()));
+            assert!(admitted.is_err());
+            assert_eq!(self.service.given_up_start(), Some(NEXT));
+            let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+            bind_relay_roster(&mut self.session, &names, 10).unwrap();
+        }
+    }
+
+    fn says(effects: &[Effect], line: &str) -> bool {
+        matches!(effects, [Effect::Notice(text)] if text == line)
+    }
+
+    fn relay_rejection() -> Value {
+        json!({
+            "message": "A player could not connect to the gameplay relay.",
+            "phrases": [{"key": "StartNotConnected",
+                "values": {"names": {"and": ["Alex", "Sam"]}, "count": 2}}],
+        })
+    }
+
+    const NOT_CONNECTED: &str =
+        "Alex and Sam did not connect to the game server in time, so the game did not start.";
+
+    /// A start that times out here, on the relay or on the connection check,
+    /// used to leave the room and sign the player out.
+    #[test]
+    fn a_start_that_times_out_ends_in_its_room_for_everyone() {
+        for (connected, line) in [
+            (false, "VERA:StartRelayNotReached"),
+            (true, "VERA:StartLatencyCheckFailed"),
+        ] {
+            let mut room = Starting::new(false);
+            if connected {
+                room.connect();
+            }
+            assert!(says(&room.time_out(), &tr(line)), "{line}");
+            assert!(room.finish_sent(), "{line}");
+            // The lobby takes nothing for the room until it has ended the
+            // start. Its echo adds only whom it waited on, and settles that
+            // `finish` before its reply.
+            assert!(room.setup_requests().is_empty(), "{line}");
+            assert!(room.service.admission_blocked());
+            assert!(says(&room.reject(relay_rejection()), NOT_CONNECTED));
+            assert!(!room.service.admission_blocked());
+            assert_eq!(room.service.match_id(), None);
+            room.assert_starts_again(&["Host", "Alex", "Sam"]);
+        }
+    }
+
+    #[test]
+    fn a_start_the_lobby_refuses_says_why_once_in_its_room() {
+        let mut room = Starting::new(false);
+        let line = format!("{} {NOT_CONNECTED}", tr("VERA:StartRelayNotReached"));
+        assert!(says(&room.reject(relay_rejection()), &line));
+        assert!(!room.finish_sent(), "the lobby has ended this start");
+        room.assert_starts_again(&["Host", "Alex", "Sam"]);
+
+        // Another game's refusal names nobody.
+        let mut room = Starting::new(false);
+        let cancelled = room.reject(json!({"message": "A player cancelled the game start."}));
+        assert!(says(&cancelled, &tr("VERA:StartPlayerCancelled")));
+        room.assert_starts_again(&["Host", "Alex", "Sam"]);
+    }
+
+    /// The players after the one who left move up a place in the next start,
+    /// and with it to another relay address.
+    #[test]
+    fn a_player_leaving_a_start_keeps_the_others_in_their_room() {
+        let mut room = Starting::new(false);
+        room.connect();
+        let left = json!({"message": "A player left before the game started."});
+        assert!(says(&room.reject(left), &tr("VERA:StartPlayerLeft")));
+        room.session.remove_network_participant(1).unwrap();
+        room.assert_starts_again(&["Host", "Sam"]);
+    }
+
+    /// With Auto-ready off, the start's final settings had every guest's game
+    /// accept by itself. The one publication after it covers that too.
+    #[test]
+    fn a_failed_start_has_the_guests_accept_by_hand_again() {
+        let mut room = Starting::new(false);
+        room.protocol.as_mut().unwrap().start_sent_as_auto_ready();
+        room.reject(relay_rejection());
+        room.assert_starts_again(&["Host", "Alex", "Sam"]);
+        assert!(!room.protocol.as_mut().unwrap().take_ready_reask());
+    }
+
+    /// The lobby can go on with a start this game has given up before the
+    /// `finish` for it arrives. A room still open is then left, and a player
+    /// who has left it already stays where they are.
+    #[test]
+    fn late_events_of_a_given_up_start_leave_only_a_room_still_open() {
+        let mut room = Starting::new(false);
+        room.time_out();
+        assert!(!start_needs_probes(&room.service, MATCH).unwrap());
+        assert!(start_needs_probes(&room.service, NEXT).is_err());
+
+        let began = |room: &Starting| began_after_giving_up(room.protocol.as_ref(), &room.service);
+        assert!(matches!(began(&room), Some(Effect::LeaveStart(text))
+            if text == tr("VERA:StartLatencyCheckFailed")));
+        room.service.leave_room(room.since);
+        assert!(began(&room).is_none());
+        room.service.clear_cleanup();
+        room.protocol = None;
+        assert!(began(&room).is_none());
+    }
+
+    #[test]
+    fn a_quick_match_still_leaves_a_failed_start() {
+        for rejected in [false, true] {
+            let mut pairing = Starting::new(true);
+            let effects = if rejected {
+                pairing.reject(relay_rejection())
+            } else {
+                pairing.time_out()
+            };
+            assert!(matches!(
+                effects[..],
+                [Effect::SetupIgnored(NetworkSetupEvent::Negotiated {
+                    result: 1
+                })]
+            ));
+            assert!(!pairing.finish_sent());
+            assert!(pairing.setup_requests().is_empty());
+        }
+    }
+
+    /// A match that began without this game cannot be taken back, and its room
+    /// stays closed until it ends. This game is out of both, so it can sign
+    /// out and the others get their room back.
+    #[test]
+    fn a_match_that_began_without_this_game_is_left() {
+        let mut room = Starting::new(false);
+        room.connect();
+        room.service.mark_pending_latencies_reported();
+        room.service.validate_timing_confirmed(MATCH).unwrap();
+        let effects = room.time_out();
+        assert!(matches!(effects.as_slice(), [Effect::LeaveStart(text)]
+            if *text == tr("VERA:StartLatencyCheckFailed")));
+        assert!(room.finish_sent());
+    }
 
     #[test]
     fn incoming_watcher_chat_sanitizes_control_bidi_and_caps_fields() {

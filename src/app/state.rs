@@ -130,6 +130,8 @@ pub(crate) fn reset_scenario_exit_runtime(
         &mut match_state.match_presentation,
     );
     match_state.cheat_panel_mut().reset_for_new_match();
+    // A restart or restored save must not inherit a listener or queued calls.
+    match_state.cheat_rpc = Default::default();
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
         &mut match_state.live_network,

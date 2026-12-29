@@ -26,7 +26,8 @@ pub struct RadiationBeamBirth {
 pub enum BeamHouseColor {
     /// The copied colour stands.
     None,
-    /// Phobos `Beam.IsHouseColor`: the House's laser colour (+0x56FC).
+    /// `Beam.IsHouseColor`: the House's laser colour (+0x56FC), used by
+    /// Phobos and by an Ares Prism support weapon (`BuildingClass_FireLaser`).
     Laser,
     /// Ares `Beam.IsHouseColor`: the House colour (+0x56F9) that
     /// TechnoClass_FireRadBeam1 (Ares.dll 10056010, hook 0x6FD64A) stores.

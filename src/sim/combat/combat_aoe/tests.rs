@@ -896,3 +896,82 @@ fn destroyed_walls_beyond_leave_out_the_cell_area_damage_detached() {
         vec![(16, 16), (17, 16), (16, 17)]
     );
 }
+
+/// `0x00489377..0x004893BA`: the air phase compares the impact Z with the
+/// ground at the impact cell's centre, not under the impact point.
+#[test]
+fn air_phase_floor_is_the_impact_cells_centre_ground() {
+    use crate::sim::movement::ground_pose::query_ground_height;
+
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let (rules, _) = cell_inset_fixture();
+        assert_eq!(rules.ares(), ares);
+        let warhead = rules.warhead("WH").unwrap();
+        let mut terrain = crate::map::resolved_terrain::test_grid(10, 10, test_terrain_cell);
+        // The four plain ramps: half a level at the centre, near zero or a
+        // whole level at the two corners sampled here.
+        for slope in [1, 2, 3, 4] {
+            terrain.cell_mut_for_test(5, 5).unwrap().slope_type = slope;
+            let mut surfaces = Vec::new();
+            for sub in [16, 240] {
+                let impact = |z_leptons| AoEAirImpact {
+                    sub_x: SimFixed::from_num(sub),
+                    sub_y: SimFixed::from_num(sub),
+                    z_leptons,
+                };
+                surfaces.push(
+                    query_ground_height(
+                        &NativeCellQuery::canonical(&terrain),
+                        impact(0).world_point(5, 5),
+                    )
+                    .unwrap(),
+                );
+                for (z_leptons, above) in [(52, false), (53, true)] {
+                    assert_eq!(
+                        impact_is_above_ground(&terrain, 5, 5, impact(z_leptons), warhead, &rules),
+                        above,
+                        "ares={ares} slope={slope} sub={sub} z={z_leptons}"
+                    );
+                }
+            }
+            surfaces.sort_unstable();
+            assert!(
+                surfaces[0] < 52 && surfaces[1] > 53,
+                "{slope}: {surfaces:?}"
+            );
+        }
+    }
+}
+
+/// The deck-or-ground list choice (`0x0048956D`) keeps the exact impact
+/// point, so on a ramp under a bridge the two phases read different floors.
+#[test]
+fn object_list_floor_under_a_bridge_stays_at_the_exact_impact_point() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let (rules, _) = cell_inset_fixture();
+    let warhead = rules.warhead("WH").unwrap();
+    let mut terrain = crate::map::resolved_terrain::test_grid(10, 10, test_terrain_cell);
+    let cell = terrain.cell_mut_for_test(5, 5).unwrap();
+    cell.slope_type = 1;
+    cell.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+    let half_deck = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS / 2;
+    let impact = |sub_x, z_leptons| AoEAirImpact {
+        sub_x: SimFixed::from_num(sub_x),
+        sub_y: CELL_CENTER_LEPTON,
+        z_leptons,
+    };
+    let mut layers = Vec::new();
+    for sub_x in [16, 240] {
+        layers.push(select_object_damage_layer(
+            &terrain,
+            5,
+            5,
+            impact(sub_x, half_deck + 52),
+        ));
+        let above = |z| impact_is_above_ground(&terrain, 5, 5, impact(sub_x, z), warhead, &rules);
+        assert!(!above(52) && above(53));
+    }
+    layers.sort_unstable_by_key(|layer| *layer == ListLayer::Bridge);
+    assert_eq!(layers, [ListLayer::Ground, ListLayer::Bridge]);
+}

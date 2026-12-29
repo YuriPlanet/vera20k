@@ -188,19 +188,22 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
         for _ in 0..41 {
             entity_hot.mission_mut_for_test().count_ai_visit();
         }
-        entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-            TubeId(0),
-            1,
-            DriveCoord {
-                x: 384,
-                y: 128,
-                z: 17,
-            },
-        )));
         let entity_id = entity.stable_id();
         sim.substrate
             .entities
             .insert_with_hot_for_test(entity, entity_hot);
+        sim.substrate.entities.set_low_bridge_tube_state(
+            entity_id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                1,
+                DriveCoord {
+                    x: 384,
+                    y: 128,
+                    z: 17,
+                },
+            )),
+        );
         let entity_status = sim
             .substrate
             .entities
@@ -289,7 +292,10 @@ fn gsi_04_15_active_tube_leaf_preempts_unit_and_infantry_mission_host() {
                 "{category:?}"
             );
             assert_eq!(hot.mission().queued(), MissionId::NONE, "{category:?}");
-            assert!(entity.low_bridge_tube_state().is_none(), "{category:?}");
+            assert!(
+                sim.substrate.entities.low_bridge_tube_state(1).is_none(),
+                "{category:?}"
+            );
             assert!(status.cell_marked(), "{category:?}");
             assert!(
                 sim.substrate
@@ -579,16 +585,19 @@ fn unit_in_tunnel_tube_runs_death_countdown_before_tube_step() {
         true,
     );
     unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        1,
-        DriveCoord {
-            x: 384,
-            y: 128,
-            z: 17,
-        },
-    )));
     sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate.entities.set_low_bridge_tube_state(
+        1,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            1,
+            DriveCoord {
+                x: 384,
+                y: 128,
+                z: 17,
+            },
+        )),
+    );
     sim.substrate
         .entities
         .status_mut_for_test(1)
@@ -651,16 +660,19 @@ fn unit_in_tunnel_tube_frozen_by_temporal_warp_does_not_step_tube() {
     );
     unit.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Teleport));
     unit.seldom.warp_in_extra_delay.keep_until(3);
-    unit.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        1,
-        DriveCoord {
-            x: 384,
-            y: 128,
-            z: 17,
-        },
-    )));
     sim.substrate.entities.insert_with_hot_for_test(unit, hot);
+    sim.substrate.entities.set_low_bridge_tube_state(
+        1,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(0),
+            1,
+            DriveCoord {
+                x: 384,
+                y: 128,
+                z: 17,
+            },
+        )),
+    );
     sim.substrate
         .entities
         .status_mut_for_test(1)
@@ -673,12 +685,7 @@ fn unit_in_tunnel_tube_frozen_by_temporal_warp_does_not_step_tube() {
     sim.advance_tick(&[], Some(&rules), Some(&path), None, 67);
 
     assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .low_bridge_tube_state()
-            .is_some(),
+        sim.substrate.entities.low_bridge_tube_state(1).is_some(),
         "temporally frozen unit inside a tunnel tube must not exit the tube while frozen"
     );
     assert!(

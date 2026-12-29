@@ -793,7 +793,7 @@ fn released_transit_reaches_one_exit_and_saves_again() {
 fn check_released_transit() {
     let check_exit = |sim: &Simulation| {
         let unit = sim.entities().get(1).expect("saved APC");
-        assert!(unit.active_tube().is_none());
+        assert!(sim.entities().active_tube(1).is_none());
         assert_eq!((unit.position.rx(), unit.position.ry()), (2, 0));
         let exit = sim.occupancy().get(2, 0).expect("APC occupies the exit");
         assert_eq!(
@@ -807,27 +807,12 @@ fn check_released_transit() {
         TUNNEL_FIXTURE,
         0xFD30_A463,
         |runtime| {
-            assert!(
-                runtime
-                    .simulation
-                    .entities()
-                    .get(1)
-                    .unwrap()
-                    .active_tube()
-                    .is_some()
-            );
+            assert!(runtime.simulation.entities().active_tube(1).is_some());
             keep_fixture_apcs_alive(&mut runtime.simulation);
             for _ in 0..400 {
                 let commands = runtime.simulation.take_due_commands();
                 runtime.advance_frame_for_tooling(&commands, 67).unwrap();
-                if runtime
-                    .simulation
-                    .entities()
-                    .get(1)
-                    .unwrap()
-                    .active_tube()
-                    .is_none()
-                {
+                if runtime.simulation.entities().active_tube(1).is_none() {
                     check_exit(&runtime.simulation);
                     return;
                 }

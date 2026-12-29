@@ -308,7 +308,7 @@ fn local_prerequisite_loss_publishes_one_raw_cancellation_stream() {
     use crate::net::lockstep::NetworkSendPolicy;
     use crate::net::reliable::{Delivery, LanConnectionConfig, LanConnections, RetryTiming};
     use crate::net::udp::{LanUdpTransport, UdpBindConfig};
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddr};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     // The production App injects frame_pacer::wall_clock_bucket. Core cannot
@@ -327,8 +327,8 @@ fn local_prerequisite_loss_publishes_one_raw_cancellation_stream() {
         let mut wires: [LanUdpTransport; 2] = std::array::from_fn(|_| {
             LanUdpTransport::bind(
                 UdpBindConfig {
-                    primary: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-                    alternate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+                    primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                    alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
                 },
                 LanConnections::new(
                     LanConnectionConfig::default(),

@@ -1342,6 +1342,15 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
     // Earlier maps have no explicit spans, per-deck occupants or section damage.
     Writer {
         layout: 0xA1E9_AC75,
@@ -1360,6 +1369,12 @@ const HISTORY: &[Writer] = &[
             Variant("Command", "MoveToDeck"),
             Variant("NavTargetRef", "Deck"),
         ],
+    },
+    // Merge stacked Multi-Mod state and multilevel high bridges.
+    Writer {
+        layout: 0xCB16_8B2F,
+        after: &[0xEC49_47C1, 0xB09A_885D],
+        adds: &[],
     },
 ];
 

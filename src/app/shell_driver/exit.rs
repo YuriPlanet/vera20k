@@ -359,7 +359,7 @@ impl ShellExitThen {
             ),
             Self::CloseGetMods => {
                 state.frontend.mods.library_mut().close();
-                crate::app::shell_mods::open_mods_page(
+                crate::app::shell_mods::open_mods_page_for(
                     state.config.game_config(),
                     &state.renderer.gpu,
                     &mut state.frontend.chrome,
@@ -367,6 +367,7 @@ impl ShellExitThen {
                     &mut state.frontend.mods,
                     &mut state.dialogs,
                     &state.shell_layout,
+                    state.settings.effective_multi_mod_mode(),
                 );
             }
             Self::CloseReplays => {

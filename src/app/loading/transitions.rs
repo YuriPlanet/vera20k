@@ -1859,7 +1859,7 @@ mod game_speed_tests {
     /// through each active human player and back to Observer Mode.
     #[test]
     fn install_watcher_starts_in_observer_mode_and_tab_cycles_players_and_back() {
-        use std::net::{Ipv4Addr, SocketAddrV4};
+        use std::net::{Ipv4Addr, SocketAddr};
         use std::num::NonZeroU32;
         use winit::dpi::PhysicalSize;
         use winit::keyboard::KeyCode;
@@ -1905,10 +1905,10 @@ mod game_speed_tests {
             .accept_network_setup(launch, false, Some(7), false)
             .unwrap();
         session
-            .admit_local_network_watcher(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 30_011))
+            .admit_local_network_watcher(SocketAddr::from((Ipv4Addr::LOCALHOST, 30_011)))
             .unwrap();
 
-        let bind = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: bind,
@@ -1986,6 +1986,7 @@ mod game_speed_tests {
             scenario_elapsed_clock: Default::default(),
             ui_modules: None,
             cheat_panel: Default::default(),
+            cheat_rpc: Default::default(),
         };
         let shell_rules = ShellRules::new(None);
         let mut sfx_player = None;

@@ -4,7 +4,7 @@
 //! It never changes a participant, simulation state, reliability or relay auth.
 
 use std::io;
-use std::net::{SocketAddr, SocketAddrV4, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -57,10 +57,10 @@ pub struct Corruption {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Notice {
     Ready {
-        host_proxy: SocketAddrV4,
-        guest_proxy: SocketAddrV4,
-        host: SocketAddrV4,
-        guest: SocketAddrV4,
+        host_proxy: SocketAddr,
+        guest_proxy: SocketAddr,
+        host: SocketAddr,
+        guest: SocketAddr,
     },
     Armed {
         scope: String,
@@ -69,10 +69,10 @@ pub enum Notice {
     Corrupted {
         #[serde(flatten)]
         packet: Corruption,
-        source: SocketAddrV4,
-        received_at: SocketAddrV4,
-        forwarded_from: SocketAddrV4,
-        destination: SocketAddrV4,
+        source: SocketAddr,
+        received_at: SocketAddr,
+        forwarded_from: SocketAddr,
+        destination: SocketAddr,
     },
     Stopped {
         corrupted_directions: usize,
@@ -211,10 +211,10 @@ impl PacketFault {
 /// to GuestP2. Forwarding must leave the opposite socket so snapshot/ACK source
 /// checks see the same distinct identities throughout setup and gameplay.
 pub struct Config {
-    pub host_proxy: SocketAddrV4,
-    pub guest_proxy: SocketAddrV4,
-    pub host: SocketAddrV4,
-    pub guest: SocketAddrV4,
+    pub host_proxy: SocketAddr,
+    pub guest_proxy: SocketAddr,
+    pub host: SocketAddr,
+    pub guest: SocketAddr,
     pub timeout: Duration,
 }
 impl Config {
@@ -224,13 +224,17 @@ impl Config {
             if endpoint.port() == 0
                 || endpoint.ip().is_unspecified()
                 || endpoint.ip().is_multicast()
-                || endpoint.ip().is_broadcast()
+                || super::udp::is_broadcast_address(*endpoint)
                 || endpoints[..index].contains(endpoint)
             {
                 return Err(invalid(
                     "proxy needs four distinct explicit unicast endpoints",
                 ));
             }
+        }
+        let ipv6 = endpoints[0].is_ipv6();
+        if endpoints.iter().any(|endpoint| endpoint.is_ipv6() != ipv6) {
+            return Err(invalid("proxy endpoints must share one address family"));
         }
         if self.timeout.is_zero() || self.timeout > Duration::from_secs(3600) {
             return Err(invalid("proxy lifetime is invalid"));
@@ -314,7 +318,7 @@ fn run_sockets(
                     Err(error) => return Err(error),
                 };
                 received_any = true;
-                if source != SocketAddr::V4(expected) {
+                if source != expected {
                     rejected_sources += 1;
                     continue;
                 }
@@ -361,7 +365,7 @@ mod tests {
     use crate::sim::command_queue::MultiplayerChecksumHistory;
     use std::net::Ipv4Addr;
 
-    fn transport(peer: SocketAddrV4, scope: SessionScope) -> LanUdpTransport {
+    fn transport(peer: SocketAddr, scope: SessionScope) -> LanUdpTransport {
         let mut connections = LanConnections::new(
             LanConnectionConfig::default(),
             RetryTiming {
@@ -371,7 +375,7 @@ mod tests {
             },
         );
         connections.add_peer(2, peer).unwrap();
-        let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let endpoint = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let mut transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: endpoint,
@@ -384,10 +388,7 @@ mod tests {
         transport
     }
     fn real_packet(proxy: &UdpSocket, scope: SessionScope) -> (LanUdpTransport, Vec<u8>) {
-        let proxy_address = match proxy.local_addr().unwrap() {
-            SocketAddr::V4(value) => value,
-            _ => unreachable!(),
-        };
+        let proxy_address = proxy.local_addr().unwrap();
         let mut sender = transport(proxy_address, scope);
         let header = FrameInfo {
             house_id: 2,
@@ -451,10 +452,7 @@ mod tests {
             &original[HEADER_START..HEADER_START + 7]
         );
         assert_eq!(&packet[HEADER_START + 11..], &original[HEADER_START + 11..]);
-        let proxy_address = match proxy.local_addr().unwrap() {
-            SocketAddr::V4(value) => value,
-            _ => unreachable!(),
-        };
+        let proxy_address = proxy.local_addr().unwrap();
         let mut receiver = transport(proxy_address, scope);
         proxy
             .send_to(&packet, receiver.primary_addr().unwrap())
@@ -514,10 +512,7 @@ mod tests {
                 .unwrap();
             socket
         };
-        let address = |socket: &UdpSocket| match socket.local_addr().unwrap() {
-            SocketAddr::V4(value) => value,
-            _ => unreachable!(),
-        };
+        let address = |socket: &UdpSocket| socket.local_addr().unwrap();
         let host = bind();
         let guest = bind();
         let host_identity = bind();
@@ -550,7 +545,7 @@ mod tests {
         let (length, source) = guest.recv_from(&mut bytes).unwrap();
         assert_eq!(
             (&bytes[..length], source),
-            (b"global setup".as_slice(), SocketAddr::V4(host_proxy))
+            (b"global setup".as_slice(), host_proxy)
         );
         guest.send_to(b"loading/private ACK", host_proxy).unwrap();
         let (length, source) = host.recv_from(&mut bytes).unwrap();
@@ -558,7 +553,7 @@ mod tests {
             (&bytes[..length], source),
             (
                 b"loading/private ACK".as_slice(),
-                SocketAddr::V4(guest_proxy)
+                guest_proxy
             )
         );
         // Each admitted actual tuple is still invalid on the other identity.
@@ -567,14 +562,14 @@ mod tests {
         let (length, source) = host.recv_from(&mut bytes).unwrap();
         assert_eq!(
             (&bytes[..length], source),
-            (b"guest barrier".as_slice(), SocketAddr::V4(guest_proxy))
+            (b"guest barrier".as_slice(), guest_proxy)
         );
         guest.send_to(b"wrong guest tuple", guest_proxy).unwrap();
         host.send_to(b"host barrier", guest_proxy).unwrap();
         let (length, source) = guest.recv_from(&mut bytes).unwrap();
         assert_eq!(
             (&bytes[..length], source),
-            (b"host barrier".as_slice(), SocketAddr::V4(host_proxy))
+            (b"host barrier".as_slice(), host_proxy)
         );
         send.send(Control::Stop).unwrap();
         process.join().unwrap().unwrap();
@@ -586,5 +581,27 @@ mod tests {
                 corrupted_directions: 0
             }
         ));
+    }
+
+    #[test]
+    fn config_rejects_mixed_address_families() {
+        let v4 = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let v6 = |port| SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+        let mixed = Config {
+            host_proxy: v4(41_000),
+            guest_proxy: v4(41_001),
+            host: v6(41_002),
+            guest: v4(41_003),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(mixed.validate().is_err());
+        let all_v6 = Config {
+            host_proxy: v6(41_000),
+            guest_proxy: v6(41_001),
+            host: v6(41_002),
+            guest: v6(41_003),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(all_v6.validate().is_ok());
     }
 }

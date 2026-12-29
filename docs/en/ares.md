@@ -271,8 +271,8 @@ Supported extensions:
   follow in parts 2 to 4, and part 5 is the DropPod launch with its AI target.
 - [Prism forwarding](ares-prism-forwarding.md): `PrismForwarding.*` networks
   with support weapons, chain and network limits, damage bonus, charge delay,
-  allied feeds and support breaking. Radiation-beam and electric-bolt support
-  visuals remain outside this chain.
+  allied feeds and support breaking, including laser, radiation-beam and
+  electric-bolt support visuals.
 - [Trigger events and actions](ares-triggers.md): events 62..88 with
   TechTypeExists and the Player@X lookups, their damage, kill, spotlight,
   abduction and superweapon raise sites, and actions 98 and 146..149.

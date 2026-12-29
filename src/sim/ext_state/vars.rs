@@ -110,6 +110,12 @@ impl VarStore {
         self.decls.get(index).map(|(_, decl)| decl)
     }
 
+    /// The module that declared `var`.
+    pub fn declared_by(&self, var: i32) -> Option<ModuleSource> {
+        let index = usize::try_from(var.checked_sub(FIRST_DECLARED_VAR)?).ok()?;
+        self.decls.get(index).map(|(source, _)| *source)
+    }
+
     /// `lookup(Variable, name)` for a module of origin `own`: the `mod.` and
     /// `map.` prefixes address that origin's variables.
     pub fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {
@@ -130,10 +136,27 @@ impl VarStore {
             (_, Some(rest)) => (ModuleSource::Map, rest),
             _ => (own?, name),
         };
-        let index = self
-            .decls
-            .iter()
-            .position(|(source, decl)| *source == origin && decl.name.eq_ignore_ascii_case(name))?;
+        let index = if origin == ModuleSource::Mod {
+            // A mod module (layer 0 or stacked ModLayer(k)) always resolves its
+            // own declaration first; otherwise search all mod layers in reverse
+            // load order so later mods win and engine callers
+            // (`lookup(ModuleSource::Mod, ...)`) find variables at any layer.
+            own.filter(|s| s.is_mod())
+                .and_then(|exact| {
+                    self.decls.iter().position(|(source, decl)| {
+                        *source == exact && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })
+                .or_else(|| {
+                    self.decls.iter().rposition(|(source, decl)| {
+                        source.is_mod() && decl.name.eq_ignore_ascii_case(name)
+                    })
+                })?
+        } else {
+            self.decls.iter().position(|(source, decl)| {
+                *source == origin && decl.name.eq_ignore_ascii_case(name)
+            })?
+        };
         i32::try_from(index).ok()?.checked_add(FIRST_DECLARED_VAR)
     }
 

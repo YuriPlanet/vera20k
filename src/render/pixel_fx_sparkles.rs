@@ -13,7 +13,7 @@
 //!   No writes to sim. No coupling to GPU types beyond SpriteInstance.
 
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
-use crate::map::terrain::iso_to_screen;
+use crate::map::terrain::{HEIGHT_STEP, iso_to_screen, screen_to_iso};
 use crate::render::batch::SpriteInstance;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::OccupancyGrid;
@@ -264,13 +264,13 @@ pub struct SparkleInput<'a> {
 ///   - "surface lock succeeds" — wgpu doesn't lock surfaces; always succeeds.
 ///   - "viewport clip" — handled by depth/scissor, not a per-cell check.
 ///
-/// A qualifying cell supplies both the terrain height and the pulse parameters.
+/// A qualifying cell supplies its height and whether the pulse is for ore.
 fn gate_cell(
     rx: u16,
     ry: u16,
     input: &SparkleInput<'_>,
     cells: &NativeCellQuery<'_>,
-) -> Option<(u8, &'static SparkleParams)> {
+) -> Option<(u8, bool)> {
     let cell = input.resolved_terrain.draw_attributes(rx, ry)?;
     let has_ore = ore_value_nonzero(rx, ry, input);
     // L17: `CMP dword ptr [ESI + 0xEC], 0x2` @ 0x006D7A6C, the cell's
@@ -303,8 +303,7 @@ fn gate_cell(
         return None; // L20: bridge-deck cells skipped
     }
 
-    let params: &'static SparkleParams = if has_ore { &ORE } else { &WATER };
-    Some((cell.level, params))
+    Some((cell.level, has_ore))
 }
 
 /// Lookup the cell's tiberium-ore flag via the overlay grid + registry.
@@ -335,7 +334,8 @@ fn compute_sparkle_for_cell(
     cells: &NativeCellQuery<'_>,
     fx: &mut PixelFxCells,
 ) -> Option<SpriteInstance> {
-    let (level, params) = gate_cell(rx, ry, input, cells)?;
+    let (level, has_ore) = gate_cell(rx, ry, input, cells)?;
+    let params = if has_ore { &ORE } else { &WATER };
     let PixelFxCells {
         cells: fx_cells,
         rand,
@@ -374,6 +374,24 @@ fn compute_sparkle_for_cell(
         return None;
     }
     sparkle.update_color(delta_ms);
+
+    // A water pulse samples a rectangle, so it can land across the
+    // diamond on adjacent ice. Clip at the pixel centre after advancing
+    // the pulse to keep the timing of other water and ore unchanged.
+    let terrain = input.resolved_terrain;
+    if !has_ore
+        && terrain.uses_bundled_ice()
+        && let Some(tiles) = terrain.ice_tiles()
+    {
+        let (tx, ty) = screen_to_iso(x + 0.5, y + 0.5 + f32::from(level as i8) * HEIGHT_STEP);
+        if terrain
+            .draw_attributes(tx.round() as u16, ty.round() as u16)
+            .is_some_and(|cell| tiles.has_ice_cover(cell.final_tile_index))
+        {
+            return None;
+        }
+    }
+
     let channel = |value: i32| value.clamp(0, 255) as f32 / 255.0;
 
     // Emit (L12: 1×1 size; L28: alpha=1.0 opaque).

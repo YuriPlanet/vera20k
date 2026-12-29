@@ -11,6 +11,9 @@ type Point = (u16, u16);
 const RAMP_TURN: f32 = 2.0;
 const CHANGE_LANE: f32 = 16.0;
 const AGAINST_FLOW: f32 = 8.0;
+// Leaving the lane and coming back costs less than waiting for a parked
+// friend, which may refuse to make room for a driver it faces.
+const PARKED_AHEAD: f32 = 2.0 * CHANGE_LANE;
 const LOOK_PAST_RAMP: u16 = 8;
 
 #[derive(Clone, Copy)]
@@ -295,7 +298,7 @@ impl Span {
             && (self.center.saturating_sub(1)..=self.center.saturating_add(1))
                 .any(|lane| lane != b && self.clear_lane(row, lane, &parked))
         {
-            extra += 2.0 * CHANGE_LANE;
+            extra += PARKED_AHEAD;
         }
         if self.opposing && next {
             let side = (i32::from(b) - i32::from(self.center))
@@ -356,7 +359,13 @@ impl<'a, E: SearchFootEntry + ?Sized> Guide<'a, E> {
         let Some(span) = self.span else {
             return 0.0;
         };
-        let turn = span.penalty(from, to, on, next, |p| self.entry.parked_on_deck(p, level));
+        let turn = span.penalty(from, to, on, next, |p| {
+            if span.authored.is_some() {
+                self.entry.parked_on_deck(p, level)
+            } else {
+                self.entry.corridor_parked(p, MovementLayer::Bridge)
+            }
+        });
         // Just past a ramp, a retry around a moving neighbour can
         // otherwise send the driver back across the entire bridge.
         // Price re-entry away from a nearby goal like a marked,

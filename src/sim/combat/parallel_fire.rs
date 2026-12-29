@@ -1706,7 +1706,12 @@ impl<'a> Shot<'a> {
             view.rules,
             entity,
             obj,
-            &combat_weapon::attacker_facts(entity, mission, obj),
+            &combat_weapon::attacker_facts_with_gattling_stage(
+                entity,
+                mission,
+                obj,
+                world.entities.gattling_at(slot).stage(),
+            ),
             Some(&target),
             victim.actor_type(),
             world.entities,
@@ -3976,14 +3981,21 @@ mod tests {
                 })
                 .collect();
             for (n, &tank) in tanks.iter().enumerate() {
-                let entity = sim.substrate.entities.get_mut(tank).expect("a stored tank");
-                *entity.gattling_mut() = crate::sim::combat::gattling::GattlingState::from_fields(
-                    (n % 3) as i32,
-                    6,
-                    n % 2 == 0,
+                sim.substrate.entities.set_gattling(
+                    tank,
+                    crate::sim::combat::gattling::GattlingState::from_fields(
+                        (n % 3) as i32,
+                        6,
+                        n % 2 == 0,
+                    ),
                 );
                 if n % 2 == 1 {
-                    entity.veterancy.set_elite();
+                    sim.substrate
+                        .entities
+                        .get_mut(tank)
+                        .expect("a stored tank")
+                        .veterancy
+                        .set_elite();
                 }
             }
             let mut frames = Vec::new();
@@ -4017,7 +4029,10 @@ mod tests {
                     .map(|&tank| {
                         format!(
                             "{:?} {:?}",
-                            sim.substrate.entities.get(tank).map(|entity| *entity.gattling()),
+                            sim.substrate
+                                .entities
+                                .contains(tank)
+                                .then(|| *sim.substrate.entities.gattling(tank)),
                             sim.substrate.entities.turret_anim_frame(tank)
                         )
                     })

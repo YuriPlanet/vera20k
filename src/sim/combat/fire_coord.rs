@@ -800,7 +800,11 @@ fn fire_coordinate_base<'r>(
         ) {
             return None;
         }
-        let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
+        // GetFLH6F3B6C tests only for a locomotor, not for a voxel, so a sprite
+        // vehicle's offset follows the slope too. Its half sizes stay the zeros
+        // the type constructor writes (`0x00710C4E..0x00710C60`): only a loaded
+        // VXL replaces them (`0x007160BE..0x0071611D`).
+        let half_sizes = (rules.object_voxel_half_sizes(&obj.id)).unwrap_or_default();
         let angles = rocking_angles;
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
@@ -2910,6 +2914,10 @@ mod building_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_coord_hover_tests.rs"]
 mod hover_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_sprite_tests.rs"]
+mod sprite_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod control_link_port_tests {

@@ -252,6 +252,9 @@ pub(super) fn crush_pursuit_coordinate(
     {
         return predicted;
     }
+    let victim_in_tube = target
+        .object_id()
+        .is_some_and(|id| entities.active_tube(id).is_some());
     let Some((victim, victim_status)) = target
         .object_id()
         .and_then(|id| entities.get_with_status(id))
@@ -262,7 +265,7 @@ pub(super) fn crush_pursuit_coordinate(
         && victim_status.is_active()
         && !victim_status.in_limbo()
         && !victim.is_falling_down()
-        && victim.active_tube().is_none()
+        && !victim_in_tube
         && victim_status.on_bridge() == mover_core.status().on_bridge()
         && victim.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk
