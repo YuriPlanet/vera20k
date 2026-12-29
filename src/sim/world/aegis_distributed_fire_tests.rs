@@ -110,6 +110,7 @@ impl GuardScene {
                 crate::sim::occupancy::cell_list_layer_for_entity(
                     actor,
                     actor_status,
+                    sim.substrate.entities.is_falling_down(id),
                     sim.map.resolved_terrain.as_ref()
                 ),
                 None,

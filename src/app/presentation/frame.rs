@@ -334,7 +334,7 @@ impl ObjectDetails {
         if let Some(id) = entity.deploy_anim() {
             details.deployment = Some(id);
         }
-        if let Some(id) = entity.parachute_animation() {
+        if let Some(id) = sim.entities().parachute_animation(entity.stable_id()) {
             details.parachute = Some(id);
         }
         if let Some(id) = entity.seldom.radio_contacts.slot(0)
@@ -447,12 +447,13 @@ impl Answers {
         mission: crate::sim::mission::MissionCom,
         unit_death_counter: crate::sim::animation::UnitDeathCounter,
         stage: crate::sim::StageClass,
+        falling: bool,
     ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
-            is_falling_down: entity.is_falling_down(),
+            is_falling_down: falling,
             is_warped_out: status.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
             stage: stage.value(),
@@ -866,6 +867,7 @@ impl ObjectRecord {
             hot.mission(),
             hot.unit_death_counter(),
             hot.stage(),
+            at.sim.entities().is_falling_down(entity.stable_id()),
         );
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.

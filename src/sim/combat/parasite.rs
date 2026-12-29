@@ -729,9 +729,7 @@ fn plan_expiry(
             rules,
         )
     {
-        if let Some(eater) = substrate.entities.get_mut(owner) {
-            eater.begin_bomb_fall();
-        }
+        substrate.entities.begin_bomb_fall(owner);
         coords = Some(drop);
     }
     Some(ReleasePlan::Unlimbo(ReleasePlace {

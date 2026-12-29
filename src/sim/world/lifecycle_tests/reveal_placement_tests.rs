@@ -248,7 +248,7 @@ fn grounded_reveal_keeps_headless_inputs_and_the_drop_z() {
     ));
     let entity = sim.substrate.entities.get(2).unwrap();
     assert_eq!(entity.position.exact_z_leptons(), Some(1200));
-    assert!(entity.is_falling_down());
+    assert!(sim.substrate.entities.is_falling_down(2));
 }
 
 #[test]

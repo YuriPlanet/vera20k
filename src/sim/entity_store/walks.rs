@@ -109,6 +109,19 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
         self.store.low_bridge_tube_state_at(self.slot)
     }
+
+    /// The object's fall state, from the fall column.
+    #[inline]
+    pub fn fall(&self) -> &crate::sim::object_fall::ObjectFallState {
+        self.store.fall_at(self.slot)
+    }
+
+    /// Every Anim the object holds: the fall column's parachute
+    /// identity plus the entity's other held Anims.
+    #[inline]
+    pub fn held_anims(&self) -> Vec<u64> {
+        self.store.held_anims_at(self.slot)
+    }
 }
 
 impl EntityStore {

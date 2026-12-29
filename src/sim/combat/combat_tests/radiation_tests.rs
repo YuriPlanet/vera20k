@@ -255,9 +255,8 @@ fn radiation_skips_only_objects_in_the_air() {
     // Seed the descent so the actual radiation queries see 208 and 207;
     // a third object crosses the threshold during that same Object AI.
     for (id, height) in [(high, 211), (low, 210), (crossing, 208)] {
-        let paratrooper = sim.substrate.entities.get_mut(id).unwrap();
-        paratrooper.begin_parachute_fall(height);
-        paratrooper.set_fall_rate_for_test(-3);
+        sim.substrate.entities.begin_parachute_fall(id, height);
+        sim.substrate.entities.set_fall_rate_for_test(id, -3);
     }
     sim.substrate.entities.get_mut(hover).unwrap().locomotor =
         Some(LocomotorState::for_test_kind(LocomotorKind::Hover));

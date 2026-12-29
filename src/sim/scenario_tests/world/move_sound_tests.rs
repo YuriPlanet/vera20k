@@ -86,11 +86,14 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
         rules.object("SQD").unwrap(),
         0,
     ));
-    actor.set_falling_down_for_test(input["falling"].as_u64().unwrap_or(0) != 0);
     actor
         .crash
         .set_crashing_for_test(input["crashing"].as_u64().unwrap_or(0) != 0);
     sim.test_parts_mut().substrate.entities.insert(actor);
+    sim.test_parts_mut()
+        .substrate
+        .entities
+        .set_falling_for_test(id, input["falling"].as_u64().unwrap_or(0) != 0);
     let status = sim
         .test_parts_mut()
         .substrate

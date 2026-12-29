@@ -335,6 +335,7 @@ impl ExpiryListeners {
                         id,
                         expired,
                         spawn_managers,
+                        entities.parachute_animation_at(slot),
                     )
                 }) {
                     reached.push((id, ObjectKind::Entity));
@@ -346,6 +347,7 @@ impl ExpiryListeners {
                                 entities.attack_target_at(slot),
                                 id,
                                 spawn_managers,
+                                entities.parachute_animation_at(slot),
                                 |name| names.push(name),
                             )
                         })
@@ -466,6 +468,7 @@ impl ExpiryListeners {
                     entities.attack_target_at(slot),
                     id,
                     spawn_managers,
+                    entities.parachute_animation_at(slot),
                     |name| names.push(name),
                 )
             })

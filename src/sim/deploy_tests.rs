@@ -572,7 +572,6 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
                 before["idle_timer"][1].as_i64().unwrap() as u32,
             ));
     }
-    actor.set_falling_down_for_test(input["falling"].as_i64().unwrap_or(0) != 0);
     actor
         .mission_leaf
         .set_infantry_doing_verified(before["doing"].as_i64().unwrap() as i32)
@@ -609,6 +608,9 @@ pub(crate) fn native_deploy_fixture(row: &serde_json::Value) -> (Simulation, Rul
             .navigation
             .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(11, 10)));
     }
+    sim.substrate
+        .entities
+        .set_falling_for_test(id, input["falling"].as_i64().unwrap_or(0) != 0);
     if before["target"].as_i64().unwrap_or(0) != 0 {
         sim.substrate
             .entities

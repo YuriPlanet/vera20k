@@ -225,7 +225,6 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
     actor.position.put_location(coordinate(&before["position"]));
     hot.status_mut()
         .set_on_bridge_for_test(input["bridge"] != 0);
-    actor.set_falling_down_for_test(input["falling"].as_i64().unwrap_or(0) != 0);
     actor
         .infantry
         .as_mut()
@@ -289,6 +288,9 @@ fn supplied_fixture(row: &Value) -> (Simulation, RuleSet, u64) {
         sim.substrate.entities.insert(supplied_target);
         *sim.substrate.entities.status_mut_for_test(2).unwrap() = actor_status;
     }
+    sim.substrate
+        .entities
+        .set_falling_for_test(id, input["falling"].as_i64().unwrap_or(0) != 0);
     sim.substrate
         .entities
         .rearm_timer_mut_for_test(id)

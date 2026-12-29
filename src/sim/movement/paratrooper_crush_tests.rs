@@ -95,7 +95,7 @@ fn drop() -> Option<(RuleSet, Simulation, u64, u64, (u16, u16))> {
                 sim.interner.resolve(e.type_ref()) == "E1"
                     && e.owner() == owner
                     && !status.in_limbo()
-                    && e.is_falling_down()
+                    && sim.substrate.entities.is_falling_down(e.stable_id())
             })
             .map(|(e, _)| (e.stable_id(), (e.position.rx(), e.position.ry())));
         if dropped.is_some() {
@@ -145,11 +145,13 @@ fn a_vehicle_leaves_a_naturally_paradropped_falling_infantryman_alive() {
     let mut moving = false;
     let mut contact = false;
     for n in 0..180 {
+        let falling = sim.substrate.entities.is_falling_down(victim);
+        let fall_rate = sim.substrate.entities.fall_rate(victim);
         let before = sim.substrate.entities.get(victim).map(|e| {
             (
-                e.is_falling_down(),
+                falling,
                 e.position.exact_z_leptons(),
-                e.fall_rate(),
+                fall_rate,
                 e.position.rx(),
                 e.position.ry(),
             )
@@ -170,7 +172,7 @@ fn a_vehicle_leaves_a_naturally_paradropped_falling_infantryman_alive() {
                 )
             });
         assert!(
-            e.is_falling_down(),
+            sim.substrate.entities.is_falling_down(victim),
             "vehicle must reach the victim before landing; step {n}, vehicle={:?}",
             vehicle.position
         );
@@ -289,7 +291,7 @@ fn a_vehicle_driving_through_the_cell_leaves_the_falling_infantryman_alive() {
             // A removal after touchdown is the covered landing crush below.
             return;
         };
-        let now_falling = e.is_falling_down();
+        let now_falling = sim.substrate.entities.is_falling_down(victim);
         if !now_falling {
             landed = true;
         }
@@ -380,7 +382,7 @@ fn a_computer_crusher_chasing_the_falling_target_leaves_him_alive_while_he_falls
             );
             return;
         };
-        let now_falling = e.is_falling_down();
+        let now_falling = sim.substrate.entities.is_falling_down(victim);
         if was_airborne && !now_falling {
             return;
         }
@@ -396,19 +398,13 @@ fn the_same_vehicle_crushes_a_naturally_landed_paratrooper() {
         return;
     };
     for _ in 0..1000 {
-        if !sim
-            .substrate
-            .entities
-            .get(victim)
-            .unwrap()
-            .is_falling_down()
-        {
+        if !sim.substrate.entities.is_falling_down(victim) {
             break;
         }
         frame(&mut sim, &rules);
     }
     let (e, status) = sim.substrate.entities.get_with_status(victim).unwrap();
-    assert!(status.is_object_alive() && !e.is_falling_down());
+    assert!(status.is_object_alive() && !sim.substrate.entities.is_falling_down(victim));
     assert_eq!(e.position.exact_z_leptons(), Some(0));
     assert_eq!((e.position.rx(), e.position.ry()), at);
     move_to(&mut sim, crusher, at);

@@ -416,7 +416,7 @@ pub fn can_deploy_slash_unload(
             // (1005D1C0, hook 0x700E47) also refuses a falling or
             // warping-in unit.
             if rules.refuses_deploy_while_falling()
-                && (entity.is_falling_down() || entity.is_warping_in())
+                && (entities.is_falling_down(id) || entity.is_warping_in())
             {
                 return false;
             }

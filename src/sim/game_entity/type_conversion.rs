@@ -370,19 +370,17 @@ impl Simulation {
                 destination.speed_type,
                 destination.movement_zone,
             );
-            if let Some((actor, status)) = self.substrate.entities.get_mut_with_status(id) {
-                if landing.blocked {
-                    // Phobos `Foot/Body.cpp:774-779`: an impassable landing
-                    // cell grants the crash death instead of a parachute.
-                    actor.begin_bomb_fall();
-                } else {
-                    // `Foot/Body.cpp:770`: IsFallingDown, then
-                    // `Foot/Body.cpp:783-784`: OnBridge is the landing cell's
-                    // deck and OnParachuted suppresses the custom landing hit.
-                    actor.begin_free_fall();
-                    status.on_bridge_mut().store(landing.on_bridge);
-                    actor.mark_on_parachuted();
-                }
+            if landing.blocked {
+                // Phobos `Foot/Body.cpp:774-779`: an impassable landing
+                // cell grants the crash death instead of a parachute.
+                self.substrate.entities.begin_bomb_fall(id);
+            } else {
+                // `Foot/Body.cpp:770`: IsFallingDown, then
+                // `Foot/Body.cpp:783-784`: OnBridge is the landing cell's
+                // deck and OnParachuted suppresses the custom landing hit.
+                self.substrate
+                    .entities
+                    .begin_free_fall_on_bridge(id, landing.on_bridge);
             }
             if source_was_infantry {
                 // `Foot/Body.cpp:787-791`: an Infantry source also plays the

@@ -306,7 +306,7 @@ fn evaluate_ready(
                 infantry_ready_to_commence(InfantryReadyView {
                     mission,
                     leaf,
-                    object_is_falling_down: u8::from(entity.is_falling_down()),
+                    object_is_falling_down: u8::from(world.entities.is_falling_down_at(slot)),
                     moving_check,
                     moving_now: moving_now(),
                     attack_target_present,

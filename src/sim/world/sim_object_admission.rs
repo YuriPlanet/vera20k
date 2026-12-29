@@ -508,7 +508,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
         // A marked Foot sits where its Mark put it: the Mark owner's own
         // list decision, which the Ground answer makes rules-independent.
         let listed = if entity.category().is_structure() {
-            if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_some()
+            if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, entities.is_falling_down(entity.stable_id()), terrain).is_some()
             {
                 crate::sim::occupancy::entity_occupancy_cells(entity)
             } else {

@@ -466,7 +466,7 @@ impl crate::sim::world::Simulation {
             .as_infantry()
             .ok_or("Infantry panic requires its Doing leaf")?
             .doing();
-        if matches!(doing, 27..=30) || actor.is_falling_down() {
+        if matches!(doing, 27..=30) || self.substrate.entities.is_falling_down(id) {
             return Ok(false);
         }
         //520236 queries motion before52023D reads NavCom.
@@ -943,7 +943,6 @@ mod tests {
             5,
             false,
         );
-        actor.set_falling_down_for_test(input["object_is_falling_down"].as_bool().unwrap_or(false));
         actor
             .mission_leaf
             .set_infantry_doing_verified(before["doing"].as_i64().unwrap() as i32)
@@ -969,6 +968,12 @@ mod tests {
                 .set_nav_com_for_test(Some(NavTargetRef::cell(4, 4)));
         }
         let actor_id = sim.substrate.entities.insert_pair((actor, actor_hot));
+        sim.substrate
+            .entities
+            .set_falling_for_test(
+                actor_id,
+                input["object_is_falling_down"].as_bool().unwrap_or(false),
+            );
         sim.substrate
             .entities
             .status_mut_for_test(actor_id)

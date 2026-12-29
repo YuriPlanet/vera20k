@@ -874,6 +874,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                     object.crawls,
                     rules.ra2(),
                     fear,
+                    sim.substrate.entities.is_falling_down(id),
                     || {
                         crate::sim::movement::air_movement::is_high_flying(
                             actor,
@@ -946,6 +947,7 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                         object.crawls,
                         rules.ra2(),
                         fear,
+                        sim.substrate.entities.is_falling_down(id),
                         || {
                             crate::sim::movement::air_movement::is_high_flying(
                                 actor,

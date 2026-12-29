@@ -875,7 +875,7 @@ pub(crate) fn dropped_bomb_water_death_location(
     let (entity, status) = entities.get_with_status(id)?;
     if crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
         > 10
-        || !entity.was_dropped_as_bomb()
+        || !entities.was_dropped_as_bomb(id)
     {
         return None;
     }

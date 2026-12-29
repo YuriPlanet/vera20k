@@ -251,9 +251,12 @@ pub(crate) fn ares_make_stuff_up_logic(
         if !entity.category().is_infantry() {
             continue;
         }
-        if !entity.is_falling_down() {
+        let falling = entities.is_falling_down(id);
+        let canopy = entities.parachute_animation(id);
+        let type_ref = entity.type_ref();
+        if !falling {
             let roll = rng.next_range_i32_inclusive(0, 99);
-            let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+            let Some(object) = interner.object_type(type_ref, rules) else {
                 continue;
             };
             let entity = entities.get_mut(id).expect("same infantry row");
@@ -262,7 +265,7 @@ pub(crate) fn ares_make_stuff_up_logic(
             } else if roll < 12 {
                 crate::sim::infantry::apply_unpanic_force(object, entity);
             }
-        } else if let Some(canopy) = entity.parachute_animation() {
+        } else if let Some(canopy) = canopy {
             if crate::sim::movement::air_movement::current_fly_height(
                 entity,
                 entities.on_bridge(id),
@@ -272,9 +275,7 @@ pub(crate) fn ares_make_stuff_up_logic(
                 if let Some(anim) = anims.get_mut(canopy) {
                     anim.end_loops();
                 }
-                if let Some(entity) = entities.get_mut(id) {
-                    entity.drop_parachute_as_bomb();
-                }
+                entities.drop_parachute_as_bomb(id);
             }
         }
     }

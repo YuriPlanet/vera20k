@@ -2703,14 +2703,13 @@ mod tests {
                 &rules,
                 &mut FrameEffects::default(),
             );
-            let entity = sim.substrate.entities.get(1).unwrap();
             assert_eq!(
-                entity.was_dropped_as_bomb(),
+                sim.substrate.entities.was_dropped_as_bomb(1),
                 row["bomb"].as_bool().unwrap(),
                 "{name}"
             );
             assert_eq!(
-                entity.is_falling_down(),
+                sim.substrate.entities.is_falling_down(1),
                 row["falling"].as_bool().unwrap(),
                 "{name}"
             );

@@ -371,9 +371,11 @@ impl Simulation {
 }
 
 pub(super) fn track_survives(entities: &EntityStore, id: u64) -> bool {
-    entities.get_with_status(id).is_some_and(|(entity, status)| {
-        status.is_object_alive() && !status.in_limbo() && !entity.is_falling_down()
-    })
+    entities
+        .get_with_status(id)
+        .is_some_and(|(_, status)| {
+            status.is_object_alive() && !status.in_limbo() && !entities.is_falling_down(id)
+        })
 }
 
 impl Simulation {

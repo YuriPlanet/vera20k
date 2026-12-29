@@ -42,19 +42,19 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn add(&mut self, id: u64, entity: &GameEntity, parachute: Option<u64>) {
         self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(entity));
         self.anim_holders
-            .extend(entity.held_anims().map(|anim| (anim, id)));
+            .extend(parachute.into_iter().chain(entity.held_anims_except_parachute()).map(|anim| (anim, id)));
     }
 
-    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity, parachute: Option<u64>) {
         self.unlist_owned(id, entity);
         if let Some(entry) = airborne_entry(entity) {
             self.airborne.remove(&entry);
         }
-        for anim in entity.held_anims() {
+        for anim in parachute.into_iter().chain(entity.held_anims_except_parachute()) {
             self.anim_holders.remove(&(anim, id));
         }
     }
@@ -84,10 +84,28 @@ impl Indexes {
 }
 
 impl EntityStore {
+    /// Publish `anim` as `holder`'s held canopy (Object+88) in the fall
+    /// column. The fall-specific form of [`Self::write_held_anim`]: it
+    /// wakes/touches and notes names exactly as that path does, writes
+    /// the fall row directly, then re-registers held Anims from the
+    /// fall-aware [`Self::held_anims_at`]. `AnimHolderAuthority` stays
+    /// unmintable outside this module, and no `GameEntity` shim carries
+    /// the write. `None` when `holder` is not stored.
     pub fn hold_parachute_animation(&mut self, holder: u64, anim: u64) -> Option<()> {
-        self.write_held_anim(holder, |entity, authority| {
-            entity.hold_parachute_animation(anim, authority)
-        })
+        let slot = self.slot(holder)?;
+        let slot_handle = self.cols.slots.at(slot)?;
+        self.blocker_changes.mark(slot);
+        self.touched.note(holder, self.cols.slots.len());
+        self.cols.rest.wake(slot);
+        let entity = self.cols.entities[slot].as_mut()?;
+        // A held Anim is one of the names the pointer-expiry index reads.
+        let _ = entity.note_names();
+        self.cols.fall[slot].set_parachute_animation(Some(anim));
+        self.cols
+            .indexes
+            .anim_holders
+            .extend(self.held_anims_at(slot_handle).into_iter().map(|held| (held, holder)));
+        Some(())
     }
 
     pub fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
@@ -118,18 +136,22 @@ impl EntityStore {
         .flatten()
     }
 
-    /// Store an Anim in one of `holder`'s fields [`GameEntity::held_anims`]
-    /// names through `write`, that field's own write, then note every Anim
-    /// the holder holds for [`Self::take_anim_holders`]. The only route to
-    /// such a store: those writes take an [`AnimHolderAuthority`], which
-    /// only this module makes. Clearing a field needs no note. `None` when
-    /// `holder` is not stored.
+    /// Store an Anim in one of the holder's held-Anim fields (the fall
+    /// column's parachute identity plus the entity's other held Anims,
+    /// [`GameEntity::held_anims_except_parachute`]) through `write`, that
+    /// field's own write, then note every Anim the holder holds for
+    /// [`Self::take_anim_holders`]. The only route to such a store: those
+    /// writes take an [`AnimHolderAuthority`], which only this module
+    /// makes. Clearing a field needs no note. `None` when `holder` is not
+    /// stored. The fall column's own write is
+    /// [`Self::hold_parachute_animation`], not this path.
     fn write_held_anim<R>(
         &mut self,
         holder: u64,
         write: impl FnOnce(&mut GameEntity, AnimHolderAuthority) -> R,
     ) -> Option<R> {
         let slot = self.slot(holder)?;
+        let slot_handle = self.cols.slots.at(slot)?;
         self.blocker_changes.mark(slot);
         self.touched.note(holder, self.cols.slots.len());
         self.cols.rest.wake(slot);
@@ -140,15 +162,16 @@ impl EntityStore {
         self.cols
             .indexes
             .anim_holders
-            .extend(entity.held_anims().map(|anim| (anim, holder)));
+            .extend(self.held_anims_at(slot_handle).into_iter().map(|anim| (anim, holder)));
         Some(written)
     }
 
-    /// The stored entities that may hold `anim` in a field
-    /// [`GameEntity::held_anims`] names, ascending, leaving none noted for
-    /// it: the caller, `Simulation::notify_anim_pointer_expired`, clears
-    /// every such field naming it. Debug builds check that every stored
-    /// entity holding it is among them (the live-read check).
+    /// The stored entities that may hold `anim` in a held-Anim field (the
+    /// fall column's parachute identity plus the entity's other held
+    /// Anims), ascending, leaving none noted for it: the caller,
+    /// `Simulation::notify_anim_pointer_expired`, clears every such
+    /// field naming it. Debug builds check that every stored entity
+    /// holding it is among them (the live-read check).
     pub fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
         let mut holders: Vec<u64> = self
             .cols
@@ -165,9 +188,10 @@ impl EntityStore {
         debug_assert!(
             !crate::sim::live_read_check_enabled()
                 || self
-                    .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
-                    .iter()
-                    .all(|holder| holders.binary_search(holder).is_ok()),
+                    .live_slots()
+                    .filter(|slot| slot.held_anims().contains(&anim))
+                    .map(|slot| slot.id())
+                    .all(|holder| holders.binary_search(&holder).is_ok()),
             "an entity holds Anim {anim} without a noted pair"
         );
         holders

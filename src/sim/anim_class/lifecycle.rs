@@ -544,11 +544,8 @@ pub(crate) fn set_anim_owner_object(
             .get(id)
             .is_some_and(AnimObject::is_presentation);
         if !presentation {
-            substrate
-                .entities
-                .get_mut(owner_id)
-                .expect("the resolved Anim owner remains stored")
-                .set_attached_anim_flag(true);
+            assert!(substrate.entities.contains(owner_id));
+            substrate.entities.set_attached_anim_flag(owner_id, true);
         }
         let owner_dead_on_attach = presentation && !substrate.entities.is_object_alive(owner_id);
         let anim = substrate.anims.get_mut(id).expect("live Anim");
@@ -675,6 +672,7 @@ pub(crate) fn anim_display_layer(
                         return Some(crate::sim::world::entity_layer(
                             owner,
                             status,
+                            entities.is_falling_down(owner_id),
                             terrain,
                             Some((rules, interner)),
                         ));
@@ -910,8 +908,9 @@ pub(crate) fn detach_anim_from_owner(
     }
     let owner = substrate.anims.get(id)?.owner_entity?;
     if let Some(entity) = substrate.entities.get_mut(owner) {
-        entity.attached_anim_expired(id);
+        entity.attached_anim_expired_except_parachute(id);
     }
+    substrate.entities.parachute_animation_expired(owner, id);
     set_anim_owner_object(
         substrate,
         interner,
@@ -1008,8 +1007,9 @@ pub(crate) fn anim_pointer_expired(
     if owner == Some(expired_id) {
         substrate.display.remove(id);
         if let Some(entity) = substrate.entities.get_mut(expired_id) {
-            entity.attached_anim_expired(id);
+            entity.attached_anim_expired_except_parachute(id);
         }
+        substrate.entities.parachute_animation_expired(expired_id, id);
         substrate.release_anim_owner_reference(id);
         substrate.mark_anim_display(id, false);
         if let Some(anim) = substrate.anims.get_mut(id) {
@@ -1169,10 +1169,8 @@ impl crate::sim::world::ObjectSubstrate {
         else {
             return;
         };
-        if !self.anims.another_owned_by(id, owner)
-            && let Some(entity) = self.entities.get_mut(owner)
-        {
-            entity.set_attached_anim_flag(false);
+        if !self.anims.another_owned_by(id, owner) {
+            self.entities.set_attached_anim_flag(owner, false);
         }
     }
 

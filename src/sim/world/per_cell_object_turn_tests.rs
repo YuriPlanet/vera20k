@@ -223,9 +223,9 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
     entity.set_type_ref_for_test(sim.intern("E1"));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
     entity.position.set_exact_z_leptons_for_test(Some(2));
-    entity.set_falling_down_for_test(true);
-    entity.set_fall_rate_for_test(-3);
     sim.substrate.entities.insert(entity);
+    sim.substrate.entities.set_falling_for_test(1, true);
+    sim.substrate.entities.set_fall_rate_for_test(1, -3);
     set_next_stable_object_id_for_test(&mut sim.substrate.next_stable_object_id, 2);
     assert!(matches!(
         sim.reveal(1),
@@ -241,7 +241,7 @@ fn a_parachute_landing_in_its_own_cell_runs_the_foot_body() {
         .unwrap();
 
     let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
-    assert!(!entity.is_falling_down(), "the fall grounded this turn");
+    assert!(!sim.substrate.entities.is_falling_down(1), "the fall grounded this turn");
     assert_eq!((entity.position.rx(), entity.position.ry()), (5, 5));
     assert!(status.in_playfield(), "the landing's Techno tail promotes");
 }

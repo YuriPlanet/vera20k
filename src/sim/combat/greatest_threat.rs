@@ -2292,6 +2292,7 @@ pub(crate) fn greatest_threat(
             || crate::sim::occupancy::cell_list_layer_for_entity(
                 candidate,
                 candidate_status,
+                entities.is_falling_down_at(candidate_slot),
                 terrain,
             )
             .is_some()

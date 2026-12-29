@@ -240,9 +240,7 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
     sim.test_parts_mut()
         .substrate
         .entities
-        .get_mut(falling)
-        .unwrap()
-        .set_falling_down_for_test(true);
+        .set_falling_for_test(falling, true);
 
     // 2. Climbing low-altitude Jumpjet (phase != 0, !landing_latched) holds no ground mark.
     let climbing = sim

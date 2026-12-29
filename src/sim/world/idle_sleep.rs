@@ -143,6 +143,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's fall column value the turn must leave.
+    expected_fall: crate::sim::object_fall::ObjectFallState,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -458,6 +460,7 @@ impl Simulation {
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
         let expected_gattling = *self.substrate.entities.gattling(id);
+        let expected_fall = *self.substrate.entities.fall(id);
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -477,6 +480,7 @@ impl Simulation {
                 .entities
                 .low_bridge_tube_state(id),
             expected_gattling,
+            expected_fall,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -527,6 +531,7 @@ pub(super) fn finish_sleep_check(
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
     let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
+    let before_fall = crate::util::sparse::Sparse::from_value(check.expected_fall);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -536,9 +541,11 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        &before_fall,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_fall = crate::util::sparse::Sparse::from_value(*store.fall_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -1033,8 +1040,8 @@ fn infantry_rests(
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)
         && entity.behind_anim().is_none()
-        && !entity.is_falling_down()
-        && !entity.falling_edge_pending()
+        && !entities.is_falling_down_at(slot)
+        && !entities.falling_edge_pending_at(slot)
         && !bombed
         && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()

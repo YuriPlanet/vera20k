@@ -197,6 +197,7 @@ impl Simulation {
             && crate::sim::world::entity_layer(
                 victim,
                 victim_status,
+                self.substrate.entities.is_falling_down(victim_id),
                 self.map.resolved_terrain.as_ref(),
                 Some((rules, &self.interner)),
             ) == crate::sim::world::display_layers::DisplayLayer::GROUND

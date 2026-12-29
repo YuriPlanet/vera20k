@@ -30,6 +30,7 @@ use crate::sim::world::display_layers::DisplayLayers;
 pub(crate) fn entity_layer(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    falling: bool,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(&RuleSet, &crate::sim::intern::StringInterner)>,
 ) -> DisplayLayer {
@@ -72,7 +73,7 @@ pub(crate) fn entity_layer(
         // This map lookup precedes the high-flying gate even when +74 is false.
         if let Some(terrain) = terrain {
             let cell = terrain.native_cell_identity(((raw.x / 256) as i16, (raw.y / 256) as i16));
-            if terrain.native_cell_flags(cell) & 0x100 != 0 && !entity.is_falling_down() {
+            if terrain.native_cell_flags(cell) & 0x100 != 0 && !falling {
                 let above_deck = crate::sim::movement::ground_pose::corrected_deck_z(terrain, cell)
                     .map_or_else(
                         || height.wrapping_sub(crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS),
@@ -383,9 +384,11 @@ impl Simulation {
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
+        let falling = substrate.entities.is_falling_down(id);
         let layer = entity_layer(
             entity,
             status,
+            falling,
             resolved_terrain.as_ref(),
             Some((rules, interner)),
         );
@@ -417,10 +420,7 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let Some((entity, _)) = substrate.entities.get_with_status(id) else {
-            return;
-        };
-        if !entity.is_parachuted() {
+        if !substrate.entities.is_parachuted(id) {
             return;
         }
         let attached = substrate.anims.attached_anim_ids(id);
@@ -445,9 +445,10 @@ pub fn entity_display_layer(
     id: u64,
     rules: &RuleSet,
 ) -> Option<DisplayLayer> {
-    entities
-        .get_with_status(id)
-        .map(|(entity, status)| entity_layer(entity, status, terrain, Some((rules, interner))))
+    entities.get_with_status(id).map(|(entity, status)| {
+        let falling = entities.is_falling_down(id);
+        entity_layer(entity, status, falling, terrain, Some((rules, interner)))
+    })
 }
 
 impl Simulation {
@@ -516,10 +517,12 @@ impl Simulation {
         let Some((entity, status)) = substrate.entities.get_with_status(id) else {
             return;
         };
+        let falling = substrate.entities.is_falling_down(id);
         if status.is_object_alive()
             && entity_layer(
                 entity,
                 status,
+                falling,
                 resolved_terrain.as_ref(),
                 Some((rules, interner)),
             ) != before
@@ -927,7 +930,7 @@ mod tests {
                 .lifecycle_mut_for_test()
                 .set_cell_marked_for_test(input["marked"].as_bool().unwrap_or(true));
             status.set_on_bridge_for_test(input["on_bridge"].as_bool().unwrap_or(false));
-            entity.set_falling_down_for_test(input["falling"].as_bool().unwrap_or(false));
+            let falling = input["falling"].as_bool().unwrap_or(false);
             let loco_kind = match kind {
                 "walk" => Some(LocomotorKind::Walk),
                 "drive" => Some(LocomotorKind::Drive),
@@ -972,6 +975,7 @@ mod tests {
                 entity_layer(
                     entity,
                     *status,
+                    falling,
                     Some(&terrain),
                     Some((&rules, &sim.interner))
                 ),
@@ -981,7 +985,7 @@ mod tests {
             // Place_Down and Pick_Up ask this query: a list exactly when the
             // native answer is Ground, then the OnBridge one.
             assert_eq!(
-                crate::sim::occupancy::cell_list_layer_for_entity(entity, *status, Some(&terrain)),
+                crate::sim::occupancy::cell_list_layer_for_entity(entity, *status, falling, Some(&terrain)),
                 (row["layer"] == 2).then_some(if status.on_bridge() {
                     crate::sim::movement::locomotor::MovementLayer::Bridge
                 } else {

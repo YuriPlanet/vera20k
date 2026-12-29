@@ -1288,6 +1288,99 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Fall state lives only in the `Columns` column
+/// (`sim/entity_store/fall.rs`). `Attachments` no longer carries it, and
+/// no other production file defines a fall accessor: readers and writers
+/// go through the store. `walks.rs` `LiveSlot::fall` / `LiveSlot::held_anims`
+/// are delegates to the column, and `indexes.rs` owns the
+/// `hold_parachute_animation` registration. The pure `ObjectFallState`
+/// methods in `sim/object_fall.rs` keep their own signatures; the store
+/// module (and `anim_class/flaming_guy.rs`, which keeps its own
+/// runner fall state) are their only production callers.
+#[test]
+fn fall_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("fall:") && !production.contains(".fall"),
+                "{} still references Attachments.fall",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` and `indexes.rs` delegate to the column.
+        // `object_fall.rs` owns the pure `ObjectFallState` transitions.
+        // `flaming_guy.rs` keeps its own runner `ObjectFallState`.
+        // `ares_techno_type.rs` `fall_rate()` is type rules, and
+        // `frame.rs` `ObjectRecord::is_falling_down` reads the store
+        // fact captured into `Answers`.
+        if file.rel.as_str() != "sim/entity_store/fall.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/entity_store/indexes.rs"
+            && file.rel.as_str() != "sim/object_fall.rs"
+            && file.rel.as_str() != "sim/anim_class/flaming_guy.rs"
+            && file.rel.as_str() != "rules/ares_techno_type.rs"
+            && file.rel.as_str() != "app/presentation/frame.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn fall(",
+                "fn fall_at(",
+                "fn fall_sparse_at(",
+                "fn fall_is_stored(",
+                "fn is_falling_down(",
+                "fn is_falling_down_at(",
+                "fn fall_rate(",
+                "fn fall_rate_at(",
+                "fn is_parachuted(",
+                "fn is_parachuted_at(",
+                "fn was_dropped_as_bomb(",
+                "fn was_dropped_as_bomb_at(",
+                "fn on_parachuted(",
+                "fn on_parachuted_at(",
+                "fn parachute_animation(",
+                "fn parachute_animation_at(",
+                "fn falling_edge_pending(",
+                "fn falling_edge_pending_at(",
+                "fn held_anims(",
+                "fn held_anims_at(",
+                "fn begin_parachute_fall(",
+                "fn begin_bomb_fall(",
+                "fn begin_free_fall(",
+                "fn begin_free_fall_on_bridge(",
+                "fn mark_parachuted_bomb(",
+                "fn drop_parachute_as_bomb(",
+                "fn mark_on_parachuted(",
+                "fn take_on_parachuted(",
+                "fn clear_dropped_as_bomb(",
+                "fn set_attached_anim_flag(",
+                "fn clear_parachute_animation(",
+                "fn parachute_animation_expired(",
+                "fn finish_fall(",
+                "fn observe_falling_edge(",
+                "fn observe_falling_edge_at_slot(",
+                "fn advance_fall_rate(",
+                "fn set_fall_for_test(",
+                "fn set_falling_for_test(",
+                "fn set_fall_rate_for_test(",
+                "fn hold_parachute_animation(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();

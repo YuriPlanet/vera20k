@@ -36,6 +36,7 @@ fn tick_body_frame(
     let due = foot_body_frame_due(
         entity,
         status,
+        false,
         has_attack_target,
         crate::sim::movement::motion_query::is_moving_now(
             entity,
@@ -717,6 +718,7 @@ fn invalid_walk_rate_does_not_disable_idle_or_air_steps() {
         foot_body_frame_due(
             &actor,
             status,
+            false,
             false,
             moving,
             FootBodyCadence {

@@ -28,6 +28,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.fall.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -43,17 +44,25 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        fall: Sparse<crate::sim::object_fall::ObjectFallState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
+        // The fall row still holds the old value until written below, so
+        // read its held canopy before removing the old index entries.
+        let old_parachute = edit.reuses_row().then(|| self.fall[i].parachute_animation());
         if edit.reuses_row()
             && let Some(old) = &self.entities[i]
         {
             changed_owner = old.owner() != entity.owner();
-            self.indexes.remove(id, old);
+            self.indexes.remove(id, old, old_parachute.unwrap_or(None));
         }
-        self.indexes.add(id, &entity);
+        // Write the fall row before `indexes.add`, which registers the
+        // held canopy from it.
+        edit.write(&mut self.fall, fall);
+        let fall_parachute = self.fall[i].parachute_animation();
+        self.indexes.add(id, &entity, fall_parachute);
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
@@ -103,6 +112,7 @@ impl EntityStore {
             BerserkState::CALM,
             None,
             Sparse::EMPTY,
+            Sparse::EMPTY,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -121,7 +131,9 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
-        cols.indexes.remove(stable_id, &removed);
+        // Read the held canopy before resetting the fall row below.
+        let fall_parachute = cols.fall[slot].parachute_animation();
+        cols.indexes.remove(stable_id, &removed, fall_parachute);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
         // A Sparse is not Copy: drop the taken row before any compaction
@@ -142,6 +154,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // Reset fall before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.fall[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -172,6 +187,7 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            cols.fall[dest] = std::mem::take(&mut cols.fall[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -186,6 +202,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.fall.truncate(kept);
     }
 }
 
@@ -211,6 +228,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.fall_sparse_at(slot),
                 ),
             )?;
         }
@@ -224,8 +242,17 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling) =
-                wire.into_parts();
+            let (
+                entity,
+                hot,
+                damage_fires,
+                voxel_recoil,
+                rocking,
+                berserk,
+                low_bridge_tube_state,
+                gattling,
+                fall,
+            ) = wire.into_parts();
             store.cols.put(
                 id,
                 entity,
@@ -236,6 +263,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                fall,
             );
         }
         Ok(store)

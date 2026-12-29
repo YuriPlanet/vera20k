@@ -78,6 +78,7 @@ pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing
 pub(crate) fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    falling: bool,
     has_attack_target: bool,
     moving: bool,
     cadence: FootBodyCadence,
@@ -91,7 +92,7 @@ pub(crate) fn foot_body_frame_due(
         || status.is_dying()
         || !status.is_object_alive()
         || status.in_limbo()
-        || entity.is_falling_down()
+        || falling
     {
         return false;
     }

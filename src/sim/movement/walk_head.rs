@@ -124,7 +124,7 @@ pub(crate) fn infantry_ground_raw_marks(
         .filter_map(|entity| {
             let in_tube = entities.active_tube(entity.stable_id()).is_some();
             let (_, status) = entities.get_with_status(entity.stable_id())?;
-            if status.in_limbo() || entity.is_falling_down() || in_tube {
+            if status.in_limbo() || entities.is_falling_down(entity.stable_id()) || in_tube {
                 return None;
             }
             let loco = entity.locomotor.as_ref()?;
@@ -142,7 +142,7 @@ pub(crate) fn infantry_ground_raw_marks(
                     head
                 }
                 LocomotorKind::Teleport => {
-                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, entities.is_falling_down(entity.stable_id()), terrain)
                         .is_none()
                     {
                         return None;
@@ -154,7 +154,7 @@ pub(crate) fn infantry_ground_raw_marks(
                     )
                 }
                 _ => {
-                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain)
+                    if crate::sim::occupancy::cell_list_layer_for_entity(entity, status, entities.is_falling_down(entity.stable_id()), terrain)
                         .is_none()
                     {
                         return None;

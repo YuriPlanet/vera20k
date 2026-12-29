@@ -145,6 +145,7 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        fall: &'a Sparse<ObjectFallState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -201,7 +202,7 @@ impl<'a> GameEntityWireRef<'a> {
             low_bridge_tube_state,
             capture_manager: &attachments.capture_manager,
             legacy_spawn_wire: legacy_spawn_wire::Slot,
-            fall: &attachments.fall,
+            fall,
             invulnerability: &attachments.invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &attachments.temporal,
@@ -421,6 +422,7 @@ impl GameEntityWire {
         crate::sim::combat::BerserkState,
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        Sparse<ObjectFallState>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -493,7 +495,6 @@ impl GameEntityWire {
             || self.invulnerability.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
-            || self.fall.is_stored()
             || self.lift.is_stored()
             || self.temporal.is_stored()
             || self.kratos_aircraft_attitude.is_some();
@@ -510,7 +511,6 @@ impl GameEntityWire {
                 invulnerability: self.invulnerability,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
-                fall: self.fall,
                 lift: self.lift,
                 temporal: self.temporal,
                 kratos_aircraft_attitude: self.kratos_aircraft_attitude,
@@ -554,6 +554,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.berserk,
             self.low_bridge_tube_state,
             self.gattling,
+            self.fall,
         )
     }
 }
@@ -577,13 +578,14 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -632,12 +634,13 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -666,7 +669,6 @@ mod tests {
         assert!(entity.invulnerability().is_none());
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
-        assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
         assert!(!entity.temporal_is_stored());
         assert_eq!(*entity.temporal(), TemporalState::default());
@@ -685,7 +687,7 @@ mod tests {
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
         // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 8] = [
+        let cases: [(&str, fn(&mut GameEntity)); 7] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {
@@ -705,7 +707,6 @@ mod tests {
                 *e.sinking_mut() =
                     crate::sim::world::sinking_state::SinkingState::active_for_test();
             }),
-            ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
             ("temporal", |e| e.set_temporal(TemporalState::warped_by_for_test(5))),
         ];

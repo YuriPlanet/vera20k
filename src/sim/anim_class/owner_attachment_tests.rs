@@ -437,8 +437,8 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         Some(101),
         &rules
     ));
-    assert!(sim.substrate.entities.get(100).unwrap().is_parachuted());
-    assert!(sim.substrate.entities.get(101).unwrap().is_parachuted());
+    assert!(sim.substrate.entities.is_parachuted(100));
+    assert!(sim.substrate.entities.is_parachuted(101));
 
     scalar_delete_anim(
         &mut sim.substrate,
@@ -451,7 +451,7 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         second,
     );
     assert!(sim.anim(second).is_none());
-    assert!(!sim.substrate.entities.get(100).unwrap().is_parachuted());
+    assert!(!sim.substrate.entities.is_parachuted(100));
     sim.substrate
         .entities
         .hold_parachute_animation(101, first)
@@ -485,13 +485,12 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         &rules
     ));
     assert_eq!(sim.anim(first).unwrap().owner_entity, None);
-    let owner = sim.substrate.entities.get(101).unwrap();
     assert_eq!(
-        owner.parachute_animation(),
+        sim.substrate.entities.parachute_animation(101),
         None,
         "owner+60 ran before unlink"
     );
-    assert!(owner.is_parachuted(), "PointerExpired retains Object+84");
+    assert!(sim.substrate.entities.is_parachuted(101), "PointerExpired retains Object+84");
     scalar_delete_anim(
         &mut sim.substrate,
         &mut sim.terrain_objects,
@@ -504,20 +503,19 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
     );
     assert!(sim.anim(first).is_none());
     assert!(
-        sim.substrate.entities.get(101).unwrap().is_parachuted(),
+        sim.substrate.entities.is_parachuted(101),
         "a later destructor cannot reconstruct the already-cleared owner"
     );
 
-    // GameEntity serde is the production snapshot payload. Preserve the
-    // orphaned raw flag, then let ObjectAI consume it in a subsequent fall.
+    // Preserve the orphaned raw flag in the fall column, then let ObjectAI
+    // consume it in a subsequent fall.
     let cap = rules.general.parachute_max_fall_rate;
-    let owner = sim.substrate.entities.get_mut(101).unwrap();
-    owner.set_fall_rate_for_test(cap);
-    let bytes = serde_json::to_vec(owner).unwrap();
-    let mut restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-    restored.position.put_z(512);
-    restored.begin_bomb_fall();
-    *sim.substrate.entities.get_mut(101).unwrap() = restored;
+    {
+        let owner = sim.substrate.entities.get_mut(101).unwrap();
+        owner.position.put_z(512);
+    }
+    sim.substrate.entities.set_fall_rate_for_test(101, cap);
+    sim.substrate.entities.begin_bomb_fall(101);
     let status = sim.substrate.entities.status_mut_for_test(101).unwrap();
     status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
     status
@@ -525,13 +523,12 @@ fn attached_animation_transfer_and_expiry_preserve_shared_owner_state() {
         .set_cell_marked_for_test(false);
     sim.object_ai_fall(101, &rules, None, &mut FrameEffects::default())
         .unwrap();
-    let owner = sim.substrate.entities.get(101).unwrap();
-    assert!(owner.is_parachuted());
-    assert_eq!(owner.parachute_animation(), None);
+    assert!(sim.substrate.entities.is_parachuted(101));
+    assert_eq!(sim.substrate.entities.parachute_animation(101), None);
     assert_eq!(
-        owner.fall_rate(),
+        sim.substrate.entities.fall_rate(101),
         cap,
-        "restored raw flag still selects canopy cap"
+        "retained raw flag still selects canopy cap"
     );
 }
 
@@ -585,8 +582,7 @@ fn the_last_anim_naming_an_owner_releases_it_through_writes_loads_and_removals()
             &rules
         ));
     }
-    let parachuted =
-        |sim: &Simulation, owner| sim.substrate.entities.get(owner).unwrap().is_parachuted();
+    let parachuted = |sim: &Simulation, owner| sim.substrate.entities.is_parachuted(owner);
     sim.substrate.anims = crate::util::save_codec::deserialize(
         &crate::util::save_codec::serialize(&sim.substrate.anims).unwrap(),
     )
@@ -1405,11 +1401,7 @@ fn phobos_attached_anim_layers_refresh_only_at_has_parachute_wrapper_submit() {
             2000
         )
     );
-    sim.substrate
-        .entities
-        .get_mut(owner)
-        .unwrap()
-        .set_fall_rate_for_test(-3000);
+    sim.substrate.entities.set_fall_rate_for_test(owner, -3000);
     sim.substrate
         .entities
         .status_mut_for_test(owner)
@@ -1478,11 +1470,7 @@ fn phobos_attached_anim_layers_refresh_only_at_has_parachute_wrapper_submit() {
         sim.substrate.display.layer_of(owner),
         Some(DisplayLayer::TOP)
     );
-    sim.substrate
-        .entities
-        .get_mut(owner)
-        .unwrap()
-        .set_attached_anim_flag(false);
+    sim.substrate.entities.set_attached_anim_flag(owner, false);
     sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::GROUND, &rules);
     assert_eq!(
         sim.substrate.display.layer_of(anim),
@@ -1659,11 +1647,7 @@ fn phobos_attached_anim_next_and_firing_type_switches_wait_for_has_parachute_wra
 
     // The Jumpjet/Fly DisplayClass::Submit wrapper still refreshes the
     // attached layer once HasParachute is set.
-    sim.substrate
-        .entities
-        .get_mut(owner)
-        .unwrap()
-        .set_attached_anim_flag(true);
+    sim.substrate.entities.set_attached_anim_flag(owner, true);
     sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::GROUND, &rules);
     assert_eq!(
         sim.substrate.display.layer_of(anim),
@@ -1787,11 +1771,7 @@ fn phobos_attached_anim_next_and_firing_type_switches_wait_for_has_parachute_wra
         before_draw,
         "the firing-anim switch keeps the attached display position"
     );
-    sim.substrate
-        .entities
-        .get_mut(owner)
-        .unwrap()
-        .set_attached_anim_flag(true);
+    sim.substrate.entities.set_attached_anim_flag(owner, true);
     sim.complete_jumpjet_display_process_for_test(owner, DisplayLayer::TOP, &rules);
     assert_eq!(
         sim.substrate.display.layer_of(anim),

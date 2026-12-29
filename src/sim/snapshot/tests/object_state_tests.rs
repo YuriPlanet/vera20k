@@ -2069,9 +2069,11 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
             } else {
                 TargetKind::Cell(index as u16, (index + 1) as u16)
             }));
-        entity.set_falling_down_for_test(index & 1 == 0);
         entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .set_falling_for_test(id, index & 1 == 0);
         if index == 0 {
             sim.substrate
                 .entities
@@ -2112,7 +2114,10 @@ fn exact_mission_schema_round_trips_raw_ids_leaves_archives_and_locomotors() {
             expected_suspended_target,
             "suspended TargetKind variant and payload must round-trip"
         );
-        assert_eq!(entity.is_falling_down(), index & 1 == 0);
+        assert_eq!(
+            loaded.sim.substrate.entities.is_falling_down(id),
+            index & 1 == 0
+        );
     }
 
     let first = loaded.sim.substrate.entities.mission(1).unwrap();

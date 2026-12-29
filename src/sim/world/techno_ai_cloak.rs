@@ -192,7 +192,7 @@ fn stock_cloak_tick_facts(
             > 0;
     let ares_admission = !rules.ares()
         || (object.cloak_allowed()
-            && entity.parachute_animation().is_none()
+            && entities.parachute_animation_at(slot).is_none()
             && !emp_active
             && !paralyzed
             && !chrono_active

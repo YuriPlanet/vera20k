@@ -907,7 +907,7 @@ mod muzzle_anim_tests {
         );
         assert_eq!(sim.substrate.display.layer_of(id), None);
         assert_eq!(sim.anim(id).unwrap().owner_entity(), Some(tank));
-        assert!(!sim.substrate.entities.get(tank).unwrap().is_parachuted());
+        assert!(!sim.substrate.entities.is_parachuted(tank));
         assert_eq!(
             crate::sim::native_identity::next_native_runtime_id(&mut sim.native_unique_ids),
             unique_before + 1

@@ -197,10 +197,10 @@ fn restore_departure_link(
             DepartureFailure::ParachuteAttach | DepartureFailure::ParachuteReveal(_) => {
                 substrate.clear_radio_contacts_for(passenger_id);
                 if let Some(passenger) = substrate.entities.get_mut(passenger_id) {
-                    if matches!(failure, DepartureFailure::ParachuteReveal(_)) {
-                        passenger.finish_fall();
-                    }
                     passenger.passenger_role_mut().set_carrier_link(link);
+                }
+                if matches!(failure, DepartureFailure::ParachuteReveal(_)) {
+                    substrate.entities.finish_fall(passenger_id);
                 }
             }
             DepartureFailure::NoCargo | DepartureFailure::GroundReveal(_) => {

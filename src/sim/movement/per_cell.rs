@@ -599,7 +599,7 @@ impl Simulation {
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return;
         };
-        if !status.is_object_alive() || status.in_limbo() || entity.is_falling_down() {
+        if !status.is_object_alive() || status.in_limbo() || self.substrate.entities.is_falling_down(id) {
             return;
         }
         let type_ref = entity.type_ref();

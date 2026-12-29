@@ -67,6 +67,7 @@ impl PostMovePlan {
                 crate::sim::animation::foot_body_frame_due(
                     entity,
                     entities.status_at(slot),
+                    entities.is_falling_down_at(slot),
                     entities.attack_target_at(slot).target().is_some(),
                     moving,
                     crate::sim::animation::FootBodyCadence {
@@ -93,8 +94,14 @@ impl PostMovePlan {
                 .wrapping_add(u32::from(body_frame_due))
                 != before
         });
-        let (move_sound, active) =
-            plan_move_sound(state, entity, object, moving || advanced, rules);
+        let (move_sound, active) = plan_move_sound(
+            state,
+            entity,
+            object,
+            moving || advanced,
+            rules,
+            entities.is_falling_down_at(slot),
+        );
         (
             Self {
                 body_frame_due,
@@ -111,8 +118,9 @@ fn plan_move_sound(
     object: Option<&ObjectType>,
     changed_or_moving: bool,
     rules: &RuleSet,
+    falling: bool,
 ) -> (MoveSoundPlan, bool) {
-    let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
+    let falling_or_crashing = falling || entity.crash.is_crashing();
     // The unpowered-victim fix also suppresses the sound selection draw.
     let magnetron_held =
         rules.lifts_magnetron_victim_unpowered() && entity.lift().source().is_some();

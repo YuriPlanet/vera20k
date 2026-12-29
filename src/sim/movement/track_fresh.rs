@@ -523,7 +523,7 @@ impl Simulation {
             && !status.on_bridge()
             && actor.seldom.tether.partner().is_none()
             && actor.category().is_unit()
-            && crate::sim::occupancy::cell_list_layer_for_entity(actor, status, Some(terrain))
+            && crate::sim::occupancy::cell_list_layer_for_entity(actor, status, self.substrate.entities.is_falling_down_at(slot), Some(terrain))
                 == Some(MovementLayer::Ground)
             && loc_cell.0 >= 0
             && loc_cell.1 >= 0

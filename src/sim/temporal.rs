@@ -266,6 +266,7 @@ impl Simulation {
                     let layer = crate::sim::world::entity_layer(
                         entity,
                         status,
+                        self.substrate.entities.is_falling_down(id),
                         self.map.resolved_terrain.as_ref(),
                         Some((rules, &self.interner)),
                     );

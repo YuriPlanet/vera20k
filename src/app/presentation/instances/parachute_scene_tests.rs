@@ -304,7 +304,7 @@ impl RetailParachuteScene {
             let (passenger, passenger_status) = sim.entities().get_with_status(id).unwrap();
             assert_eq!(sim.interner().resolve(passenger.type_ref()), "E1");
             assert_eq!(passenger.owner(), self.owner);
-            assert!(passenger_status.in_limbo() && !falling_observation(passenger));
+            assert!(passenger_status.in_limbo() && !falling_observation(sim, id));
             assert!(!sim.anims().any(|(_, anim)| anim.owner_entity() == Some(id)
                 && sim.interner().resolve(anim.type_id()) == "PARACH"));
         }
@@ -340,7 +340,7 @@ impl RetailParachuteScene {
                 );
                 let boundary = if prior.canopy.is_none() {
                     assert!(
-                        falling_observation(body),
+                        falling_observation(sim, id),
                         "observe real departure before landing"
                     );
                     let attached: Vec<_> = sim
@@ -363,7 +363,7 @@ impl RetailParachuteScene {
                         == 0
                     {
                         assert!(
-                            !falling_observation(body),
+                            !falling_observation(sim, id),
                             "the landing owner clears falling"
                         );
                         assert!(
@@ -373,7 +373,7 @@ impl RetailParachuteScene {
                         prior.landed = true;
                         Some("landing")
                     } else if !prior.lower_sample && prior.departure_z - location.z >= 128 {
-                        assert!(falling_observation(body));
+                        assert!(falling_observation(sim, id));
                         prior.lower_sample = true;
                         Some("lower_descent")
                     } else {
@@ -435,8 +435,8 @@ impl RetailParachuteScene {
 }
 
 // Read the retained fall state only at lifecycle boundaries, without setting it.
-fn falling_observation(entity: &crate::sim::game_entity::GameEntity) -> bool {
-    entity.is_falling_down()
+fn falling_observation(sim: &Simulation, id: u64) -> bool {
+    sim.entities().is_falling_down(id)
 }
 
 fn clear_ground_rect(sim: &Simulation, rect: CellRect) -> bool {
