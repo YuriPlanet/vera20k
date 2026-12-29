@@ -542,21 +542,6 @@ fn startup_card_action(
                 startup.asset_import_mut().cancel_copy();
             }
         }
-        Action::OpenGameFolder => {
-            if let Some(folder) = startup.files().copy_game_to() {
-                let folder = folder.to_path_buf();
-                if let Err(error) = std::fs::create_dir_all(&folder) {
-                    log::warn!(
-                        target: "vera20k::app::frontend::status_screen",
-                        "Cannot create {}: {error}",
-                        folder.display()
-                    );
-                }
-                if !crate::app::web_link::open_folder(&folder) {
-                    startup.set_unopened_folder(folder);
-                }
-            }
-        }
         Action::TryAgain => {
             exit.ask_restart(crate::app::restart::Restart::GameFolder);
             return true;
@@ -753,6 +738,47 @@ impl App {
         }
     }
 
+    /// Title and body of the startup error/recovery dialog, shared by the
+    /// in-window status card and the desktop modal recovery window.
+    pub(crate) fn shell_error_content(
+        game_config: Option<&GameConfig>,
+        frontend: &mut FrontendState,
+        startup: &mut crate::app::startup::Startup,
+        process_assets: &ProcessAssets,
+    ) -> (String, String) {
+        crate::app::frontend::status_screen::apply_import_events(startup.asset_import_mut());
+        let error = frontend
+            .main_menu
+            .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
+            .to_owned();
+        let game_files = game_config.map(|config| config.paths.ra2_dir.clone());
+        if crate::ui::asset_import::AVAILABLE && startup.asset_import().is_open() {
+            let game_files_text =
+                super::shell_main_menu::game_installation_label(game_files.as_deref());
+            return (
+                startup.asset_import().title(),
+                startup.asset_import().body(&game_files_text, ""),
+            );
+        }
+        let (title, mut text) = super::shell_main_menu::shell_error_card(
+            cfg!(target_os = "windows"),
+            startup.files(),
+            process_assets.manager().is_some(),
+            game_files.as_deref(),
+            crate::util::logging::log_file(),
+            &error,
+        );
+        if let Some(active) = frontend.mods.active() {
+            text.push_str("\n\n");
+            text.push_str(&crate::app::mods::start_failed_text(&active.title));
+        }
+        if let Some(error) = startup.game_folder_error() {
+            text.push_str("\n\n");
+            text.push_str(error);
+        }
+        (title, text)
+    }
+
     pub(super) fn render_shell_error(
         game_config: Option<&GameConfig>,
         renderer: &RendererState,
@@ -764,42 +790,8 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) -> Result<()> {
-        crate::app::frontend::status_screen::apply_import_events(startup.asset_import_mut());
-        let error = frontend
-            .main_menu
-            .ensure_shell_error(|| crate::i18n::tr("VERA:MenuResourcesMissing"))
-            .to_owned();
-        let game_files = game_config.map(|config| config.paths.ra2_dir.clone());
         let (title, text) =
-            if crate::ui::asset_import::AVAILABLE && startup.asset_import().is_open() {
-                let game_files_text =
-                    super::shell_main_menu::game_installation_label(game_files.as_deref());
-                (
-                    startup.asset_import().title(),
-                    startup.asset_import().body(&game_files_text, ""),
-                )
-            } else {
-                let (title, mut text) = super::shell_main_menu::shell_error_card(
-                    cfg!(target_os = "windows"),
-                    startup.files(),
-                    process_assets.manager().is_some(),
-                    game_files.as_deref(),
-                    crate::util::logging::log_file(),
-                    &error,
-                );
-                if let Some(active) = frontend.mods.active() {
-                    text.push_str("\n\n");
-                    text.push_str(&crate::app::mods::start_failed_text(&active.title));
-                }
-                if let Some(folder) = startup.unopened_folder() {
-                    text.push_str("\n\n");
-                    text.push_str(&crate::i18n::tr_fill(
-                        "VERA:ModsFolderIsHere",
-                        &[("folder", &folder.display())],
-                    ));
-                }
-                (title, text)
-            };
+            Self::shell_error_content(game_config, frontend, startup, process_assets);
         let buttons =
             crate::app::frontend::status_screen::shell_error_buttons(startup, process_assets);
         crate::app::frontend::status_screen::render(
@@ -843,12 +835,13 @@ impl App {
             &state.saved_games,
             &state.exit,
         ) {
-            InputLayer::Page(ModalPage::ShellError) => {
-                Some(Buttons::for_shell_error(&state.startup, &state.process_assets))
-            }
-            InputLayer::Screen(ScreenPage::ResultCard) => {
-                Some(Buttons::for_result(state.frontend.replays.result().is_some()))
-            }
+            InputLayer::Page(ModalPage::ShellError) => Some(Buttons::for_shell_error(
+                &state.startup,
+                &state.process_assets,
+            )),
+            InputLayer::Screen(ScreenPage::ResultCard) => Some(Buttons::for_result(
+                state.frontend.replays.result().is_some(),
+            )),
             InputLayer::Screen(ScreenPage::InGameCard) => Some(
                 if state.match_state.menus.in_game_menu()
                     == crate::ui::pause_menu::InGameMenuState::AbortConfirm
@@ -884,7 +877,7 @@ impl App {
         }
     }
 
-    fn commit_status_card_action(
+    pub(crate) fn commit_status_card_action(
         action: crate::app::frontend::status_screen::Action,
         state: &mut AppState,
         event_loop: &winit::event_loop::ActiveEventLoop,
@@ -918,6 +911,12 @@ impl App {
                     &mut state.settings,
                     ModalOutcome::LeaveMatch { destruct: false },
                 )
+            }
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            Action::ChangeGameFolder => {
+                if crate::app::startup_popup::change_game_folder(state) {
+                    event_loop.exit();
+                }
             }
             other => {
                 if startup_card_action(
@@ -1080,7 +1079,10 @@ impl App {
             ));
             dialog.set_languages(crate::i18n::choices(), crate::i18n::selected_language());
             dialog.set_profile_choices(crate::app::persistence::play_profiles::profile_choices(
-                state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
                 state.config.active_mod_profile(),
                 &state.settings,
             ));
@@ -1525,13 +1527,15 @@ impl App {
             }
             Purpose::CampaignReplay(retry) => Self::answer_campaign_replay(state, retry, answer),
             Purpose::CampaignVictory(victory) => Self::advance_campaign_victory(state, *victory),
-            Purpose::AuthoredCampaignResult(index) => crate::app::online_driver::stage_result_event(
-                state,
-                crate::app::match_runtime::stage_result::StageEvent::Answered {
-                    index,
-                    response: answer,
-                },
-            ),
+            Purpose::AuthoredCampaignResult(index) => {
+                crate::app::online_driver::stage_result_event(
+                    state,
+                    crate::app::match_runtime::stage_result::StageEvent::Answered {
+                        index,
+                        response: answer,
+                    },
+                )
+            }
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateOffer(_) => crate::app::updater::answer_offer(
                 &state.platform,
@@ -1580,19 +1584,26 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
-            Purpose::ModFiles(which) => super::shell_mods::answer_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-                which,
-                yes,
-            ),
+            Purpose::MultiModRestart(folders) => {
+                if super::shell_mods::answer_multi_mod_restart(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &mut state.exit,
+                    folders,
+                    yes,
+                ) {
+                    ShellExitThen::ConfirmQuit.run(state);
+                }
+            }
             #[cfg(target_os = "android")]
             Purpose::ModNotice => state.platform.window.request_redraw(),
             #[cfg(target_os = "android")]
@@ -1630,6 +1641,39 @@ impl App {
                 &dir,
                 yes,
             ),
+            // Android asks for the new mod's name first.
+            #[cfg(target_os = "android")]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                crate::util::mod_actions::clear_picked();
+                super::shell_mods::open_name_dialog(
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    crate::app::mods::NameDialog::New,
+                );
+                state.platform.window.request_redraw();
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                let on_mods_page = crate::app::input::precedence::route_page(
+                    &state.frontend,
+                    &state.saved_games,
+                    &state.movies,
+                ) == ScreenPage::Mods;
+                super::shell_mods::make_new_mod(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    on_mods_page,
+                    &crate::i18n::tr("VERA:ModNewFolder"),
+                );
+            }
             #[cfg(any(
                 windows,
                 target_os = "macos",
@@ -1655,27 +1699,31 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => match answer {
-                0 => super::shell_mod_import::open_add_mod(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                ),
-                2 => super::shell_mod_import::open_append_import(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                    folder,
-                ),
-                _ => {}
+            Purpose::ModAddChoice(folder) => {
+                if !state.settings.effective_multi_mod_mode() {
+                    match answer {
+                        0 => super::shell_mod_import::open_add_mod(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                        ),
+                        2 => super::shell_mod_import::open_append_import(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                            folder,
+                        ),
+                        _ => {}
+                    }
+                }
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {
@@ -2122,16 +2170,15 @@ impl App {
             return;
         }
 
-        let encrypted = crate::util::content_crypt::installed()
-            && (state
-                .process_assets
-                .manager()
-                .is_some_and(|assets| assets.has_encrypted_content())
-                || state
-                    .frontend
-                    .mods
-                    .active()
-                    .is_some_and(|active| crate::app::mods::mod_has_encrypted_files(&active.dir)));
+        let encrypted =
+            crate::util::content_crypt::installed()
+                && (state
+                    .process_assets
+                    .manager()
+                    .is_some_and(|assets| assets.has_encrypted_content())
+                    || state.frontend.mods.active().is_some_and(|active| {
+                        crate::app::mods::mod_has_encrypted_files(&active.dir)
+                    }));
         state
             .exit
             .ask_restart(crate::app::restart::Restart::Edition { encrypted });
@@ -2460,14 +2507,12 @@ impl App {
             MovieReturn::StartupLogo | MovieReturn::StartupIntro => {
                 state.platform.window.request_redraw();
             }
-            MovieReturn::MoviesAndCredits => {
-                super::shell_movies_credits::open_movies_credits_page(
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.movies,
-                    &mut state.dialogs,
-                )
-            }
+            MovieReturn::MoviesAndCredits => super::shell_movies_credits::open_movies_credits_page(
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.movies,
+                &mut state.dialogs,
+            ),
             MovieReturn::MovieList => super::shell_movies_credits::open_movie_list(
                 &state.renderer.gpu,
                 &mut state.frontend.chrome,
@@ -2638,6 +2683,7 @@ impl App {
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
             ScreenPage::LoadSavedGame => {
                 super::shell_load_saved_game::load_saved_game_leaves_escape(saved_games.browser())
@@ -2726,8 +2772,7 @@ impl App {
         audio: &mut AppAudioRuntime,
         settings: &mut RetailOptionsProfile,
     ) -> bool {
-        let Some(output) =
-            super::shell_menu::close_shell_menu_list_output(&mut frontend.main_menu)
+        let Some(output) = super::shell_menu::close_shell_menu_list_output(&mut frontend.main_menu)
         else {
             return false;
         };
@@ -2919,20 +2964,44 @@ impl App {
         polled.next
     }
 
-    // --- Mods page mouse driver ---
+    // --- Mods and Get Mods page mouse driver ---
 
     pub(super) fn handle_mods_mouse(state: &mut AppState, down: Option<bool>) {
-        let on_mods_page = crate::app::input::precedence::route_page(
+        let page = crate::app::input::precedence::route_page(
             &state.frontend,
             &state.saved_games,
             &state.movies,
-        ) == ScreenPage::Mods;
+        );
         let rules = crate::app::shell_rules::active_rules(
             state.frontend.chrome.rules_source(),
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        if let Some(ModsAction::BackToOptions) = super::shell_mods::handle_mods_mouse(
+        if page == ScreenPage::GetMods {
+            if super::shell_get_mods::handle_get_mods_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.input,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                down,
+            ) {
+                let then = ShellExitThen::CloseGetMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::GetMods, then);
+            }
+            return;
+        }
+        let then = match super::shell_mods::handle_mods_mouse(
             &state.platform,
             &state.config,
             &state.renderer,
@@ -2948,11 +3017,14 @@ impl App {
             &state.strings,
             &mut state.audio.sfx_player,
             &state.settings,
-            on_mods_page,
             down,
         ) {
-            Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods);
-        }
+            Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Some(ModsAction::GetMods) => ShellExitThen::OpenGetMods,
+            None => return,
+        };
+        Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, then);
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---
@@ -3461,9 +3533,17 @@ impl App {
                         &mut sounds,
                         down,
                     );
-                    if state.frontend.skirmish_shell_state.setups_browser().is_none() {
+                    if state
+                        .frontend
+                        .skirmish_shell_state
+                        .setups_browser()
+                        .is_none()
+                    {
                         crate::app::persistence::play_profiles::refresh_skirmish_profile_choices(
-                            state.config.game_config().map(|cfg| cfg.paths.settings_dir()),
+                            state
+                                .config
+                                .game_config()
+                                .map(|cfg| cfg.paths.settings_dir()),
                             state.config.active_mod_profile(),
                             &mut state.frontend.skirmish_shell_state,
                             &state.settings,
@@ -3644,7 +3724,13 @@ impl App {
             && !super::shell_skirmish::skirmish_list_open(&state.dialogs);
         let held = down == Some(false)
             && crate::ui::skirmish_shell::page::pointer_held(state.dialogs.gui());
-        if down.is_some() || state.frontend.skirmish_shell_state.validation_modal().is_none() {
+        if down.is_some()
+            || state
+                .frontend
+                .skirmish_shell_state
+                .validation_modal()
+                .is_none()
+        {
             let mut sounds = UiSounds::default();
             let rules = crate::app::shell_rules::active_rules(
                 state.frontend.chrome.rules_source(),

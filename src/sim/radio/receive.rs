@@ -1659,7 +1659,9 @@ fn unit_want_ride(
     if status.is_warped_out() {
         return RadioResponse::None;
     }
-    let in_tube = entity.low_bridge_tube_state().is_some();
+    // Raw presence, not the signed-byte gate: a tube row above 127
+    // still blocks WANT_RIDE.
+    let in_tube = entities.low_bridge_tube_state(unit).is_some();
     if let Some(terrain) = resolved_terrain
         && let Ok(coord) = navigation_target_coordinate(
             entities,

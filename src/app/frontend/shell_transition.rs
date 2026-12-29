@@ -63,15 +63,17 @@ fn new_wave(
     // A fitted shell paints the scaled 800x600 column, so its slide must use
     // the authored 9 tile rows even when the live window is too short for
     // `right_panel_rects(window)` to reach the same count. Retail 640/800
-    // keep the live window's own rows, but for Options where they are too
-    // few for its column: that page is fitted there too.
+    // keep the live window's own rows, but for Options and Mods where they are
+    // too few for the column: those pages are fitted there too.
     let config = gpu.config();
     let (width, height) = (config.width as i32, config.height as i32);
     let fitted = crate::app::frontend::shell_layout::fills_window(gpu)
         || (kind == ShellSlideKind::MainMenu
             && !crate::ui::main_menu_shell::retail_column_fits(width, height))
         || (kind == ShellSlideKind::Options
-            && !crate::ui::main_menu_dialogs::options::shell::retail_column_fits(width, height));
+            && !crate::ui::main_menu_dialogs::options::shell::retail_column_fits(width, height))
+        || (matches!(kind, ShellSlideKind::Mods | ShellSlideKind::GetMods)
+            && !crate::ui::mods_shell::retail_column_fits(width, height));
     let (width, height) = if fitted {
         (
             crate::ui::shell::geom::SHELL_BASE_W,
@@ -657,6 +659,7 @@ pub fn current_shell_slide_target(
         ShellRoute::MovieList => ShellSlideKind::MovieList,
         ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
+        ShellRoute::GetMods => ShellSlideKind::GetMods,
         ShellRoute::PlayProfiles => ShellSlideKind::PlayProfiles,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
         ShellRoute::LoadSavedGame => ShellSlideKind::LoadSavedGame,
@@ -877,6 +880,7 @@ mod tests {
                 false
             )
         );
+        assert_eq!(top_and_bottom(ShellSlideKind::GetMods), (1, true, false));
         assert_eq!(
             top_and_bottom(ShellSlideKind::PlayProfiles),
             (

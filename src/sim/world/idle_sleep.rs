@@ -138,6 +138,11 @@ pub(super) struct SleepCheck {
     expected_rocking: Option<crate::sim::rocking::RockingState>,
     /// An inactive effect can still have a nonzero timer.
     expected_berserk: vera20k_sim_world::sim::combat::BerserkState,
+    /// The object's low-bridge tube column value the turn must leave.
+    expected_low_bridge_tube_state:
+        Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    /// The object's gattling column value the turn must leave.
+    expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The object's flight-attitude column value the turn must leave.
     expected_flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
     /// The state hash's parts with the visit counted, if asked.
@@ -454,6 +459,7 @@ impl Simulation {
             .get_in_hot_slot(id)
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
+        let expected_gattling = *self.substrate.entities.gattling(id);
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -468,6 +474,11 @@ impl Simulation {
             expected_voxel_recoil,
             expected_rocking,
             expected_berserk: self.substrate.entities.berserk(id),
+            expected_low_bridge_tube_state: self
+                .substrate
+                .entities
+                .low_bridge_tube_state(id),
+            expected_gattling,
             expected_flight_attitude: self.substrate.entities.flight_attitude(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
@@ -518,6 +529,7 @@ pub(super) fn finish_sleep_check(
         panic!("{what}: {name:?} {id} disappeared on frame {frame}");
     };
     let before_fires = crate::util::sparse::Sparse::from_value(check.expected_damage_fires);
+    let before_gattling = crate::util::sparse::Sparse::from_value(check.expected_gattling);
     let before = crate::sim::game_entity::GameEntityWireRef::from_parts(
         &check.expected,
         check.expected_hot,
@@ -525,9 +537,12 @@ pub(super) fn finish_sleep_check(
         check.expected_voxel_recoil.as_deref(),
         check.expected_rocking.as_ref(),
         check.expected_berserk,
+        check.expected_low_bridge_tube_state.as_ref(),
+        &before_gattling,
         check.expected_flight_attitude,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
+    let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -535,6 +550,8 @@ pub(super) fn finish_sleep_check(
         store.voxel_recoil_slot_at(slot).as_deref(),
         store.rocking_at(slot),
         store.berserk_at(slot),
+        store.low_bridge_tube_slot_at(slot).as_deref(),
+        &after_gattling,
         store.flight_attitude_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
@@ -1016,7 +1033,7 @@ fn infantry_rests(
         && !status.is_dying()
         && !entity.needs_warp_ai(status)
         // The tube tests return before the AI counter.
-        && entity.active_tube().is_none()
+        && entities.active_tube_at(slot).is_none()
         && entity.drain.is_idle()
         && !entity.veterancy.rank_changed()
         && !entities.rocking_updates_at(slot)

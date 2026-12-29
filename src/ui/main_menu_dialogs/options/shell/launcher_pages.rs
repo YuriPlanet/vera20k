@@ -295,13 +295,14 @@ pub(super) fn controls(
                 next_y += 50;
             }
             slider(&mut row, Slider::EvaNotificationCompensation, x, next_y, width);
+            // The right column is free beside the last slider.
+            check(&mut row, Check::DistanceSound, right, next_y + 22);
         }
         Category::Experimental => {
             // Enhancements' heading place, with its rows 28 pixels under it.
             heading(&mut row, "VERA:ExperimentalHeading", 46);
             let top = 74;
             for (i, id) in [
-                Check::SmoothSidebar,
                 Check::SmoothOnlineMenus,
                 Check::ShowStringKeys,
                 Check::PerformanceStats,
@@ -357,7 +358,10 @@ pub(super) fn controls(
             combo(&mut row, Combo::LeftSupportPowerLayout, x, next_y + 28);
             combo(&mut row, Combo::LeftSupportPowerScale, right, next_y + 28);
             check_with_width(&mut row, Check::LeftSupportPowerNumbers, x, next_y + 90, 420);
-            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 420);
+            // BuildPerimeter is short across locales; share its row with MultiModMode
+            // so longer labels like SidebarSixTabs keep their full 420px width.
+            check_with_width(&mut row, Check::BuildPerimeter, x, next_y + 118, 240);
+            check_with_width(&mut row, Check::MultiModMode, x + 250, next_y + 118, 170);
             check_with_width(&mut row, Check::PlacementPreview, x, next_y + 144, 420);
         }
         Category::Extensions => {

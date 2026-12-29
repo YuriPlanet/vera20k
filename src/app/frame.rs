@@ -825,9 +825,10 @@ impl App {
                 sidebar_gadgets,
                 sandbox_full_visibility,
                 panel,
+                cheat_rpc,
             ) = state.match_state.cheat_service_parts_mut();
             crate::app::cheat_panel_runtime::service(
-                &state.platform,
+                &mut state.platform,
                 &state.renderer,
                 state.frontend.chrome.screen(),
                 tactical_viewport,
@@ -845,6 +846,7 @@ impl App {
                 &state.settings,
                 extra_debug_active,
                 spectator_map_view,
+                cheat_rpc,
             );
         }
         #[cfg(feature = "debug-tools")]
@@ -2179,6 +2181,14 @@ impl App {
         mut hidden_run: Option<&mut crate::app::hidden_run::HiddenRun>,
         pass: FramePass,
     ) -> Result<FrameRenderOutcome> {
+        // Interactive desktop launches show startup errors in their own modal
+        // window; until that window opens (or when it cannot be presented),
+        // the game window must not paint the old status card. Captures and
+        // hidden runs keep rendering it into their own target.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        let startup_dialog_owns_error = shell_capture.is_none()
+            && hidden_run.is_none()
+            && !state.startup_popup.is_fallback();
         // A lost device draws nothing more; the frame loop closes the game
         // (`App::close_after_graphics_loss`), or in the browser builds the
         // graphics again (`App::recover_graphics`).
@@ -2885,6 +2895,23 @@ impl App {
         }
         match &state.frontend.chrome.screen() {
             _ if page == Some(ModalPage::ShellError) => {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                if startup_dialog_owns_error {
+                    transitions::clear_screen(&mut encoder, &view);
+                } else {
+                    Self::render_shell_error(
+                        state.config.game_config(),
+                        &state.renderer,
+                        &mut state.frontend,
+                        &state.match_state.input,
+                        &state.process_assets,
+                        &state.strings,
+                        &mut state.startup,
+                        &mut encoder,
+                        &view,
+                    )?;
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
                 Self::render_shell_error(
                     state.config.game_config(),
                     &state.renderer,
@@ -3196,18 +3223,22 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods => {
-                        let exit_wave = shell_transition::shell_exit_wave(
-                            &state.frontend.shell_exit,
-                            ShellSlideKind::Mods,
-                        )
-                        .cloned();
+                    ScreenPage::Mods | ScreenPage::GetMods => {
+                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
+                            (ShellSlideKind::GetMods, PresentedShell::Other)
+                        } else {
+                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                        };
+                        let exit_wave =
+                            shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)
+                                .cloned();
                         mods_render::render_mods_page(
                             &mut state.platform,
                             &state.renderer,
                             &mut state.shell_art,
                             &mut state.frontend.chrome,
                             &state.frontend.mods,
+                            kind,
                             exit_wave.as_ref(),
                             &mut state.dialogs,
                             &state.shell_layout,
@@ -3221,7 +3252,7 @@ impl App {
                             encoder,
                             texture,
                         )?
-                        .then_some(PresentedShell::Mods)
+                        .then_some(presented)
                     }
                     ScreenPage::PlayProfiles => {
                         let exit_wave = shell_transition::shell_exit_wave(
@@ -3600,17 +3631,36 @@ impl App {
                     // A page's entry-slide frames are not its steady page.
                     Some(_) if state.frontend.chrome.first_paint_slide().is_some() => {}
                     Some(shell) => presented_shell = shell,
-                    None => Self::render_shell_error(
-                        state.config.game_config(),
-                        &state.renderer,
-                        &mut state.frontend,
-                        &state.match_state.input,
-                        &state.process_assets,
-                        &state.strings,
-                        &mut state.startup,
-                        encoder,
-                        &view,
-                    )?,
+                    None => {
+                        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                        if startup_dialog_owns_error {
+                            transitions::clear_screen(encoder, &view);
+                        } else {
+                            Self::render_shell_error(
+                                state.config.game_config(),
+                                &state.renderer,
+                                &mut state.frontend,
+                                &state.match_state.input,
+                                &state.process_assets,
+                                &state.strings,
+                                &mut state.startup,
+                                encoder,
+                                &view,
+                            )?;
+                        }
+                        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                        Self::render_shell_error(
+                            state.config.game_config(),
+                            &state.renderer,
+                            &mut state.frontend,
+                            &state.match_state.input,
+                            &state.process_assets,
+                            &state.strings,
+                            &mut state.startup,
+                            encoder,
+                            &view,
+                        )?;
+                    }
                 }
                 if page == Some(ModalPage::ShellMessageBox) {
                     let rules = crate::app::shell_rules::active_rules(

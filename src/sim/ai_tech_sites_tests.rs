@@ -202,21 +202,7 @@ fn tech_site(
     owner: InternedId,
     ty: &ObjectType,
 ) -> Option<(i16, i16)> {
-    super::tech_site(
-        sim.playfield_bounds(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.house_alliances,
-        &sim.houses,
-        &sim.map,
-        rules,
-        owner,
-        ty,
-    )
+    super::tech_site(&sim.open_site_test(rules, owner, ty)?, true)
 }
 
 /// [`super::read_scene`] on the world `sim`.
@@ -1711,6 +1697,129 @@ fn other_capturable_superweapons_do_not_get_airport_cover() {
     assert!(!super::provides_paradrop(&rules, silo));
 }
 
+fn oil_rules() -> RuleSet {
+    tech_rules_with_extra(
+        false,
+        "[Water]\nFloat=100%\n[BuildingTypes]\n16=PUMP\n17=BONUS\n18=RICH\n\
+        [PUMP]\nStrength=800\nNeedsEngineer=yes\nBaseNormal=yes\nProduceCashAmount=20\nProduceCashDelay=100\n\
+        [BONUS]\nStrength=800\nNeedsEngineer=yes\nBaseNormal=yes\nProduceCashStartup=1000\n\
+        [RICH]\nStrength=800\nNeedsEngineer=no\nBaseNormal=yes\nProduceCashAmount=100\nProduceCashDelay=100\n",
+    )
+}
+
+#[test]
+fn a_second_barracks_and_a_tower_can_cover_a_remote_derrick() {
+    let rules = oil_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let barracks = rules.object("BARR").unwrap();
+    let tower = rules.object("PILL").unwrap();
+    remember_enemy_base(&mut sim, owner, (61, 31));
+    sim.spawn_object("PUMP", "Russians", 51, 31, 0, &rules)
+        .unwrap();
+    assert!(tech_site(&sim, &rules, owner, barracks).is_none());
+    sim.spawn_object("BARR", "Russians", 30, 36, 0, &rules)
+        .unwrap();
+    let post = tech_site(&sim, &rules, owner, barracks).expect("room behind the derrick");
+    assert!(post.0 < 51 && distance((post.0.into(), post.1.into()), (51, 31)) <= 8);
+    assert!(
+        super::tech_site(&sim.open_site_test(&rules, owner, barracks).unwrap(), false).is_none()
+    );
+    assert!(tech_site(&sim, &rules, owner, tower).is_none());
+    assert_eq!(
+        build(&mut sim, &rules, "BARR", None),
+        Some((post.0.into(), post.1.into()))
+    );
+    // A second derrick farther forward must wait for its own post.
+    let id = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, e)| e.position.rx() == post.0 as u16 && e.position.ry() == post.1 as u16)
+        .unwrap()
+        .0;
+    use crate::sim::game_entity::EntityStoreFixtures;
+    sim.substrate
+        .entities
+        .finish_building_construction_for_test(id);
+    sim.entity_mut_for_test(id)
+        .unwrap()
+        .set_building_online_for_test(true);
+    sim.spawn_object("PUMP", "Russians", 61, 31, 0, &rules)
+        .unwrap();
+    assert!(tech_site(&sim, &rules, owner, barracks).is_none());
+    for name in ["AA", "PROTECTED"] {
+        assert!(tech_site(&sim, &rules, owner, rules.object(name).unwrap()).is_none());
+    }
+    assert!(super::tech_site(&sim.open_site_test(&rules, owner, tower).unwrap(), false).is_none());
+    let front = tech_site(&sim, &rules, owner, tower).unwrap();
+    assert!((52..=56).contains(&front.0), "{front:?}");
+    assert_eq!(
+        build(&mut sim, &rules, "PILL", None),
+        Some((front.0.into(), front.1.into()))
+    );
+    assert!(tech_site(&sim, &rules, owner, tower).is_none());
+}
+
+#[test]
+fn income_posts_require_recurring_cash_distance_and_a_quiet_home() {
+    let rules = oil_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let barracks = rules.object("BARR").unwrap();
+    let at = |s: &Simulation| tech_site(s, &rules, owner, barracks);
+    remember_enemy_base(&mut sim, owner, (60, 31));
+    sim.spawn_object("BARR", "Russians", 30, 36, 0, &rules)
+        .unwrap();
+    sim.spawn_object("BONUS", "Russians", 51, 16, 0, &rules)
+        .unwrap();
+    sim.spawn_object("RICH", "Russians", 51, 45, 0, &rules)
+        .unwrap();
+    sim.spawn_object("PUMP", "Russians", 49, 31, 0, &rules)
+        .unwrap();
+    assert_eq!(at(&sim), None);
+    sim.spawn_object("PUMP", "Russians", 51, 31, 0, &rules)
+        .unwrap();
+    assert!(at(&sim).is_some());
+    let enemy = sim.interner.get("Americans").unwrap();
+    let type_id = sim.interner.get("WEAP").unwrap();
+    let state = sim
+        .houses
+        .get_mut(&owner)
+        .unwrap()
+        .vera_commander_mut()
+        .unwrap();
+    state.memory.objects.insert(
+        900_002,
+        Remembered {
+            owner: enemy,
+            type_id,
+            cell: (32, 33),
+            hp: 100,
+            seen: 0,
+            building: false,
+            lost: false,
+            cargo: vec![],
+        },
+    );
+    assert_eq!(at(&sim), None);
+    sim.session.set_binary_frame_for_test(RAID_FRAMES + 1);
+    assert!(at(&sim).is_some());
+}
+
+#[test]
+fn no_barracks_when_only_the_far_bank_has_room_behind_the_derrick() {
+    let rules = oil_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    remember_enemy_base(&mut sim, owner, (61, 31));
+    sim.spawn_object("BARR", "Russians", 30, 36, 0, &rules)
+        .unwrap();
+    sim.spawn_object("PUMP", "Russians", 51, 31, 0, &rules)
+        .unwrap();
+    let at = |s: &Simulation| tech_site(s, &rules, owner, rules.object("BARR").unwrap());
+    assert!(at(&sim).is_some());
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 64, (0..64).map(|y| (50, y)));
+    assert_eq!(at(&sim), None);
+}
+
 #[test]
 fn cover_a_forward_airport_only_after_guarding_home() {
     let rules = tech_rules();
@@ -2041,4 +2150,74 @@ fn an_outpost_gun_must_clear_the_minimum_range_of_a_usable_weapon() {
         .unwrap();
         assert_eq!(index, expected, "{}", ty.id);
     }
+}
+
+#[test]
+fn missile_cover_places_a_legal_tower_on_the_incoming_side_only() {
+    let rules = tech_rules_with_extra(
+        false,
+        "[VehicleTypes]\n0=SHIP\n1=HEAVYSHIP\n[AircraftTypes]\n0=ROCKET\n1=HEAVYROCKET\n\
+         [HEAVYSHIP]\nStrength=800\nNaval=yes\nPrimary=Launch\nSpawns=HEAVYROCKET\nSpawnsNumber=2\n\
+         [HEAVYROCKET]\nStrength=50\nMissileSpawn=yes\nSpawned=yes\nArmor=special_2\n\
+         [Warheads]\n0=INTERCEPT\n[INTERCEPT]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,0%\n\
+         [SHIP]\nStrength=800\nNaval=yes\nCost=2000\nPrimary=Launch\nSpawns=ROCKET\nSpawnsNumber=2\n\
+         [ROCKET]\nStrength=50\nMissileSpawn=yes\nSpawned=yes\n\
+         [Launch]\nSpawner=yes\nRange=50000\nProjectile=Shot\n[Shot]\nAG=yes\n\
+         [BuildingTypes]\n16=INTERCEPTOR\n\
+         [INTERCEPTOR]\nStrength=400\nCost=800\nAntiAirValue=10\nIsBaseDefense=yes\nPrimary=AAWeapon\nOwner=Russians\nTechLevel=1\n\
+         [AAWeapon]\nDamage=50\nRange=50000\nProjectile=AirShot\nWarhead=INTERCEPT\n[AirShot]\nAA=yes\nAG=no\n",
+    );
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 8000);
+    let tower = rules.object("INTERCEPTOR").unwrap();
+    let site = |sim: &Simulation| tech_site(sim, &rules, owner, tower);
+    let mut ship = Remembered {
+        owner: sim.interner.get("Americans").unwrap(),
+        type_id: sim.interner.get("SHIP").unwrap(),
+        cell: (u16::MAX, u16::MAX),
+        hp: 60,
+        building: false,
+        seen: 0,
+        lost: false,
+        cargo: vec![],
+    };
+    let report = |sim: &mut Simulation, ship: &Remembered| {
+        sim.vera_commander_mut(owner)
+            .unwrap()
+            .memory
+            .objects
+            .insert(8001, ship.clone());
+    };
+    report(&mut sim, &ship);
+    assert_eq!(site(&sim), None);
+    ship.cell = (58, 30);
+    let ordinary = ship.type_id;
+    ship.type_id = sim.interner.get("HEAVYSHIP").unwrap();
+    report(&mut sim, &ship);
+    assert_eq!(
+        site(&sim),
+        None,
+        "this gun cannot intercept the armored payload"
+    );
+    ship.type_id = ordinary;
+    report(&mut sim, &ship);
+    let (x, y) = site(&sim).expect("open site between the yard and incoming missiles");
+    assert!(x > 32, "{x},{y}");
+    assert_eq!(
+        admits(&sim, &rules, owner, tower, (i32::from(x), i32::from(y))),
+        Some((x, y))
+    );
+    ship.lost = true;
+    report(&mut sim, &ship);
+    assert_eq!(site(&sim), None);
+    ship.lost = false;
+    report(&mut sim, &ship);
+    let guards = [10, 15].map(|x| {
+        sim.spawn_object("INTERCEPTOR", "Russians", x, 10, 0, &rules)
+            .unwrap()
+    });
+    assert_eq!(site(&sim), None);
+    sim.entity_mut_for_test(guards[0])
+        .unwrap()
+        .set_building_online_for_test(false);
+    assert!(site(&sim).is_some());
 }

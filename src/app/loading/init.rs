@@ -1133,11 +1133,15 @@ fn load_scenario_ext_modules(
     map_ini: &crate::rules::ini_parser::IniFile,
     mod_ai_seats: usize,
 ) -> Result<crate::sim::ext_modules::PreparedExtModules> {
-    let mod_module = crate::sim::ext_modules::PreparedExtModules::read_mod_file(assets)
+    let mod_modules = crate::sim::ext_modules::PreparedExtModules::read_mod_files(assets)
         .map_err(anyhow::Error::msg)?;
-    let mut modules = crate::sim::ext_modules::PreparedExtModules::load(
+    let borrowed: Vec<(Option<String>, &[u8])> = mod_modules
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.as_ref()))
+        .collect();
+    let mut modules = crate::sim::ext_modules::PreparedExtModules::load_many(
         owner.selected_rules_root(),
-        mod_module.as_deref(),
+        &borrowed,
         map_ini,
         owner.personal_rules().wasm_budget(),
         mod_ai_seats,
@@ -3828,6 +3832,9 @@ fn load_map_first_step(
                                                                     });
                                                                     let overlay_assets =
                                                             build_overlay_presentation(
+                                                                terrain_template.as_ref()
+                                                                    .or_else(|| simulation.as_ref()?.resolved_terrain())
+                                                                    .is_some_and(ResolvedTerrainGrid::has_high_bridge_tiles),
                                                                 &overlays_connected,
                                                                 &map_data.terrain_objects,
                                                                 services.asset_manager,

@@ -43,12 +43,14 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod gattling;
 mod flight_attitude;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
 mod layout;
+mod low_bridge_tube;
 mod mut_views;
 mod records;
 mod rest;
@@ -74,9 +76,11 @@ pub use views::ChecksumColumns;
 use crate::map::entities::EntityCategory;
 use crate::sim::anim_class::damage_fire_state::DamageFires;
 use crate::sim::combat::BerserkState;
+use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
@@ -175,6 +179,16 @@ struct Columns {
     /// with a nonzero timer is distinct from `CALM`. `insert` installs
     /// `CALM` and a load transfers the wire's value by move.
     berserk: Vec<BerserkState>,
+    /// Low-bridge tube transit, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even `cursor: 0`) is a real saved/hash state, distinct
+    /// from `None`. `insert` installs `None` and a load transfers the
+    /// wire's value by move.
+    low_bridge_tube_state: Vec<Option<Box<LowBridgeTubeMovementState>>>,
+    /// Gattling wind-up, slot-aligned with `slots.ids()`. An absent row
+    /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
+    /// transfers the wire's value by move.
+    gattling: Vec<Sparse<GattlingState>>,
     /// Approach pitch, slot-aligned with `slots.ids()`. `FlightAttitude`
     /// is a dense value: `LEVEL` (pitch 0) is a real value, not absence.
     /// `insert` installs `LEVEL` and a load transfers the wire's value

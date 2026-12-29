@@ -437,9 +437,9 @@ impl Simulation {
         use Command::*;
         let valid = |target: &Option<crate::sim::combat::TargetKind>| !matches!(target, Some(Cell(x,y)) if *x >= 512 || *y >= 512);
         let domain = match &c.payload {
-            CancelProductionByType { .. } | SellBuilding { .. } => {
-                DOMAIN_FORCES | DOMAIN_PRODUCTION
-            }
+            CancelProductionByType { .. }
+            | SellBuilding { .. }
+            | TogglePrimaryFactory { .. } => DOMAIN_FORCES | DOMAIN_PRODUCTION,
             Move {
                 target_rx,
                 target_ry,
@@ -1274,6 +1274,47 @@ mod tests {
     }
 
     #[test]
+    fn recorded_primary_change_selects_the_same_factory_once() {
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=WORKS\n[WORKS]\nStrength=800\nFactory=UnitType\n",
+        ))
+        .unwrap();
+        let mut live = rival_arena(&rules, 27);
+        let owner = live.interner.get("Russians").unwrap();
+        let house = live.houses.get_mut(&owner).unwrap();
+        house.set_difficulty_for_test(crate::sim::house_state::HouseDifficulty::Hard);
+        house.play_ai_profile(crate::rules::vera_ai::AiProfile::Adaptive, &rules, 0, 0);
+        let ids = [10, 18].map(|x| {
+            live.spawn_object("WORKS", "Russians", x, 16, 0, &rules)
+                .unwrap()
+        });
+        let mut viewer = live.clone();
+        live.begin_action_capture().unwrap();
+        viewer.play_computer_inputs().unwrap();
+        live.apply_house_order_groups(
+            vec![vec![CommandEnvelope::new(
+                owner,
+                live.session.tick(),
+                Command::TogglePrimaryFactory { entity_id: ids[1] },
+            )]],
+            &rules,
+            &mut FrameEffects::empty(),
+        );
+        let tape = live.take_frame_actions().computers;
+        assert_eq!(tape.len(), 1);
+        viewer.queue_computer_inputs(&tape).unwrap();
+        viewer.run_vera_commanders(&rules, &mut FrameEffects::empty());
+        viewer.check_computer_inputs().unwrap();
+        for game in [&live, &viewer] {
+            assert_eq!(
+                ids.map(|id| game.production().is_primary_factory(id)),
+                [false, true]
+            );
+        }
+    }
+
+    #[test]
     fn replayed_orders_respect_each_module_claim() {
         for domain in [DOMAIN_FORCES, DOMAIN_PRODUCTION, DOMAIN_SUPER_WEAPONS] {
             let (mut sim, rules, owner) = scene();
@@ -1303,6 +1344,10 @@ mod tests {
             );
             assert_eq!(
                 allows(Command::SellBuilding { entity_id: 1 }),
+                domain == DOMAIN_SUPER_WEAPONS,
+            );
+            assert_eq!(
+                allows(Command::TogglePrimaryFactory { entity_id: 1 }),
                 domain == DOMAIN_SUPER_WEAPONS,
             );
             assert_eq!(

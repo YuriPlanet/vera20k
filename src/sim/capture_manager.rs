@@ -461,6 +461,31 @@ pub(crate) struct CaptureControllerFacts {
 }
 
 impl CaptureControllerFacts {
+    /// Capacity of a fresh recruit that can hold multiple victims.
+    /// A single replacement link can hold only one at a time.
+    pub(crate) fn new_multi(owner: InternedId, unit: &ObjectType, rules: &RuleSet) -> Option<Self> {
+        let manager = init_capture_manager(unit, rules)?;
+        let max_control = manager.max_control();
+        if max_control <= 1
+            && (!manager.infinite() || (!cfg!(feature = "phobos") && max_control == 1))
+        {
+            return None;
+        }
+        Some(Self {
+            owner,
+            max_control,
+            count: 0,
+            total_size: 0,
+            infinite: manager.infinite(),
+            #[cfg(feature = "phobos")]
+            ignore_size: rules.mind_control_ignore_size_for(unit),
+            #[cfg(not(feature = "phobos"))]
+            ignore_size: true,
+            // There is no earlier victim to release.
+            release_victim: false,
+        })
+    }
+
     /// `None` without a manager or resolvable owner type. GetFireError
     /// dereferences the manager unconditionally for a MindControl warhead
     /// (`0x006FCB3B`); a type whose weapon 0 is not MindControl but whose

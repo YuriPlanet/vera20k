@@ -134,8 +134,8 @@ Done:
 
 ### Phase 2: drawing reads a snapshot, never the live world
 
-Drawing reads two things, both owned by the main thread, and shares no
-storage with the world the simulation thread ticks:
+Drawing reads two views owned by the main thread. Both remain stable
+while the simulation advances.
 
 - **The presentation frame** (`app/presentation/frame.rs`,
   `PresentationFrame`): one `ObjectRecord` per stored object. A record keeps
@@ -168,8 +168,11 @@ storage with the world the simulation thread ticks:
   the other state only gameplay reads. Its fog is only the local player's
   (`FogState::presentation_copy`), whose shroud knowledge, like its terrain,
   overlays, smudges, terrain objects, interner and occupation grids, is the
-  previous copy brought up to date. The occupation grids track changes one
-  dense cell at a time and reuse the destination's occupant lists.
+  previous copy brought up to date. The starting map, live map and drawing
+  view share unchanged blocks of 256 cells. Writing to a shared block first
+  gives the writer a private copy. A sync transfers references to changed
+  blocks. The occupation grids track changes one dense cell at a time and
+  reuse the destination's occupant lists.
   The House array, the substrate stores, the
   clone of the rest and the fog copy run at once beside those syncs. Its
   Dummy cell, ally graph and Main RNG are its own. Release builds take it when
@@ -450,11 +453,10 @@ Residuals:
 
 ## Status (render snapshot, phases 2–3)
 
-Done: drawing reads the presentation frame and the world copy only; the
-world the simulation thread ticks shares no storage with them (the read-only
-`SimResources` aside). Entities, the zone grid, fog planes and team script
-definitions are no longer copy-on-write. The app and the simulation draw
-separate Main RNG generators.
+Drawing reads the presentation frame and the world copy. The simulation
+shares read-only `SimResources` and immutable cell blocks with them.
+Entities, the zone grid and team script definitions live separately.
+The app and the simulation draw separate Main RNG generators.
 
 Not done:
 

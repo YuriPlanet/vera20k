@@ -2040,37 +2040,41 @@ pub fn gattling_idle(
     let mut advance_anim_steps = 0u8;
     // Only a Gattling type, or an empty count it refills, changes anything.
     // Ares reloads by its own clock, so there every refilling type is taken.
-    let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
-        obj.is_gattling
-            || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
-    }) else {
-        return;
-    };
-    if obj.is_gattling && entity.gattling().value() > 0 {
-        advance_anim_steps += 1;
-    }
+    // Pre-decay value, read from the column before the hand-out: reads
+    // never wake, and the decay below runs only after the borrow drops.
+    let pre_decay_positive = obj.is_gattling && substrate.entities.gattling(id).value() > 0;
     // Building Update43FE8E..43FEB8: after TechnoAI/mission and the first
     // Gattling step, exactly zero refills from the live type. No timer or
     // rearm mutation; Hospital/Armory retain their depleted count.
     // Ares 3.0 BuildingClass_Update_Reload (100478E0, hook 0x43FE8E) calls
     // TechnoClass::Reload (vt+0x424) there instead, with its clock and
     // `ReloadAmount`.
-    if refills {
-        if rules.ares() {
-            entity.reload_techno_ammo(obj, now, rules.ares());
-        } else if let Some(ammo) = entity.ammo_mut() {
-            ammo.refill_empty_from_type(obj.ammo);
+    let elite = {
+        let Some(entity) = substrate.entities.get_mut_if(id, |entity| {
+            obj.is_gattling
+                || (refills && (rules.ares() || entity.ammo().is_some_and(TechnoAmmo::is_empty)))
+        }) else {
+            return;
+        };
+        if pre_decay_positive {
+            advance_anim_steps += 1;
         }
-    }
+        if refills {
+            if rules.ares() {
+                entity.reload_techno_ammo(obj, now, rules.ares());
+            } else if let Some(ammo) = entity.ammo_mut() {
+                ammo.refill_empty_from_type(obj.ammo);
+            }
+        }
+        is_elite(entity)
+    };
     if obj.is_gattling && effective_mission != Some(MissionId::from_known(MissionType::Attack)) {
         let since = now.wrapping_sub(last_fire_frame as i32);
+        let mut post_positive = pre_decay_positive;
         if since > rules.general.guard_area_targeting_delay.wrapping_add(5) {
-            let elite = is_elite(entity);
-            let mut gattling = *entity.gattling();
-            gattling.idle_decay(&obj.gattling_stages, elite);
-            entity.set_gattling(gattling);
+            post_positive = substrate.entities.idle_decay_gattling(id, &obj.gattling_stages, elite);
         }
-        if entity.gattling().value() > 0 {
+        if post_positive {
             advance_anim_steps += 1;
         }
     }

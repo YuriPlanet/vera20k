@@ -440,3 +440,39 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     assert_eq!(miner.seldom.radio_contacts.slot(0), None);
     assert_eq!(s.sim.miner_of(miner).unwrap().cargo().len(), before);
 }
+
+/// Clicking ore as a Chrono Miner starts to unload: the order waits for the
+/// next Mission_Unload dispatch, as for the War Miner, then the miner leaves
+/// with its load.
+#[test]
+fn an_ore_click_as_the_unload_starts_waits_for_the_next_dispatch() {
+    let mut s = fixture_scene((14, 12));
+    let ore = (15, 14);
+    crate::sim::tiberium::test_support::place_tiberium_on_map(
+        &mut s.sim,
+        ore,
+        ResourceType::Ore,
+        11,
+    );
+    let start = (0..1500).find(|_| frame(&mut s).unloading);
+    assert!(start.is_some(), "the miner starts unloading");
+    let order = crate::sim::command::Command::clicked_mission(
+        s.miner,
+        MissionType::Harvest,
+        crate::sim::combat::TargetKind::Cell(ore.0, ore.1),
+    );
+    assert!(s.sim.apply_command("Americans", &order, Some(&s.rules)));
+    let mut waited = 0;
+    let mut after = frame(&mut s);
+    while after.unloading {
+        assert_eq!(after.mission, MissionId::from_known(MissionType::Unload));
+        assert_eq!(after.cell, PAD);
+        waited += 1;
+        after = frame(&mut s);
+    }
+    assert!((13..=15).contains(&waited), "waited {waited} frames");
+    assert_eq!(after.mission, MissionId::from_known(MissionType::Harvest));
+    assert_eq!((after.ore, credits(&s)), (20, 0), "nothing is dumped");
+    let left = (0..60).any(|_| frame(&mut s).cell != PAD);
+    assert!(left, "it drives off the pad");
+}

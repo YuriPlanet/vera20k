@@ -1342,6 +1342,27 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
+    // Older worlds have no timed charges planted on frozen terrain.
+    Writer {
+        layout: 0xB2CE_B846,
+        after: &[0xEC49_47C1],
+        adds: &[Fields("WorldMap", &["ice_charges"])],
+    },
+    // A shot already in flight in an older save has no explicit ice target.
+    Writer {
+        layout: 0xBCC8_2534,
+        after: &[0xB2CE_B846],
+        adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

@@ -361,6 +361,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             let Some(entity_id) = formation_entity_id(command) else {
                 continue;
             };
+            let in_tube = entities.active_tube(entity_id).is_some();
             let Some((entity, status)) = entities.get_with_status(entity_id) else {
                 continue;
             };
@@ -401,7 +402,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             if !matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
-            ) || entity.active_tube().is_some()
+            ) || in_tube
             {
                 continue;
             }
@@ -480,10 +481,28 @@ pub(super) fn adjust_staged_megamission_destinations(
             },
         );
         keep_jumpjets_off_promised_cells(&entry, &members, &mut destinations);
+        // Both writebacks (`0x0064D6E0`, `0x0064D816`) search from the start of
+        // the run and stop at the actor's first order. When two clicks on one
+        // cell share a frame, the later order keeps the clicked cell.
+        let mut assigned = std::collections::BTreeSet::new();
         for (member, destination) in members.iter().zip(destinations) {
-            run[member.command_index].set_formation_destination(destination);
+            let first = assigned.insert(member.entity_id);
+            // LandNearby promises each jumpjet its own cell on every order.
+            if first
+                || (rules.general.jumpjet_land_nearby > 0 && is_jumpjet(entities, member.entity_id))
+            {
+                run[member.command_index].set_formation_destination(destination);
+            }
         }
     }
+}
+
+fn is_jumpjet(entities: &EntityStore, id: u64) -> bool {
+    entities.get(id).is_some_and(|entity| {
+        entity.locomotor.as_ref().is_some_and(|locomotor| {
+            locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
+        })
+    })
 }
 
 /// With LandNearby enabled, reserve jumpjet landings in order. If another
@@ -501,12 +520,7 @@ fn keep_jumpjets_off_promised_cells(
     let mut given = std::collections::BTreeSet::new();
     for (member, destination) in members.iter().zip(destinations) {
         let id = member.entity_id;
-        let jumpjet = entities.get(id).is_some_and(|entity| {
-            entity.locomotor.as_ref().is_some_and(|locomotor| {
-                locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
-            })
-        });
-        if !jumpjet {
+        if !is_jumpjet(entities, id) {
             continue;
         }
         let promised = |cell: (i16, i16), given: &std::collections::BTreeSet<(i16, i16)>| {

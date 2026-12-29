@@ -10,7 +10,8 @@
 //! - those that hit aircraft (Patriot missiles, flak cannons, gattling
 //!   cannons): one per [`AIR_WORTH`] of the enemy fliers that threaten its
 //!   buildings ([`air_threat`]; a spawned flier at its spawner's share,
-//!   [`flier_worth`]), at least one, at most [`AIR_MOST`]; none
+//!   [`flier_worth`]), at least one, normally at most [`AIR_MOST`].
+//!   A naval missile salvo can raise the cap to six. Build none
 //!   while each building they threaten already lies in the reach of
 //!   [`AIR_COVER`] of them;
 //! - those that cost [`POWERED_COST`] or more and draw power (prism towers,
@@ -30,6 +31,7 @@
 //! memory and raid, so a loaded game decides as the one that was saved.
 
 use crate::map::entities::EntityCategory;
+use crate::rules::armor::ArmorId;
 use crate::rules::object_type::{BuildCategory, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::commander_state::{CommanderState, Memory};
@@ -51,7 +53,7 @@ pub const AIR_COVER: usize = 2;
 /// The worth of threatening enemy fliers that calls for one defense that
 /// hits aircraft.
 pub const AIR_WORTH: i64 = 1500;
-/// The most defenses that hit aircraft, whatever the threat.
+/// The usual cap for air threats. Naval missile salvos can require up to six.
 pub const AIR_MOST: usize = 4;
 /// A defense that costs this much or more and draws power counts as a
 /// power-hungry one.
@@ -138,7 +140,7 @@ fn ground_reach(rules: &RuleSet, ty: &ObjectType) -> Option<i32> {
 
 /// The stock Psychic Tower and Grand Cannon omit IsBaseDefense. Require
 /// a usable weapon so unarmed combat buildings do not consume tower slots.
-fn base_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
+pub(crate) fn base_defense(rules: &RuleSet, ty: &ObjectType) -> bool {
     ty.is_base_defense
         || (ty.build_cat == Some(BuildCategory::Combat)
             && ty.cost >= POWERED_COST
@@ -519,8 +521,12 @@ pub(crate) fn yard_gun_range(
 }
 
 /// The enemy fliers its commander knows that threaten its buildings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AirThreat {
+    /// Missiles the known ships in striking distance can launch together.
+    pub salvo: usize,
+    /// Payloads still lacking cover over at least one threatened building.
+    pub uncovered_missiles: Vec<ArmorId>,
     /// Their worth ([`flier_worth`]) scaled by their health.
     pub value: i64,
     /// Each building they threaten lies in the reach of [`AIR_COVER`] or
@@ -531,6 +537,7 @@ pub struct AirThreat {
 /// One of its standing buildings.
 struct Own<'r> {
     cell: (u16, u16),
+    gun_online: bool,
     ty: &'r ObjectType,
 }
 
@@ -545,13 +552,169 @@ fn own_buildings<'r>(
         .filter(|(entity, status)| {
             entity.owner() == owner && status.is_object_alive() && !status.in_limbo()
         })
-        .filter_map(|(entity, _)| {
+        .filter_map(|(entity, status)| {
             Some(Own {
                 cell: (entity.position.rx(), entity.position.ry()),
-                ty: interner.object_type(entity.type_ref(), rules)?,
+                ty: interner.object_type_in_category(
+                    entity.type_ref(),
+                    ObjectCategory::Building,
+                    rules,
+                )?,
+                gun_online: gun_online(entity, status),
             })
         })
         .collect()
+}
+
+pub(crate) fn gun_online(
+    entity: &crate::sim::game_entity::GameEntity,
+    status: crate::sim::entity_store::HotStatus,
+) -> bool {
+    !status.is_dying()
+        && !status.is_warped_out()
+        && !status.is_offline()
+        && entity.emp_remaining() <= 0
+        && entity.building_online()
+}
+
+fn land_payload(rules: &RuleSet, child: &ObjectType) -> bool {
+    child.missile_spawn
+        || (child.spawned
+            && flies(child)
+            && child.land_targeting != 1
+            && child.naval_targeting != 2
+            && land_weapon(rules, child, None).is_some())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NavalLaunch {
+    pub radius: i32,
+    pub shots: usize,
+    armor: ArmorId,
+}
+
+/// Warning radius and simultaneous missiles. Conventional carrier
+/// aircraft still contribute their value but no missile count.
+pub(crate) fn naval_launch(rules: &RuleSet, ty: &ObjectType) -> Option<NavalLaunch> {
+    if !ty.naval
+        || ty.category != ObjectCategory::Vehicle
+        || ty.land_targeting == 1
+        || ty.spawns_number <= 0
+    {
+        return None;
+    }
+    let child = rules.object_in_category(ObjectCategory::Aircraft, ty.spawns.as_deref()?)?;
+    if !land_payload(rules, child) || child.land_targeting == 1 {
+        return None;
+    }
+    let range = cells(land_weapon(rules, ty, None).filter(|w| w.spawner)?);
+    Some(NavalLaunch {
+        radius: range
+            + if child.missile_spawn {
+                2 * AIR_MARGIN
+            } else {
+                AIR_MARGIN
+            },
+        shots: if child.missile_spawn {
+            ty.spawns_number as usize
+        } else {
+            0
+        },
+        armor: child.armor_id(),
+    })
+}
+
+/// Count only autonomous interceptors. Empty garrisons and manual
+/// weapons cannot engage an incoming salvo on their own.
+pub(crate) fn interceptor_reach(rules: &RuleSet, tower: &ObjectType, armor: ArmorId) -> i32 {
+    if !base_defense(rules, tower)
+        || !tower.can_passive_acquire
+        || tower.can_be_occupied
+        || tower.naval
+        || tower.wall
+        || tower.gate
+        || tower.bunker
+        || tower.refinery
+        || tower.construction_yard
+        || crate::sim::superweapon::type_super_weapons(tower)
+            .next()
+            .is_some()
+    {
+        return 0;
+    }
+    weapons(rules, tower)
+        .filter(|(weapon, projectile)| {
+            weapon.damage > 0
+                && projectile.is_some_and(|p| p.aa)
+                && (weapon.range_leptons < 0 || weapon.minimum_range_leptons < weapon.range_leptons)
+                && rules.weapon_warhead(weapon).is_some_and(|wh| {
+                    let hit = wh.interaction(armor);
+                    hit.can_fire()
+                        && hit.can_passively_acquire()
+                        && f64::from_bits(hit.multiplier().bits()) > 0.0
+                })
+        })
+        .map(|(weapon, _)| cells(weapon))
+        .max()
+        .unwrap_or(0)
+}
+
+impl AirThreat {
+    pub fn can_intercept(&self, rules: &RuleSet, tower: &ObjectType) -> bool {
+        self.uncovered_missiles.is_empty()
+            || self
+                .uncovered_missiles
+                .iter()
+                .any(|&armor| interceptor_reach(rules, tower, armor) > 2)
+    }
+}
+
+/// The local salvo sets the number of guns. Check each payload against
+/// its own armor and keep the closest approach for placing a new gun.
+#[derive(Clone, Default)]
+pub(crate) struct Incoming {
+    shots: usize,
+    approaches: Vec<(ArmorId, i64, (u16, u16))>,
+}
+
+impl Incoming {
+    pub fn add(&mut self, launch: NavalLaunch, distance: i64, from: (u16, u16)) {
+        if launch.shots == 0 {
+            return;
+        }
+        self.shots = self.shots.saturating_add(launch.shots);
+        if let Some((_, d, cell)) = self
+            .approaches
+            .iter_mut()
+            .find(|(a, ..)| *a == launch.armor)
+        {
+            (*d, *cell) = (*d, *cell).min((distance, from));
+        } else {
+            self.approaches.push((launch.armor, distance, from));
+        }
+    }
+
+    pub fn uncovered<'a>(
+        &'a self,
+        rules: &'a RuleSet,
+        at: (u16, u16),
+        guns: &'a [((u16, u16), &'a ObjectType)],
+    ) -> impl Iterator<Item = (usize, ArmorId, i64, (u16, u16))> + 'a {
+        let needed = AIR_COVER.max(self.shots.min(3));
+        self.approaches
+            .iter()
+            .filter_map(move |&(armor, distance, from)| {
+                let cover = guns
+                    .iter()
+                    .filter(|&&(cell, tower)| {
+                        let reach = interceptor_reach(rules, tower, armor);
+                        reach > 0 && distance_sq(at, cell) <= i64::from(reach).pow(2)
+                    })
+                    .take(needed)
+                    .count();
+                (cover < needed).then_some((cover, armor, distance, from))
+            })
+    }
 }
 
 fn air_threat_of(
@@ -563,13 +726,20 @@ fn air_threat_of(
 ) -> AirThreat {
     let targets: Vec<(u16, u16)> = own
         .iter()
-        .filter(|building| !building.ty.wall && !base_defense(rules, building.ty))
+        .filter(|building| {
+            !building.ty.wall
+                && (!warn_bombers || !building.ty.gate)
+                && !base_defense(rules, building.ty)
+        })
         .map(|building| building.cell)
         .collect();
     // A launcher can account only for payloads from its own house.
     let mut naval = std::collections::BTreeMap::new();
     let mut value = 0_i64;
-    let mut threatened = vec![false; targets.len()];
+    let mut salvo = 0usize;
+    // Missiles bound for a different shore do not increase the number
+    // of guns needed over this particular building.
+    let mut threatened = vec![None::<Incoming>; targets.len()];
     for object in memory.objects.values() {
         if object.building {
             continue;
@@ -577,35 +747,48 @@ fn air_threat_of(
         let Some(ty) = interner.object_type(object.type_id, rules) else {
             continue;
         };
-        let land_payload = |child:&ObjectType| child.missile_spawn || (child.spawned && flies(child)
-            && child.land_targeting != 1 && child.naval_targeting != 2 && ground_reach(rules,child).is_some());
-        if ty.spawned && !land_payload(ty) { continue; }
-        let launcher = warn_bombers && !object.lost
-            && ty.naval && ty.spawns_number>0 && ty.spawns.as_deref()
-                .and_then(|id|rules.object(id)).is_some_and(land_payload);
-        if !flies(ty) && !launcher {
+        if ty.spawned && !land_payload(rules, ty) {
             continue;
         }
-        // A missile has no weapon of its own: it strikes where it lands.
-        let Some(reach) = launcher.then_some(22).or_else(|| ground_reach(rules, ty)).or_else(|| ty.missile_spawn.then_some(0)) else {
+        let launch = if warn_bombers && !object.lost && object.hp > 0 {
+            naval_launch(rules, ty)
+        } else {
+            None
+        };
+        if !flies(ty) && launch.is_none() {
+            continue;
+        }
+        // The missile itself has no gun. A launcher gets advance warning
+        // based on its working spawner weapon.
+        let Some(reach) = launch
+            .map(|ship| ship.radius - AIR_MARGIN)
+            .or_else(|| ground_reach(rules, ty))
+            .or_else(|| ty.missile_spawn.then_some(0))
+        else {
             continue;
         };
+        let missiles = launch.map_or(0, |ship| ship.shots);
         // Bombers have almost no weapon range. Waiting for that range
         // leaves no time to finish a tower before the first bomb lands.
-        let bomber = warn_bombers
+        let bomber = launch.is_none()
+            && warn_bombers
             && !object.lost
             && !ty.airport_bound
             && !ty.spawned
             && ty.speed <= 6
             && reach <= 3
             && ty.passengers == 0;
-        let near = if ty.airport_bound || bomber {
+        let near = if let Some(ship) = launch {
+            ship.radius
+        } else if ty.airport_bound || bomber {
             AIR_REACH
         } else {
             reach + AIR_MARGIN
         };
         let near_sq = i64::from(near).pow(2);
-        let hit_sq = if bomber { near_sq } else {
+        let hit_sq = if bomber {
+            near_sq
+        } else {
             i64::from((reach + AIR_MARGIN).max(AIR_MARGIN * 2)).pow(2)
         };
         let mut threatens = false;
@@ -616,15 +799,19 @@ fn air_threat_of(
                 // A jet's own reach is small; what it may strike is the
                 // building it is over.
                 if distance <= hit_sq {
-                    threatened[index] = true;
+                    let approach = threatened[index].get_or_insert_default();
+                    if let Some(ship) = launch {
+                        approach.add(ship, distance, object.cell);
+                    }
                 }
             }
         }
         if threatens {
+            salvo = salvo.saturating_add(missiles);
             let health = i64::from(object.hp.max(0));
             let most = i64::from(ty.strength.max(1));
             let worth = flier_worth(rules, ty) * health.min(most) / most;
-            if launcher {
+            if launch.is_some() {
                 let key = (
                     object.owner,
                     ty.spawns
@@ -641,28 +828,51 @@ fn air_threat_of(
             }
         }
     }
-    let defenses: Vec<((u16, u16), i64)> = own
+    let guns: Vec<_> = own
         .iter()
-        .filter(|building| base_defense(rules, building.ty))
-        .map(|building| (building.cell, air_reach(rules, building.ty)))
-        .filter(|&(_, reach)| reach > 0)
-        .map(|(cell, reach)| (cell, i64::from(reach).pow(2)))
+        .filter(|building| {
+            base_defense(rules, building.ty) && (!warn_bombers || building.gun_online)
+        })
+        .map(|building| (building.cell, building.ty))
         .collect();
-    let mut any = false;
-    let covered = targets
+    let defenses: Vec<_> = guns
         .iter()
-        .zip(&threatened)
-        .filter(|&(_, &threatened)| threatened)
-        .all(|(&cell, _)| {
-            any = true;
-            defenses
+        .filter_map(|&(cell, ty)| {
+            let reach = air_reach(rules, ty);
+            (reach > 0).then_some((cell, i64::from(reach).pow(2)))
+        })
+        .collect();
+    let mut uncovered_missiles = Vec::new();
+    let mut any = false;
+    let mut covered = true;
+    for (&cell, incoming) in targets.iter().zip(&threatened) {
+        let Some(incoming) = incoming else {
+            continue;
+        };
+        any = true;
+        if incoming.shots == 0 {
+            covered &= defenses
                 .iter()
-                .filter(|&&(at, reach_sq)| distance_sq(at, cell) <= reach_sq)
+                .filter(|&&(at, r)| distance_sq(at, cell) <= r)
+                .take(AIR_COVER)
                 .count()
-                >= AIR_COVER
-        });
+                >= AIR_COVER;
+        }
+        for (_, armor, ..) in incoming.uncovered(rules, cell, &guns) {
+            covered = false;
+            if !uncovered_missiles.contains(&armor) {
+                uncovered_missiles.push(armor);
+            }
+        }
+    }
     AirThreat {
-        value: value + naval.values().map(|&[ship, payload]| ship.max(payload)).sum::<i64>(),
+        salvo,
+        uncovered_missiles,
+        value: value
+            + naval
+                .values()
+                .map(|&[ship, payload]| ship.max(payload))
+                .sum::<i64>(),
         covered: any && covered,
     }
 }
@@ -707,7 +917,7 @@ fn per(value: i64, worth: i64, least: usize, most: usize) -> usize {
 
 /// What house `owner`'s base defenses and power stand at, as `TowerCaps=`
 /// counts them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Towers {
     /// What its power plants make less what its buildings draw, by type
     /// (rated: not scaled by health, no Bio Reactor occupants).
@@ -746,13 +956,16 @@ pub fn siege_threatens(
 impl Towers {
     /// A damaged or disabled plant may provide less than its listed power.
     pub fn limit_to_grid(&mut self, power: &crate::sim::power_system::PowerState, frame: u32) {
+        self.spare_power = self.spare_power.min(Self::live_power(power, frame));
+    }
+
+    fn live_power(power: &crate::sim::power_system::PowerState, frame: u32) -> i64 {
         let (out, drain) = power.effective_totals();
-        let available = if power.has_drained_power_source() || power.blackout_remaining(frame) > 0 {
+        if power.has_drained_power_source() || power.blackout_remaining(frame) > 0 {
             0
         } else {
             i64::from(out) - i64::from(drain)
-        };
-        self.spare_power = self.spare_power.min(available);
+        }
     }
 
     /// House `owner`'s, as its commander's `memory` and recent `raid`
@@ -877,9 +1090,13 @@ impl Towers {
         result
     }
 
+    fn ordinary_air_cap(&self) -> usize {
+        per(self.air.value, AIR_WORTH, 1, AIR_MOST)
+    }
+
     /// The most defenses that hit aircraft the threat calls for.
     pub fn anti_air_cap(&self) -> usize {
-        per(self.air.value, AIR_WORTH, 1, AIR_MOST)
+        self.ordinary_air_cap().max(self.air.salvo.min(5) + 1)
     }
 
     /// The most power-hungry defenses the raid calls for.
@@ -901,10 +1118,30 @@ impl Towers {
     /// Whether one more defense that hits aircraft is wanted: under its
     /// cap, and not every building the threat hits covered.
     pub fn anti_air_room(&self) -> bool {
-        self.anti_air < self.anti_air_cap() && !(self.air.value > 0 && self.air.covered)
+        self.anti_air < self.anti_air_cap()
+            && !((self.air.value > 0 || self.air.salvo > 0) && self.air.covered)
     }
 
-    /// Whether `TowerCaps=` lets the base plan build `ty` now.
+    /// Only the commander's chosen interceptor can spend the extra
+    /// allowance. Check the grid again when the plan reaches that order.
+    pub fn allows_request(
+        &self,
+        rules: &RuleSet,
+        ty: &ObjectType,
+        power: Option<&crate::sim::power_system::PowerState>,
+        frame: u32,
+    ) -> bool {
+        self.allows(rules, ty)
+            || (matches!(tower(rules, ty), Some(Tower::AntiAir { .. }))
+                && self.anti_air_room()
+                && !self.air.uncovered_missiles.is_empty()
+                && self.air.can_intercept(rules, ty)
+                && self.power_for(ty)
+                && (ty.power >= 0
+                    || power.is_some_and(|grid| Self::live_power(grid, frame) >= -i64::from(ty.power))))
+    }
+
+    /// Ordinary defense nodes can use the usual air or ground budget.
     pub fn allows(&self, rules: &RuleSet, ty: &ObjectType) -> bool {
         let room = match tower(rules, ty) {
             None => return true,
@@ -915,7 +1152,8 @@ impl Towers {
             Some(Tower::Powered) => self.powered < self.powered_cap()
                 && ground_reach(rules, ty).is_none_or(|range| range >= self.incoming_range),
             Some(Tower::AntiAir { ground }) => {
-                self.anti_air_room() || (ground && self.other < self.other_cap())
+                (self.anti_air < self.ordinary_air_cap() && self.anti_air_room())
+                    || (ground && self.other < self.other_cap())
             }
             Some(Tower::Other) => self.other < self.other_cap(),
         };

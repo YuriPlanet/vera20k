@@ -101,6 +101,15 @@ impl<'a> LiveSlot<'a> {
         self.store.berserk_at(self.slot)
     }
 
+    /// The object's raw low-bridge tube state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn low_bridge_tube_state(
+        &self,
+    ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
+        self.store.low_bridge_tube_state_at(self.slot)
+    }
+
     /// The object's approach pitch.
     #[inline]
     pub fn flight_attitude(&self) -> crate::sim::movement::fly_height::FlightAttitude {

@@ -141,6 +141,7 @@ pub(super) struct UiInstances {
     pub factory_rally_second: Vec<SurfaceStroke>,
     /// One stream per beacon row: each row has its own House Convert strip.
     pub beacons: Vec<Vec<SpriteInstance>>,
+    pub ice_charge_clocks: Vec<SpriteInstance>,
 }
 
 /// Sidebar chrome, cameos, text, minimap, and radar animation.
@@ -313,6 +314,13 @@ pub(super) fn build_world_instances(
             terrain_buffer,
             smooth_lighting,
             has_z_data_fn,
+            match_state.sim_runtime.presentation().and_then(|rt| {
+                rt.resources
+                    .rules
+                    .general
+                    .ice
+                    .strength_pattern(rt.view().simulation().session().ice_layout_seed())
+            }),
         )
     } else {
         Default::default()
@@ -1251,8 +1259,12 @@ fn build_pixel_fx_sparkle_instances(
         return Vec::new();
     };
     let sim = &runtime.simulation;
+    // The load-time template still shows a frozen sheet after a blast.
+    // Follow the same live terrain that draws the opening and its regrowth.
     let (Some(resolved_terrain), Some(overlays), Some(map_size)) = (
-        runtime.presentation_terrain(),
+        sim.resolved_terrain()
+            .filter(|terrain| terrain.uses_bundled_ice())
+            .or_else(|| runtime.presentation_terrain()),
         sim.overlay_grid(),
         sim.map_size_diamond(),
     ) else {
@@ -1467,22 +1479,21 @@ pub(super) fn prepare_minimap(
         );
     }
 
-    // VERA's HD radar draws at the sidebar's whole scale while it is on; a
-    // fractional surface has none (a 1.5x radar has no whole pixel grid).
+    use crate::app::presentation::sidebar_surface;
+
+    let capture = platform.capture.choices();
     let hd_scale = settings
-        .draws_hd_radar(platform.capture.choices())
+        .draws_hd_radar(capture)
         .then(|| {
-            crate::app::presentation::sidebar_surface::sidebar_frame(
+            sidebar_surface::sidebar_frame(
                 platform,
                 settings,
                 renderer,
                 screen,
                 match_state.match_presentation.sidebar_layout_spec(),
             )
-            .draw_scale()
         })
-        .filter(|scale| scale.fract() == 0.0)
-        .map(|scale| scale as u32);
+        .and_then(|frame| sidebar_surface::hd_radar_scale(frame, capture));
     if let Some(minimap) = match_state.match_presentation.radar_mut().minimap_mut() {
         minimap.set_hd_scale(
             renderer.gpu.device(),
@@ -1787,6 +1798,7 @@ pub(super) fn build_ui_instances(
         factory_rally_first,
         factory_rally_second,
         beacons: build_beacon_instances(match_state.as_view()),
+        ice_charge_clocks: build_ice_charge_clocks(match_state.as_view()),
     }
 }
 
@@ -1892,6 +1904,28 @@ fn build_beacon_instances(match_state: PresentationMatch<'_>) -> Vec<Vec<SpriteI
         }
     }
     rows
+}
+
+fn build_ice_charge_clocks(match_state: PresentationMatch<'_>) -> Vec<SpriteInstance> {
+    let (Some(runtime), Some(rules), Some(strip)) = (
+        match_state.sim_runtime.presentation(),
+        match_state.sim_runtime.rules(),
+        match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock()),
+    ) else {
+        return Vec::new();
+    };
+    runtime
+        .simulation
+        .ice_charge_clocks(rules)
+        .filter_map(|(coord, frame)| {
+            let point = crate::util::lepton::absolute_leptons_to_screen(coord.x, coord.y, coord.z);
+            strip.instance(frame, point, 0.0)
+        })
+        .collect()
 }
 
 /// The PLACE cells and, when Phobos plays, the preview artwork drawn after them.

@@ -104,6 +104,9 @@ pub use vera20k_sim_world::sim::spawn_manager_state::{
 };
 
 #[cfg(all(test, tests_sim_p_s))]
+#[path = "spawn_manager_bridge_tests.rs"]
+mod bridge_tests;
+#[cfg(all(test, tests_sim_p_s))]
 #[path = "spawn_manager_oracle_tests.rs"]
 mod oracle_tests;
 #[cfg(all(test, tests_sim_p_s))]

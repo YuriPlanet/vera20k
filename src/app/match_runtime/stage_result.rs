@@ -363,7 +363,7 @@ mod tests {
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};
     use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
     use crate::net::udp::{LanUdpTransport, UdpBindConfig};
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddr};
     use std::num::NonZeroU32;
 
     /// A box answered after its result is gone asks nothing more and leaves
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn unsequenced_wol_stage_receipts_still_have_relay_retry_timing() {
         let timing = RetryTiming::LAN_GUEST_COMPLETED_GLOBAL;
-        let bind = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let bind = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
             UdpBindConfig {
                 primary: bind,

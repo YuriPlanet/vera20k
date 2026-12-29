@@ -1,0 +1,109 @@
+//! Get Mods checkpoints, from the Mods page's own button on. The list is the
+//! configured lobby's (`VERA20K_LOBBY_URL`), which the capture asks for
+//! itself: a captured run otherwise reads no library. The two that download
+//! add a mod to the run's `Mods`: run them from a settings folder of their
+//! own.
+
+use super::*;
+use crate::app::diagnostics::shell_capture::host::{ShellCaptureHost, entry};
+use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout};
+use crate::ui::shell::geom::RectPx;
+use crate::ui::{get_mods_shell, mods_shell};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GetModsTarget {
+    /// The page with its list, or with why there is none.
+    List,
+    /// Download pressed for the first mod, and part of it here.
+    Downloading,
+    /// What follows it: the question whether to play the mod, or why the
+    /// download failed.
+    Downloaded,
+}
+
+pub const GET_MODS_CHECKPOINTS: &[(&str, GetModsTarget)] = &[
+    ("get-mods-steady", GetModsTarget::List),
+    ("get-mods-downloading", GetModsTarget::Downloading),
+    ("get-mods-downloaded", GetModsTarget::Downloaded),
+];
+
+/// A press and release at `rect`'s centre on the Mods page or Get Mods.
+pub(super) fn press(host: &mut dyn ShellCaptureHost, rect: RectPx) {
+    host.owners_mut()
+        .match_state
+        .input
+        .set_cursor_position((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
+    entry::handle_mods_mouse(host, Some(true));
+    entry::handle_mods_mouse(host, Some(false));
+}
+
+/// The settled Mods page's Get Mods button.
+pub(super) fn open(host: &mut dyn ShellCaptureHost) -> Result<()> {
+    let rect = {
+        let owners = host.owners();
+        mods_layout(&owners.renderer.gpu, owners.shell_layout.wide())
+            .page
+            .button_rect(mods_shell::GET)
+            .context("the Mods page lacks Get Mods")?
+    };
+    press(host, rect);
+    ensure!(
+        host.owners().frontend.shell_exit.is_some(),
+        "Get Mods did not start the Mods page's teardown slide"
+    );
+    Ok(())
+}
+
+impl GetModsTarget {
+    /// The settled page: wait for its list, then press Download for the
+    /// targets that do.
+    pub(super) fn list(self, host: &mut dyn ShellCaptureHost) -> Result<()> {
+        let started = std::time::Instant::now();
+        while host.owners().frontend.mods.library().is_loading() {
+            ensure!(
+                started.elapsed() < std::time::Duration::from_secs(60),
+                "the lobby does not answer"
+            );
+            let owners = host.owners_mut();
+            crate::app::shell_get_mods::poll_get_mods(
+                &owners.platform.window,
+                owners.config.game_config(),
+                owners.frontend.mods,
+                owners.dialogs,
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if self == Self::List {
+            return Ok(());
+        }
+        let rect = {
+            let owners = host.owners();
+            get_mods_layout(&owners.renderer.gpu, owners.shell_layout.wide())
+                .page
+                .button_rect(get_mods_shell::DOWNLOAD)
+                .context("the Get Mods page lacks Download")?
+        };
+        press(host, rect);
+        ensure!(
+            host.owners()
+                .frontend
+                .main_menu
+                .shell_message_box()
+                .is_some(),
+            "Download opened no box"
+        );
+        Ok(())
+    }
+
+    /// Whether the page shows what the capture is of.
+    pub(super) fn reached(self, frontend: &ShellFrontendView<'_>) -> bool {
+        let open = frontend.main_menu.shell_message_box();
+        let download = open.and_then(|open| open.mod_download());
+        match self {
+            Self::List => open.is_none() && !frontend.mods.library().is_loading(),
+            Self::Downloading => download
+                .is_some_and(|(received, length)| received > length / 3 && received < length),
+            Self::Downloaded => open.is_some() && download.is_none(),
+        }
+    }
+}

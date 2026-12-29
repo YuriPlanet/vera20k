@@ -20,6 +20,16 @@ impl App {
         if self.about_to_wait_service_tick(event_loop) {
             return;
         }
+        // A desktop startup error is shown in its own modal window; while it
+        // is open the hidden game window must not render or service itself.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none()
+            && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && crate::app::startup_popup::drive(state, event_loop)
+        {
+            return;
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,
@@ -387,17 +397,6 @@ impl App {
                 &mut state.saved_games,
                 &mut state.audio.sfx_player,
             ),
-            crate::app::shell_mods::poll_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-            ),
             #[cfg(any(
                 windows,
                 target_os = "macos",
@@ -429,7 +428,7 @@ impl App {
             Self::campaign_score_animation_deadline(&state.shell_art, &state.frontend),
         ];
         // Captures and hidden runs replay sealed input: they never read
-        // the library, the login page's counts or the map pictures, no
+        // the libraries, the login page's counts or the map pictures, no
         // box tells them of a mod, and they never check for an update.
         let live_deadline = if live {
             [
@@ -446,6 +445,12 @@ impl App {
                     &state.settings,
                 ),
                 Self::about_to_wait_poll_mods(state),
+                crate::app::shell_get_mods::poll_get_mods(
+                    &state.platform.window,
+                    state.config.game_config(),
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                ),
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 Self::poll_updater(state),
             ]
