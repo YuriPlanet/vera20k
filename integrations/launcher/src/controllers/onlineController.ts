@@ -691,6 +691,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   let pendingHostUpload: ReturnType<typeof hostMapTarget> | null = null;
   /** The settings as the lobby last sent them, on which every player reports. */
   let announcedOptions: Record<string, unknown> | null = null;
+  /** The lobby's number for those settings, or for the entry into a room that has
+   * sent none yet. Settings with a lower number were overtaken on the way. */
+  let announcedAt = 0;
 
   let publishing: Promise<unknown> = Promise.resolve();
   /** Send settings once those before them have arrived. Older settings that
@@ -2176,6 +2179,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
               rm.revision = 0;
               rm.hostOptions = null;
               announcedOptions = null;
+              announcedAt = ev.sequence ?? 0;
               rm.roomProbe = null;
               rm.autoReady = true;
               if (ev.kind === 'joined' || (!rm.isQuickMatch && rm.seedFromHostOptions)) {
@@ -2596,9 +2600,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } else if (ev.kind === 'options') {
         const rm = state.online.room;
         const rev = Number(p.revision ?? 0);
-        if (rev < rm.revision) continue; // Overtaken on the way by newer settings.
+        const sentAt = ev.sequence ?? announcedAt;
+        if (sentAt < announcedAt) continue; // Overtaken by newer settings or by the next room.
         const optsObj = (p.options || {}) as Record<string, unknown>;
         announcedOptions = optsObj;
+        announcedAt = sentAt;
         rm.officialRuleset =
           p.official_ruleset && typeof p.official_ruleset === 'object'
             ? (p.official_ruleset as Record<string, unknown>)

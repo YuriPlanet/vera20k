@@ -423,14 +423,20 @@ describe('Host room settings', () => {
       expect(mocks.sendLobbyCommand).toHaveBeenLastCalledWith('start', expect.objectContaining({ revision: 9 }));
     });
 
-    it('keeps the newest settings when older ones arrive after them, until the next room', async () => {
+    it('keeps the newest settings when older ones arrive after them, also those of the last room', async () => {
       const rm = app.state.online.room;
+      // Two older settings are still on their way when the newest ones arrive.
+      const [first, second] = [++sequence, ++sequence];
+      const late = (number: number, revision: number) =>
+        app.applyLobbyEvents({ cursor: sequence, events: [{ sequence: number, kind: 'options', payload: settings(revision) }] });
       event('options', settings(9));
-      event('options', settings(8));
+      late(second, 8);
       await vi.waitFor(() => expect(rm.readyMap.Halvor).toBe(true));
       expect(rm.revision).toBe(9);
       expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ revision: 8 }));
       event('created', { channel: { name: 'Next room', kind: 41, max_users: 4 }, members: rm.members });
+      late(first, 7);
+      expect(rm.revision).toBe(0);
       mocks.sendLobbyCommand.mockClear();
       await app.publishHostOptions(false);
       await flushAsync();
