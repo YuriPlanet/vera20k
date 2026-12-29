@@ -1741,7 +1741,7 @@ pub mod options;
 pub mod picks;
 pub mod setup_room;
 
-pub use gameplay::{install_gameplay, relay_connected, return_transport, send_bytes, send_sources};
+pub use gameplay::{install_gameplay, relay_holds_place, return_transport, send_bytes, send_sources};
 pub use loading::LoadingNetworkService;
 pub use lobby::{
     active_game_name, admits_participant, chat_line, chat_packet, confirmed_join_message,

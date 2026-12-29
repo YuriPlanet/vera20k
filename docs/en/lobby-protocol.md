@@ -414,9 +414,10 @@ and the relay accepts no other FPS (`FRAME_RATES` in `services/relay-protocol`).
 The certificate lasts 24 hours;
 every UDP control still needs a live authenticated short-lived ticket. The relay
 binds the first matching startup agreement to this roster/clock and starts once
-every remaining signed source is ready. A source that never becomes ready leaves
-in the first frame after 60 seconds of silence, or 3 minutes after the first
-Ready; a match federated over several relays is cancelled instead. Renewals
+every signed source it still waits for is ready. It stops waiting for a source after
+60 seconds of silence, or 3 minutes after the first Ready, if two others remain; that
+source keeps its place and can still become ready (relay README "Missing players"). A
+match federated over several relays is cancelled instead. Renewals
 preserve the timeline and batch IDs.
 `federation`, present only in a federated match, is the same base64url roster
 in every grant: `VO1F`, room UUID16, relay count (2–6), then per relay IPv4,
