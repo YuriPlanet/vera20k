@@ -52,7 +52,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x4DB87E` | `1005CA50` | Der Parasit eines Fußes nimmt seinen neuen Standort ein | ported: `ground_pose::foot_set_location` |
 | `0x4FA2E0` | `1005CC10` | SetThreat lehnt einen negativen Index ab | äquivalent: jedes Spiel überspringt in `house_threat::HouseSpatialThreat::adjust` einen Kernel außerhalb des Gitters, ebenso den Inline-Kernel des Neuaufbaus; nativ schreiben beide über das Gitter hinaus (ein Absturzschutz, den VERA ohne Schalter behält; `house_threat`-Tests) |
 | `0x5005CC`, `0x50067C`, `0x5007BE` | `1005CBD0`, `1005CB30`, `1005CBF0` | Die Infanterie-Produktionsanforderungsflagge fällt nicht mehr auf die Fahrzeugflagge | ported (presentation): `app::sidebar_projection` cameo prediction |
-| `0x50928C` | `1005CC30` | Die leere Factory wird nicht gelöscht (defekter Destruktor) | n/a: Ares verrät die Fabrik; VERA löscht es ständig (kein sichtbarer Unterschied) |
+| `0x50928C` | `1005CC30` | Die leere Factory wird nicht gelöscht (defekter Destruktor) | n/a: Ares verrät die Fabrik; VERA löscht sie weiterhin (kein sichtbarer Unterschied), außer in einer aus einer CnCNet-Aufzeichnung abgespielten Partie, in der die Objektnummern übereinstimmen müssen |
 | `0x51DF27` | `1005CD50` | Der Limbo eines Teleporters löscht die markierte Koordinate seiner Teleport-Locomotor | ported: `lifecycle::techno_limbo_with_context` |
 | `0x51F716` | `1005CD20` | Das Entladen eines eingesetzten Mannes gibt nach der Wache 1 zurück statt 450 | ported: `deploy::infantry_mission_unload` |
 | `0x52070F` | `1005CDD0` | Ein getarnter Infanterist taucht auf, um nur in Reichweite zu schießen | portiert: `world_fire` Infanteriegehäuse 9 (kein Test: Feuerwegbefestigung) |

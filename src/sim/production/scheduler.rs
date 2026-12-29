@@ -19,6 +19,7 @@
 use std::collections::BTreeMap;
 
 use crate::rules::ares_production::ProductionTypeRules;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::intern::InternedId;
 
 use super::factory::{
@@ -580,9 +581,10 @@ impl ProductionState {
     ///    - `LostAllFactories`: emit `AbandonActive` or pop `StartNextQueued`.
     ///    - `OfflineOnly`: system-suspend (preserves auto-resume eligibility).
     ///    - `Online`: auto-resume if system-suspended.
-    /// 3. Delete the factory if both active object and queue are now empty.
+    /// 3. [`Self::delete_empty_factory`].
     pub fn apply_queue_update(
         &mut self,
+        rules: &RuleSet,
         owner: InternedId,
         category: ProductionCategory,
         frame: u32,
@@ -623,13 +625,7 @@ impl ProductionState {
                 }
             }
         }
-        if self
-            .factories()
-            .view(owner, category)
-            .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
-        {
-            self.delete_factory(FactoryHolder::House(owner, category));
-        }
+        self.delete_empty_factory(rules, owner, category);
         QueueUpdateDecision::NoFollowUps
     }
 
@@ -1052,6 +1048,8 @@ mod tests {
             }
         );
 
+        let ini = crate::rules::ini_parser::IniFile::from_str("");
+        let rules = RuleSet::from_ini(&ini).unwrap();
         let owner = InternedId::from_index(3);
         let gi = InternedId::from_index(20);
         let eng = InternedId::from_index(21);
@@ -1078,6 +1076,7 @@ mod tests {
 
         // Drop index 0 (eng) while factory goes offline -> system-suspended, queue keeps [gi].
         let decision = production.apply_queue_update(
+            &rules,
             owner,
             ProductionCategory::Infantry,
             5,
@@ -1090,6 +1089,7 @@ mod tests {
 
         // Factory comes back online -> auto-resumes with the new rate.
         let decision = production.apply_queue_update(
+            &rules,
             owner,
             ProductionCategory::Infantry,
             9,
@@ -1109,6 +1109,7 @@ mod tests {
 
         // Losing all factories requests AbandonActive on the held head.
         let decision = production.apply_queue_update(
+            &rules,
             owner,
             ProductionCategory::Infantry,
             12,

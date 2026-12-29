@@ -573,9 +573,8 @@ pub(crate) enum CallFollowUp {
         owner: InternedId,
         category: crate::sim::production::ProductionCategory,
     },
-    /// Delete `owner`'s `category` House factory if `object.is_none() &&
-    /// queue.is_empty()` after `StartNext`'s [`CallFollowUp::BeginProduction`]
-    /// settled (`0x00509290`).
+    /// [`crate::sim::production::ProductionState::delete_empty_factory`] after
+    /// `StartNext`'s [`CallFollowUp::BeginProduction`] settled (`0x00509290`).
     DeleteEmptyFactory {
         owner: InternedId,
         category: crate::sim::production::ProductionCategory,
@@ -1874,16 +1873,7 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::DeleteEmptyFactory { owner, category } => {
-                    if self
-                        .production
-                        .factories()
-                        .view(owner, category)
-                        .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
-                    {
-                        self.production.delete_factory(
-                            crate::sim::production::FactoryHolder::House(owner, category),
-                        );
-                    }
+                    self.production.delete_empty_factory(rules, owner, category);
                 }
                 CallFollowUp::FinishHouseAbandon {
                     owner,

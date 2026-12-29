@@ -108,6 +108,25 @@ impl ProductionState {
         self.edit_factories().remove_factory(holder);
     }
 
+    /// The end of `HouseClass::Update_FactoriesQueues`
+    /// (`0x0050928C..0x005092A0`): delete `owner`'s House factory of `category`
+    /// when it holds nothing and nothing waits.
+    pub fn delete_empty_factory(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        category: ProductionCategory,
+    ) {
+        if !rules.keeps_empty_production_lines()
+            && self
+                .factories()
+                .view(owner, category)
+                .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
+        {
+            self.delete_factory(FactoryHolder::House(owner, category));
+        }
+    }
+
     /// Clear `holder`'s held object reference after its destructor completes.
     pub fn finish_abandon(&mut self, holder: FactoryHolder) {
         self.edit_factories().finish_abandon(holder);

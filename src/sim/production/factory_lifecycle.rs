@@ -1717,6 +1717,7 @@ pub(in crate::sim) fn update_single_factory_queue(
     };
     let frame = session.binary_frame();
     match production.apply_queue_update(
+        rules,
         owner,
         category,
         frame,
@@ -1749,12 +1750,8 @@ pub(in crate::sim) fn update_single_factory_queue(
                     .push(crate::sim::world::CallFollowUp::BeginProduction { owner, selection });
                 call_follow_ups
                     .push(crate::sim::world::CallFollowUp::DeleteEmptyFactory { owner, category });
-            } else if production
-                .factories()
-                .view(owner, category)
-                .is_some_and(|factory| factory.object.is_none() && factory.queue.is_empty())
-            {
-                production.delete_factory(FactoryHolder::House(owner, category));
+            } else {
+                production.delete_empty_factory(rules, owner, category);
             }
         }
     }

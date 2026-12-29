@@ -434,6 +434,15 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a production line that a lost factory leaves empty stays, so
+    /// that the next order after a new factory takes no object ID for it. The
+    /// original deletes it (`0x0050928C..0x005092A0`). Ares has a hook on the
+    /// first of these addresses, and in recordings the line outlives the last
+    /// factory. A cancelled build or a delivered last unit still ends it.
+    pub fn keeps_empty_production_lines(&self) -> bool {
+        self.ares && self.recording.is_some()
+    }
+
     /// Whether a bridge cell that is damaged or loses its deck gets its
     /// passability and zones at once, as both clients' hooks after these
     /// writes do (`0x0056EFF2`..`0x005778BB`). The original leaves them until

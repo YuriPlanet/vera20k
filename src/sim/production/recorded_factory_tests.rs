@@ -11,7 +11,8 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, TickLane};
+use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::world::{CallFollowUp, FrameEffects, Simulation, TickLane, UninitContext};
 
 const MATCHES: [Option<CncnetClient>; 3] = [None, Some(V9_5_3), Some(V9_5_4)];
 
@@ -289,5 +290,83 @@ fn a_recorded_queue_runs_out_of_refused_entries() {
             .map(|factory| factory.queue.len());
         let kept = (client != Some(V9_5_4)).then_some(1);
         assert_eq!(left, kept, "{client:?}");
+    }
+}
+
+/// The last barracks is lost with a soldier in training and one waiting. The
+/// next order after a new barracks finds the old line in a recorded match, and
+/// so takes one object ID, the soldier's own. A cancelled build ends the line
+/// in every match.
+#[test]
+fn a_recorded_production_line_outlives_its_last_factory() {
+    let category = ProductionCategory::Infantry;
+    for client in MATCHES {
+        for ares in [false, true] {
+            let mut rules = rules_for(client, "");
+            rules.set_ares_for_test(ares);
+            let (mut sim, rules, owner) = world_with(rules, 17);
+            let kept = ares && client.is_some();
+            sim.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(500));
+            let ids = |sim: &Simulation| sim.native_unique_ids.as_ref().unwrap().value();
+            let line =
+                |sim: &Simulation| sim.production.factories().view(owner, category).is_some();
+            for _ in 0..2 {
+                produce(&mut sim, &rules, owner, "E1").unwrap();
+            }
+            sim.techno_limbo_with_context(2, UninitContext::new(&rules));
+            assert_eq!(held(&sim, owner, category), None);
+            assert_eq!(line(&sim), kept, "{client:?} {ares}");
+
+            // Each building that comes or goes looks through the lines again.
+            super::tests::spawn_structure(&mut sim, &rules, 9, "Americans", "GAPILE", 30, 10);
+            let effects = &mut FrameEffects::default();
+            super::update_factory_queue(&mut sim, &rules, owner, category, effects);
+            assert_eq!(line(&sim), kept, "{client:?} {ares}");
+
+            let before = ids(&sim);
+            produce(&mut sim, &rules, owner, "E1").unwrap();
+            let taken = 1 + u32::from(client.is_some() && !kept);
+            assert_eq!(ids(&sim) - before, taken, "{client:?} {ares}");
+
+            let cancel = super::ProductionCancellation::Category(category);
+            let effects = &mut FrameEffects::default();
+            super::cancel_production_for_owner(
+                &mut sim,
+                &rules,
+                "Americans",
+                cancel,
+                false,
+                effects,
+            );
+            assert!(!line(&sim), "{client:?} {ares}");
+        }
+    }
+}
+
+/// A check that finds the line empty and the end of an abandoned build go by
+/// the same rule.
+#[test]
+fn every_check_leaves_a_recorded_empty_line() {
+    let category = ProductionCategory::Infantry;
+    for client in MATCHES {
+        for note in [false, true] {
+            let mut rules = rules_for(client, "");
+            rules.set_ares_for_test(true);
+            let (mut sim, rules, owner) = world_with(rules, 17);
+            produce(&mut sim, &rules, owner, "E1").unwrap();
+            let factories = sim.production.factories_mut_for_test();
+            let factory = factories.test_factory_mut(owner, category).unwrap();
+            factory.set_object_for_test(None);
+            if note {
+                let note = CallFollowUp::DeleteEmptyFactory { owner, category };
+                sim.substrate.call_follow_ups.push(note);
+                sim.apply_call_follow_ups_for_test(&rules);
+            } else {
+                let effects = &mut FrameEffects::default();
+                super::update_factory_queue(&mut sim, &rules, owner, category, effects);
+            }
+            let line = sim.production.factories().view(owner, category);
+            assert_eq!(line.is_some(), client.is_some(), "{client:?} {note}");
+        }
     }
 }

@@ -75,7 +75,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x4DB87E` | `1005CA50` | A Foot's parasite takes its new Location | ported: `ground_pose::foot_set_location` |
 | `0x4FA2E0` | `1005CC10` | SetThreat rejects a negative index | equivalent: every game skips a kernel outside the grid in `house_threat::HouseSpatialThreat::adjust`, the rebuild's inline kernel too; natively both write past the grid (a crash guard VERA keeps without a switch; `house_threat` tests) |
 | `0x5005CC`, `0x50067C`, `0x5007BE` | `1005CBD0`, `1005CB30`, `1005CBF0` | The infantry production-request flag no longer falls through to the vehicle flag | ported (presentation): `app::sidebar_projection` cameo prediction |
-| `0x50928C` | `1005CC30` | The empty Factory is not deleted (broken destructor) | n/a: Ares leaks the Factory; VERA keeps deleting it (no visible difference) |
+| `0x50928C` | `1005CC30` | The empty Factory is not deleted (broken destructor) | n/a: Ares leaks the Factory; VERA keeps deleting it (no visible difference), except in a match played from a CnCNet recording, where object numbers have to match |
 | `0x51DF27` | `1005CD50` | A Teleporter's Limbo clears its Teleport locomotor's Marked coordinate | ported: `lifecycle::techno_limbo_with_context` |
 | `0x51F716` | `1005CD20` | A deployed man's Unload returns 1 after Guard instead of 450 | ported: `deploy::infantry_mission_unload` |
 | `0x52070F` | `1005CDD0` | A cloaked infantryman surfaces to fire only in range | ported: `world_fire` infantry case 9 (no test: fire-path fixture) |
