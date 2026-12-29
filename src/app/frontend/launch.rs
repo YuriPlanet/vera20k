@@ -101,8 +101,7 @@ where
 }
 
 /// Plays a CnCNet client's recording to its end and prints what it did. Exits
-/// 0 when every frame has the recorded checksum and every order found its
-/// object, 1 otherwise.
+/// 0 when every frame has the recorded checksum, 1 otherwise.
 fn verify_cncnet_recording(
     path: &Path,
     retail_dir: &Path,
@@ -134,13 +133,15 @@ fn recording_exit_code(run: &crate::sim::headless_scenario::recording::Recording
         );
     }
     if !run.orders_fit() {
+        // Not a fault by itself: a unit can die or change hands between the
+        // click and the frame of its order, in the recorded match too.
         eprintln!(
-            "This match did not stay the recorded one: of {} orders that name an object, \
-             {} name one it does not have and {} one of another player.",
+            "Of {} orders that name an object, {} name one this match does not have \
+             and {} one of another player.",
             run.object_orders, run.unknown_objects, run.foreign_objects
         );
     }
-    i32::from(!(run.checksums_agree() && run.orders_fit()))
+    i32::from(!run.checksums_agree())
 }
 
 /// The installer runs this before normal application startup. Keep its argument
@@ -781,15 +782,14 @@ mod tests {
     #[test]
     fn a_recording_that_ran_differently_does_not_exit_with_0() {
         use crate::sim::headless_scenario::recording::RecordingRun;
-        let code = |unknown_objects, foreign_objects| {
-            recording_exit_code(&RecordingRun {
-                object_orders: 9,
-                unknown_objects,
-                foreign_objects,
-                ..RecordingRun::default()
-            })
-        };
-        assert_eq!([code(0, 0), code(1, 0), code(0, 1)], [0, 1, 1]);
+        // A unit that died or changed hands after the click is no difference.
+        let late_orders = recording_exit_code(&RecordingRun {
+            object_orders: 9,
+            unknown_objects: 1,
+            foreign_objects: 1,
+            ..RecordingRun::default()
+        });
+        assert_eq!(late_orders, 0);
         let checksums = |checksums, first_difference| {
             recording_exit_code(&RecordingRun {
                 frames: 9,

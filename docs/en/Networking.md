@@ -869,9 +869,10 @@ checksum covers where objects are and face, the order they are kept in and the
 random numbers, but not money, health, production or missions, so a difference
 in those shows only once it moves something. The command plays all frames anyway
 and prints how many orders named an object this match does not have
-(`unknown_objects`) or one of another player (`foreign_objects`). It exits with 0
-only if every frame has a recorded checksum, all of them agree and every order
-fits. If a player's first orders, within the first 400 frames, already miss their
+(`unknown_objects`) or one of another player (`foreign_objects`). A few of these
+are normal, because a unit can die or change hands between the click and the
+order. The command exits with 0 only if every frame has a recorded checksum and
+all of them agree. If a player's first orders, within the first 400 frames, already miss their
 objects, the start was most likely wrong, and the command stops with an error.
 `complete` is false for a recording that was cut off, which plays up to its last
 whole frame. A match with the client's Red Alert 2 rules plays as the client

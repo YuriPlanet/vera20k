@@ -366,7 +366,7 @@ pub(super) fn adjust_staged_megamission_destinations(
             let Some((entity, status)) = entities.get_with_status(entity_id) else {
                 continue;
             };
-            // The receiver refuses an attached slave in every game mode.
+            // The receiver refuses an attached slave, except in some recordings.
             if !every_foot && entity.seldom.slave.owner().is_some() {
                 orders -= 1;
                 continue;

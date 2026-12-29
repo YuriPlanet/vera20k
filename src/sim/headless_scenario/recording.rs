@@ -85,8 +85,9 @@ pub struct ChecksumDifference {
 }
 
 impl RecordingRun {
-    /// Whether every order found its object. If not, this match is no longer
-    /// the recorded one. That it did does not prove the two are the same.
+    /// Whether every order found its player's object. Many that do not show
+    /// that this match is no longer the recorded one. A few prove nothing: a
+    /// unit can die or change hands between the click and the order's frame.
     pub fn orders_fit(&self) -> bool {
         self.unknown_objects == 0 && self.foreign_objects == 0
     }
