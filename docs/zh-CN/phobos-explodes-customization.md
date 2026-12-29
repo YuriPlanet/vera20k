@@ -57,6 +57,10 @@ Phobos 的 `TechnoClass_ReceiveDamage_Explodes` 位于 `0x702603`
 `RulesExt::Explodes_DuringBuildup`，在 `src/Ext/Rules/Body.cpp` 读取，
 并在 `src/Ext/Rules/Body.h` 中初始化为 true。
 
+Phobos 开启时，已经损失的单位在坠落或下沉途中不会再次被摧毁（`0x005F53AA`、
+`0x004D7431`）。在原版中，坠落的残骸或下沉的舰船每再挨一击都会重新执行一次死亡，
+包括爆炸、碎片、音效和死亡武器。
+
 ## VERA20K 的实现位置
 
 - `rules/ruleset/general.rs` — 两个 `[General]` 字段，默认 true。

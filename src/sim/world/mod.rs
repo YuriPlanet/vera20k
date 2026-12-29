@@ -290,6 +290,8 @@ mod projectile_trailer_tests;
 mod squid_grapple_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod suicide_fire_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_second_death_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell;
 #[cfg(all(test, tests_sim_world_c_o))]

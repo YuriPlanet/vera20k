@@ -53,6 +53,8 @@ impl DeathEffects {
     }
 }
 
+/// `foot_already_lost` stops after the Techno part
+/// ([`entity_phases::foot_already_lost`]).
 pub(crate) fn handle_death(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -61,6 +63,7 @@ pub(crate) fn handle_death(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     building_contacts: Option<&[u64]>,
+    foot_already_lost: bool,
 ) -> DeathEffects {
     debug_assert!(
         dead_entities.len() <= 1,
@@ -400,6 +403,9 @@ pub(crate) fn handle_death(
         ..DeathEffects::default()
     };
     effects.append(blast_effects);
+    if foot_already_lost {
+        return effects;
+    }
 
     // Concrete receivers resume after Techno's nested DeathWeapon. Read the
     // retained entity's current state at that boundary.

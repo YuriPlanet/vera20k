@@ -116,7 +116,6 @@ impl Scene {
 
     /// The lifter's side hits the victim down to `left` health.
     fn hit(&mut self, left: i32) {
-        let warhead = self.sim.interner.intern("Boom");
         let health = self
             .sim
             .substrate
@@ -124,13 +123,18 @@ impl Scene {
             .health(self.victim)
             .unwrap()
             .current();
+        self.damage(health - left);
+    }
+
+    fn damage(&mut self, amount: i32) {
+        let warhead = self.sim.interner.intern("Boom");
         self.sim.commit_noncombat_aoe_receivers(
             &self.rules,
             None,
             &[AreaDamageReceiver::Entity(
                 EntityDamageEvent::direct_receiver(
                     self.victim,
-                    health - left,
+                    amount,
                     0,
                     self.lifter,
                     None,
@@ -168,6 +172,30 @@ fn phobos_held_crashable_vehicle_crashes_when_killed() {
             let entities = &scene.sim.substrate.entities;
             assert_eq!(entities.health(scene.victim).unwrap().current(), 0);
         }
+        assert_eq!(
+            scene.booked(),
+            (1, 1),
+            "phobos {phobos}: one kill, one loss"
+        );
+    }
+}
+
+/// Hits on the falling helicopter, which Phobos no longer counts as another
+/// death, do not keep it from crashing.
+#[test]
+fn phobos_killed_crashable_vehicle_still_crashes_after_more_hits() {
+    for phobos in [false, true] {
+        let mut scene = Scene::new(lift_rules(phobos, true));
+        scene.lift();
+        scene.hit(0);
+        scene.damage(100);
+        scene.frame();
+        scene.damage(100);
+        let gone = (0..300).any(|_| {
+            scene.frame();
+            !scene.sim.substrate.entities.is_object_alive(scene.victim)
+        });
+        assert_eq!(gone, phobos);
         assert_eq!(
             scene.booked(),
             (1, 1),

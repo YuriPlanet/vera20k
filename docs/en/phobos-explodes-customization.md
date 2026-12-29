@@ -62,6 +62,11 @@ are `RulesExt::Explodes_KillPassengers` and
 `RulesExt::Explodes_DuringBuildup`, read in `src/Ext/Rules/Body.cpp` and
 initialized to true in `src/Ext/Rules/Body.h`.
 
+With Phobos on, a unit that is already lost is not destroyed again while it
+falls or sinks (`0x005F53AA`, `0x004D7431`). In the original every further hit
+on a falling wreck or a sinking ship runs its death again, with the explosion,
+debris, sounds and death weapon.
+
 ## Where VERA20K owns it
 
 - `rules/ruleset/general.rs` — the two `[General]` fields, default true.
