@@ -793,8 +793,8 @@ match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
 
-A closed desktop game first sends the relay its Leave and the lobby its `finish`,
-waiting up to three seconds for them. A process that left a match without Leave (a
+A closed desktop game first sends the lobby its `finish` and, if its map had loaded,
+the relay its Leave, waiting up to three seconds for them. A process that left a match without Leave (a
 crash, a closed browser tab, or a closed game whose Leave did not arrive in time) can
 be replaced within that silence limit. In a match of three or more on one relay that
 includes a process that ended while it loaded, whether or not the others have begun.
