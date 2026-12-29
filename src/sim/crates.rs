@@ -419,6 +419,7 @@ fn place_one_random_crate(
     let Some(frame) = crate_random_frame(playfield_bounds, playfield_size_height) else {
         return Ok(OneCrateResult::HardRejected);
     };
+    let older_phobos = rules.draws_crate_cells_as_older_phobos();
     let mut sample_playfield = rules.phobos();
     for _ in 0..MAX_PLACEMENT_ATTEMPTS {
         // Phobos' `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B` replaces the
@@ -428,7 +429,14 @@ fn place_one_random_crate(
         // the stock `MapRect` square until one lies inside `IsCellInPlayfield`,
         // removing the border bias the stock draw plus snap produces; stock
         // play keeps the stock draw.
-        let drawn = if sample_playfield {
+        let drawn = if older_phobos {
+            let Some(cell) =
+                draw_local_size_cell(&mut *rng, playfield_bounds, map.resolved_terrain.as_ref())
+            else {
+                continue;
+            };
+            cell
+        } else if sample_playfield {
             if let Some(cell) = draw_playfield_candidate(
                 &mut *rng,
                 frame,
@@ -775,6 +783,28 @@ fn draw_playfield_candidate(
         }
     }
     None
+}
+
+/// One attempt of Phobos 0.4.0.2's hook at `0x0056BD8B`: a random row and
+/// column of the `[Map] LocalSize=` diamond, turned into a cell. `None` when
+/// that is no playable cell; both numbers are spent all the same.
+fn draw_local_size_cell(
+    rng: &mut crate::sim::rng::SimRng,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+) -> Option<(i32, i32)> {
+    let bounds = playfield_bounds?;
+    let across = (2 * bounds.off_fc - bounds.base)
+        .wrapping_add(rng.next_range_i32_inclusive(0, 2 * bounds.off_104));
+    let down = (2 * bounds.off_100 + bounds.base)
+        .wrapping_add(rng.next_range_i32_inclusive(0, 2 * bounds.off_108 + 2));
+    let x = i32::from(((across + down) / 2) as i16);
+    let y = i32::from(((down - across) / 2) as i16);
+    let on_grid = terrain.is_none_or(|terrain| {
+        matches!((u16::try_from(x), u16::try_from(y)), (Ok(x), Ok(y)) if terrain.cell(x, y).is_some())
+    });
+    (on_grid && cell_is_in_playfield_height_aware((x, y), playfield_bounds, terrain))
+        .then_some((x, y))
 }
 
 /// `MapClass__PlaceCrateAtRandomCell @ 0x0056BD8B..0x0056BDD3` always draws
@@ -1709,6 +1739,55 @@ pub(crate) mod tests {
                 "placed ({x}, {y}) outside the playfield"
             );
         }
+    }
+
+    /// The clients' Phobos (`0x0056BD8B`) takes two numbers for each attempt,
+    /// and the attempt is lost when they give no playable cell.
+    #[cfg(tests_sim_c_g)]
+    #[test]
+    fn a_recorded_crate_spends_two_draws_on_each_attempt() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        let size = i32::from(MAP);
+        let bounds = PlayfieldBounds::from_raw_local_size(size, size, [3, 4, 20, 18]);
+        let mut rules = crate_ruleset("CrateOnlyOnLand=no\n");
+        let registry = rules.overlay_registry().clone();
+        let grid = PathGrid::test_all_passable(MAP, MAP);
+        let (mut most_attempts, mut own_draws) = (0, false);
+        for seed in 0..40 {
+            let mut place = |client: Option<CncnetClient>| {
+                rules.set_recording_for_test(client.map(RecordingRules::new));
+                let mut sim = sim_with_grid(seed);
+                sim.set_playfield_bounds_for_test(Some(bounds));
+                sim.set_playfield_size_height_for_test(Some(size));
+                crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+                let result = place_scenario_start_crates(&mut sim, &rules, &registry, 1);
+                assert_eq!(result.visible, 1);
+                let slot = sim.crate_authority().slots()[0];
+                let cell = (i32::from(slot.cell_x), i32::from(slot.cell_y));
+                (cell, sim.scenario_rng.state())
+            };
+            let mut rng = crate::sim::rng::SimRng::new(seed);
+            let mut attempts = 0;
+            let expected = loop {
+                attempts += 1;
+                let across = 2 * 3 - size + rng.next_range_i32_inclusive(0, 2 * 20);
+                let down = 2 * 4 + size + rng.next_range_i32_inclusive(0, 2 * 18 + 2);
+                let cell = ((across + down) / 2, (down - across) / 2);
+                let on_grid = cell.0 < size && cell.1 < size;
+                if on_grid && bounds.contains_height_aware_packed(cell.0, cell.1, 0, 0) {
+                    break cell;
+                }
+            };
+            most_attempts = most_attempts.max(attempts);
+            rng.next_range_u32_inclusive(0, 0x7fff_fffe);
+            for client in CncnetClient::ALL {
+                assert_eq!(place(Some(client)), (expected, rng.state()), "seed {seed}");
+            }
+            own_draws |= place(None) != (expected, rng.state());
+        }
+        assert!(most_attempts > 1, "no attempt was lost");
+        assert!(own_draws, "every other match draws in its own way");
     }
 
     /// `[General] Phobos=no` is the outer answer: the key is read but must not

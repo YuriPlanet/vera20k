@@ -230,6 +230,13 @@ impl RuleSet {
         self.phobos && self.recording.is_some()
     }
 
+    /// Whether a random crate's cell is drawn as the clients' Phobos does it
+    /// (hook at `0x0056BD8B`): each attempt takes two numbers, and one outside
+    /// the playable area is spent. VERA draws again within the attempt.
+    pub fn draws_crate_cells_as_older_phobos(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.
