@@ -5163,6 +5163,7 @@ pub(crate) fn repair_need(
                 value += i64::from(profile.cost);
             }
             if tuning.next_gen
+                && !state.repair_queue.get(&unit.id).is_some_and(|q| q.0 == unit.id)
                 && (surface || unit.kind == Kind::Vehicle && near_site(unit, 26))
                 && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
             {

@@ -53,7 +53,7 @@ pub(super) fn route(
     // Process waiting aircraft first without changing the strike order.
     let original: BTreeMap<_, _> = strike.iter().enumerate().map(|(i,j)| (j.id, i)).collect();
     strike.sort_by_key(|j| state.repair_queue.get(&j.id).map_or(u32::MAX, |q| q.1));
-    state.repair_queue.retain(|id, _| view.unit(*id)
+    state.repair_queue.retain(|id, q| q.0 == *id || view.unit(*id)
         .is_some_and(|u| u.kind != Kind::Air || original.contains_key(id)));
     strike.retain(|&jet| {
         let prior = state.repair_queue.remove(&jet.id);
@@ -126,6 +126,15 @@ pub(super) fn route(
                 orders.enter(state, &[jet], pad.id);
                 orders.hold(jet.id);
             }
+            return false;
+        }
+        // A recovering aircraft can reload and heal on its own pad.
+        // Keep normal return and landing, without claiming a repair bay.
+        if jet.hp < ty.strength && landed(jet, contact(pad.id))
+            && super::recovery::heals(sim, rules, jet.id)
+        {
+            state.orders.remove(&jet.id);
+            orders.protect_patient(jet.id);
             return false;
         }
         // A launch or diversion can fail before the aircraft leaves its pad.
@@ -332,7 +341,7 @@ mod tests {
             "[BuildingTypes]\n0=PAD\n1=BAY\n[AircraftTypes]\n0=JET\n[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\n\
              [PAD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\n\
              [BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
-             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\n",
+             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\nEliteAbilities=SELF_HEAL\n",
         ))
         .unwrap();
         let mut sim = rival_arena_with_size(&rules, 17, 64);
@@ -401,6 +410,20 @@ mod tests {
             assert!(strike.is_empty());
             assert_eq!(!orders.into_groups().is_empty(), retried);
         }
+        // A promoted plane with a real healing ability can wait on
+        // the pad even with an open bay. Full health releases it.
+        sim.entity_mut_for_test(jet).unwrap().veterancy.set_elite();
+        for hp in [45, 149, 150] {
+            view.own[2].hp = hp;
+            let mut strike = vec![&view.own[2]];
+            let mut orders = Orders::new(view.owner, 1, view.frame);
+            let mut promoted = ArmyState::default();
+            route(&sim, &rules, &view, &mut promoted, &mut orders, &mut strike);
+            assert_eq!(strike.is_empty(), hp < 150);
+            assert!(promoted.repair_queue.is_empty() && orders.into_groups().is_empty());
+        }
+        sim.entity_mut_for_test(jet).unwrap().veterancy = Default::default();
+        view.own[2].hp = 45;
         // With the facility gone the jet must be released, even if
         // it was badly damaged when it joined the queue.
         view.own.remove(1);

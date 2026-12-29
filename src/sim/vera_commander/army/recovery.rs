@@ -2,6 +2,9 @@
 //! do not start routine repairs until a vehicle has lost over a fifth of its HP.
 use super::*;
 
+mod rest;
+pub(super) use rest::heals;
+
 // An expired order may be reassessed, but a damaged ship must still
 // clear the fire boundary or wait for a reachable busy berth.
 fn keep_withdrawing(age: u32, naval: bool, in_danger: bool, waiting: bool) -> bool {
@@ -205,6 +208,13 @@ pub(in super::super) fn review(
         })
     };
     state.repair_queue.retain(|&id, (provider, _, _)| {
+        // A self-healer owns no facility. Keep its refuge past the
+        // admission threshold, but release it on full HP or lost ability.
+        if *provider == id {
+            return view.unit(id).is_some_and(|u| !u.in_team && !u.docked && u.hp > 0
+                && !captive(sim, id) && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)
+                && rest::heals(sim, rules, id));
+        }
         view.unit(id).is_some_and(hurt) && view.unit(*provider).is_some_and(|b| {
             if b.kind.building() {
                 sim.interner().object_type(b.type_id, rules).is_some_and(|t| t.unit_repair && !t.helipad)
@@ -224,7 +234,7 @@ pub(in super::super) fn review(
         {
             return true;
         }
-        if !hurt(u) {
+        if !hurt(u) && !state.repair_queue.get(&id).is_some_and(|q| q.0 == id) {
             return false;
         }
         // The bay assignment is the only proof of a direct trip.
@@ -429,24 +439,28 @@ pub(super) fn pull_back(
             orders.hold(u.id);
         }
     }
-    let mut wounded: Vec<_> = view
-        .army()
-        .filter_map(|u| {
-            let p = profiles.get(u.type_id)?;
-            if orders.held(u.id) || u.hp >= p.hp || captive(sim, u.id)
-                || !orders.available_for(u.id, Duty::Service)
-                || p.organic
-                || u.invulnerable
-                || p.airport_bound
-                || u.in_team
-                || p.flies
-                || !matches!(u.kind, Kind::Vehicle | Kind::Naval)
-            {
-                return None;
-            }
-            Some((u, p))
-        })
-        .collect();
+    let mut healers = BTreeSet::new();
+    let mut wounded: Vec<_> = view.own.iter().filter_map(|u| {
+        if u.in_team || u.kind.building() || u.hp <= 0 || u.invulnerable
+            || orders.held(u.id) || !orders.available_for(u.id, Duty::Service)
+        {
+            return None;
+        }
+        let p = profiles.get(u.type_id)?;
+        if u.hp >= p.hp || p.airport_bound || captive(sim, u.id) { return None; }
+        if u.kind == Kind::Other && sim.interner().object_type(u.type_id, rules)
+            .is_none_or(|ty| ty.spawned || ty.missile_spawn) { return None; }
+        // Organic excludes neither naval entry nor innate healing. Keep
+        // ordinary infantry and non-naval organic units out of repair bays.
+        if !u.docked && p.speed > 0 && rest::heals(sim, rules, u.id) {
+            healers.insert(u.id);
+        } else if p.flies || (p.organic && !p.naval)
+            || !matches!(u.kind, Kind::Vehicle | Kind::Naval)
+        {
+            return None;
+        }
+        Some((u, p))
+    }).collect();
     // Revalidate membership on every pass, including ownership and damage.
     let queue = std::mem::replace(&mut state.repair_queue, failed_entries);
     // Jets wait on their pads. A landed jet that has already waited
@@ -469,8 +483,7 @@ pub(super) fn pull_back(
     if wounded.is_empty() {
         return resting;
     }
-    // Resolve weapons only once. The recovery pass only handles ground
-    // targets and ships, so the fire index can omit air-only weapons.
+    // Include anti-air coverage for flying units that recover on their own.
     let mut threats = BTreeMap::<(u16, u16), Vec<(&Profile, i32)>>::new();
     let mut widest = 0;
     for enemy in view.contacts() {
@@ -480,9 +493,9 @@ pub(super) fn pull_back(
             .unwrap_or(hull);
         let riders = enemy.cargo.iter().filter(|_| hull.occupy_fire || hull.open_topped)
             .filter_map(|&rider| profiles.part(Part::Rider(enemy.type_id, rider)));
-        for gun in std::iter::once(primary).chain(riders).filter(|p| p.ground_range > 0) {
-            let reach = gun.ground_range.saturating_add(3);
-            widest = widest.max(reach);
+        for gun in std::iter::once(primary).chain(riders).filter(|p| p.ground_range > 0 || p.air_range > 0) {
+            let reach = if gun.ground_range > 0 { gun.ground_range.saturating_add(3) } else { 0 };
+            widest = widest.max(reach).max(gun.air_range.saturating_add(3));
             threats.entry(enemy.cell).or_default().push((gun, reach.saturating_pow(2)));
         }
     }
@@ -497,7 +510,8 @@ pub(super) fn pull_back(
             }
             let dist = distance_sq(cell, at);
             for &(gun, reach) in guns {
-                if dist <= reach {
+                let range = if p.flies { gun.air_range.saturating_add(3).saturating_pow(2) } else { reach };
+                if dist <= range {
                     incoming = incoming.saturating_add(gun.rate_vs(p));
                 }
             }
@@ -574,7 +588,8 @@ pub(super) fn pull_back(
             orders.hold(u.id);
             continue;
         }
-        if !needs_repair(u.hp, p.hp) {
+        let resting_here = queue.get(&u.id).filter(|q| q.0 == u.id && healers.contains(&u.id));
+        if !needs_repair(u.hp, p.hp) && resting_here.is_none() {
             // Keep the live pair together. A newly freed bay must not
             // recall a ship already finishing treatment at the shore.
             if let Some(&medic) = treating.get(&u.id)
@@ -689,13 +704,16 @@ pub(super) fn pull_back(
                 && view.frame.saturating_sub(o.frame)<210)
             || view.contacts().any(|e| distance_sq(u.cell,e.cell)<=14*14
                 && profiles.get(e.type_id).is_some_and(|g| g.rate_vs(p)>0)) };
-        let quiet = incoming == 0
+        // A collector working a safe patch is already healing. Do not
+        // interrupt an active economic trip for a routine top-up.
+        let quiet = incoming == 0 && (u.kind != Kind::Harvester
+            || !matches!(u.mission, Some(MissionType::Move | MissionType::Harvest | MissionType::Enter)))
             && !engaged && !committed
             && (at_shore || !out_with_attack(state, u.id) || distance_sq(u.cell, view.base_center) <= 18 * 18);
         // A medic's previous assignment is not a recall order. Keep
         // finishing safe repairs, but release a healthy patient that
         // has rejoined combat before stopping or moving it again.
-        let continuing = waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
+        let continuing = resting_here.is_some() || waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
             && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
         // Test the short finishing window before applying the lower
         // withdrawal threshold. A moderately damaged finisher is still busy.
@@ -771,6 +789,23 @@ pub(super) fn pull_back(
             if supported_hull(u.hp, p.hp, pressure, escorts, attackers.len()) {
                 continue;
             }
+        }
+        if healers.contains(&u.id) && !treating.contains_key(&u.id) {
+            let Some(at) = rest::refuge(sim, view, profiles, u, p, orders,
+                resting_here.map(|q| q.2), |at| fire(at, p)) else { continue };
+            if !orders.reserve(u.id, Duty::Service) { continue; }
+            orders.protect_patient(u.id);
+            state.repair_queue.insert(u.id, (u.id, resting_here.map_or(view.frame, |q| q.1), at));
+            if at != u.cell {
+                orders.withdraw(state, u, at);
+            } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move
+                | MissionType::AttackMove | MissionType::Harvest)) {
+                orders.push([Command::Stop { entity_id: u.id }]);
+                state.orders.remove(&u.id);
+            }
+            orders.hold(u.id);
+            resting.insert(u.id);
+            continue;
         }
         let reach = reach_of(sim, profiles, u);
         let reachable = |cell| reach.is_none_or(|r| reaches(sim, r, cell, 4));
