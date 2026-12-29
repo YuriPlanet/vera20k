@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use crate::net::live_commands::{
     ClientLinkStats, DeliveryCounters, LinkState, NetworkRecoveryStatus,
 };
+use crate::ui::game_screen::GameScreen;
+use crate::util::match_exit::Stage;
 use crate::util::time::{Duration, Instant};
 
 /// Fixed-width millisecond histogram: 0.25 ms buckets up to 256 ms, then one
@@ -474,6 +476,8 @@ pub struct NetworkQualityStats {
     slowdowns: u32,
     slowed_by: Vec<i8>,
     delivery: DeliveryCounters,
+    /// What ended the match for this game alone.
+    failure: Option<&'static str>,
     start_parts: Vec<(&'static str, u64)>,
     desync_parts: Vec<(&'static str, u64)>,
     platform: Option<&'static str>,
@@ -558,6 +562,26 @@ pub fn desync_parts_for(
     parts
 }
 
+/// `outcome.failure` of a game that lost its graphics device.
+pub const GRAPHICS_LOST: &str = "graphics_lost";
+
+impl NetworkQualityReport {
+    /// The report of a match that did not load here: nothing was played. Only
+    /// one this game was `returning` to had started.
+    pub fn of_failed_load(failure: &'static str, returning: bool) -> Self {
+        NetworkQualityStats {
+            failure: Some(failure),
+            platform: Some(current_platform()),
+            delivery: DeliveryCounters {
+                started: returning,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .summarize()
+    }
+}
+
 impl NetworkQualityStats {
     /// A new world starts a new record; render deferrals are a process total.
     pub fn reset(&mut self, render_deferrals: u64) {
@@ -597,6 +621,14 @@ impl NetworkQualityStats {
     pub fn record_desync_parts(&mut self, parts: Vec<(&'static str, u64)>) {
         if self.desync_parts.is_empty() {
             self.desync_parts = parts;
+        }
+    }
+
+    /// The graphics device is gone, which ends the match for this game alone,
+    /// unless it already looks at the score.
+    pub fn record_graphics_lost(&mut self) {
+        if self.last_pass.is_some() {
+            self.failure = Some(GRAPHICS_LOST);
         }
     }
 
@@ -718,7 +750,7 @@ impl NetworkQualityStats {
                 desync_frame: delivery.desync_frame,
                 reconnects: self.reconnects,
                 started: delivery.started,
-                failure: delivery.failure,
+                failure: self.failure.or(delivery.failure),
                 start_hash: (!delivery.started && !self.start_parts.is_empty()).then(|| {
                     self.start_parts
                         .iter()
@@ -741,11 +773,24 @@ impl NetworkQualityStats {
     }
 }
 
+/// What an online match has got to, for the note on how it ends
+/// ([`crate::util::match_exit`]), if this pass says anything about it. A film
+/// `clip` in the middle of a mission is part of the match.
+fn stage_reached(screen: &GameScreen, clip: bool, frame: Option<u32>) -> Option<Stage> {
+    if clip || *screen == GameScreen::InGame {
+        // Until its first frame it waits for the others to load.
+        frame.filter(|&frame| frame > 0).map(|_| Stage::Play)
+    } else {
+        Some(Stage::Over)
+    }
+}
+
 /// Sample one match service pass of an online match in progress, which began
 /// at `started`.
 pub fn observe_pass(
     platform: &crate::app::PlatformState,
-    screen: &crate::ui::game_screen::GameScreen,
+    screen: &GameScreen,
+    clip: bool,
     sim_runtime: &super::sim_host::SimHost,
     live_network: Option<&crate::net::live_commands::LiveCommandSession>,
     paused: bool,
@@ -753,12 +798,23 @@ pub fn observe_pass(
     started: Instant,
     stats: &mut NetworkQualityStats,
 ) {
+    let in_game = *screen == GameScreen::InGame;
+    if live_network.is_some() {
+        // Also in a match that this game alone times, which has no report.
+        let frame = sim_runtime
+            .runtime()
+            .map(|runtime| runtime.simulation.session().binary_frame());
+        match stage_reached(screen, clip, frame) {
+            Some(Stage::Over) => crate::util::match_exit::over(),
+            Some(_) => crate::util::match_exit::playing(),
+            None => {}
+        }
+    }
     if live_network.is_some_and(|live| live.restoring_match()) {
         stats.record_return(platform.frame_pacer.total_render_deferrals());
         return;
     }
     let now = Instant::now();
-    let in_game = *screen == crate::ui::game_screen::GameScreen::InGame;
     let needs_desync = stats.needs_desync_parts();
     let sample = live_network
         .filter(|live| in_game && live.uses_sequenced_lockstep())
@@ -945,6 +1001,31 @@ pub fn close(stats: &mut NetworkQualityStats) -> Option<NetworkQualityReport> {
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_match_plays_from_its_first_frame_until_it_leaves_the_screen() {
+        let score = GameScreen::MissionResult {
+            title: String::new(),
+            detail: String::new(),
+        };
+        for (screen, clip, frame, stage) in [
+            (GameScreen::InGame, false, None, None),
+            (GameScreen::InGame, false, Some(0), None),
+            (GameScreen::InGame, false, Some(1), Some(Stage::Play)),
+            // A mission's film clip shows on the menu's screen, and so does
+            // the vote on the next mission.
+            (GameScreen::MainMenu, true, Some(0), None),
+            (GameScreen::MainMenu, true, Some(900), Some(Stage::Play)),
+            (GameScreen::MainMenu, false, Some(900), Some(Stage::Over)),
+            (score, false, Some(900), Some(Stage::Over)),
+        ] {
+            assert_eq!(
+                stage_reached(&screen, clip, frame),
+                stage,
+                "{screen:?} {clip} {frame:?}"
+            );
+        }
+    }
 
     #[test]
     fn experience_separates_tick_and_draw_gaps_and_breaks_inactive_intervals() {
@@ -1355,6 +1436,24 @@ mod tests {
         assert_eq!(failure(false, played, lost), None);
         assert_eq!(failure(false, lost, lost), Some("absent"));
         assert_eq!(failure(false, played, desync), Some("desync"));
+    }
+
+    /// A lost graphics device ends the match, whatever the relay did before.
+    #[test]
+    fn a_lost_graphics_device_is_what_ended_the_match() {
+        let failure = |stats: &NetworkQualityStats| {
+            serde_json::to_value(stats.summarize()).unwrap()["outcome"]["failure"].clone()
+        };
+        let mut stats = NetworkQualityStats::default();
+        // The player already looked at the score.
+        stats.record_graphics_lost();
+        assert_eq!(failure(&stats), serde_json::Value::Null);
+        stats.last_pass = Some(Instant::now());
+        stats.delivery.failure = Some("absent");
+        stats.record_graphics_lost();
+        assert_eq!(failure(&stats), GRAPHICS_LOST);
+        stats.reset(0);
+        assert_eq!(failure(&stats), serde_json::Value::Null);
     }
 
     /// The compiled platform tag always matches the lobby's `platformTag` rule.

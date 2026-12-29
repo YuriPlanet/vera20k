@@ -1743,6 +1743,8 @@ impl ApplicationHandler for App {
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         crate::util::observability::main_turn();
+        // Also while the game still starts: it can have been away by then.
+        crate::util::match_exit::came_back();
         if self.pending_initialization.is_some() {
             return;
         }
@@ -1752,6 +1754,7 @@ impl ApplicationHandler for App {
                 let state = self.state.as_mut().expect("checked initialized app");
                 if let Err(error) = state.renderer.gpu.restore_surface() {
                     log::error!("Could not rebuild the surface: {error:#}");
+                    crate::util::match_exit::leaving(crate::util::match_exit::Ended::GraphicsLost);
                     event_loop.exit();
                     return;
                 }
@@ -1840,6 +1843,7 @@ impl ApplicationHandler for App {
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::Background);
         #[cfg(target_os = "android")]
         {
             // winit requires every native render surface to be dropped before
@@ -1916,6 +1920,7 @@ impl ApplicationHandler for App {
         crate::util::observability::set_background_phase(
             crate::util::observability::Phase::ShuttingDown,
         );
+        crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
         if let Some(state) = self.state.as_mut() {
             let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();

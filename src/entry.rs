@@ -489,6 +489,8 @@ fn run_with(
         Err(panic) => {
             clean_session.disarm();
             crate::util::observability::stop_watchdog();
+            // The game may have gone on for a moment after a worker's panic.
+            crate::util::match_exit::leaving(crate::util::match_exit::Ended::Crashed);
             app.save_replay_after_panic();
             log::logger().flush();
             // resume_unwind skips the hook: a worker's panic gets its box here.

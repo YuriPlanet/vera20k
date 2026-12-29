@@ -1850,10 +1850,11 @@ impl Drop for PanicActiveGuard {
 /// the current run's crash directory; the first panic also creates retail's
 /// root `except.txt` report in the current working directory and copies it to
 /// the crash directory. Recursive hook entry on one thread is suppressed while
-/// panics on different threads write independent files. The default stderr
-/// hook is preserved so terminal users still see output. `notify` runs last,
-/// once all of that is written, so a player without a terminal can be told;
-/// it must not panic.
+/// panics on different threads write independent files. An online match's note
+/// says that it crashed ([`super::match_exit`]). The default stderr hook is
+/// preserved so terminal users still see output. `notify` runs last, once all
+/// of that is written, so a player without a terminal can be told; it must not
+/// panic.
 pub fn install_panic_hook(
     log_path: Option<&Path>,
     notify: Option<fn(&std::panic::PanicHookInfo<'_>)>,
@@ -1904,6 +1905,7 @@ pub fn install_panic_hook(
             &thread_name,
             first,
         );
+        super::match_exit::leaving(super::match_exit::Ended::Crashed);
 
         // Preserve default stderr output for terminal users.
         prev_hook(info);

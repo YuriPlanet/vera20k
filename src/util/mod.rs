@@ -50,6 +50,7 @@ pub mod lepton;
 pub mod logging;
 pub mod lookup_hash;
 pub mod lzo;
+pub mod match_exit;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod match_rejoin;
 pub mod mod_actions;
