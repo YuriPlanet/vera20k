@@ -199,6 +199,24 @@ pub fn check_cell_passability(
     let has_bridge =
         cell.bridge_flags_0x1180() & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0;
     let requested_level = args.level.filter(|&level| level != -1);
+    // Phobos (`CellClass_IsClearToMove_BridgeEdges`, `0x004834E5`): the deck
+    // of a bridge cell units cannot drive onto, the lane without 0x200.
+    if args.is_bridge
+        && has_bridge
+        && requested_level
+            .is_none_or(|level| level == base_level + BRIDGE_DECK_HEIGHT_LEVELS as i16)
+        && map
+            .terrain
+            .is_some_and(ResolvedTerrainGrid::refuses_deck_edges)
+    {
+        let flags = match cell {
+            CellRef::Real(cell) => cell.bridge_flags(),
+            CellRef::Dummy { cell } => cell.raw_flags(),
+        };
+        if flags & crate::map::bridge_facts::BRIDGE_FLAG_TRANSITION == 0 {
+            return IsClearToMoveResult::LevelMismatch;
+        }
+    }
     let fixed_deck_level = if has_bridge && requested_level.is_some() {
         canonical.and_then(|coord| map.terrain?.corrected_high_bridge_deck_level(coord))
     } else {
@@ -1256,6 +1274,37 @@ mod tests {
             overlay_grid: None,
             occupancy: None,
             zone_grid: None,
+        }
+    }
+
+    #[test]
+    fn phobos_refuses_only_the_deck_of_a_bridge_cell_without_0x200() {
+        let mut terrain = flat_terrain(4, 4);
+        let cell = 2 * 4 + 2;
+        terrain.cells_mut_for_test()[cell].level = 2;
+        for (refuses, flags, level, is_bridge, speed_type, admits) in [
+            (true, 0x100, None, true, SpeedType::Track, false),
+            (true, 0x100, Some(6), true, SpeedType::Track, false),
+            (true, 0x100, Some(2), true, SpeedType::Track, true),
+            (true, 0x100, None, false, SpeedType::Track, true),
+            (true, 0x100, None, true, SpeedType::Winged, true),
+            (true, 0x300, None, true, SpeedType::Track, true),
+            (true, 0x300, Some(6), true, SpeedType::Track, true),
+            (true, 0, None, true, SpeedType::Track, true),
+            (false, 0x100, None, true, SpeedType::Track, true),
+            (false, 0x100, Some(6), true, SpeedType::Track, true),
+        ] {
+            terrain.cells_mut_for_test()[cell].bridge_facts.raw_flags = flags;
+            terrain.bind_deck_edge_rule(refuses);
+            let mut ctx = clear_passability_context(CellRect::single(2, 2), Some(&terrain));
+            ctx.required_height_or_level = level;
+            ctx.bridge_aware_zone = is_bridge;
+            ctx.speed_type = speed_type;
+            assert_eq!(
+                check_passability_rect(ctx),
+                admits,
+                "{refuses} {flags:#x} {level:?} {is_bridge} {speed_type:?}"
+            );
         }
     }
 
