@@ -197,6 +197,9 @@ struct VoxelFacing {
     recent: u8,
     reversed: u8,
     hold: bool,
+    // A committed crossing can reverse before an interpolated picture
+    // reaches it. A hold must never cause the switch it tries to avoid.
+    waiting: bool,
 }
 
 impl VoxelFacing {
@@ -206,15 +209,16 @@ impl VoxelFacing {
     const MAX_REVERSAL_TICKS: u8 = 2;
 
     /// Advance once per simulation tick, never per redraw. Small corrections
-    /// can recur many ticks apart. A large turn only guards against an
-    /// immediate bounce. Two ticks on the other side are enough to filter
-    /// steering jitter without pinning a slow turn to the previous picture.
-    fn advance(self, from: u16, to: u16, moving: bool) -> Self {
+    /// can recur many ticks apart. Only guard a larger crossing against
+    /// an immediate bounce if it was part of an ongoing turn. A single
+    /// course change from steady flight can settle on either side.
+    fn advance(self, prior: u16, from: u16, to: u16, moving: bool) -> Self {
         use crate::render::vxl_raster::voxel_facing_step_u16 as step;
         if from == to && (!moving || self.recent == 0) {
             return Self::default();
         }
-        let small = (to.wrapping_sub(from) as i16).unsigned_abs() < Self::MARGIN;
+        let delta = to.wrapping_sub(from) as i16;
+        let small = delta.unsigned_abs() < Self::MARGIN;
         let target = step(to);
         let crossed = step(from) != target;
         let mut next = Self {
@@ -222,7 +226,11 @@ impl VoxelFacing {
             ..Self::default()
         };
         if crossed {
-            next.recent = if small { Self::RECENT_TICKS } else { 1 };
+            next.recent = if small {
+                Self::RECENT_TICKS
+            } else {
+                u8::from((from.wrapping_sub(prior) as i16).signum() == delta.signum())
+            };
         }
         if self.recent == 0 || !small {
             return next;
@@ -247,7 +255,7 @@ impl VoxelFacing {
     }
 
     fn facing(self, sampled: u16) -> u16 {
-        if !self.hold {
+        if !self.hold || self.waiting {
             return sampled;
         }
         // Move only as far as the nearest edge of the held picture. Its
@@ -560,8 +568,18 @@ impl UnitMotion {
                     let moving =
                         old.location.x != next.location.x || old.location.y != next.location.y;
                     next.voxel = [
-                        old.voxel[0].advance(old.current.body, current.body, moving),
-                        old.voxel[1].advance(old.current.turret, current.turret, moving),
+                        old.voxel[0].advance(
+                            old.previous.body,
+                            old.current.body,
+                            current.body,
+                            moving,
+                        ),
+                        old.voxel[1].advance(
+                            old.previous.turret,
+                            old.current.turret,
+                            current.turret,
+                            moving,
+                        ),
                     ];
                 }
             } else if self.presented.frame == drawing.frame
@@ -574,6 +592,18 @@ impl UnitMotion {
                 next.voxel = old.voxel;
                 next.air_previous = old.air_previous;
                 next.previous_delta = old.previous_delta;
+            }
+            // Check the actual last picture on each redraw. A crossing
+            // missed by the previous draw can still appear part way
+            // through this tick, at the ordinary interpolation time.
+            if next.voxel.iter().any(|face| face.hold) {
+                let shown = self.presented.transform(*old);
+                for (i, raw) in [shown.body, shown.turret].into_iter().enumerate() {
+                    let last = old.voxel[i].facing(raw);
+                    let face = &mut next.voxel[i];
+                    face.waiting = face.hold
+                        && crate::render::vxl_raster::voxel_facing_step_u16(last) != face.step;
+                }
             }
         }
         if next.shp {
@@ -795,35 +825,85 @@ mod tests {
             for sign in [-1i16, 1] {
                 let near = center.wrapping_add_signed(sign * 930);
                 let over = center.wrapping_add_signed(sign * 1100);
-                let crossing = VoxelFacing::default().advance(near, over, true);
+                let crossing = VoxelFacing::default().advance(near, near, over, true);
                 // The first crossing keeps the original subframe timing.
                 for fraction in [0., 0.25, 0.5, 0.75, 1.] {
                     let raw = facing_between(near, over, fraction);
                     assert_eq!(crossing.facing(raw), raw);
                 }
-                let once = crossing.advance(over, near, true);
-                let twice = once.advance(near, near, true);
-                for shown in [once, twice, twice.advance(near, over, true)] {
+                let once = crossing.advance(near, over, near, true);
+                let twice = once.advance(over, near, near, true);
+                for shown in [once, twice, twice.advance(near, near, over, true)] {
                     let held = shown.facing(near);
                     assert_eq!(step(held), step(over));
                     assert_eq!(step(held.wrapping_add_signed(-sign)), step(near));
                     assert_eq!(shown.facing(over), over);
                 }
                 // Reversing for longer, stopping or resuming a real turn all release it.
-                assert_eq!(twice.advance(near, near, true).facing(near), near);
-                assert_eq!(once.advance(near, near, false).facing(near), near);
-                assert_eq!(once.advance(near, center, true).facing(near), near);
+                assert_eq!(twice.advance(near, near, near, true).facing(near), near);
+                assert_eq!(once.advance(over, near, near, false).facing(near), near);
+                assert_eq!(once.advance(over, near, center, true).facing(near), near);
                 for i in 0..32u16 {
                     let exact = i << 11;
-                    assert_eq!(once.advance(near, exact, true).facing(exact), exact);
+                    assert_eq!(once.advance(over, near, exact, true).facing(exact), exact);
                 }
                 let mut steady = crossing;
                 for _ in 0..40 {
-                    steady = steady.advance(over, over, true);
+                    steady = steady.advance(over, over, over, true);
                 }
-                assert_eq!(steady.advance(over, near, true).facing(near), near);
+                assert_eq!(steady.advance(over, over, near, true).facing(near), near);
             }
         }
+    }
+
+    #[test]
+    fn a_missed_heading_never_appears_just_because_the_course_reverses() {
+        use crate::render::vxl_raster::voxel_facing_step_u16 as step;
+        let airship = placed_unit("ZEP", EntityCategory::Unit, LocomotorKind::Jumpjet, 500);
+        let mut record = record_of(&airship);
+        let mut motion = UnitMotion::default();
+        let mut show = |tick, fraction, heading| {
+            record.pose.body = heading;
+            record.hud.location.x = 1000 + tick as i32 * 3;
+            motion.begin_draw(tick, Some(fraction), 2.);
+            let sample = motion
+                .sample(&record, EntityDrawBand::Top, AirPose::default())
+                .unwrap();
+            let drawn = motion.pose(sample, record.pose).body;
+            motion.drawn(airship.stable_id(), sample);
+            motion.commit_presented();
+            step(drawn)
+        };
+        // The Kirov receives a new order during steady flight. At 60 Hz
+        // neither interpolated draw crosses the edge at 23552.
+        assert_eq!(show(1, 1., 23300), 11);
+        assert_eq!(show(2, 0.75, 23609), 11);
+        assert_eq!(show(3, 0.5, 23456), 11);
+        assert_eq!(show(4, 1., 23456), 11);
+        // A smaller excursion can also stay between display frames.
+        assert_eq!(show(6, 1., 23456), 11);
+        assert_eq!(show(7, 0.5, 23600), 11);
+        assert_eq!(show(8, 0.5, 23456), 11);
+        // If the extra draw reaches the next picture, a reversal on
+        // a later draw of that tick should retain it.
+        assert_eq!(show(10, 1., 23456), 11);
+        assert_eq!(show(11, 0.5, 23600), 11);
+        assert_eq!(show(12, 0.25, 23456), 12);
+        assert_eq!(show(12, 1., 23456), 12);
+        assert_eq!(show(13, 1., 23456), 12);
+        assert_eq!(show(14, 1., 23456), 11);
+        // When the order's temporary crossing really was visible, let
+        // it settle on its next tick instead of prolonging the overshoot.
+        assert_eq!(show(16, 1., 23300), 11);
+        assert_eq!(show(17, 1., 23609), 12);
+        assert_eq!(show(18, 1., 23456), 11);
+        // At the end of a sustained turn the Nighthawk bounces straight
+        // back across the edge. Keep that final picture on the bounce.
+        assert_eq!(show(20, 1., 54508), 27);
+        assert_eq!(show(21, 1., 53433), 26);
+        assert_eq!(show(22, 1., 52125), 25);
+        assert_eq!(show(23, 1., 52358), 25);
+        assert_eq!(show(24, 1., 52125), 25);
     }
 
     #[test]
