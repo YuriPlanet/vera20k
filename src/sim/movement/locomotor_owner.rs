@@ -17,6 +17,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::modifiers::set_lifted_body_rot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -243,6 +244,14 @@ pub(crate) fn end_admitted_piggyback(
         return false;
     };
     let ended = end_piggyback(entity);
+    // Phobos (hook `0x0054DAC4`) gives the body the turn rate back that the
+    // lift took (`locomotor_lift::turn_as_a_jumpjet`).
+    if ended.lift_ended
+        && rules.phobos()
+        && let Some(object) = interner.object_type(entity.type_ref(), rules)
+    {
+        set_lifted_body_rot(entities, id, object.turret_rot);
+    }
     if ended.lift_ended
         && let Some(entity) = entities.get(id)
     {

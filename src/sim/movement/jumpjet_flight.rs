@@ -160,7 +160,6 @@ pub struct JumpjetFlightParams {
 
 impl JumpjetFlightParams {
     /// See the field.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn turn_rate(&self) -> i32 {
         self.turn_rate
     }
@@ -369,6 +368,13 @@ impl JumpjetFlight {
     /// (`0x0054B455..0x0054B467`).
     pub fn lift_to(&mut self, height: i32) {
         self.target_height = height;
+    }
+
+    /// Take over the heading of `body` and the turn it is making, at the
+    /// locomotor's own turn rate.
+    pub fn follow_body(&mut self, body: &FacingClass, frame: u32) {
+        self.facing.snap(body.current(frame), frame);
+        self.facing.set(body.destination(), frame);
     }
 
     /// A fixture's target height.

@@ -68,6 +68,7 @@ use crate::sim::combat::{
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
+use crate::sim::ext_modules::modifiers::set_lifted_body_rot;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -483,6 +484,9 @@ impl Simulation {
         // index reads.
         let _ = entity.note_names();
         entity.lift_mut().lift_by(firer);
+        if rules.phobos() {
+            turn_as_a_jumpjet(&mut self.substrate.entities, target, now);
+        }
         if let Some(firer) = self.substrate.entities.get_mut(firer) {
             let _ = firer.note_names();
             firer.lift_mut().hold(target);
@@ -1057,6 +1061,28 @@ impl Simulation {
     }
 }
 
+/// Phobos, at the end of `JumpjetLocomotionClass::Link_To_Object` (hook
+/// `0x0054AE44`): the body of `held` finishes its turn at `JumpjetTurnRate=`
+/// instead of `ROT=`, until the end of the lift gives the type's rate back
+/// ([`end_admitted_piggyback`]). The locomotor takes over the body's heading
+/// here; without Phobos it does so in the first frame of the flight
+/// (`0x0054B9AA..0x0054B9C1`).
+fn turn_as_a_jumpjet(entities: &mut EntityStore, held: u64, frame: u32) {
+    let Some(body) = entities.body_facing(held) else {
+        return;
+    };
+    let Some(jumpjet) = entities
+        .get_mut(held)
+        .and_then(|entity| entity.locomotor.as_mut())
+        .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+    else {
+        return;
+    };
+    jumpjet.follow_body(&body, frame);
+    let turn_rate = jumpjet.params().turn_rate();
+    set_lifted_body_rot(entities, held, turn_rate);
+}
+
 impl crate::sim::world::ObjectSubstrate {
     /// Foot `Set_Destination`'s null arm on a lifted object a firer still
     /// holds (`0x004D9518..0x004D953F`): both links clear and the lift may
@@ -1082,6 +1108,10 @@ impl crate::sim::world::ObjectSubstrate {
         lift.allow_end();
     }
 }
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_turn_tests.rs"]
+mod turn_tests;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "locomotor_lift_native_tests.rs"]

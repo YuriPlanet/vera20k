@@ -602,6 +602,17 @@ pub(crate) fn set_body_rot(
     ext_modules.modifiers.set_body_rot(&mut *entities, id, rot);
 }
 
+/// [`set_body_rot`] for a lift, which borrows the rate and gives the type's
+/// back: a module `ROTMultiplier` scales it, but the store keeps the type's
+/// rate as the native one.
+pub(crate) fn set_lifted_body_rot(entities: &mut EntityStore, id: u64, rot: i32) {
+    if let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) {
+        body_facing.set_rot(rot);
+        let factor = entity.with_module_modifiers(Stat::Rot, 1.0);
+        body_facing.set_rate_word(scaled_rate(body_facing.rot_per_frame(), factor));
+    }
+}
+
 /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0` for house `index`
 /// after its module `BuildTimeMultiplier` changed, as the power pass
 /// calls it after a power change: every build of the house takes its

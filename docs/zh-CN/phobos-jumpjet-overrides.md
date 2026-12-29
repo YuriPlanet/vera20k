@@ -58,6 +58,9 @@ JumpjetDeviation=                   ; 整数，单位 lepton，默认继承目�
 - 只有实际安装的移动器是 Jumpjet 时才应用这些覆盖；其他移动器类型忽略
   这些 Jumpjet 键。
 - Phobos 关闭时覆盖会被清空，继续使用目标类型原本的 Jumpjet 数值。
+- Phobos 开启时，正在转向的载具被吊起后按 `JumpjetTurnRate` 转完（钩子
+  `0x0054AE44`）；落地后恢复自己的 `ROT`（`0x0054DAC4`）。没有 Phobos 时始终按
+  `ROT` 转。
 
 ## VERA20K 中的归属
 
