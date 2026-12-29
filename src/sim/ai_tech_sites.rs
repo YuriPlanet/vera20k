@@ -1113,15 +1113,21 @@ pub(crate) fn read_scene(test: &OpenSiteTest) -> Option<Scene> {
     if naval {
         let terrain = test.terrain;
         let range = reach.min(SHIP_RANGE_MOST);
-        let reach = if tuning(test.houses, test.rules, test.owner).is_some_and(|t| t.next_gen) {
-            terrain.heights().map(|((x,y),_)| (i32::from(x) - center.0).abs()
-                .max((i32::from(y) - center.1).abs())).max().unwrap_or(SITE_REACH)
-        } else { SITE_REACH };
-        let margin = reach + 4 + range + 1;
+        // Remote sites need shore distances across the map. Limit the
+        // flood fill to the actual terrain even for an off-centre base.
+        let (origin, size) = if coordinated {
+            ((0, 0), (i32::from(terrain.width()), i32::from(terrain.height())))
+        } else {
+            let margin = SITE_REACH + 4 + range + 1;
+            (
+                (center.0 - margin, center.1 - margin),
+                (2 * margin + 1, 2 * margin + 1),
+            )
+        };
         let water = LandType::Water.as_index();
         scene.shore = Some(Shore::read(
-            (center.0 - margin, center.1 - margin),
-            (2 * margin + 1, 2 * margin + 1),
+            origin,
+            size,
             range,
             |x, y| {
                 let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
@@ -1284,27 +1290,37 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
     let build_anywhere =
         crate::sim::cheats::debug_flags_for(test.session, test.debug_tools, test.houses, owner)
             .build_anywhere;
-    let provider_boxes = if build_anywhere {
-        Vec::new()
-    } else {
-        let boxes = build_area_provider_boxes(test, size);
-        if boxes.is_empty() {
-            return None;
-        }
-        boxes
-    };
     let center = scene.center;
     let center_level = test.level(center.0, center.1);
-    let mut candidates = std::collections::BTreeSet::new();
-    if build_anywhere {
-        candidates.extend(test.terrain.heights().map(|((x,y),_)| (i32::from(x), i32::from(y))));
+    // Adjacent= can expand a provider box to the integer limit. Intersect
+    // it with the map and the classic commander's reach before walking it.
+    let bounds = |extent: u16, midpoint: i32, length: i32| {
+        let last = i32::from(extent) - 1;
+        if tuning.next_gen {
+            (0, last)
+        } else {
+            let origin = midpoint - length / 2;
+            ((origin - SITE_REACH).max(0), (origin + SITE_REACH).min(last))
+        }
+    };
+    let (x0, x1) = bounds(test.terrain.width(), center.0, size.0);
+    let (y0, y1) = bounds(test.terrain.height(), center.1, size.1);
+    let boxes = if build_anywhere {
+        vec![(x0, x1, y0, y1)]
     } else {
-        for (left, right, top, bottom) in provider_boxes {
-            for y in top.max(0)..=bottom {
-                for x in left.max(0)..=right {
+        build_area_provider_boxes(test, size)
+    };
+    let mut candidates = BTreeSet::new();
+    for (left, right, top, bottom) in boxes {
+        for y in top.max(y0)..=bottom.min(y1) {
+            for x in left.max(x0)..=right.min(x1) {
+                if test.terrain.index(x as u16, y as u16).is_some() {
                     candidates.insert((x, y));
                 }
             }
+        }
+        if left <= x0 && right >= x1 && top <= y0 && bottom >= y1 {
+            break;
         }
     }
     let mut sites = Vec::new();
@@ -1312,9 +1328,6 @@ pub(crate) fn tech_site(test: &OpenSiteTest<'_>, production_control: bool) -> Op
         let middle = (at.0 + size.0 / 2, at.1 + size.1 / 2);
         let (dx, dy) = (middle.0 - center.0, middle.1 - center.1);
         let order = (dx.abs().max(dy.abs()), dy, dx);
-        if !tuning.next_gen && order.0 > SITE_REACH {
-            continue;
-        }
         let room = walls && room_round(test, at, size);
         let mut points = score(&scene, at, size, room);
         if tuning.next_gen {

@@ -2247,3 +2247,17 @@ fn superweapons_use_the_rear_even_with_a_defense_flag() {
         assert!(at.0<11,"{name} at {at:?}");
     }
 }
+
+#[test]
+fn an_oversized_build_radius_only_searches_the_map() {
+    let rules = tech_rules_with_extra(false, "[LAB]\nAdjacent=2147483647\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let lab = rules.object("LAB").unwrap();
+    assert_eq!(lab.adjacent, i32::MAX);
+    let site = tech_site(&sim, &rules, owner, lab).expect("a legal site");
+    assert_eq!(
+        admits(&sim, &rules, owner, lab, (i32::from(site.0), i32::from(site.1))),
+        Some(site)
+    );
+}
