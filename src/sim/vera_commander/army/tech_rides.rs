@@ -371,7 +371,14 @@ pub(super) fn return_passenger(
             waiting.map(|_| car.cell),
         )
     });
-    let point = next.unwrap_or(goal);
+    // The base center often lies inside the construction yard. A cancelled
+    // raid may already be on a safe patch of the home bank. Unload there
+    // instead of driving between two edges of the same foundation.
+    let home_ramp = !local && waiting.is_none() && distance_sq(car.cell, home) <= 64
+        && !car.on_bridge && !orders.blocks_ground_cell(car.cell, false)
+        && !view.contacts().any(|e| staging::contact_range(e, profiles, true, false)
+            .is_some_and(|range| range > 0 && distance_sq(car.cell, e.cell) <= (range + 1).pow(2)));
+    let point = next.unwrap_or_else(|| orders.snap_rally_cell(goal, reach_of(sim, profiles, car)));
     let unload = if local {
         // The fallback must itself be safe, dry and clear of buildings.
         next == Some(car.cell)
@@ -383,7 +390,7 @@ pub(super) fn return_passenger(
             && distance_sq(car.cell, home) <= 64
             && (car.mission != Some(MissionType::Move) || previous.is_none());
         ashore
-            && (distance_sq(car.cell, point) <= 4
+            && (home_ramp || distance_sq(car.cell, point) <= 4
                 || (near && (waiting.is_none() || next.is_none())))
     };
     if unload {
@@ -398,7 +405,7 @@ pub(super) fn return_passenger(
                 frame: view.frame,
             },
         );
-    } else {
+    } else if !orders.blocks_ground_cell(point, false) && car.cell != point {
         orders.move_to_exact(state, car, point);
     }
 }

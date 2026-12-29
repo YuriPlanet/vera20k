@@ -347,3 +347,13 @@ fn a_stranded_carrier_retries_the_only_safe_exit_after_the_ramp_clears() {
     view.frame += 30;
     assert!(ride(&sim, &rules, &profiles, &view, &mut state).is_empty());
 }
+
+#[test]
+fn a_cancelled_pickup_can_unload_before_driving_to_the_yard_center() {
+    let (sim, rules, profiles, mut view, mut state, van) = returning("VAN");
+    view.frame = 300;
+    view.base_center = (8,14);
+    view.own.iter_mut().find(|u| u.id == van).unwrap().cell = (10,12);
+    assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state),
+        [Command::UnloadPassengers {transport_id:van}]);
+}

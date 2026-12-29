@@ -351,7 +351,7 @@ Warhead=SA
 /// sets its electric bolt against vehicles, a Navy SEAL with C4 that sets
 /// its submachine gun, an engineer that sets its repair gun for heavy
 /// armor; and a Battle Fortress whose passengers fire out of it.
-fn crew_rules() -> String {
+pub(in crate::sim::vera_commander) fn crew_rules() -> String {
     SNIPER_RULES
         .replace(
             "2=TANY\n",
@@ -1313,5 +1313,19 @@ fn production_fits_a_rider_in_one_legal_remaining_space() {
         let rider = sim.interner().get("HeavyRifle").unwrap();
         let seat = Vacancy { car, room: 1, need: 0 };
         assert_eq!(seat.fits(&sim, &rules, &profiles, rider), fits, "{by_size} {excluded}");
+    }
+}
+
+#[test]
+fn a_deployable_rifle_squad_keeps_its_aa_carrier_free_unless_the_fit_improves() {
+    for (range, damage, expected) in [(5, 25, false), (3, 25, true), (5, 10, true)] {
+        let units = SNIPER_RULES.replace("E1", "RENAMED")
+            .replace("[RENAMED]", "[RENAMED]\nDeployer=yes\nDeployFire=yes\nUndeployDelay=-1\nSecondary=Nest")
+            + &format!("[Nest]\nDamage={damage}\nROF=15\nRange={range}\nProjectile=InvisibleLow\nWarhead=SA\n");
+        let rules = RuleSet::from_ini(&IniFile::from_str(&units)).unwrap();
+        let mut names = StringInterner::new();
+        let [gunner, car] = ["RENAMED", "FV"].map(|id| names.intern(id));
+        let profiles = Profiles::new(&names,&rules);
+        assert_eq!(profiles.combat_gunner(car,gunner),expected);
     }
 }

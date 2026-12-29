@@ -1400,6 +1400,10 @@ fn think_with_cache(
         view.own.iter().any(|object| {
             object.kind == model::Kind::Engineer
                 && !object.in_team
+                && (!tuning.next_gen || (!army::insertion::reserved(&state.army, object.id)
+                    && !state.army.hut_trips.contains_key(&object.id)
+                    && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
+                    && object.mission != Some(crate::rules::mission_data::MissionType::Capture)))
                 && profiles.repairs_in(need.carrier, object.type_id)
         })
     });

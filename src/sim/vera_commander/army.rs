@@ -64,6 +64,7 @@ use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 mod sniper;
+mod gunner_cover;
 mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
@@ -1497,6 +1498,9 @@ pub(crate) fn think_keeping(
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
     if tuning.next_gen {
+        if tuning.crew_plan && tuning.fill_carriers {
+            gunner_cover::respond(sim, view, profiles, state, orders, &mut resting);
+        }
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
     }
@@ -5120,14 +5124,25 @@ pub(crate) fn repair_need(
     let (carrier, _, kit) = profiles.repair_kit()?;
     let mut value: i64 = 0;
     let mut have: i64 = 0;
+    let mut patient = false;
     for unit in view.army() {
         let Some(profile) = fighting_profile(profiles, unit) else {
             continue;
         };
         if profile.repairs() {
-            have += 1;
+            // An engineer travelling to a capture is not a home mechanic.
+            if !tuning.next_gen || (!insertion::reserved(state, unit.id)
+                && !tech_rides::committed_to_trip(view, state, unit)
+                && state.tech_ride.is_none_or(|ride| ride.carrier != unit.id)
+                && !out_with_attack(state, unit.id))
+            {
+                have += 1;
+            }
         } else if unit.kind == Kind::Vehicle && kit.repair[profile.armor] > 0 {
             value += i64::from(profile.cost);
+            patient |= tuning.next_gen
+                && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
+                && distance_sq(unit.cell, view.base_center) <= 26 * 26;
         }
     }
     // Gunners on their way into a carrier that make it a repairer.
@@ -5145,7 +5160,7 @@ pub(crate) fn repair_need(
                 && type_of(to) == Some(carrier)
         })
         .count() as i64;
-    let wanted = (value / REPAIR_VALUE).min(REPAIRERS_MOST);
+    let wanted = (value / REPAIR_VALUE).max(i64::from(patient)).min(REPAIRERS_MOST);
     Some(RepairNeed {
         carrier,
         more: (wanted - have).max(0),
@@ -5197,7 +5212,7 @@ fn board(army: &mut Force, profiles: &Profiles, unit: &Own, carrier: &Own) -> bo
 /// one. Then, for each seat left, of the free infantry near a carrier the
 /// type that adds most to the army's edge over the enemy it plans against
 /// goes in, nearest first, while one adds anything: Guardian GIs where tanks
-/// and aircraft come, GIs where infantry does, none where walking does more.
+/// and aircraft come, none where deployed infantry can do the same job.
 /// With CrewPlan enabled the passenger must select a combat weapon.
 /// Commandos with a charge to plant stay out. Past ten IFVs more than
 /// half stay empty, including those reserved for repairs.

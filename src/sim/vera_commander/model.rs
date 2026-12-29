@@ -400,7 +400,15 @@ impl Profile {
             .filter(|&slot| slot > 0)?;
         carrier.weapon_list.get(slot)?.as_ref()?;
         let mut profile = Self::arming(carrier, rules, Some(slot));
-        profile.kind = Self::of(carrier, rules).kind;
+        let empty = Self::of(carrier, rules);
+        profile.kind = empty.kind;
+        // Giving up AA for essentially the passenger's deployed gun costs
+        // two firing positions. Keep genuinely stronger or longer guns.
+        let redundant = empty.hits_air() && !profile.hits_air() && gunner.deployer && {
+            let foot = Self::of(gunner, rules);
+            foot.deploys && foot.deployed_range + 1 >= profile.ground_range
+                && profile.vs_ground.iter().zip(foot.deployed_vs).all(|(&mounted, dug_in)| mounted <= dug_in)
+        };
         // A crew can select a different slot on each carrier. Keep repair,
         // disguise and expendable weapons out of the regular combat plan.
         let usable = |name: &str| {
@@ -438,6 +446,7 @@ impl Profile {
             && gunner.ifv_mode < limit
             && !gunner.engineer
             && !gunner.balloon_hover
+            && !redundant
             && (profile.hits_ground() || profile.hits_air())
             && carrier.weapon_at(slot).is_some_and(usable)
             && carrier.elite_weapon_at(slot).is_none_or(usable);

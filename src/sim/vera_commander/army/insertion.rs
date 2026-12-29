@@ -21,11 +21,29 @@ fn prize(sim: &Simulation, rules: &RuleSet, profiles: &Profiles, e: &Seen) -> bo
         })
 }
 
-pub(super) fn reserved(state: &ArmyState, id: u64) -> bool {
+pub(in crate::sim::vera_commander) fn reserved(state: &ArmyState, id: u64) -> bool {
     state
         .insertions
         .iter()
         .any(|r| r.passenger == id || (r.released.is_none() && r.carrier == id))
+}
+
+// The coarse route can turn inside a building footprint. Never ask
+// the driver to reach that cell, even if its movement zone is connected.
+fn ground_turn(way: &route::Way, from: Cell, goal: Cell, blocked: impl Fn(Cell) -> bool) -> Option<Cell> {
+    way.turns.iter().copied()
+        .find(|&at| distance_sq(at, from) > 4 && !blocked(at))
+        .or_else(|| (!blocked(goal)).then_some(goal))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_ground_raid_skips_turns_inside_a_foundation() {
+    let way = route::Way { turns: vec![(12, 8), (10, 5), (8, 1)], ..Default::default() };
+    for start in [(10, 10), (11, 10)] {
+        assert_eq!(ground_turn(&way, start, (8, 1), |c| c == (12, 8)), Some((10, 5)));
+        assert_eq!(ground_turn(&way, start, (8, 1), |_| true), None);
+    }
 }
 
 fn available(v: &View, p: &Profiles, s: &ArmyState, u: &Own, spy: bool) -> bool {
@@ -257,14 +275,37 @@ pub(super) fn manage_raids(
         }
     }
     let launch = launch && enabled;
+    let need = (launch && tuning.next_gen && frame >= s.insertion_retry)
+        .then(|| repair_need(v, p, tuning, s)).flatten().filter(|n| n.more > 0);
     let mut raids = std::mem::take(&mut s.insertions);
     if launch && frame >= s.insertion_retry && s.mode != Mode::Retreat {
+        // Boarding for repairs runs after raid selection. Leave the first
+        // available crew together if the base has no free repair service.
+        let home_pair = need
+            .and_then(|need| repair_seats(v, p, s, free, &need).into_iter()
+                .filter(|car| available(v, p, s, car, false) && !o.held(car.id)
+                    && distance_sq(car.cell, v.base_center) <= 26 * 26
+                    && !raids.iter().any(|r| r.carrier == car.id))
+                .find_map(|car| v.own.iter()
+                    .filter(|u| u.kind == Kind::Engineer && !u.in_team && !u.docked
+                        && !o.held(u.id) && !s.boarding.contains_key(&u.id)
+                        && !s.hut_trips.contains_key(&u.id)
+                        && !tech_rides::committed_to_trip(v, s, u)
+                        && s.tech_ride.is_none_or(|r| r.engineer != u.id)
+                        && !raids.iter().any(|r| r.passenger == u.id)
+                        && u.mission != Some(MissionType::Capture)
+                        && p.repairs_in(car.type_id, u.type_id)
+                        && distance_sq(u.cell, car.cell) <= BOARD_CELLS * BOARD_CELLS
+                        && unit_reaches(sim, p, u, car.cell, 2))
+                    .min_by_key(|u| (distance_sq(u.cell, car.cell), u.id))
+                    .map(|u| (car.id, u.id))));
         for rider in &v.own {
             if raids.len() >= 3 {
                 break;
             }
             let spy = rider.disguised_as_enemy && p.get(rider.type_id).is_some_and(|t| t.spy);
-            if !(spy || rider.kind == Kind::Engineer)
+            if home_pair.is_some_and(|(_, id)| id == rider.id)
+                || !(spy || rider.kind == Kind::Engineer)
                 || rider.in_team
                 || rider.docked
                 || tech_rides::committed_to_trip(v, s, rider)
@@ -291,6 +332,7 @@ pub(super) fn manage_raids(
                 .iter()
                 .filter(|u| {
                     !o.held(u.id)
+                        && home_pair.is_none_or(|(id, _)| id != u.id)
                         && !raids
                             .iter()
                             .any(|r| r.released.is_none() && r.carrier == u.id)
@@ -403,7 +445,11 @@ pub(super) fn manage_raids(
         }
         if r.boarded && !aboard {
             if rider.is_some() {
-                if !p.get(u.type_id).is_some_and(|p| p.flies)
+                if r.target == 0 {
+                    // Don't pick the same pair for another failed trip on the
+                    // first think after unloading. A home mechanic can form.
+                    s.insertion_retry = s.insertion_retry.max(frame.saturating_add(450));
+                } else if !p.get(u.type_id).is_some_and(|p| p.flies)
                     || transports::return_leg(v,p,u.cell,v.base_center) {
                     o.move_to(s, &[u], v.base_center);
                 }
@@ -538,8 +584,9 @@ pub(super) fn manage_raids(
                     at,
                     &[],
                 ) && way.lost <= 650
+                    && let Some(next) = ground_turn(&way, u.cell, at, |c| o.blocks_ground_cell(c, false))
                 {
-                    o.move_to_exact(s, u, way.next_from(u.cell, 2).unwrap_or(at));
+                    o.move_to_exact(s, u, next);
                     send = true;
                 }
             } else {

@@ -684,6 +684,15 @@ pub(super) fn pull_back(
             state.orders.get(&u.id).filter(|o| o.kind == MOVE && o.target == cell_key(at)
                 && view.frame.saturating_sub(o.frame) < TRIP_FRAMES).map(|_| id)
         });
+        // Allow one safe patient to wait briefly for free service. Leave
+        // ongoing trips alone and keep paid bays available for overflow.
+        let cash = crate::sim::credit_income::available_money(sim.houses(), view.owner);
+        let save = !naval && !interrupted && quiet && cash < 3000
+            && waiting.is_none_or(|(_, since, _)| view.frame.saturating_sub(since) < TRIP_FRAMES / 2);
+        let wait_for_mechanic = |b: &Own| save && b.kind == Kind::Vehicle
+            && waiting.is_none_or(|q| q.0 == b.id)
+            && loads.get(&b.id).copied().unwrap_or(0) <= 1
+            && (orders.held(b.id) || treating.values().any(|&medic| medic == b.id));
         // A busy depot remains an option when comparing a mobile detour.
         let standby = bays.iter()
             .filter(|(b, sea, _)| *sea == naval && failed_pad != Some(b.id)
@@ -703,8 +712,8 @@ pub(super) fn pull_back(
                 }
                 Some(m)
             }))
-            .min_by_key(|b| line_key(loads.get(&b.id).copied().unwrap_or(0),
-                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell)))
+            .min_by_key(|b| (!wait_for_mechanic(b), line_key(loads.get(&b.id).copied().unwrap_or(0),
+                waiting.map(|q| q.0), b.id, distance_sq(u.cell, b.cell))))
             // Prefer any safe provider. Only an existing patient may
             // wait outside a threatened bay. Enter still checks its fire.
             .or_else(|| {
@@ -790,7 +799,7 @@ pub(super) fn pull_back(
         let meeting = candidates.into_iter().find_map(|(m, kit)| {
             let distance = distance_sq(m.cell, u.cell);
             if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
-                quiet, crate::sim::credit_income::available_money(sim.houses(), view.owner))
+                quiet, cash)
             {
                 return None;
             }
@@ -858,7 +867,7 @@ pub(super) fn pull_back(
             }
             orders.hold(m.id);
             resting.insert(m.id);
-        } else if let Some((b, _, _)) = bay {
+        } else if let Some((b, _, _)) = bay.filter(|_| !standby.is_some_and(wait_for_mechanic)) {
             orders.protect_patient(u.id);
             orders.enter(state, &[u], b.id);
             used.insert(b.id);
@@ -1084,6 +1093,20 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    // A local patient can wait for an occupied mobile kit while cash is
+    // short. The same wait must not tie up a second patient indefinitely.
+    let mut local = huts_view(90, vec![view.own[0].clone(),view.own[2].clone(),
+        obj(87,"TANK",Kind::Vehicle,26),obj(88,"FIX",Kind::Vehicle,27)], vec![]);
+    local.base_center = (21,22);
+    local.own[1].hp = 140;
+    let mut q = ArmyState::default();
+    let mut work = Orders::new(local.owner,90,90);
+    pull_back(&sim,&rules,&local,&profiles,&mut q,&mut work);
+    assert_eq!(q.repair_queue.get(&87).map(|q|q.0),Some(88));
+    local.frame = 690;
+    let mut work = Orders::new(local.owner,690,690);
+    pull_back(&sim,&rules,&local,&profiles,&mut q,&mut work);
+    assert_eq!(q.orders[&87].target,depot);
     // Review removes interrupted legs, not a valid place in line.
     for (id, provider) in [(80, depot), (81, yard)] {
         let mut check = huts_view(90, view.own.clone(), vec![]);
