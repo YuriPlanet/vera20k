@@ -3676,6 +3676,56 @@ fn a_leave_before_any_ready_keeps_the_start_closed_once_its_room_is_gone() {
     ));
 }
 
+/// A match that cannot load has no Ready to send: its player leaves with the
+/// admitted hop alone, and the start is off for the one who can play.
+#[test]
+fn a_player_leaves_a_start_it_was_never_ready_for() {
+    let key = SecretKey::new([73; 32]);
+    let cert = certificate(&key, 3, 2000);
+    for waits_already in [true, false] {
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut players = [client(&key, 0), client(&key, 1)];
+        let mut leave = Vec::new();
+        assert_eq!(
+            players[0].leave_ordering(&mut leave),
+            Err(RelayError::Unregistered),
+            "a hop the relay never let in has no place to leave"
+        );
+        for player in &mut players {
+            assert!(!player.is_admitted());
+            connect(&mut server, player, 0);
+            assert!(player.is_admitted());
+        }
+        let [leaver, other] = &mut players;
+        if waits_already {
+            configure(&mut server, other, &cert, 500);
+        }
+        leaver.leave_ordering(&mut leave).unwrap();
+        assert!(!leaver.ordering_is_configured());
+        // The first acknowledgement is lost, and the same datagram goes again.
+        server
+            .process_at(endpoint(leaver), &leave, unix(1000), 1000)
+            .unwrap();
+        let mut again = Vec::new();
+        leaver.leave_ordering(&mut again).unwrap();
+        assert_eq!(again, leave);
+        assert!(matches!(
+            events(&mut server, leaver, &again, 1256).as_slice(),
+            [OrderEvent::Left]
+        ));
+        assert!(
+            matches!(
+                configure(&mut server, other, &cert, 2000).as_slice(),
+                [OrderEvent::Error {
+                    code: OrderError::Inactive,
+                    ..
+                }]
+            ),
+            "waits_already {waits_already}"
+        );
+    }
+}
+
 #[test]
 fn a_late_returner_cannot_restart_a_cleaned_up_match_under_its_id() {
     let directory = TestDirectory::new();

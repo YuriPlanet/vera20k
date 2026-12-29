@@ -906,6 +906,11 @@ fn march(
     args: &Args,
     houses: usize,
 ) -> (usize, Vec<Vec<CommandEnvelope>>) {
+    // The local player owns no buildings either. Its defeat would stop the march.
+    let simulation = &mut scenario.runtime.simulation;
+    if let Some(local) = simulation.session().current_house() {
+        simulation.make_house_multiplay_passive(local);
+    }
     let owners: Vec<String> = (0..houses).map(|i| format!("Bench{i:02}")).collect();
     let owner_ids: Vec<InternedId> = owners
         .iter()
@@ -2570,6 +2575,33 @@ fn thread_cpu_time() -> Option<Duration> {
         }
     }
     None
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires RA2_DIR"]
+fn march_advances_past_the_local_defeat_timer() {
+    vera20k_core::util::test_fixture::on_game_stack(|| {
+        let map = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/maps/flat.map");
+        let args = parse_args_from(
+            ["--map", map, "--units", "32", "--houses", "2"]
+                .into_iter()
+                .map(str::to_owned),
+        )
+        .unwrap();
+        let mut scene = headless_scenario::load(&args.ra2_dir, map, args.seed).unwrap();
+        let (spawned, orders) = march(&mut scene, &args, 2);
+        assert_eq!(spawned, 32);
+        let runtime = &mut scene.runtime;
+        let start = runtime.simulation.session().tick();
+        for i in 0..300 {
+            let commands = orders.get(i).map(Vec::as_slice).unwrap_or_default();
+            runtime
+                .advance_frame_for_tooling(commands, args.tick_ms())
+                .unwrap();
+            assert_eq!(runtime.simulation.session().tick(), start + i as u64 + 1);
+        }
+    });
 }
 
 #[cfg(test)]

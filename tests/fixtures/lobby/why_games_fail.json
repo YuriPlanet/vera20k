@@ -8,6 +8,7 @@
     "load_sidebar",
     "load_screen",
     "load_network",
+    "start_cancelled",
     "load_other",
     "graphics_lost"
   ],

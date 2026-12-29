@@ -17,11 +17,14 @@ pub(crate) enum LoadPart {
     Screen,
     /// The connection to the relay, or between the players' games.
     Network,
+    /// Nothing on this side: another player gave the start up. The relay
+    /// uses the same word for a start that it calls off.
+    Players,
 }
 
 impl LoadPart {
     #[cfg(all(test, tests_app))]
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Assets,
         Self::Rules,
         Self::Map,
@@ -29,6 +32,7 @@ impl LoadPart {
         Self::Sidebar,
         Self::Screen,
         Self::Network,
+        Self::Players,
     ];
 
     /// `error` as a failure of this part, unless a step within already named
@@ -50,15 +54,19 @@ impl LoadPart {
             Self::Sidebar => "load_sidebar",
             Self::Screen => "load_screen",
             Self::Network => "load_network",
+            Self::Players => "start_cancelled",
         }
     }
 }
 
-/// The code of the part that `error` is from, where a step named one.
+/// The part that `error` is from, where a step named one.
+pub(crate) fn failed_part(error: &anyhow::Error) -> Option<LoadPart> {
+    error.downcast_ref::<Failed>().map(|failed| failed.part)
+}
+
+/// The code of that part.
 pub(crate) fn failure_code(error: &anyhow::Error) -> Option<&'static str> {
-    error
-        .downcast_ref::<Failed>()
-        .map(|failed| failed.part.code())
+    failed_part(error).map(LoadPart::code)
 }
 
 /// An error and the part it is from. It reads as the error alone does.

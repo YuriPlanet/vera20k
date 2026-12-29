@@ -265,10 +265,14 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
         window.set_outer_position(Position::Physical(PhysicalPosition::new(x, y)));
     }
     let size = window.inner_size();
+    // Recovery can open before the splash or the first game frame publishes
+    // the player's colour correction. Options stay closed while it is modal.
+    let color_vision = state.settings.color_vision_matrix();
     let surface = match state.renderer.gpu.create_modal_surface(
         window.clone(),
         size.width,
         size.height,
+        color_vision.is_some(),
     ) {
         Ok(Some(surface)) => surface,
         Ok(None) => {
@@ -282,6 +286,7 @@ fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
             return false;
         }
     };
+    state.renderer.gpu.set_color_vision_matrix(color_vision);
     let depth = state
         .renderer
         .gpu
@@ -426,6 +431,10 @@ fn render(state: &mut AppState) -> anyhow::Result<()> {
         state.startup_popup.pressed_control,
     );
     state.renderer.bit_font.set_noto(previous_noto);
+    state
+        .renderer
+        .gpu
+        .encode_color_vision(&mut encoder, &frame.texture);
     state.renderer.gpu.hand_off_frame(encoder, frame);
     log::debug!(
         "Startup recovery dialog drawn at {}x{} (scroll={:.0}/{:.0})",

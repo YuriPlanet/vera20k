@@ -546,6 +546,12 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                         line,
                         Instant::now(),
                     );
+                    // The lobby can have begun the match without this game
+                    // hearing of it: then the others are loading it.
+                    crate::app::lan_service::leave_failed_start(
+                        state.match_state.lan_service.as_mut(),
+                        &state.match_state.session,
+                    );
                     cancel_pending(&mut state.frontend, &mut state.match_state, &mut service);
                     effect
                 };
@@ -580,6 +586,13 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 state.frontend.chrome.shell_route(),
                 state.frontend.chrome.screen(),
             );
+            // Nobody answers a box in a closed or an invisible test window.
+            let reading = state.frontend.main_menu.shell_message_box().is_some()
+                && !state.exit.saying_goodbye()
+                && !crate::app::App::invisible_spawn_window(
+                    &state.platform,
+                    &state.external_launch,
+                );
             poll_spawned_exit(
                 &state.platform,
                 &state.renderer,
@@ -593,6 +606,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut state.audio,
                 &state.settings,
                 &state.external_launch,
+                reading,
                 &mut service,
             );
         }
@@ -706,9 +720,10 @@ fn refused_setup_text(strings: &Strings, error: &anyhow::Error) -> String {
 
 /// A start whose relay admission failed ends with `line`. Where the room
 /// outlives it, this game finishes the lobby match already formed for it,
-/// which ends the start for everyone. A match the lobby has begun plays on
-/// without this game, which leaves the room: it is closed until that match
-/// ends.
+/// which ends the start for everyone. If the lobby has begun the match, the
+/// others hear it from this game itself
+/// ([`crate::app::lan_service::leave_failed_start`]), and it leaves the room,
+/// which stays closed until each of them has finished.
 fn abandon_admission(
     protocol: Option<&NetworkSetupProtocol>,
     service: &mut LiveService,

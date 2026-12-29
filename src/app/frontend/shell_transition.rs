@@ -539,7 +539,8 @@ pub fn blocks_shell_input(
     ctx.quit_cascade.is_some()
         || ctx.chrome.first_paint_slide().is_some()
         || ctx.shell_exit_active
-        || external_waits_at_main_menu(ctx.chrome, ctx.wol, ctx.network_setup_protocol)
+        || (external_waits_at_main_menu(ctx.chrome, ctx.wol, ctx.network_setup_protocol)
+            && ctx.main_menu.shell_message_box().is_none())
         || update_check_holds_main_menu(ctx.chrome, ctx.updater_holds_main_menu)
 }
 
@@ -725,6 +726,44 @@ mod tests {
             DialogResourceId(0x0103)
         );
         assert!(crate::ui::shell::slide::slide_spec_for(DialogResourceId(0x0103)).is_some());
+    }
+
+    /// A launched game takes no input while it waits at the empty menu, but
+    /// its player can answer a box that says why the match did not begin.
+    #[test]
+    fn a_launched_game_takes_input_only_for_an_open_box() {
+        use crate::app::frontend::frontend_owners::{ShellMessageBox, ShellMessageBoxPurpose};
+        use crate::app::shell_route::ShellRoute;
+        use crate::ui::game_screen::GameScreen;
+        use crate::ui::shell::modal::ShellBox;
+
+        let chrome = ShellChromeOwner::new(GameScreen::MainMenu, ShellRoute::MainMenu);
+        let launched = WolVisit::open_spawned_online();
+        let blocked = |main_menu: &MainMenuOwner| {
+            blocks_shell_input(
+                &ShellSlideContext {
+                    chrome: &chrome,
+                    main_menu,
+                    skirmish_shell_state: &Default::default(),
+                    scores: &Default::default(),
+                    campaign_shell: &Default::default(),
+                    replays: &Default::default(),
+                    updater_holds_main_menu: false,
+                    quit_cascade: None,
+                    wol: Some(&launched),
+                    network_setup_protocol: None,
+                    shell_exit_active: false,
+                },
+                &Default::default(),
+            )
+        };
+        let mut main_menu = MainMenuOwner::default();
+        assert!(blocked(&main_menu));
+        main_menu.set_shell_message_box(Some(ShellMessageBox {
+            shell_box: ShellBox::readable_notice("Why".into(), "OK".into()),
+            purpose: ShellMessageBoxPurpose::Notice,
+        }));
+        assert!(!blocked(&main_menu));
     }
 
     #[test]
