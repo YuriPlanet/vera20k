@@ -48,6 +48,39 @@ fn zone(sim: &Simulation, movement: MovementZone, cell: (u16, u16)) -> Option<Re
     reach_at(sim, movement, zone_cell(sim, movement, cell)?)
 }
 
+/// The crossing ends before a busy construction queue can start the
+/// refinery. Recover the destination from an unserved yard on a separate
+/// land mass, without making an empty or blocked island hold the queue.
+pub(crate) fn unserved_yard(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    refinery: &crate::rules::object_type::ObjectType,
+) -> Option<(u16, u16)> {
+    let land = |u: &Own| zone(sim, MovementZone::Crusher, u.cell);
+    let refineries: Vec<_> = view.own.iter()
+        .filter(|u| profiles.get(u.type_id).is_some_and(|p| p.refinery))
+        .filter_map(land)
+        .collect();
+    if refineries.is_empty() {
+        return None;
+    }
+    view.own.iter().filter(|u| profiles.get(u.type_id).is_some_and(|p| p.construction_yard))
+        .find_map(|yard| {
+            let reach = land(yard)?;
+            if refineries.contains(&reach) {
+                return None;
+            }
+            let mut centers = Vec::new();
+            crate::sim::commander_bridge::refinery_field_near(
+                sim, rules, view.owner, refinery, super::super::FIELD_MIN_VALUE,
+                Some(&mut centers), Some(yard.cell),
+            )?;
+            centers.into_iter().any(|c| reaches(sim, reach, c, 0)).then_some(yard.cell)
+        })
+}
+
 pub(crate) fn site(
     sim: &Simulation,
     rules: &RuleSet,
@@ -58,25 +91,14 @@ pub(crate) fn site(
     let home = zone(sim, MovementZone::Normal, view.base_center)?;
     let hover = zone(sim, MovementZone::Amphibious, view.base_center)?;
     let yard = expand::house_yard_type(sim, rules, view)?;
-    let enemy = expand::enemy_home_hint(sim, rules, view, memory);
-    // Keep land expansions first. A channel must be crossable by a landing craft.
-    let spot =
-        expand::expansion_ore_site(sim, view, memory, rules, state, None, None, yard, enemy)?;
-    let land = reach_at(sim, MovementZone::Normal, spot)?;
-    // A wall that tanks can break does not justify buying a ferry.
-    let through_walls = zone(sim, MovementZone::Destroyer, view.base_center);
-    (land != home
-        && !through_walls.is_some_and(|r| reaches(sim, r, spot, 0))
-        && reaches(sim, hover, spot, 0)
-        && state
-            .ore
-            .iter()
-            .any(|&cell| distance_sq(cell, spot) <= 100 && reaches(sim, land, cell, 0))
-        && !view
-            .seen
-            .iter()
-            .any(|e| e.kind.fights() && distance_sq(e.cell, spot) <= 144))
-    .then_some(spot)
+    // An enemy outpost across the channel can be closer in a straight
+    // line. Use local opposition on the landing side instead of that race.
+    let route = expand::OreRoute::Ferry {
+        home,
+        hover,
+        through_walls: zone(sim, MovementZone::Destroyer, view.base_center),
+    };
+    expand::expansion_ore_site(sim, view, memory, rules, state, route, None, yard, None)
 }
 
 #[allow(
@@ -147,6 +169,17 @@ pub(super) fn reserve(
     let home = zone(sim, MovementZone::Normal, view.base_center)?;
     let pickup = mcv.map_or(view.base_center, |unit| unit.cell);
     if mcv.is_some() && !reaches(sim, home, pickup, 0) {
+        return None;
+    }
+    // Keep a land expansion's MCV on its own route, even if a different
+    // field on the map would require a ferry.
+    if state.land_reach == Some(true)
+        && expand::wants_early_expansion_mcv(
+            sim, view, memory, rules, state, true,
+            view.own.iter().filter(|o| profiles.get(o.type_id).is_some_and(|p| p.construction_yard)).count(),
+            false, false,
+        )
+    {
         return None;
     }
     let goal = site(sim, rules, view, memory, state)?;

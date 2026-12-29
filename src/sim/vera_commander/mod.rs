@@ -1482,13 +1482,16 @@ fn think_with_cache(
             committed_mcv,
             slave_miner_economy,
         );
-    let island_site = (expansion_ready && !early_mcv && !committed_mcv && yard_count == 1
-        && !tuning.turtle && !slave_miner_economy && money >= 3000)
+    let island_site = (expansion_ready && !early_mcv && !committed_mcv
+        && (1..army::expand::EARLY_EXPAND_YARDS).contains(&yard_count)
+        && !tuning.turtle && !slave_miner_economy
+        && (money >= 3000 || (transports > 0 && money >= 1500)))
         .then(|| army::island_ore::site(sim, rules, &view, &state.memory, &state.army)).flatten();
     let island_mcv = island_site.and_then(|_| house_mcv(sim, rules, owner));
     let island = island_mcv.is_some();
     let have_lift = island_site.is_some_and(|goal| view.own.iter().any(|ship| {
         ship.kind == model::Kind::Transport && ship.passengers == 0 && !ship.in_team
+            && state.army.tech_ride.is_none_or(|ride| ride.carrier != ship.id)
             && !state.army.trips.iter().any(|trip| trip.transport == ship.id)
             && profiles.get(ship.type_id).zip(sim.interner().object_type(ship.type_id, rules))
                 .zip(island_mcv)
@@ -1654,7 +1657,7 @@ fn think_with_cache(
         hold_jets: tuning.air_lessons
             && army::air_marks(&state.army, frame).count() >= army::AIR_LESSON_HOLD,
         stranded_army: stranded_army(tuning, land_reach, factories.naval_yards, has_yard, has_mcv),
-        save_for_mcv: early_mcv || (replace_yard && !committed_mcv),
+        save_for_mcv: early_mcv || have_lift || (replace_yard && !committed_mcv),
         replacing_yard: replace_yard,
         income_inactive: !army::strategy::income_active(
             &view,
@@ -1732,16 +1735,22 @@ fn think_with_cache(
         })
     };
     // Only the commander steering this MCV and building its refinery can reserve it.
-    let arriving = (per_field
+    let reserve_field = per_field
         && plans_strategy
         && tuning.expand_bases
         && has_yard
         && (REFINERIES_FIRST..FIELD_REFINERIES_MOST).contains(&refineries)
         && wanted_refinery
             .and_then(|i| rules.building_type_at(i))
-            .is_some_and(crate::sim::commander_bridge::stationary_refinery))
-        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+            .is_some_and(crate::sim::commander_bridge::stationary_refinery);
+    let landed = (reserve_field && tuning.next_gen && yard_count > 1)
+        .then(|| army::island_ore::unserved_yard(
+            sim, rules, &view, profiles, rules.building_type_at(wanted_refinery?)?,
+        ))
         .flatten();
+    let arriving = landed.or_else(|| reserve_field
+        .then(|| army::expand::arriving(sim, rules, &view, &state.memory, profiles, &state.army))
+        .flatten());
     let field_target = || {
         if refineries < REFINERIES_FIRST {
             REFINERIES_FIRST
@@ -2251,6 +2260,8 @@ fn think_with_cache(
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)
+        // Secure the landing before a local defense fills the only foundation.
+        .or_else(|| landed.and_then(|_| refinery()))
         .or_else(air_defense)
         .or_else(exposed_yard)
         .or_else(grinder)
@@ -2297,7 +2308,7 @@ fn think_with_cache(
                 trip.product = Some(id);
                 Some(trip)
             }
-            (prior, None) if requesting && best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE) => {
+            (prior, None) if requesting && (landed.is_some() || best_ore_value().is_none_or(|v| v < FIELD_MIN_VALUE)) => {
                 arriving.map(|goal| {
                     // Repeated requests while the yard is busy must not reset the deadline.
                     prior.filter(|r| r.goal == goal && r.product.is_none()).unwrap_or(

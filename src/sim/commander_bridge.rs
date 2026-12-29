@@ -413,10 +413,23 @@ pub fn refinery_field_site(
     min_value: i64,
     field_centers: Option<&mut Vec<(u16, u16)>>,
 ) -> Option<i64> {
+    refinery_field_near(sim, rules, owner, building, min_value, field_centers, None)
+}
+
+/// Use the same search radius and legal placement checks as the reserved product.
+pub fn refinery_field_near(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+    field_centers: Option<&mut Vec<(u16, u16)>>,
+    goal: Option<(u16, u16)>,
+) -> Option<i64> {
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
-        None,
+        goal,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
