@@ -82,11 +82,11 @@ pub(super) fn release(
         if orders.held(u.id) {
             continue;
         }
-        let Some(id) = sim.entities().get(u.id).and_then(|e| e.lift().target()) else {
+        let Some(id) = sim.entities().lift(u.id).target() else {
             continue;
         };
         if !sim.entities().get(id).is_some_and(|e| {
-            e.lift().source() == Some(u.id)
+            sim.entities().lift(id).source() == Some(u.id)
                 && e.owner() != view.owner
                 && sim
                     .houses()
@@ -238,7 +238,7 @@ fn a_lift_can_end_over_unsafe_ground_or_a_building() {
             }
             if frame % 30 == 0
                 && !released
-                && sim.entities().get(gun).unwrap().lift().target() == Some(victim)
+                && sim.entities().lift(gun).target() == Some(victim)
             {
                 lifted = true;
                 let mut orders =

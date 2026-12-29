@@ -134,12 +134,12 @@ fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(npatch: bool, fix: b
     let before = &timeline["steps"][0]["before"];
     let input = &timeline["input"];
     let (mut sim, id) = scene(input, before, &rules);
-    sim.test_parts_mut().substrate
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_source_for_test(Some(99));
+    sim.test_parts_mut()
+        .substrate
         .entities
-        .get_mut(id)
-        .unwrap()
-        .lift_mut()
-        .set_source_for_test(Some(99));
+        .set_lift_for_test(id, lift);
     let body_before = sim.test_parts_mut().substrate.entities.body_frame_counter(id).unwrap().get();
     // Force the changed arm: the visit reads the counter as advanced by the
     // (absent) Process step.

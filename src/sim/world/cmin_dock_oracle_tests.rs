@@ -192,6 +192,7 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
     }
     let nav = input.get("nav").filter(|n| !n.is_null()).map(cell);
     let terrain = s.sim.map.resolved_terrain.clone();
+    let lift = s.sim.substrate.entities.lift(s.miner);
     let (entity, status) = s
         .sim
         .substrate
@@ -199,7 +200,9 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         .get_mut_with_status_for_test(s.miner)
         .unwrap();
     if input["loco"] == "drive_piggy" {
-        assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(entity, frame));
+        assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(
+            entity, frame, lift,
+        ));
         if input["moving"] == true {
             let current = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
             let drive = entity.locomotor.as_mut().unwrap();
@@ -230,9 +233,8 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         .seldom
         .setter_force_reassign
         .set_for_test(input["force_reassign"] == true);
-    entity
-        .lift_mut()
-        .set_swap_active_for_test(input["swap_6ad"] == true);
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_swap_active_for_test(input["swap_6ad"] == true);
     if input["locked"] == true {
         entity
             .parasite_mut()
@@ -271,6 +273,7 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
         )));
     }
     let id = entity.stable_id();
+    s.sim.substrate.entities.set_lift_for_test(s.miner, lift);
     if let Some(counter) = input["deploy_6d8"].as_i64() {
         s.sim
             .substrate

@@ -157,14 +157,15 @@ impl Simulation {
             LocomotorShotTarget::Object(id) => Some(id),
             LocomotorShotTarget::Cell | LocomotorShotTarget::None => None,
         };
+        let firer_lift = self.substrate.entities.lift(owner);
         let holds_target = match target {
-            LocomotorShotTarget::Object(id) => firer.lift().target() == Some(id),
+            LocomotorShotTarget::Object(id) => firer_lift.target() == Some(id),
             LocomotorShotTarget::Cell => false,
-            LocomotorShotTarget::None => firer.lift().target().is_none(),
+            LocomotorShotTarget::None => firer_lift.target().is_none(),
         };
         if holds_target
-            || firer.lift().source().is_some()
-            || (firer.category().is_foot() && firer.lift().swap_active())
+            || firer_lift.source().is_some()
+            || (firer.category().is_foot() && firer_lift.swap_active())
         {
             return;
         }
@@ -182,7 +183,7 @@ impl Simulation {
                     .get(id)
                     .is_some_and(|unit| unit.bunker.link().installed_in().is_some()))
         });
-        if firer.lift().target().is_some() {
+        if firer_lift.target().is_some() {
             self.release_locomotor(owner, false, rules, registry, effects);
         }
         let Some(victim_id) = object.filter(|_| !in_factory) else {
@@ -208,7 +209,7 @@ impl Simulation {
                 victim.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
             )
-            && !victim.lift().swap_active()
+            && !self.substrate.entities.lift(victim_id).swap_active()
             && self
                 .object_type(victim.type_ref(), rules)
                 .is_some_and(|object| shot_strength_exceeds_size(strength, object.size));
@@ -296,13 +297,16 @@ impl Simulation {
         let gatherer = object.resource_gatherer;
         let now = self.session.binary_frame();
         if gatherer
-            && entity.lift().source().is_none()
+            && self.substrate.entities.lift(target).source().is_none()
             && entity
                 .locomotor
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.is_overridden())
         {
-            if crate::sim::movement::locomotor_owner::piggyback_end_admitted(entity) {
+            if crate::sim::movement::locomotor_owner::piggyback_end_admitted(
+                entity,
+                self.substrate.entities.lift(target),
+            ) {
                 end_admitted_piggyback(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
@@ -440,20 +444,10 @@ impl Simulation {
         ) {
             return;
         }
-        if self
-            .substrate
-            .entities
-            .get(firer)
-            .is_some_and(|entity| entity.lift().target().is_some())
-        {
+        if self.substrate.entities.lift(firer).target().is_some() {
             self.release_locomotor(firer, false, rules, registry, effects);
         }
-        if self
-            .substrate
-            .entities
-            .get(target)
-            .is_some_and(|entity| entity.lift().target().is_some())
-        {
+        if self.substrate.entities.lift(target).target().is_some() {
             self.release_locomotor(target, true, rules, registry, effects);
         }
         // NPATCH (NPExt item 19, #2956): a lifted object is not
@@ -479,14 +473,11 @@ impl Simulation {
         if !installed {
             return;
         }
+        drop(entity);
         // The holder and the held object are names the pointer-expiry
-        // index reads.
-        let _ = entity.note_names();
-        entity.lift_mut().lift_by(firer);
-        if let Some(firer) = self.substrate.entities.get_mut(firer) {
-            let _ = firer.note_names();
-            firer.lift_mut().hold(target);
-        }
+        // index reads; the link writers note them.
+        self.substrate.entities.lift_by(target, firer);
+        self.substrate.entities.hold(firer, target);
         if let Err(error) = self.assign_destination_represented(
             target,
             Some(NavTargetRef::object(firer)),
@@ -517,13 +508,14 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get_mut(target) else {
             return;
         };
-        entity.lift_mut().start_swap();
         let building_contact = entity.seldom.radio_contacts.slot(0).is_some_and(|contact| {
             self.substrate
                 .entities
                 .get(contact)
                 .is_some_and(|contact| contact.category().is_structure())
         });
+        drop(entity);
+        self.substrate.entities.start_swap(target);
         if building_contact {
             crate::sim::radio::broadcast_object_message(
                 &mut self.substrate,
@@ -615,7 +607,7 @@ impl Simulation {
         let Some(firer_entity) = self.substrate.entities.get(firer) else {
             return;
         };
-        let Some(held) = firer_entity.lift().target() else {
+        let Some(held) = self.substrate.entities.lift(firer).target() else {
             return;
         };
         let firer_house = firer_entity.owner();
@@ -633,11 +625,7 @@ impl Simulation {
                     )
                 })
             });
-        if let Some(entity) = self.substrate.entities.get_mut(held)
-            && let Some(lift) = entity.lift_if_stored_mut()
-        {
-            lift.drop_holder();
-        }
+        self.substrate.entities.drop_holder(held);
         match held_height {
             Some(height) if height > 0 => {
                 if let Some(entity) = self.substrate.entities.get_mut(held) {
@@ -653,19 +641,13 @@ impl Simulation {
             Some(_) => {
                 self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
-                if let Some(entity) = self.substrate.entities.get_mut(held) {
-                    entity.lift_mut().allow_end();
-                }
+                self.substrate.entities.allow_end(held);
                 self.assign_null_destination(held, rules);
                 self.apply_call_follow_ups(rules, effects);
             }
             None => {}
         }
-        if let Some(firer) = self.substrate.entities.get_mut(firer)
-            && let Some(lift) = firer.lift_if_stored_mut()
-        {
-            lift.drop_target();
-        }
+        self.substrate.entities.drop_target(firer);
         if clear_target {
             let _ = self.assign_target_represented(firer, None, rules, effects);
         }
@@ -694,7 +676,7 @@ impl Simulation {
         let Some(entity) = self.substrate.entities.get(listener) else {
             return;
         };
-        let holds = entity.lift().target() == Some(expired);
+        let holds = self.substrate.entities.lift(listener).target() == Some(expired);
         if entity.seldom.drop_credit.manipulated_by() == Some(expired) {
             self.substrate
                 .entities
@@ -706,48 +688,22 @@ impl Simulation {
         }
         if holds {
             self.release_locomotor(listener, true, rules, registry, effects);
-            if let Some(held) = self
-                .substrate
-                .entities
-                .get(listener)
-                .and_then(|entity| entity.lift().target())
-            {
-                if let Some(held) = self.substrate.entities.get_mut(held)
-                    && let Some(lift) = held.lift_if_stored_mut()
-                {
-                    lift.drop_holder();
-                }
-                if let Some(entity) = self.substrate.entities.get_mut(listener)
-                    && let Some(lift) = entity.lift_if_stored_mut()
-                {
-                    lift.drop_target();
-                }
+            if let Some(held) = self.substrate.entities.lift(listener).target() {
+                self.substrate.entities.drop_holder(held);
+                self.substrate.entities.drop_target(listener);
             }
         }
         let holder = self
             .substrate
             .entities
-            .get(listener)
-            .and_then(|entity| entity.lift().source())
+            .lift(listener)
+            .source()
             .filter(|&holder| holder == expired);
         if let Some(holder) = holder {
             self.release_locomotor(holder, true, rules, registry, effects);
-            if let Some(holder) = self
-                .substrate
-                .entities
-                .get(listener)
-                .and_then(|entity| entity.lift().source())
-            {
-                if let Some(holder) = self.substrate.entities.get_mut(holder)
-                    && let Some(lift) = holder.lift_if_stored_mut()
-                {
-                    lift.drop_target();
-                }
-                if let Some(entity) = self.substrate.entities.get_mut(listener)
-                    && let Some(lift) = entity.lift_if_stored_mut()
-                {
-                    lift.drop_holder();
-                }
+            if let Some(holder) = self.substrate.entities.lift(listener).source() {
+                self.substrate.entities.drop_target(holder);
+                self.substrate.entities.drop_holder(listener);
             }
         }
     }
@@ -1061,22 +1017,20 @@ impl crate::sim::world::ObjectSubstrate {
     /// holds (`0x004D9518..0x004D953F`): both links clear and the lift may
     /// end (`+0x6AE`). The firer's target stays.
     pub(crate) fn lifted_null_destination(&mut self, id: u64) {
-        let Some(entity) = self.entities.get(id) else {
-            return;
-        };
-        if !entity.lift().swap_active() {
+        if !self.entities.contains(id) {
             return;
         }
-        let Some(holder) = entity.lift().source() else {
+        let lift = self.entities.lift(id);
+        if !lift.swap_active() {
+            return;
+        }
+        let Some(holder) = lift.source() else {
             return;
         };
-        if let Some(holder) = self.entities.get_mut(holder)
-            && let Some(lift) = holder.lift_if_stored_mut()
-        {
-            lift.drop_target();
-        }
-        let entity = self.entities.get_mut(id).expect("same lifted object");
-        let lift = entity.lift_mut();
+        self.entities.drop_target(holder);
+        let Some(lift) = self.entities.lift_mut(id) else {
+            return;
+        };
         lift.drop_holder();
         lift.allow_end();
     }

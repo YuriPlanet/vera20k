@@ -863,11 +863,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn owner_locomotor_swap(&self) -> bool {
         // SpawnManager6B737C reads Foot+6AD, the locomotor-swap latch,
         // independent of Unit deployment6E0..6E2.
-        self.sim
-            .substrate
-            .entities
-            .get(self.owner_id)
-            .is_some_and(|owner| owner.lift().swap_active())
+        self.sim.substrate.entities.lift(self.owner_id).swap_active()
     }
 
     fn owner_missile_spawn(&self) -> bool {

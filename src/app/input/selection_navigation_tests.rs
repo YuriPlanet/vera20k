@@ -1877,9 +1877,8 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
                 .veterancy
                 .set_raw_for_test(crate::util::native_x87::NativeF32Bits::from_bits(bits));
         }
-        entity
-            .lift_mut()
-            .set_swap_active_for_test(actor.locomotor_swap);
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(actor.locomotor_swap);
         if actor.mission_only {
             entity.seldom.mission_only.mark();
         }
@@ -1931,6 +1930,7 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
         }
         sim.entities_mut_for_test()
             .insert_with_hot_for_test(entity, hot);
+        sim.entities_mut_for_test().set_lift_for_test(actor.id, lift);
     }
     // Retained layer state is an input, independent of storage ID order and
     // current sort keys. Use its existing persisted representation. Native

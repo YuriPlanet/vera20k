@@ -28,6 +28,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.lift.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -43,6 +44,7 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        lift: Sparse<crate::sim::locomotor_lift_state::LocomotorLift>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -64,6 +66,7 @@ impl Columns {
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
+        edit.write(&mut self.lift, lift);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -102,6 +105,7 @@ impl EntityStore {
             None,
             BerserkState::CALM,
             None,
+            Sparse::EMPTY,
             Sparse::EMPTY,
         );
         if changed_owner {
@@ -142,6 +146,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // A Sparse is not Copy: drop the taken row before any compaction
+        // can shift it, so a hole never resurrects a stored lift.
+        let _ = std::mem::replace(&mut cols.lift[slot], Sparse::EMPTY);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -172,6 +179,7 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            cols.lift[dest] = std::mem::take(&mut cols.lift[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -186,6 +194,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.lift.truncate(kept);
     }
 }
 
@@ -211,6 +220,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.lift_sparse_at(slot),
                 ),
             )?;
         }
@@ -224,7 +234,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling) =
+            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling, lift) =
                 wire.into_parts();
             store.cols.put(
                 id,
@@ -236,6 +246,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                lift,
             );
         }
         Ok(store)

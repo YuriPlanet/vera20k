@@ -95,6 +95,7 @@ pub(super) fn quiet_candidate(
         entity,
         entities.body_facing_at(slot),
         frame,
+        entities.lift_at(slot),
     ))
 }
 

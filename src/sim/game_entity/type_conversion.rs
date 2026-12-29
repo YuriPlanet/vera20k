@@ -310,6 +310,7 @@ impl Simulation {
             .entities
             .body_facing(id)
             .map_or(0, |facing| facing.destination());
+        let lift = self.substrate.entities.lift(id);
         let Some((actor, actor_status)) = self.substrate.entities.get_mut_with_status(id) else {
             return false;
         };
@@ -340,7 +341,7 @@ impl Simulation {
             ground_pose::object_get_coords(actor, on_bridge, self.map.resolved_terrain.as_ref());
         let rx = actor.position.rx();
         let ry = actor.position.ry();
-        let in_air = actor.lift().source().is_none()
+        let in_air = lift.source().is_none()
             && crate::sim::movement::air_movement::current_fly_height(
                 actor,
                 on_bridge,

@@ -183,9 +183,12 @@ fn teleporter_unit(interner: &StringInterner, entity: &GameEntity, rules: &RuleS
 /// `0x00741A96..0x00741ACD`: Unit Set_Destination refuses while the Unit
 /// deploys either way (`+0x6E1`, `+0x6E2`), and while it is deployed
 /// (`+0x6E0`) unless a Magnetron holds it (`+0x2B0`, `0x00741AC3`).
-fn deployment_refuses_destination(actor: &GameEntity) -> bool {
+fn deployment_refuses_destination(
+    actor: &GameEntity,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
+) -> bool {
     match actor.mission_leaf.as_unit() {
-        Some(leaf) if leaf.deployed() != 0 => actor.lift().source().is_none(),
+        Some(leaf) if leaf.deployed() != 0 => lift.source().is_none(),
         _ => actor.is_deployed(),
     }
 }
@@ -1327,6 +1330,7 @@ impl Simulation {
                 .stop_moving();
             return false;
         }
+        let lift = self.substrate.entities.lift(id);
         let actor = self
             .substrate
             .entities
@@ -1335,7 +1339,7 @@ impl Simulation {
         actor.seldom.setter_force_reassign.clear();
         //741A96..741ACD, after the same-NavCom guard: deployment refuses
         // through Foot4DF0D0, which clears NavCom, not locomotor movement.
-        if deployment_refuses_destination(actor) {
+        if deployment_refuses_destination(actor, lift) {
             actor.navigation.stop_moving();
             return false;
         }
@@ -2452,10 +2456,11 @@ pub(crate) fn unit_teleporter_arm(
     let Some(actor) = substrate.entities.get(id) else {
         return false;
     };
+    let lift = substrate.entities.lift(id);
     if !teleporter_unit(&*interner, actor, rules)
         || actor.chrono_warp_latch()
-        || actor.lift().source().is_some()
-        || actor.lift().swap_active()
+        || lift.source().is_some()
+        || lift.swap_active()
     {
         return false;
     }
@@ -2552,10 +2557,11 @@ pub(crate) fn unit_teleporter_arm(
         );
         return true;
     }
-    if active != LocomotorKind::Drive
-        && let Some(actor) = substrate.entities.get_mut(id)
-    {
-        super::locomotor_owner::begin_drive_for_teleporter(actor, frame);
+    if active != LocomotorKind::Drive {
+        let lift = substrate.entities.lift(id);
+        if let Some(actor) = substrate.entities.get_mut(id) {
+            super::locomotor_owner::begin_drive_for_teleporter(actor, frame, lift);
+        }
     }
     false
 }
@@ -2692,10 +2698,11 @@ pub(crate) fn set_unit_null_destination(
         return false;
     }
     let teleporter = teleporter_unit(&*interner, actor, rules);
+    let lift = substrate.entities.lift(id);
     if let Some(actor) = substrate.entities.get_mut(id) {
         actor.seldom.setter_force_reassign.clear();
         //741A96..741ACD; same native owner as the non-null setter.
-        if deployment_refuses_destination(actor) {
+        if deployment_refuses_destination(actor, lift) {
             actor.navigation.stop_moving();
             return false;
         }
@@ -2851,7 +2858,7 @@ fn unit_factory_exit_arm(
         return FactoryExitArm::Passes;
     }
     // game.exe's arm (`0x00706601..0x007066E4`) has no Magnetron test.
-    if !rules.ra2() && actor.lift().source().is_some() {
+    if !rules.ra2() && substrate.entities.lift(id).source().is_some() {
         crate::sim::radio::transmit_object_message_to_contact(
             &mut *substrate,
             interner,

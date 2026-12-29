@@ -1277,11 +1277,7 @@ impl Simulation {
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
                 if rules.releases_lift_without_beam()
-                    && self
-                        .substrate
-                        .entities
-                        .get(*entity_id)
-                        .is_some_and(|entity| entity.lift().target().is_some())
+                    && self.substrate.entities.lift(*entity_id).target().is_some()
                 {
                     self.release_locomotor(
                         *entity_id,

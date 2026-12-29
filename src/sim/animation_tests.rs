@@ -32,6 +32,7 @@ fn tick_body_frame(
     air_rate: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     binary_frame: u32,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
 ) {
     let due = foot_body_frame_due(
         entity,
@@ -49,6 +50,7 @@ fn tick_body_frame(
         air_rate,
         terrain,
         binary_frame,
+        lift,
     );
     tick_foot_body_frame_counter(counter, due);
 }
@@ -728,6 +730,7 @@ fn invalid_walk_rate_does_not_disable_idle_or_air_steps() {
             air,
             None,
             frame,
+            crate::sim::locomotor_lift_state::LocomotorLift::default(),
         )
     };
     assert!(!due(true, 0, 0, 2));
@@ -774,9 +777,8 @@ fn unit_body_counter_matches_original_foot_cadence() {
                     flags[2].as_u64().unwrap() != 0,
                 );
             }
-            entity
-                .lift_mut()
-                .set_swap_active_for_test(flag("locomotor_swap"));
+            let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+            lift.set_swap_active_for_test(flag("locomotor_swap"));
             // BeingWarpedOut (`+0x270`) through a Temporal chain's head,
             // WarpingIn (`+0x271`) through the teleport's warp-in.
             if flag("warp_out") {
@@ -808,6 +810,7 @@ fn unit_body_counter_matches_original_foot_cadence() {
                 0,
                 None,
                 integer("frame", 0) as u32,
+                lift,
             );
             assert_eq!(
                 u64::from(body_frame_counter.get()),
@@ -890,9 +893,8 @@ fn foot_body_counter_matches_original_concrete_classes() {
         };
         let mut body_frame_counter = crate::sim::animation::BodyFrameCounter::default();
         body_frame_counter.set_for_test(integer("counter", 0) as u32);
-        entity
-            .lift_mut()
-            .set_swap_active_for_test(flag("locomotor_swap"));
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(flag("locomotor_swap"));
         if flag("warp_out") {
             entity.set_temporal_for_test(
                 &mut status,
@@ -922,6 +924,7 @@ fn foot_body_counter_matches_original_concrete_classes() {
             0,
             None,
             integer("frame", 0) as u32,
+            lift,
         );
         assert_eq!(
             u64::from(body_frame_counter.get()),

@@ -85,7 +85,11 @@ fn supply_drive_state(entity: &mut GameEntity) {
 }
 
 fn activate_drive(entity: &mut GameEntity) {
-    assert!(begin_drive_for_teleporter(entity, 19));
+    assert!(begin_drive_for_teleporter(
+        entity,
+        19,
+        crate::sim::locomotor_lift_state::LocomotorLift::default(),
+    ));
     supply_drive_state(entity);
 }
 
@@ -334,7 +338,11 @@ fn foot_speed_ownership_matches_original_helper_witnesses() {
             owner_speed.set_speed_fraction_native_bits(step.set_fraction.unwrap().bits());
             assert_eq!(owner_speed.native_applied_fraction(), expected);
             entity.foot_speed = owner_speed.clone();
-            assert!(begin_drive_for_teleporter(entity, 3));
+            assert!(begin_drive_for_teleporter(
+                entity,
+                3,
+                crate::sim::locomotor_lift_state::LocomotorLift::default(),
+            ));
             super::super::navcom::set_destination_internal_cell(entity, (12, 8), None, 0);
             assert_eq!(entity.foot_speed, owner_speed);
             assert_eq!(
@@ -525,14 +533,18 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
         // Production load resets Scenario RNG; normalize the fixture before
         // comparing whole hashes, as in the Foot speed roundtrip above.
         sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-        let entity = sim.substrate.entities.get_mut(1).unwrap();
-        activate_drive(entity);
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .store_drive_end_permission(permission);
-        entity.lift_mut().set_swap_active_for_test(permission);
+        {
+            let entity = sim.substrate.entities.get_mut(1).unwrap();
+            activate_drive(entity);
+            entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .store_drive_end_permission(permission);
+        }
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(permission);
+        sim.substrate.entities.set_lift_for_test(1, lift);
         let bytes = GameSnapshot::save(&sim, 0, 0, "drive_end_gate", 0);
         let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
         assert_eq!(loaded.state_hash(), sim.state_hash());
@@ -548,13 +560,18 @@ fn drive_end_denial_flags_survive_save_and_block_generic_restore() {
             crate::rules::ruleset::RuleSet::empty_for_test()
         ));
         let before = loaded.state_hash();
-        let entity = loaded.substrate.entities.get_mut(1).unwrap();
-        entity
-            .locomotor
-            .as_mut()
-            .unwrap()
-            .store_drive_end_permission(true);
-        entity.lift_mut().set_swap_active_for_test(false);
+        {
+            let entity = loaded.substrate.entities.get_mut(1).unwrap();
+            entity
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .store_drive_end_permission(true);
+        }
+        loaded
+            .substrate
+            .entities
+            .set_lift_for_test(1, crate::sim::locomotor_lift_state::LocomotorLift::default());
         assert_ne!(loaded.state_hash(), before);
         assert!(try_end_piggyback(
             &loaded.substrate.occupancy,

@@ -17,7 +17,9 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::entity_store::PiggybackEnd;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -46,7 +48,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 /// `0x0044DFE1`), where the setter also asks Is_Ok_To_End (vt+0x14,
 /// `0x0074264E`); a product fresh from ExitObject carries no piggyback, so
 /// both skip it. An active Teleport is never a lift's Jumpjet.
-pub(crate) fn begin_drive_for_teleporter(entity: &mut GameEntity, binary_frame: u32) -> bool {
+pub(crate) fn begin_drive_for_teleporter(entity: &mut GameEntity, binary_frame: u32, lift: LocomotorLift) -> bool {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return false;
     };
@@ -56,8 +58,8 @@ pub(crate) fn begin_drive_for_teleporter(entity: &mut GameEntity, binary_frame: 
     if locomotor.active_kind() == LocomotorKind::Drive {
         return true;
     }
-    if piggyback_end_admitted(entity) {
-        let ended = end_piggyback(entity);
+    if piggyback_end_admitted(entity, lift) {
+        let ended = end_piggyback_entity(entity);
         debug_assert!(!ended.lift_ended, "a lifted object takes no Teleporter arm");
     }
     entity
@@ -75,12 +77,12 @@ pub(crate) fn begin_drive_for_teleporter(entity: &mut GameEntity, binary_frame: 
 /// (`TechnoClass::ImbueLocomotor @ 0x00710000`), behind Jumpjet's
 /// ([`jumpjet_end_admitted`]). Each END restores the next object of the
 /// chain.
-pub(crate) fn piggyback_end_admitted(entity: &GameEntity) -> bool {
-    drive_end_admitted(entity)
-        || ship_end_admitted(entity)
-        || teleport_end_admitted(entity)
-        || jumpjet_end_admitted(entity)
-        || (!entity.lift().swap_active()
+pub(crate) fn piggyback_end_admitted(entity: &GameEntity, lift: LocomotorLift) -> bool {
+    drive_end_admitted(entity, lift)
+        || ship_end_admitted(entity, lift)
+        || teleport_end_admitted(entity, lift)
+        || jumpjet_end_admitted(entity, lift)
+        || (!lift.swap_active()
             && entity
                 .locomotor
                 .as_ref()
@@ -91,13 +93,13 @@ pub(crate) fn piggyback_end_admitted(entity: &GameEntity) -> bool {
 /// Is_Moving, the moving byte), a stash (`+0x94`), the constructor-only
 /// `+0x91` clear, and no lift or one that may end (Foot `+0x6AD` without
 /// `+0x6AE`, `0x0054DB24..0x0054DB36`).
-fn jumpjet_end_admitted(entity: &GameEntity) -> bool {
+fn jumpjet_end_admitted(entity: &GameEntity, lift: LocomotorLift) -> bool {
     entity.locomotor.as_ref().is_some_and(|locomotor| {
         locomotor.piggyback().is_some()
             && locomotor
                 .jumpjet_runtime()
                 .is_some_and(|runtime| !runtime.moving())
-    }) && (!entity.lift().swap_active() || entity.lift().may_end())
+    }) && (!lift.swap_active() || lift.may_end())
 }
 
 /// `TeleportLocomotionClass::Is_Ok_To_End @ 0x00719F30`: not moving (its
@@ -105,13 +107,13 @@ fn jumpjet_end_admitted(entity: &GameEntity) -> bool {
 /// clear, no warp latch (Techno `+0x27C`), state (`+0x38`) 0 and no Foot
 /// locomotor swap (`+0x6AD`). The warp's payload holds the latch and the
 /// state and goes at state 7, so its absence is both tests.
-fn teleport_end_admitted(entity: &GameEntity) -> bool {
+fn teleport_end_admitted(entity: &GameEntity, lift: LocomotorLift) -> bool {
     entity.locomotor.as_ref().is_some_and(|locomotor| {
         locomotor.piggyback().is_some()
             && locomotor
                 .teleport_runtime()
                 .is_some_and(|runtime| !runtime.is_moving() && runtime.chrono().is_none())
-    }) && !entity.lift().swap_active()
+    }) && !lift.swap_active()
 }
 
 /// `DriveLocomotionClass::Is_Ok_To_End @ 0x004AF970` tests IsMoving, the
@@ -123,31 +125,22 @@ fn teleport_end_admitted(entity: &GameEntity) -> bool {
 /// +34 and its head, not the owner's order): the Drive holds +34 until it
 /// arrives, so a Chrono Miner's Drive does not end mid-route. It is not
 /// Is_Moving_Now, which also counts hull rotation and live speed.
-fn drive_end_admitted(entity: &GameEntity) -> bool {
+fn drive_end_admitted(entity: &GameEntity, lift: LocomotorLift) -> bool {
     entity.locomotor.as_ref().is_some_and(|locomotor| {
         locomotor.active_kind() == LocomotorKind::Drive
             && locomotor.piggyback().is_some()
             && locomotor.drive_end_permitted()
     }) && super::motion_query::is_moving(entity) != Some(true)
-        && !entity.lift().swap_active()
+        && !lift.swap_active()
 }
 
-fn ship_end_admitted(entity: &GameEntity) -> bool {
+fn ship_end_admitted(entity: &GameEntity, lift: LocomotorLift) -> bool {
     entity.locomotor.as_ref().is_some_and(|locomotor| {
         locomotor.active_kind() == LocomotorKind::Ship
             && locomotor.piggyback().is_some()
             && locomotor.ship_end_permitted()
     }) && super::motion_query::is_moving(entity) != Some(true)
-        && !entity.lift().swap_active()
-}
-
-/// What one END did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PiggybackEnd {
-    /// The stash became active again (`S_OK`); without one, `S_FALSE`.
-    restored: bool,
-    /// Jumpjet's END ended a Magnetron lift (`+0x6AD` or `+0x6AE` was up).
-    lift_ended: bool,
+        && !lift.swap_active()
 }
 
 /// `End_Piggyback` of the active class, its owner writes then the transfer
@@ -157,7 +150,11 @@ struct PiggybackEnd {
 /// first ends a Magnetron lift (`+0x6AD`, `+0x6AE`) and then clears the
 /// credits. The caller has already evaluated its END gate, at its own
 /// required point in the callback sequence.
-fn end_piggyback(entity: &mut GameEntity) -> PiggybackEnd {
+/// The bare-entity END used by [`begin_drive_for_teleporter`], whose
+/// active locomotor is Teleport, never a lift's Jumpjet, so no lift
+/// latch can end here. Store callers use `EntityStore::end_piggyback`,
+/// which ends the lift through the store's column.
+fn end_piggyback_entity(entity: &mut GameEntity) -> PiggybackEnd {
     let physical = super::foot_coordinate::current_coordinate(entity);
     let Some(kind) = entity
         .locomotor
@@ -169,10 +166,7 @@ fn end_piggyback(entity: &mut GameEntity) -> PiggybackEnd {
             lift_ended: false,
         };
     };
-    // An object whose lift has no storage of its own holds neither latch, so
-    // there is nothing to end and the answer is false.
-    let lift_ended = kind == LocomotorKind::Jumpjet
-        && entity.lift_if_stored_mut().is_some_and(|lift| lift.end());
+    let lift_ended = false;
     if matches!(kind, LocomotorKind::Jumpjet | LocomotorKind::Teleport) {
         entity.seldom.drop_credit.forget();
     }
@@ -208,8 +202,9 @@ pub(crate) fn try_end_piggyback(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    entities.get(id).is_some_and(piggyback_end_admitted)
-        && end_admitted_piggyback(
+    entities.get(id).is_some_and(|entity| {
+        piggyback_end_admitted(entity, entities.lift(id))
+    }) && end_admitted_piggyback(
             occupancy,
             entities,
             miners,
@@ -239,10 +234,7 @@ pub(crate) fn end_admitted_piggyback(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    let Some(entity) = entities.get_mut(id) else {
-        return false;
-    };
-    let ended = end_piggyback(entity);
+    let ended = entities.end_piggyback(id);
     if ended.lift_ended
         && let Some(entity) = entities.get(id)
     {

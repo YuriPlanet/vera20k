@@ -9,7 +9,6 @@ use crate::sim::combat::Health;
 use crate::sim::components::{NavigationState, Position};
 use crate::sim::entity_store::HotStatus;
 use crate::sim::intern::InternedId;
-use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
@@ -484,10 +483,6 @@ pub struct Attachments {
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: Sparse<ObjectFallState>,
-    /// The Magnetron lift's latches and links, a [`LocomotorLift`] that
-    /// `locomotor_lift` owns.
-    #[serde(default)]
-    lift: Sparse<LocomotorLift>,
     /// The chrono weapon's link and the erase chain aimed at this object,
     /// written only by `temporal`.
     #[serde(default)]
@@ -511,11 +506,6 @@ impl Attachments {
         &mut self.emp
     }
 
-    /// Whether the locomotor lift state holds storage.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn lift_is_stored_for_test(&self) -> bool {
-        self.lift.is_stored()
-    }
 }
 
 /// The `BuildingClass` state. A [`Sparse`] in [`GameEntity::building`] holds

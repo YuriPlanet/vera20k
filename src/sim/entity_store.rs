@@ -48,6 +48,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod lift;
 mod layout;
 mod low_bridge_tube;
 mod mut_views;
@@ -59,6 +60,7 @@ mod views;
 mod voxel_recoil;
 mod walks;
 
+pub use lift::PiggybackEnd;
 pub use walks::DescendingIds;
 pub use walks::LiveSlot;
 
@@ -79,6 +81,7 @@ use crate::sim::combat::gattling_state::GattlingState;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
+use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
 use crate::sim::touch_log::{TouchLog, Touched};
@@ -187,6 +190,11 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// The Magnetron lift's latches and links, slot-aligned with
+    /// `slots.ids()`. `insert` installs `Sparse::EMPTY` and a load
+    /// transfers the wire's value by move, so a lift-only load
+    /// materialises no `Attachments`.
+    lift: Vec<Sparse<LocomotorLift>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

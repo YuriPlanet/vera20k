@@ -86,6 +86,7 @@ pub(crate) fn foot_body_frame_due(
     air_rate: i32,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     binary_frame: u32,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
 ) -> bool {
     if !entity.category().is_foot()
         || status.is_dying()
@@ -97,7 +98,7 @@ pub(crate) fn foot_body_frame_due(
     }
 
     if entity.locomotor.is_none()
-        || entity.lift().swap_active()
+        || lift.swap_active()
         || status.is_warped_out()
         || entity.is_warping_in()
     {

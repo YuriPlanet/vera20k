@@ -101,6 +101,7 @@ pub(super) fn hash_entity(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    lift: vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -693,7 +694,6 @@ pub(super) fn hash_entity(
     }
     entity.foot_speed.crate_multiplier().hash(hasher);
     hot.foot_occupation_enabled().get().hash(hasher);
-    let lift = entity.lift();
     lift.swap_active().hash(hasher);
     // The Magnetron's links and drop (Techno+2AC/+2B0/+427/+428) and
     // the warp or drop credit house (Techno+42C) are clear outside a

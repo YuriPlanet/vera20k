@@ -2570,7 +2570,7 @@ mod tests {
                 None,
                 &mut FrameEffects::default(),
             );
-            let held = sim.substrate.entities.get(4).unwrap().lift().target();
+            let held = sim.substrate.entities.lift(4).target();
             if fix {
                 assert_eq!(held, None, "on: the bunkered tank is not lifted");
                 assert_eq!(

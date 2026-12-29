@@ -141,7 +141,11 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
         &rules,
         100
     ));
-    assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(&mut actor, 100));
+    assert!(crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(
+        &mut actor,
+        100,
+        crate::sim::locomotor_lift_state::LocomotorLift::default(),
+    ));
     actor
         .navigation
         .set_nav_com_for_test(Some(NavTargetRef::cell(8, 8)));

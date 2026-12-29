@@ -30,6 +30,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                store.lift(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -50,6 +51,61 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
         .find(|(name, _)| *name == "entities")
         .expect("the entities part");
     assert_eq!(*entities, digest(|h| expected.hash(h)));
+}
+
+
+#[test]
+fn lift_fold_reaches_swap_may_end_target_and_source() {
+    use crate::sim::locomotor_lift_state::LocomotorLift;
+
+    let digest_with_lift = |lift: LocomotorLift| -> u64 {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 8, 8));
+        sim.substrate.entities.set_lift_for_test(1, lift);
+        let store = &sim.substrate.entities;
+        let entity = store.get(1).unwrap();
+        let mut hasher = FrameHasher::new();
+        hash_entity(
+            entity,
+            store.hot_of(1).unwrap(),
+            store.damage_fires(1),
+            store.rocking(1),
+            store.berserk(1),
+            store.low_bridge_tube_state(1),
+            store.gattling(1),
+            store.lift(1),
+            &sim.substrate.slave_managers,
+            &sim.substrate.spawn_managers,
+            &sim.substrate.miners,
+            &sim.bombs,
+            sim.session.binary_frame(),
+            &mut hasher,
+        );
+        hasher.finish()
+    };
+
+    let default = digest_with_lift(LocomotorLift::default());
+    let mut swap = LocomotorLift::default();
+    swap.set_swap_active_for_test(true);
+    assert_ne!(digest_with_lift(swap), default, "swap_active folds");
+    let mut may_end = LocomotorLift::default();
+    may_end.set_may_end_for_test(true);
+    assert_ne!(digest_with_lift(may_end), default, "may_end folds");
+    let mut target = LocomotorLift::default();
+    target.set_target_for_test(Some(7));
+    assert_ne!(digest_with_lift(target), default, "target folds");
+    let mut source = LocomotorLift::default();
+    source.set_source_for_test(Some(9));
+    assert_ne!(digest_with_lift(source), default, "source folds");
+    let mut all = LocomotorLift::default();
+    all.set_swap_active_for_test(true);
+    all.set_may_end_for_test(true);
+    all.set_target_for_test(Some(7));
+    all.set_source_for_test(Some(9));
+    assert_ne!(digest_with_lift(all), default, "all four together fold");
+    assert_ne!(digest_with_lift(swap), digest_with_lift(may_end), "fields are not interchangeable");
 }
 
 /// The state hash folds exactly the parts its owners list, in that order;

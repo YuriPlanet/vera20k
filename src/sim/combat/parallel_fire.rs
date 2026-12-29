@@ -902,6 +902,7 @@ fn shared_foot_tail_is_pure(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     quiet: bool,
+    slot: crate::sim::entity_store::EntitySlot,
 ) -> bool {
     if (!quiet && entity.falling_edge_pending())
         || entity.sinking().sound_edge_pending()
@@ -925,7 +926,7 @@ fn shared_foot_tail_is_pure(
             return false;
         }
     }
-    if piggyback_end_admitted(entity) {
+    if piggyback_end_admitted(entity, view.world.entities.lift_at(slot)) {
         return false;
     }
     if !quiet
@@ -951,7 +952,7 @@ fn compute_pure_unit(
     let status = world.entities.status_at(slot);
     let health = world.entities.health_at(slot);
     let mission = world.entities.mission_at(slot);
-    if !shared_foot_tail_is_pure(view, entity, status, quiet) {
+    if !shared_foot_tail_is_pure(view, entity, status, quiet, slot) {
         return PostTurnPlan::Deferred;
     }
     let Some(obj) = world.interner.object_type_in_category(
@@ -1348,7 +1349,7 @@ fn compute_pure_infantry(
     let status = world.entities.status_at(slot);
     let health = world.entities.health_at(slot);
     let mission = world.entities.mission_at(slot);
-    if !shared_foot_tail_is_pure(view, entity, status, quiet)
+    if !shared_foot_tail_is_pure(view, entity, status, quiet, slot)
         || world.entities.ion_blast_lift_pixels_at(slot) != 0
         || guard_outside_map(
             entity,

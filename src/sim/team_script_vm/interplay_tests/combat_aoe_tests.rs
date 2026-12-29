@@ -151,6 +151,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             .entry_case
             .as_ref()
             .is_some_and(|c| c["live_setter"] == true);
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
         if let Some(case) = fixture
             .entry_case
             .as_ref()
@@ -193,9 +194,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
                     z: 0,
                 }));
             }
-            victim
-                .lift_mut()
-                .set_swap_active_for_test(case["swap_active"] == true);
+            lift.set_swap_active_for_test(case["swap_active"] == true);
             if case["bunker"] == true {
                 victim.bunker.set_bunker_link_for_test(
                     crate::sim::docking::bunker_link::BunkerLink::Installed(1),
@@ -226,6 +225,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
         }
         let victim_id = victim.stable_id();
         entities.insert(victim);
+        entities.set_lift_for_test(victim_id, lift);
         entities.set_animation_for_test(
             victim_id,
             fixture.animation.map(crate::sim::animation::Animation::new),

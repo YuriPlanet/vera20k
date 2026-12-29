@@ -616,6 +616,7 @@ mod receiver {
         let Some((entity, status)) = entities.get_with_status(target) else {
             return false;
         };
+        let lift = entities.lift(target);
         // Signed compare of the wrapped absolute value, as native.
         if threshold == 0 || threshold.wrapping_abs() >= entity.attachments().emp().remaining() {
             return false;
@@ -629,7 +630,7 @@ mod receiver {
             ) && entity.parachute_animation().is_none()
                 && !entity.crash.is_crashing()
                 && (!entity.category().is_foot()
-                    || (!entity.lift().may_end() && !entity.lift().swap_active())))
+                    || (!lift.may_end() && !lift.swap_active())))
     }
 
     impl Simulation {
@@ -645,6 +646,7 @@ mod receiver {
             let Some((entity, status)) = self.substrate.entities.get_with_status(target) else {
                 return false;
             };
+            let lift = self.substrate.entities.lift(target);
             let category = entity.category();
             let building = category.is_structure();
             // GetHeight (vt+0x1C8) above 0 crashes it unless a Magnetron
@@ -655,8 +657,8 @@ mod receiver {
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 ) > 0
-                && !entity.lift().may_end()
-                && !entity.lift().swap_active()
+                && !lift.may_end()
+                && !lift.swap_active()
             {
                 return true;
             }
@@ -707,11 +709,7 @@ mod receiver {
                 target,
                 rules.refreshes_temporal_factories(),
             );
-            if self
-                .substrate
-                .entities
-                .get(target)
-                .is_some_and(|entity| entity.lift().target().is_some())
+            if self.substrate.entities.lift(target).target().is_some()
             {
                 self.release_locomotor(
                     target,

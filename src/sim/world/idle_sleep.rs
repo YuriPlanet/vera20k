@@ -143,6 +143,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's lift column row the turn must leave.
+    expected_lift: crate::util::sparse::Sparse<vera20k_sim_world::sim::locomotor_lift_state::LocomotorLift>,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -458,6 +460,12 @@ impl Simulation {
             .and_then(|(slot, _)| self.substrate.entities.voxel_recoil_slot_at(slot).clone());
         let expected_rocking = self.substrate.entities.rocking(id).copied();
         let expected_gattling = *self.substrate.entities.gattling(id);
+        let expected_lift = self
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .map(|(slot, _)| self.substrate.entities.lift_sparse_at(slot).clone())
+            .unwrap_or_default();
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
             let hash = self.state_hash_owners();
@@ -477,6 +485,7 @@ impl Simulation {
                 .entities
                 .low_bridge_tube_state(id),
             expected_gattling,
+            expected_lift,
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -536,6 +545,7 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        &check.expected_lift,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -548,6 +558,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        store.lift_sparse_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

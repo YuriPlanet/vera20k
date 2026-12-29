@@ -135,13 +135,14 @@ pub(crate) fn ground_process_rests(
     entity: &GameEntity,
     body_facing: super::FacingClass,
     binary_frame: u32,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
 ) -> bool {
     let Some(locomotor) = entity.locomotor.as_ref() else {
         return false;
     };
     if locomotor.piggyback().is_some()
-        || entity.lift().swap_active()
-        || entity.lift().may_end()
+        || lift.swap_active()
+        || lift.may_end()
         || entity.navigation.nav_com().is_some()
         || entity.navigation.destination_setter_owed()
         || entity.navigation.path_replay().first_direction().is_some()

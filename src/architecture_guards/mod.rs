@@ -1170,6 +1170,68 @@ fn rocking_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Lift lives only in the `Columns` column
+/// (`sim/entity_store/lift.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a lift accessor: readers
+/// and writers go through the store. The pure `LocomotorLift` state
+/// methods in `locomotor_lift_state.rs` keep their own signatures;
+/// the store module is their only production caller.
+#[test]
+fn lift_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("lift:") && !production.contains(".lift"),
+                "{} still references Attachments.lift",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::lift` is a delegate to the column.
+        // `locomotor_lift_state.rs` owns the pure state methods, and
+        // `movement/locomotor.rs` owns `LocomotorState::end_piggyback`.
+        if file.rel.as_str() != "sim/entity_store/lift.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/locomotor_lift_state.rs"
+            && file.rel.as_str() != "sim/movement/locomotor.rs"
+            && file.rel.as_str() != "sim/combat/parasite.rs"
+            && file.rel.as_str() != "sim/temporal_state.rs"
+            && file.rel.as_str() != "sim/dropship_loadout.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn lift(",
+                "fn lift_mut(",
+                "fn lift_if_stored_mut(",
+                "fn lift_stored_mut(",
+                "fn lift_at(",
+                "fn lift_sparse_at(",
+                "fn lift_is_stored(",
+                "fn lift_by(",
+                "fn drop_holder(",
+                "fn drop_target(",
+                "fn allow_end(",
+                "fn start_swap(",
+                "fn end_lift(",
+                "fn end_piggyback(",
+                "fn set_lift_for_test(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Berserk lives only in the `Columns` column
 /// (`sim/entity_store/berserk.rs`). `Attachments` no longer carries
 /// it, and no other production file defines a berserk accessor:

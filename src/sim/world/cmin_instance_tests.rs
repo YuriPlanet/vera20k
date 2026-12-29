@@ -223,9 +223,8 @@ fn prepare(row: &Value) -> Scene {
         .seldom
         .setter_force_reassign
         .set_for_test(byte(&native["force_reassign"]) != 0);
-    entity
-        .lift_mut()
-        .set_swap_active_for_test(byte(&native["swap_6ad"]) != 0);
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_swap_active_for_test(byte(&native["swap_6ad"]) != 0);
     // Preserve unrelated Rust scheduler fields while supplying the recorded words.
     let mission = hot.mission_mut();
     mission.apply_test_fixture(MissionTestFixture {
@@ -244,6 +243,7 @@ fn prepare(row: &Value) -> Scene {
     if native["active"] != "teleport" {
         supply_retained(entity, &first["state"]["drives"]["drive"]);
     }
+    scene.sim.substrate.entities.set_lift_for_test(scene.miner, lift);
     scene
 }
 
@@ -329,7 +329,7 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
         "{context}: force"
     );
     assert_eq!(
-        entity.lift().swap_active(),
+        scene.sim.substrate.entities.lift(scene.miner).swap_active(),
         byte(&foot["swap_6ad"]) != 0,
         "{context}: Foot swap"
     );
@@ -420,14 +420,18 @@ fn assert_boundary(scene: &Scene, row: &Value, expected: &Value, context: &str) 
     );
 }
 
-fn owned_state(entity: &GameEntity, mission: crate::sim::mission::MissionCom) -> Value {
+fn owned_state(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
+) -> Value {
     serde_json::to_value((
         &entity.locomotor,
         &entity.navigation,
         &entity.foot_speed,
         ground_pose::position_world_coord(&entity.position),
         &mission,
-        entity.lift().swap_active(),
+        lift.swap_active(),
     ))
     .unwrap()
 }
@@ -457,6 +461,7 @@ fn replay(row: &Value) {
             .entities
             .hot_slot_mut_for_test(scene.miner)
             .unwrap();
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
         // Only the recipe's declared inputs are supplied between operations.
         // No after-state is fed back into the production controller.
         match label {
@@ -468,13 +473,16 @@ fn replay(row: &Value) {
                 ));
             }
             "swap_end_refusal" | "successful_end" => {
-                entity
-                    .lift_mut()
-                    .set_swap_active_for_test(byte(&before["state"]["foot"]["swap_6ad"]) != 0);
+                lift.set_swap_active_for_test(byte(&before["state"]["foot"]["swap_6ad"]) != 0);
             }
             _ => {}
         }
-        let saved = owned_state(entity, hot.mission());
+        scene
+            .sim
+            .substrate
+            .entities
+            .set_lift_for_test(scene.miner, lift);
+        let saved = owned_state(entity, hot.mission(), lift);
         assert_boundary(&scene, row, before, &format!("{label}: before"));
         let rng_before = (
             scene.sim.scenario_rng.logical_state(),
@@ -605,8 +613,9 @@ fn fresh_begin_owns_native_slope_frame_without_eager_retained_allocation() {
     {
         let mut scene = prepare(row);
         let frame = u32::try_from(native["frame"].as_u64().unwrap()).unwrap();
+        let lift = scene.sim.substrate.entities.lift(scene.miner);
         let entity = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
-        assert!(locomotor_owner::begin_drive_for_teleporter(entity, frame));
+        assert!(locomotor_owner::begin_drive_for_teleporter(entity, frame, lift));
         let loco = entity.locomotor.as_ref().unwrap();
         assert!(loco.selected_drive_runtime().unwrap().retained().is_none());
         assert_drive(

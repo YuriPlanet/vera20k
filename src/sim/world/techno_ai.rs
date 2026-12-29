@@ -913,10 +913,7 @@ impl Simulation {
             .then(|| {
                 let wave = self.waves.get(id)?;
                 let owner = wave.owner_id()?;
-                self.substrate
-                    .entities
-                    .get(owner)
-                    .and_then(|entity| entity.lift().target())
+                self.substrate.entities.lift(owner).target()
                     .map(|target| (owner, target))
             })
             .flatten();
@@ -943,8 +940,9 @@ impl Simulation {
                 && self
                     .substrate
                     .entities
-                    .get(owner)
-                    .is_some_and(|entity| entity.lift().target() == Some(target))
+                    .lift(owner)
+                    .target()
+                    == Some(target)
             {
                 self.release_locomotor(owner, true, rules, ctx.overlay_registry, &mut ctx.effects);
             }

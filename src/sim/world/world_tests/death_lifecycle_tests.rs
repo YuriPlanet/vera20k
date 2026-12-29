@@ -1089,7 +1089,10 @@ fn imbue_locomotor_rejects_tunnel_and_mech_and_ship_piggyback_can_end() {
     assert!(loco.begin_piggyback(LocomotorKind::Ship, 0));
     ship_carrier.locomotor = Some(loco);
     assert!(
-        crate::sim::movement::locomotor_owner::piggyback_end_admitted(&ship_carrier),
+        crate::sim::movement::locomotor_owner::piggyback_end_admitted(
+            &ship_carrier,
+            crate::sim::locomotor_lift_state::LocomotorLift::default(),
+        ),
         "idle piggybacked Ship locomotor must be allowed to end"
     );
 }

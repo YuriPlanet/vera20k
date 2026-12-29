@@ -198,6 +198,7 @@ pub(crate) fn facing_update(
         rules,
         interner,
         binary_frame,
+        entity_store.lift(entity.stable_id()),
     )
 }
 
@@ -231,6 +232,7 @@ pub(crate) fn facing_update_at_slot(
         rules,
         interner,
         binary_frame,
+        entity_store.lift_at(slot),
     )
 }
 
@@ -247,6 +249,7 @@ fn facing_update_with_hot(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
 ) -> UnitFacingUpdate {
     let entities = entity_store;
     let mut out = UnitFacingUpdate {
@@ -369,7 +372,7 @@ fn facing_update_with_hot(
             // Jumpjet End_Piggyback54DA50 clears the latch on landing.
             // Native controls: turret_cadence.json idle_navcom_magnetron.
             let lifted_with_destination =
-                entity.lift().swap_active() && entity.navigation.nav_com().is_some();
+                lift.swap_active() && entity.navigation.nav_com().is_some();
             // RA2's Facing_Update (game.exe 0x006FB890) has none of these
             // holds: its idle path (0x006FBA1F..0x006FBA7E) has no dwell,
             // bunker or deployed-simple-deployer test (YR 0x00736B2F..
