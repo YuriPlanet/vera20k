@@ -71,6 +71,13 @@ techno 加 85 leptons，若该格含桥再相加 `CellClass::BridgeHeight`。对
 `CellClass::GetGroundHeight`，而不是建筑顶。单位于是穿过建筑上层而不是从
 上方飞过，可能看起来像穿模。
 
+## 首次起飞
+
+Phobos 开启时，Jumpjet 进入地图会把车身当前朝向交给飞行朝向（`0x007ECDB8`），
+因此按这个方向起飞。原版的飞行朝向一律从正东开始，首次起飞时车身会转向正东。
+兵营出来的飞行步兵，以及地图上朝其他方向放置的 Jumpjet 能看出差别；战车工厂的
+单位出厂时本来就朝正东。
+
 ## 坠毁旋转与图层
 
 `JumpjetRotateOnCrash=yes` 是原版行为：State 5 每帧给动画朝向加 `0x2D00`。

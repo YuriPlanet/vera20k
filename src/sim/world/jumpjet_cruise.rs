@@ -1273,6 +1273,10 @@ mod native_tests;
 mod smooth_facing_tests;
 
 #[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_takeoff_tests.rs"]
+mod phobos_takeoff_tests;
+
+#[cfg(all(test, tests_sim_world_c_o))]
 #[path = "jumpjet_land_nearby_tests.rs"]
 mod land_nearby_tests;
 
