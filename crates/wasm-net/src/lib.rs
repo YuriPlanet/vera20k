@@ -424,15 +424,33 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                 abi::NET_IMPORT_MODULE,
                 "udp_local_addr",
                 |mut caller: Caller<'_, HostState>, handle: i32, out_ptr: i32, out_cap: i32| -> i32 {
-                    let Some(addr_str) = caller
+                    let Some(local) = caller
                         .data()
                         .udp
                         .get(&handle)
                         .and_then(|s| s.local_addr().ok())
-                        .map(|a| a.to_string())
                     else {
                         return abi::errno::EINVAL;
                     };
+                    let resolved = match local {
+                        SocketAddr::V4(v4) if v4.ip().is_unspecified() => {
+                            let lan_ip = UdpSocket::bind("0.0.0.0:0")
+                                .ok()
+                                .and_then(|probe| {
+                                    probe.connect("1.1.1.1:80").ok()?;
+                                    match probe.local_addr().ok()?.ip() {
+                                        std::net::IpAddr::V4(ip) if !ip.is_unspecified() => {
+                                            Some(ip)
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                                .unwrap_or(*v4.ip());
+                            SocketAddr::from((lan_ip, v4.port()))
+                        }
+                        other => other,
+                    };
+                    let addr_str = resolved.to_string();
                     let bytes = addr_str.as_bytes();
                     if out_cap < 0 || bytes.len() > out_cap as usize {
                         return abi::errno::EINVAL;
@@ -527,6 +545,13 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                             {
                                 return abi::errno::EINVAL;
                             }
+                            if addr_bytes.len() < addr_cap as usize {
+                                let _ = write_mem(
+                                    &mut caller,
+                                    addr_out + addr_bytes.len() as i32,
+                                    &[0u8],
+                                );
+                            }
                             if n > 0 {
                                 caller.data_mut().did_io = true;
                             }
@@ -591,6 +616,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     let Ok(stream) = TcpStream::connect_timeout(&target, Duration::from_secs(10)) else {
                         return abi::errno::ECONNRESET;
                     };
+                    let _ = stream.set_nodelay(true);
                     let _ = stream.set_nonblocking(true);
                     let h = state.next_handle;
                     state.next_handle = state.next_handle.saturating_add(1);
@@ -1151,7 +1177,7 @@ fn spawn_native(wasm_bytes: Vec<u8>, policy: NetPolicy) -> Result<NetTransportHa
                     }
                 }
                 if !store.data().did_io {
-                    thread::sleep(Duration::from_millis(4));
+                    thread::sleep(Duration::from_millis(2));
                 }
             }
             if let Some(f) = &stop_fn {
