@@ -11,6 +11,33 @@ fn radar(human: bool, satellite: bool) -> Option<i64> {
     (human && !satellite).then_some(180)
 }
 
+/// After the first training raid, check again halfway through the
+/// recruitment cycle while another permanent reward is still available.
+pub(crate) fn follow_up(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    let Some(us) = sim.houses().get(&owner) else { return false };
+    if !(us.veteran_infantry() || us.veteran_units())
+        || ty.radar || ty.power > 0 || (rules.ares_form() && ty.infiltration_rules().custom)
+    {
+        return false;
+    }
+    if rules.is_build_tech(&ty.id) {
+        return !us.has_lab_technology(ty.ai_base_planning_side);
+    }
+    if ty.storage > 0 || ty.super_weapon.as_deref().is_some_and(|w| rules.super_weapon(w).is_some()) {
+        return false;
+    }
+    match ty.factory_type() {
+        Some(FactoryType::UnitType) => !us.veteran_units(),
+        Some(FactoryType::InfantryType) => !us.veteran_infantry(),
+        _ => false,
+    }
+}
+
 pub(crate) fn score(
     sim: &Simulation,
     rules: &RuleSet,
@@ -85,9 +112,13 @@ fn spy_skips_earned_rewards_before_raiding_cash() {
     add_credits(sim.houses_mut_for_test(), human, 1);
     assert!(rank(&sim, "WAR") > rank(&sim, "BAR") && rank(&sim, "BAR") > rank(&sim, "REF"));
     assert!(rank(&sim, "REF") > rank(&sim, "RAD"));
-    let us = sim.houses_mut_for_test().get_mut(&ai).unwrap();
-    us.grant_veteran_infantry();
-    us.grant_veteran_units();
+    let retry = |s: &Simulation, name: &str| follow_up(s, &rules, ai, rules.object(name).unwrap());
+    assert!(!retry(&sim, "WAR"));
+    sim.houses_mut_for_test().get_mut(&ai).unwrap().grant_veteran_infantry();
+    assert!(retry(&sim, "WAR"));
+    assert!(!retry(&sim, "BAR") && !retry(&sim, "REF"));
+    sim.houses_mut_for_test().get_mut(&ai).unwrap().grant_veteran_units();
+    assert!(!retry(&sim, "WAR"));
     assert!(rank(&sim, "WAR").is_none() && rank(&sim, "BAR").is_none());
     assert!(rank(&sim, "RAD").is_some());
     sim.houses_mut_for_test()
