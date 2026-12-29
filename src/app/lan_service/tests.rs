@@ -559,9 +559,26 @@ fn virtual_net_guest_queries_missing_host_and_uses_unicast_loading_progress() {
     let mut full_session = session(false, host_vip);
     full_session.prepare_network_timing(2, || 0).unwrap();
     full_session.freeze_network_start(19, None).unwrap();
-    let packets = loading::progress_packets_for_test(&full_session, Some(scope), 50).unwrap();
-    assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].1, direct(host_vip));
+    let reports = |service: &LanService, percent| {
+        let packets = loading::progress_packets(
+            &full_session, Some(scope), percent, service.has_virtual_bridge(),
+        ).unwrap();
+        assert_eq!(packets.len(), 1);
+        packets[0].1
+    };
+    assert_eq!(reports(&guest, 50), direct(host_vip));
+    guest.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert_eq!(reports(&guest, 50), GlobalDestination::BROADCAST);
+    assert_eq!(reports(&guest, 100), direct(host_vip));
+}
+
+#[test]
+fn a_private_lan_subnet_is_ordinary_ipv4_without_a_network_mod() {
+    let lan = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 10), DEFAULT_LAN_PORT));
+    let private = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let service = service();
+    assert!(service.same_lan_route(lan, private));
+    assert!(service.same_lan_route(private, lan));
 }
 
 #[test]
@@ -570,10 +587,21 @@ fn same_lan_route_rejects_mixed_lan_and_virtual_ipv4() {
     let lan_b = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 20), DEFAULT_LAN_PORT));
     let vip_a = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
     let vip_b = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 2), DEFAULT_LAN_PORT));
-    assert!(lobby::same_lan_route(lan_a, lan_b));
-    assert!(lobby::same_lan_route(vip_a, vip_b));
-    assert!(!lobby::same_lan_route(lan_a, vip_a));
-    assert!(!lobby::same_lan_route(vip_b, lan_b));
+    let mut service = service();
+    let (outbound, _out) = std::sync::mpsc::sync_channel(1);
+    let (_in, inbound) = std::sync::mpsc::sync_channel(1);
+    service.transport.as_mut().unwrap().attach_virtual_bridge(std::sync::Arc::new(
+        crate::net::udp::VirtualTransportBridge {
+            outbound,
+            inbound: std::sync::Mutex::new(inbound),
+        },
+    ));
+    assert!(service.same_lan_route(lan_a, lan_b));
+    assert!(service.same_lan_route(vip_a, vip_b));
+    assert!(!service.same_lan_route(lan_a, vip_a));
+    assert!(!service.same_lan_route(vip_b, lan_b));
+    service.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert!(service.same_lan_route(lan_a, vip_a));
 }
 
 #[test]
@@ -952,11 +980,11 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     client_session.prepare_network_timing(2, || 0).unwrap();
     client_session.freeze_network_start(19, None).unwrap();
     for &(pct, reliable) in &[(50, false), (100, true)] {
-        for (bytes, dst) in loading::progress_packets_for_test(&host_session, Some(scope), pct).unwrap() {
+        for (bytes, dst) in loading::progress_packets(&host_session, Some(scope), pct, host.has_virtual_bridge()).unwrap() {
             assert_eq!(dst, direct(client_endpoint));
             assert!(host.send(&bytes, dst, reliable));
         }
-        for (bytes, dst) in loading::progress_packets_for_test(&client_session, Some(scope), pct).unwrap() {
+        for (bytes, dst) in loading::progress_packets(&client_session, Some(scope), pct, client.has_virtual_bridge()).unwrap() {
             assert_eq!(dst, direct(host_endpoint));
             assert!(client.send(&bytes, dst, reliable));
         }

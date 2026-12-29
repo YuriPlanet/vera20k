@@ -87,8 +87,9 @@ pub fn announce(
             // The IPv4 broadcast cannot fetch details for IPv6 or virtual
             // `[NetTransport]` (`10.200.0.0/16`) players. Unicast-query every
             // missing admitted peer (including the admitted host) directly.
+            let bridged = lan_service.as_deref().is_some_and(LanService::has_virtual_bridge);
             let non_broadcast = |endpoint: SocketAddr| {
-                endpoint.is_ipv6() || crate::net::udp::is_virtual_net_addr(endpoint)
+                endpoint.is_ipv6() || (bridged && crate::net::udp::is_virtual_net_addr(endpoint))
             };
             if lease_active
                 && !session.host()
