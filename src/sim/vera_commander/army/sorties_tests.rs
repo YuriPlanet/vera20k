@@ -915,7 +915,10 @@ fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
         });
         state.tech_ride=Some(trip);
         let recall=a.strike(&tuning,&mut state);
-        assert!(moves(&recall).is_some(),"{recall:?}");
+        assert!(!recall.is_empty() && moves(&recall).is_some(),"{recall:?}");
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+        a.next_think(|jet| jet.mission=Some(MissionType::Move));
+        let recall=a.strike(&tuning,&mut state);
         assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
     }
 }

@@ -457,10 +457,12 @@ pub(super) fn fly(
                     // assignment for cancellation and loss attribution.
                     let assignment = personal.and_then(|_| state.orders.get(&unit.id).copied());
                     send_on(state, orders, unit, turn, strike_move);
-                    if recall { orders.hold(unit.id); }
                     if let Some(order) = assignment {
                         state.orders.insert(unit.id, order);
                     }
+                }
+                if recall {
+                    orders.hold(unit.id);
                 }
             }
         }
