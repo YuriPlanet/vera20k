@@ -101,8 +101,8 @@ pub struct UnitFacingUpdate {
     /// A Wasm module's turret terms (`ext_state::modifiers`): the turret
     /// stays within their limit of the hull.
     pub held: Option<crate::sim::ext_state::modifiers::ModuleTurret>,
-    /// Facing_Update did not run: the turret and its latch keep what they
-    /// have.
+    /// Skip new aiming and preserve the rotation latch. A module can
+    /// still constrain the turret's angle relative to the hull.
     pub halted: bool,
 }
 
@@ -223,6 +223,9 @@ pub(crate) fn facing_update_at_slot(
     ) {
         return UnitFacingUpdate {
             entity_id: entity.stable_id(),
+            // EMP stops aiming. The module's angle limit still applies
+            // when the hull turns or the limit changes.
+            held: entity.module_turret(),
             halted: true,
             ..UnitFacingUpdate::default()
         };
@@ -796,10 +799,7 @@ mod halted_tests {
         }
     }
 
-    /// The turret of an idle tank whose hull faces north, aimed east when it
-    /// loses power (`offline`) or is struck by EMP, `frames` later, and again
-    /// that long after it recovered.
-    fn turret_after(phobos: bool, offline: bool, frames: u32) -> [u16; 2] {
+    fn idle_tank(phobos: bool) -> (crate::sim::world::Simulation, RuleSet, u64) {
         let mut rules = RuleSet::from_ini(&IniFile::from_str(
             "[General]\nGuardAreaTargetingDelay=36\n[VehicleTypes]\n0=ROBO\n\
              [ROBO]\nStrength=180\nArmor=light\nSpeed=10\nROT=5\nTurret=yes\n\
@@ -813,6 +813,54 @@ mod halted_tests {
             .unwrap();
         let entities = &mut sim.substrate.entities;
         entities.get_mut(id).unwrap().barrel_facing = Some(FacingClass::new(0x4000, 5));
+        (sim, rules, id)
+    }
+
+    #[test]
+    fn tightening_a_turret_limit_during_emp_still_bounds_the_angle() {
+        use crate::sim::ext_state::{Modifier, ModifierOp, ModuleSource, Stat};
+
+        let (mut sim, rules, id) = idle_tank(true);
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .set_emp_remaining_for_test(1_000);
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        for (limit, expected) in [(128, 0x4000), (32, 0x2000), (0, 0)] {
+            sim.add_module_modifier(
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+                Modifier {
+                    target: id,
+                    stat: Stat::TurretTurnLimit,
+                    op: ModifierOp::Override,
+                    value: limit,
+                    expires: None,
+                    source: 0,
+                    group: 1,
+                    origin: ModuleSource::Mod,
+                },
+            )
+            .expect("apply turn limit");
+            let step = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+            assert!(step.frame_committed);
+            let entities = &sim.substrate.entities;
+            assert!(entities.is_under_emp(id));
+            let barrel = entities.get(id).unwrap().barrel_facing.unwrap();
+            assert_eq!(
+                barrel.current(sim.session.binary_frame()),
+                expected,
+                "limit {limit}"
+            );
+        }
+    }
+
+    /// The turret of an idle tank whose hull faces north, aimed east when it
+    /// loses power (`offline`) or is struck by EMP, `frames` later, and again
+    /// that long after it recovered.
+    fn turret_after(phobos: bool, offline: bool, frames: u32) -> [u16; 2] {
+        let (mut sim, rules, id) = idle_tank(phobos);
         let strike = |sim: &mut crate::sim::world::Simulation, struck: bool| {
             let entities = &mut sim.substrate.entities;
             if offline {
