@@ -1789,8 +1789,8 @@ impl SequencedSession {
                 }
                 // The relay counts this source as supporting pause from its
                 // first probe on (relay `control_pause`), so a reply without
-                // it comes from a match the relay never pauses: one whose
-                // players are on several relays.
+                // it comes from a match the relay never pauses: one spread
+                // over several relays with an older one among them.
                 self.pause_refused |= supported_sources & (1 << self.local_source) == 0;
                 // Capabilities only accumulate and sources only depart. Old
                 // replies cannot undo a newer availability observation.
@@ -1817,8 +1817,8 @@ impl SequencedSession {
                     return Err(SequencedError::InvalidTimeline);
                 }
                 // As for pause: the relay counts this source from its first
-                // probe on, so a reply without it comes from a match whose
-                // players are on several relays, which never changes speed.
+                // probe on, so a reply without it comes from a match with an
+                // older relay among several, which never changes speed.
                 self.speed_refused |= supported_sources & (1 << self.local_source) == 0;
                 self.speed_supported_sources |= supported_sources;
                 self.active_sources &= active_sources;

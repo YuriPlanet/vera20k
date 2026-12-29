@@ -570,7 +570,7 @@ in all. History packs encode each record relative to the previous one and decode
 alone. The receiving client rebuilds the same canonical records, so journal,
 replay and federation are unchanged.
 
-In a match played through one relay, any player
+In a match played through relays, any player
 can use the Pause key or Options' **Pause All Players** / **Resume All Players**
 button, or type `/pause` or `/resume` as a whole line in match chat. Such a line
 goes out as chat to its recipients like any other, so they read who asked; in a
@@ -588,9 +588,13 @@ running; accepted gameplay inputs wait for their assigned frames after resume.
 Opening Options alone remains local. After a resume nobody can pause again for
 30 seconds. Confirming Leave resumes as needed until the queued EXIT executes.
 Shared paused time is excluded from the score-screen duration.
-A direct LAN match and a match spread over several relays cannot pause.
+A match spread over several relays pauses the same way: its first relay decides
+for all, every relay stops after the same frame, and the match runs on once each
+has heard of the resume, a few tenths of a second after it was asked for. While
+relays are being updated, a match that still has an older one among several
+cannot pause. A direct LAN match cannot pause.
 
-In a match played through one relay, any player still in it can set the match's
+In a match played through relays, any player still in it can set the match's
 game speed for everyone from the Esc menu: the Game Speed slider on Game
 Controls, the page the menu opens on, runs from Slowest up to the speed the
 lobby set. In gamemd the same slider sends the GAMESPEED event for every change
@@ -607,8 +611,9 @@ refuses a change sooner than 10 seconds after that player's last, or while the
 match is paused, and their game says why in a line. The slowdown below still
 works under it: it slows the match below the speed set and raises it back to
 that speed, never faster. The slider shows only once the relay says every
-player's game takes speed changes, and stays hidden in a match spread over
-several relays, which never changes speed; a direct LAN match keeps native
+player's game takes speed changes. In a match spread over several relays the
+first one decides for all, and the slider stays hidden while an older relay is
+among them; a direct LAN match keeps native
 GAMESPEED, whose line now names a sender too. These matches have no
 Connection and Speed pair on the Game Options page (FF's): the relay reads
 neither. All players and watchers run one build ([build check](#build-check)),

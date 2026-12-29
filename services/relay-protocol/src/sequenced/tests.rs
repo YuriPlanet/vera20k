@@ -192,7 +192,7 @@ pub(super) fn subscribe(
     events(server, client, &bytes, now_ms)
 }
 
-fn pause_control(
+pub(super) fn pause_control(
     server: &mut RelayServer,
     client: &mut ClientSession,
     id: u64,
@@ -207,7 +207,7 @@ fn pause_control(
     events(server, client, &bytes, now_ms).remove(0)
 }
 
-fn speed_control(
+pub(super) fn speed_control(
     server: &mut RelayServer,
     client: &mut ClientSession,
     id: u64,
@@ -819,7 +819,14 @@ fn queued_federated_rate_changes_apply_in_order_on_one_timeline() {
     let room = server.rooms.get_mut(&[5; 16]).unwrap();
     let ordering = room.ordering.as_mut().unwrap();
     let start = ordering.starts_at.unwrap();
-    ordering.pace.scheduled.extend([(90, 30, 1), (180, 20, 1)]);
+    ordering
+        .pace
+        .scheduled
+        .extend([(90, 30), (180, 20)].map(|(frame, rate)| ScheduledRate {
+            frame,
+            rate,
+            ceiling: false,
+        }));
     // 90 frames at 45 Hz are due 2 s in; 90 more at 30 Hz, 3 s later.
     ordering.apply_scheduled_rate(start + 4_999, start);
     assert_eq!(

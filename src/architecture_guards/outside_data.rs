@@ -133,6 +133,7 @@ const RELAY_WIRE_FILES: &[&str] = &[
     "sequenced.rs",
     "sequenced/downlink.rs",
     "sequenced/federation.rs",
+    "sequenced/federation/controls.rs",
     "sequenced/pack.rs",
     "sequenced/watch.rs",
     "varint.rs",
