@@ -634,7 +634,7 @@ def compare_tier(root: Path, tier: str, runs: list[dict]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--retail-dir", type=Path, default=Path(r"I:\SteamLibrary\steamapps\common\Command & Conquer Red Alert II"))
+    parser.add_argument("--retail-dir", type=Path, default=None, help="legal local retail asset directory (falls back to RA2_DIR)")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "target" / "f7-bench")
     parser.add_argument("--run-id", default=time.strftime("%Y%m%d-%H%M%S"))
     parser.add_argument("--smoke", action="store_true", help="use tests/maps/battle.map (4 houses, 3120 units) with a short window")
@@ -651,7 +651,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", choices=("release", "fast", "debug"), default="release", help="Cargo profile for sim-bench (debug/fast only for technical smoke; timings are not acceptance measurements)")
     args = parser.parse_args(argv)
 
-    retail_dir = args.retail_dir.resolve()
+    retail_arg = args.retail_dir if args.retail_dir is not None else os.environ.get("RA2_DIR")
+    if not retail_arg:
+        parser.error("--retail-dir or RA2_DIR is required")
+    retail_dir = Path(retail_arg).resolve()
     if not retail_dir.is_dir():
         parser.error(f"--retail-dir is not a directory: {retail_dir}")
     if args.acceptance:

@@ -103,7 +103,7 @@ was driven only by diagnostic HTTP (never by a mouse or keyboard):
 - post `/view` at tick 453 and the saved after capture at tick 663 showed no
   actor id 15109; one owned `GACNST` id 15385; `build_options` = [GAPOWR].
 
-Evidence: `C:\Users\haojun0823\AppData\Local\Temp\starqi-spatial-f1\f1d-protocol-probe\`
+Evidence: `<LOCAL_EVIDENCE_DIR>\f1d-protocol-probe\`
 (`before.capture.json`, `after.capture.json`, `deploy-receipt.json`). The
 probe did not start a GUI and its Deploy came from the diagnostic API, so it
 does not satisfy this page's required native-mouse gate. It only confirms the
