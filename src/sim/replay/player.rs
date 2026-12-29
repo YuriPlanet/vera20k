@@ -77,6 +77,15 @@ pub struct ReplayTick {
     pub scenario_services: Vec<RecordedServiceInput>,
 }
 
+/// Informational provenance of a recording. This is never a playback
+/// requirement and does not affect simulation hashes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayMetadata {
+    pub game_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vera20k_commit: Option<String>,
+}
+
 /// Rich Rust-only command/hash log used by tests and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayLog {
@@ -85,6 +94,8 @@ pub struct ReplayLog {
     #[serde(skip)]
     pub(super) archive: Option<std::sync::Arc<dyn ReplayArchive>>,
     pub header: ReplayHeader,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ReplayMetadata>,
     /// Present only for a self-contained, freshly constructed authored match.
     /// Diagnostic segments without a fresh launch record commands and hashes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -753,6 +764,7 @@ impl ReplayLog {
         });
         startup.validate_header(&self.header)?;
         let mut log = Self::new(self.header.clone());
+        log.metadata = self.metadata.clone();
         log.startup = Some(Box::new(startup));
         log.finish(sim);
         Ok(log)
@@ -768,6 +780,7 @@ impl ReplayLog {
         Self {
             archive: None,
             header,
+            metadata: None,
             startup: None,
             ticks: Vec::new(),
             initial_scenario_services: Vec::new(),

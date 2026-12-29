@@ -706,14 +706,22 @@ impl MatchDiagnosticsState {
             self.replay_startup_refusal = None;
         }
         Some(self.replay_log.get_or_insert_with(|| {
-            ReplayLog::new(crate::sim::replay::ReplayHeader {
+            let mut log = ReplayLog::new(crate::sim::replay::ReplayHeader {
                 pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
                 version: crate::sim::replay::REPLAY_VERSION,
                 tick_hz: crate::app::types::SIM_TICK_HZ,
                 seed: sim.session().seed(),
                 map_name: sim.session().map_name().to_owned(),
                 rules_hash: runtime.resources.rules.simulation_config_hash(),
-            })
+            });
+            log.metadata = Some(crate::sim::replay::ReplayMetadata {
+                game_version: crate::util::version::GAME_VERSION.to_owned(),
+                vera20k_commit: option_env!("VERA20K_COMMIT")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            });
+            log
         }))
     }
 
