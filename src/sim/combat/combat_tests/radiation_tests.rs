@@ -295,6 +295,10 @@ fn radiation_skips_only_objects_in_the_air() {
 /// Phobos custom radiation: the stock scene plus a `[RadiationTypes]` entry
 /// with its own level cap, factor and warhead, bound by `RadType=`.
 fn phobos_radiation_rules() -> RuleSet {
+    phobos_radiation_rules_with_art(&IniFile::from_str("[WIDEBLDG]\nFoundation=2x2\n"))
+}
+
+fn phobos_radiation_rules_with_art(art: &IniFile) -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
         "\
 [InfantryTypes]\n0=DESO\n1=E2\n\n\
@@ -311,7 +315,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [WIDEBLDG]\nStrength=5000\nArmor=none\n\n\
 [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadApplicationDelay.Building=16\nRadLevelMax=500\nRadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n\n\
 [Warheads]\n0=RadSite\n1=RadSiteToxic\n2=RadSiteBlast\n3=RadSiteZero\n\n\
-[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n\n\
+[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n12=FullBlast\n\n\
 [ToxicField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [OtherField]\nRadLevelFactor=0.1\nRadLevelMax=250\n\n\
 [VioletField]\nRadColor=255,0,255\nRadLightFactor=1.0\nRadTintFactor=1.0\n\n\
@@ -319,6 +323,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [OwnerRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadHasOwner=yes\nRadHasInvoker=yes\n\n\
 [BlastRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteBlast\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
 [ZeroBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
+[FullBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=yes\n\n\
 [CountedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [UnlimitedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadBuildingDamageMaxCount=-1\nRadSiteWarhead=RadSiteToxic\n\n\
 [ZeroLife]\nRadDurationMultiple=0\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
@@ -328,8 +333,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [RadSiteZero]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nCellSpread=0\n\n\
 [RadSiteToxic]\nVerses=100%,100%,100%,50%,10%,10%,0%,0%,0%,100%,100%\nInfDeath=7\nRadiation=yes\n",
     );
-    let art = IniFile::from_str("[WIDEBLDG]\nFoundation=2x2\n");
-    RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, art)
         .expect("phobos radiation rules should parse")
 }
 
@@ -629,67 +633,136 @@ fn phobos_type_application_delay_replaces_the_shared_foot_gate() {
 /// takes every step.
 #[test]
 fn a_dog_killed_by_radiation_skips_its_step_with_phobos() {
-    let switches = [(false, false), (true, false), (false, true), (true, true)];
-    for ((phobos, split), strength) in switches
-        .into_iter()
-        .flat_map(|switches| [(switches, 1), (switches, 300)])
-    {
-        let mut rules = radiation_rules_with_art(&IniFile::from_str(
-            "[E2]\nSequence=DogSequence\n[DogSequence]\nReady=0,1,1\nWalk=8,6,6\n\
-             Die1=56,90,0\nDie2=56,90,0\n",
-        ));
-        let dog = rules.object_mut_for_test("E2").unwrap();
-        dog.not_human = true;
-        dog.speed = 1;
-        dog.locomotor = crate::rules::locomotor_type::LocomotorKind::Walk;
-        rules.set_phobos_for_test(phobos);
-        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
-        sim.separate_turn_streams(split);
-        let dog = sim
-            .spawn_object("E2", "Americans", 16, 16, 0, &rules)
-            .expect("dog spawns");
-        assert!(sim.apply_command(
-            "Americans",
-            &crate::sim::command::Command::Move {
-                entity_id: dog,
-                target_rx: 24,
-                target_ry: 16,
-            },
-            Some(&rules),
-        ));
-        let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
-        let frame = |sim: &mut crate::sim::world::Simulation, frame| {
-            sim.session.set_binary_frame_for_test(frame);
-            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-        };
-        (1..16).for_each(|now| frame(&mut sim, now));
-        irradiate(&mut sim, &rules, (16, 16), 500, 6);
-        let health = sim.substrate.entities.health_mut_for_test(dog).unwrap();
-        health.set_for_test(strength);
-        let place = |sim: &crate::sim::world::Simulation| {
-            let entity = sim
-                .substrate
-                .entities
-                .get(dog)
-                .expect("still playing its death");
-            crate::sim::movement::ground_pose::position_world_xy(&entity.position)
-        };
-
-        for (dose, next) in [(16, 17), (32, 33)] {
-            let before = place(&sim);
-            frame(&mut sim, dose);
-            let left = sim.substrate.entities.health(dog).unwrap().current();
-            assert!(left < strength, "the dose hurts it");
-            let killed = strength == 1;
-            assert_eq!(left == 0, killed);
-            let hit = place(&sim);
-            let case = format!("phobos {phobos}, split {split}, {strength}, frame {dose}");
-            let held = phobos && killed && dose == 16;
-            assert_eq!(hit == before, held, "{case}: {before:?} {hit:?}");
-            frame(&mut sim, next);
-            assert_ne!(place(&sim), hit, "{case}: the step goes on");
-            (next + 1..32).for_each(|now| frame(&mut sim, now));
+    use DogOutcome::*;
+    for split in [false, true] {
+        for phobos in [false, true] {
+            check_dog_radiation_step(phobos, split, 300, &[], Survives);
         }
+        check_dog_radiation_step(false, split, 1, &[], DiesMoving);
+        check_dog_radiation_step(true, split, 1, &[], DiesStill);
+    }
+}
+
+/// Direct damage stops a newly killed dog. A blast checks whether the
+/// object is still active, even when another field hit it first.
+#[test]
+fn only_a_lethal_direct_hit_stops_a_dog_in_overlapping_fields() {
+    use DogOutcome::*;
+    for split in [false, true] {
+        for blast in ["ZeroBlast", "FullBlast"] {
+            check_dog_radiation_step(true, split, 300, &[blast, "ToxicField"], DiesStill);
+            check_dog_radiation_step(true, split, 300, &["ToxicField", blast], DiesMoving);
+            check_dog_radiation_step(true, split, 1, &[blast, "ToxicField"], DiesMoving);
+        }
+    }
+}
+
+enum DogOutcome {
+    Survives,
+    DiesMoving,
+    DiesStill,
+}
+
+fn dog_rules(custom_fields: bool) -> RuleSet {
+    let art = IniFile::from_str(
+        "[E2]\nSequence=DogSequence\n[DogSequence]\nReady=0,1,1\nWalk=8,6,6\n\
+         Die1=56,90,0\nDie2=56,90,0\n",
+    );
+    let mut rules = if custom_fields {
+        phobos_radiation_rules_with_art(&art)
+    } else {
+        radiation_rules_with_art(&art)
+    };
+    let dog = rules.object_mut_for_test("E2").unwrap();
+    dog.not_human = true;
+    dog.speed = 1;
+    dog.locomotor = crate::rules::locomotor_type::LocomotorKind::Walk;
+    rules
+}
+
+#[test]
+fn a_lethal_direct_dose_stops_later_blasts_while_the_dog_plays_its_death() {
+    let mut rules = dog_rules(true);
+    rules.set_phobos_for_test(true);
+    let mut sim = radiation_scene(&rules);
+    let dog = sim
+        .spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .unwrap();
+    let neighbour = sim
+        .spawn_object("E2", "Americans", 6, 5, 0, &rules)
+        .unwrap();
+    // Only the blast could reach the adjacent dog.
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some("OrderKiller"));
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some("OrderBlast"));
+    rad_frame(&mut sim, &rules, 16);
+    assert!(!sim.substrate.entities.is_alive(dog));
+    assert!(sim.substrate.entities.is_object_alive(dog));
+    assert_eq!(
+        sim.substrate.entities.health(neighbour).unwrap().current(),
+        300
+    );
+}
+
+fn check_dog_radiation_step(
+    phobos: bool,
+    split: bool,
+    strength: i32,
+    fields: &[&str],
+    expected: DogOutcome,
+) {
+    let mut rules = dog_rules(!fields.is_empty());
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+    sim.separate_turn_streams(split);
+    let dog = sim
+        .spawn_object("E2", "Americans", 16, 16, 0, &rules)
+        .expect("dog spawns");
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Move {
+            entity_id: dog,
+            target_rx: 24,
+            target_ry: 16,
+        },
+        Some(&rules),
+    ));
+    let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
+    let frame = |sim: &mut crate::sim::world::Simulation, frame| {
+        sim.session.set_binary_frame_for_test(frame);
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    };
+    (1..16).for_each(|now| frame(&mut sim, now));
+    if fields.is_empty() {
+        irradiate(&mut sim, &rules, (16, 16), 500, 6);
+    } else {
+        for field in fields {
+            irradiate_bound(&mut sim, &rules, (16, 16), 500, 6, Some(field));
+        }
+    }
+    let health = sim.substrate.entities.health_mut_for_test(dog).unwrap();
+    health.set_for_test(strength);
+    let place = |sim: &crate::sim::world::Simulation| {
+        let entity = sim
+            .substrate
+            .entities
+            .get(dog)
+            .expect("still playing its death");
+        crate::sim::movement::ground_pose::position_world_xy(&entity.position)
+    };
+
+    for (dose, next) in [(16, 17), (32, 33)] {
+        let before = place(&sim);
+        frame(&mut sim, dose);
+        let left = sim.substrate.entities.health(dog).unwrap().current();
+        assert!(left < strength, "the dose hurts it");
+        assert_eq!(left == 0, !matches!(expected, DogOutcome::Survives));
+        let hit = place(&sim);
+        let case = format!("phobos {phobos}, split {split}, {strength}, frame {dose}, {fields:?}");
+        let held = matches!(expected, DogOutcome::DiesStill) && dose == 16;
+        assert_eq!(hit == before, held, "{case}: {before:?} {hit:?}");
+        frame(&mut sim, next);
+        assert_ne!(place(&sim), hit, "{case}: the step goes on");
+        (next + 1..32).for_each(|now| frame(&mut sim, now));
     }
 }
 

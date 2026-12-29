@@ -400,13 +400,15 @@ fn radiation_hit(
     )
 }
 
-/// Commit `dose` to `stable_id`.
+/// Commit `dose` to `stable_id`, forwarding each direct hit's frame
+/// notifications. Return true when Phobos ends the unit's turn before
+/// movement because a direct hit killed it.
 ///
 /// Each type's sites sort by level descending, the summed level caps at the
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
-/// RadLevelFactor` through the type's own `RadSiteWarhead`. A commit that
-/// kills the target ends the whole loop, as native's `ApplyRadiationDamage`
-/// returning false does. For a building, a positive
+/// RadLevelFactor` through the type's own `RadSiteWarhead`. Stop when the
+/// object becomes inactive. A lethal direct hit also ends a unit's pass
+/// while its death animation is still active. For a building, a positive
 /// `RadBuildingDamageMaxCount` stops one site after that many accepted hits
 /// in this pass, across all foundation cells.
 pub(crate) fn apply_radiation(
@@ -416,15 +418,12 @@ pub(crate) fn apply_radiation(
     dose: RadiationDose<'_>,
     overlay_registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
-) -> Option<DamageCommitReceipt> {
+    mut on_hit: impl FnMut(DamageCommitReceipt),
+) -> bool {
     let (own_cell, foundation) = match dose {
         RadiationDose::Total(hit) => {
-            return Some(world.commit_direct_damage_receiver(
-                rules,
-                overlay_registry,
-                hit,
-                effects,
-            ));
+            on_hit(world.commit_direct_damage_receiver(rules, overlay_registry, hit, effects));
+            return false;
         }
         RadiationDose::Cell(cell) => (Some(cell), None),
         RadiationDose::Foundation { origin, foundation } => (None, Some((origin, foundation))),
@@ -436,7 +435,6 @@ pub(crate) fn apply_radiation(
             .flat_map(|((rx, ry), foundation)| foundation_cells(rx, ry, foundation)),
     );
     let frame = world.session.binary_frame();
-    let mut last_receipt = None;
     let mut building_site_hits: BTreeMap<RadSiteId, i32> = BTreeMap::new();
     for cell in cells {
         for group in cell_radiation_groups(&world.radiation, rules, frame, cell, building) {
@@ -483,15 +481,21 @@ pub(crate) fn apply_radiation(
                         hit.source_house,
                         hit.warhead_id,
                     );
-                    last_receipt = Some(world.commit_direct_damage_receiver(
+                    // Check only this hit. A later blast can kill a unit
+                    // that survived it and leave the object active.
+                    let alive = !building && world.substrate.entities.is_alive(stable_id);
+                    on_hit(world.commit_direct_damage_receiver(
                         rules,
                         overlay_registry,
                         hit,
                         effects,
                     ));
+                    if alive && !world.substrate.entities.is_alive(stable_id) {
+                        return true;
+                    }
                 }
                 if !world.substrate.entities.is_object_alive(stable_id) {
-                    return last_receipt;
+                    return false;
                 }
                 if building && effective.building_damage_max_count > 0 {
                     let hits = building_site_hits.entry(site_id).or_default();
@@ -504,7 +508,7 @@ pub(crate) fn apply_radiation(
             }
         }
     }
-    last_receipt
+    false
 }
 
 /// Phobos `RadSiteWarhead.Detonate`: the site detonates its warhead at the
