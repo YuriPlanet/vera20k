@@ -6,7 +6,6 @@ import {
   forgetRememberedAccount,
   forgotLobbyPassword,
   isTauriRuntime,
-  joinLobbyRoom,
   registerLobbyAccount,
   renameLobbyAccount,
   requestDeleteAccountCode,
@@ -52,6 +51,7 @@ export type SignInInput = Partial<LobbySignInRequest> & {
 export interface AuthAndPlayerModalsDeps {
   renderAll: () => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
+  joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
   clearLocalOnlineSessionState: () => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
   performSignIn: (req: SignInInput) => Promise<string | null>;
@@ -65,6 +65,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
   const {
     renderAll,
     applyLobbyEvents,
+    joinRoom,
     clearLocalOnlineSessionState,
     openAccountModal,
     performSignIn,
@@ -93,17 +94,11 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
     `);
     root.querySelector('#jp-close')?.addEventListener('click', closeModal);
     root.querySelector('#jp-cancel')?.addEventListener('click', closeModal);
-    root.querySelector('#jp-form')?.addEventListener('submit', async (e) => {
+    root.querySelector('#jp-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const key = (root.querySelector('#jp-pass') as HTMLInputElement).value;
       closeModal();
-      try {
-        const ev = await joinLobbyRoom(roomName, key);
-        applyLobbyEvents(ev);
-        joined?.();
-      } catch (err) {
-        showToast(String(err), 'warning');
-      }
+      void joinRoom(roomName, key, joined);
     });
   }
 

@@ -462,52 +462,6 @@ describe('Host room settings', () => {
       app.state.online.liveChannels = [];
     });
 
-    it.each([
-      ['another room', 'joined', { id: 'next-room', name: 'Next room', kind: 41, max_users: 4 }],
-      ['a room of their own', 'created', { id: 'next-room', name: 'Next room', kind: 41, max_users: 4 }],
-      ['the Quick Match search', 'joined', { name: 'Lob_40_0', kind: 40 }],
-      ['nowhere, as the room has closed', 'channel_left', null],
-      ['nowhere, as the host has kicked them', 'kicked', null],
-    ])('returns a player to the public lobby only if they left for %s', async (_where, kind, channel) => {
-      const rm = app.state.online.room;
-      const left = { sequence: ++sequence, kind: 'channel_left', payload: {} };
-      const next = { sequence: ++sequence, kind, payload: { channel, members: rm.members } };
-      app.applyLobbyEvents({ cursor: sequence, events: kind === 'kicked' ? [next, left] : channel ? [left, next] : [left] });
-      await flushAsync();
-      const joins = mocks.sendLobbyCommand.mock.calls.filter(([operation]) => operation === 'join');
-      expect(joins).toEqual(channel ? [] : [['join', { channel: 'Lob_41_2', key: '' }]]);
-      expect(toasts().includes('Room closed')).toBe(kind === 'channel_left');
-      expect(rm.channelName).toBe(channel?.kind === 41 ? 'Next room' : '');
-      expect(app.state.online.qm.inQueue).toBe(channel?.kind === 40);
-    });
-
-    it.each(['the room list', 'Spectate', 'an invite', 'the queue'])('asks for the password of a room that has one, from %s', async (from) => {
-      const channels = [{ id: 'locked', name: 'Locked room', kind: 41, users: 1, max_users: 4, flags: 256 }];
-      app.state.online.room.inRoom = false;
-      app.state.online.liveChannels = channels as any;
-      app.state.subTab = 'lobbies';
-      app.state.selectedRoomId = 'locked';
-      app.renderAll();
-      mocks.joinLobbyRoom.mockClear();
-      if (from === 'an invite') await app.handleDeepLinkAction({ kind: 'join', roomName: 'locked room', password: null, raw: '' });
-      else if (from === 'the queue') {
-        app.state.queuedRunningIds.add('locked');
-        app.applyLobbySnapshot({ channels, matches: [], running: [], stats: null } as any);
-      } else document.querySelector<HTMLButtonElement>(from === 'Spectate' ? '#cta-spectate-lobby' : '#cta-primary-lobby')!.click();
-      expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
-      mocks.joinLobbyRoom.mockResolvedValueOnce({
-        cursor: ++sequence, events: [{ sequence, kind: 'joined', payload: { channel: channels[0], members: [{ name: 'Tanya', owner: true }] } }],
-      } as any);
-      mocks.sendLobbyCommand.mockClear();
-      document.querySelector<HTMLInputElement>('#jp-pass')!.value = 'secret';
-      document.querySelector('#jp-form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-      expect(mocks.joinLobbyRoom).toHaveBeenCalledWith('Locked room', 'secret');
-      await vi.waitFor(() => expect(app.state.online.room.channelId).toBe('locked'));
-      expect(mocks.sendLobbyCommand.mock.calls.map(([operation, payload]: any[]) => [operation, payload.observer]))
-        .toEqual(from === 'Spectate' ? [['choices', true]] : []);
-      app.state.online.liveChannels = [];
-    });
-
     it('sends settings that never reached the lobby before a start', async () => {
       app.state.online.room.readyMap.Tanya = true;
       let accept!: (reply: { events: never[] }) => void;

@@ -340,6 +340,11 @@ Event kinds and payloads:
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
+Joining or creating a channel leaves the last one: `channel_left` and the `joined` or
+`created` after it arrive together, unless a full response leaves the second to the next.
+So a client takes a player who left a room back to the public lobby only once it has read
+all events it was sent and none of the player's joins or creates is unanswered.
+
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
 show it, in the player's local time, before each line of the chat lobby.
 

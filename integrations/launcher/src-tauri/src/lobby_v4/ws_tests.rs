@@ -8,8 +8,8 @@ use tauri::test::{mock_app, MockRuntime};
 use tauri::{App, Listener};
 use tokio_tungstenite::tungstenite::{self, Message};
 
-/// A lobby whose `answer` gets each request's first line. A request without an answer hangs, and
-/// while one does, the event stream brings `news`.
+/// A lobby whose `answer` gets each command's operation and the first line of any other request. A
+/// request without an answer hangs, and while one does, the event stream brings `news`.
 fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: Value) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -39,8 +39,8 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
     url
 }
 
-/// Reads a request, which has to name the launcher, to its end and gives its first line, in lower
-/// case.
+/// Reads a request, which has to name the launcher, to its end and gives a command's operation or
+/// any other request's first line, in lower case.
 fn read_request(socket: &TcpStream) -> String {
     let mut request = BufReader::new(socket);
     let (mut first, mut length, mut named) = (String::new(), 0, false);
@@ -60,7 +60,12 @@ fn read_request(socket: &TcpStream) -> String {
         }
     }
     assert!(named, "{first}");
-    request.take(length).read_to_end(&mut Vec::new()).unwrap();
+    let mut body = Vec::new();
+    request.take(length).read_to_end(&mut body).unwrap();
+    if first.starts_with("post /v1/commands") {
+        let command: Value = serde_json::from_slice(&body).unwrap();
+        return command["operation"].as_str().unwrap().to_owned();
+    }
     first
 }
 
@@ -115,7 +120,7 @@ fn a_refusal_for_missed_news_brings_that_news() {
     ] {
         let lobby = lobby(
             move |request| match request {
-                "post /v1/commands http/1.1" => Some((
+                command if command == operation => Some((
                     409,
                     json!({ "error": { "code": code, "message": "Refused." } }),
                 )),
@@ -140,7 +145,7 @@ fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
     let news = |sequence, kind| json!({ "events": [{ "sequence": sequence, "kind": kind }], "cursor": sequence });
     let lobby = lobby(
         move |request| match request {
-            "post /v1/commands http/1.1" => Some((200, news(5, "chat"))),
+            "start" => Some((200, news(5, "chat"))),
             "get /v1/events?after=5 http/1.1" => Some((200, news(6, "game_started"))),
             other => panic!("{other}"),
         },
@@ -155,6 +160,39 @@ fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
         page.try_iter().collect::<Vec<_>>(),
         [news(5, "chat"), news(6, "game_started")]
     );
+}
+
+#[test]
+fn nothing_follows_a_leave_that_could_undo_the_next_join() {
+    for (starting, expected) in [
+        (false, vec!["join"]),
+        (
+            true,
+            vec!["join", "get /v1/events?after=4 http/1.1", "leave", "join"],
+        ),
+    ] {
+        let (asked, requests) = mpsc::channel();
+        let starting = std::cell::Cell::new(starting);
+        let lobby = lobby(
+            move |request| {
+                asked.send(request.to_owned()).unwrap();
+                if request == "leave" {
+                    starting.set(false);
+                }
+                Some(if request == "join" && starting.get() {
+                    let error = json!({ "code": "match_active", "message": "Refused." });
+                    (409, json!({ "error": error }))
+                } else {
+                    (200, json!({ "events": [], "cursor": 4 }))
+                })
+            },
+            Value::Null,
+        );
+        let launcher = signed_in(lobby, 4);
+
+        block_on(launcher.leave_room(mock_app().handle())).unwrap();
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), expected);
+    }
 }
 
 #[test]
@@ -191,13 +229,9 @@ fn a_launcher_whose_missed_news_is_gone_signs_out_and_says_so() {
         "{status}"
     );
     assert!(block_on(launcher.session.lock()).is_none());
-    // The second one is its logout.
     assert_eq!(
         requests.try_iter().collect::<Vec<_>>(),
-        [
-            "get /v1/events?after=4 http/1.1",
-            "post /v1/commands http/1.1"
-        ]
+        ["get /v1/events?after=4 http/1.1", "logout"]
     );
 }
 
