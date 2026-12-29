@@ -1668,6 +1668,7 @@ fn think_with_cache(
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
         tech_shuttle: None,
+        raid_carrier: None,
         lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         incoming_siege: tuning.next_gen && groups::siege_inbound(&view, profiles, &state.army.groups),
@@ -1721,6 +1722,21 @@ fn think_with_cache(
         && army::tech_rides::request_shuttle(
             sim, rules, &view, profiles, &roster, &state.army, &factories, &mut situation,
         );
+    let prepare_spy = spy_window && spy_passenger.is_none();
+    let prepare_capture = !has_live_spy && free_engineers == 0 && frame >= 3600
+        && frame % 4500 < 900 && own_army_value >= 5000 && money >= 2000;
+    if raids_enabled && factories.war_factories > 0 && factories.barracks > 0
+        && frame >= state.army.insertion_retry && state.army.mode != army::Mode::Retreat
+        && state.army.insertions.is_empty() && !situation.incoming_siege && !situation.income_inactive
+        && !situation.lift_wanted && situation.transports_wanted == 0 && situation.repair_carrier.is_none()
+        && !situation.wants_mcv && !situation.save_for_mcv && !situation.wants_engineer
+    {
+        let request = |spy| army::insertion::request_carrier(
+            sim, rules, &view, profiles, &state.army, &roster, spy,
+        );
+        situation.raid_carrier = prepare_spy.then(|| request(true)).flatten()
+            .or_else(|| prepare_capture.then(|| request(false)).flatten());
+    }
     // More refineries as the match goes on, what an island base needs, and
     // a radar, battle lab and economy multipliers once the base has its
     // first refineries and war factory (`RadarFrames=`, `LabFrames=`).
