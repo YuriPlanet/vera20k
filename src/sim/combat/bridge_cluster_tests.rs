@@ -324,9 +324,12 @@ fn a_wide_blast_hurts_and_rocks_tanks_on_and_under_a_bridge_with_phobos() {
 
 /// A shell bursts at a Rocketeer that is leaving the ground. It is airborne
 /// and still in its cell's list, so the original hurts it twice. Phobos
-/// (`0x489710`) hurts it once. A burst on the ground looks at the cell alone.
+/// (`0x489710`) hurts it once, but not the older one that a recording's client
+/// ships. A burst on the ground looks at the cell alone.
 #[test]
 fn a_blast_hurts_a_rocketeer_taking_off_once_with_phobos() {
+    use crate::rules::cncnet_client::CncnetClient::{self, V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[InfantryTypes]\n0=ROCK\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
          [ROCK]\nStrength=300\nArmor=none\nSpeed=9\nMovementZone=Fly\nSpeedType=Hover\n\
@@ -338,13 +341,18 @@ fn a_blast_hurts_a_rocketeer_taking_off_once_with_phobos() {
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
     ))
     .unwrap();
-    for (phobos, impact_z, lost) in [
-        (false, 120, 200),
-        (true, 120, 100),
-        (false, 0, 100),
-        (true, 0, 100),
-    ] {
+    let cases: [(bool, Option<CncnetClient>, i32, i32); 7] = [
+        (false, None, 120, 200),
+        (true, None, 120, 100),
+        (true, Some(V9_5_3), 120, 200),
+        (true, Some(V9_5_4), 120, 200),
+        (false, None, 0, 100),
+        (true, None, 0, 100),
+        (true, Some(V9_5_4), 0, 100),
+    ];
+    for (phobos, client, impact_z, lost) in cases {
         rules.set_phobos_for_test(phobos);
+        rules.set_recording_for_test(client.map(RecordingRules::new));
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
@@ -390,7 +398,7 @@ fn a_blast_hurts_a_rocketeer_taking_off_once_with_phobos() {
         assert_eq!(
             300 - core.health().current(),
             lost,
-            "phobos={phobos} z={impact_z}"
+            "phobos={phobos} {client:?} z={impact_z}"
         );
     }
 }

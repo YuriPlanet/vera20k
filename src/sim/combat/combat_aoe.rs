@@ -790,7 +790,7 @@ impl AoECollector {
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
             both_lists: rules.phobos(),
-            skips_airborne: rules.phobos() && air_queried,
+            skips_airborne: rules.blasts_hurt_low_flyers_once() && air_queried,
             ares: rules.ares(),
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
             adjacent_wall_damage: rules.adjacent_wall_damage(),

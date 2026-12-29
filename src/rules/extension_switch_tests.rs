@@ -929,6 +929,22 @@ fn only_a_recording_with_phobos_holds_powerless_turrets() {
     }
 }
 
+/// The low flyers rule came to Phobos after 0.4.0.2: it needs the switch and no
+/// recording.
+#[test]
+fn only_a_match_without_a_recording_hurts_low_flyers_once() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (setting, phobos) in [(PhobosSetting::On, true), (PhobosSetting::Off, false)] {
+        let mut rules = rules_with_phobos("", setting);
+        assert_eq!(rules.blasts_hurt_low_flyers_once(), phobos);
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            rules.set_recording_for_test(Some(RecordingRules::new(client)));
+            assert!(!rules.blasts_hurt_low_flyers_once(), "{phobos} {client:?}");
+        }
+    }
+}
+
 /// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
 /// has neither `AdjacentWallDamage=` nor the wall hooks.
 #[test]

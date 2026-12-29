@@ -36,6 +36,13 @@ impl RuleSet {
             .is_some_and(|recording| recording.client() == client)
     }
 
+    /// Whether a blast that has asked for airborne units leaves out those still
+    /// in a cell's list, so that a unit just taking off is hurt once. Phobos
+    /// has it (hook at `0x00489710`) since after 0.4.0.2.
+    pub fn blasts_hurt_low_flyers_once(&self) -> bool {
+        self.newer_phobos()
+    }
+
     /// Whether a vehicle that is Deactivated (a Robot Tank without its Control
     /// Center) or under EMP gives its turret no new direction, as the clients'
     /// Phobos has it (hook at `0x00736990`). Later Phobos asks for EMP alone.
