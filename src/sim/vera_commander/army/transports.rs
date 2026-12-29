@@ -8,6 +8,41 @@ fn aboard(sim: &Simulation, id: u64, transport: u64) -> bool {
         .is_some_and(|entity| entity.passenger_role().inside_transport_id() == Some(transport))
 }
 
+/// Landing can take several thinks. Hand each combat vehicle to the
+/// existing raid as soon as it appears on the far shore, before service
+/// runs and before the empty transport forgets its passenger IDs.
+pub(in super::super) fn receive_landing(
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState,
+) {
+    // A returning vehicle no longer belongs to the expedition. Do not
+    // discard a fresh warp before the engine moves it to its destination.
+    state.raiders.retain(|&id, _| view.unit(id).is_some_and(|u| {
+        u.kind != Kind::Vehicle || (!u.docked && !u.in_team && u.hp > 0
+            && (!near_base(view, u.cell)
+                || sim.entities().get(id).is_some_and(|e| e.chrono_warp_delay() > 0)))
+    }));
+    let (Some(at), Some(target)) = (state.landing, state.landing_target) else {
+        return;
+    };
+    for trip in &mut state.trips {
+        if trip.leg != Leg::Landing {
+            continue;
+        }
+        trip.passengers.retain(|&id| {
+            let Some(u) = view.unit(id) else { return true };
+            if u.kind != Kind::Vehicle || u.in_team || u.docked || u.hp <= 0
+                || aboard(sim, id, trip.transport) || near_base(view, u.cell)
+                || distance_sq(at, u.cell) > 8 * 8
+                || !fighting_profile(profiles, u).is_some_and(|p| p.hits_ground() && !p.repairs())
+            {
+                return true;
+            }
+            state.raiders.entry(id).or_insert(target);
+            false
+        });
+    }
+}
+
 fn departure(
     tuning: &BrainTuning,
     value: i64,
@@ -1968,7 +2003,7 @@ pub(super) fn air_drops(
         return Vec::new();
     }
     let own = |id: u64| view.unit(id);
-    // Raiders dropped behind enemy lines (from air drops or Chronosphere) go
+    // Raiders from air drops, amphibious landings or the Chronosphere go
     // for their building (C4 commandos plant C4 on CanC4= structures), then
     // the next one near; with none left they rejoin the army.
     let abilities_claimed = module_claims(
@@ -1982,11 +2017,17 @@ pub(super) fn air_drops(
         let Some(unit) = own(id) else {
             continue;
         };
+        if orders.held(id) {
+            state.raiders.insert(id, target);
+            continue;
+        }
         let is_c4 = profiles.get(unit.type_id).is_some_and(|p| p.c4);
         let next = if memory
             .objects
             .get(&target)
-            .is_some_and(|object| object.building)
+            .is_some_and(|object| object.building && (!tuning.next_gen
+                || unit.kind != Kind::Vehicle || sim.zone_grid().is_none()
+                || unit_reaches(sim, profiles, unit, object.cell, 4)))
         {
             Some(target)
         } else {
@@ -2017,7 +2058,9 @@ pub(super) fn air_drops(
             } else if let Some(contact) = view.contact(next) {
                 orders.attack(state, &[unit], contact);
             } else if let Some(last) = memory.objects.get(&next) {
-                orders.attack_move(state, &[unit], last.cell);
+                // A raid's own approach is part of the engagement, even
+                // while the main army is returning to base.
+                orders.during(Duty::Engage, |o| o.attack_move(state, &[unit], last.cell));
             }
             state.raiders.insert(id, next);
         }

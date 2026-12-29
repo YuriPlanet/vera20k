@@ -135,7 +135,7 @@ fn free_repairs_take_priority_in_safety_but_the_nearest_cover_wins_under_fire() 
 }
 
 fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -> bool {
-    home_crew(view, state, m) && !orders.held(m.id)
+    home_crew(view, state, m) && !orders.held(m.id) && orders.available_for(m.id, Duty::Service)
         && matches!(orders.duty_of(state, m.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
 }
 
@@ -366,7 +366,7 @@ pub(super) fn pull_back(
         .army()
         .filter_map(|u| {
             let p = profiles.get(u.type_id)?;
-            if orders.held(u.id) || u.hp >= p.hp
+            if orders.held(u.id) || u.hp >= p.hp || !orders.available_for(u.id, Duty::Service)
                 || p.organic
                 || u.invulnerable
                 || p.airport_bound
@@ -456,7 +456,8 @@ pub(super) fn pull_back(
         let kit = fighting_profile(profiles, unit)?;
         (kit.repairs() && home_mechanic(view, state, orders, unit) && !trips.contains_key(&unit.id)
             && !queue.contains_key(&unit.id)
-            && !orders.held(unit.id) && fire(unit.cell, kit) == 0).then_some((unit, kit))
+            && !orders.held(unit.id) && orders.available_for(unit.id, Duty::Service)
+            && fire(unit.cell, kit) == 0).then_some((unit, kit))
     }).collect();
     // Finish a safe repair in progress. Otherwise every restored hit point
     // can make a different vehicle the most urgent patient next think.
@@ -1102,6 +1103,67 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
     assert_eq!(resting, BTreeSet::from([80, 81]));
     assert_eq!(state.orders[&80].target, depot);
     assert_eq!(state.orders[&81].target, yard);
+    // An amphibious landing and a warp share the same assignment. Even a
+    // critically damaged passenger must not take a bay before its raid ends.
+    {
+        let mut away = huts_view(90, view.own.clone(), vec![]);
+        away.own[2].hp = 25;
+        let mut raid = ArmyState::default();
+        raid.trips.push(Trip {
+            transport: 53, passengers: vec![80, 82], leg: Leg::Landing, frame: 20,
+        });
+        raid.landing = Some((25, 22));
+        raid.landing_target = Some(99);
+        raid.wave.push(80);
+        raid.relief.push(80);
+        raid.repair_queue.insert(80, (depot, 20, (24, 22)));
+        raid.orders.insert(80, LastOrder { kind: ENTER, target: depot, frame: 75 });
+        raid.tasks.insert(80, crate::sim::commander_state::UnitTask {
+            duty: Duty::Service, since: 70, confirmed: 75, resume_wave: None,
+        });
+        receive_landing(&sim, &away, &profiles, &mut raid);
+        assert_eq!(raid.trips[0].passengers, vec![82]);
+        assert_eq!(raid.raiders.get(&80), Some(&99));
+        let mut work = Orders::new(away.owner, 90, 90);
+        work.begin_jobs(&raid, &away);
+        work.reconcile_jobs(&mut raid);
+        assert!(raid.wave.is_empty() && raid.relief.is_empty());
+        assert!(!raid.repair_queue.contains_key(&80));
+        assert!(!raid.orders.contains_key(&80));
+        review(&sim, &rules, &away, &profiles, &mut raid);
+        work.start_tasks(&mut raid, &away, false);
+        let resting = work.during(Duty::Service, |o| {
+            pull_back(&sim, &rules, &away, &profiles, &mut raid, o)
+        });
+        assert!(!resting.contains(&80));
+        assert!(resting.contains(&81));
+        work.protect_patient(80);
+        assert!(!work.available_for(80, Duty::Service));
+        assert!(!work.during(Duty::Service, |o| o.reserve(80, Duty::Engage)));
+        assert!(!work.reserve(80, Duty::Defend));
+        assert!(work.reserve(80, Duty::Engage));
+        assert!(work.reserve(80, Duty::Evade));
+        assert!(!work.reserve(80, Duty::Recall));
+        work.finish_tasks(&mut raid, &mut Vec::new());
+        raid.raiders.clear();
+        receive_landing(&sim, &away, &profiles, &mut raid);
+        let mut work = Orders::new(away.owner, 100, 100);
+        work.begin_jobs(&raid, &away);
+        work.start_tasks(&mut raid, &away, false);
+        assert!(work.reserve(80, Duty::Service));
+        // A home unload never starts a raid.
+        raid.trips[0].passengers.push(80);
+        raid.raiders.insert(80, 99);
+        away.base_center = (22, 21);
+        receive_landing(&sim, &away, &profiles, &mut raid);
+        assert!(raid.raiders.is_empty());
+        // Early ownership is handed to the same final order gate.
+        let mut work = Orders::new(away.owner, 110, 110);
+        work.dedicate(&mut away.own[2], jobs::Job::Recycling);
+        work.start_tasks(&mut raid, &away, false);
+        assert!(!work.reserve(80, Duty::Service));
+        assert!(!work.reserve(80, Duty::Engage));
+    }
     // A local patient can wait for an occupied mobile kit while cash is
     // short. The same wait must not tie up a second patient indefinitely.
     let mut local = huts_view(90, vec![view.own[0].clone(),view.own[2].clone(),

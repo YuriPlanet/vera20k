@@ -3,11 +3,12 @@
 use super::*;
 use crate::sim::commander_state::{Duty, UnitTask};
 use Duty::*;
+use super::jobs::{Job, Jobs};
 
 #[derive(Default)]
 pub(super) struct Schedule {
     active: BTreeMap<u64, UnitTask>,
-    queued: BTreeSet<u64>,
+    jobs: Jobs,
     wave: BTreeSet<u64>,
     launch: Option<u32>,
     frame: u32,
@@ -113,8 +114,46 @@ fn can_interrupt(previous: UnitTask, next: Duty, wave: bool) -> bool {
     }
 }
 
+// Mission ownership survives temporary actions. Only a raid can engage
+// locally while reserved. An emergency dodge does not give up the job.
+fn compatible(jobs: &Jobs, id: u64, duty: Duty) -> bool {
+    match duty {
+        Evade => true,
+        Service => jobs.accepts(id, Job::Service),
+        Engage => jobs.accepts(id, Job::Raid),
+        _ => jobs.owner(id).is_none(),
+    }
+}
+
+// Release stale resources before the queue review counts bays and before
+// an old service order can renew a ticket. Preserve early planner orders.
+pub(super) fn reconcile(jobs: &Jobs, state: &mut ArmyState) {
+    state.repair_queue.retain(|&id, (provider, _, _)| {
+        compatible(jobs, id, Service) && compatible(jobs, *provider, Service)
+    });
+    state.tasks.retain(|&id, t| {
+        if !compatible(jobs, id, Advance) {
+            t.resume_wave = None;
+        }
+        if compatible(jobs, id, t.duty) {
+            return true;
+        }
+        if jobs.owner(id) == Some(Job::Raid) {
+            state.orders.remove(&id);
+        }
+        false
+    });
+    state.wave.retain(|&id| compatible(jobs, id, Advance));
+    state.relief.retain(|&id| compatible(jobs, id, Reinforce));
+}
+
 impl Schedule {
-    pub(super) fn start(state: &mut ArmyState, view: &View, log: bool) -> Self {
+    #[cfg(all(test, tests_sim_commander))]
+    fn start(state: &mut ArmyState, view: &View, log: bool) -> Self {
+        Self::with_jobs(state, view, log, Jobs::default())
+    }
+
+    pub(super) fn with_jobs(state: &mut ArmyState, view: &View, log: bool, mut jobs: Jobs) -> Self {
         state.courses.retain(|&id, plan| {
             view.unit(id).is_some_and(|u| u.hp > 0 && !u.in_team)
                 && view.frame.saturating_sub(plan.progress) < 240
@@ -172,18 +211,20 @@ impl Schedule {
         });
         // A patient at the head of the line already has an approach order
         // instead of a queue ticket. Do not let an early alarm steal it.
-        let mut queued: BTreeSet<_> = state.repair_queue.keys().copied().collect();
+        for &id in state.repair_queue.keys() {
+            jobs.claim(id, Job::Service);
+        }
         for (&id, t) in &active {
             if t.duty == Service && state.orders.get(&id).is_some_and(|o| {
                 matches!(o.kind, ENTER | WITHDRAW)
                     || jet_repair::reserved_bay(o, view.frame).is_some()
             }) {
-                queued.insert(id);
+                jobs.claim(id, Job::Service);
             }
         }
         Self {
             active,
-            queued,
+            jobs,
             wave: state.wave.iter().chain(&state.relief).copied().collect(),
             launch,
             frame: view.frame,
@@ -211,11 +252,15 @@ impl Schedule {
     }
 
     pub(super) fn patient(&self, id: u64) -> bool {
-        self.queued.contains(&id)
+        self.jobs.owner(id) == Some(Job::Service)
     }
 
     pub(super) fn protect_patient(&mut self, id: u64) {
-        self.queued.insert(id);
+        self.jobs.claim(id, Job::Service);
+    }
+
+    pub(super) fn available_for(&self, id: u64, duty: Duty) -> bool {
+        compatible(&self.jobs, id, duty)
     }
 
     pub(super) fn admit(&mut self, id: u64, proposed: Duty, command: &Command) -> bool {
@@ -223,10 +268,15 @@ impl Schedule {
     }
 
     fn assign(&mut self, id: u64, proposed: Duty, command: Option<&Command>) -> bool {
-        let next = self.classify(proposed);
+        // Holding fire in place is a local combat decision. An arbitrary
+        // move to a different objective must still be rejected.
+        let next = match (self.classify(proposed), command) {
+            (Objective, Some(Command::Stop { .. })) if self.jobs.owner(id) == Some(Job::Raid) => Engage,
+            (duty, _) => duty,
+        };
         let old = self.active.get(&id).copied();
         let wave = self.launch.is_some() && self.wave.contains(&id);
-        let accepted = (!self.queued.contains(&id) || matches!(next, Service | Evade))
+        let accepted = self.available_for(id, next)
             && old.is_none_or(|t| can_interrupt(t, next, wave));
         let resume_wave = if temporary(next) {
             old.and_then(|t| t.resume_wave).or(self.launch.filter(|_| wave))

@@ -54,6 +54,7 @@ pub(crate) struct Orders<'a> {
     frame: u32,
     commander_control: bool,
     avoid: Option<StructureAvoidance<'a>>,
+    pub(super) jobs: super::jobs::Jobs,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -73,6 +74,7 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
             firing: BTreeSet::new(),
@@ -81,7 +83,17 @@ impl<'a> Orders<'a> {
     }
 
     pub(crate) fn start_tasks(&mut self, state:&mut ArmyState, view:&super::View, log:bool) {
-        self.schedule=Some(lifecycle::Schedule::start(state,view,log));
+        self.schedule = Some(lifecycle::Schedule::with_jobs(
+            state, view, log, std::mem::take(&mut self.jobs),
+        ));
+    }
+
+    pub(in super::super) fn reconcile_jobs(&self, state: &mut ArmyState) {
+        lifecycle::reconcile(&self.jobs, state);
+    }
+
+    pub(super) fn available_for(&self, id: u64, duty: Duty) -> bool {
+        self.schedule.as_ref().is_none_or(|s| s.available_for(id, duty))
     }
 
     pub(crate) fn finish_tasks(&mut self, state:&mut ArmyState, log:&mut Vec<String>) {

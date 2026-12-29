@@ -36,6 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod island_ore;
 pub(crate) mod evacuation;
 mod transports;
+pub(super) use transports::receive_landing;
 pub(crate) mod tech_rides;
 use transports::{DROP_FAIL_CELLS, DROP_FAIL_FRAMES, air_drops, ferry};
 mod jet_repair;
@@ -77,6 +78,7 @@ pub(super) mod strategy;
 mod objective;
 mod escorts;
 mod lift;
+mod jobs;
 mod orders;
 pub(crate) use orders::Orders;
 pub(crate) mod obstacles;
@@ -2264,6 +2266,7 @@ pub(crate) fn think_keeping(
             // there.
             pool.retain(|unit| {
                 !defenders.iter().any(|defender| defender.id == unit.id)
+                    && orders.available_for(unit.id, Duty::Defend)
                     && (!tuning.next_gen || state.mode == Mode::Retreat
                         || distance_sq(unit.cell, cell) <= 12 * 12
                         || profiles.get(unit.type_id).is_none_or(|p| unit.hp * 5 > p.hp * 3)
@@ -2531,6 +2534,7 @@ pub(crate) fn think_keeping(
         .iter()
         .copied()
         .filter(|unit| !defenders.iter().any(|defender| defender.id == unit.id))
+        .filter(|unit| orders.available_for(unit.id, Duty::Advance))
         .filter(|unit| !air_guard.contains(&unit.id))
         .filter(|unit| Some(unit.id) != state.scout)
         .filter(|unit| {
