@@ -36,6 +36,13 @@ impl RuleSet {
             .is_some_and(|recording| recording.client() == client)
     }
 
+    /// Whether a vehicle that is Deactivated (a Robot Tank without its Control
+    /// Center) or under EMP gives its turret no new direction, as the clients'
+    /// Phobos has it (hook at `0x00736990`). Later Phobos asks for EMP alone.
+    pub fn powerless_turrets_hold(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
     /// Whether a crashing aircraft outside the playable area (`LocalSize=`)
     /// meets its impact at once, as the 9.5.4 client's hook at `0x004CD797`
     /// makes it. [`Self::lands_off_map_fly_wreck`] is the wider `Size=` test.

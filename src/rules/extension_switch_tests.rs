@@ -913,6 +913,22 @@ fn only_a_recording_with_phobos_frees_stuck_vehicles_on_a_timer() {
     }
 }
 
+/// Both clients' Phobos holds the turret of a vehicle without power at
+/// `0x00736990`; without Phobos there is no such hook.
+#[test]
+fn only_a_recording_with_phobos_holds_powerless_turrets() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (setting, phobos) in [(PhobosSetting::On, true), (PhobosSetting::Off, false)] {
+        let mut rules = rules_with_phobos("", setting);
+        assert!(!rules.powerless_turrets_hold());
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            rules.set_recording_for_test(Some(RecordingRules::new(client)));
+            assert_eq!(rules.powerless_turrets_hold(), phobos, "{client:?}");
+        }
+    }
+}
+
 /// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
 /// has neither `AdjacentWallDamage=` nor the wall hooks.
 #[test]

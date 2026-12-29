@@ -116,6 +116,9 @@ pub struct UnitFacingUpdate {
     /// A Wasm module's turret terms (`ext_state::modifiers`): the turret
     /// stays within their limit of the hull.
     pub held: Option<crate::sim::ext_state::modifiers::ModuleTurret>,
+    /// Facing_Update did not run: the turret and its latch keep what they
+    /// have.
+    pub halted: bool,
 }
 
 /// `UnitClass::Facing_Update @ 0x00736990` — verified this session by
@@ -233,6 +236,16 @@ pub(crate) fn facing_update_at_slot(
     let body_facing = entity_store.body_facing_at(slot);
     let attack_target = entity_store.attack_target_at(slot).target();
     let last_fire = Some(entity_store.last_fire_frame_at(slot).frame());
+    if rules.powerless_turrets_hold()
+        && (entity_store.status_at(slot).is_offline()
+            || entity.is_under_emp(entity_store.unit_death_counter_at(slot)))
+    {
+        return UnitFacingUpdate {
+            entity_id: entity.stable_id(),
+            halted: true,
+            ..UnitFacingUpdate::default()
+        };
+    }
     facing_update_with_hot(
         entity,
         initial_latch,
@@ -271,6 +284,7 @@ fn facing_update_with_hot(
         hull_destination: None,
         turret_destination_is_idle_return: false,
         held: entity.module_turret(),
+        halted: false,
     };
     let obj = interner.object_type(entity.type_ref(), rules);
     let has_turret = entity.barrel_facing.is_some();
@@ -449,6 +463,10 @@ fn nav_destination_facing(
     let nav_com = entity.navigation.nav_com()?;
     facing_toward_target(entity, &nav_com.into(), entities, terrain_objects, terrain)
 }
+
+#[cfg(all(test, tests_sim_movement))]
+#[path = "recorded_turret_tests.rs"]
+mod recorded_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod tests {
@@ -632,6 +650,7 @@ mod tests {
             hull_destination: None,
             turret_destination_is_idle_return: false,
             held: None,
+            halted: false,
         };
         let expected = turret_spin_destination(0x4000);
         let reset = |sim: &mut Simulation| {
