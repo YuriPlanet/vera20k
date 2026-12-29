@@ -116,6 +116,29 @@ fn mirage_flash_orders_between_thinks() {
             if f == 4 && react {
                 assert_eq!(sim.fog().by_owner().contains_key(&owner), represented);
                 assert!(sim.houses()[&owner].vera_commander().unwrap().next_think > f);
+                // An engine reaction can beat the command sample. Keep the live
+                // simulation intact and test the fallback with two idle guards.
+                for id in [a, b] {
+                    let automatic = e.attack_target_of(id) == Some(TargetKind::Entity(m));
+                    let manual = groups.iter().flatten().any(|cmd| {
+                        matches!(cmd.payload, Command::Attack { attacker_id, target_id }
+                            if attacker_id == id && target_id == m)
+                    });
+                    assert_ne!(automatic, manual);
+                }
+                let mut idle = sim.clone();
+                for id in [a, b] {
+                    idle.entities_mut_for_test()
+                        .attack_target_mut_for_test(id)
+                        .unwrap()
+                        .set_for_test(None);
+                    idle.entities_mut_for_test()
+                        .mission_mut_for_test(id)
+                        .unwrap()
+                        .set_current_for_test(MissionId::from_known(MissionType::Guard), f);
+                }
+                let sim = idle;
+                let groups = orders(&sim, rules);
                 for rate in [5u8, 10] {
                     let mut lan = sim.clone();
                     let session = lan.session_mut_for_test();
