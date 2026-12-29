@@ -1255,6 +1255,31 @@ pub(in crate::sim::world) fn cruise_process(
     if let Some(error) = host.per_cell_error {
         return Err(error);
     }
+    // The end-of-frame check cannot distinguish arrival from a later
+    // descent. Once the first descent step has run, a lifted vehicle
+    // close enough to the ground must already be back on its cell.
+    #[cfg(debug_assertions)]
+    if entry_state == STATE_DESCEND
+        && state == STATE_DESCEND
+        // A crash can interrupt descent and land on a deck in this
+        // same step. In that case descent has yet to run there.
+        && !host.crash_latched
+        && let Some((unit, hot)) = host.sim.substrate.entities.get_with_hot(stable_id)
+        && unit.lift().swap_active()
+        && hot.status().is_live_on_map(hot.is_alive())
+        && hot.status().cell_marked()
+        && !unit.passenger_role().is_inside_transport()
+        && let Some(((x, y), _)) = crate::sim::movement::foot_mark::foot_mark_cell(
+            &host.sim.substrate.entities,
+            host.sim.map.resolved_terrain.as_ref(),
+            stable_id,
+        )
+    {
+        debug_assert!(
+            host.sim.substrate.occupancy.contains_entity(x, y, stable_id),
+            "descending vehicle {stable_id} missing from ({x}, {y})"
+        );
+    }
     let ended_cruise =
         entry_state == STATE_TRANSLATE && matches!(state, STATE_HOLD | STATE_DESCEND);
     if host.crash_latched
