@@ -41,6 +41,37 @@ pub(super) fn pending<'a>(
     })
 }
 
+/// Only include craft that can actually cross the shore to pick up troops.
+pub(super) fn pending_ferries<'a>(
+    sim: &'a Simulation,
+    view: &'a View,
+    profiles: &'a Profiles,
+) -> impl Iterator<Item = InternedId> + 'a {
+    pending(sim, view).filter(|&id| {
+        profiles.get(id).is_some_and(|p| {
+            p.kind == super::model::Kind::Transport
+                && !p.flies
+                && super::army::tech_rides::crosses(p)
+        })
+    })
+}
+
+pub(super) fn producer_matches(
+    factory: &super::model::Profile,
+    category: crate::map::entities::EntityCategory,
+) -> bool {
+    use crate::map::entities::EntityCategory;
+    use crate::rules::object_type::FactoryType;
+    // exit_naval places a ship directly on the water. A link to a
+    // naval yard can instead mean that the ship is under repair.
+    !factory.naval_factory
+        && matches!(
+            (factory.factory, category),
+            (Some(FactoryType::InfantryType), EntityCategory::Infantry)
+                | (Some(FactoryType::UnitType), EntityCategory::Unit)
+        )
+}
+
 /// Differentiate the factory handoff from an occupied repair bay, a
 /// refinery, a transport or another radio link. No guessed frame timeout.
 pub(super) fn leaving(sim: &Simulation, view: &View, profiles: &Profiles, u: &Own) -> bool {
@@ -58,24 +89,7 @@ pub(super) fn leaving(sim: &Simulation, view: &View, profiles: &Profiles, u: &Ow
     link.and_then(|id| view.unit(id))
         .filter(|b| b.kind.building())
         .and_then(|b| profiles.get(b.type_id))
-        .is_some_and(|factory| {
-            // Naval production places the ship directly on the water
-            // (exit_naval). A link to a naval yard can be a repair.
-            !factory.naval_factory
-                && factory.factory.is_some_and(|f| {
-                    use crate::rules::object_type::FactoryType;
-                    matches!(
-                        (f, u.category),
-                        (
-                            FactoryType::InfantryType,
-                            crate::map::entities::EntityCategory::Infantry
-                        ) | (
-                            FactoryType::UnitType,
-                            crate::map::entities::EntityCategory::Unit
-                        )
-                    )
-                })
-        })
+        .is_some_and(|factory| producer_matches(factory, u.category))
 }
 
 /// Count an unassigned recruit while leaving a producer, but never use

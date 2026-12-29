@@ -1379,9 +1379,13 @@ fn think_with_cache(
         .land
         .as_ref()
         .map_or(state.army.land_reach.unwrap_or(true), army::reach::LandReach::open);
+    // Outstanding orders reduce the shortage but do not give a troop
+    // convoy any usable seats or make an island reachable.
+    let ferries = || supply::pending_ferries(sim, &view, profiles);
+    let ordered_ferries = if tuning.next_gen { ferries().count() as i32 } else { 0 };
     let flank_lift = tuning.next_gen && !tuning.turtle && tuning.multi_tactics && land_reach
         && factories.naval_yards > 0 && state.army.naval_reach == Some(true)
-        && transports == 0 && view.army().filter(|u|matches!(u.kind,model::Kind::Infantry|model::Kind::Vehicle))
+        && transports + ordered_ferries == 0 && view.army().filter(|u|matches!(u.kind,model::Kind::Infantry|model::Kind::Vehicle))
             .take(16).count() >= 16;
     let ferry = !land_reach && factories.naval_yards > 0;
     // Land units at home past two loads of its transports wait for nothing.
@@ -1544,11 +1548,15 @@ fn think_with_cache(
                 army::reaches(sim, r, goal, 0) && army::reaches(sim, r, view.base_center, 4)
             })
     }));
-    let crate_lift = tuning.next_gen && !tuning.turtle && factories.naval_yards > 0
+    let crate_lift = tuning.next_gen && ordered_ferries == 0 && !tuning.turtle && factories.naval_yards > 0
         && money >= 2500 && has_yard && !committed_mcv && !early_mcv
         && transports < tuning.ferry_transports.max(1).saturating_add(1)
         && army::pickups::wants_boat(sim, rules, &view, profiles, &state.army);
-    let need_lift = island && !have_lift && factories.naval_yards > 0
+    let ordered_lift = tuning.next_gen && island_mcv.is_some_and(|mcv| {
+        ferries().any(|id| profiles.get(id).zip(sim.interner().object_type(id, rules))
+            .is_some_and(|(p, craft)| army::island_ore::carries(rules, p, craft, mcv)))
+    });
+    let need_lift = island && !have_lift && !ordered_lift && factories.naval_yards > 0
         && transports < tuning.ferry_transports.max(1);
     let wants_mcv = early_mcv || have_lift
         || (!has_yard && !committed_mcv)
@@ -1660,7 +1668,7 @@ fn think_with_cache(
                 FERRY_LOAD
             };
             let most = tuning.ferry_transports.max(1);
-            ((waiting + 2 * load - 1) / (2 * load)).clamp(most.min(2), most) - transports
+            ((waiting + 2 * load - 1) / (2 * load)).clamp(most.min(2), most) - transports - ordered_ferries
         } else {
             0
         }
