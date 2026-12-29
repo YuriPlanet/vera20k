@@ -1169,7 +1169,8 @@ fn a_module_driven_houses_ares_pilot_guards() {
 
 /// Both CnCNet clients put back the original's code where a vehicle or an
 /// aircraft dies, so Ares releases nobody there and `Crashable=no` does not
-/// spare an aircraft its fall.
+/// spare an aircraft its fall. Who the one crewman is stays Ares's choice, here
+/// by `Crew.TechnicianChance=`.
 #[test]
 fn a_recorded_match_releases_survivors_by_the_original_code() {
     use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
@@ -1234,6 +1235,7 @@ fn a_recorded_match_releases_survivors_by_the_original_code() {
             let by_ares = ares && client.is_none();
             let expected: &[&str] = match (ty, by_ares) {
                 (_, true) => &["TECH", "TECH"],
+                ("HULL", false) if escape == 100 && ares => &["TECH"],
                 ("HULL", false) if escape == 100 => &["CREW"],
                 _ => &[],
             };
@@ -1251,6 +1253,58 @@ fn a_recorded_match_releases_survivors_by_the_original_code() {
                 assert_eq!(falls, !by_ares, "{case}");
             }
         }
+    }
+}
+
+/// Without `Crew.TechnicianChance=` Ares never picks a Technician for a
+/// vehicle, while the original rolls 15% for an armed one (`0x00707D20`).
+#[test]
+fn a_recorded_armed_vehicle_rolls_for_no_technician() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    for (ares, client) in [(false, None), (true, Some(V9_5_3)), (true, Some(V9_5_4))] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let mut technicians = 0;
+        for seed in 0..60 {
+            let (mut sim, mut rules, overlays) =
+                crate::sim::world::entry_test_fixture::fixture_with_rules(
+                    "[Countries]\n0=Americans\n[Sides]\nGDI=Americans\n[Americans]\nSide=GDI\n\
+                     [General]\nAlliedCrew=CREW\nTechnician=TECH\nCrewEscape=100%\n\
+                     [InfantryTypes]\n3=CREW\n4=TECH\n[VehicleTypes]\n0=HULL\n\
+                     [CREW]\nStrength=100\n[TECH]\nStrength=60\n\
+                     [HULL]\nStrength=300\nCrewed=yes\nPrimary=GUN\n\
+                     [GUN]\nDamage=1\nROF=10\nRange=5\nWarhead=ESCAPEWH\n\
+                     [Warheads]\n0=ESCAPEWH\n\
+                     [ESCAPEWH]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+                );
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            sim.scenario_rng = crate::sim::rng::SimRng::new(seed);
+            let owner = sim.interner.intern("Americans");
+            sim.houses
+                .register(HouseState::new(owner, 0, None, true, 0, 10));
+            let id = spawn(&mut sim, &rules, "HULL", "Americans", 16, 15);
+            let before = sim.substrate.entities.keys_sorted();
+            let warhead = sim.interner.intern("ESCAPEWH");
+            let hit = EntityDamageEvent::direct_receiver(
+                id,
+                100_000,
+                0,
+                RAD_NO_ATTACKER,
+                None,
+                warhead,
+                ORDINARY,
+            );
+            sim.commit_noncombat_aoe_hits(&rules, Some(&overlays), &[hit], &mut Default::default());
+            let escaped = new_ids(&sim, &before);
+            assert_eq!(escaped.len(), 1, "{client:?}, seed {seed}");
+            let crewman = sim.substrate.entities.get(escaped[0]).unwrap();
+            technicians += u32::from(sim.interner.resolve(crewman.type_ref()) == "TECH");
+        }
+        assert_eq!(
+            technicians > 0,
+            client.is_none(),
+            "{client:?}: {technicians}"
+        );
     }
 }
 

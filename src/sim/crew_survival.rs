@@ -892,7 +892,22 @@ impl Simulation {
             if !crew_escapes(roll, rules.general.crew_escape) {
                 return;
             }
-            techno_crew_type(&mut self.scenario_rng, rules, side, country_side, armed)
+            // Ares's own GetCrew (hook `0x00707D20`) answers here too. A match
+            // that Ares plays gets here only from a CnCNet recording, whose
+            // client puts back the caller but not that function.
+            match self.houses.get(&owner) {
+                Some(house) if rules.ares() => ares_techno_crew_type(
+                    &mut self.scenario_rng,
+                    &self.session,
+                    rules,
+                    entity,
+                    object,
+                    house,
+                    &self.interner,
+                    &self.substrate.entities,
+                ),
+                _ => techno_crew_type(&mut self.scenario_rng, rules, side, country_side, armed),
+            }
         };
         let Some(crew) = crew else {
             return;
