@@ -655,3 +655,45 @@ fn default_build_refuses_forged_paid_commands_and_saved_selection_state() {
     assert_eq!(before, sim.state_hash());
     assert!(sim.sound_events.is_empty());
 }
+
+/// One trigger's launch can spring another's (Phobos action 506): the outer
+/// one goes on as a trigger's afterwards, and a click after both is a click.
+#[test]
+fn a_nested_trigger_launch_hands_back_to_the_outer_one() {
+    use crate::sim::world::FrameEffects;
+    let mut rules = rules();
+    rules.set_phobos_for_test(true);
+    let mut sim = sim(&rules, true, &[]);
+    let owner = sim.interner.get("Americans").unwrap();
+    let name = rules.super_weapon_order[1].clone();
+    let outer = (
+        owner,
+        sim.interner.get(&rules.super_weapon_order[0]).unwrap(),
+    );
+    let id = sim.interner.get(&name).unwrap();
+    sim.super_weapons.ensure_house_instance(owner, id, 0);
+    for before in [None, Some(outer)] {
+        sim.super_weapons.trigger_launch = before;
+        super::launch_from_trigger(
+            &mut sim,
+            &rules,
+            owner,
+            1,
+            (8, 9),
+            None,
+            &mut FrameEffects::default(),
+        );
+        assert!(
+            sim.sound_events
+                .take_for_test()
+                .iter()
+                .any(|event| matches!(
+                    event,
+                    SimSoundEvent::SuperWeaponLaunchedByTrigger { sw_type, .. } if *sw_type == id
+                )),
+            "{name} launched"
+        );
+        assert_eq!(sim.super_weapons.trigger_launch, before);
+        assert!(!sim.super_weapons.trigger_launches(owner, id));
+    }
+}
