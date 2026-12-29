@@ -1073,3 +1073,62 @@ fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {
         assert_eq!(stacked, !fix);
     }
 }
+
+/// With Phobos on, a veteran of a `FASTER` type flies its sortie at the bonus
+/// speed and still stops on its pad, in contact and reloaded, where a rookie
+/// does.
+#[test]
+fn a_faster_veteran_flies_its_sortie_and_lands_on_its_pad_with_phobos() {
+    use crate::sim::command::Command;
+    let text = RULES
+        .replace("[General]\n", "[General]\nPhobos=yes\nVeteranSpeed=1.2\n")
+        .replace("[ORCA]\n", "[ORCA]\nVeteranAbilities=FASTER\n");
+    let rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+    assert!(rules.phobos());
+    let mut sorties = Vec::new();
+    for rank in [0, 100] {
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let victim = sim
+            .spawn_object("VICTIM", "Russians", 40, 30, 0, &rules)
+            .expect("target");
+        assert!(run_cycle(&mut sim, &rules, orca, airfield).reloaded);
+        let plane = sim
+            .test_parts_mut()
+            .substrate
+            .entities
+            .get_mut(orca)
+            .unwrap();
+        plane.veterancy.set_rank_for_test(rank);
+        let order = Command::Attack {
+            attacker_id: orca,
+            target_id: victim,
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        let mut spent = false;
+        let frames = (0..4000).find(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            let plane = sim.test_parts().substrate.entities.get(orca).unwrap();
+            let height = air_movement::current_fly_height(
+                plane,
+                false,
+                sim.test_parts().map.resolved_terrain.as_ref(),
+            );
+            let rounds = plane.ammo().unwrap().current();
+            spent |= rounds == 0;
+            spent && rounds == 1 && height == 0 && !air_movement::fly_moving(plane)
+        });
+        let plane = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert!(plane.seldom.radio_contacts.contains(airfield));
+        let pad = (
+            plane.position.rx(),
+            plane.position.ry(),
+            plane.position.exact_z_leptons(),
+        );
+        sorties.push((frames.expect("it reloads on its pad"), pad));
+    }
+    assert!(
+        sorties[1].0 < sorties[0].0,
+        "the veteran is back sooner: {sorties:?}"
+    );
+    assert_eq!(sorties[1].1, sorties[0].1, "on the same pad");
+}

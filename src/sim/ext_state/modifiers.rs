@@ -27,9 +27,11 @@
 //!   base 1.0, truncated toward zero): Fly's paid speed each frame
 //!   (`fly_process`), Jumpjet's speed cap and target speeds (`JumpjetSpeed=`,
 //!   `jumpjet_flight`), Rocket's type speed. As on the ground the factor is
-//!   the movement speed; Phobos' own speed effects keep not reaching them.
-//!   Range estimates that read Fly's speed (Hunter Seeker, aircraft release)
-//!   keep the type speed. FireAt's lead asks the target's GetCurrentSpeed.
+//!   the movement speed. With Phobos on, its own speed effects reach Fly's paid
+//!   speed too (`fly_process::paid_fly_speed`, `0x4CDA78`), and with it the
+//!   speed of a bomb released in level flight (`0x415F5C`), which no module
+//!   modifier scales. Hunter Seeker's range estimate keeps the type speed.
+//!   FireAt's lead asks the target's GetCurrentSpeed.
 //! - `ROFMultiplier`: the Phobos `TechnoClass_RearmDelay_ROF` factor
 //!   (`0x006FD0B5`) GetROF multiplies `ROF=` by (`rof::RofQuery::ae_rof`).
 //!   Phobos' `ROFMultiplier.ApplyOnCurrentTimer` is not applied: a modifier

@@ -84,8 +84,9 @@ in its original House, truncation, FASTER and speed-fraction order. Drive/Ship,
 Walk, Hover, movement readiness and target leading already share that getter;
 none multiplies AttachEffect again. The fold retains native ordered x87 state
 until the binary64 store, through the existing deterministic arithmetic owner.
-Current Rust Fly, Jumpjet and Rocket movement does not read this Foot getter.
-Their attached-speed consumer behavior remains unproven by this Drive chain;
+Current Rust Fly, Jumpjet and Rocket movement does not read this Foot getter;
+with Phobos on, Fly applies the same factors itself (`0x4CDA78`). Without it
+their attached-speed consumer behavior remains unproven by this Drive chain;
 that source observation is not evidence that native needs no such support.
 
 [Four native speed histories](../../tools/rules_oracle/ares_attach_speed.json)
