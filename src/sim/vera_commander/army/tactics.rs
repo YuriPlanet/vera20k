@@ -898,6 +898,51 @@ fn in_firing_position(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) 
     )
 }
 
+fn mobile_gun(sim: &Simulation, rules: &RuleSet, unit: &Own, p: &Profile) -> bool {
+    unit.kind == Kind::Vehicle
+        && !unit.deployed
+        && p.speed > 0
+        && escorts::battery(p)
+        && sim.interner().object_type(unit.type_id, rules)
+            .is_some_and(|ty| ty.spawns.is_none())
+}
+
+/// Answer nearby contacts during defense, reinforcement and assembly.
+/// Without a march objective this can fire or withdraw, never chase.
+pub(super) fn cover_local_guns(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    walkers: &[&Own],
+) {
+    let mut local = Vec::new();
+    let mut firing = BTreeMap::new();
+    for &u in walkers {
+        if u.kind != Kind::Vehicle || u.docked || u.deploy_transitioning
+            || orders.held(u.id) || out_with_attack(state, u.id)
+        {
+            continue;
+        }
+        let Some(p) = fighting_profile(profiles, u) else { continue };
+        if !escorts::battery(p) {
+            local.push(u);
+        } else if mobile_gun(sim, rules, u, p)
+            && let Some(task) = ground_guns::direct(
+                sim, rules, view, profiles, state, orders, u, p, None,
+            )
+        {
+            firing.insert(u.id, task);
+            local.push(u);
+        }
+    }
+    if !firing.is_empty() {
+        escorts::advance(sim, view, profiles, state, orders, &local, &firing, view.base_center);
+    }
+}
+
 /// Resolve local shots before committing to a distant objective. An occupied post
 /// can stop the whole local column, so use the selected weapon's actual
 /// firing range before asking the escorts to wait.
@@ -920,7 +965,12 @@ pub(super) fn focus_siege_standoff(
         return assignments;
     }
     for &unit in group {
-        let Some(profile) = profiles.get(unit.type_id) else {
+        let effective = if tuning.next_gen && unit.kind == Kind::Vehicle {
+            fighting_profile(profiles, unit)
+        } else {
+            profiles.get(unit.type_id)
+        };
+        let Some(profile) = effective else {
             continue;
         };
         if profile.siege_range < 8
@@ -931,13 +981,9 @@ pub(super) fn focus_siege_standoff(
             continue;
         }
         let reach = profile.siege_range.saturating_add(2).saturating_pow(2);
-        if tuning.next_gen && unit.kind == Kind::Vehicle
-            && escorts::battery(profile)
-            && sim.interner().object_type(unit.type_id, rules)
-                .is_some_and(|ty| ty.spawns.is_none())
-        {
+        if tuning.next_gen && mobile_gun(sim, rules, unit, profile) {
             if let Some(task) = ground_guns::direct(
-                sim, rules, view, profiles, state, orders, unit, profile,
+                sim, rules, view, profiles, state, orders, unit, profile, Some(state.target_cell),
             ) {
                 assignments.insert(unit.id, task);
             }

@@ -47,6 +47,10 @@ fn step(
     let reach = reach_of(sim, profiles, unit)?;
     let map = sim.zone_grid()?.map_for(reach.zone())?;
     let start = exposure(unit.cell, threats);
+    let ready = sim
+        .entities()
+        .rearm_timer(unit.id)
+        .is_none_or(|timer| timer.remaining(sim.session().binary_frame() as i32) == 0);
     let gap = distance_sq(unit.cell, target);
     let mut best = None;
     for dx in -5i16..=5 {
@@ -64,7 +68,17 @@ fn step(
             let cell = (x, y);
             let risk = exposure(cell, threats);
             let d = distance_sq(cell, target);
-            if (retreat && risk >= start) || (!retreat && (risk != 0 || d >= gap)) {
+            // With equal reach there is no safe firing ring. Permit just
+            // the final step into a duel, never into overlapping fire.
+            let duel = !retreat
+                && ready
+                && risk > 0
+                && d <= range.saturating_pow(2)
+                && threats.iter().all(|t| {
+                    (t.at == target && t.range <= range)
+                        || distance_sq(cell, t.at) > t.range.saturating_pow(2)
+                });
+            if (retreat && risk >= start) || (!retreat && ((!duel && risk != 0) || d >= gap)) {
                 continue;
             }
             if !reach.stands(map, x, y)
@@ -74,7 +88,16 @@ fn step(
                 continue;
             }
             let margin = d.saturating_sub(range.saturating_pow(2)).max(0);
-            let key = (risk, margin, travel, cell);
+            let key = (
+                if !retreat && margin > 0 {
+                    i32::MAX
+                } else {
+                    risk
+                },
+                margin,
+                travel,
+                cell,
+            );
             if best.is_none_or(|old| key < old) {
                 best = Some(key);
             }
@@ -96,17 +119,21 @@ pub(super) fn direct(
     orders: &mut Orders<'_>,
     unit: &Own,
     gun: &Profile,
+    goal: Option<Cell>,
 ) -> Option<tactics::Siege> {
     use tactics::Siege;
     let mut threats = Vec::new();
     let mut incoming = None;
-    let mut shot: Option<((bool, bool, i32, u64), &Seen, FireError, bool)> = None;
+    // A threat wins even when it is a building. Otherwise choose a unit,
+    // then the shortest distance, with the stable ID breaking ties.
+    type Priority = (bool, bool, i32, u64);
+    let mut shot: Option<(Priority, &Seen, FireError, bool)> = None;
     let mut next = None;
     let mut blocked = false;
     let mut covered = false;
     let range = gun.ground_range;
     let near = (range.saturating_add(6)).saturating_pow(2);
-    for e in &view.seen {
+    for e in view.contacts() {
         if e.hp <= 0 {
             continue;
         }
@@ -115,20 +142,43 @@ pub(super) fn direct(
         };
         let d = distance_sq(e.cell, unit.cell);
         let occupied = p.occupy_fire && !e.cargo.is_empty();
-        let their_range = staging::contact_range(e, profiles, true, false)
-            .unwrap_or(0)
-            .clamp(0, 120);
+        let hull = e
+            .cargo
+            .first()
+            .filter(|_| p.gunner)
+            .and_then(|&g| profiles.part(Part::Gunner(e.type_id, g)))
+            .unwrap_or(p);
+        let range_against_us = |profile: &Profile| {
+            if profile.rate_vs(gun) > 0 {
+                profile.ground_range
+            } else {
+                0
+            }
+        };
+        let mut their_range = range_against_us(hull);
+        let mut riders = 0;
+        if p.occupy_fire || p.open_topped {
+            for &rider in &e.cargo {
+                if let Some(profile) = profiles.part(Part::Rider(e.type_id, rider)) {
+                    riders = riders.max(range_against_us(profile));
+                }
+            }
+            their_range = their_range.max(riders);
+        }
         let mut danger = false;
-        if their_range > 0
-            && d <= (their_range + 6).pow(2)
-            && (p.rate_vs(gun) > 0 || !e.cargo.is_empty())
-        {
-            threats.push(Threat {
-                at: e.cell,
-                range: their_range,
-            });
-            danger = d <= their_range.pow(2)
-                && (tactics::in_firing_position(sim, rules, e.id, unit.id) || !e.cargo.is_empty());
+        if their_range > 0 && d <= their_range.saturating_add(6).saturating_pow(2) {
+            let active = !matches!(
+                sim.selected_weapon_fire_error(rules, e.id, TargetKind::Entity(unit.id), true),
+                FireError::Illegal | FireError::Cant | FireError::Cloaked
+            );
+            if active || riders > 0 {
+                threats.push(Threat {
+                    at: e.cell,
+                    range: if active { their_range } else { riders },
+                });
+            }
+            danger = (riders > 0 && d <= riders.saturating_pow(2))
+                || (active && tactics::in_firing_position(sim, rules, e.id, unit.id));
             if danger && incoming.is_none_or(|old| (d, e.cell) < old) {
                 incoming = Some((d, e.cell));
             }
@@ -141,7 +191,7 @@ pub(super) fn direct(
         if !in_position {
             blocked |= occupied && d <= range.saturating_pow(2);
             if d > range.saturating_pow(2)
-                && forward(unit.cell, state.target_cell, e.cell)
+                && goal.is_some_and(|goal| forward(unit.cell, goal, e.cell))
                 && orders.needs_fire(e)
                 && !matches!(
                     err,
@@ -174,8 +224,7 @@ pub(super) fn direct(
     }
     // A ready gun gets the first shot. During rearm, or when the threatening
     // unit cannot be hit, use that time to get behind the screen.
-    if !blocked
-        && let Some((_, at)) = incoming
+    if let Some((_, at)) = incoming
         && shot.is_none_or(|(key, _, err, _)| key.0 || err == FireError::Rearm)
         && let Some(cell) = step(sim, profiles, orders, unit, at, range, &threats, true)
     {
@@ -187,12 +236,12 @@ pub(super) fn direct(
         orders.attack(state, &[unit], enemy);
         tactics::record_siege_damage(sim, profiles, orders, unit, gun, enemy);
         orders.hold(unit.id);
-        return Some(if blocked {
+        return Some(if let Some((_, at)) = incoming {
+            Siege::Screen(at)
+        } else if blocked {
             Siege::Unscreened
         } else if occupied {
             Siege::ClearingGarrison
-        } else if let Some((_, at)) = incoming {
-            Siege::Screen(at)
         } else {
             Siege::Firing
         });
@@ -209,11 +258,11 @@ pub(super) fn direct(
         covered = true;
     }
     if covered {
-        if unit.mission == Some(MissionType::Move)
+        if matches!(unit.mission, Some(MissionType::Move | MissionType::Attack))
             || state
                 .orders
                 .get(&unit.id)
-                .is_some_and(|o| matches!(o.kind, MOVE | ATTACK_MOVE))
+                .is_some_and(|o| matches!(o.kind, MOVE | ATTACK_MOVE | ATTACK))
         {
             orders.push([Command::Stop { entity_id: unit.id }]);
             state.orders.remove(&unit.id);

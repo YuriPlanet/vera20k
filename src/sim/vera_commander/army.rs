@@ -2008,6 +2008,12 @@ pub(crate) fn think_keeping(
         }
     }
 
+    // Cover an immediate contact before a defense or rally order sends
+    // the battery past it. The advancing force has its own screen below.
+    if tuning.next_gen && tuning.multi_tactics && state.mode != Mode::Retreat {
+        tactics::cover_local_guns(sim, rules, view, profiles, state, orders, &walkers);
+    }
+
     // Defenders: the army while it is home; while it is away, the units
     // still home, and the whole army back if a raid is too big.
     let mut defenders: Vec<&Own> = Vec::new();

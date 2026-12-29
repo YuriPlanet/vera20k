@@ -91,7 +91,7 @@ pub(super) fn advance(
     let mut reserve = quota(line);
     let contacts = super::super::view::ContactGrid::new(
         view.contacts()
-            .filter(|e| (e.kind.fights() || e.kind == Kind::Defense)
+            .filter(|e| (e.kind.fights() || e.kind == Kind::Defense || !e.cargo.is_empty())
                 && !e.invulnerable && e.hp > 0),
     );
     for (gun, launcher, moving, pinned) in guns {
@@ -123,7 +123,7 @@ pub(super) fn advance(
                     return None;
                 }
                 let their = profiles.get(e.type_id)?;
-                (their.rate_vs(launcher) > 0).then_some((e, their))
+                (screen == Some(e.cell) || their.rate_vs(launcher) > 0).then_some((e, their))
             })
             .collect();
         threats.sort_unstable_by_key(|(e, _)| {
@@ -162,11 +162,30 @@ pub(super) fn advance(
         } else {
             reserve.min(ready.len()).min((1 + threats.len()).max(2))
         };
+        // A shot from the rear is useful, but it does not protect the gun.
+        // Put one guard on the threatened side before assigning other shots.
+        let in_front = |cell: (u16, u16)| screen.is_some_and(|at| {
+            let dx = i64::from(at.0) - i64::from(gun.cell.0);
+            let dy = i64::from(at.1) - i64::from(gun.cell.1);
+            (i64::from(cell.0) - i64::from(gun.cell.0)) * dx
+                + (i64::from(cell.1) - i64::from(gun.cell.1)) * dy > 0
+                && distance_sq(cell, gun.cell) <= 16
+        });
+        let mut screened = screen.is_none() || ready.iter().any(|(u, _, _)| in_front(u.cell));
         let mut moving_to = BTreeMap::new();
         let mut assigned = 0;
         for (u, p, threat) in ready {
             if assigned == count {
                 break;
+            }
+            if !screened && let Some(cell) = station(sim, profiles, u, gun, screen, true)
+                && in_front(cell)
+            {
+                orders.move_to_exact(state, u, cell);
+                orders.hold(u.id);
+                screened = true;
+                assigned += 1;
+                continue;
             }
             // Earlier escorts and the advancing force share this damage budget.
             let shot = threat.and_then(|(enemy, damage)| {
@@ -189,7 +208,7 @@ pub(super) fn advance(
                         .map(|o| decode_cell_key(o.target));
                     naval_station(sim, u.cell, gun.cell, goal, previous)
                 } else {
-                    station(sim, profiles, u, gun, screen.or(moving.then_some(goal)))
+                    station(sim, profiles, u, gun, screen.or(moving.then_some(goal)), false)
                         .map_or(Station::Hold, Station::Move)
                 };
                 match action {
@@ -265,6 +284,7 @@ fn station(
     escort: &Own,
     gun: &Own,
     goal: Option<(u16, u16)>,
+    exact: bool,
 ) -> Option<(u16, u16)> {
     let reach = if escort.kind == Kind::Naval {
         reach_at(sim, MovementZone::Water, escort.cell)?
@@ -283,7 +303,7 @@ fn station(
     } else {
         reach_cell(sim, reach, near, if goal.is_some() { 2 } else { 1 })?
     };
-    (goal.is_none() || distance_sq(escort.cell, slot) > 4).then_some(slot)
+    (exact || goal.is_none() || distance_sq(escort.cell, slot) > 4).then_some(slot)
 }
 
 enum Station {
