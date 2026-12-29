@@ -11,7 +11,9 @@ fn arena() -> (RuleSet, Simulation, Profiles, InternedId) {
 
 fn scene(phobos: bool) -> (RuleSet, Simulation, Profiles, InternedId) {
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
-        "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
+        "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n5=RIFLE\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
+         [RIFLE]\nSpeed=5\nStrength=125\nArmor=none\nPrimary=Shot\n\
+         [Shot]\nDamage=10\nRange=5\nROF=20\nProjectile=Round\nWarhead=FIELD\n[Round]\nAG=yes\n\
          [WALKER]\nSpeed=5\nStrength=125\nArmor=none\n\
          [SHIELDED]\nSpeed=5\nStrength=125\nImmuneToRadiation=yes\n\
          [OTHER]\nSpeed=5\nStrength=125\nImmuneToRadiation=no\nDeployer=yes\nDeployFire=yes\n\
@@ -278,5 +280,68 @@ fn forecast_matches_live_pulses_before_the_first_hit() {
         if let Some(expected) = expected {
             assert_eq!(hurt, expected, "{kind}");
         }
+    }
+}
+
+#[test]
+fn a_rifleman_only_needs_clean_ground_up_to_firing_range() {
+    let (rules, mut sim, profiles, owner) = arena();
+    let rifle = sim
+        .spawn_object("RIFLE", "Russians", 18, 24, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("WALKER", "Americans", 24, 24, 0, &rules)
+        .unwrap();
+    let attack = Command::Attack {
+        attacker_id: rifle,
+        target_id: target,
+    };
+    let march = Command::AttackMove {
+        entity_id: rifle,
+        target: None,
+        destination: Some(TargetKind::Cell(24, 24)),
+    };
+    sim.entities_mut_for_test()
+        .attack_target_mut_for_test(rifle)
+        .unwrap()
+        .set_for_test(Some(TargetKind::Entity(target)));
+    sim.entities_mut_for_test()
+        .mission_mut_for_test(rifle)
+        .unwrap()
+        .set_current_for_test(
+            crate::sim::mission::MissionId::from_known(MissionType::Attack),
+            0,
+        );
+    sim.entity_mut_for_test(rifle)
+        .unwrap()
+        .navigation
+        .set_nav_com_for_test(Some(NavTargetRef::Object { id: target }));
+    for (center, blocked) in [(24, false), (20, true)] {
+        sim.apply_radiation_detonation_for_test(
+            RadDetonation {
+                rx: center,
+                ry: 24,
+                rad_level: 500,
+                spread: 1,
+                rad_type: None,
+                firing_house: None,
+                invoker: None,
+            },
+            "TEMPERATE",
+            &rules,
+        );
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let response = prepare(&sim, &rules, &profiles, &view, &ArmyState::default(), false);
+        let stops = response
+            .emergency
+            .iter()
+            .any(|e| matches!(e.payload, Command::Stop { entity_id } if entity_id == rifle));
+        assert_eq!(stops, blocked);
+        let field = response.field.unwrap();
+        assert!(!field.hot(rifle, (18, 24)));
+        assert_eq!(field.hot(rifle, (19, 24)), blocked);
+        assert!(field.hot(rifle, (24, 24)));
+        assert_eq!(field.blocks(rifle, &attack), blocked);
+        assert!(field.blocks(rifle, &march));
     }
 }

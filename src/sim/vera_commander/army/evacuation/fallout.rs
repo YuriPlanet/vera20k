@@ -56,6 +56,7 @@ impl<'a> Field<'a> {
         let Some(&(from, range)) = self.walkers.get(&id) else {
             return false;
         };
+        let shot = |to| self.crosses_before_range(id, from, to, range);
         let dst = match *order {
             Command::Move {
                 target_rx,
@@ -85,24 +86,44 @@ impl<'a> Field<'a> {
                 target_rx,
                 target_ry,
                 ..
-            } => Some((target_rx, target_ry))
-                .filter(|&at| distance_sq(from, at) > range.saturating_mul(range)),
+            } => return shot((target_rx, target_ry)),
             Command::AttackMove {
                 target: Some(target),
                 ..
-            } => self
-                .target(target)
-                .filter(|&at| distance_sq(from, at) > range.saturating_mul(range)),
-            Command::Attack { target_id, .. } => self
-                .object(target_id)
-                .filter(|&at| distance_sq(from, at) > range.saturating_mul(range)),
+            } => return self.target(target).is_some_and(shot),
+            Command::Attack { target_id, .. } => return self.object(target_id).is_some_and(shot),
             _ => None,
         };
-        dst.is_some_and(|to| self.crosses(id, from, to))
+        dst.is_some_and(|to| self.crosses_before_range(id, from, to, 0))
     }
 
     pub(super) fn crosses(&self, id: u64, from: Cell, to: Cell) -> bool {
+        // A live attack can still name the victim as its navigation target.
+        // A different waypoint, including a detour, must be safe all the way.
+        let actors = self.sim.entities();
+        let shooting = actors.current_mission(id) == Some(MissionType::Attack)
+            && actors.attack_target_of(id).and_then(|t| self.target(t)) == Some(to);
+        let range = if shooting {
+            self.walkers.get(&id).map_or(0, |&(_, r)| r)
+        } else {
+            0
+        };
+        self.crosses_before_range(id, from, to, range)
+    }
+
+    fn crosses_before_range(&self, id: u64, from: Cell, to: Cell, range: i32) -> bool {
         let steps = isqrt(distance_sq(from, to)).min(LOOK_AHEAD);
-        (1..=steps).any(|n| self.hot(id, toward(from, to, n)))
+        let reach = range.saturating_mul(range);
+        let mut at = from;
+        for n in 1..=steps {
+            if distance_sq(at, to) <= reach {
+                break;
+            }
+            at = toward(from, to, n);
+            if self.hot(id, at) {
+                return true;
+            }
+        }
+        false
     }
 }
