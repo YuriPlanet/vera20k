@@ -356,6 +356,14 @@ impl Simulation {
     /// server; `Ordinary`/classic leaves every legacy behavior untouched.
     pub fn set_spatial_compute_mode(&mut self, mode: ComputeMode, tile_side: u16) -> Result<(), String> {
         if mode == ComputeMode::Ordinary {
+            // Classic can only be selected before the native clock or regional
+            // storage exists. Returning early after tick zero/storage would
+            // leave regional columns installed while reporting Ordinary.
+            if self.session.tick() != 0 || self.session.binary_frame() != 0
+                || self.substrate.entities.regional_storage_enabled()
+            {
+                return Err("classic spatial mode must be selected before the first tick and before regional storage".into());
+            }
             self.session_spatial = None;
             return Ok(());
         }

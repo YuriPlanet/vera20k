@@ -2344,7 +2344,6 @@ mod local_expiry_fallback_tests {
     use super::*;
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
     use crate::sim::arena_fixture::rival_arena;
-    use crate::sim::game_entity_state::GameEntity;
 
     fn rules() -> RuleSet {
         RuleSet::from_ini(&IniFile::from_str(

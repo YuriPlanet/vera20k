@@ -1325,8 +1325,8 @@
         "tests-sim-world-p-s"
       ],
       "fixture": "non-retail native rival_arena: 4 MTNK, seam tile 11, 160 committed frames, 3 seeds; per-session set_spatial_compute_mode; ordinary/serial/parallel with cross-seam combat and movement",
-      "expected": "160 real committed native frames x 3 seeds; identical state hash and canonical entity bytes per frame across ordinary/serial/parallel; cross-owner damage; two region-crossing movers; migration batches>0; serial native store/planner max_threads=1 overlap=0; parallel max_threads>=2 and overlap_phases>0; native planner evidence equal candidates/regions",
-      "negative": "per-session mode ignored, missing regional storage, missing owner migration, serial overlap or frame divergence fails",
+      "expected": "160 real committed native frames x 3 seeds; identical state hash and canonical entity bytes per frame across ordinary/serial/parallel; cross-owner damage; two region-crossing movers; migration batches>0; serial native store/planner max_threads=1 overlap=0; parallel planner/evidence counts recorded (this small timing fixture does not assert parallel overlap; the 2163-frame production retail run separately records actual parallel pose overlap_phases=24 and closed-track actor_overlap_phases=3; deterministic disjoint-owner concurrency is the separate detached RegionEntityOwners latch gate)",
+      "negative": "per-session mode ignored, missing regional storage, missing owner migration, serial overlap or frame divergence fails; this gate is three-way parity evidence only, not full live owner-local Tick acceptance",
       "entry": "cargo test -p vera20k-sim-runtime --lib --features test-support,test-focus,tests-sim-world-p-s sim::world::spatial_serial_partition::tests::spatial_live_regions_three_way_full_frames -- --format=pretty",
       "implemented": true,
       "run_status": "ready",
@@ -1353,7 +1353,7 @@
     },
     {
       "id": "runtime-gate-live-regions-native-concurrent-mutations",
-      "title": "Runtime gate: spatial_live_regions_execute_native_mutations_concurrently",
+      "title": "Detached native EntityStore owner concurrency latch gate (not live Simulation authority)",
       "phase": "runtime",
       "kind": "cargo",
       "full_test_name": [
@@ -1365,8 +1365,8 @@
         "test-focus",
         "tests-sim-world-p-s"
       ],
-      "fixture": "two real native EntityStore owners split from one rival_arena via propose_native_vertical_split(tile 11); execute_disjoint_local_jobs over two disjoint &mut stores with bounded acquisition latch",
-      "expected": "2 real owner stores leased by 2 OS threads; writes=2; cross_region_overlap=true; each store performs a real native visit/stage counter mutation (both changed); serial/worker=1 has no overlap in the three-way retail/serial evidence",
+      "fixture": "detached RegionEntityOwners split from one rival_arena via propose_native_vertical_split(tile 11); execute_disjoint_local_jobs over two disjoint &mut stores with bounded acquisition latch (NOT installed into a live Simulation)",
+      "expected": "two real native EntityStore owners leased by two OS threads; writes=2; cross_region_overlap=true; real native visit/stage counters changed; this proves disjoint native store lease/mutation capability only, not production live master_frame owner-local execution",
       "negative": "foreign/stale owner access refused before write (existing tests); latch timeout fails overlap/thread assertions instead of timing luck; no sleep or synthetic burn",
       "entry": "cargo test -p vera20k-sim-runtime --lib --features test-support,test-focus,tests-sim-world-p-s sim::world::spatial_entity_owners::tests::spatial_live_regions_execute_native_mutations_concurrently -- --format=pretty",
       "implemented": true,
