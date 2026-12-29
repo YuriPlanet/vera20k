@@ -1506,6 +1506,43 @@ fn heal_base_crate_restores_the_owners_buildings() {
     );
 }
 
+/// The clients' Phobos has no `HealBaseNoScatter=`: a healthy unit takes
+/// damage of 0 and scatters, even where a map writes the key.
+#[test]
+fn a_recorded_heal_crate_scatters_a_healthy_unit() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for key in ["", "HealBaseNoScatter=yes\n"] {
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            let text = ARENA_RULES
+                .replace("[CombatDamage]\n", "[CombatDamage]\nPlayerScatter=yes\n")
+                .replace("[General]\n", "[General]\nPhobos=yes\n")
+                .replace(
+                    "[CrateRules]\n",
+                    &format!("[CrateRules]\nFreeMCV=no\n{key}"),
+                );
+            let (mut sim, mut rules, registry, _owner, actor) = arena_from_rules(&text);
+            assert!(rules.phobos());
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_HEAL_BASE as u8);
+            assert!(pickup_crate(
+                &mut sim,
+                &rules,
+                &registry,
+                (21, 22),
+                actor,
+                &mut crate::sim::world::FrameEffects::default()
+            ));
+            let unit = sim.substrate.entities.get(actor).expect("actor");
+            assert_eq!(
+                unit.navigation.nav_com().is_some(),
+                client.is_some(),
+                "{client:?}"
+            );
+        }
+    }
+}
+
 /// Phobos `HealBaseNoScatter=false` (`0x00482C61`): a receiver already at full
 /// health takes zero damage, and stock `ReceiveDamage` scatters it. The default
 /// (`true`) makes that damage negative, which commits as a hit instead.

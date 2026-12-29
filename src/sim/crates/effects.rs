@@ -392,7 +392,7 @@ impl HealBaseWalk {
         Self {
             index: 0,
             warhead: interner.intern(&rules.bridge_warheads.c4_name),
-            no_scatter: rules.phobos() && rules.crate_rules.heal_base_no_scatter.unwrap_or(true),
+            no_scatter: rules.healing_crate_spares_healthy_units(),
         }
     }
 

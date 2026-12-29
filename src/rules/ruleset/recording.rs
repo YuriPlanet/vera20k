@@ -237,6 +237,13 @@ impl RuleSet {
         self.phobos && self.recording.is_some()
     }
 
+    /// Whether a base-healing crate spares units at full health the scatter
+    /// that damage of 0 gives them (`0x00482C61`). The clients' Phobos has no
+    /// `HealBaseNoScatter=`.
+    pub fn healing_crate_spares_healthy_units(&self) -> bool {
+        self.newer_phobos() && self.crate_rules.heal_base_no_scatter.unwrap_or(true)
+    }
+
     /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
     /// all their random numbers from the match, as in the clients' Phobos.
     /// The newer one takes most of them from a copy.
