@@ -282,7 +282,7 @@ pub(crate) fn install_world_presentation(
         settings.superweapon_building_timers(),
         settings.convenience_help(),
     );
-    strings.install_world(assets.csf);
+    strings.install_world(assets.csf, match_state.map_meta.source());
 
     let live = match_state.sim_runtime.runtime().and_then(|runtime| {
         runtime
