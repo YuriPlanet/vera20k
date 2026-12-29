@@ -1375,6 +1375,40 @@ fn powered_kill_spawns_is_inert_without_power_off_key_or_phobos() {
     }
 }
 
+/// The first Hornet up waits for the rest of the wing: the original sends it
+/// to the cell south of its carrier (`0x006B76BE`), Phobos back to the one
+/// north of it, where the launch sent it.
+#[test]
+fn a_waiting_aircraft_holds_north_of_its_carrier_with_phobos() {
+    for (rules, held) in [(make_spawner_rules(), 11), (phobos_spawner_rules(), 9)] {
+        let mut sim = flat_sim();
+        let carrier = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .expect("spawn CARRIER");
+        let target = sim
+            .spawn_object("TARGET", "Yuri", 20, 10, 0, &rules)
+            .expect("spawn TARGET");
+        let mut destinations = Vec::new();
+        for _ in 0..5 {
+            sim.substrate.update_spawn_manager(carrier, |manager| {
+                manager.set_target(Some(TargetKind::Entity(target)));
+                manager.set_update_timer_for_test(CdTimer::default());
+            });
+            spawn_manager_ai(&mut sim, &rules, carrier, &mut FrameEffects::default());
+            let manager = sim.substrate.spawn_manager(carrier).unwrap();
+            let hornet = manager.slots()[0].spawn().unwrap();
+            if manager.slots()[0].state() == SpawnSlotState::InFlight {
+                let hornet = sim.substrate.entities.get(hornet).unwrap();
+                destinations.push(hornet.navigation.nav_com());
+            }
+        }
+        let cell = |ry| Some(NavTargetRef::Cell { rx: 10, ry });
+        assert_eq!(destinations.first(), Some(&cell(9)), "the launch");
+        assert!(destinations.len() > 1);
+        assert_eq!(destinations.last(), Some(&cell(held)), "the wait");
+    }
+}
+
 /// Phobos `SpawnManagerClass_AI_SetDestinationForMissiles` (hook
 /// `0x006B75AC`): a launched missile aims at its target's centre cell instead
 /// of the object, so its impact follows the cell. A Building target keeps the
