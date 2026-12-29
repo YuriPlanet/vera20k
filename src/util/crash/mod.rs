@@ -2386,10 +2386,9 @@ mod tests {
 
         // A previous unclean session whose report.txt is a symlink must not
         // append to the target outside the crash directory.
-        let crashes = dir.join("crashes");
-        fs::create_dir(&crashes).unwrap();
-        let previous = real_run.clone();
-        let previous_id = previous.file_name().unwrap().to_string_lossy().into_owned();
+        let previous_id = "previous-run";
+        let previous = dir.join("crashes").join(previous_id);
+        fs::create_dir_all(&previous).unwrap();
         symlink(&outside_dump, previous.join("minidump.dmp")).unwrap();
         symlink(&outside_report, previous.join("report.txt")).unwrap();
         fs::write(
