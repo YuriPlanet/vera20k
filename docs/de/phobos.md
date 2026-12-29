@@ -108,6 +108,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Placement preview](phobos-placement-preview.md) (Aufbau von Kunstwerken und Rastertransluzenz beim Platzieren)
 - [Benutzerdefinierte Insignien](phobos-custom-insignia.md) (`[InsigniaTypes]`, Formen und Frames pro Typ, Turm-/Passagiervarianten und Zeichnungsversätze)
 - [Sturzanfallschaden](phobos-falling-damage.md) (`FallingDownDamage` für Brückenstürze, mit Land-/Wasservarianten und EMP)
+- Explosionen an Brücken: Flächenschaden und das Schwanken, das er auslöst, treffen im Explosionsradius Einheiten auf und unter einer hohen Brücke. Das Original trifft nur die Seite, auf der das Geschoss explodierte
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` ändert die Munition eines Fahrzeugtyps beim abgeschlossenen Entfalten oder Einfalten)
 - [Fallschirme pro Typ](phobos-drop-pod.md) (`DropPod.*` überschreibt Flug, Landung, Waffe und Aussehen, samt `HitLandOnly`)

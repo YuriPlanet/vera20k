@@ -864,6 +864,43 @@ fn bridge_layer_test_fixture() -> (
     (entities, occupancy, terrain, rules, warhead, interner)
 }
 
+/// Phobos `DamageArea_DamageItemsFix1/2` (0x4896BF, 0x4899B3) replace the
+/// original's one list per blast with the ground list and then the bridge
+/// list of every cell. The radius still decides who is close enough.
+#[test]
+fn phobos_blasts_reach_both_sides_of_a_bridge() {
+    let (mut entities, occupancy, mut terrain, mut rules, mut warhead, mut interner) =
+        bridge_layer_test_fixture();
+    let deck = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
+    for (phobos, spread, impact_z, expected) in [
+        (false, 3.0, 0, vec![1]),
+        (false, 3.0, deck, vec![2]),
+        (true, 3.0, 0, vec![1, 2]),
+        (true, 3.0, deck, vec![1, 2]),
+        (true, 1.0, 0, vec![1]),
+        (true, 1.0, deck, vec![2]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        warhead.cell_spread_f64 = spread;
+        let result = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            &warhead,
+            &rules,
+            &mut interner,
+            "Americans",
+            native_lists(&occupancy, &mut terrain, Some(impact_z)),
+        );
+        assert_eq!(
+            hit_ids(&result.hits),
+            expected,
+            "phobos={phobos} spread={spread} z={impact_z}"
+        );
+    }
+}
+
 fn test_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         ..crate::map::resolved_terrain::test_flat_cell(rx, ry)

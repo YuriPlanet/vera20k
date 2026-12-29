@@ -257,3 +257,67 @@ fn nested_death_bridge_continuation_finishes_before_parent_area_returns() {
         );
     }
 }
+
+/// One bomb against a tank on a high bridge and a tank below it. The original
+/// hurts and rocks one of them; Phobos reaches both.
+#[test]
+fn a_wide_blast_hurts_and_rocks_tanks_on_and_under_a_bridge_with_phobos() {
+    use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
+    use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS as DECK;
+
+    let input = serde_json::json!({
+        "anchor_overlay": 24, "bridge_patch": true, "damage": 100, "destroyable": false,
+        "flags": BRIDGE_FLAG_STRUCTURAL, "impact_z": 0, "level": 0, "no_damage": false,
+        "seed": 1, "strength": 1500,
+    });
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
+         [VehicleTypes]\n0=TANK\n\
+         [TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nPrimary=SHOT\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [SHOT]\nDamage=100\nProjectile=SHELL\nWarhead=WH\n[SHELL]\nArcing=yes\n\
+         [WH]\nCellSpread=3\nPercentAtMax=.5\nRocker=yes\nMaxDebris=0\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    rules.supply_loaded_voxel_for_test("TANK");
+    for (phobos, impact_z, hurt) in [
+        (false, 0, [true, false]),
+        (false, DECK, [false, true]),
+        (true, 0, [true, true]),
+        (true, DECK, [true, true]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut sim = world(&rules, &input);
+        let mut shot = detonation(&mut sim, &input);
+        shot.impact.z = impact_z;
+        // Neither stands on the impact itself, where a blast rocks nothing.
+        let [below, above] = [(10, 21, 0), (11, 20, DECK)].map(|(x, y, z)| {
+            let id = sim
+                .spawn_object("TANK", "Americans", x, y, 0, &rules)
+                .expect("tank");
+            sim.remove_entity_occupancy(id);
+            let (entity, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+            status.set_on_bridge_for_test(z != 0);
+            entity.position.set_z_for_test((z / 104) as u8);
+            entity.position.put_location(DriveCoord { z, ..at });
+            assert!(sim.mark_entity_put(id, crate::sim::world::UninitContext::new(&rules)));
+            id
+        });
+
+        let mut run = world_receiver::ReceiverRun::default();
+        world_receiver::commit_projectiles(&mut sim, &mut run, &[shot], &rules, None);
+        run.finish();
+        let entities = &sim.substrate.entities;
+        let health = |id| entities.get_with_core(id).unwrap().1.health().current();
+        let harmed = [below, above].map(|id| health(id) < 300);
+        let rocked = [below, above].map(|id| entities.rocking(id).is_some());
+        assert_eq!(harmed, hurt, "damage, phobos={phobos} z={impact_z}");
+        assert_eq!(rocked, hurt, "rocking, phobos={phobos} z={impact_z}");
+    }
+}

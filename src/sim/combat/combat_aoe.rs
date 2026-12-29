@@ -543,6 +543,9 @@ pub(crate) struct AoECollector {
     spread_leptons: i64,
     exact_impact: AoEAirImpact,
     native_occupancy: bool,
+    /// Phobos visits every cell's ground list and then its bridge list
+    /// (0x4896BF, 0x4899B3); the original picks one from the impact height.
+    both_lists: bool,
     /// Whether Ares plays in this game, read once at the entry: the cells
     /// walked and the record limit must not change under the collector.
     ares: bool,
@@ -614,6 +617,15 @@ fn retained_overlay(
                 .0,
         )
         .ok(),
+    }
+}
+
+/// The object lists of a spread cell a blast reaches, in visiting order.
+pub(super) fn lists_hit(chosen: ListLayer, both: bool) -> &'static [MovementLayer] {
+    match (chosen, both) {
+        (_, true) => &[MovementLayer::Ground, MovementLayer::Bridge],
+        (ListLayer::Ground, false) => &[MovementLayer::Ground],
+        (ListLayer::Bridge, false) => &[MovementLayer::Bridge],
     }
 }
 
@@ -769,6 +781,7 @@ impl AoECollector {
             spread_leptons,
             exact_impact,
             native_occupancy: native_occupancy.is_some(),
+            both_lists: rules.phobos(),
             ares: rules.ares(),
             collapse_isolated_fences: rules.general.collapse_isolated_fences,
             adjacent_wall_damage: rules.adjacent_wall_damage(),
@@ -852,13 +865,6 @@ impl AoECollector {
         }
     }
 
-    fn selected_layer(&self) -> MovementLayer {
-        match self.result.object_list_layer {
-            ListLayer::Ground => MovementLayer::Ground,
-            ListLayer::Bridge => MovementLayer::Bridge,
-        }
-    }
-
     pub fn capture_cell(
         &mut self,
         cell: &AoESpreadCell,
@@ -877,9 +883,32 @@ impl AoECollector {
         let (rx, ry) = cell
             .real_coord
             .expect("native real cell has its canonical coordinate");
-        let mut terrain_inserted = self.selected_layer() != MovementLayer::Ground;
+        for &layer in lists_hit(self.result.object_list_layer, self.both_lists) {
+            self.capture_list(
+                layer,
+                (rx, ry),
+                cell.center,
+                occupancy,
+                entities,
+                context.terrain,
+                terrain_objects,
+            );
+        }
+    }
+
+    fn capture_list(
+        &mut self,
+        layer: MovementLayer,
+        (rx, ry): (u16, u16),
+        center: bool,
+        occupancy: &OccupancyGrid,
+        entities: &EntityStore,
+        terrain: Option<&ResolvedTerrainGrid>,
+        terrain_objects: Option<TerrainCollectionView<'_>>,
+    ) {
+        let mut terrain_inserted = layer != MovementLayer::Ground;
         if let Some(cell_occ) = occupancy.get(rx, ry) {
-            for occupant in cell_occ.iter_layer(self.selected_layer()) {
+            for occupant in cell_occ.iter_layer(layer) {
                 // TerrainClass was revealed before map technos. Native
                 // AddContent prepends later nonbuildings and appends
                 // Buildings, so the captured Terrain record sits at this
@@ -907,9 +936,9 @@ impl AoECollector {
                     self.impact_ry,
                     rx,
                     ry,
-                    cell.center,
+                    center,
                     self.exact_impact,
-                    context.terrain,
+                    terrain,
                     self.spread_leptons,
                     self.base_damage,
                     self.origin.source_id,

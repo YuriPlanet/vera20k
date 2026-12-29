@@ -102,6 +102,7 @@ lang: zh-CN
 - [Placement preview](phobos-placement-preview.md)（放置时构建艺术品和网格半透明）
 - [自定义军衔](phobos-custom-insignia.md)（`[InsigniaTypes]`、每类型形状与帧、炮塔/载员变体及绘制偏移）
 - [坠落伤害](phobos-falling-damage.md)（桥梁坠落的 `FallingDownDamage`，含陆地/水面及 EMP 变体）
+- 桥梁附近的爆炸：范围伤害及其造成的车体摇晃在爆炸半径内会同时作用于高桥桥面和桥下的单位。原版只作用于弹药爆炸所在的一侧
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)（`Ammo.AddOnDeploy` 在简单部署或收起完成时改变载具类型的弹药）
 - [按类型的空降仓](phobos-drop-pod.md)（`DropPod.*` 覆盖飞行、落地、武器与外观，含 `HitLandOnly`）
