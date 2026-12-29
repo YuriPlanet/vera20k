@@ -262,8 +262,8 @@ Left:
 
 The `hd_art` / `hd_terrain` / `hd_voxel` redraws over the magnified frame are
 gone (pipelines, piece types, colour-match gates, inferred light); the world
-blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
-`hd_switch` stay. Light, Z, palette rows and house ramps follow the 1x
+blitters sample the HD art themselves. The pack, its loading, `HdArtWithPack=`
+and `hd_switch` stay. Light, Z, palette rows and house ramps follow the 1x
 pixel. Voxel units can also use HD silhouettes and shadows.
 
 - **One hook.** `hd_art::bind_hd_twins(device, queue, batch, sprites, tiles,

@@ -69,7 +69,7 @@ lang: zh-CN
 - [色觉滤镜](color-vision-config.md)：`[VERA] ColorVisionMode=` 全视口色盲校正选项。
 - [迷雾隐藏物体](fog-hides-objects.md)：`[VERA] FogHidesObjects=` 客户端选项，在战争迷雾下隐藏视野外的敌方物体并保留原版迷雾外观。
 - [宽屏图片](../en/widescreen.md)：mod 或玩家自备的图片，用于 `[VERA] WideMainMenu=` 菜单、计分页与载入画面。
-- [高清素材](../en/hd-art.md)：`[VERA] HdArt=` 开关、滚轮缩放的战场上叠加 AI 放大素材，以及高清侧边栏（Page Up 切换）。
+- [高清素材](../en/hd-art.md)：`[VERA] HdArtWithPack=` 开关、滚轮缩放的战场上叠加 AI 放大素材，以及高清侧边栏（Page Up 切换）。
 - [Opus 音效与音乐](../en/opus-audio.md)：用 `<name>.opus` 文件替代某个音效、音乐或嘲讽语音播放。
 - [WebM 影片](webm-movies.md)：用 `<name>.webm` 文件（AV1 与 Opus）替代 Bink 影片播放。
 - [游戏结束画面](ini-end-game-screens.md)：判定卡、其主题与计分页自绘。
