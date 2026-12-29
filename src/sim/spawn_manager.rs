@@ -830,6 +830,10 @@ impl SpawnFill for WorldSpawn<'_, '_> {
 }
 
 impl SpawnHost for WorldSpawn<'_, '_> {
+    fn holds_at_launch_cell(&self) -> bool {
+        self.context.rules().phobos()
+    }
+
     fn pool_is_cmisl(&self) -> bool {
         let rules = self.context.rules();
         cmisl_pool(&self.sim.interner, rules, self.manager_ref().spawn_type())
