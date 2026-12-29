@@ -1052,11 +1052,10 @@ fn over_bridge_destination(
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
     coord_cell(location) == coord_cell(destination)
-        && terrain.is_some_and(|grid| {
-            let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(grid);
-            let cell = cells.lookup_world(location.x, location.y);
-            cells.flags(cell) & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL != 0
-        })
+        && crate::sim::cell_rect::get_cellclass_fallback_leptons(terrain, location.x, location.y)
+            .bridge_flags_0x1180()
+            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+            != 0
 }
 
 /// `FlyLocomotionClass::Horizontal_Step @ 0x004CEFB0` toward `coord` (the
