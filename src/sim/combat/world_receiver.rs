@@ -2336,6 +2336,18 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
+            // Only an explicit ice target plants on the sheet. Object shots
+            // keep their carrier, including a tank standing on the ice.
+            if let ProjectileTarget::Cell { rx, ry } = detonation.target
+                && world.plant_ice_charge(
+                    owner,
+                    (rx, ry),
+                    detonation.payload.installed_weapon(),
+                    rules,
+                )
+            {
+                return;
+            }
             // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
             if rules.ares() {
                 ares_ivan_bomb_detonation(

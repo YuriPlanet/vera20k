@@ -1351,6 +1351,12 @@ const HISTORY: &[Writer] = &[
             Fields("HouseClaim", &["by_mod_layer"]),
         ],
     },
+    // Older worlds have no timed charges planted on frozen terrain.
+    Writer {
+        layout: 0xB2CE_B846,
+        after: &[0xEC49_47C1],
+        adds: &[Fields("WorldMap", &["ice_charges"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

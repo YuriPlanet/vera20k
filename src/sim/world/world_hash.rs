@@ -304,6 +304,10 @@ impl Simulation {
                     b"dynamic-terrain-cells-v2".hash(h);
                     self.map.dynamic_terrain_cells.hash_simulation(h);
                     hash_ice_cracks(&self.map.ice_cracks, h);
+                    if !self.map.ice_charges.is_empty() {
+                        b"ice-charges-v1".hash(h);
+                        self.map.ice_charges.hash(h);
+                    }
                     hash_terrain_dent(&self.map.terrain_dent, h);
                 }),
             ),

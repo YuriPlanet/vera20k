@@ -9,6 +9,9 @@
 //!
 //! [`ResolvedTerrainGrid::ice_tiles`]: crate::map::resolved_terrain::ResolvedTerrainGrid::ice_tiles
 
+mod charges;
+pub(super) use charges::IceCharge;
+
 use super::{FrameEffects, SimSoundEvent, Simulation, UninitContext};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::DynamicTerrainCells;
