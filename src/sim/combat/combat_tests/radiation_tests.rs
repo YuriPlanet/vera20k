@@ -622,6 +622,77 @@ fn phobos_type_application_delay_replaces_the_shared_foot_gate() {
     );
 }
 
+/// A dog keeps its object while it plays its death. The original lets it take
+/// its step in the frame radiation kills it (`0x004DA62F`); Phobos ends its
+/// Foot AI there (hook `0x004DA59F`), so it steps again from the next frame,
+/// also when a later dose hurts the dying dog. One that lives through the doses
+/// takes every step.
+#[test]
+fn a_dog_killed_by_radiation_skips_its_step_with_phobos() {
+    let switches = [(false, false), (true, false), (false, true), (true, true)];
+    for ((phobos, split), strength) in switches
+        .into_iter()
+        .flat_map(|switches| [(switches, 1), (switches, 300)])
+    {
+        let mut rules = radiation_rules_with_art(&IniFile::from_str(
+            "[E2]\nSequence=DogSequence\n[DogSequence]\nReady=0,1,1\nWalk=8,6,6\n\
+             Die1=56,90,0\nDie2=56,90,0\n",
+        ));
+        let dog = rules.object_mut_for_test("E2").unwrap();
+        dog.not_human = true;
+        dog.speed = 1;
+        dog.locomotor = crate::rules::locomotor_type::LocomotorKind::Walk;
+        rules.set_phobos_for_test(phobos);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+        sim.separate_turn_streams(split);
+        let dog = sim
+            .spawn_object("E2", "Americans", 16, 16, 0, &rules)
+            .expect("dog spawns");
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Move {
+                entity_id: dog,
+                target_rx: 24,
+                target_ry: 16,
+            },
+            Some(&rules),
+        ));
+        let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
+        let frame = |sim: &mut crate::sim::world::Simulation, frame| {
+            sim.session.set_binary_frame_for_test(frame);
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+        };
+        (1..16).for_each(|now| frame(&mut sim, now));
+        irradiate(&mut sim, &rules, (16, 16), 500, 6);
+        let health = sim.substrate.entities.health_mut_for_test(dog).unwrap();
+        health.set_for_test(strength);
+        let place = |sim: &crate::sim::world::Simulation| {
+            let entity = sim
+                .substrate
+                .entities
+                .get(dog)
+                .expect("still playing its death");
+            crate::sim::movement::ground_pose::position_world_xy(&entity.position)
+        };
+
+        for (dose, next) in [(16, 17), (32, 33)] {
+            let before = place(&sim);
+            frame(&mut sim, dose);
+            let left = sim.substrate.entities.health(dog).unwrap().current();
+            assert!(left < strength, "the dose hurts it");
+            let killed = strength == 1;
+            assert_eq!(left == 0, killed);
+            let hit = place(&sim);
+            let case = format!("phobos {phobos}, split {split}, {strength}, frame {dose}");
+            let held = phobos && killed && dose == 16;
+            assert_eq!(hit == before, held, "{case}: {before:?} {hit:?}");
+            frame(&mut sim, next);
+            assert_ne!(place(&sim), hit, "{case}: the step goes on");
+            (next + 1..32).for_each(|now| frame(&mut sim, now));
+        }
+    }
+}
+
 #[test]
 fn phobos_zero_building_delay_keeps_buildings_immune() {
     let mut rules = phobos_radiation_rules();
