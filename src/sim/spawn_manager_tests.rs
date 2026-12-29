@@ -679,6 +679,52 @@ struct StrafingSortie {
     bombs: BTreeMap<u64, Vec<u32>>,
 }
 
+/// A Carrier at (20, 20) on open ground and a building it can reach at
+/// (34, 20), on a map its aircraft can fly over.
+fn carrier_scene(text: &str) -> (Simulation, RuleSet, u64, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(text))
+        .expect("carrier rules");
+    let mut sim = Simulation::new();
+    // The sortie needs a real Size diamond as well as its LocalSize. The
+    // shared flat fixture's Size width0 admits no cell at native568300 once
+    // a height is supplied; mission-only cruising Hornets can then leave.
+    sim.session.set_map_width_for_test(65);
+    sim.session.set_map_height_for_test(65);
+    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
+        65,
+    ));
+    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
+        theater: "TEMPERATE".into(),
+        fill: "Clear".into(),
+        level: 0,
+        width: 32,
+        height: 32,
+        local_left: 2,
+        local_top: 2,
+        local_width: 28,
+        local_height: 24,
+    });
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    for cell in [(20, 20), (34, 20)] {
+        assert!(
+            map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell),
+            "sortie start {cell:?}"
+        );
+        assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+            (i32::from(cell.0), i32::from(cell.1)),
+            sim.playfield_bounds(),
+            sim.map.resolved_terrain.as_ref(),
+        ));
+    }
+    let carrier = sim
+        .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
+        .expect("spawn CARRIER");
+    let target = sim
+        .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
+        .expect("spawn TARGET");
+    (sim, rules, carrier, target)
+}
+
 /// The sortie with strafing Hornets: `HornetBomb` fires a `NormalBomb` (ROT 1,
 /// not Inviso), ROF 3. `hornet_keys` extends the fixture's HORNET section. The
 /// wing's target is handed to the manager as the Carrier's spawner shot does
@@ -722,46 +768,7 @@ AG=yes
 CurleyShuffle=yes
 ",
         );
-    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text))
-        .expect("strafing carrier rules");
-    let mut sim = Simulation::new();
-    // The sortie needs a real Size diamond as well as its LocalSize. The
-    // shared flat fixture's Size width0 admits no cell at native568300 once
-    // a height is supplied; mission-only cruising Hornets can then leave.
-    sim.session.set_map_width_for_test(65);
-    sim.session.set_map_height_for_test(65);
-    sim.install_resolved_terrain_for_new_map(crate::map::resolved_terrain::test_flat_ground_grid(
-        65,
-    ));
-    sim.install_playfield_from_map_header(&crate::map::map_file::MapHeader {
-        theater: "TEMPERATE".into(),
-        fill: "Clear".into(),
-        level: 0,
-        width: 32,
-        height: 32,
-        local_left: 2,
-        local_top: 2,
-        local_width: 28,
-        local_height: 24,
-    });
-    assert!(sim.rebuild_dynamic_navigation(&rules));
-    for cell in [(20, 20), (34, 20)] {
-        assert!(
-            map_cell_in_bounds(sim.playfield_bounds(), sim.playfield_size_height(), cell),
-            "sortie start {cell:?}"
-        );
-        assert!(crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-            (i32::from(cell.0), i32::from(cell.1)),
-            sim.playfield_bounds(),
-            sim.map.resolved_terrain.as_ref(),
-        ));
-    }
-    let carrier = sim
-        .spawn_object("CARRIER", "Americans", 20, 20, 0, &rules)
-        .expect("spawn CARRIER");
-    let target = sim
-        .spawn_object("TARGET", "Yuri", 34, 20, 0, &rules)
-        .expect("spawn TARGET");
+    let (mut sim, rules, carrier, target) = carrier_scene(&text);
     let wing: Vec<u64> = sim
         .substrate
         .spawn_manager(carrier)
@@ -1187,6 +1194,55 @@ fn ares_own_detach_all_keeps_the_docked_missile() {
     sim.detach_all_pointer_expired(v3, &rules, &mut crate::sim::world::FrameEffects::default());
     assert_eq!(docked(&sim), Some(missile));
     assert!(sim.substrate.entities.is_object_alive(missile));
+}
+
+/// With Phobos on, a Hornet comes down on the deck facing the way its Carrier
+/// does (`AircraftExt::GetLandingDir`); without it, facing `PoseDir=`.
+#[test]
+fn a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos() {
+    const CARRIER_FACING: u16 = 0xA000;
+    for (phobos, landing_dir) in [(false, ""), (true, ""), (true, "LandingDir=32\n")] {
+        let text = spawner_rules_text()
+            .replace(
+                "[General]\n",
+                &format!("[AudioVisual]\nPoseDir=2\n\n[General]\nPhobos={phobos}\n"),
+            )
+            .replace(
+                "Name=Hornet\n",
+                &format!("Name=Hornet\nLandable=yes\nROT=3\n{landing_dir}"),
+            );
+        let (mut sim, rules, carrier, target) = carrier_scene(&text);
+        assert_eq!(rules.phobos(), phobos);
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(carrier)
+            .unwrap()
+            .snap(CARRIER_FACING, 0);
+        sim.substrate.update_spawn_manager(carrier, |manager| {
+            manager.set_target(Some(TargetKind::Entity(target)));
+        });
+        // The nose (Secondary) of the first Hornet home, the frame before the
+        // deck takes it.
+        let mut nose = None;
+        let landed = (0..1500).find_map(|_| {
+            sim.advance_tick(&[], Some(&rules), None, None, 67);
+            let slot = sim.substrate.spawn_manager(carrier).unwrap().slots()[0];
+            if slot.state() == SpawnSlotState::ComingHome {
+                let frame = sim.session.binary_frame();
+                let hornet = sim.substrate.entities.get(slot.spawn().unwrap()).unwrap();
+                nose = hornet
+                    .barrel_facing
+                    .as_ref()
+                    .map(|facing| facing.current(frame));
+            }
+            (slot.state() == SpawnSlotState::Reloading).then_some(nose)
+        });
+        assert_eq!(
+            landed.expect("a Hornet lands back on its Carrier"),
+            Some(if phobos { CARRIER_FACING } else { 0x4000 }),
+            "Phobos={phobos} {landing_dir}"
+        );
+    }
 }
 
 /// A carrier's aircraft deleted with Health left frees its slot when it leaves
