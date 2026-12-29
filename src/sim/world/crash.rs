@@ -461,6 +461,7 @@ impl Simulation {
             &mut self.substrate,
             &mut self.interner,
             &self.map,
+            &mut self.native_unique_ids,
             id,
             rules,
             overlay_registry.is_some(),
@@ -541,6 +542,7 @@ impl Simulation {
                     &mut self.substrate,
                     &mut self.interner,
                     &self.map,
+                    &mut self.native_unique_ids,
                     id,
                     rules,
                     overlay_registry.is_some(),
@@ -735,11 +737,12 @@ fn fire_death_weapon(
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
     map: &WorldMap,
+    native_unique_ids: &mut Option<NativeUniqueIdCursor>,
     id: u64,
     rules: &RuleSet,
     registry: bool,
 ) {
-    if let Some(detonation) = crate::sim::combat::death_weapon_detonation(
+    if let Some(mut detonation) = crate::sim::combat::death_weapon_detonation(
         interner,
         substrate,
         &map.resolved_terrain,
@@ -747,6 +750,12 @@ fn fire_death_weapon(
         rules,
         None,
     ) {
+        if rules.explodes_death_weapon_bullets() {
+            detonation.reason = crate::sim::projectile::ProjectileDetonationReason::ReachedTarget;
+        }
+        if rules.numbers_death_weapon_bullets() {
+            crate::sim::native_identity::next_native_runtime_id(native_unique_ids);
+        }
         substrate
             .call_follow_ups
             .push(CallFollowUp::LogicDetonation {

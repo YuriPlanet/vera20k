@@ -1263,3 +1263,45 @@ fn a_recording_lands_a_fly_wreck_outside_the_playfield_as_its_client_did() {
         .map(|client| frames_to_land(client, true, true).map(|frame| frame <= 2));
     assert_eq!(off_map, [Some(true), None, Some(true)]);
 }
+
+/// A recording counts the bullet of a crashed aircraft's death weapon and,
+/// with Phobos, draws the two numbers of its next cluster.
+#[test]
+fn a_recordings_crash_weapon_counts_its_bullet_and_draws_as_phobos() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::native_identity::NativeUniqueIdCursor;
+    for phobos in [false, true] {
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            let (mut sim, mut rules) = fixture(&serde_json::json!({
+                "type_extra": "DeathWeapon=Boom\n[Boom]\nDamage=150\nWarhead=CrashWH\n\
+                               Projectile=Shell\n[Shell]\nAG=yes\n",
+            }));
+            rules.set_phobos_for_test(phobos);
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(900));
+            let mut drawn = sim.scenario_rng.clone();
+            sim.fly_crash_impact(
+                1,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            let bullets = u32::from(client.is_some());
+            assert_eq!(
+                sim.native_identity_cursor(),
+                Some(900 + bullets),
+                "{phobos} {client:?}"
+            );
+            if phobos && client.is_some() {
+                drawn.next_range_i32_inclusive(0x100, 0x200);
+                drawn.next_u32();
+            }
+            assert_eq!(
+                sim.scenario_rng.logical_state(),
+                drawn.logical_state(),
+                "{phobos} {client:?}"
+            );
+        }
+    }
+}
