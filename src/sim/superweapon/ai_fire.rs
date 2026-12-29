@@ -275,7 +275,7 @@ pub(crate) fn try_fire(
             let gathering = sim.houses.get(&owner).and_then(|h| h.vera_commander()).is_some_and(|c| {
                 use crate::sim::commander_state::{STAGE_MUTATION, MUTATION_TIMEOUT};
                 c.army.orders.values().any(|o| o.kind == STAGE_MUTATION
-                    && sim.session.binary_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT)
+                    && sim.session.battle_frame().saturating_sub(o.frame) < MUTATION_TIMEOUT)
             });
             if sim.computer_inputs.hold_converter(owner,sw_type_id,gathering) {
                 continue;

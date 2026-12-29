@@ -483,11 +483,14 @@ pub(crate) fn manage(
     let ready = eta == 0;
     let ready_for = if ready {
         let since = sim.super_weapons().get(&owner)?.get(&weapon)?.ready_tick();
-        frame.saturating_sub(since.max(0) as u32)
+        sim.session().binary_frame().saturating_sub(since.max(0) as u32)
     } else {
         0
     };
-    let disperse = rival.is_some_and(|e| e <= eta);
+    // Even a small lead can disappear between two commander turns.
+    let think = sim.houses().get(&owner)?.ai_rules(rules).vera_brain_tuning()
+        .map_or(1, |t| t.think_frames.max(1));
+    let disperse = rival.is_some_and(|e| e <= eta.saturating_add(think));
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     // Construction is paid in installments. Use spendable credits for
     // the next recruit, not the full price of every pending structure.
@@ -528,11 +531,16 @@ pub(crate) fn manage(
         .collect();
     let avoid = StructureAvoidance::new(sim, rules, view, profiles);
     let floor = MIN_BATCH.min(area.places.len() * 3);
+    // Damage visits each cell of a foundation, not just the anchor.
+    let clear_foundations = |c: Cell| !rules.general.mutate_explosion || !area.sweep
+        .iter().filter_map(|&(x, y)| Some((c.0.checked_add_signed(x)?, c.1.checked_add_signed(y)?)))
+        .any(|at| avoid.cell_has_ground_structure(at));
     // Moving bystanders can delay a launch but must not move the camp.
     // Replan only after a threat, lost access or a permanent obstruction.
     let usable_site = |c| reach_at(sim, MovementZone::Infantry, c)
         .is_some_and(|zone| reaches(sim, zone, home, 3))
         && !threatened(view, profiles, c)
+        && clear_foundations(c)
         && !view.own.iter().any(|u| u.kind.building() && area.covers(c,u.cell))
         && !view.allies.iter().any(|u| u.category == crate::map::entities::EntityCategory::Structure && area.covers(c,u.cell))
         && open_cells(area, sim, &avoid, c).take(floor.div_ceil(3)).count() * 3 >= floor;
@@ -689,6 +697,7 @@ pub(crate) fn manage(
             })
             .filter(|&(n, c)| {
                 n >= floor
+                    && clear_foundations(c)
                     && safe(view, profiles, area, c)
                     && ground_connected(sim, home, c)
                     && !view.own.iter().any(|u| {
@@ -1266,16 +1275,17 @@ RechargeTime=5
             // A vulnerable ally on the fringe changes only the aim.
             // One at the center vetoes all of the neighboring shots.
             for (cell, cast) in [((18, 18), false), ((23, 18), true)] {
-                let mut v = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
-                v.frame = READY_LIMIT;
+                let mut timed = sim.clone();
+                timed.session_mut_for_test().set_binary_frame_for_test(READY_LIMIT);
+                let mut v = View::read(&timed, &rules, &profiles, owner, false, true).unwrap();
                 v.allies.push(crate::sim::vera_commander::view::AlliedObject {
                     cell,
                     category: crate::map::entities::EntityCategory::Infantry,
                     type_id: sim.interner().get("LINE").unwrap(),
                 });
                 let mut pending = Orders::new(owner, 0, v.frame);
-                manage(&sim, &rules, &mut v, &profiles, &mut state.clone(), &mut pending,
-                    &PlayerBuildRoster::of(&sim, &rules, owner));
+                manage(&timed, &rules, &mut v, &profiles, &mut state.clone(), &mut pending,
+                    &PlayerBuildRoster::of(&timed, &rules, owner));
                 let aim = pending.groups().iter().flatten().find_map(|e| match e.payload {
                     Command::LaunchSuperWeapon { target_rx, target_ry, .. } => Some((target_rx, target_ry)),
                     _ => None,
@@ -1293,9 +1303,12 @@ RechargeTime=5
             assert_eq!(state.orders[&plant].target,cell_key((18,18)));
             assert!(pending.groups().is_empty());
             let mut blocked = state.clone();
-            v.frame += MUTATION_TIMEOUT;
-            manage(&sim,&rules,&mut v,&profiles,&mut blocked,&mut pending,
-                &PlayerBuildRoster::of(&sim,&rules,owner));
+            let mut timed = sim.clone();
+            timed.session_mut_for_test().set_binary_frame_for_test(READY_LIMIT);
+            // The battle clock can lag the native charge clock after loadout.
+            v.frame = READY_LIMIT - 319;
+            manage(&timed,&rules,&mut v,&profiles,&mut blocked,&mut pending,
+                &PlayerBuildRoster::of(&timed,&rules,owner));
             assert!(!blocked.orders.contains_key(&plant));
         }
         let mut guarded = state.clone();
