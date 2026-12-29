@@ -86,6 +86,18 @@ pub struct ReplayMetadata {
     pub vera20k_commit: Option<String>,
 }
 
+impl ReplayMetadata {
+    pub fn current() -> Self {
+        Self {
+            game_version: crate::util::version::GAME_VERSION.to_owned(),
+            vera20k_commit: option_env!("VERA20K_COMMIT")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        }
+    }
+}
+
 /// Rich Rust-only command/hash log used by tests and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayLog {

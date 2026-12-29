@@ -714,13 +714,7 @@ impl MatchDiagnosticsState {
                 map_name: sim.session().map_name().to_owned(),
                 rules_hash: runtime.resources.rules.simulation_config_hash(),
             });
-            log.metadata = Some(crate::sim::replay::ReplayMetadata {
-                game_version: crate::util::version::GAME_VERSION.to_owned(),
-                vera20k_commit: option_env!("VERA20K_COMMIT")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-            });
+            log.metadata = Some(crate::sim::replay::ReplayMetadata::current());
             log
         }))
     }
