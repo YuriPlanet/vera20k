@@ -9,14 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 const INFIGHT: u8 = 22;
 const ASSIST: u8 = 23;
 
-fn shot_spread_sq(
+fn viable_shot(
     sim: &Simulation,
     rules: &RuleSet,
     profiles: &Profiles,
     a: &Own,
     b: &Own,
     pursue: bool,
-) -> Option<i32> {
+) -> Option<crate::sim::commander_bridge::FriendlyShot> {
     if a.id == b.id || b.airborne {
         return None;
     }
@@ -37,10 +37,13 @@ fn shot_spread_sq(
         return None;
     }
     let shot = crate::sim::commander_bridge::friendly_shot(sim, rules, a.id, b.cell, t.armor)?;
+    if shot.damage <= 0 || !shot.covers(sim, b.id) {
+        return None;
+    }
     let d = i64::from(distance_sq(a.cell, b.cell)) * 256 * 256;
     (d >= i64::from(shot.min_range.max(0)).pow(2)
         && (pursue || shot.range < 0 || d <= i64::from(shot.range).pow(2)))
-    .then_some(shot.spread_sq)
+    .then_some(shot)
 }
 
 pub(super) fn resolve(
@@ -120,7 +123,12 @@ pub(super) fn resolve(
             .chain(view.allies.iter().map(|u| u.cell))
             .collect();
         // Local fire support must not pull the army across the map.
-        for actor in &view.own {
+        // Let captives try first. Do not enlist the rest of the base once
+        // the helpers already committed enough damage for a lethal volley.
+        let mut committed = BTreeMap::<u64, i32>::new();
+        for actor in captives.iter().copied().chain(
+            view.own.iter().filter(|u| !links.contains_key(&u.id))
+        ) {
             let captive = links.contains_key(&actor.id);
             if sim
                 .entities()
@@ -129,18 +137,14 @@ pub(super) fn resolve(
                 || actor.docked
                 || actor.deploy_transitioning
                 || orders.held(actor.id)
-                || if captive {
-                    !captives.iter().any(|u| u.id == actor.id)
-                } else {
-                    actor.in_team
-                }
+                || (!captive && actor.in_team)
             {
                 continue;
             }
-            let Some(target) = targets
+            let Some((target, shot)) = targets
                 .iter()
                 .copied()
-                .filter_map(|b| Some((b, shot_spread_sq(sim, rules, profiles, actor, b, captive)?)))
+                .filter_map(|b| Some((b, viable_shot(sim, rules, profiles, actor, b, captive)?)))
                 // Remember viable pairs through temporary shields or a
                 // friendly crossing the target cell, even if fire pauses.
                 .inspect(|(b, _)| {
@@ -149,7 +153,8 @@ pub(super) fn resolve(
                     }
                     active.insert(b.id);
                 })
-                .filter(|&(b, spread)| {
+                .filter(|(b, shot)| {
+                    let spread = shot.spread_sq;
                     !occupied.contains(&b.cell)
                         && !b.invulnerable
                         && (spread == 0
@@ -157,11 +162,13 @@ pub(super) fn resolve(
                                 .iter()
                                 .any(|&cell| distance_sq(cell, b.cell) <= spread))
                 })
-                .map(|(b, _)| b)
-                .min_by_key(|b| (distance_sq(actor.cell, b.cell), b.id))
+                .filter(|(b, _)| captive || committed.get(&b.id).copied().unwrap_or(0) < b.hp)
+                .min_by_key(|(b, _)| (distance_sq(actor.cell, b.cell), b.id))
             else {
                 continue;
             };
+            let damage = committed.entry(target.id).or_default();
+            *damage = damage.saturating_add(shot.damage);
             if sim.entities().attack_target_of(actor.id)
                 != Some(TargetKind::Cell(target.cell.0, target.cell.1))
             {
@@ -189,6 +196,17 @@ pub(super) fn resolve(
                     },
                 );
             }
+        }
+    }
+    // A damaged captive may scatter between cells. Keep the link for a
+    // brief retry without firing or renewing its last viable shot. A unit
+    // that remains outside the blast then returns to normal disposal.
+    for target in targets {
+        if state.orders.get(&target.id).is_some_and(|o| {
+            o.kind == INFIGHT && o.target == links[&target.id]
+                && view.frame.saturating_sub(o.frame) < 90
+        }) {
+            active.insert(target.id);
         }
     }
     // A kill or a broken control link can leave a forced attack firing

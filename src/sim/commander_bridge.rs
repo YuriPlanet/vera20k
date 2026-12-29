@@ -1677,8 +1677,28 @@ pub struct FriendlyShot {
     pub raw: i32,
     pub damage: i32,
     pub spread_sq: i32,
+    spread_leptons: i64,
     pub min_range: i32,
     pub range: i32,
+}
+
+impl FriendlyShot {
+    /// Forced fire aims at the cell, not the object. Use the same impact
+    /// coordinates and distance cutoff as the ground damage receiver.
+    pub fn covers(&self, sim: &Simulation, id: u64) -> bool {
+        let Some((unit, status)) = sim.entities().get_with_status(id) else {
+            return false;
+        };
+        let terrain = sim.map.resolved_terrain.as_ref();
+        let aim = crate::sim::projectile::cell_target_coord(
+            terrain, unit.position.rx(), unit.position.ry(),
+        );
+        let at = crate::sim::movement::ground_pose::object_location(unit, status.on_bridge(), terrain);
+        let distance = crate::util::native_x87::distance_3d_leptons(
+            [aim.x, aim.y, aim.z], [at.x, at.y, at.z],
+        );
+        i64::from(distance) <= self.spread_leptons
+    }
 }
 
 /// Use the actual weapon selected for the ground cell. A secondary
@@ -1732,6 +1752,7 @@ pub fn friendly_shot(
         sonic: wh.sonic,
         raw: w.damage,
         damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
+        spread_leptons: crate::sim::combat::cell_spread::splash_threshold_leptons(wh.cell_spread_f64),
         spread_sq: { let radius=wh.cell_spread_f64.max(0.0); (radius*radius).floor() as i32 },
         min_range: w.minimum_range_leptons,
         range: w.range_leptons,

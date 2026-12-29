@@ -643,6 +643,58 @@ fn check_overload(need_help: bool) {
 }
 
 #[test]
+fn overload_skips_unreachable_subcells_and_releases_captives_for_recycling() {
+    use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
+    use crate::sim::vera_commander::army::{Orders, salvage};
+    let mut rules = rules();
+    rules.mind_control.overload_count = vec![1, 2];
+    rules.mind_control.overload_damage = vec![0, 5];
+    let mut a = arena(&rules, AiProfile::Adaptive);
+    let mut manager = CaptureManagerState::constructed(1, true);
+    let mut victims = Vec::new();
+    for x in [11, 13] {
+        let id = a.sim.spawn_object("Guard", "Russians", x, 24, 0, &rules).unwrap();
+        crate::sim::commander_bridge::fixtures::put_world_xy(
+            a.sim.entities_mut_for_test().get_mut(id).unwrap(),
+            [i32::from(x) * 256 + 64, 24 * 256 + 128],
+        );
+        victims.push(id);
+        manager.enlist(ControlNode::new(
+            id, a.sim.interner().get("Americans").unwrap(), Default::default(),
+        ));
+    }
+    a.sim.entities_mut_for_test().get_mut(a.infantry).unwrap()
+        .install_capture_manager(Box::new(manager));
+    let mut state = Default::default();
+    for (frame, spread) in [(0, 0.0), (30, 0.5), (60, 0.0), (120, 0.0)] {
+        rules.warhead_mut("AP").unwrap().cell_spread_f64 = spread;
+        let profiles = Profiles::new(a.sim.interner(), &rules);
+        let mut v = View::read(&a.sim, &rules, &profiles, a.owner, false, false).unwrap();
+        v.frame = frame;
+        let mut orders = Orders::new(a.owner, 0, frame);
+        salvage::plan(&a.sim, &rules, &mut v, &profiles, &mut state, &mut orders);
+        let commands = orders.into_groups();
+        let attacks = commands.iter().flatten().filter(|e|
+            matches!(e.payload, Command::ForceAttackCell { .. })).count();
+        if spread > 0.0 {
+            assert!(attacks >= 2);
+        } else {
+            assert_eq!(attacks, 0);
+            if frame == 60 {
+                assert!(commands.iter().flatten().all(|e|
+                    !matches!(e.payload, Command::MegaMission { mission: MissionType::Eaten, .. })));
+                continue;
+            }
+            for id in &victims {
+                assert!(commands.iter().flatten().any(|e|
+                    matches!(e.payload, Command::MegaMission { entity_id, mission: MissionType::Eaten, .. } if entity_id == *id)),
+                    "missing recycling order for {id}: {commands:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn overload_remembers_a_pair_through_a_shield_below_the_threshold() {
     use crate::sim::capture_manager::{CaptureManagerState, ControlNode};
     use crate::sim::vera_commander::army::{Orders, salvage};
