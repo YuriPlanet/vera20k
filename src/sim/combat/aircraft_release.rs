@@ -420,6 +420,7 @@ pub(super) fn visit(
                             &world.interner,
                             &world.terrain_objects,
                             &world.houses,
+                            world.session.rule_policy(),
                             &world.map.resolved_terrain,
                             id,
                             target,

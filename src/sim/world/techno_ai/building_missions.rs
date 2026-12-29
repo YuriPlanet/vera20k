@@ -1060,7 +1060,7 @@ fn clear_factory_exit_bib(
         cell,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         None,
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
@@ -1124,7 +1124,7 @@ pub(crate) fn scatter_exit_bib_neighbour(
         neighbour,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         Some(centre),
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     true
