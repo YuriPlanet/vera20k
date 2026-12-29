@@ -916,6 +916,7 @@ impl GpuContext {
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub fn acquire_modal_frame(&self, modal: &mut ModalSurface) -> Result<Option<GpuFrame>> {
+        let _acquire = crate::util::observability::enter_acquire();
         self.handoff.waiter().wait();
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
