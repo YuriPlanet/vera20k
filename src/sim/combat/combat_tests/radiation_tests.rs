@@ -726,13 +726,15 @@ fn phobos_detonate_warhead_with_zero_cell_spread_still_hits_the_target() {
     );
 }
 
-#[test]
-fn deployed_desolator_self_irradiates_and_refires_below_third() {
+/// Deploys a Desolator, lets its field fade below a third of `RadLevel`, and
+/// returns the field's level after the shot that follows.
+fn deployed_desolator_refire_level(phobos: bool) -> i32 {
     let art = IniFile::from_str(
         "[DESO]\nSequence=DesoFixture\n[DesoFixture]\nDeployed=100,1,0\nDeployedFire=100,3,0\n",
     );
     let mut rules = radiation_rules_with_art(&art);
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    rules.set_phobos_for_test(phobos);
     let mut sim = crate::sim::world::Simulation::new();
     // Infantry AreaFire compares actual Cell identities. Supply the map that
     // owns both the firer's ObjectGetCell result and its self-target Cell.
@@ -821,7 +823,25 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     let events = guard_visit(&mut sim, 341);
     assert_eq!(events.len(), 1, "gate reopens below one third");
     let site = sim.radiation.site_at((10, 10)).expect("merged site");
-    assert!(site.level() > 500, "re-detonation merged effective + added");
+    assert_eq!(sim.radiation.sites_at((10, 10)).count(), 1);
+    site.level()
+}
+
+#[test]
+fn deployed_desolator_self_irradiates_and_refires_below_third() {
+    assert!(
+        deployed_desolator_refire_level(false) > 500,
+        "re-detonation merged effective + added"
+    );
+}
+
+#[test]
+fn deployed_desolator_refire_restores_a_faded_phobos_field() {
+    assert_eq!(
+        deployed_desolator_refire_level(true),
+        500,
+        "the refire tops the faded field up to RadLevelMax"
+    );
 }
 
 #[test]
