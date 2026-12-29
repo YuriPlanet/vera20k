@@ -3417,6 +3417,7 @@ mod bot_seat_tests {
                 watch: None,
                 bots,
                 ai_recorder: None,
+                f7: None,
             };
             let (_, frames) = run_frames(&mut bench, FRAMES, 0, 0, false);
             frames.expect("the frames");

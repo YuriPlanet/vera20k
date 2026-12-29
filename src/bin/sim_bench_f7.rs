@@ -11,15 +11,20 @@
 //! harvesting/unload latches, running native factories, live structures and live
 //! projectiles. Dead, limbo, static and synthetic rows are never counted.
 //!
-//! `bench.py` enforces a closed frame/metadata schema and requires
-//! `active_units == meaningful_active` and `meaningful_active <= logic_visited <=
-//! `active_units`. A unit is therefore counted in `active_units`, `eligible`,
-//! `logic_visited` and `meaningful_active` only when it was actually in the
-//! native Logic order during the measured window and performed meaningful native
-//! work (movement, attack/fire, or harvest/unload). Per-frame raw activity
-//! samples and the native state hashes are written to the separate `--bench-raw`
-//! and `--bench-state` sidecars because the strict profile schema has no fields
-//! for them.
+//! `bench.py` enforces a closed frame/metadata schema. Window activity is a
+//! **peak per-frame concurrency** summary (not a union of distinct ids):
+//! `eligible` is the peak count of live on-map mobile units with a locomotor,
+//! `logic_visited` the peak count of those actually in the native Logic order,
+//! and `meaningful_active == active_units` the peak count that performed
+//! actual native movement, attack/fire or harvest work in that frame. Thus
+//! `meaningful_active <= logic_visited <= eligible`, with `eligible` and
+//! `logic_visited` independent of the headline `active_units`. `moving`,
+//! `attacking` and `mining` are peak per-frame simultaneously active mobile
+//! unit counts; `producing` is the peak number of running native factories
+//! (factory holders, not mobile units). Window-distinct action ids are kept
+//! only as an explicit `activity_detail` diagnostic. Per-frame raw activity
+//! samples, the native state hashes and SHA-256 bindings to the emitted profile
+//! files are written to the separate `--bench-raw` and `--bench-state` sidecars.
 //!
 //! The driver (`tools/spatial_federation/f7_bench.py`) supplies build, hardware,
 //! map, rules and command provenance in the `--bench-meta` JSON object. This
@@ -152,8 +157,9 @@ impl PosKey {
     }
 }
 
-/// Schema-visible window activity. `active_units == meaningful_active ==
-/// `logic_visited` by construction; see the module documentation.
+/// Schema-visible peak per-frame window activity. `active_units ==
+/// `meaningful_active` (peak meaningful units); `logic_visited` and `eligible`
+/// are independent peaks with `meaningful_active <= logic_visited <= eligible`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct MeasuredActivity {
     active_units: u64,
@@ -199,23 +205,16 @@ impl MeasuredActivity {
                 self.active_units, self.meaningful_active
             ));
         }
-        if self.meaningful_active > self.logic_visited || self.logic_visited > self.active_units {
+        if self.meaningful_active > self.logic_visited || self.logic_visited > self.eligible {
             return Err(format!(
-                "measured activity invariant failed: meaningful {} logic_visited {} active {}",
-                self.meaningful_active, self.logic_visited, self.active_units
-            ));
-        }
-        if self.eligible > self.active_units {
-            return Err(format!(
-                "measured activity invariant failed: eligible {} > active_units {}",
-                self.eligible, self.active_units
+                "measured activity invariant failed: meaningful {} logic_visited {} eligible {}",
+                self.meaningful_active, self.logic_visited, self.eligible
             ));
         }
         for (name, value) in [
             ("moving", self.moving),
             ("attacking", self.attacking),
             ("mining", self.mining),
-            ("producing", self.producing),
         ] {
             if value > self.active_units {
                 return Err(format!(
@@ -236,14 +235,17 @@ struct ActivityDetail {
     frames: u64,
     max_live_mobile: u64,
     max_visited_mobile: u64,
+    max_meaningful_now: u64,
     max_moving_now: u64,
     max_attack_target: u64,
+    max_attacking_now: u64,
     max_mining_now: u64,
     max_producing_now: u64,
     max_structures: u64,
     max_projectiles: u64,
     max_sleeping: u64,
     max_live_entities: u64,
+    window_distinct_action_ids: u64,
     total_live_mobile_samples: u64,
     total_visited_mobile_samples: u64,
     fired_events: u64,
@@ -258,14 +260,17 @@ impl ActivityDetail {
             "window_frames": self.frames,
             "max_live_mobile": self.max_live_mobile,
             "max_logical_mobile": self.max_visited_mobile,
+            "max_meaningful_now": self.max_meaningful_now,
             "max_moving_now": self.max_moving_now,
             "max_attack_target_now": self.max_attack_target,
+            "max_attacking_now": self.max_attacking_now,
             "max_mining_now": self.max_mining_now,
             "max_producing_now": self.max_producing_now,
             "max_structures_now": self.max_structures,
             "max_projectiles_now": self.max_projectiles,
             "max_sleeping_now": self.max_sleeping,
             "max_live_entities": self.max_live_entities,
+            "window_distinct_action_ids": self.window_distinct_action_ids,
             "mean_live_mobile": if self.frames == 0 { 0.0 } else { self.total_live_mobile_samples as f64 / self.frames as f64 },
             "mean_logical_mobile": if self.frames == 0 { 0.0 } else { self.total_visited_mobile_samples as f64 / self.frames as f64 },
             "fired_events": self.fired_events,
@@ -276,6 +281,7 @@ impl ActivityDetail {
     }
 }
 
+#[derive(Clone)]
 struct ProfileFrame {
     frame: u64,
     wall_start_ns: u64,
@@ -283,10 +289,12 @@ struct ProfileFrame {
     phase_ns: [u64; PHASE_COUNT],
     cpu_percent: f64,
     rss_bytes: u64,
+    correctness_ok: bool,
 }
 
 struct RawFrame {
     tick: u64,
+    correctness_ok: bool,
     wall_ns: u64,
     phase_sum_ns: u64,
     cpu_percent: f64,
@@ -557,8 +565,17 @@ impl F7Emitter {
                 "tick {frame_index}: native phase sum {phase_sum} ns exceeds measured tick wall {wall_ns} ns"
             ));
         }
-        let wall_start_ns = wall_start_measured.max(self.prev_end_ns);
+        let prev_end_before = self.prev_end_ns;
+        let wall_start_ns = wall_start_measured.max(prev_end_before);
         self.prev_end_ns = wall_start_ns.saturating_add(wall_ns);
+        let correctness_ok = output.tick.frame_committed
+            && output.tick.tick == expected_tick
+            && runtime.simulation.frame_profile().frames() == profile_frames_before + 1
+            && phase_sum <= wall_ns as u128
+            && wall_ns > 0
+            && rss_bytes > 0
+            && cpu_percent.is_finite()
+            && wall_start_measured >= prev_end_before;
         self.frames.push(ProfileFrame {
             frame: output.tick.tick,
             wall_start_ns,
@@ -566,8 +583,9 @@ impl F7Emitter {
             phase_ns,
             cpu_percent,
             rss_bytes,
+            correctness_ok,
         });
-        self.observe_activity(&runtime.simulation, &output)?;
+        self.observe_activity(&runtime.simulation, &output, correctness_ok)?;
         Ok(checksum)
     }
 
@@ -575,6 +593,7 @@ impl F7Emitter {
         &mut self,
         simulation: &Simulation,
         output: &SimFrameOutput,
+        correctness_ok: bool,
     ) -> Result<(), String> {
         let next_id = simulation.next_stable_object_id();
         if next_id > 16_777_216 {
@@ -720,14 +739,17 @@ impl F7Emitter {
         detail.total_visited_mobile_samples += visited_mobile;
         detail.max_live_mobile = detail.max_live_mobile.max(live_mobile);
         detail.max_visited_mobile = detail.max_visited_mobile.max(visited_mobile);
+        detail.max_meaningful_now = detail.max_meaningful_now.max(meaningful_now);
         detail.max_moving_now = detail.max_moving_now.max(moving_now);
         detail.max_attack_target = detail.max_attack_target.max(attacking_now);
+        detail.max_attacking_now = detail.max_attacking_now.max(attacking_now);
         detail.max_mining_now = detail.max_mining_now.max(mining_now);
         detail.max_producing_now = detail.max_producing_now.max(producing_now);
         detail.max_structures = detail.max_structures.max(structures_now);
         detail.max_projectiles = detail.max_projectiles.max(projectiles_now);
         detail.max_sleeping = detail.max_sleeping.max(sleeping_now);
         detail.max_live_entities = detail.max_live_entities.max(live_entities);
+        detail.window_distinct_action_ids = self.active_ids.len() as u64;
         detail.fired_events += fired_events;
 
         let phase_sum: u64 = self
@@ -737,6 +759,7 @@ impl F7Emitter {
         let last_frame = self.frames.last().ok_or("missing profile frame")?;
         self.raw_frames.push(RawFrame {
             tick: output.tick.tick,
+            correctness_ok,
             wall_ns: last_frame.native_tick_wall_ns,
             phase_sum_ns: phase_sum,
             cpu_percent: last_frame.cpu_percent,
@@ -765,26 +788,17 @@ impl F7Emitter {
     }
 
     fn measured_activity(&self) -> MeasuredActivity {
-        let mut moving = 0u64;
-        let mut attacking = 0u64;
-        let mut mining = 0u64;
-        for &id in &self.active_ids {
-            if let Some(flags) = self.window_flags.get(id as usize) {
-                moving += u64::from(flags & MOVED != 0);
-                attacking += u64::from(flags & ATTACKED != 0);
-                mining += u64::from(flags & MINING != 0);
-            }
-        }
-        let active = self.active_ids.len() as u64;
+        // Peak per-frame concurrency, never the window-distinct union.
+        let active = self.detail.max_meaningful_now;
         MeasuredActivity {
             active_units: active,
-            eligible: active,
-            logic_visited: active,
+            eligible: self.detail.max_live_mobile,
+            logic_visited: self.detail.max_visited_mobile,
             meaningful_active: active,
-            moving,
-            attacking,
-            mining,
-            producing: self.detail.producing_holders.len() as u64,
+            moving: self.detail.max_moving_now,
+            attacking: self.detail.max_attacking_now,
+            mining: self.detail.max_mining_now,
+            producing: self.detail.max_producing_now,
             structures: self.detail.max_structures,
             projectiles: self.detail.max_projectiles,
         }
@@ -825,6 +839,12 @@ impl F7Emitter {
             if frame.native_tick_wall_ns == 0 || frame.rss_bytes == 0 {
                 return Err(format!("F7 frame {} has invalid timing or RSS", frame.frame));
             }
+            if !frame.correctness_ok {
+                return Err(format!(
+                    "F7 frame {} failed native correctness checks; refusing to emit profile",
+                    frame.frame
+                ));
+            }
         }
         let activity = self.measured_activity();
         activity.validate()?;
@@ -855,6 +875,8 @@ impl F7Emitter {
             workload.insert("activity".into(), activity.to_json());
         }
 
+        let mut profile_sha256 = None;
+        let mut csv_sha256 = None;
         if self.jsonl.is_some() || self.csv.is_some() {
             let meta = self
                 .meta
@@ -862,23 +884,35 @@ impl F7Emitter {
                 .ok_or("profile output requires --bench-meta")?;
             if let Some(path) = &self.jsonl {
                 write_fresh(path, |writer| write_jsonl_profile(writer, meta, &self.frames))?;
+                let bytes = std::fs::read(path)
+                    .map_err(|error| format!("reading emitted profile {}: {error}", path.display()))?;
+                profile_sha256 = Some(vera20k_core::util::sha256::sha256_hex(&bytes));
             }
             if let Some(path) = &self.csv {
                 write_fresh(path, |writer| write_csv_profile(writer, meta, &self.frames))?;
+                let bytes = std::fs::read(path)
+                    .map_err(|error| format!("reading emitted CSV {}: {error}", path.display()))?;
+                csv_sha256 = Some(vera20k_core::util::sha256::sha256_hex(&bytes));
             }
         }
+        let correctness_ok = self.frames.iter().all(|frame| frame.correctness_ok);
         if let Some(path) = &self.raw {
             let summary = json!({
                 "record": "summary",
                 "mode": self.mode.schema_label(),
                 "profile_id": self.profile_id,
                 "committed_frames": self.frames.len(),
+                "raw_frames": self.raw_frames.len(),
                 "warmup_committed_frames": self.warmup,
                 "ticks": self.next_tick_index,
                 "start_state_hash": start_hash,
                 "final_state_hash": state_hash,
+                "correctness_ok": correctness_ok,
+                "profile_sha256": profile_sha256.as_deref(),
+                "csv_sha256": csv_sha256.as_deref(),
                 "activity": activity.to_json(),
                 "activity_detail": self.detail.to_json(),
+                "window_distinct_action_ids": self.active_ids.len(),
                 "cpu_clamped_frames": self.cpu_clamped_frames,
                 "error": null,
             });
@@ -901,8 +935,12 @@ impl F7Emitter {
                 "measured_frames": self.frames.len(),
                 "start_state_hash": start_hash,
                 "final_state_hash": state_hash,
+                "correctness_ok": correctness_ok,
+                "profile_sha256": profile_sha256.as_deref(),
+                "csv_sha256": csv_sha256.as_deref(),
                 "activity": activity.to_json(),
                 "activity_detail": self.detail.to_json(),
+                "window_distinct_action_ids": self.active_ids.len(),
                 "cpu_clamped_frames": self.cpu_clamped_frames,
                 "logical_cpus": self.logical_cpus,
                 "error": null,
@@ -1016,6 +1054,7 @@ fn write_raw_frame(writer: &mut impl Write, raw: &RawFrame) -> std::io::Result<(
         "record": "frame",
         "tick": raw.tick,
         "committed": true,
+        "correctness_ok": raw.correctness_ok,
         "native_tick_wall_ns": raw.wall_ns,
         "phase_sum_ns": raw.phase_sum_ns,
         "cpu_percent": raw.cpu_percent,
@@ -1056,7 +1095,7 @@ fn frame_object(frame: &ProfileFrame) -> Value {
         "phase_ns": phase_object(&frame.phase_ns),
         "cpu_percent": frame.cpu_percent,
         "rss_bytes": frame.rss_bytes,
-        "correctness_ok": true,
+        "correctness_ok": frame.correctness_ok,
         "error": null,
     })
 }
@@ -1106,7 +1145,7 @@ fn write_csv_profile(
             format!("{}", frame.cpu_percent),
             frame.rss_bytes.to_string(),
             String::new(),
-            "true".to_owned(),
+            frame.correctness_ok.to_string(),
         ];
         writeln!(writer, "{}", fields.join(","))?;
     }
@@ -1285,8 +1324,18 @@ mod tests {
         bad.meaningful_active -= 1;
         assert!(bad.validate().is_err());
         let mut bad = valid;
-        bad.producing = 20_001;
+        bad.eligible = 19_999;
         assert!(bad.validate().is_err());
+        let mut distinct = valid;
+        distinct.eligible = 20_100;
+        distinct.logic_visited = 20_050;
+        assert!(distinct.validate().is_ok(), "eligible and logic_visited are independent per-frame peaks");
+        let mut bad = valid;
+        bad.logic_visited = 20_001;
+        assert!(bad.validate().is_err(), "logic_visited cannot exceed eligible");
+        let mut producing_structs = valid;
+        producing_structs.producing = 25_000;
+        assert!(producing_structs.validate().is_ok(), "producing counts factory holders, not mobile units");
         let mut bad = valid;
         bad.moving = 0;
         bad.attacking = 0;
@@ -1329,6 +1378,7 @@ mod tests {
             phase_ns: [1; PHASE_COUNT],
             cpu_percent: 150.5,
             rss_bytes: 4096,
+            correctness_ok: true,
         }];
         let mut jsonl = Vec::new();
         write_jsonl_profile(&mut jsonl, &meta, &frames).unwrap();
@@ -1352,5 +1402,14 @@ mod tests {
         assert!(lines[1].starts_with("run,\"{"));
         assert!(lines[2].starts_with("frame,,"));
         assert!(lines[2].ends_with(",true"));
+        let bad_frames = vec![ProfileFrame {
+            correctness_ok: false,
+            ..frames[0].clone()
+        }];
+        let mut bad_jsonl = Vec::new();
+        write_jsonl_profile(&mut bad_jsonl, &meta, &bad_frames).unwrap();
+        let bad_text = String::from_utf8(bad_jsonl).unwrap();
+        let bad_frame: Value = serde_json::from_str(bad_text.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(bad_frame["correctness_ok"], false);
     }
 }

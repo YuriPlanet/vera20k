@@ -352,13 +352,14 @@ def _validate_activity(errors, activity):
                 f"{path}: active_units must equal meaningful_active; "
                 "idle/static/dead/limbo/dummy rows cannot pad the workload"
             )
-        if _is_int(eligible) and eligible > active:
-            errors.append(f"{path}.eligible: must not exceed active_units")
-        if _is_int(visited) and visited > active:
-            errors.append(f"{path}.logic_visited: must not exceed active_units")
         if _is_int(meaningful) and _is_int(visited) and meaningful > visited:
             errors.append(f"{path}.meaningful_active: must not exceed logic_visited")
-        for action in ACTIVITY_ACTIONS:
+        if _is_int(visited) and _is_int(eligible) and visited > eligible:
+            errors.append(f"{path}.logic_visited: must not exceed eligible")
+        # moving/attacking/mining are peak per-frame mobile-unit counts;
+        # producing counts running native factory holders (structures), so it
+        # is reported independently rather than bounded by active mobile units.
+        for action in ("moving", "attacking", "mining"):
             value = activity.get(action)
             if _is_int(value) and value > active:
                 errors.append(f"{path}.{action}: must not exceed active_units")

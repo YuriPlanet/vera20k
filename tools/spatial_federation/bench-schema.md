@@ -121,11 +121,10 @@ metadata 为严格 schema（拒绝未知字段，除注明可选者外全部必�
 
 约束：
 
-- `active_units == meaningful_active`：报告的头条单位数只能包含在测量窗口内真正执行了有意义
-  原生工作的合法活跃单位；不能把 idle/static/dead/limbo/dummy/synthetic 行算入。
-- `eligible <= active_units`，`logic_visited <= active_units`。
-- `meaningful_active <= logic_visited`（有意义的活跃单位必须确实被原生 Logic 访问）。
-- `moving`、`attacking`、`mining`、`producing` 各自 `<= active_units`，且四者之和必须 `>0`。
+- 窗口指标均为**逐帧峰值并发**（不是窗口 distinct 并集）：`eligible` 为当帧存活且有 locomotor 的 mobile 峰值，`logic_visited` 为其中当帧实际在原生 Logic order 中的峰值，`meaningful_active` 为当帧真正执行 move/attack(fire)/mining 的峰值。
+- `active_units == meaningful_active`：报告的头条单位数是测量窗口内某一实际 committed 帧上真正执行有意义原生工作的 mobile 单位峰值；不能把 idle/static/dead/limbo/dummy/synthetic 行算入，也不得用跨帧 distinct ID 并集放大。
+- `meaningful_active <= logic_visited <= eligible`：三者都是逐帧峰值；`eligible`/`logic_visited` 是独立观测值，可以大于 `active_units`。
+- `moving`、`attacking`、`mining` 为逐帧同时执行该动作的 mobile 单位峰值，各自 `<= active_units`；`producing` 为当帧运行中原生 factory holder 峰值（结构侧，不计入 mobile `active_units`，可独立大于或小于它）；四者之和必须 `>0`。
 - `structures`、`projectiles >= 0`。
 
 ## 4. Frame 记录与不变量

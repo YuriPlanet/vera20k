@@ -471,6 +471,86 @@ def parse_f7_stdout(text: str) -> dict:
     return result
 
 
+def verify_sidecar_binding(run_dir: Path, measured: int, profile_id: str) -> list[str]:
+    """Bind raw activity, state summary and profile bytes to one run.
+
+    Failure keeps the run's logs but marks its profile validation INVALID.
+    """
+    errors: list[str] = []
+    raw_path = run_dir / "raw-activity.jsonl"
+    state_path = run_dir / "state.json"
+    if not raw_path.is_file():
+        return ["raw-activity.jsonl missing"]
+    if not state_path.is_file():
+        return ["state.json missing"]
+    frames: list[dict] = []
+    summary = None
+    try:
+        for line in raw_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            kind = record.get("record")
+            if kind == "frame":
+                frames.append(record)
+            elif kind == "summary":
+                if summary is not None:
+                    errors.append("duplicate raw summary record")
+                summary = record
+    except (OSError, ValueError) as error:
+        return [f"cannot parse raw-activity.jsonl: {error}"]
+    if summary is None:
+        errors.append("raw summary record missing")
+    if len(frames) != measured:
+        errors.append(f"raw frame count {len(frames)} != measured {measured}")
+    if summary is not None and summary.get("committed_frames") != measured:
+        errors.append("raw summary committed_frames does not match measured window")
+    previous_tick = None
+    for frame in frames:
+        tick = frame.get("tick")
+        if frame.get("committed") is not True:
+            errors.append(f"raw frame {tick}: not committed")
+        if frame.get("correctness_ok") is not True:
+            errors.append(f"raw frame {tick}: correctness_ok is not true")
+        if not isinstance(tick, int) or (previous_tick is not None and tick != previous_tick + 1):
+            errors.append(f"raw frame tick sequence broken at {tick}")
+        previous_tick = tick if isinstance(tick, int) else previous_tick
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        errors.append(f"cannot parse state.json: {error}")
+        return errors
+    if state.get("profile_id") != profile_id:
+        errors.append("state profile_id mismatch")
+    if state.get("measured_frames") != measured:
+        errors.append("state measured_frames does not match measured window")
+    if state.get("error") is not None:
+        errors.append("state records an error")
+    if state.get("correctness_ok") is not True:
+        errors.append("state correctness_ok is not true")
+    if summary is not None:
+        for key in ("profile_id", "start_state_hash", "final_state_hash", "activity", "activity_detail"):
+            if summary.get(key) != state.get(key):
+                errors.append(f"raw summary and state disagree on {key}")
+        if summary.get("profile_id") != profile_id:
+            errors.append("raw summary profile_id mismatch")
+        if summary.get("correctness_ok") is not True:
+            errors.append("raw summary correctness_ok is not true")
+        for filename, digest_key in (("profile.jsonl", "profile_sha256"), ("profile.csv", "csv_sha256")):
+            path = run_dir / filename
+            expected = summary.get(digest_key)
+            if not path.is_file():
+                errors.append(f"{filename} missing")
+                continue
+            if not isinstance(expected, str) or len(expected) != 64:
+                errors.append(f"raw summary missing {digest_key}")
+                continue
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            if actual != expected:
+                errors.append(f"{filename} sha256 does not match raw summary {digest_key}")
+    return errors
+
+
 def executed_run(
     *,
     args: argparse.Namespace,
@@ -568,6 +648,16 @@ def executed_run(
             "errors": validation["errors"],
             "reasons": validation["reasons"],
         }
+    binding_errors = verify_sidecar_binding(run_dir, measured, profile_id)
+    record["sidecar_binding"] = {
+        "status": "VALID" if not binding_errors else "INVALID",
+        "errors": binding_errors,
+    }
+    if binding_errors:
+        record["error"] = "sidecar binding failed: " + "; ".join(binding_errors)
+        for fmt in record["validation"]:
+            record["validation"][fmt]["status"] = "INVALID"
+            record["validation"][fmt]["errors"] = list(binding_errors)
     jsonl = run_dir / "profile.jsonl"
     if jsonl.is_file():
         try:

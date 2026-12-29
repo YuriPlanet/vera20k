@@ -161,5 +161,48 @@ class F7DriverHelpersTest(unittest.TestCase):
         self.assertEqual(f7_bench.EMPTY_SHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
 
 
+    def test_sidecar_binding_links_raw_state_profile_and_correctness(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            jsonl = b'{"record":"run","metadata":{}}\n'
+            csv = b'record,metadata\nrun,{}\n'
+            (run_dir / "profile.jsonl").write_bytes(jsonl)
+            (run_dir / "profile.csv").write_bytes(csv)
+            activity = {"active_units": 10, "eligible": 12, "logic_visited": 11, "meaningful_active": 10, "moving": 7, "attacking": 2, "mining": 0, "producing": 1, "structures": 2, "projectiles": 3}
+            state = {
+                "profile_id": "p1", "measured_frames": 2, "error": None,
+                "correctness_ok": True, "start_state_hash": "0000000000000001",
+                "final_state_hash": "0000000000000002", "activity": activity,
+                "activity_detail": {"window_distinct_action_ids": 15},
+            }
+            summary = {
+                "record": "summary", "profile_id": "p1", "committed_frames": 2,
+                "raw_frames": 2, "correctness_ok": True,
+                "profile_sha256": hashlib.sha256(jsonl).hexdigest(),
+                "csv_sha256": hashlib.sha256(csv).hexdigest(),
+                "start_state_hash": state["start_state_hash"], "final_state_hash": state["final_state_hash"],
+                "activity": activity, "activity_detail": state["activity_detail"],
+            }
+            raw = [
+                {"record": "run"},
+                {"record": "frame", "tick": 11, "committed": True, "correctness_ok": True},
+                {"record": "frame", "tick": 12, "committed": True, "correctness_ok": True},
+                summary,
+            ]
+            (run_dir / "raw-activity.jsonl").write_text(
+                "\n".join(json.dumps(item) for item in raw) + "\n", encoding="utf-8")
+            (run_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            self.assertEqual(f7_bench.verify_sidecar_binding(run_dir, 2, "p1"), [])
+            # Tampered profile bytes break the raw-summary digest binding.
+            (run_dir / "profile.jsonl").write_bytes(jsonl + b" ")
+            self.assertTrue(any("sha256" in e for e in f7_bench.verify_sidecar_binding(run_dir, 2, "p1")))
+            # A frame that is not correctness_ok breaks the binding.
+            (run_dir / "profile.jsonl").write_bytes(jsonl)
+            raw[1]["correctness_ok"] = False
+            (run_dir / "raw-activity.jsonl").write_text(
+                "\n".join(json.dumps(item) for item in raw) + "\n", encoding="utf-8")
+            self.assertTrue(any("correctness_ok" in e for e in f7_bench.verify_sidecar_binding(run_dir, 2, "p1")))
+
 if __name__ == "__main__":
     unittest.main()
