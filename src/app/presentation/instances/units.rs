@@ -66,6 +66,10 @@ use std::borrow::Cow;
 mod hover_draw_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
+#[path = "jumpjet_draw_tests.rs"]
+mod jumpjet_draw_tests;
+
+#[cfg(all(test, tests_app_presentation_instances))]
 #[path = "naval_draw_tests.rs"]
 mod naval_draw_tests;
 
@@ -444,7 +448,8 @@ fn unit_render_slope_state(
     // `JumpjetLocomotionClass` Draw_Matrix (`0x0054DCC0`) is the facing matrix
     // of `LocomotionClass::Draw_Matrix @ 0x0055A730`, tilted only by its
     // `TiltCrashJumpjet=` arm: a Jumpjet body never takes a cell slope, landed
-    // or airborne.
+    // or airborne. Phobos gives a landed one its cell's slope, through the
+    // pose's phase above.
     // A body that has left the floor has no cell slope to sit on, so it never
     // enters the drive-track tilt transition. Upper-layer bodies therefore
     // keep their stable atlas shape. Teleport and Walk keep the base
@@ -626,6 +631,7 @@ impl VehicleGeometry {
             tilt: match native_tilt {
                 Some(PoseTilt::FlyNormal { pitch, roll, .. }) => [pitch, roll],
                 Some(PoseTilt::Jumpjet(angles)) => angles,
+                Some(PoseTilt::Fly { angles, .. }) if native.phobos_jumpjet.is_some() => angles,
                 _ if surface_vehicle => native.angles,
                 _ => [0.0; 2],
             },
@@ -690,8 +696,10 @@ impl VehicleGeometry {
                 };
                 result.tilt = if pitch == 0.0 && roll == 0.0 && aircraft_pitch == 0.0 {
                     None
-                } else if kind == Some(LocomotorKind::Fly) {
-                    if matches!(native_tilt, Some(PoseTilt::Fly { .. })) {
+                } else if kind == Some(LocomotorKind::Fly) || native.phobos_jumpjet.is_some() {
+                    if native.phobos_jumpjet.is_some()
+                        || matches!(native_tilt, Some(PoseTilt::Fly { .. }))
+                    {
                         Some(PoseTilt::Fly {
                             angles: drawn.tilt,
                             aircraft_pitch,
@@ -2423,7 +2431,8 @@ fn body_draw(
 /// (`TechnoClass+0x328`/`+0x32C`) while it is airborne (`0x004CF6A3`): every
 /// airborne Fly body is in the Top band (`In_Which_Layer @ 0x004CFCF0`).
 /// Jumpjet Draw_Matrix tilts a `TiltCrashJumpjet=` type whenever either angle
-/// passes its gate (`0x0054DCDA..0x0054DD13`), crashing or not. Rocket
+/// passes its gate (`0x0054DCDA..0x0054DD13`), crashing or not; Phobos' tilts
+/// any type. Rocket
 /// Draw_Matrix (`0x00663470`) pitches the body whenever CurrentPitch is not
 /// zero; at zero it is the plain facing matrix.
 fn body_pose(
@@ -2524,6 +2533,15 @@ fn body_pose_with_angles(
                 aircraft_pitch: entity.pose.aircraft_pitch,
             })
         }
+        // Phobos rocks an airborne Jumpjet about its own origin, as a crashing
+        // Fly, and a landed one as a ground vehicle (`ground_pose_with_angles`).
+        LocomotorKind::Jumpjet if let Some(landed) = entity.pose.phobos_jumpjet => {
+            let rocks = !landed && crate::map::voxel_pose::voxel_tilt_applies(angles);
+            rocks.then_some(PoseTilt::Fly {
+                angles,
+                aircraft_pitch: 0.0,
+            })
+        }
         LocomotorKind::Jumpjet
             if tilt_crash_jumpjet && crate::map::voxel_pose::voxel_tilt_applies(angles) =>
         {
@@ -2551,10 +2569,16 @@ fn ground_pose_with_angles(
 ) -> Option<crate::render::vxl_raster::GroundPose> {
     use crate::rules::locomotor_type::LocomotorKind;
     let kind = entity.locomotor?;
-    if !matches!(
-        kind,
-        LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover | LocomotorKind::Tunnel
-    ) {
+    let landed_jumpjet = entity.pose.phobos_jumpjet == Some(true);
+    if !landed_jumpjet
+        && !matches!(
+            kind,
+            LocomotorKind::Drive
+                | LocomotorKind::Ship
+                | LocomotorKind::Hover
+                | LocomotorKind::Tunnel
+        )
+    {
         return None;
     }
     // `TunnelLocomotionClass::Draw_Matrix` (`0x00729B40`) tilts the body about

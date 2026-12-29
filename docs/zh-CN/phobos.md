@@ -75,6 +75,7 @@ lang: zh-CN
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
+- Jumpjet 倾斜：降落后的 Jumpjet 车辆随所在坡面倾斜，受爆炸震动时会摇晃，射击的发出点也随之变化。被击落时仍只有设置了 `TiltCrashJumpjet=yes` 的单位会翻滚
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
 - [弹头动画](phobos-warhead-animation.md)

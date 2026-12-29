@@ -859,6 +859,17 @@ impl ObjectRecord {
             at.sim.entities().voxel_recoil(entity.stable_id()),
             at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
+        if at.rules.phobos()
+            && entity.is_voxel()
+            && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                at.cells.as_ref(),
+                primary_facing,
+                at.binary_frame,
+            )
+        {
+            pose.stand_jumpjet(stance);
+        }
         let answers = Answers::of(
             entity,
             status,
