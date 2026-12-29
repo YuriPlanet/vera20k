@@ -59,6 +59,7 @@ use formation::gather;
 use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 mod sniper;
+pub(super) mod specialists;
 mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
@@ -1460,6 +1461,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         sniper::kite(sim, view, profiles, state, orders);
+    }
+    if tuning.next_gen && !tuning.turtle {
+        specialists::act(sim, rules, view, profiles, state, orders, &mut resting);
     }
     if tuning.next_gen && tuning.kite_air {
         kite::evade_naval_aa(sim, view, profiles, state, orders);

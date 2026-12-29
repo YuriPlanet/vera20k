@@ -1,0 +1,557 @@
+//! Keep a controller behind its victim and give stolen-tech teleporters
+//! their own approach. Normal orders remain responsible for legal movement,
+//! weapon selection, warp delay and detonation.
+use super::*;
+use crate::sim::commander_bridge::{aimed_blast, can_link, has_charge, lab_infantry, warp_frames};
+
+type Tile = (u16, u16);
+
+// Distinguish our own live raid from a move issued by a passenger,
+// recovery, crate or other task. Only a raid gets a faster follow-up.
+const RAID_MOVE: u8 = 46;
+const RAID_ATTACK: u8 = 47;
+
+fn step_to(orders: &mut Orders<'_>, state: &mut ArmyState, u: &Own, cell: Tile, raid: bool) {
+    if raid {
+        orders.issue(state, &[u], RAID_MOVE, cell_key(cell), None, |entity_id| {
+            Command::Move {
+                entity_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            }
+        });
+    } else {
+        orders.move_to_exact(state, u, cell);
+    }
+}
+
+/// Revisit only active teleport raids between army decisions. Keep the same
+/// order history, normal network cadence and engine checks as a regular turn.
+pub(in crate::sim::vera_commander) fn between(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+    due: &[InternedId],
+) -> bool {
+    use super::super::ProfilesCache;
+    let frame = sim.session().battle_frame();
+    if sim.session().network_command_timing().is_none() && !frame.is_multiple_of(3) {
+        return false;
+    }
+    let owners: Vec<_> = sim
+        .houses()
+        .iter()
+        .filter_map(|(&owner, h)| {
+            let state = h.vera_commander()?;
+            if due.contains(&owner)
+                || h.is_defeated()
+                || !h.plays_commander()
+                || !h
+                    .ai_rules(rules)
+                    .vera_brain_tuning()
+                    .is_some_and(|t| t.next_gen && !t.turtle)
+                || !state.army.orders.iter().any(|(&id, o)| {
+                    matches!(o.kind, RAID_MOVE | RAID_ATTACK)
+                        && sim
+                            .entities()
+                            .get(id)
+                            .is_some_and(|e| e.owner() == owner && !e.is_warping_in())
+                })
+                || module_claims(
+                    sim.houses(),
+                    sim.ext_modules(),
+                    owner,
+                    vera20k_wasm_ext_abi::DOMAIN_FORCES,
+                )
+            {
+                return None;
+            }
+            Some(owner)
+        })
+        .collect();
+    if owners.is_empty() {
+        return false;
+    }
+    let mut cache = std::mem::take(
+        sim.commander_profiles_mut()
+            .get_or_insert_with(ProfilesCache::default),
+    );
+    let kept = cache.take(sim.interner(), rules);
+    let profiles = &kept.table;
+    let mut groups = Vec::new();
+    for owner in owners {
+        let Some(view) = View::read(sim, rules, profiles, owner, true, true) else {
+            continue;
+        };
+        let Some(saved) = sim.vera_commander_mut(owner) else {
+            continue;
+        };
+        let mut state = std::mem::take(&mut saved.army);
+        let mut orders = Orders::new(owner, sim.session().tick(), frame)
+            .with_structure_avoidance(StructureAvoidance::new(sim, rules, &view, profiles));
+        let mut reserved = view
+            .army()
+            .filter(|u| {
+                u.kind == Kind::Infantry
+                    && (!sim
+                        .interner()
+                        .object_type(u.type_id, rules)
+                        .is_some_and(|ty| lab_infantry(rules, ty))
+                        || !profiles.get(u.type_id).is_some_and(|p| p.teleport_move)
+                        || !state
+                            .orders
+                            .get(&u.id)
+                            .is_some_and(|o| matches!(o.kind, RAID_MOVE | RAID_ATTACK))
+                        || state.boarding.contains_key(&u.id)
+                        || !matches!(
+                            u.mission,
+                            None | Some(
+                                MissionType::Attack
+                                    | MissionType::Move
+                                    | MissionType::Guard
+                                    | MissionType::AreaGuard
+                                    | MissionType::Stop
+                            )
+                        ))
+            })
+            .map(|u| u.id)
+            .collect();
+        act(
+            sim,
+            rules,
+            &view,
+            profiles,
+            &mut state,
+            &mut orders,
+            &mut reserved,
+        );
+        groups.extend(orders.into_groups());
+        if let Some(saved) = sim.vera_commander_mut(owner) {
+            saved.army = state;
+        }
+    }
+    cache.keep(kept);
+    *sim.commander_profiles_mut()
+        .get_or_insert_with(ProfilesCache::default) = cache;
+    !groups.is_empty() && sim.apply_house_order_groups(groups, rules, effects)
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Risk {
+    fixed: bool,
+    armor: bool,
+    shooters: i32,
+    incoming: i64,
+}
+
+/// A walking infantryman does not project the range of his deployed
+/// weapon. Use the actual rank and posture on this decision.
+fn threats(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    us: &Profile,
+) -> Vec<(Tile, i32, bool, bool, i64)> {
+    use crate::sim::combat::combat_weapon::{primary_for_tier, secondary_for_tier};
+    view.contacts()
+        .filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            let rate = p.rate_vs(us);
+            if rate <= 0 {
+                return None;
+            }
+            let mut range = p.ground_range;
+            if p.kind == Kind::Infantry
+                && p.deploys
+                && let Some(live) = sim.entities().get(e.id)
+                && let Some(ty) = sim.interner().object_type(e.type_id, rules)
+            {
+                let weapon = if live.infantry_deploy_doing() {
+                    secondary_for_tier(ty, live.veterancy.rank())
+                } else {
+                    primary_for_tier(ty, live.veterancy.rank())
+                };
+                if let Some(w) = weapon.and_then(|name| rules.weapon(name)) {
+                    range = w.range_leptons.saturating_add(255) / 256;
+                }
+            }
+            (range > 0).then_some((
+                e.cell,
+                // Leave a tile for foundation and infantry subcell offsets.
+                (range.min(64) + i32::from(e.kind.building())).pow(2),
+                e.kind.building(),
+                e.kind != Kind::Infantry,
+                rate.min(100000),
+            ))
+        })
+        .collect()
+}
+
+fn risk(threats: &[(Tile, i32, bool, bool, i64)], cell: Tile) -> Risk {
+    let mut r = Risk::default();
+    for &(at, range, fixed, armor, rate) in threats {
+        if distance_sq(cell, at) > range {
+            continue;
+        }
+        r.shooters += 1;
+        r.incoming += rate;
+        r.fixed |= fixed;
+        r.armor |= armor;
+    }
+    r
+}
+
+fn disk(center: Tile, radius: i32) -> impl Iterator<Item = Tile> {
+    (-radius..=radius)
+        .flat_map(move |x| (-radius..=radius).map(move |y| (x, y)))
+        .filter(move |&(x, y)| (1..=radius * radius).contains(&(x * x + y * y)))
+        .filter_map(move |(x, y)| {
+            Some((
+                center.0.checked_add_signed(x as i16)?,
+                center.1.checked_add_signed(y as i16)?,
+            ))
+        })
+}
+
+fn ring(center: Tile, radius: i16) -> impl Iterator<Item = Tile> {
+    [-1i16, 0, 1].into_iter().flat_map(move |x| {
+        [-1i16, 0, 1].into_iter().filter_map(move |y| {
+            if x == 0 && y == 0 {
+                return None;
+            }
+            Some((
+                center.0.checked_add_signed(x * radius)?,
+                center.1.checked_add_signed(y * radius)?,
+            ))
+        })
+    })
+}
+
+pub(super) fn act(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    reserved: &mut BTreeSet<u64>,
+) {
+    let mut taken = BTreeSet::new();
+    for u in view
+        .army()
+        .filter(|u| u.kind == Kind::Infantry && !u.docked && !u.airborne)
+    {
+        if reserved.contains(&u.id)
+            || orders.held(u.id)
+            || insertion::reserved(state, u.id)
+            || state.boarding.contains_key(&u.id)
+        {
+            continue;
+        }
+        let Some(ty) = sim.interner().object_type(u.type_id, rules) else {
+            continue;
+        };
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        let Some(w) = super::super::model::raid_weapon(ty, rules) else {
+            continue;
+        };
+        let Some(wh) = rules.weapon_warhead(w) else {
+            continue;
+        };
+        if !p.hits_land || p.speed <= 0 {
+            continue;
+        }
+        let raider = lab_infantry(rules, ty)
+            && p.teleport_move
+            && !wh.mind_control
+            && !wh.temporal
+            && (wh.ivan_bomb || w.damage > 0)
+            && !p.only_submerged;
+        let controller = wh.mind_control;
+        if !controller && !raider {
+            continue;
+        }
+        if raider && sim.entities().get(u.id).is_some_and(|e| e.is_warping_in()) {
+            orders.hold(u.id);
+            reserved.insert(u.id);
+            continue;
+        }
+        let range = (w.range_leptons / 256).clamp(1, 64);
+        // The longest hop within the shortest practical recovery window.
+        let short = if raider {
+            let delay = warp_frames(ty, rules, 1);
+            (1..=4)
+                .rev()
+                .find(|&i| warp_frames(ty, rules, i) <= delay)
+                .unwrap_or(1)
+        } else {
+            3
+        };
+        let manager = sim.entities().get(u.id).and_then(|e| e.capture_manager());
+        let busy = controller && manager.is_some_and(|m| m.has_any());
+        if busy {
+            for id in manager.into_iter().flat_map(|m| m.victims()) {
+                let Some(c) = view.army().find(|c| c.id == id && !c.docked && !c.airborne) else {
+                    continue;
+                };
+                if reserved.contains(&c.id) || orders.held(id) || insertion::reserved(state, id) {
+                    continue;
+                }
+                let Some(gun) = profiles.get(c.type_id) else {
+                    continue;
+                };
+                if gun.speed <= 0 || gun.naval || gun.flies || !gun.hits_ground() {
+                    continue;
+                }
+                // Use the newly acquired weapon against its own line. Never
+                // order another player's troops or redirect a recycler.
+                if let Some(e) = view
+                    .contacts()
+                    .filter(|e| {
+                        !e.invulnerable
+                            && e.hp > 0
+                            && distance_sq(c.cell, e.cell) <= 16 * 16
+                            && profiles
+                                .get(e.type_id)
+                                .is_some_and(|their| gun.rate_vs(their) > 0)
+                            && unit_reaches(sim, profiles, c, e.cell, 3)
+                    })
+                    .min_by_key(|e| (distance_sq(c.cell, e.cell), e.id))
+                {
+                    orders.attack(state, &[c], e);
+                    orders.hold(id);
+                    reserved.insert(id);
+                }
+            }
+        }
+        let fire = threats(sim, rules, view, profiles, p);
+        let danger = |cell| risk(&fire, cell);
+        let here = danger(u.cell);
+        let valid = |cell: Tile| {
+            reach_at(sim, p.zone, cell).is_some()
+                && !orders.blocks_ground_cell(cell, true)
+                && (raider || unit_reaches(sim, profiles, u, cell, 0))
+        };
+        let target = view
+            .contacts()
+            .filter(|e| {
+                if busy || taken.contains(&e.id) || e.invulnerable || e.hp <= 0 {
+                    return false;
+                }
+                let Some(t) = profiles.get(e.type_id) else {
+                    return false;
+                };
+                if t.flies || t.naval || t.underwater || t.is_wall || t.is_insignificant {
+                    return false;
+                }
+                if controller {
+                    return !e.kind.building()
+                        && t.kind.fights()
+                        && p.rate_vs(t) > 0
+                        && distance_sq(u.cell, e.cell) <= (range + 4).pow(2)
+                        && can_link(sim, rules, u.id, e.id);
+                }
+                if e.kind.building() && danger(e.cell).fixed {
+                    return false;
+                }
+                if wh.ivan_bomb {
+                    return e.kind.building() && !has_charge(sim, e.id) && p.rate_vs(t) > 0;
+                }
+                (e.kind == Kind::Infantry || e.kind.building()) && p.rate_vs(t) > 0
+            })
+            .min_by_key(|e| {
+                let d = distance_sq(u.cell, e.cell);
+                let cost = profiles.get(e.type_id).map_or(0, |q| q.cost.max(0));
+                (
+                    d > range * range,
+                    !controller && e.kind.building(),
+                    if controller || wh.ivan_bomb { -cost } else { 0 },
+                    d,
+                    e.id,
+                )
+            });
+        let blast = if raider {
+            aimed_blast(sim, rules, u.id, u.cell)
+        } else {
+            0
+        };
+        let planted = wh.ivan_bomb
+            && state
+                .orders
+                .get(&u.id)
+                .is_some_and(|o| o.kind == RAID_ATTACK && has_charge(sim, o.target));
+        let can_trade = |r: Risk| !r.armor && !r.fixed && r.incoming * 20 < i64::from(u.hp) * 1000;
+        let air_risk = raider
+            && view.contacts().any(|e| {
+                profiles
+                    .get(e.type_id)
+                    .is_some_and(|q| q.flies && q.rate_vs(p) > 0)
+            });
+        let mut acted = false;
+        // The tile at nominal maximum range can leave the actual infantry
+        // subcell just outside it. Shift sideways, preserving a shot and
+        // reducing return fire, instead of falling back and trying it again.
+        let ready = target.is_some_and(|e| tactics::in_firing_position(sim, rules, u.id, e.id));
+        let flank = target
+            .filter(|e| {
+                raider
+                    && !controller
+                    && e.kind == Kind::Infantry
+                    && (here.shooters > 1 || (!ready && here.shooters == 1))
+                    && blast == 0
+            })
+            .and_then(|e| {
+                disk(u.cell, short)
+                    .filter(|&c| distance_sq(c, e.cell) < range * range && valid(c))
+                    .map(|c| (danger(c), distance_sq(c, u.cell), c))
+                    .filter(|&(r, _, _)| (r < here || (!ready && r == here)) && can_trade(r))
+                    .min()
+            });
+        if let Some((_, _, cell)) = flank {
+            step_to(orders, state, u, cell, raider);
+            orders.hold(u.id);
+            reserved.insert(u.id);
+            continue;
+        }
+        // Never chase an infantry target through armor or a tower. Take a
+        // legal shot from the current tile before changing position.
+        if let Some(e) = target
+            && blast == 0
+            && !planted
+            && (controller || here.incoming == 0 || (e.kind == Kind::Infantry && can_trade(here)))
+            && ready
+        {
+            if raider {
+                orders.issue(state, &[u], RAID_ATTACK, e.id, None, |attacker_id| {
+                    Command::Attack {
+                        attacker_id,
+                        target_id: e.id,
+                    }
+                });
+            } else {
+                orders.attack(state, &[u], e);
+            }
+            taken.insert(e.id);
+            acted = true;
+        } else if blast > 0 || here.incoming > 0 || planted {
+            let step = if planted {
+                6
+            } else if blast > 0 {
+                short.max(blast + 1)
+            } else if raider && !can_trade(here) {
+                12
+            } else {
+                short
+            };
+            let retreat = ring(u.cell, step as i16)
+                .chain(ring(u.cell, short as i16))
+                .chain([toward(u.cell, view.base_center, step)])
+                .filter(|&c| valid(c) && distance_sq(c, u.cell) > blast.pow(2))
+                .map(|c| {
+                    (
+                        danger(c),
+                        distance_sq(c, u.cell),
+                        distance_sq(c, view.base_center),
+                        c,
+                    )
+                })
+                .filter(|&(r, _, _, _)| r < here || (blast > 0 || planted) && r <= here)
+                .min();
+            if let Some((_, _, _, cell)) = retreat {
+                step_to(orders, state, u, cell, raider);
+                acted = true;
+            }
+        } else if let Some(e) = target
+            && state.mode != Mode::Retreat
+        {
+            let goal = e.cell;
+            let step = if controller || distance_sq(u.cell, goal) <= (range + 4).pow(2) {
+                short
+            } else if air_risk {
+                6
+            } else {
+                20
+            };
+            // A building may use a different, much shorter-ranged weapon.
+            // End a long jump outside the enemy's reach. Use short, lateral
+            // steps to cut the number of rifles that can return fire.
+            let stand = toward(
+                goal,
+                u.cell,
+                if e.kind.building() {
+                    if step > short { short + 1 } else { 1 }
+                } else {
+                    range
+                },
+            );
+            let aim = toward(u.cell, stand, step);
+            let next = std::iter::once(aim)
+                .chain(ring(aim, 1))
+                .chain(ring(aim, 2))
+                .chain(ring(aim, short as i16))
+                .chain(disk(u.cell, if step == short { short } else { 0 }))
+                .filter(|&c| {
+                    c != u.cell
+                        && distance_sq(c, goal) < distance_sq(u.cell, goal)
+                        && distance_sq(c, u.cell) <= step * step
+                        && valid(c)
+                })
+                .filter_map(|c| {
+                    let r = danger(c);
+                    let fires = distance_sq(c, goal) <= range * range;
+                    let trades = distance_sq(c, goal) < range * range
+                        && e.kind == Kind::Infantry
+                        && step == short
+                        && fires
+                        && r.shooters == 1
+                        && can_trade(r);
+                    if r.incoming > 0 && !trades {
+                        return None;
+                    }
+                    // Rank fire positions first on the last step. For an
+                    // approach, keep the most dangerous sectors clear.
+                    let margin = fires && step == short && distance_sq(c, goal) == range * range;
+                    // At equal reach, stage for a side shot that isolates
+                    // one defender. Do not step back onto the same approach.
+                    let side = !fires
+                        && step == short
+                        && e.kind == Kind::Infantry
+                        && distance_sq(c, goal) <= (range + 1).pow(2)
+                        && disk(c, short).any(|q| {
+                            if distance_sq(q, goal) >= range * range {
+                                return false;
+                            }
+                            let r = danger(q);
+                            r.shooters == 1 && can_trade(r) && valid(q)
+                        });
+                    Some((
+                        !fires && step == short,
+                        r,
+                        margin || !side && !fires,
+                        distance_sq(c, stand),
+                        c,
+                    ))
+                })
+                .min()
+                .map(|(_, _, _, _, c)| c);
+            if let Some(cell) = next {
+                step_to(orders, state, u, cell, raider);
+                acted = true;
+            }
+        }
+        if acted
+            || busy
+            || (raider && (target.is_some() || here.incoming > 0) && state.mode != Mode::Retreat)
+        {
+            orders.hold(u.id);
+            reserved.insert(u.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[path = "specialist_tests.rs"]
+mod tests;

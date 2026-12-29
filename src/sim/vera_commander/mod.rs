@@ -262,7 +262,8 @@ pub fn run_vera_commanders(
         })
         .collect();
     if due.is_empty() {
-        return mirage::respond(sim, rules, effects);
+        return army::specialists::between(sim, rules, effects, &[])
+            | mirage::respond(sim, rules, effects);
     }
     // Alliance-level team coordination runs before individual thinks so all
     // commanders due this frame read a consistent directive and every house's
@@ -455,7 +456,8 @@ pub fn run_vera_commanders(
     cache.keep(profiles);
     *sim.commander_profiles_mut()
         .get_or_insert_with(ProfilesCache::default) = cache;
-    spawned | mirage::respond(sim, rules, effects)
+    spawned | army::specialists::between(sim, rules, effects, &due_owners)
+        | mirage::respond(sim, rules, effects)
 }
 
 /// `owner`'s fire and its enemies' (`HouseFire=`, [`model::Profiles::own_fire`]),
