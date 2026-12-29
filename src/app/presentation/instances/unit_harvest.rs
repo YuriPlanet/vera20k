@@ -29,8 +29,11 @@ pub(super) struct HarvestOverlay<'a> {
 /// harvesting (`+0x6D2`), whose locomotor is not moving now (`[loco+0x80]` at
 /// `0x0073D114`: Drive `0x004AFC20`, rotating or moving with speed), and that
 /// no Temporal weapon is warping (`+0x278`), warping out (vt+0x1D4) or warping
-/// in (vt+0x1D8) (`0x0073D0DB..0x0073D221`). So a miner hopping to its next
-/// ore cell shows none. With Ares, UnitClass_Draw_OreGatherAnim (Ares.dll
+/// in (vt+0x1D8) (`0x0073D0DB..0x0073D221`). Frame capture also checks
+/// `Is_Moving` to hide the overlay while waiting to reach the next ore cell.
+/// Capture also checks the resource layer in case the destination cleared
+/// while the harvest flag was still set.
+/// With Ares, UnitClass_Draw_OreGatherAnim (Ares.dll
 /// `10053E50`, hook `0x0073D219`) also refuses one under EMP (vt+0x37C).
 pub(super) fn harvest_overlay<'a>(
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
@@ -85,7 +88,7 @@ pub(super) fn harvest_overlay<'a>(
 /// and the slot it answers picks the animation and its frames per facing. An
 /// empty `Tiberiums=` list means slot 0 for every resource; an empty `Anims=`
 /// list keeps OREGATH.SHP and only takes the custom frame count. `None` means
-/// the cell holds no resource, which leaves the stock draw.
+/// no custom resource image was selected, which leaves the stock draw.
 fn gather_animation<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     object: &'a crate::rules::object_type::ObjectType,
@@ -248,6 +251,117 @@ fn harvest_overlay_depth(unit_z_adjust: i32) -> SpriteInstance {
 #[cfg(all(test, tests_app_presentation_instances))]
 mod tests {
     use super::*;
+    use crate::map::resolved_terrain::{test_clear_cell, test_grid};
+    use crate::rules::terrain_rules::LandType;
+
+    fn check_gather_motion(type_id: &str) {
+        use crate::app::presentation::frame::ObjectRecord;
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::components::DriveCoord;
+        use crate::sim::movement::{DriveLocomotionRuntime, FacingClass, motion_query};
+        use crate::sim::world::Simulation;
+        use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=HARV\n1=CMIN\n\
+             [HARV]\nHarvester=yes\nSpeed=4\nStrength=100\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [CMIN]\nHarvester=yes\nTeleporter=yes\nSpeed=4\nStrength=100\n\
+             Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let id = sim
+            .spawn_object(type_id, "Americans", 5, 5, 0, &rules)
+            .unwrap();
+        let draws = |sim: &Simulation| {
+            let record = ObjectRecord::of_test_sim(sim, &rules, id);
+            harvest_overlay(Some(&rules), sim, &record).is_some()
+        };
+        let mut terrain = test_grid(12, 12, test_clear_cell);
+        terrain.cell_mut_for_test(5, 5).unwrap().land_type = LandType::Tiberium.as_index();
+        *sim.resolved_terrain_mut_for_test() = Some(terrain);
+        assert!(!draws(&sim), "idle without a harvest latch");
+        sim.miner_record_mut_for_test(id)
+            .unwrap()
+            .set_harvesting_for_test(true);
+        assert!(draws(&sim), "harvesting at rest");
+
+        // A lost destination or the last ore removal can leave the latch set.
+        let ore_frame = ObjectRecord::of_test_sim(&sim, &rules, id);
+        let set_cell = |sim: &mut Simulation, land: LandType, low_bridge: bool| {
+            let grid = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+            let cell = grid.cell_mut_for_test(5, 5).unwrap();
+            cell.land_type = land.as_index();
+            cell.has_bridge_deck = low_bridge;
+        };
+        set_cell(&mut sim, LandType::Clear, false);
+        assert!(!draws(&sim), "ore gone before the latch clears");
+        assert!(harvest_overlay(Some(&rules), &sim, &ore_frame).is_some());
+        set_cell(&mut sim, LandType::Road, true);
+        assert!(!draws(&sim), "stopped on a low bridge");
+        set_cell(&mut sim, LandType::Tiberium, false);
+        let set_deck = |sim: &mut Simulation, on_bridge| {
+            sim.entities_mut_for_test()
+                .status_mut_for_test(id)
+                .unwrap()
+                .set_on_bridge_for_test(on_bridge);
+        };
+        set_deck(&mut sim, true);
+        assert!(!draws(&sim), "ore below a raised bridge deck");
+        set_deck(&mut sim, false);
+        assert!(draws(&sim), "back on the ore layer");
+
+        let frame = sim.session().binary_frame().wrapping_sub(1);
+        let facing = sim
+            .entities_mut_for_test()
+            .body_facing_mut_for_test(id)
+            .unwrap();
+        *facing = FacingClass::new(0, 5);
+        facing.set(0x4000, frame);
+        assert!(!draws(&sim), "turning in place");
+        sim.entities_mut_for_test()
+            .body_facing_mut_for_test(id)
+            .unwrap()
+            .snap(0x4000, frame);
+
+        // The harvest latch survives the hop to the next ore cell, even in a traffic jam.
+        let next = DriveCoord::cell(6, 5, 0);
+        let drive = DriveLocomotionRuntime::default()
+            .with_destination_for_test(Some(next))
+            .with_head_to_for_test(Some(next));
+        let unit = sim.entity_mut_for_test(id).unwrap();
+        assert!(
+            unit.locomotor
+                .as_mut()
+                .unwrap()
+                .install_drive_state_for_test(Some(drive))
+        );
+        unit.foot_speed.set_speed_fraction(SIM_ONE);
+        assert!(!draws(&sim), "driving between cells");
+        let unit = sim.entity_mut_for_test(id).unwrap();
+        unit.foot_speed.set_speed_fraction(SIM_ZERO);
+        assert_eq!(motion_query::is_moving(unit), Some(true));
+        let (unit, hot) = sim.entities().get_with_hot(id).unwrap();
+        assert!(!motion_query::is_moving_now(
+            unit,
+            hot.body_facing(),
+            crate::sim::movement::SpeedRules::new(&rules, sim.interner(), sim.houses()),
+            frame,
+        ));
+        assert!(!draws(&sim), "stopped with movement pending");
+    }
+
+    #[test]
+    fn war_miner_gathers_only_at_rest() {
+        check_gather_motion("HARV");
+    }
+
+    #[test]
+    fn chrono_miner_gathers_only_at_rest() {
+        check_gather_motion("CMIN");
+    }
+
     /// OREGATH walks the ground gradient (`0x0073D233`): each row one unit
     /// nearer than the row above, from GetZAdjustment - 2 at its top row.
     #[test]
