@@ -4364,6 +4364,7 @@ dependencies = [
  "vera20k-map",
  "vera20k-net",
  "vera20k-play-cli",
+ "vera20k-relay-protocol",
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-sim-base",
@@ -4973,6 +4974,7 @@ dependencies = [
  "wasm_sync",
  "web-time",
  "winapi-util",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

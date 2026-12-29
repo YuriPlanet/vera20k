@@ -116,7 +116,14 @@ fn relay_connection_and_peer_timing_have_separate_deadlines() {
     for spawned in [false, true] {
         let (mut service, _input, _output) = control_service(None);
         if spawned {
-            service.configure_spawned(false, Duration::from_secs(60), "Player".into(), false, "m");
+            service.configure_spawned(
+                false,
+                Duration::from_secs(60),
+                "Player".into(),
+                false,
+                false,
+                "m",
+            );
         }
         let local = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
         let transport = LanUdpTransport::bind(
@@ -364,14 +371,14 @@ fn host_options_need_one_map_start_per_playing_team() {
     assert_eq!(check_map_capacity(&room).unwrap_err().0, 14);
 }
 
-/// A launcher's game finishes with its result and whether every opponent
-/// left, which a launcher's own game service may take. VERA20k Online's
-/// lobby refuses that field (docs/en/lobby-protocol.md), so the finish goes
-/// again without it, under the same request ID, and keeps the rest.
+/// A launcher's own game service hears with the result whether every opponent
+/// left (docs/en/spawn.md). If it refuses that field, the finish goes again
+/// without it, under the same request ID, and keeps the rest.
 #[test]
-fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
+fn a_launchers_game_finishes_again_without_what_its_service_refuses() {
     let (mut service, _input, _output) = control_service(Some("m"));
     service.spawned = true;
+    service.vera_lobby = false;
     service.finish_result = Some("won");
     service.finish_opponents_left = true;
     service.network_quality = Some(json!({"frames": 1}));
@@ -397,10 +404,199 @@ fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
     );
 }
 
+/// A launcher's game in a room of VERA's lobby sends its network report with
+/// its `finish`. A launcher's own game service never asked for that and takes
+/// `opponents_left`, which the lobby refuses. A start cancelled before the map
+/// loads has no report to send, and a watched match no `finish`.
+#[test]
+fn a_launchers_game_sends_the_lobby_its_network_report() {
+    use super::match_start::begin_spawned_exit_cleanup;
+    use crate::app::external_launch::ExternalMatchResult;
+
+    let now = Instant::now();
+    let report = json!({"played_seconds": 60.0});
+    let ended = |room: bool, watch: bool, played: bool| {
+        let (mut service, _input, _output) = control_service(None);
+        service.configure_spawned(true, RELAY_TIMEOUT, "Player".into(), watch, room, "m");
+        if played && !watch {
+            service.hold_match(Some("m".into()));
+        } else if !watch {
+            service.pending = Some(start_waiting_until(now, false));
+        }
+        service.keep_network_report(report.clone());
+        begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Won, true, now);
+        service
+    };
+    let sent = |service: &LiveService| {
+        service
+            .finishing
+            .as_ref()
+            .map(|finish| finish.payload.clone())
+    };
+
+    // It holds nothing the lobby refuses, so it need not go twice.
+    let mut service = ended(true, false, true);
+    assert_eq!(
+        sent(&service),
+        Some(
+            json!({"match_id": "m", "back_to_room": true, "result": "won", "network_quality": report})
+        )
+    );
+    // One report belongs to one match, also when its session ends first.
+    let id = service.finishing.as_ref().expect("a finish").request_id;
+    service.finish_completed(id);
+    service.hold_match(Some("next".into()));
+    service.begin_finish(now);
+    assert_eq!(sent(&service).expect("a finish")["network_quality"], Value::Null);
+    service.clear_cleanup();
+    service.hold_match(Some("lost".into()));
+    service.keep_network_report(report.clone());
+    service.clear_cleanup();
+    service.hold_match(Some("later".into()));
+    service.begin_finish(now);
+    assert_eq!(sent(&service).expect("a finish")["network_quality"], Value::Null);
+
+    let other_service = sent(&ended(false, false, true)).expect("a finish");
+    assert_eq!(other_service["network_quality"], Value::Null);
+    assert_eq!(other_service["opponents_left"], json!(true));
+    let cancelled = sent(&ended(true, false, false)).expect("a finish");
+    assert_eq!(cancelled["network_quality"], Value::Null);
+    assert_eq!(sent(&ended(true, true, true)), None);
+}
+
+/// The note on a player's match follows it from its start to the lobby's
+/// answer to its `finish`, also once the visit is closed.
+#[test]
+fn a_players_seat_lasts_from_the_start_to_the_answered_finish() {
+    use match_exit::Stage;
+    let now = Instant::now();
+    let stage = |service: &LiveService| service.seat().map(|seat| seat.stage);
+    let (mut service, _input, _output) = control_service(None);
+    service.set_session_id("session".into());
+    assert_eq!(stage(&service), None);
+    service.pending = Some(start_waiting_until(now, false));
+    let seat = service.seat().expect("a start");
+    assert_eq!((seat.match_id, seat.session_id), ("m", "session"));
+    assert_eq!(seat.lobby, service.lobby());
+    assert_eq!(seat.stage, Stage::Start);
+    service.hold_match(Some("m".into()));
+    service.take_pending();
+    assert_eq!(stage(&service), Some(Stage::Load));
+    service.begin_finish(now);
+    assert_eq!(stage(&service), Some(Stage::Over));
+    let id = service.finishing().expect("a finish").request_id;
+    service.finish_completed(id);
+    assert_eq!(stage(&service), None);
+
+    let (service, input, output) = control_service(Some("m"));
+    let mut cleanup = OnlineCleanup::default();
+    assert!(cleanup.seat().is_none());
+    cleanup.retire(service, now);
+    let seat = cleanup.seat().expect("a finish is owed");
+    assert_eq!((seat.match_id, seat.stage), ("m", Stage::Over));
+    let Ok(http::Request::Command {
+        id,
+        operation: "finish",
+        ..
+    }) = input.try_recv()
+    else {
+        panic!("a finish");
+    };
+    let operation = "finish";
+    output
+        .send(http::Response::CommandCompleted { id, operation })
+        .unwrap();
+    cleanup.poll(now);
+    assert!(cleanup.seat().is_none());
+}
+
+/// A watched match is none of this player's, and one of a launcher's own game
+/// service none of VERA's lobby.
+#[test]
+fn only_a_players_match_in_veras_lobby_has_a_seat() {
+    let start = || Some(start_waiting_until(Instant::now(), false));
+    for (watch, room) in [(true, true), (false, false)] {
+        let (mut service, _input, _output) = control_service(None);
+        service.configure_spawned(true, RELAY_TIMEOUT, "Player".into(), watch, room, "m");
+        service.pending = start();
+        assert!(service.seat().is_none());
+        if !watch {
+            service.hold_match(Some("m".into()));
+            assert!(service.seat().is_none());
+        }
+    }
+    let (mut service, _input, _output) = control_service(None);
+    service.watching = Some(Watching {
+        match_id: "m".into(),
+        start: None,
+    });
+    service.pending = start();
+    assert!(service.seat().is_none());
+}
+
+#[test]
+fn the_lobby_hears_how_earlier_matches_ended() {
+    use match_exit::{Ended, Exit, Stage};
+    let exits = || {
+        let exit = |match_id: &str, session_id: &str, ended, during| Exit {
+            lobby: "https://lobby.test".into(),
+            match_id: match_id.into(),
+            session_id: session_id.into(),
+            ended,
+            during,
+        };
+        vec![
+            exit("last", "Last", Ended::Crashed, Stage::Play),
+            exit("first", "First", Ended::Stopped, Stage::Load),
+        ]
+    };
+    let (mut service, input, _output) = control_service(None);
+    service.tell_exits(exits());
+    let sent = || match input.try_recv() {
+        Ok(http::Request::Command {
+            id,
+            operation: "match_exit",
+            payload,
+        }) => (id, payload),
+        _ => panic!("a match_exit"),
+    };
+    let (last, payload) = sent();
+    assert_eq!(
+        payload,
+        json!({"match_id": "last", "session_id": "Last", "ended": "crashed", "during": "play"})
+    );
+    // One at a time.
+    assert!(input.try_recv().is_err());
+    assert_eq!(service.exit_told(last).as_deref(), Some("last"));
+    assert_eq!(service.exit_told(last), None);
+    let (first, payload) = sent();
+    assert_eq!(
+        payload,
+        json!({"match_id": "first", "session_id": "First", "ended": "stopped", "during": "load"})
+    );
+    service.exit_refused(last);
+    assert_eq!(service.exit_told(first).as_deref(), Some("first"));
+    assert!(input.try_recv().is_err());
+
+    // A lobby from before the command refuses it, and hears no more.
+    service.tell_exits(exits());
+    let (last, _) = sent();
+    service.exit_refused(last);
+    assert_eq!(service.exit_told(last), None);
+    assert!(input.try_recv().is_err());
+
+    // A launcher's own game service has no such command.
+    let (mut service, input, _output) = control_service(None);
+    service.configure_spawned(true, RELAY_TIMEOUT, "Player".into(), false, false, "m");
+    service.tell_exits(exits());
+    assert!(input.try_recv().is_err());
+}
+
 #[test]
 fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
     let (mut service, _input, _output) = control_service(Some("m"));
     service.spawned = true;
+    service.vera_lobby = false;
     service.back_to_room = true;
     service.finish_result = Some("won");
     service.finish_opponents_left = false;
@@ -590,7 +786,7 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Won, true, now);
     assert_eq!(
         service.finishing.as_ref().expect("finish").payload,
-        json!({"match_id": "m-admitted", "back_to_room": true, "result": "won", "opponents_left": true})
+        json!({"match_id": "m-admitted", "back_to_room": true, "result": "won"})
     );
     assert!(service.leaving.is_none());
 
@@ -603,7 +799,7 @@ fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
     assert!(service.pending.is_none());
     assert_eq!(
         service.finishing.as_ref().expect("pending abort finish").payload,
-        json!({"match_id": "m-pending", "back_to_room": true, "result": "quit", "opponents_left": false})
+        json!({"match_id": "m-pending", "back_to_room": true, "result": "quit"})
     );
     assert!(service.leaving.is_none());
 
@@ -650,6 +846,7 @@ fn kicked_spawned_watcher_stops_polling_and_retires_cleanly() {
         false,
         RELAY_TIMEOUT,
         "11111111-1111-1111-1111-111111111111".into(),
+        true,
         true,
         "m-watch",
     );

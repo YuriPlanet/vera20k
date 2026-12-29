@@ -578,6 +578,10 @@ impl App {
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,
             state.frontend.chrome.screen(),
+            matches!(
+                state.movie_player.return_to(),
+                Some(MovieReturn::RunningScenario)
+            ),
             &state.match_state.sim_runtime,
             state.match_state.live_network.as_ref(),
             state.match_state.paused(),
@@ -2195,6 +2199,14 @@ impl App {
         if state.renderer.gpu.device_lost().is_some() {
             return Ok(FrameRenderOutcome::Unavailable);
         }
+        let frame_phase = if state.loading.is_loading() {
+            crate::util::observability::Phase::Loading
+        } else {
+            crate::util::observability::Phase::Draw
+        };
+        let _frame_phase = (crate::util::observability::current_phase()
+            != crate::util::observability::Phase::UserModal)
+            .then(|| crate::util::observability::PhaseGuard::enter(frame_phase));
         // Publish the player's colour-vision matrix before any early-return
         // present and before synchronous loading repaints: all of them encode
         // through the shared filter on GpuContext, not just the frame's tail.
@@ -4519,6 +4531,7 @@ impl App {
             .gpu
             .encode_color_vision(&mut encoder, &output.texture);
         let submission = state.renderer.gpu.hand_off_frame(encoder, output);
+        crate::util::observability::main_frame();
         crate::app::startup_timing::first_frame_submitted();
         let presented_at = Instant::now();
         if let Some(screen) = state.external_launch.screen() {

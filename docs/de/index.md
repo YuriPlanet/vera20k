@@ -60,7 +60,7 @@ Im normalen Spiel wird der gesamte Zustand alle 15 Frames für das Diagnose-Repl
 - [Film-Untertitel](../en/movie-subtitles.md): der behobene CJK-Glyphenbeschnitt, die Option `[VERA] MovieSubtitleOutline=` und der Offline-Renderer `subtitle-preview`.
 - [Farbsehfilter](color-vision-config.md): die Option `[VERA] ColorVisionMode=` für Daltonisierung des gesamten Viewports.
 - [Breitbild-Grafiken](../en/widescreen.md): eigene Bilder eines Mods oder Spielers für die Menüs `[VERA] WideMainMenu=`, Punktetabellen und Ladebildschirme.
-- [HD-Grafik](../en/hd-art.md): der Schalter `[VERA] HdArt=`, KI-hochskalierte Grafik über dem mausradgezoomten Schlachtfeld und eine HD-Seitenleiste (Bild auf/ab schaltet sie um).
+- [HD-Grafik](../en/hd-art.md): der Schalter `[VERA] HdArtWithPack=`, KI-hochskalierte Grafik über dem mausradgezoomten Schlachtfeld und eine HD-Seitenleiste (Bild auf/ab schaltet sie um).
 - [Opus-Klänge und -Musik](../en/opus-audio.md): eine Datei `<name>.opus` wird anstelle eines Klangs, eines Musikstücks oder eines Spotts abgespielt.
 - [Endspielbildschirme](ini-end-game-screens.md): Urteilskarte, ihr Thema und die eigene Grafik der Punktetabelle.
 - [Fährenbefehl](ferry.md): J drücken und ein Ziel anklicken; ein Transport bringt Einheiten dorthin und kommt für mehr zurück.

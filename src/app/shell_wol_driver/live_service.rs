@@ -93,6 +93,15 @@ pub(super) fn put_service(frontend: &mut FrontendState, service: LiveService) {
     }
 }
 
+/// Keep the note on this player's online match ([`crate::util::match_exit`])
+/// at what the visit's service says of it, or the one that still settles a
+/// closed visit.
+pub(super) fn note_match(frontend: &FrontendState) {
+    let service = frontend.wol.as_ref().and_then(WolVisit::live_service);
+    let seat = service.and_then(LiveService::seat);
+    crate::util::match_exit::follow(seat.or_else(|| frontend.online_cleanup.seat()));
+}
+
 /// What a lobby step leaves for the client once it has decided with the
 /// owners it reads, in order: the client's reducers, and the later steps
 /// that read what those changed.
@@ -190,7 +199,7 @@ fn run(
                 Vec::new()
             }
             Effect::FailStart(text) => {
-                if crate::app::loading::pump::cancel_network_loading(state, &text) {
+                if crate::app::loading::pump::cancel_network_loading(state, &text, None) {
                     Vec::new()
                 } else {
                     failed_start(
@@ -207,7 +216,7 @@ fn run(
                 text,
             ),
             Effect::CancelLoading(text) => {
-                crate::app::loading::pump::cancel_network_loading(state, &text);
+                crate::app::loading::pump::cancel_network_loading(state, &text, None);
                 Vec::new()
             }
             Effect::FailExternalLaunch(text) => {
@@ -599,7 +608,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     let kicked_notice = service.take_watch_kicked_notice();
     put_service(&mut state.frontend, service);
     if let Some((_key, line)) = kicked_notice {
-        if !crate::app::loading::pump::cancel_network_loading(state, &line) {
+        if !crate::app::loading::pump::cancel_network_loading(state, &line, None) {
             crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), line);
             crate::app::App::return_disconnected_to_main_menu(state);
         }
@@ -984,6 +993,7 @@ mod tests {
             false,
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
+            true,
             true,
             "m-watch",
         );

@@ -535,15 +535,24 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             "clock",
             &[
                 // Saved-seed names, map cache ages, network transport and
-                // logs.
+                // logs. Crash reports, event queries, diagnostic exports
+                // and the watchdog's stall clock never feed simulation state.
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
                 "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
+                "util/crash/mod.rs",
+                "util/crash/breadcrumbs.rs",
+                "util/crash/unix.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+"util/observability.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
@@ -579,6 +588,13 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/config.rs",
                 // One-shot startup launcher sign-in ticket for the online lobby.
                 "util/launch_ticket.rs",
+                // Crash/event metadata, diagnostic export metadata and the
+                // diagnostic-mode switch; none reaches simulation state.
+                "util/crash/mod.rs",
+                "util/crash/windows.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
+                "util/diagnostics/mode.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -605,8 +621,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
                 "map/source/cache.rs",
-                // Old log archives are pruned by sorted name.
+                // Old log archives are pruned by sorted name; crash reports and
+                // diagnostic exports also sort their own directory listings.
+                "util/crash/mod.rs",
+                "util/crash/analysis.rs",
+                "util/crash/history.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -627,6 +651,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             &[
                 // Results keep item order whatever the thread count.
                 "sim/parallel.rs",
+                // Log lines include the emitting thread's name; panic logs
+                // detect the main thread for fatal-dialog routing only.
+                "util/logging.rs",
             ],
         ),
     ];

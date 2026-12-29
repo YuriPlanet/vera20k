@@ -133,7 +133,7 @@ tercihlerinizi `VERA.INI` dosyasına kaydeder. VERA'ya özgü ayarlar `[VERA]` b
 - **Modlar:** **Options → Mods** içinde **Add Mod** indirdiğiniz bir modu kurar ya da **Make Your Own** ile kendi modunuzu başlatır. Her mod `Mods` içinde kendi klasörünü alır.
 - **Haritalar:** `.map`, `.mpr` veya `.yrm` dosyalarını `Maps` klasörüne koyarak çatışma modunda oynayabilirsiniz. Çevrim içi indirdiğiniz haritalar da oraya kaydedilir.
 - **Müzik:** WAV veya AUD dosyalarını `musics` klasörüne koyun ve oraya `[Music]` altında `enable=yes` yazan bir `music.ini` ekleyin. Şarkılarınız maçlarda oyunun müziğiyle birlikte çalar; `ExclusiveMode=yes` ile yalnızca sizinkiler çalar.
-- **HD grafik:** bir [HD grafik paketi](../en/hd-art.md) mod gibi kurulur ve seçilir. Ardından **Options** içinde **HD art** seçeneğini açın.
+- **HD grafik:** bir [HD grafik paketi](../en/hd-art.md) mod gibi kurulur ve seçilir. Grafikleri hemen görünür; **HD art** seçeneğini **Options** içinden kapatabilirsiniz.
 - **Diller:** bir `vera20k.<language>.ini` dosyası yeni bir dil ekler veya oyunun metinlerini değiştirir. [Çeviri kılavuzuna](../../src/i18n/README.md) bakın.
 
 Lobi ayarları, modlar ve haritalar maç kurallarını değiştirebilir. Modlar ve haritalar, INI
