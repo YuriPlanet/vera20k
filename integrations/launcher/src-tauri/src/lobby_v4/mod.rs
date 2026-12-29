@@ -295,6 +295,8 @@ fn try_begin_watch_launch(
 impl Default for LobbyManager {
     fn default() -> Self {
         let http = reqwest::Client::builder()
+            // Launchers up to 0.5.3 name themselves only when they sign in.
+            .user_agent(crate::updater::LAUNCHER_USER_AGENT)
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(8))
             .build()

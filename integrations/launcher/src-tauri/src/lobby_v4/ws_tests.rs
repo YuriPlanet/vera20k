@@ -39,10 +39,11 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
     url
 }
 
-/// Reads a request to its end and gives its first line, in lower case.
+/// Reads a request, which has to name the launcher, to its end and gives its first line, in lower
+/// case.
 fn read_request(socket: &TcpStream) -> String {
     let mut request = BufReader::new(socket);
-    let (mut first, mut length) = (String::new(), 0);
+    let (mut first, mut length, mut named) = (String::new(), 0, false);
     loop {
         let mut line = String::new();
         request.read_line(&mut line).unwrap();
@@ -53,10 +54,12 @@ fn read_request(socket: &TcpStream) -> String {
         if let Some(value) = line.strip_prefix("content-length:") {
             length = value.trim().parse().unwrap();
         }
+        named |= line.starts_with("user-agent: vera20k-desktop-launcher/");
         if first.is_empty() {
             first = line;
         }
     }
+    assert!(named, "{first}");
     request.take(length).read_to_end(&mut Vec::new()).unwrap();
     first
 }
