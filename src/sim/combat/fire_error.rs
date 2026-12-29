@@ -1297,9 +1297,19 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         return Illegal;
     }
     // T35 `0x006FC606`: a spawner launches from a stable cell, unparalysed,
-    // with a spawn ready. A missing SpawnManager faults natively.
+    // with a spawn ready. A missing SpawnManager faults natively. Beside a
+    // bridge Phobos answers RANGE (hook at `0x006FC617`), so the spawner keeps
+    // its target and drives to another cell, and lets one in the air launch.
     if weapon.spawner {
-        if query.bridge_for_firing() || (class.is_foot() && firer.paralyzed) {
+        if query.bridge_for_firing() {
+            if !facts.phobos {
+                return Cant;
+            }
+            if !query.firer_high_flying() {
+                return Range;
+            }
+        }
+        if class.is_foot() && firer.paralyzed {
             return Cant;
         }
         if firer
