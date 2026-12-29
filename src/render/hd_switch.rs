@@ -1,17 +1,17 @@
 //! VERA's HD art switch: the original picture, or the HD art pack while the
 //! camera is at 100% or zoomed in.
 //!
-//! VERA-only presentation extension, `[VERA] HdArt=` (off by default), the
-//! Options page's HD art list and the HD art key (Page Up), which flip the same
-//! setting. On, every zoom from 1 up (`hd_art::HD_MIN_ZOOM`) draws buildings,
-//! infantry, effects, terrain and overlays from the 2x HD art pack, sampled by
-//! the ordinary world blitters at the level the zoom needs (`render::hd_art`,
-//! `hd_terrain`; `docs/en/zoom-one-pass.md`), and the smooth sidebar its HD
-//! pictures (`render::sidebar_smoothing`). Voxels show their 2x pictures at
-//! any zoom above 1 whatever the switch (`vxl_raster::VxlHd`). Off, nothing
-//! is encoded and the picture is the original, byte for byte. Nothing here
-//! reaches `sim/`, the network, a save or a replay, so clients may differ
-//! without a desync.
+//! VERA-only presentation extension, `[VERA] HdArtWithPack=` (on by default,
+//! and drawing nothing without a pack), the Options page's HD art list and the
+//! HD art key (Page Up), which flip the same setting. On, every zoom from 1 up
+//! (`hd_art::HD_MIN_ZOOM`) draws buildings, infantry, effects, terrain and
+//! overlays from the 2x HD art pack, sampled by the ordinary world blitters at
+//! the level the zoom needs (`render::hd_art`, `hd_terrain`;
+//! `docs/en/zoom-one-pass.md`), and the smooth sidebar its HD pictures
+//! (`render::sidebar_smoothing`). Voxels show their 2x pictures at any zoom
+//! above 1 whatever the switch (`vxl_raster::VxlHd`). Off, nothing is encoded
+//! and the picture is the original, byte for byte. Nothing here reaches `sim/`,
+//! the network, a save or a replay, so clients may differ without a desync.
 
 /// `VERA20K_HD_ART=0|1|debug` replaces the profile's switch for this process,
 /// so a tactical capture (which runs with a private settings folder) can take

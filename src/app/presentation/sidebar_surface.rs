@@ -114,10 +114,10 @@ pub fn touch_hud_sidebar_percent(
 }
 
 /// Whether HD art is on (`render::hd_switch`), and whether its debug tint is: the
-/// `VERA20K_HD_ART` capture override, else `[VERA] HdArt=`, which the Options
-/// list and the HD art key (Page Up) set. Either way only with an HD art pack
-/// (`render::hd_art::pack_available`): without one the setting is kept but
-/// draws nothing.
+/// `VERA20K_HD_ART` capture override, else `[VERA] HdArtWithPack=`, which the
+/// Options list and the HD art key (Page Up) set. Either way only with an HD
+/// art pack (`render::hd_art::pack_available`): without one the setting is
+/// kept but draws nothing.
 pub fn hd_art_on(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> (bool, bool) {

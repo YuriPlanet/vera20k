@@ -6,9 +6,10 @@ map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
-([Ground materials](#ground-materials)). The pack is off by default.
-Without an active pack the game uses the original art, including the
-[automatic sidebar filtering](#hd-sidebar).
+([Ground materials](#ground-materials)). A pack's art shows as soon as its
+mod runs; [Options or Page Up](#options-and-the-hd-art-key) turns it off, and
+it stays off until you turn it on again. Without an active pack the game uses
+the original art, including the [automatic sidebar filtering](#hd-sidebar).
 
 It only touches the battlefield and the sidebar. Health bars, timers,
 messages, tooltips, menus and the cursor keep their original pictures.
@@ -51,8 +52,8 @@ process.
 
 HD art can be on only while the running mod brings a pack. Without one the
 Options list offers Off alone and its help says an HD art pack mod is needed,
-Page Up in a match says the same and changes nothing, and a saved `HdArt=yes`
-is kept but draws nothing until a pack runs.
+Page Up in a match says the same and changes nothing, and the saved choice
+waits for the next pack.
 
 The pre-match check of a mod's files leaves `hd_art` out (`app::mod_files`):
 players with and without a pack play together, and the pictures are not read
@@ -61,17 +62,19 @@ before a match. A pack only changes what one player sees.
 ## Options and the HD art key
 
 Options' **HD art** list (General page; Extensions on the launcher) is Off or
-On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
-VERA category: HD art) flips the same setting at once and saves it; the zoom
-stays where it is. The mouse wheel's view distances go to 150% and 200%; a
-match starts at 100%, as without HD art, and the HD art shows there too.
-Zooming above 100% also sharpens voxel vehicles and their shadows without
+On, applied to the next frame. It starts On. In a match, **Page Up** (Keyboard
+Options, VERA category: HD art) flips the same setting at once and saves it;
+the zoom stays where it is. The mouse wheel's view distances go to 150% and
+200%; a match starts at 100%, as without HD art, and the HD art shows there
+too. Zooming above 100% also sharpens voxel vehicles and their shadows without
 an HD art pack.
 
 ## Settings
 
-`[VERA] HdArt=yes|no` in `VERA.INI` (the settings folder's profile), `no` by
-default.
+`[VERA] HdArtWithPack=yes|no` in `VERA.INI` (the settings folder's profile),
+`yes` by default, is one switch for every pack. It replaced `HdArt=`, which
+started off and which every options save wrote as `no`, chosen or not. The game
+no longer reads that key and removes it with the next save.
 
 ## Captures
 
