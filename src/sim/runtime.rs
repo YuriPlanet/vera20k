@@ -1297,14 +1297,17 @@ where
                 .map(|(x, y)| (i32::from(x), i32::from(y))),
         );
     }
-    classify_map_triggers(
-        &sim.interner,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.houses,
-        &mut sim.trigger_runtime,
-        rules,
-    );
+    // A recorded match waits for `finalize_scenario_post_map_for`.
+    if !rules.map_timers_draw_after_the_starting_units() {
+        classify_map_triggers(
+            &sim.interner,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.houses,
+            &mut sim.trigger_runtime,
+            rules,
+        );
+    }
     Ok(())
 }
 

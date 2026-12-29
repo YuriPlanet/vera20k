@@ -347,6 +347,12 @@ impl Simulation {
             );
         }
 
+        // FillInData684D47..684EC1, before the silos, the sight walk and the
+        // OreTwinkle rolls.
+        if input.rules.map_timers_draw_after_the_starting_units() {
+            self.classify_map_triggers(input.rules);
+        }
+
         // ReadScenario684ACE → FillInData684F02..684F7F, before restamp
         // and the particle/OreTwinkle tail. Restore never enters this
         // fresh-only owner or repeats its credits.
@@ -764,7 +770,12 @@ mod tests {
     }
 
     fn twinkle_rules_and_overlays() -> (RuleSet, OverlayTypeRegistry) {
-        let ini = IniFile::from_str(
+        rules_and_overlays_with("")
+    }
+
+    /// [`twinkle_rules_and_overlays`] with `more` sections or keys.
+    fn rules_and_overlays_with(more: &str) -> (RuleSet, OverlayTypeRegistry) {
+        let mut ini = IniFile::from_str(
             "[General]\n\
              OreTwinkle=TWNK1\n\
              TiberiumGrows=no\n\
@@ -785,6 +796,7 @@ mod tests {
              [TIBCELL]\n\
              Tiberium=yes\n",
         );
+        ini.merge(&IniFile::from_str(more));
         let ini = crate::rules::tiberium_type::with_tiberium_image_slots(&ini);
         let mut rules = RuleSet::from_ini(&ini).expect("twinkle rules");
         let mut art = crate::rules::art_data::ArtRegistry::from_ini(&IniFile::from_str(
@@ -1598,5 +1610,85 @@ mod tests {
                 .is_allied(&sim.interner, player, french_owner),
             "the launch alliance graph must be installed"
         );
+    }
+
+    /// A random map timer (event 51) draws once the map's objects stand. In a
+    /// match played from a CnCNet recording it waits, as in the original
+    /// (`0x00684D47`), until the secret labs have their choice (`0x00686AFE`),
+    /// and still draws before the ore rolls for its twinkles (`0x0068504D`).
+    #[test]
+    fn a_recorded_map_timer_draws_between_the_secret_labs_and_the_ore_twinkles() {
+        use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+        use crate::rules::recording_rules::RecordingRules;
+        use crate::sim::rng::trace_draws;
+
+        let map = MapFile::from_bytes(
+            b"[Map]\nTheater=TEMPERATE\nSize=0,0,8,8\nLocalSize=0,0,8,8\n\
+              [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n[Basic]\nNewINIFormat=4\n\
+              [Triggers]\nT=French,<none>,Later,0,1,1,1,0\n[Events]\nT=1,51,0,1000\n\
+              [Actions]\nT=1,55,0,0,0,0,0,0,A\n[Tags]\nTAG=0,Later,T\n",
+        )
+        .unwrap();
+        for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+            let (mut rules, overlays) = rules_and_overlays_with(
+                "[InfantryTypes]\n0=E1\n1=E2\n2=E3\n[BuildingTypes]\n0=LAB\n\
+                 [LAB]\nStrength=100\nSecretLab=yes\n[General]\nSecretInfantry=E1,E2,E3\n",
+            );
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let mut sim = Simulation::with_seed(0x51);
+            sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+            sim.session.set_map_width_for_test(MAP_SIZE);
+            sim.session.set_map_height_for_test(MAP_SIZE);
+            let mut ore = OverlayGrid::new(MAP_SIZE, MAP_SIZE);
+            for (rx, ry) in [(7, 7), (3, 7)] {
+                ore.place_overlay(rx, ry, 0, 3);
+            }
+            let ((), draws) = trace_draws(|| {
+                crate::sim::runtime::populate_staged_fixture(
+                    &mut sim,
+                    &map,
+                    &flat_terrain(),
+                    "TEMPERATE",
+                    &rules,
+                    Some(&overlays),
+                    Some(ore),
+                    crate::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
+                    &crate::sim::scenario_session::ScenarioDescriptor::default(),
+                    None,
+                    |sim| {
+                        let owner = sim.interner.intern("French");
+                        sim.houses
+                            .register(HouseState::new(owner, 0, Some(owner), false, 0, 10));
+                    },
+                )
+                .unwrap();
+                sim.spawn_object_limbo_at_height("LAB", "French", 5, 4, 0, 0, &rules)
+                    .unwrap();
+                let roster = HouseRoster::default();
+                sim.finalize_scenario_post_map(generic_post_map_input(&rules, &overlays, &roster))
+                    .unwrap();
+                // Another pass finds the timer registered.
+                sim.classify_map_triggers(&rules);
+            });
+            let sources = [
+                "assign_secret_lab_production",
+                "shared_trigger_tag",
+                "run_post_load_ore_twinkle_pass",
+            ];
+            let mut order: Vec<_> = draws
+                .iter()
+                .filter_map(|draw| {
+                    let callers = draw["callers"].as_str().unwrap();
+                    sources.iter().position(|source| callers.contains(source))
+                })
+                .collect();
+            order.dedup();
+            let expected = if client.is_some() {
+                [0, 1, 2]
+            } else {
+                [1, 0, 2]
+            };
+            assert_eq!(order, expected, "{client:?}");
+        }
     }
 }

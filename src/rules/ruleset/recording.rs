@@ -396,6 +396,14 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a map's own triggers draw their random timers (event 51) after
+    /// the starting units, the free crates and the secret labs, as the
+    /// original's `Fill_In_Data` does (`0x00684D47..0x00684EC1`). VERA draws
+    /// them once the map's objects stand.
+    pub fn map_timers_draw_after_the_starting_units(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester
