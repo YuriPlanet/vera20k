@@ -1934,6 +1934,9 @@ mod gunner_tests;
 mod rider_marker_tests;
 
 #[cfg(all(test, tests_sim_p_s))]
+mod boarding_turn_tests;
+
+#[cfg(all(test, tests_sim_p_s))]
 mod allegiance_tests;
 
 #[cfg(all(test, tests_sim_p_s))]

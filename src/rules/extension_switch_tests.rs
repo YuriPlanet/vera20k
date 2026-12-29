@@ -954,6 +954,7 @@ fn both_clients_recordings_have_these_rules() {
     let of_the_original: &[Rule] = &[
         RuleSet::leaves_anims_at_zero_unplaced,
         RuleSet::deletes_an_abandoned_miners_slaves_late,
+        RuleSet::boarding_units_finish_their_turn,
     ];
     let of_ares: &[Rule] = &[RuleSet::open_topped_riders_show_no_marker];
     let of_phobos: &[Rule] = &[];

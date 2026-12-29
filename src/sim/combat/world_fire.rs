@@ -564,18 +564,21 @@ pub(crate) fn unit_fire_visit_admitted_entity(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
     health: super::Health,
+    rules: &RuleSet,
 ) -> bool {
     unit_reaches_fire_update_entity(entity, status, health)
-        && !(entity.passenger_role().is_inside_transport()
-            && !entity.passenger_role().in_open_transport())
+        && (rules.boarding_units_finish_their_turn()
+            || !entity.passenger_role().is_inside_transport()
+            || entity.passenger_role().in_open_transport())
 }
 
 /// Whether a Unit's fire visit runs at all: it reaches the firing update
 /// ([`unit_reaches_fire_update`]) and is not shut inside a transport; an
-/// open-topped transport's rider fires.
-pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64) -> bool {
+/// open-topped transport's rider fires. The original asks about neither
+/// ([`RuleSet::boarding_units_finish_their_turn`]).
+pub(crate) fn unit_fire_visit_admitted(entities: &EntityStore, id: u64, rules: &RuleSet) -> bool {
     entities.get_with_core(id).is_some_and(|(entity, core)| {
-        unit_fire_visit_admitted_entity(entity, core.status(), core.health())
+        unit_fire_visit_admitted_entity(entity, core.status(), core.health(), rules)
     })
 }
 
@@ -687,7 +690,7 @@ pub(crate) fn visit_without_target(
     };
     match *visit {
         FireVisit::UnitTarget(id) => {
-            if unit_fire_visit_admitted(&*entity_store, id) {
+            if unit_fire_visit_admitted(&*entity_store, id, rules) {
                 if holds_target(&*entity_store, id) {
                     return false;
                 }

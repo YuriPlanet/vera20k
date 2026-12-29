@@ -441,6 +441,14 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a vehicle that boards a closed transport still updates its gun
+    /// and turret on that frame. After its Foot AI the original asks only
+    /// whether it is alive (`0x007365BB`). Nobody sees the last degree of a
+    /// turret that has just gone inside.
+    pub fn boarding_units_finish_their_turn(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

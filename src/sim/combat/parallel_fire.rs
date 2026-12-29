@@ -1058,7 +1058,7 @@ fn compute_pure_unit(
     }
 
     let clear_ion_lift = world.entities.ion_blast_lift_pixels_at(slot) != 0;
-    if quiet || !unit_fire_visit_admitted_entity(entity, status, health) {
+    if quiet || !unit_fire_visit_admitted_entity(entity, status, health, view.rules) {
         return PostTurnPlan::PureUnit {
             slot,
             clear_ion_lift,
