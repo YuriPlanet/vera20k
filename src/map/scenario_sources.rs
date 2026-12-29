@@ -195,19 +195,26 @@ fn skirmish_scenario_records_in(
             );
         }
         for name in [crate::map::source::ICE_LAKE, ARCTIC_MAP, ICE_CROSSINGS] {
-            if records
+            let listed = records
                 .iter()
-                .any(|record| record.file_name.eq_ignore_ascii_case(name))
-            {
-                continue;
-            }
+                .position(|record| record.file_name.eq_ignore_ascii_case(name));
             if let Some(index) = installed
                 .iter()
                 .position(|row| row.file_name.eq_ignore_ascii_case(name))
             {
                 let mut row = installed.swap_remove(index);
-                row.source_ordinal = records.len();
-                records.push(row);
+                // A game-folder YRM also appears in the fallback. Keep its
+                // position, but use the full header for mode and size filters.
+                if let Some(ordinal) = listed {
+                    row.source_ordinal = ordinal;
+                    records[ordinal] = row;
+                } else {
+                    row.source_ordinal = records.len();
+                    records.push(row);
+                }
+                continue;
+            }
+            if listed.is_some() {
                 continue;
             }
             let Ok(loaded) =
@@ -790,6 +797,37 @@ mod tests {
     }
 
     #[test]
+    fn uncatalogued_game_folder_crossings_keeps_its_own_filters() {
+        use crate::map::installed::ICE_CROSSINGS;
+        let game = TestDirectory::new("ice-override-game");
+        let maps = TestDirectory::new("ice-override-maps");
+        let profile = b"[Basic]\nName=Profile\nGameMode=standard\n[Map]\nSize=0,0,16,16\n";
+        maps.write(ICE_CROSSINGS, profile);
+        game.write("LocalArena.map", profile);
+        game.write(
+            ICE_CROSSINGS,
+            b"[Basic]\nName=Override\nGameMode=freeforall\nMinPlayers=3\nMaxPlayers=6\n\
+              [Map]\nSize=0,0,72,48\n",
+        );
+        let mut assets = AssetManager::from_loose_root_for_test(game.path());
+        let rows = skirmish_scenario_records_in(game.path(), &mut assets, None, Some(maps.path()))
+            .unwrap();
+        let mut matches = rows.iter().filter(|row| row.file_name == ICE_CROSSINGS);
+        let row = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert_eq!(row.display_name, "Override");
+        assert_eq!(row.game_modes, ["freeforall"]);
+        assert_eq!(row.dimensions, Some([72, 48]));
+        assert_eq!((row.min_players, row.max_players), (Some(3), Some(6)));
+        assert!(rows.iter().any(|row| row.file_name == "LocalArena.map"));
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(i, row)| row.source_ordinal == i)
+        );
+    }
+
+    #[test]
     fn ice_crossings_uses_the_local_arctic_circle_with_eight_starts_and_no_practice_units() {
         use crate::map::installed::ICE_CROSSINGS;
         use crate::map::map_file::MapFile;
@@ -862,6 +900,12 @@ mod tests {
                 "unexpected change in [{section}]"
             );
         }
+        let second = TestDirectory::new("arctic-crossings-repeat");
+        crate::map::installed::install_ice_crossings(second.path(), &assets).unwrap();
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            std::fs::read(second.path().join(ICE_CROSSINGS)).unwrap()
+        );
         std::fs::remove_file(&file).unwrap();
         crate::map::installed::install_ice_crossings(maps.path(), &assets).unwrap();
         assert!(!file.exists());
