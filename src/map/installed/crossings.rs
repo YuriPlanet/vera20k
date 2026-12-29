@@ -176,8 +176,8 @@ pub(crate) fn shade_preview(ini: &IniFile, image: &mut DecodedPreview) {
             }
             let (u, v) = (x as f32, y as f32);
             let deep = 0.26
-                + 0.15 * (u * 0.19 + (v * 0.43).sin()).sin()
-                + 0.11 * (v * 0.67 - u * 0.14).cos();
+                + 0.15 * libm::sinf(u * 0.19 + libm::sinf(v * 0.43))
+                + 0.11 * libm::cosf(v * 0.67 - u * 0.14);
             let light = deep + (1.0 - deep) * frost;
             pixel[..3].copy_from_slice(&[
                 (86.0 + 105.0 * light) as u8,
