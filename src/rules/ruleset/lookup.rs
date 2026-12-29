@@ -1484,14 +1484,15 @@ impl RuleSet {
 
     /// Whether every wall cell that a blast, a crusher or a sonic wave
     /// destroys runs the cell-target detach sweep
-    /// (`Simulation::stop_all_targeting_target`): when Phobos plays, or under
-    /// [`Self::fixes_original_bugs`]. Natively only area damage sweeps its own
+    /// (`Simulation::stop_all_targeting_target`): when Phobos plays, under
+    /// [`Self::fixes_original_bugs`], or in a recording whose client does so
+    /// ([`Self::releases_targets_with_each_wall`]). Natively only area damage sweeps its own
     /// spread cells, so a wall cleared by a neighbour's collapse, a crusher or
     /// a sonic wave leaves units force-firing at the empty ground. Area
     /// damage's own sweep stays so vanishing non-wall overlays are covered too.
     #[inline]
     pub fn detaches_destroyed_wall_targets(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs() || self.releases_targets_with_each_wall()
     }
 
     /// `[CombatDamage] AdjacentWallDamage=` — the damage a destroyed wall
@@ -1500,7 +1501,7 @@ impl RuleSet {
     /// game keeps 200 whatever the key says.
     #[inline]
     pub fn adjacent_wall_damage(&self) -> i32 {
-        if self.phobos() {
+        if self.newer_phobos() {
             self.combat_damage.adjacent_wall_damage
         } else {
             200

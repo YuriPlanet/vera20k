@@ -3,8 +3,10 @@
 //! on the flat two-house arena. The rules text is this fixture's own.
 
 use crate::rules::art_data::ArtRegistry;
+use crate::rules::cncnet_client::CncnetClient;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::recording_rules::RecordingRules;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::CellObjectMember;
@@ -12,7 +14,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::world::Simulation;
 use crate::sim::world::cell_content::cell_objects;
 
-const RULES: &str = "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+const RULES: &str = "[InfantryTypes]\n[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n[AircraftTypes]\n\
      [BuildingTypes]\n0=TOWER\n1=GAWALL\n2=GATE\n3=POST\n4=FENCE\n5=MODWALL\n\
      [OverlayTypes]\n0=GASAND\n1=CYCL\n2=GAWALL\n3=MODWALL\n\
      [General]\nWallTower=TOWER\nGDIGateOne=GATE\n\
@@ -357,4 +359,131 @@ fn a_laser_fence_post_removes_its_owners_fence_building_in_its_cell() {
     })
     .collect();
     assert_eq!(buildings, [CellObjectMember::Entity(post)]);
+}
+
+/// How a damaged wall loses its last connection without being hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fall {
+    /// Its neighbour is sold.
+    Sale,
+    /// A tower is built on its neighbour, which is sold for it.
+    SaleUnderTower,
+    /// The tower it leaned on is destroyed.
+    TowerGone,
+    /// A lone damaged wall of the map meets a new wall of another kind.
+    WallPlaced,
+    /// The same beside a wall end that a new tower refreshes.
+    TowerPlaced,
+}
+
+/// Whether a tank aiming at the wall that falls still does.
+fn aim_survives(fall: Fall, phobos: bool, client: Option<CncnetClient>) -> bool {
+    use crate::sim::combat::TargetKind;
+    let (mut sim, mut rules, registry) = connection_arena("WallTower", "1x1");
+    rules.set_phobos_for_test(phobos);
+    rules.set_recording_for_test(client.map(RecordingRules::new));
+    let rules = &rules;
+    let owner = sim.interner.get("Americans").unwrap();
+    let place = |sim: &mut Simulation, ty: &str| {
+        sim.spawn_object_with_overlay_registry(ty, "Americans", 10, 10, 0, rules, &registry)
+    };
+    let tower = (fall == Fall::TowerGone).then(|| place(&mut sim, "GATE").unwrap());
+    let grid = sim.map.overlay_grid.as_mut().unwrap();
+    // The bits of the low nibble: 2 leans on the wall to the east, 8 on the
+    // one to the west.
+    let wall = match fall {
+        Fall::Sale | Fall::SaleUnderTower => {
+            grid.place_owned_wall(10, 10, GAWALL, 0x02, owner);
+            grid.place_owned_wall(11, 10, GAWALL, 0x28, owner);
+            (11, 10)
+        }
+        Fall::TowerGone => {
+            grid.place_owned_wall(9, 10, GAWALL, 0x22, owner);
+            (9, 10)
+        }
+        Fall::WallPlaced => {
+            grid.place_overlay(9, 10, 0, 0x10);
+            (9, 10)
+        }
+        Fall::TowerPlaced => {
+            grid.place_overlay(12, 10, 0, 0x10);
+            (12, 10)
+        }
+    };
+    // An undamaged wall to the north stays, though it is refreshed too.
+    let kept = (10, 9);
+    grid.place_owned_wall(kept.0, kept.1, GAWALL, 0, owner);
+    for (id, cell) in [(901, wall), (902, kept)] {
+        let mut tank =
+            crate::sim::game_entity::GameEntity::test_default(id, "MTNK", "Americans", 4, 4);
+        tank.set_type_ref_for_test(sim.interner.intern("MTNK"));
+        sim.substrate.entities.insert(tank);
+        sim.substrate
+            .entities
+            .status_mut_for_test(id)
+            .unwrap()
+            .lifecycle_mut_for_test()
+            .set_in_limbo_for_test(false);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Cell(cell.0, cell.1)));
+    }
+    match fall {
+        Fall::Sale => {
+            sim.apply_command_with_overlays(
+                crate::sim::command::CommandSender::Player(None),
+                "Americans",
+                &crate::sim::command::Command::SellWallAtCell { x: 10, y: 10 },
+                rules,
+                Some(&registry),
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .expect("the wall is sold");
+        }
+        Fall::SaleUnderTower | Fall::TowerPlaced => {
+            place(&mut sim, "GATE").expect("the tower stands");
+        }
+        Fall::TowerGone => {
+            let tower = tower.unwrap();
+            sim.substrate
+                .entities
+                .health_mut_for_test(tower)
+                .unwrap()
+                .set_for_test(0);
+            sim.techno_limbo_with_rules(tower, rules);
+        }
+        Fall::WallPlaced => {
+            place(&mut sim, "GAWALL");
+        }
+    }
+    let grid = sim.map.overlay_grid.as_ref().unwrap();
+    assert_eq!(grid.cell(wall.0, wall.1).overlay_id, None, "{fall:?}");
+    if fall == Fall::WallPlaced {
+        assert_eq!(grid.cell(10, 10).overlay_id, Some(GAWALL));
+    }
+    let aim = |id| sim.substrate.entities.attack_target_of(id);
+    assert_eq!(aim(902), Some(TargetKind::Cell(kept.0, kept.1)), "{fall:?}");
+    aim(901).is_some()
+}
+
+/// `0x00480630` removes such a wall in the original without a word to whoever
+/// aims at it. Of all matches only a recording of the 9.5.4 client differs
+/// (`0x004808A9`..`0x00480952`).
+#[test]
+fn a_wall_that_falls_unhit_keeps_its_attackers_but_with_the_newer_client() {
+    for fall in [
+        Fall::Sale,
+        Fall::SaleUnderTower,
+        Fall::TowerGone,
+        Fall::WallPlaced,
+        Fall::TowerPlaced,
+    ] {
+        assert!(aim_survives(fall, false, None), "{fall:?}");
+        assert!(aim_survives(fall, true, None), "{fall:?} with Phobos");
+        let recorded = |client| aim_survives(fall, true, Some(client));
+        assert!(recorded(CncnetClient::V9_5_3), "{fall:?} in 9.5.3");
+        assert!(!recorded(CncnetClient::V9_5_4), "{fall:?} in 9.5.4");
+    }
 }

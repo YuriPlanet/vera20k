@@ -961,7 +961,7 @@ impl Simulation {
                 .status(stable_id)
                 .is_some_and(|status| !status.in_limbo())
         {
-            self.refresh_building_walls(stable_id, context.rules(), true);
+            self.refresh_building_walls(stable_id, context.rules(), true, context.effects());
         }
         // The same TechnoClass::Limbo sound cleanup releases the turret
         // rotation loop's `+0x488` handle before the gattling report handle,

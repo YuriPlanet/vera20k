@@ -128,6 +128,10 @@ pub(super) fn wall_sale_cell(
 pub(crate) struct SoldWall {
     pub(crate) rx: u16,
     pub(crate) ry: u16,
+    /// The neighbours that fell with it. The caller owes them
+    /// [`Simulation::release_removed_walls`] first; the computer's sale leaves
+    /// that out, as no recording has a computer player.
+    pub(crate) fallen: Vec<(u16, u16)>,
     tail_grid: Option<PathGrid>,
 }
 
@@ -232,6 +236,7 @@ pub(crate) fn begin_wall_sale(
     // Selling invokes exactly one PostDestructionWallCleanup at the sold
     // cell: N, E, S, W, self. It is not damage's four-cardinal fan-out.
     const CROSS: [(i32, i32); 5] = [(0, -1), (1, 0), (0, 1), (-1, 0), (0, 0)];
+    let mut fallen = Vec::new();
     for (dx, dy) in CROSS {
         let visit = {
             let mut host = SimulationWallRuntimeHost {
@@ -259,6 +264,9 @@ pub(crate) fn begin_wall_sale(
 
         if !visit.was_wall {
             continue;
+        }
+        if visit.recomputed == RecomputeResult::Destroyed {
+            fallen.push(visit.packed_coord);
         }
         let Some((nx, ny)) = visit.real_cell else {
             // RecalcAttributes suppresses the cleared/updated shared
@@ -318,7 +326,12 @@ pub(crate) fn begin_wall_sale(
         }
     }
     dirty_cells.mark_radar([(rx, ry)]);
-    Some(SoldWall { rx, ry, tail_grid })
+    Some(SoldWall {
+        rx,
+        ry,
+        fallen,
+        tail_grid,
+    })
 }
 
 impl Simulation {
@@ -360,6 +373,7 @@ impl Simulation {
         ) else {
             return false;
         };
+        self.release_removed_walls(&wall.fallen, rules, effects);
         self.stop_all_targeting_target(
             crate::sim::combat::TargetKind::Cell(wall.rx, wall.ry),
             rules,
@@ -378,7 +392,9 @@ impl SoldWall {
     /// exist, a full rebuild), and the transaction's path view becomes the
     /// world's.
     pub(crate) fn finish(self, playfield_bounds: Option<PlayfieldBounds>, map: &mut WorldMap) {
-        let Self { rx, ry, tail_grid } = self;
+        let Self {
+            rx, ry, tail_grid, ..
+        } = self;
         if let Some(tail_grid) = tail_grid.map(std::sync::Arc::new) {
             if map.zone_grid.is_some() {
                 // HouseClass performs the sold-cell AssignOrphaned/graph tail

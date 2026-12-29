@@ -104,6 +104,9 @@ pub(crate) struct SimulationMarkHost<'a> {
     rules: &'a RuleSet,
     registry: &'a OverlayTypeRegistry,
     recalc: OverlayRecalc,
+    /// The walls the mark's cleanup removed, for the caller's
+    /// `Simulation::release_removed_walls`.
+    pub(crate) removed_walls: Vec<(u16, u16)>,
 }
 
 impl<'a> SimulationMarkHost<'a> {
@@ -156,6 +159,7 @@ impl<'a> SimulationMarkHost<'a> {
             rules,
             registry,
             recalc,
+            removed_walls: Vec::new(),
         }
     }
 
@@ -408,12 +412,13 @@ impl OverlayMarkHost for SimulationMarkHost<'_> {
 
     fn wall_cleanup(&mut self, anchor: NativeCellIdentity) -> Result<(), RuntimeOverlayError> {
         let registry = self.registry;
-        self.with_wall_host(|grid, terrain, host| {
+        let removed = self.with_wall_host(|grid, terrain, host| {
             let target = crate::sim::overlay_grid::WallPointerTarget::from_cell(terrain, anchor);
             crate::sim::overlay_grid::refresh_wall_connections(
                 grid, registry, terrain, target, host,
-            );
+            )
         });
+        self.removed_walls.extend(removed.into_iter().flatten());
         Ok(())
     }
 

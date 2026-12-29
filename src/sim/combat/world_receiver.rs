@@ -419,6 +419,7 @@ pub(crate) fn collect_area(
         // beyond it (cardinal chain, isolated cleanup) owe the same sweep,
         // which DestroyOverlay and PostDestructionWallCleanup never make
         // (Phobos 0x480EF6, 0x4808A9).
+        let detached_cell = detached_cell.filter(|_| rules.blast_releases_emptied_cells());
         let beyond = rules
             .detaches_destroyed_wall_targets()
             .then(|| spread_cell.destroyed_walls_beyond(detached_cell));

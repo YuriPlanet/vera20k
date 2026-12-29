@@ -2156,14 +2156,16 @@ fn runtime_wall_cleanup_visit(
 
 /// Cell480630 visits the four neighbors and the receiver itself. The wall
 /// Mark and the building placement/removal callers share this transaction.
+/// Returns the packed coordinates of the walls it removed, in order.
 pub fn refresh_wall_connections(
     grid: &mut OverlayGrid,
     registry: &OverlayTypeRegistry,
     terrain: &mut ResolvedTerrainGrid,
     anchor: WallPointerTarget,
     host: &mut dyn WallDamageTransactionHost,
-) {
+) -> Vec<(u16, u16)> {
     const CLEANUP_CROSS: [(i32, i32); 5] = [(0, -1), (1, 0), (0, 1), (-1, 0), (0, 0)];
+    let mut removed = Vec::new();
     for (dx, dy) in CLEANUP_CROSS {
         let Some(target) = native_cleanup_visit_target(
             grid.width(),
@@ -2179,6 +2181,9 @@ pub fn refresh_wall_connections(
         else {
             continue;
         };
+        if visit.recomputed == RecomputeResult::Destroyed {
+            removed.push(visit.packed_coord);
+        }
         if let (true, Some((nx, ny))) = (visit.was_wall, visit.real_cell) {
             let result = visit.recomputed;
             let recalc = grid.recalculate_runtime_cell(terrain, registry, (nx, ny));
@@ -2207,6 +2212,7 @@ pub fn refresh_wall_connections(
             }
         }
     }
+    removed
 }
 
 /// Reproduce the fixed cleanup fan-out after direct destruction.

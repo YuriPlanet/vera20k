@@ -112,11 +112,24 @@ fn retail_blocking_wall_restores_the_move_in_the_detonation_frame() {
 /// stock TIB01 leaves this gate disabled. Units and warhead remain stock.
 #[test]
 fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
+    use crate::rules::cncnet_client::CncnetClient;
+    ore_removal_sweeps_with(None, true);
+    ore_removal_sweeps_with(Some(CncnetClient::V9_5_3), true);
+    // The 9.5.4 client jumps from 4896B2 to 4896BF.
+    ore_removal_sweeps_with(Some(CncnetClient::V9_5_4), false);
+}
+
+fn ore_removal_sweeps_with(
+    client: Option<crate::rules::cncnet_client::CncnetClient>,
+    sweeps: bool,
+) {
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
     else {
         return;
     };
-    let rules = &retail.rules;
+    let mut rules = retail.rules;
+    rules.set_recording_for_test(client.map(crate::rules::recording_rules::RecordingRules::new));
+    let rules = &rules;
     let mut overlay_ini = retail.processed_rules.as_ref().clone();
     overlay_ini.merge(&crate::rules::ini_parser::IniFile::from_str(
         "[TIB01]\nChainReaction=yes\n",
@@ -169,9 +182,16 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
             .overlay_id,
         None
     );
-    assert_eq!(removed.cell_target_detaches.len(), 1);
-    assert_eq!(removed.cell_target_detaches[0].listener_id, tank);
-    assert_eq!(sim.substrate.entities.attack_target_of(tank), None);
+    let swept: Vec<u64> = removed
+        .cell_target_detaches
+        .iter()
+        .map(|detach| detach.listener_id)
+        .collect();
+    assert_eq!(swept, if sweeps { vec![tank] } else { vec![] });
+    assert_eq!(
+        sim.substrate.entities.attack_target_of(tank),
+        target.filter(|_| !sweeps)
+    );
 
     sim.assign_target_represented(tank, target, rules, &mut effects)
         .unwrap();
@@ -200,15 +220,26 @@ fn ore_removal_runs_the_outer_sweep_but_an_empty_cell_does_not() {
 /// surviving neighbour keeps its attacker.
 #[test]
 fn cleanup_removed_wall_keeps_its_attacker_on_the_ground_natively() {
-    cleanup_removed_wall_detaches_its_attacker_with(false);
+    cleanup_removed_wall_detaches_its_attacker_with(false, None);
 }
 
 #[test]
 fn fix_original_bugs_detaches_the_attacker_of_a_cleanup_removed_wall() {
-    cleanup_removed_wall_detaches_its_attacker_with(true);
+    cleanup_removed_wall_detaches_its_attacker_with(true, None);
 }
 
-fn cleanup_removed_wall_detaches_its_attacker_with(fix: bool) {
+/// The 9.5.4 client does it as each wall goes, the 9.5.3 client not at all.
+#[test]
+fn a_recordings_client_decides_about_the_attacker_of_a_cleanup_removed_wall() {
+    use crate::rules::cncnet_client::CncnetClient;
+    cleanup_removed_wall_detaches_its_attacker_with(false, Some(CncnetClient::V9_5_3));
+    cleanup_removed_wall_detaches_its_attacker_with(true, Some(CncnetClient::V9_5_4));
+}
+
+fn cleanup_removed_wall_detaches_its_attacker_with(
+    fix: bool,
+    client: Option<crate::rules::cncnet_client::CncnetClient>,
+) {
     use crate::sim::overlay_grid::WallMutationKind;
     // GAWALL is overlay index 2, the isolated-removal row of
     // `PostDestructionWallCleanup` at damage byte 0x20.
@@ -224,7 +255,13 @@ fn cleanup_removed_wall_detaches_its_attacker_with(fix: bool) {
          [GAWALL]\nWall=yes\nArmor=concrete\nStrength=400\nDamageLevels=3\n",
     );
     let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall rules");
-    rules.general.fix_original_bugs = fix;
+    rules.general.fix_original_bugs = fix && client.is_none();
+    if let Some(client) = client {
+        rules.set_phobos_for_test(true);
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            client,
+        )));
+    }
     assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
     let rules = &rules;
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);

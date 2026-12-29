@@ -2079,6 +2079,7 @@ impl Simulation {
                 );
                 let went = sale.is_some();
                 if let Some(wall) = sale {
+                    self.release_removed_walls(&wall.fallen, rules, frame_effects);
                     // House4FD018 calls 70D4A0, then the sale's tail
                     // (`sell_wall_at_cell` is the tests' composite).
                     self.stop_all_targeting_target(

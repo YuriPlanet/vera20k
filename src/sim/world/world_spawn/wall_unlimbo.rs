@@ -35,6 +35,7 @@ pub(in crate::sim::world) fn refresh_building_walls(
     id: u64,
     rules: &RuleSet,
     removing: bool,
+    removed: &mut Vec<(u16, u16)>,
 ) {
     use crate::sim::cell_kernel::WallBuildingRoles;
     use crate::sim::overlay_grid::{WallPointerTarget, refresh_wall_connections};
@@ -80,7 +81,9 @@ pub(in crate::sim::world) fn refresh_building_walls(
         let cell =
             terrain.native_cell_identity((origin.0.wrapping_add(dx), origin.1.wrapping_add(dy)));
         let target = WallPointerTarget::from_cell(terrain, cell);
-        refresh_wall_connections(grid, registry, terrain, target, &mut host);
+        removed.extend(refresh_wall_connections(
+            grid, registry, terrain, target, &mut host,
+        ));
     };
     if roles.tower {
         let neighbors = if removing {
@@ -108,7 +111,9 @@ impl Simulation {
         id: u64,
         rules: &RuleSet,
         removing: bool,
+        effects: &mut FrameEffects<'_>,
     ) {
+        let mut removed = Vec::new();
         refresh_building_walls(
             &self.substrate,
             &self.interner,
@@ -118,8 +123,27 @@ impl Simulation {
             id,
             rules,
             removing,
+            &mut removed,
         );
+        self.release_removed_walls(&removed, rules, effects);
     }
+
+    /// Whoever aims at one of the walls `0x00480630` just removed lets go of it
+    /// ([`RuleSet::releases_targets_with_each_wall`]). The client does this before
+    /// each removal; the sweep reads nothing that tells the two apart.
+    pub(in crate::sim::world) fn release_removed_walls(
+        &mut self,
+        walls: &[(u16, u16)],
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if rules.releases_targets_with_each_wall() {
+            for &(rx, ry) in walls {
+                self.stop_all_targeting_target(TargetKind::Cell(rx, ry), rules, effects);
+            }
+        }
+    }
+
     /// None delegates nonwalls to the existing class/generic Reveal path,
     /// after [`Self::clear_site_before_building_unlimbo`] has removed what
     /// they stand on. The native wall arm never reaches Building's live
@@ -267,34 +291,35 @@ impl Simulation {
             tiberium_types: Some(&rules.tiberium_types),
             crate_images: MarkCrateImages::resolve(&rules.crate_rules, registry),
         };
-        let outcome = match mark_overlay(
-            &mut SimulationMarkHost::new(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.lighting_sources,
-                &mut self.projectiles,
-                &self.houses,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                registry,
-                crate::sim::overlay_mark_host::OverlayRecalc::Immediate,
-            ),
-            &request,
-        ) {
+        let mut host = SimulationMarkHost::new(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.lighting_sources,
+            &mut self.projectiles,
+            &self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            registry,
+            crate::sim::overlay_mark_host::OverlayRecalc::Immediate,
+        );
+        let marked = mark_overlay(&mut host, &request);
+        let removed_walls = host.removed_walls;
+        self.release_removed_walls(&removed_walls, rules, effects);
+        let outcome = match marked {
             Ok(outcome) => outcome,
             Err(error) => {
                 // Refuse this construction on native-invalid Image state,
@@ -592,6 +617,7 @@ impl Simulation {
                     rules,
                     registry,
                 ) {
+                    self.release_removed_walls(&wall.fallen, rules, effects);
                     // House4FD018 calls 70D4A0, then the sale's tail
                     // (`sell_wall_at_cell` is the tests' composite).
                     self.stop_all_targeting_target(

@@ -599,15 +599,26 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll_with(fix: boo
 /// its target; Fix Original Gameplay Bugs sweeps it (Phobos `0x480EF6`).
 #[test]
 fn wave_destroyed_wall_keeps_its_attacker_on_the_ground_natively() {
-    wave_destroyed_wall_detaches_its_attacker_with(false);
+    wave_destroyed_wall_detaches_its_attacker_with(false, None);
 }
 
 #[test]
 fn fix_original_bugs_detaches_the_attacker_of_a_wave_destroyed_wall() {
-    wave_destroyed_wall_detaches_its_attacker_with(true);
+    wave_destroyed_wall_detaches_its_attacker_with(true, None);
 }
 
-fn wave_destroyed_wall_detaches_its_attacker_with(fix: bool) {
+/// The 9.5.4 client drops the target (`0x00480EF6`), the 9.5.3 client keeps it.
+#[test]
+fn a_recordings_client_decides_about_the_attacker_of_a_wave_destroyed_wall() {
+    use crate::rules::cncnet_client::CncnetClient;
+    wave_destroyed_wall_detaches_its_attacker_with(false, Some(CncnetClient::V9_5_3));
+    wave_destroyed_wall_detaches_its_attacker_with(true, Some(CncnetClient::V9_5_4));
+}
+
+fn wave_destroyed_wall_detaches_its_attacker_with(
+    fix: bool,
+    client: Option<crate::rules::cncnet_client::CncnetClient>,
+) {
     // AmbientDamage 10 is not below the wall's Strength 1, so DestroyOverlay
     // skips its roll, and one level destroys a DamageLevels=1 wall.
     let ini = crate::rules::ini_parser::IniFile::from_str(
@@ -622,7 +633,13 @@ fn wave_destroyed_wall_detaches_its_attacker_with(fix: bool) {
          [WALLX]\nWall=yes\nStrength=1\nDamageLevels=1\n",
     );
     let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("wall rules");
-    rules.general.fix_original_bugs = fix;
+    rules.general.fix_original_bugs = fix && client.is_none();
+    if let Some(client) = client {
+        rules.set_phobos_for_test(true);
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            client,
+        )));
+    }
     assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
     let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = Simulation::new();

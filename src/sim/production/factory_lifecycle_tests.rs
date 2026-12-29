@@ -84,7 +84,7 @@ fn a_recorded_matchs_new_production_line_takes_an_object_id() {
         let (mut sim, mut rules, owner) = super::lifecycle_fixture::world(5);
         rules.set_recording_for_test(recording);
         sim.native_unique_ids = Some(NativeUniqueIdCursor::from_saved_prefix(500));
-        let mut spent = |sim: &mut Simulation, type_id: &str| {
+        let spent = |sim: &mut Simulation, type_id: &str| {
             let before = sim.native_unique_ids.as_ref().unwrap().value();
             enqueue_by_type(sim, &rules, owner, type_id, &mut Default::default(), false).unwrap();
             sim.native_unique_ids.as_ref().unwrap().value() - before

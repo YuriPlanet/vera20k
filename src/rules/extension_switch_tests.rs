@@ -878,6 +878,31 @@ fn a_recording_plays_without_the_phobos_fixes_its_client_lacks() {
     }
 }
 
+/// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
+/// has neither `AdjacentWallDamage=` nor the wall hooks.
+#[test]
+fn a_recordings_walls_follow_its_client() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let text = "[CombatDamage]\nAdjacentWallDamage=77\n";
+    let answers = |rules: &RuleSet| {
+        (
+            rules.detaches_destroyed_wall_targets(),
+            rules.releases_targets_with_each_wall(),
+            rules.blast_releases_emptied_cells(),
+            rules.adjacent_wall_damage(),
+        )
+    };
+    let mut rules = rules_with_phobos(text, PhobosSetting::Off);
+    assert_eq!(answers(&rules), (false, false, true, 200));
+    rules.set_phobos_for_test(true);
+    assert_eq!(answers(&rules), (true, false, true, 77));
+    rules.set_recording_for_test(Some(RecordingRules::new(CncnetClient::V9_5_3)));
+    assert_eq!(answers(&rules), (false, false, true, 200));
+    rules.set_recording_for_test(Some(RecordingRules::new(CncnetClient::V9_5_4)));
+    assert_eq!(answers(&rules), (true, true, false, 200));
+}
+
 /// `ROF.RandomDelay`, `DiskLaser.Radius`, `Bolt.Disable1..3`/`Bolt.Arcs` and
 /// `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget` are Phobos' own keys:
 /// any one selects the extension, the constructor defaults stay stock, and

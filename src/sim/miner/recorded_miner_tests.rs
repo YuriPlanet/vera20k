@@ -125,7 +125,7 @@ fn state_four_returns_what_the_recording_s_client_did() {
             );
             assert_eq!(cell, on_pad.then_some(ids[0]));
             give(&mut sim, miner, MissionType::Harvest);
-            let mut state = sim.substrate.entities.mission_mut_for_test(miner).unwrap();
+            let state = sim.substrate.entities.mission_mut_for_test(miner).unwrap();
             state.set_handler_state(MinerState::WaitNoOre.cursor());
             let unit = sim.substrate.entities.get_mut(miner).unwrap();
             unit.navigation.set_nav_queue_for_test(vec![next]);

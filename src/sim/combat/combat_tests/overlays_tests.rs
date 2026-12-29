@@ -390,15 +390,26 @@ fn crusher_driveover_destroys_wall_but_noncrusher_does_not() {
 /// destroys (Phobos `0x480EF6`).
 #[test]
 fn crushed_wall_keeps_its_attacker_on_the_ground_natively() {
-    crushed_wall_detaches_its_attacker_with(false);
+    crushed_wall_detaches_its_attacker_with(false, None);
 }
 
 #[test]
 fn fix_original_bugs_detaches_the_attacker_of_a_crushed_wall() {
-    crushed_wall_detaches_its_attacker_with(true);
+    crushed_wall_detaches_its_attacker_with(true, None);
 }
 
-fn crushed_wall_detaches_its_attacker_with(fix: bool) {
+/// The 9.5.4 client drops the target (`0x00480EF6`), the 9.5.3 client keeps it.
+#[test]
+fn a_recordings_client_decides_about_the_attacker_of_a_crushed_wall() {
+    use crate::rules::cncnet_client::CncnetClient;
+    crushed_wall_detaches_its_attacker_with(false, Some(CncnetClient::V9_5_3));
+    crushed_wall_detaches_its_attacker_with(true, Some(CncnetClient::V9_5_4));
+}
+
+fn crushed_wall_detaches_its_attacker_with(
+    fix: bool,
+    client: Option<crate::rules::cncnet_client::CncnetClient>,
+) {
     let ini = IniFile::from_str(
         "[InfantryTypes]\n\
          [VehicleTypes]\n0=BFRT\n1=MTNK\n\
@@ -410,7 +421,13 @@ fn crushed_wall_detaches_its_attacker_with(fix: bool) {
          [MTNK]\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
     );
     let mut rules = RuleSet::from_ini(&ini).expect("rules parse");
-    rules.general.fix_original_bugs = fix;
+    rules.general.fix_original_bugs = fix && client.is_none();
+    if let Some(client) = client {
+        rules.set_phobos_for_test(true);
+        rules.set_recording_for_test(Some(crate::rules::recording_rules::RecordingRules::new(
+            client,
+        )));
+    }
     assert_eq!(rules.detaches_destroyed_wall_targets(), fix);
     let registry = OverlayTypeRegistry::from_ini(&ini, None);
     let mut sim = vehicle_on_overlay(&rules, "BFRT", 2);

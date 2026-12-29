@@ -265,6 +265,24 @@ impl RuleSet {
         self.recorded_with(CncnetClient::V9_5_4)
     }
 
+    /// Whether whoever aims at a wall lets go of it whenever it is removed, as
+    /// the 9.5.4 client's hooks at `0x00480EF6` and `0x004808A9`..`0x00480952`
+    /// have it. [`Self::detaches_destroyed_wall_targets`] covers a wall lost to
+    /// damage; this also covers one that falls when its neighbour is sold,
+    /// built over or, for a tower or gate, destroyed. Without it only a cell
+    /// that a blast empties or that is sold itself is let go.
+    pub fn releases_targets_with_each_wall(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
+    /// Whether a blast that leaves a cell without its overlay, a wall or ore,
+    /// makes everyone aiming at the cell let go (`0x004896B2`). The 9.5.4
+    /// client jumps over that, as its walls do it themselves: who fires at a
+    /// cell keeps firing when only its ore is gone.
+    pub fn blast_releases_emptied_cells(&self) -> bool {
+        !self.recorded_with(CncnetClient::V9_5_4)
+    }
+
     /// Whether the end of a match flags only this computer's own player, as
     /// the original does (`0x004FC680`). VERA flags every player, which would
     /// refuse a recorded self-destruct of the opponent afterwards.
