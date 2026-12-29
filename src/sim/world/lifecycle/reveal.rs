@@ -487,6 +487,34 @@ impl Simulation {
             }
             return RevealOutcome::Failed(RevealFailure::MarkFailed);
         }
+        // A building that a trigger destroys during its Mark never gets here
+        // (`0x005F4FCA` asks for that): its Limbo unmarks it, so the Mark
+        // above has failed.
+        let entered_before_tail = context
+            .rules()
+            .buildings_take_turns_before_their_first_anims()
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.category().is_structure());
+        if entered_before_tail {
+            Self::submit_entity_display(
+                &self.interner,
+                &mut self.substrate,
+                &self.map.resolved_terrain,
+                stable_id,
+                context.rules,
+            );
+            if request.logic_eligible {
+                register_logic_object(
+                    &mut self.substrate,
+                    &mut self.lifecycle_test_events,
+                    stable_id,
+                    crate::sim::world::ObjectKind::Entity,
+                );
+            }
+        }
         // Techno6F6CB1 calls Object Unlimbo, and its failed return6F6CB8
         // precedes the +3D5 establishment at6F6CFE. Failed Mark retains the
         // prior byte. Headless fixtures have no MapClass authority and retain
@@ -1252,13 +1280,16 @@ impl Simulation {
             .is_some_and(|status| status.is_object_alive() && !status.in_limbo());
         let mut logic_registered = false;
         if still_placed {
-            Self::submit_entity_display(
-                &self.interner,
-                &mut self.substrate,
-                &self.map.resolved_terrain,
-                stable_id,
-                context.rules,
-            );
+            // A second submission would give it a new place in its layer.
+            if !entered_before_tail {
+                Self::submit_entity_display(
+                    &self.interner,
+                    &mut self.substrate,
+                    &self.map.resolved_terrain,
+                    stable_id,
+                    context.rules,
+                );
+            }
             #[cfg(any(test, feature = "test-support"))]
             trace_lifecycle_for_test(
                 &mut self.lifecycle_test_events,
@@ -1413,3 +1444,7 @@ fn light_building_at_unlimbo(
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "building_reveal_order_tests.rs"]
+mod building_reveal_order_tests;

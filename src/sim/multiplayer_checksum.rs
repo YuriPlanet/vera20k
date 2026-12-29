@@ -105,7 +105,7 @@ impl crate::sim::world::Simulation {
             Some(order) => fold_checksum_objects(
                 &objects,
                 order.display_ids(display).into_iter(),
-                original_turn_order(&objects).into_iter(),
+                objects.turn_ids(),
                 original,
                 &self.houses,
                 frame,
@@ -233,26 +233,6 @@ fn fold_checksum_objects(
         checksum.fold_object(checksum_object(stable_id, object, original.is_some())?);
     }
     Ok(checksum)
-}
-
-/// Turn order as the original starts it: a building before the animations it
-/// was built with, where VERA puts those first. An animation that joined later
-/// keeps its place.
-fn original_turn_order(objects: &ObjectStores<'_>) -> Vec<u64> {
-    let mut ids: Vec<_> = objects.turn_ids().collect();
-    buildings_before_their_art(&mut ids, |id| match objects.get(id) {
-        Some(StoredObject::Anim(anim)) => anim.building_slot().map(|(building, _)| building),
-        _ => None,
-    });
-    ids
-}
-
-fn buildings_before_their_art(ids: &mut [u64], building_of: impl Fn(u64) -> Option<u64>) {
-    for at in (1..ids.len()).rev() {
-        if building_of(ids[at - 1]) == Some(ids[at]) {
-            ids.swap(at - 1, at);
-        }
-    }
 }
 
 fn checksum_object(
@@ -500,18 +480,6 @@ mod tests {
                 .expect("the frame completes");
             assert_eq!(empty.substrate.original_order.is_some(), recorded);
         }
-    }
-
-    #[test]
-    fn a_building_takes_its_turn_before_the_animations_it_started_with() {
-        let mut ids = [1, 2, 3, 4, 5, 6, 7, 8];
-        super::buildings_before_their_art(&mut ids, |id| match id {
-            1 | 2 | 4 => Some(3),
-            5 | 7 => Some(8),
-            _ => None,
-        });
-        // 4 and 5 joined later: something else stands between.
-        assert_eq!(ids, [3, 1, 2, 4, 5, 6, 8, 7]);
     }
 
     /// The retail fold misses a client whose wallet, unit health or trigger

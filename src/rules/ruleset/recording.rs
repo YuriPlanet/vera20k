@@ -386,6 +386,16 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether a building enters the Display and Logic lists as soon as it is
+    /// marked on its cells, as the original's `ObjectClass::Unlimbo` has it
+    /// (`0x005F4FE2`, `0x005F5040`). VERA enters it after the rest of its
+    /// Unlimbo, behind the animations that a building of the map opens with
+    /// (`0x00440D61`, `0x00440E76`). One that replaces them in its own turn
+    /// then makes the next objects miss theirs.
+    pub fn buildings_take_turns_before_their_first_anims(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester
