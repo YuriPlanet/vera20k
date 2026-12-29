@@ -39,6 +39,7 @@ fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
         && !insertion::reserved(state, unit.id)
         && !tech_rides::committed_to_trip(view, state, unit)
         && !state.boarding.contains_key(&unit.id)
+        && !state.boarding.values().any(|&(car, _)| car == unit.id)
         && !state.raiders.contains_key(&unit.id)
         && !state.guard.contains(&unit.id)
         && !state.pickets.iter().any(|&(id, _)| id == unit.id)
@@ -228,8 +229,9 @@ pub(super) fn intercept(
                 {
                     return None;
                 }
-                let gun = profiles.get(u.type_id)?;
-                if gun.flies
+                let gun = fighting_profile(profiles, u)?;
+                if gun.repairs()
+                    || gun.flies
                     || !gun.hits_land
                     || gun.only_submerged
                     || gun.ground_range <= 0
@@ -493,6 +495,7 @@ pub(in super::super) fn building(
     state: &crate::sim::commander_state::CommanderState,
     barracks: i32,
     cash: i32,
+    army_value: i64,
 ) -> Option<i32> {
     let owner = view.owner;
     let house = sim.houses().get(&owner)?;
@@ -504,7 +507,7 @@ pub(in super::super) fn building(
                 && distance_sq(site, e.cell) <= 12 * 12
         })
     });
-    if !threatened && cash < 4000 {
+    if !threatened && (cash < 4000 || army_value < 4000) {
         return None;
     }
     let train_locally = barracks == 1 && !threatened;
@@ -731,6 +734,7 @@ mod tests {
                 &roster,
                 brain,
                 count,
+                5000,
                 5000,
             )
         };
@@ -1084,7 +1088,7 @@ mod tests {
             .unwrap();
         let (profiles, mut view) = post.survey();
         let mut state = ArmyState::default();
-        state.boarding.insert(busy, (post.home, view.frame));
+        state.boarding.insert(post.home, (busy, view.frame));
         let mut orders = Orders::new(post.owner, 1, view.frame);
         let mut held = BTreeSet::new();
         intercept(
