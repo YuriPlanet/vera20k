@@ -1147,7 +1147,8 @@ pub(super) fn protect_recapture(
         return;
     }
     for unit in view.army() {
-        if !unit.docked && state.orders.get(&unit.id)
+        if !unit.docked && !(unit.airborne && (orders.held(unit.id) || !unit.ammo_full))
+            && state.orders.get(&unit.id)
             .is_some_and(|order| matches!(order.kind, ATTACK | STRIKE_ATTACK) && protected.contains(&order.target))
         {
             orders.push([Command::Stop { entity_id: unit.id }]);

@@ -91,7 +91,8 @@ pub(super) fn strike_air(
             if let Some(last) = state.orders.get(&jet.id)
                 && matches!(last.kind, ATTACK | STRIKE_ATTACK)
                 && view.contact(last.target).is_some()
-                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                && (crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                    || view.contact(last.target).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)))
             {
                 orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
             }
@@ -175,6 +176,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
+                || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {
                 continue;
