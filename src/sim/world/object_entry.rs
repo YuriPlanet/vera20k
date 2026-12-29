@@ -1906,8 +1906,7 @@ fn full_foot_entry_inner<'a>(
             // Leave authored crates and stock computer infantry alone.
             if !live.session.rule_policy().uses_match_crates()
                 || (infantry && !live.houses.get(&mover_owner).is_some_and(|h| {
-                    h.commander_controls_units(live.rules)
-                        && !(h.recorded_commander().is_some() && h.legacy_crate_entry)
+                    h.commander_controls_units(live.rules) && h.commander_allows_crate_entry()
                 }))
             {
                 return Ok(7);
@@ -2815,9 +2814,10 @@ mod tests {
         assert!(house.commander_controls_units(&rules));
         assert_eq!(probe(&sim, infantry), Ok(0));
         assert_eq!(probe(&sim, truck), Ok(0));
-        sim.play_computer_inputs_with_crate_entry(false).unwrap();
-        assert_eq!(probe(&sim, infantry), Ok(7));
-        sim.houses.get_mut(&owner).unwrap().legacy_crate_entry = false;
+        let mut legacy = sim.clone();
+        legacy.play_computer_inputs_with_crate_entry(false).unwrap();
+        assert_eq!(probe(&legacy, infantry), Ok(7));
+        sim.play_computer_inputs().unwrap();
         assert_eq!(probe(&sim, infantry), Ok(0));
 
         let policy = sim.session.rule_policy().with_uses_match_crates(false);

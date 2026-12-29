@@ -345,8 +345,7 @@ impl Simulation {
             if let Some(house) = self.houses.get_mut(&owner)
                 && house.plays_commander()
             {
-                house.use_recorded_commander(house.commander_last_stand());
-                house.legacy_crate_entry = !enabled;
+                house.start_recorded_commander(house.commander_last_stand(), enabled);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -376,8 +375,8 @@ impl Simulation {
                 "computer identity differs"
             );
             if let Some(active) = stance {
-                house.use_recorded_commander(active);
-                house.legacy_crate_entry = fresh.houses[id].legacy_crate_entry;
+                let crate_entry = fresh.houses[id].commander_allows_crate_entry();
+                house.start_recorded_commander(active, crate_entry);
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -1193,7 +1192,7 @@ mod tests {
         sim.houses
             .get_mut(&owner)
             .unwrap()
-            .use_recorded_commander(false);
+            .start_recorded_commander(false, false);
         assert!(sim.houses[&owner].plays_commander());
         assert!(sim.houses[&owner].vera_commander().is_none());
         let mut rng = sim.scenario_rng.clone();
@@ -1218,6 +1217,7 @@ mod tests {
         next.resume_computers(&sim, &[Some(true)]).unwrap();
         assert!(next.houses[&owner].commander_last_stand());
         assert!(next.houses[&owner].vera_commander().is_none());
+        assert!(!next.houses[&owner].commander_allows_crate_entry());
     }
 
     #[test]
