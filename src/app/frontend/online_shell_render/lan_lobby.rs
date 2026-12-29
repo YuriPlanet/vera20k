@@ -96,7 +96,7 @@ fn paint_direct_connect_box(
 ) {
     use crate::app::shell_lan::{
         CANCEL, DIRECT_CONNECT_ADDRESS, DIRECT_CONNECT_ADDRESS_CAPTION,
-        DIRECT_CONNECT_FROM_CLIPBOARD, MODAL, OK,
+        DIRECT_CONNECT_FROM_CLIPBOARD, DIRECT_CONNECT_USE_TRANSPORT, MODAL, OK,
     };
     let layout = crate::app::shell_lan::direct_connect_box_layout(&renderer.gpu);
     overlay.controls.extend(super::wol_lobby::online_box(
@@ -114,6 +114,7 @@ fn paint_direct_connect_box(
         DIRECT_CONNECT_ADDRESS,
         DIRECT_CONNECT_ADDRESS_CAPTION,
         DIRECT_CONNECT_FROM_CLIPBOARD,
+        DIRECT_CONNECT_USE_TRANSPORT,
     ];
     let style = super::gui_paint::GuiStyle::popup();
     let widgets = super::gui_paint::paint_gui_ids(

@@ -756,12 +756,13 @@ pub struct LanDirectConnectLayout {
     pub address_label: RectPx,
     pub address: RectPx,
     pub from_clipboard: RectPx,
+    pub use_transport: RectPx,
     pub ok: RectPx,
     pub cancel: RectPx,
 }
 
 vera20k_gui::scaled_rects!(LanDirectConnectLayout {
-    [scale] dialog, address_label, address, from_clipboard, ok, cancel
+    [scale] dialog, address_label, address, from_clipboard, use_transport, ok, cancel
 });
 
 /// The Direct Connect box drawn and hit on the LAN lobby's shell mapping.
@@ -778,12 +779,14 @@ pub fn lan_direct_connect_layout(screen_w: i32, screen_h: i32) -> LanDirectConne
     let label = modal_child(native.dialog, geom::child_window(34, 28, 234, 12));
     let field = modal_child(native.dialog, geom::child_window(34, 47, 234, 14));
     let from_clipboard = modal_child(native.dialog, geom::child_window(34, 68, 83, 15));
+    let use_transport = modal_child(native.dialog, geom::child_window(138, 69, 130, 14));
     LanDirectConnectLayout {
         scale: geom::RETAIL_SCALE,
         dialog: native.dialog,
         address_label: label,
         address: new_edit_window(field),
         from_clipboard,
+        use_transport,
         ok: native.ok,
         cancel: native.cancel,
     }
@@ -1242,7 +1245,11 @@ mod tests {
         assert!(!overlaps(clip, layout.address_label));
         assert!(!overlaps(clip, layout.ok));
         assert!(!overlaps(clip, layout.cancel));
+        assert!(!overlaps(clip, layout.use_transport));
+        assert!(!overlaps(layout.use_transport, layout.ok));
+        assert!(!overlaps(layout.use_transport, layout.cancel));
         assert!(clip.y >= layout.address.y + layout.address.h);
-        assert!(clip.y + clip.h <= layout.ok.y);
+        assert!(layout.use_transport.x >= clip.x + clip.w);
+        assert!(layout.use_transport.y + layout.use_transport.h <= layout.ok.y);
     }
 }

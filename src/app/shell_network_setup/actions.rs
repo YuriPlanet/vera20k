@@ -635,14 +635,47 @@ pub fn apply_action(
             Ok(())
         }
         SetupAction::CopyAddress => {
-            let copied = lan_service
-                .as_ref()
-                .and_then(LanService::lan_share_address)
-                .is_some_and(|addr| clipboard.copy_text(&addr));
-            let key = if copied {
-                "VERA:AddressCopied"
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            let message = if let Some(service) = lan_service.as_ref()
+                && service.has_net_transport()
+            {
+                let name = service
+                    .net_transport_decl()
+                    .map(|d| d.name.as_str())
+                    .unwrap_or("Transport");
+                if let Some(addr) = service.lan_share_address() {
+                    if clipboard.copy_text(&addr) {
+                        format!("{name} address copied to clipboard.")
+                    } else {
+                        crate::i18n::tr("VERA:ClipboardUnavailable")
+                    }
+                } else {
+                    service
+                        .transport_status_message()
+                        .unwrap_or_else(|| format!("Preparing {name} address..."))
+                }
             } else {
-                "VERA:ClipboardUnavailable"
+                let copied = lan_service
+                    .as_ref()
+                    .and_then(LanService::lan_share_address)
+                    .is_some_and(|addr| clipboard.copy_text(&addr));
+                crate::i18n::tr(if copied {
+                    "VERA:AddressCopied"
+                } else {
+                    "VERA:ClipboardUnavailable"
+                })
+            };
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            let message = {
+                let copied = lan_service
+                    .as_ref()
+                    .and_then(LanService::lan_share_address)
+                    .is_some_and(|addr| clipboard.copy_text(&addr));
+                crate::i18n::tr(if copied {
+                    "VERA:AddressCopied"
+                } else {
+                    "VERA:ClipboardUnavailable"
+                })
             };
             super::room_notice(
                 renderer,
@@ -653,7 +686,7 @@ pub fn apply_action(
                 shell_layout,
                 session,
                 session_mode,
-                &crate::i18n::tr(key),
+                &message,
             );
             Ok(())
         }

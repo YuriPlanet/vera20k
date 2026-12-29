@@ -359,6 +359,11 @@ impl MapAdditions {
 /// Whether `dir` is a pure map-addition mod folder (contains at least one
 /// addition INI and no game-readable files outside notes/metadata).
 pub fn is_pure_addition_mod(dir: &Path, roots: &[String]) -> bool {
+    if crate::assets::mod_definition::ModDefinition::read(dir)
+        .is_ok_and(|def| def.net_transport.is_some())
+    {
+        return false;
+    }
     let Ok(listing) = crate::util::case_insensitive_path::native_listing(dir) else {
         return false;
     };
