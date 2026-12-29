@@ -441,3 +441,22 @@ fn a_historical_commander_leaves_its_paradrop_to_the_house_ai() {
         1
     );
 }
+
+
+#[test]
+fn an_open_rear_yard_beats_a_near_refinery_until_it_gets_air_cover() {
+    let rules = rules();
+    let (sim, owner, enemy, _) = arena(&rules);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+    let mut state = CommanderState::default();
+    remember(&mut state, &sim, 60, enemy, "NAREFN", (20, 20), true);
+    remember(&mut state, &sim, 61, enemy, "GACNST", (40, 40), true);
+    let pick = |s: &CommanderState, openings| super::enemy_target(
+        sim.interner(), &rules, &view, &s.memory, &profiles, &s.army, openings,
+    ).map(|(cell, _)| cell);
+    assert_eq!(pick(&state, false), Some((20, 20)));
+    assert_eq!(pick(&state, true), Some((40, 40)));
+    remember(&mut state, &sim, 62, enemy, "NAFLAK", (38, 40), true);
+    assert_eq!(pick(&state, true), Some((20, 20)));
+}
