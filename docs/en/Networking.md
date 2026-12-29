@@ -290,6 +290,23 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
+Once the lobby has begun the match, a game that cannot start, load or install it ends
+the start for everybody within seconds. It tells the other games over the relay at once,
+several times, and leaves the relay a quarter of a second later
+(`LanUdpTransport::abandon_start`). They stop loading, or keep the message until they do
+load, go back to the lobby with "The match was canceled…" and report `start_cancelled`.
+A launched game that still loads has no lobby to go back to: it shows that line in a box,
+and tells the lobby and closes after the OK, or after 15 seconds without one. It waits
+with both because a room opens again once every player's game has finished. A player who
+has loaded and waits at the start reads why in the match's own box, which stays until the
+OK. With three or more players the start ends for all of them too: the others do not start
+one player short. Everyone can start or join another match without signing in again,
+except a player whose relay admission failed after the lobby had begun the match (below).
+The next match waits until the last one is left, normally well under a second and at most
+five. A slow load that goes on is no failure and ends nothing. A game that lost its
+graphics device or was coming back to a running match keeps its place. The relay's limits
+below remain for a game that is closed or crashes while it loads, and for matches between
+older games.
 A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not

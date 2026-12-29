@@ -3,14 +3,15 @@
 //! latency, restore and start-timing queries on the same service.
 
 use crate::app::match_runtime::session::{MatchSession, NetworkReturnContext};
-use crate::net::lan_messages::SessionScope;
+use crate::net::lan_messages::{LanMessage, LanNamedMessage, SessionScope};
 use crate::net::live_commands::LiveCommandSession;
 use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
 use crate::net::udp::{LanUdpTransport, UdpBindConfig};
 use std::net::{Ipv4Addr, SocketAddr};
 
 use super::{
-    LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, online_retirement_pending,
+    LOBBY_RETRY_TIMING, LanService, PeerAdmission, PeerAdmissionRecord, local_name_or,
+    online_retirement_pending,
 };
 
 /// The online control plane admits identity and the immutable roster. Once
@@ -287,6 +288,27 @@ pub fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyhow::Resu
 /// Whether this process is returning to a match the others are already playing.
 pub fn online_restore(lan_service: Option<&LanService>) -> bool {
     lan_service.is_some_and(|service| service.online_restore)
+}
+
+/// The admitted match cannot begin on this game. The other players hear it
+/// now, and the relay that this player left: together they end the start for
+/// everybody within seconds, rather than once the relay's or a loading
+/// screen's patience ends. A player on the way back to a match keeps the
+/// seat, and nobody waits for a watcher. A LAN room has no relay to leave.
+pub fn leave_failed_start(lan_service: Option<&mut LanService>, session: &MatchSession) {
+    let Some(transport) = lan_service
+        .filter(|service| !service.online_restore)
+        .and_then(|service| service.transport.as_mut())
+        .filter(|transport| {
+            transport.relay_source().is_some() && transport.relay_watch_delay().is_none()
+        })
+    else {
+        return;
+    };
+    match LanMessage::named(LanNamedMessage::Departure, &local_name_or(session, "")) {
+        Ok(farewell) => transport.abandon_start(farewell.as_bytes()),
+        Err(error) => log::error!("Could not tell the other players of a failed start: {error}"),
+    }
 }
 
 /// Apply the same agreed timing vector on every client before freezing the

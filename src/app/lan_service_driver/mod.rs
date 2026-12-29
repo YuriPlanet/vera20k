@@ -13,7 +13,8 @@ use crate::app::lan_service::{
     active_game_name, chat_line, closed_visit, decode_campaign_control, direct, endpoint_id,
     service_transport,
 };
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::loading::part::LoadPart;
+use crate::app::match_runtime::session::{NetworkReturnContext, SessionMode};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
@@ -225,6 +226,10 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         // Loading progress and in-match side channels share the same native
         // service/command owners as LAN, over authenticated relay datagrams.
         loop {
+            let loading = crate::app::loading::pump::network_loading_active(
+                state.frontend.chrome.screen(),
+                &state.loading,
+            );
             let incoming = if let Some(live) = state.match_state.live_network.as_mut() {
                 live.pop_global_received()
             } else {
@@ -232,7 +237,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     .match_state
                     .lan_service
                     .as_mut()
-                    .and_then(LanService::pop_global_received)
+                    .and_then(|service| service.pop_online_received(loading))
             };
             let Some(incoming) = incoming else {
                 break;
@@ -240,10 +245,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             if accepts_online_application_packet(
                 &incoming.payload,
                 state.match_state.live_network.is_some(),
-                crate::app::loading::pump::network_loading_active(
-                    state.frontend.chrome.screen(),
-                    &state.loading,
-                ),
+                loading,
             ) {
                 let mut effects = LanReceiveEffects::default();
                 if let Err(error) = receive(state, incoming, now, &mut effects) {
@@ -696,11 +698,16 @@ fn receive(
         //those after synchronous loading: cancel this attempt at its safe
         //boundary through the existing loading-failure owner, never install
         //a stale result or invent a partial House/roster mutation.
-        crate::app::loading::pump::cancel_network_loading(
-            state,
-            &crate::i18n::tr("VERA:PlayerLeftWhileLoading"),
-            None,
-        );
+        //Online it reads as the relay's own cancellation does, whichever of
+        //the two comes first.
+        let online =
+            state.match_state.session.network_return_context() == Some(NetworkReturnContext::Wol);
+        let (line, failed) = if online {
+            ("VERA:MatchStartCancelled", Some(LoadPart::Players))
+        } else {
+            ("VERA:PlayerLeftWhileLoading", None)
+        };
+        crate::app::loading::pump::cancel_network_loading(state, &crate::i18n::tr(line), failed);
         return Ok(());
     }
     if state.match_state.live_network.is_some() {

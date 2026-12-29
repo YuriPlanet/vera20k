@@ -23,9 +23,10 @@ fn rules() -> RuleSet {
          [MTNK]\nStrength=400\nCost=900\nSpeed=6\nPrimary=Gun\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nPrimary=Gun\n\
-         [BuildingTypes]\n0=GACNST\n1=NAREFN\n2=NAFLAK\n\
+         [BuildingTypes]\n0=GACNST\n1=NAREFN\n2=NAFLAK\n3=ARMED\n\
          [GACNST]\nStrength=1000\nCost=2500\nConstructionYard=yes\n\
          [NAREFN]\nStrength=900\nCost=2000\nRefinery=yes\nSight=6\n\
+         [ARMED]\nStrength=500\nPower=100\nPrimary=Gun\n\
          [NAFLAK]\nStrength=600\nCost=1000\nIsBaseDefense=yes\nPrimary=Flak\n",
     ))
     .unwrap()
@@ -440,4 +441,30 @@ fn a_historical_commander_leaves_its_paradrop_to_the_house_ai() {
         crate::sim::commander_bridge::fixtures::house_ai_tail_arms(&mut sim, &rules, owner, sw),
         1
     );
+}
+
+
+#[test]
+fn an_open_rear_yard_beats_a_near_refinery_until_it_gets_air_cover() {
+    let rules = rules();
+    let (sim, owner, enemy, _) = arena(&rules);
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let view = view::View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+    let mut state = CommanderState::default();
+    remember(&mut state, &sim, 60, enemy, "NAREFN", (20, 20), true);
+    remember(&mut state, &sim, 61, enemy, "GACNST", (40, 40), true);
+    let pick = |s: &CommanderState, openings| super::enemy_target(
+        sim.interner(), &rules, &view, &s.memory, &profiles, &s.army, openings,
+    ).map(|(cell, _)| cell);
+    assert_eq!(pick(&state, false), Some((20, 20)));
+    assert_eq!(pick(&state, true), Some((40, 40)));
+    state.army.mode = super::Mode::Advance;
+    state.army.wave.push(view.own[0].id);
+    state.army.target = Some(60);
+    remember(&mut state, &sim, 63, enemy, "ARMED", (21, 20), true);
+    assert_eq!(pick(&state, true), Some((40, 40)));
+    state.memory.objects.remove(&63);
+    state.army.wave.clear();
+    remember(&mut state, &sim, 62, enemy, "NAFLAK", (38, 40), true);
+    assert_eq!(pick(&state, true), Some((20, 20)));
 }

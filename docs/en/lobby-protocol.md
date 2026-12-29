@@ -664,7 +664,9 @@ error that ended the match on this game: `agreement_mismatch`, `start_cancelled`
 not load on this game, or loaded and could not begin, names the part that failed:
 `load_map`, `load_rules`, `load_assets` (the game's or the mod's archives),
 `load_graphics`, `load_sidebar`, `load_screen` (the loading screen), `load_network` (the
-connection, as when the relay fell silent meanwhile) or `load_other`. Nothing was played
+connection, as when the relay fell silent meanwhile) or `load_other`. One that stopped
+loading because another player's game gave the start up says `start_cancelled`, as a game
+does whose start the relay calls off. Nothing was played
 then, and the rest of that report says no more than `platform` and, for a game that was
 coming back to its match, that it had `started`. Later games can name other errors.
 `start_hash` is null once the
@@ -725,8 +727,8 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
     when the system named none from 20 to 1000 Hz, and `vsync` the player's
     VSync setting.
 
-A start cancelled before the map has loaded, also by a player who left while others
-loaded, and a locally timed solo game have no network sample. A game that a launcher
+A start the lobby cancelled before the map has loaded, also because a player left the
+room meanwhile, and a locally timed solo game have no network sample. A game that a launcher
 started in a room of this lobby ([`[Relay] Room`](spawn.md#online-rooms)) sends its
 report the same way; one played through a launcher's own game service sends none. A game
 that came back to a running match reports what it played since it caught up, with the

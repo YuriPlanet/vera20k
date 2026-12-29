@@ -7,7 +7,6 @@
 //! tools/spatial_oracle/ambient_playout.{py,json,meta.json}.
 
 use super::arbiter::{PlayoutEnd, delay_below_floor};
-use super::distance::LowPass;
 use super::{
     DecodedAudio, LoadedPlayback, LoadedSampleIndices, PlayShifts, PlaybackDraws, SampleRng,
 };
@@ -15,7 +14,7 @@ use crate::rules::sound_ini::control;
 use rodio::Source;
 use std::collections::BTreeMap;
 use std::num::NonZero;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -511,8 +510,6 @@ struct SharedOutput {
     cancelled: AtomicBool,
     generation: AtomicU64,
     pan: AtomicI32,
-    /// The bits of the `f32` octaves Distance Sound takes off; 0 is none.
-    muffle: AtomicU32,
 }
 
 /// Main-thread controls share the same boundary gate as buffer selection.
@@ -559,16 +556,6 @@ impl PlaybackControl {
         self.0.pan.store(pan, Ordering::Relaxed);
     }
 
-    /// Octaves of treble Distance Sound takes off from here on.
-    pub(super) fn set_muffle(&self, octaves: f32) {
-        self.0.muffle.store(octaves.to_bits(), Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(super) fn muffle(&self) -> f32 {
-        f32::from_bits(self.0.muffle.load(Ordering::Relaxed))
-    }
-
     /// The channel ran dry: OnChannelDone405A00's inputs, and the loaded
     /// buffers and cursor the sample owner keeps for the event's next start
     /// pass. The source is spent; any later pull ends at once.
@@ -595,7 +582,6 @@ pub(super) struct RingSource {
     sample_rate: NonZero<u32>,
     last_pan: i32,
     pan_gain: (f32, f32),
-    low_pass: LowPass,
     observation: Option<Arc<PlaybackTrace>>,
     provenance: Option<Vec<usize>>,
 }
@@ -658,7 +644,6 @@ impl RingSource {
             cancelled: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             pan: AtomicI32::new(pan),
-            muffle: AtomicU32::new(0),
         });
         let control = PlaybackControl(Arc::clone(&shared));
         Some((
@@ -672,7 +657,6 @@ impl RingSource {
                 sample_rate,
                 last_pan: pan,
                 pan_gain: super::pan_channel_gains(pan),
-                low_pass: LowPass::OPEN,
                 observation: observation.clone(),
                 provenance: observation.map(|_| vec![usize::MAX; quarter]),
             },
@@ -783,9 +767,6 @@ impl Iterator for RingSource {
             self.last_pan = pan;
             self.pan_gain = super::pan_channel_gains(pan);
         }
-        let muffle = f32::from_bits(self.shared.muffle.load(Ordering::Relaxed));
-        self.low_pass.tune(muffle, self.sample_rate.get());
-        let value = self.low_pass.pass(channel, value);
         let (left, right) = self.pan_gain;
         Some(value * if channel == 0 { left } else { right })
     }
@@ -979,22 +960,6 @@ mod tests {
         assert_eq!(source.sample_rate().get(), 22_050);
         let state = source.shared.state.lock().unwrap();
         assert_eq!(state.ring[..6], [0.25, -0.25, 0.5, -0.5, 0.0, 0.0]);
-    }
-
-    /// Distance Sound's filter sits on the ring. Open it leaves the clip as
-    /// it is, and a far sound loses a tone as high as a clip can hold.
-    #[test]
-    fn a_far_ring_loses_its_treble() {
-        let pcm: Vec<u8> = [0x00, 0x40, 0x00, 0xC0].repeat(400);
-        let samples = |octaves| -> Vec<f32> {
-            let (source, control) = ring("", &[("tone", wav(22_050, 16, 1, &pcm))]);
-            control.set_muffle(octaves);
-            source.take(1_600).collect()
-        };
-        let open = samples(0.0);
-        assert_eq!(open[..4], [0.5, 0.5, -0.5, -0.5]);
-        assert!(open.iter().all(|sample| sample.abs() == 0.5));
-        assert!(samples(4.0).iter().all(|sample| sample.abs() < 0.05));
     }
 
     #[test]
