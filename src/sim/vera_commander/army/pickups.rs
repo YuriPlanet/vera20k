@@ -287,7 +287,7 @@ pub(super) fn dispatch_collectors<'a>(
                 .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell));
             // Teleporters visit only their destination, never intermediate cells.
             let blink = profiles.get(u.type_id).is_some_and(|p| p.teleport_move);
-            let exit = if adjacent && !blink && (retry || u.kind == Kind::Infantry) {
+            let exit = if adjacent && !blink && u.kind != Kind::Infantry && retry {
                 crossing(u.cell, cell, |c| {
                     reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, c, 0))
                         && !orders.blocks_ground_cell(c, u.kind == Kind::Infantry)

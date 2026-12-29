@@ -333,6 +333,10 @@ impl Simulation {
     /// Replace the controller but retain the seat. The game still consults
     /// its identity for economics, rule options and automatic responses.
     pub fn play_computer_inputs(&mut self) -> Result<()> {
+        self.play_computer_inputs_with_crate_entry(true)
+    }
+
+    pub fn play_computer_inputs_with_crate_entry(&mut self, enabled: bool) -> Result<()> {
         ensure!(
             self.computer_inputs.mode == Mode::Live,
             "controller already bound"
@@ -342,6 +346,7 @@ impl Simulation {
                 && house.plays_commander()
             {
                 house.use_recorded_commander(house.commander_last_stand());
+                house.legacy_crate_entry = !enabled;
             }
         }
         self.computer_inputs.mode = Mode::Playback;
@@ -372,6 +377,7 @@ impl Simulation {
             );
             if let Some(active) = stance {
                 house.use_recorded_commander(active);
+                house.legacy_crate_entry = fresh.houses[id].legacy_crate_entry;
             }
         }
         self.computer_inputs.mode = Mode::Playback;

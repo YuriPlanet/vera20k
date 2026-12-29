@@ -800,7 +800,7 @@ fn nearby_bonus_is_a_short_detour_from_a_routine_move() {
 }
 
 #[test]
-fn a_stopped_collector_crosses_without_a_previous_move_order() {
+fn a_stopped_infantry_collector_aims_at_the_live_crate() {
     let a = arena();
     let view = a.view();
     let mut unit = a.own(92, "FORMER", Kind::Infantry, (21, 30));
@@ -814,6 +814,6 @@ fn a_stopped_collector_crosses_without_a_previous_move_order() {
     assert_eq!(sent, vec![92]);
     let sent = commands(orders);
     assert!(matches!(sent.as_slice(), [Command::Move {
-        entity_id: 92, target_rx: 19, target_ry: 30
+        entity_id: 92, target_rx: 20, target_ry: 30
     }]), "{sent:?}");
 }

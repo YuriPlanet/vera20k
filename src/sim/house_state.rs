@@ -655,6 +655,10 @@ pub struct HouseState {
     // last-stand order, with no private model, strategy or route history.
     #[serde(skip)]
     recorded_commander: Option<bool>,
+    // Action recordings predate player-style crate entry for VERA infantry.
+    // Derived from the recording on both startup and checkpoint restore.
+    #[serde(skip)]
+    pub(crate) legacy_crate_entry: bool,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -3676,6 +3680,7 @@ impl HouseState {
             ai_profile: crate::rules::vera_ai::AiProfile::Original,
             vera_commander: Default::default(),
             recorded_commander: None,
+            legacy_crate_entry: false,
             bench_handicap: BenchHandicap::default(),
             bot_seat: false,
             multiplay_passive: false,
