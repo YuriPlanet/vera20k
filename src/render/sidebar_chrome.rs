@@ -713,10 +713,10 @@ impl SidebarArtNames {
 }
 
 /// The scenario side's retained Side sidebar configuration (its MIX index and
-/// Yuri filename switch) when Ares plays in the game (`RuleSet::ares`) or for
-/// a fourth or later Side, whose defaults exist without Ares. The first three
-/// stock sides still keep the stock sidebar. A side without one draws the
-/// stock sidebar.
+/// Yuri filename switch). The first three sides have one only when the Rules
+/// were read the Ares way, not when an Ares key alone turns Ares on. A fourth
+/// or later Side always has one, whose defaults exist without Ares. A side
+/// without one draws the stock sidebar.
 pub fn ares_sidebar_config(
     rules: &crate::rules::ruleset::RuleSet,
     side_index: i32,
@@ -731,9 +731,9 @@ pub fn ares_sidebar_config(
     ))
 }
 
-/// The match's sidebar chrome: the scenario side's own Side MIX group when
-/// Ares plays in the game (`side_index`), else the stock theme of the side
-/// the local player's house draws (`local_side`,
+/// The match's sidebar chrome: the scenario side's own Side MIX group when it
+/// has an [`ares_sidebar_config`] (`side_index`), else the stock theme of the
+/// side the local player's house draws (`local_side`,
 /// `sidebar_render::project_sidebar_side`), with another side's built on the
 /// frame that first draws it ([`SidebarChromeSet::ensure_side`]). `None` when
 /// the archives hold no sidebar art at all.
