@@ -33,16 +33,30 @@ fn recruitment_overlaps_collection_without_delaying_a_ready_charge() {
     assert!(!train_only(0, true));
 }
 
-fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, elapsed: u32, can_train: bool) -> bool {
-    if arrived < floor || floor == 0 {
-        return false;
-    }
-    if arrived >= capacity {
-        return true;
-    }
-    if arrived * 10 >= capacity * 9 { return true; }
-    if can_train { return false; }
-    arrived * 10 >= total * 9 || elapsed >= MUTATION_TIMEOUT - 180
+// Training and walking while the weapon charges cost no firing time.
+// Use the weapon's own readiness edge. A new recruit, a different camp
+// or a change in the balance must never restart the wait.
+const READY_LIMIT: u32 = 900;
+
+fn cash_out(arrived: usize, total: usize, capacity: usize, floor: usize, ready_for: u32, can_train: bool) -> bool {
+    arrived >= floor && floor > 0 && (
+        arrived * 5 >= capacity * 4
+        || (!can_train && arrived * 10 >= total * 9)
+        || (ready_for >= READY_LIMIT / 3 && arrived * 3 >= capacity * 2)
+        || ready_for >= READY_LIMIT
+    )
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn arrivals_cannot_extend_a_ready_charge() {
+    assert!(!cash_out(165, 200, 207, MIN_BATCH, 0, true));
+    assert!(cash_out(166, 200, 207, MIN_BATCH, 0, true));
+    assert!(!cash_out(138, 205, 207, MIN_BATCH, 299, true));
+    assert!(cash_out(138, 206, 207, MIN_BATCH, 300, true));
+    assert!(!cash_out(48, 206, 207, MIN_BATCH, READY_LIMIT - 1, true));
+    assert!(cash_out(48, 207, 207, MIN_BATCH, READY_LIMIT, true));
+    assert!(!cash_out(47, 207, 207, MIN_BATCH, READY_LIMIT, true));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -53,12 +67,12 @@ fn a_cash_shortage_never_waives_the_minimum() {
     }
     assert!(!cash_out(48, 60, 207, MIN_BATCH, 300, false));
     assert!(cash_out(54, 60, 207, MIN_BATCH, 300, false));
-    assert!(!cash_out(180, 180, 207, MIN_BATCH, 1500, true));
+    assert!(cash_out(180, 180, 207, MIN_BATCH, 0, true));
     assert!(cash_out(207, 207, 207, MIN_BATCH, 0, true));
     assert!(cash_out(27, 27, 27, 27, 0, true));
     assert!(!cash_out(24, 24, 24, MIN_BATCH, 0, true));
     assert!(cash_out(187, 190, 207, MIN_BATCH, 0, true));
-    assert!(!cash_out(186, 190, 207, MIN_BATCH, 0, true));
+    assert!(cash_out(186, 190, 207, MIN_BATCH, 0, true));
 }
 
 fn warhead(rules: &RuleSet) -> Option<&crate::rules::warhead_type::WarheadType> {
@@ -466,7 +480,14 @@ pub(crate) fn manage(
         .min();
     // A rival winning the charge race makes a dense formation unsafe.
     // It does not remove the need to train or protect the next batch.
-    let disperse = rival.is_some_and(|e| e == 0 || (eta > 0 && e <= eta.saturating_add(450)));
+    let ready = eta == 0;
+    let ready_for = if ready {
+        let since = sim.super_weapons().get(&owner)?.get(&weapon)?.ready_tick();
+        frame.saturating_sub(since.max(0) as u32)
+    } else {
+        0
+    };
+    let disperse = rival.is_some_and(|e| e <= eta);
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     // Construction is paid in installments. Use spendable credits for
     // the next recruit, not the full price of every pending structure.
@@ -631,12 +652,11 @@ pub(crate) fn manage(
         }
         return None;
     };
-    if disperse || train_only(eta, collecting.is_some()) {
+    if (!ready && disperse) || train_only(eta, collecting.is_some()) {
         let capacity = open_cells(area, sim, &avoid, c).count() * 3;
         wait(view, state, orders, capacity);
         return (group.len() < capacity).then_some(recruit).flatten();
     }
-    let ready = eta == 0;
     let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
     let short = group.len() < floor;
     if ready
@@ -709,12 +729,18 @@ pub(crate) fn manage(
             arrived += 1;
         }
     }
-    // Movement and combat assignments can exclude an otherwise identical
-    // recruit. Bystanders immune to the actual blast cannot spoil a cast.
-    let mut safe_occupants = group.clone();
-    safe_occupants.extend(view.own.iter().filter(|u| area.covers(c,u.cell)
-        && profiles.get(u.type_id).is_some_and(|p| !affected(p))).map(|u|u.id));
-    let unobstructed = clear(area, sim, view, &avoid, c, home, &safe_occupants);
+    // A friendly tank can be immune to this particular blast. Unknown
+    // armor, vulnerable allies and unrelated troops still veto the shot.
+    let immune = |key| rules.general.mutate_explosion && profiles.get(key)
+        .is_some_and(|p| wh.verses_f64.get(p.armor) == Some(&0.0));
+    let safe_blast = |at| {
+        !view.allies.iter().any(|u| area.covers(at, u.cell) && !immune(u.type_id))
+            && !view.own.iter().any(|u| area.covers(at, u.cell)
+                && !group.contains(&u.id)
+                && !immune(u.type_id)
+                && !ty(u).is_some_and(|t| t.slaved && !u.invulnerable && !u.on_bridge))
+    };
+    let unobstructed = safe_blast(c);
     // Once the minimum batch is in place, do not lose the charge waiting
     // for stragglers while the last provider is being destroyed.
     let urgent = || {
@@ -725,19 +751,33 @@ pub(crate) fn manage(
         rival.is_some_and(|due| due <= 450)
             || (health.next() == Some(true) && health.all(|damaged| damaged))
     };
-    if ready && unobstructed && arrived >= floor
-        && (urgent() || cash_out(
-            arrived,
-            group.len(),
-            capacity,
-            floor,
-            frame.saturating_sub(started),
-            can_train,
-        ))
-    {
-        orders.launch_super_weapon(weapon, c);
+    // If a bystander blocks the edge, shift only the aim. Never walk
+    // the whole group to a new camp to clear one infantry subcell.
+    let mut aim = None;
+    if ready && group.len() >= floor {
+        let urgent = urgent();
+        let worthwhile = |n| n >= floor && (urgent
+            || cash_out(n, group.len(), capacity, floor, ready_for, can_train));
+        if unobstructed && worthwhile(arrived) {
+            aim = Some(c);
+        } else if !unobstructed && (urgent || ready_for >= READY_LIMIT / 3) {
+            let positions: Vec<_> = group.iter().filter_map(|&id| view.unit(id).map(|u| u.cell)).collect();
+            aim = slots(c)
+                .filter(|&at| at != c && safe_blast(at) && usable_site(at))
+                .filter_map(|at| {
+                    let n = open_cells(area, sim, &avoid, at)
+                        .map(|cell| positions.iter().filter(|&&p| p == cell).count())
+                        .sum::<usize>();
+                    worthwhile(n).then_some((n, std::cmp::Reverse(distance_sq(c, at)), at))
+                })
+                .max()
+                .map(|(_, _, at)| at);
+        }
+    }
+    if let Some(aim) = aim {
+        orders.launch_super_weapon(weapon, aim);
         for u in &mut view.own {
-            if group.contains(&u.id) && area.covers(c, u.cell) {
+            if group.contains(&u.id) && area.covers(aim, u.cell) {
                 orders.hold(u.id);
                 u.in_team = true;
             }
@@ -746,36 +786,34 @@ pub(crate) fn manage(
             id,
             LastOrder {
                 kind: COLLECT_MUTANTS,
-                target: cell_key(c),
+                target: cell_key(aim),
                 frame,
             },
         );
         return None;
     }
-    if rival.is_some_and(|due| due <= 450) {
+    if ready && rival.is_some_and(|due| due <= 450) {
         // An immediate cast was unsafe or too small. Keep the recruits
         // apart until the hostile charge has actually been used.
         wait(view, state, orders, capacity);
         return (group.len() < capacity).then_some(recruit).flatten();
     }
-    // Give a ready batch the last think before releasing the weapon
-    // to normal targeting. A parked bystander cannot veto every cycle.
-    if frame.saturating_sub(started) >= MUTATION_TIMEOUT {
-        if !unobstructed { state.orders.remove(&id); }
-        return None;
+    // An undersized batch can keep walking without blocking offensive
+    // targeting. Reselect an obstructed camp after the same deadline.
+    if ready && ready_for >= READY_LIMIT {
+        if !unobstructed {
+            state.orders.remove(&id);
+        }
+    } else {
+        state.orders.insert(
+            id,
+            LastOrder {
+                kind: STAGE_MUTATION,
+                target: cell_key(c),
+                frame: started,
+            },
+        );
     }
-    state.orders.insert(
-        id,
-        LastOrder {
-            kind: STAGE_MUTATION,
-            target: cell_key(c),
-            // Renew only when real reinforcements join the assembly.
-            frame: if unobstructed && can_train && group.iter().any(|uid| view.unit(*uid).is_some_and(|u| !cells.contains(&u.cell))
-                && !reserved.contains_key(uid)) {
-                frame
-            } else { started },
-        },
-    );
     // Reserve destinations already assigned to moving recruits before
     // filling free subcells. Do not give a moving soldier a new waypoint
     // just because another soldier arrived first.
@@ -947,7 +985,7 @@ RechargeTime=5
     }
 
     #[test]
-    fn converts_a_dense_batch_unless_rival_is_ready() {
+    fn a_ready_batch_can_fire_even_when_the_rival_is_ready() {
         for burst in [true, false] {
             run_conversion(burst, false);
         }
@@ -1225,6 +1263,26 @@ RechargeTime=5
             assert_eq!(staging.orders[&plant].kind, STAGE_MUTATION);
         }
         if burst {
+            // A vulnerable ally on the fringe changes only the aim.
+            // One at the center vetoes all of the neighboring shots.
+            for (cell, cast) in [((18, 18), false), ((23, 18), true)] {
+                let mut v = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
+                v.frame = READY_LIMIT;
+                v.allies.push(crate::sim::vera_commander::view::AlliedObject {
+                    cell,
+                    category: crate::map::entities::EntityCategory::Infantry,
+                    type_id: sim.interner().get("LINE").unwrap(),
+                });
+                let mut pending = Orders::new(owner, 0, v.frame);
+                manage(&sim, &rules, &mut v, &profiles, &mut state.clone(), &mut pending,
+                    &PlayerBuildRoster::of(&sim, &rules, owner));
+                let aim = pending.groups().iter().flatten().find_map(|e| match e.payload {
+                    Command::LaunchSuperWeapon { target_rx, target_ry, .. } => Some((target_rx, target_ry)),
+                    _ => None,
+                });
+                assert_eq!(aim.is_some(), cast);
+                assert!(aim.is_none_or(|at| !area.covers(at, cell)));
+            }
             // An unrelated passer-by temporarily occupies the center.
             // No new orders for the entire group, no collateral damage.
             let mut v = View::read(&sim,&rules,&profiles,owner,false,true).unwrap();
@@ -1250,21 +1308,12 @@ RechargeTime=5
                 ..
             }
         )));
-        // A second ready converter makes the assembled troops scatter.
+        // Already in place: fire before dispersing, even if both are ready.
         arm(&mut sim, rival);
-        let evasion = run(&sim, &mut guarded);
-        assert!(
-            evasion
-                .iter()
-                .flatten()
-                .any(|e| matches!(e.payload, Command::Scatter { .. }))
-        );
-        assert!(
-            !evasion
-                .iter()
-                .flatten()
-                .any(|e| matches!(e.payload, Command::LaunchSuperWeapon { .. }))
-        );
+        let race = run(&sim, &mut guarded);
+        assert!(race.iter().flatten().any(|e|
+            matches!(e.payload, Command::LaunchSuperWeapon { .. })));
+        assert!(!race.iter().flatten().any(|e| matches!(e.payload, Command::Scatter { .. })));
         sim.apply_house_order_groups(
             groups,
             &rules,
