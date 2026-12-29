@@ -655,15 +655,20 @@ fn income_post_site(
     let entities = &test.substrate.entities;
     let house = test.houses.get(&test.owner)?;
     let mut fronts = vec![];
+    let mut threats = vec![];
     for enemy in memory.objects.values().filter(|e| {
         !e.lost && e.hp > 0 && !test.alliances.is_allied(test.interner, test.owner, e.owner)
     }) {
         if enemy.building {
             fronts.push(enemy.cell);
         } else if test.session.battle_frame().saturating_sub(enemy.seen) <= RAID_FRAMES
-            && distance_sq(enemy.cell, posts.home) <= 25 * 25
         {
-            return None;
+            if distance_sq(enemy.cell, posts.home) <= 25 * 25 {
+                return None;
+            }
+            if test.interner.object_type(enemy.type_id,test.rules).is_some_and(|ty|ty.engineer) {
+                threats.push(enemy.cell);
+            }
         }
     }
     if fronts.is_empty() {
@@ -729,14 +734,15 @@ fn income_post_site(
         let has_post = infantry
             .iter()
             .any(|&(at, ready)| ready && posts.serves(at, site));
-        if has_post == barracks
+        let threat = threats.iter().copied().filter(|&at| distance_sq(at,site)<=12*12)
+            .min_by_key(|&at| (distance_sq(at,site),at));
+        if (barracks && has_post) || (!barracks && !has_post && threat.is_none() && infantry.len()==1)
             || (!barracks && cover.iter().any(|&at| distance_sq(at, site) <= 8 * 8))
         {
             continue;
         }
-        let Some(&front) = fronts
-            .iter()
-            .min_by_key(|&&cell| (distance_sq(cell, site), cell))
+        let Some(front) = threat.or_else(|| fronts.iter().copied()
+            .min_by_key(|&cell| (distance_sq(cell, site), cell)))
         else {
             continue;
         };
@@ -767,14 +773,14 @@ fn income_post_site(
                 if (barracks && facing >= 0) || (!barracks && facing <= 0) {
                     continue;
                 }
-                candidates.push((if barracks { -toward } else { toward }, a, b, level));
+                candidates.push((threat.is_none(), if barracks { -toward } else { toward }, a, b, level));
             }
         }
     }
     candidates.sort_unstable();
     candidates
         .into_iter()
-        .find_map(|(_, x, y, level)| test.admits(x, y, level))
+        .find_map(|(_, _, x, y, level)| test.admits(x, y, level))
 }
 
 fn place_at_income_post(test: &OpenSiteTest, production_control: bool) -> Option<(i16, i16)> {

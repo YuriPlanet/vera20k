@@ -1448,6 +1448,9 @@ pub(crate) fn think_keeping(
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
     });
+    if tuning.next_gen {
+        oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+    }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
@@ -1853,7 +1856,7 @@ pub(crate) fn think_keeping(
     }
 
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        bridges::deny_enemy_tech(view, profiles, state, orders);
+        bridges::deny_enemy_tech(sim, view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).

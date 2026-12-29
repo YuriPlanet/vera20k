@@ -1099,16 +1099,19 @@ fn pursuing_capture(view: &View, state: &ArmyState, site: &Seen) -> bool {
         .tech_ride
         .is_some_and(|ride| !ride.returning && ride.target == site.id)
         || state.hut_trips.values().any(|trip| trip.hut == site.id)
-        || view
-            .own
-            .iter()
-            .any(|u| u.kind == Kind::Engineer && distance_sq(u.cell, site.cell) <= 12 * 12)
-}
-
-// Prefer recapture. Deny the bonus only when a recent attempt failed or the
-// defenders block an engineer, and a gun can fire without advancing.
-fn deny_after_capture_check(failed: bool, defended: bool, engineer: bool) -> bool {
-    !engineer && (failed || defended)
+        || view.own.iter().any(|u| {
+            if u.kind != Kind::Engineer || u.in_team || u.docked {
+                return false;
+            }
+            if let Some(order) = state.orders.get(&u.id).filter(|order| order.kind == CAPTURE) {
+                return order.target == site.id;
+            }
+            !state.boarding.contains_key(&u.id)
+                && !state.hut_trips.contains_key(&u.id)
+                && !insertion::reserved(state,u.id)
+                && state.tech_ride.is_none_or(|r| r.engineer != u.id)
+                && distance_sq(u.cell,site.cell) <= 12*12
+        })
 }
 
 /// An earlier attack can continue between salvos even without a new order.
@@ -1135,7 +1138,7 @@ pub(super) fn protect_recapture(
 }
 
 pub(super) fn deny_enemy_tech(
-    view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
+    sim: &Simulation, view: &View, profiles: &Profiles, state: &mut ArmyState, orders: &mut Orders<'_>,
 ) {
     for site in view.contacts().filter(|e| !e.invulnerable && view.enemies.contains(&e.owner)) {
         let Some(target) = profiles.get(site.type_id) else { continue };
@@ -1145,40 +1148,42 @@ pub(super) fn deny_enemy_tech(
         let defended = view.contacts().any(|e| (e.kind.fights() || e.kind == Kind::Defense)
             && distance_sq(e.cell, site.cell) <= 64
             && profiles.get(e.type_id).is_some_and(|p| p.hits_ground()));
-        // A passing fleet used to drop its target as soon as a defender moved
-        // away, giving the owner time to repair between salvos.
-        let continuing = |u: &Own| u.kind == Kind::Naval && state.orders.get(&u.id)
+        // A reachable engineer can still walk to an unguarded site. Without
+        // one, do not require a failed capture before returning fire.
+        let continuing = |u: &Own| state.orders.get(&u.id)
             .is_some_and(|o| o.kind == ATTACK && o.target == site.id);
-        let start = outpost || deny_after_capture_check(hut_given_up(state, site.id, view.frame), defended, engineer);
+        let can_send = || view.own.iter().any(|u| u.kind == Kind::Engineer
+            && !u.in_team && !u.docked && !orders.held(u.id)
+            && !state.boarding.contains_key(&u.id) && !state.hut_trips.contains_key(&u.id)
+            && !insertion::reserved(state,u.id) && state.tech_ride.is_none_or(|r| r.engineer != u.id)
+            && u.mission != Some(MissionType::Capture)
+            && distance_sq(u.cell,site.cell) <= 30*30
+            && tech_rides::can_walk_to_site(sim, profiles, u, site.cell));
+        let start = outpost || hut_given_up(state, site.id, view.frame) || defended || !can_send();
         if !outpost && engineer {
             continue;
         }
-        let mut candidates: Vec<_> = view.army().filter(|u| start || continuing(u)).collect();
+        let mut candidates: Vec<_> = view.army().filter(|u| (start && u.mission != Some(MissionType::Attack)) || continuing(u)).collect();
         candidates.sort_by_key(|u| (!continuing(u), u.kind != Kind::Naval, u.id));
         for u in candidates {
-            if u.docked || orders.held(u.id) || !matches!(u.kind, Kind::Naval | Kind::Vehicle | Kind::Infantry) {
+            if u.docked || orders.held(u.id) || u.in_team || insertion::reserved(state,u.id)
+                || state.boarding.contains_key(&u.id) || tech_rides::committed_to_trip(view,state,u)
+                || !matches!(u.kind, Kind::Naval | Kind::Vehicle | Kind::Infantry) {
                 continue;
             }
             let Some(gun) = profiles.get(u.type_id) else { continue };
             let d = distance_sq(u.cell, site.cell);
-            if gun.flies || gun.ground_range <= 0 || d > gun.ground_range.min(64).pow(2)
-                || d <= 9 || gun.rate_vs(target) <= 0
+            let damage = objective::damage_in_reach(sim,u,gun,site,target,d);
+            if gun.flies || damage <= 0
                 || view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
                     p.rate_vs(gun) > 0 && distance_sq(u.cell, e.cell) <= (p.ground_range.clamp(0, 64) + 2).pow(2)))
             { continue; }
+            if !orders.needs_fire(site) {break;}
             orders.attack(state, &[u], site);
             orders.hold(u.id);
-            break;
+            orders.assign_damage(site,damage);
         }
     }
-}
-
-#[test]
-fn recapture_has_priority_over_denying_tech() {
-    assert!(!deny_after_capture_check(false, false, false));
-    assert!(!deny_after_capture_check(true, true, true));
-    assert!(deny_after_capture_check(true, false, false));
-    assert!(deny_after_capture_check(false, true, false));
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1234,10 +1239,14 @@ fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
         cell: (18, 10), hp: 500, on_bridge: false, cargo: vec![], invulnerable: false,
     });
     let mut state = ArmyState::default();
-    state.hut_fails.push((3, 299));
+    // No available engineer and no earlier failed capture. Both guns can
+    // contribute, including the one next to the building.
+    view.own.push(Own {id:4,cell:(16,10),..view.own[0].clone()});
+    view.seen[0].hp=5000;
     let mut orders = Orders::new(view.owner, 300, 300);
-    deny_enemy_tech(&view, &profiles, &mut state, &mut orders);
+    deny_enemy_tech(&sim, &view, &profiles, &mut state, &mut orders);
     assert_eq!(state.orders[&1].target, 3);
+    assert_eq!(state.orders[&4].target, 3);
     // The engineer may be inside a transport and absent from the visible army.
     state.tech_ride = Some(crate::sim::commander_state::TechRide {
         carrier: 12,
@@ -1254,10 +1263,10 @@ fn recapture_and_denial_use_the_benefits_of_renamed_sites() {
         matches!(order.payload, Command::Stop { entity_id: 1 })
     ));
     let mut reserved = Orders::new(view.owner, 302, 302);
-    deny_enemy_tech(&view, &profiles, &mut state, &mut reserved);
+    deny_enemy_tech(&sim, &view, &profiles, &mut state, &mut reserved);
     assert!(!state.orders.contains_key(&1));
     state.tech_ride.as_mut().unwrap().returning = true;
-    deny_enemy_tech(&view, &profiles, &mut state, &mut reserved);
+    deny_enemy_tech(&sim, &view, &profiles, &mut state, &mut reserved);
     assert_eq!(state.orders[&1].target, 3);
     state.tech_ride = None;
     view.own.push(engineer_at(2, (17, 10)));

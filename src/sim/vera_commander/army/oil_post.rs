@@ -185,6 +185,88 @@ pub(super) fn defend(
     }
 }
 
+/// Intercept a capture even before a remote barracks is ready. Only use a
+/// local free defender. An out-of-range responder goes to the site, so a
+/// retreating engineer cannot draw it away from the post.
+pub(super) fn intercept(
+    sim: &Simulation,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    reserved: &mut BTreeSet<u64>,
+) {
+    for enemy in view
+        .contacts()
+        .filter(|e| e.kind == Kind::Engineer && !e.invulnerable && view.enemies.contains(&e.owner))
+    {
+        let Some(target) = profiles.get(enemy.type_id) else {
+            continue;
+        };
+        let Some(site) = view
+            .own
+            .iter()
+            .filter(|b| {
+                b.kind.building()
+                    && distance_sq(b.cell, enemy.cell) <= 10 * 10
+                    && profiles
+                        .get(b.type_id)
+                        .is_some_and(|p| p.tech_site.is_some())
+            })
+            .min_by_key(|b| (distance_sq(b.cell, enemy.cell), b.id))
+        else {
+            continue;
+        };
+        let responder = view
+            .army()
+            .filter_map(|u| {
+                if !matches!(u.kind, Kind::Vehicle | Kind::Infantry)
+                    || distance_sq(u.cell, site.cell) > 12 * 12
+                    || reserved.contains(&u.id)
+                    || orders.held(u.id)
+                    || !available(view, state, u)
+                {
+                    return None;
+                }
+                let gun = profiles.get(u.type_id)?;
+                if gun.flies
+                    || !gun.hits_land
+                    || gun.only_submerged
+                    || gun.ground_range <= 0
+                    || gun.rate_vs(target) <= 0
+                {
+                    return None;
+                }
+                let d = distance_sq(u.cell, enemy.cell);
+                let in_range = objective::damage_in_reach(sim, u, gun, enemy, target, d) > 0;
+                if !in_range
+                    && (u.deployed
+                        || u.mission == Some(MissionType::Attack)
+                        || !unit_reaches(sim, profiles, u, site.cell, 3))
+                {
+                    return None;
+                }
+                Some(((!in_range, d, u.id), u))
+            })
+            .min_by_key(|&(key, _)| key);
+        if let Some(((move_first, _, _), u)) = responder {
+            if move_first {
+                let Some(reach) = reach_of(sim, profiles, u) else {
+                    continue;
+                };
+                let Some(cell) = reach_cell(sim, reach, toward(site.cell, enemy.cell, 2), 2) else {
+                    continue;
+                };
+                orders.move_to_exact(state, u, cell);
+            } else {
+                orders.attack(state, &[u], enemy);
+            }
+            orders.hold(u.id);
+            reserved.insert(u.id);
+        }
+    }
+}
+
 fn needs_engineer(
     sim: &Simulation,
     rules: &RuleSet,
@@ -213,7 +295,7 @@ fn needs_engineer(
                         rules,
                     )
                 })
-                .is_some_and(income_site)
+                .is_some_and(|ty| income_site(ty, rules))
             && !hut_given_up(state, id, view.frame)
             && !state.hut_trips.values().any(|t| t.hut == id)
             && state.tech_ride.is_none_or(|ride| ride.target != id)
@@ -415,6 +497,17 @@ pub(in super::super) fn building(
     let owner = view.owner;
     let house = sim.houses().get(&owner)?;
     let posts = IncomePosts::read(sim.entities(), sim.interner(), rules, house)?;
+    let threatened = posts.sites.iter().any(|&site| {
+        view.contacts().any(|e| {
+            e.kind == Kind::Engineer
+                && view.enemies.contains(&e.owner)
+                && distance_sq(site, e.cell) <= 12 * 12
+        })
+    });
+    if !threatened && cash < 4000 {
+        return None;
+    }
+    let train_locally = barracks == 1 && !threatened;
     if crate::sim::commander_bridge::building_order_pending(
         house,
         sim.production(),
@@ -422,7 +515,7 @@ pub(in super::super) fn building(
         rules,
         owner,
         |ty| {
-            if barracks == 1 {
+            if train_locally {
                 ty.factory_type() == Some(FactoryType::InfantryType)
             } else {
                 ty.is_base_defense && (ty.anti_armor_value > 0 || ty.anti_infantry_value > 0)
@@ -446,7 +539,7 @@ pub(in super::super) fn building(
                 .is_some()
     };
     let price = |ty: &crate::rules::object_type::ObjectType| sim.cost_of(owner, ty, rules).max(0);
-    if barracks == 1 {
+    if train_locally {
         let choice = super::super::wanted_from_roster(
             sim,
             rules,
@@ -460,9 +553,7 @@ pub(in super::super) fn building(
             && allowed(ty))
         .then_some(choice);
     }
-    if !view.own.iter().any(|b| local(&posts, profiles, b)) {
-        return None;
-    }
+
     let mut caps = crate::sim::ai_tower_caps::Towers::with_commander(
         sim.entities(),
         sim.interner(),
@@ -524,7 +615,7 @@ mod tests {
             [HALL]\nStrength=500\nFactory=InfantryType\nGDIBarracks=yes\nTechLevel=1\nCost=500\nOwner=Americans,Russians\n\
             [YARD]\nStrength=1000\nFactory=BuildingType\nConstructionYard=yes\nTechLevel=1\nOwner=Americans,Russians\n\
             [GUNPOST]\nStrength=500\nIsBaseDefense=yes\nAntiInfantryValue=10\nPrimary=Rifle\nTechLevel=1\nCost=450\nOwner=Russians\n\
-            [PUMP]\nProduceCashAmount=20\nProduceCashDelay=30\nStrength=1000\nNeedsEngineer=yes\nBaseNormal=yes\n\
+            [PUMP]\nCapturable=yes\nProduceCashAmount=20\nProduceCashDelay=30\nStrength=1000\nNeedsEngineer=yes\nBaseNormal=yes\n\
             [InfantryTypes]\n0=SOLDIER\n1=TECH\n[SOLDIER]\nPrimary=Rifle\nSpeedType=Foot\nMovementZone=Infantry\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nStrength=125\nTechLevel=1\nOwner=Americans,Russians\nSpeed=4\nPrerequisite=HALL\nCost=100\n\
             [TECH]\nStrength=75\nSpeed=4\nPrerequisite=HALL\nEngineer=yes\nTechLevel=1\nOwner=Americans,Russians\nCost=500\n\
             [Rifle]\nDamage=20\nROF=15\nRange=4\nProjectile=Shot\nWarhead=AP\n[Shot]\nAG=yes\n[Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
@@ -683,6 +774,27 @@ mod tests {
             request(&post, &brain, 1),
             post.rules.building_type_index("HALL")
         );
+        // Do not wait for a second barracks when a capture is imminent.
+        let engineer = post
+            .sim
+            .spawn_object("TECH", "Americans", 50, 25, 0, &post.rules)
+            .unwrap();
+        brain.memory.objects.insert(
+            engineer,
+            Remembered {
+                owner: post.sim.interner().get("Americans").unwrap(),
+                type_id: post.sim.interner().get("TECH").unwrap(),
+                cell: (50, 25),
+                hp: 75,
+                seen: 0,
+                building: false,
+                lost: false,
+                cargo: vec![],
+            },
+        );
+        assert_eq!(request(&post, &brain, 1), Some(gun.base_plan_type_index));
+        post.sim.despawn_entity_for_test(engineer);
+        brain.memory.objects.remove(&engineer);
         let hall = post.sim.interner().get("HALL").unwrap();
         assert!(
             post.sim
@@ -938,6 +1050,65 @@ mod tests {
         let mut post = Post::new();
         flood(&mut post.sim, &post.rules, 64, (0..64).map(|y| (47, y)));
         run(&post, Plan::default());
+    }
+
+    #[test]
+    fn support_posts_follow_the_current_benefit_and_build_radius() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[BuildingTypes]\n0=FORMER\n1=DEPOT\n2=CLINIC\n3=OUTSIDE\n\
+             [FORMER]\nNeedsEngineer=yes\nCapturable=yes\nBaseNormal=yes\nUnitsGainSelfHeal=0\n\
+             [DEPOT]\nNeedsEngineer=yes\nCapturable=yes\nBaseNormal=yes\nUnitsGainSelfHeal=1\n\
+             [CLINIC]\nNeedsEngineer=yes\nCapturable=yes\nBaseNormal=yes\nInfantryGainSelfHeal=1\n\
+             [OUTSIDE]\nNeedsEngineer=yes\nCapturable=yes\nBaseNormal=no\nInfantryGainSelfHeal=1\n",
+        ))
+        .unwrap();
+        let eligible = |name| income_site(rules.object(name).unwrap(), &rules);
+        assert!(eligible("DEPOT") && eligible("CLINIC"));
+        assert!(!eligible("FORMER") && !eligible("OUTSIDE"));
+    }
+
+    #[test]
+    fn a_local_defender_intercepts_an_engineer_without_taking_a_boarding_unit() {
+        let mut post = Post::new();
+        let guard = post
+            .sim
+            .spawn_object("SOLDIER", "Russians", 44, 24, 0, &post.rules)
+            .unwrap();
+        let busy = post
+            .sim
+            .spawn_object("SOLDIER", "Russians", 45, 24, 0, &post.rules)
+            .unwrap();
+        let intruder = post
+            .sim
+            .spawn_object("TECH", "Americans", 46, 24, 0, &post.rules)
+            .unwrap();
+        let (profiles, mut view) = post.survey();
+        let mut state = ArmyState::default();
+        state.boarding.insert(busy, (post.home, view.frame));
+        let mut orders = Orders::new(post.owner, 1, view.frame);
+        let mut held = BTreeSet::new();
+        intercept(
+            &post.sim,
+            &view,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &mut held,
+        );
+        assert_eq!(held, BTreeSet::from([guard]));
+        assert_eq!(state.orders[&guard].target, intruder);
+        view.own.retain(|u| u.id != post.derrick);
+        let mut orders = Orders::new(post.owner, 2, view.frame + 1);
+        held.clear();
+        intercept(
+            &post.sim,
+            &view,
+            &profiles,
+            &mut state,
+            &mut orders,
+            &mut held,
+        );
+        assert!(held.is_empty());
     }
 
     #[test]
