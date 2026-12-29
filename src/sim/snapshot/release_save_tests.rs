@@ -492,7 +492,7 @@ fn offline_profile_checks_the_saved_digest_before_rebuilding_terrain() {
 }
 
 #[test]
-fn saves_before_and_after_silo_blast_binding_keep_their_animation_set() {
+fn old_and_new_silo_saves_load_and_match_fresh_replay_rules() {
     use crate::rules::process_owner::NativeScenarioRulesPrefix;
     use crate::rules::terrain_asset_catalog::TerrainAssetLoadPhase;
     use crate::sim::snapshot::player_restore::rules_after_loads;
@@ -521,7 +521,7 @@ fn saves_before_and_after_silo_blast_binding_keep_their_animation_set() {
         let view = snapshot.take_local_view().unwrap();
         let donor = snapshot.take_scenario_resources().unwrap();
         let sim = snapshot.into_simulation_for_test();
-        let mut old_hash = None;
+        let mut older = None;
         for bound in [false, true] {
             let mut rules = owner.project_saved_scenario_rules(processed).unwrap();
             bind_rules_art_metadata(&mut rules, owner.fixed_art(), &assets, "tem", "TEMPERATE");
@@ -543,7 +543,13 @@ fn saves_before_and_after_silo_blast_binding_keep_their_animation_set() {
             // history. The resumed world must then agree with replay.
             let incoming = rules_after_loads(&owner, &rules, 0, &assets, "TEMPERATE").unwrap();
             assert_eq!(incoming.simulation_config_hash(), hash);
-            let resumed = rules_after_loads(&owner, &rules, 1, &assets, "TEMPERATE").unwrap();
+            // Playback starts from the fresh scenario, even when the
+            // recording began by resuming a save from an older build.
+            let playback = bound.then(|| {
+                rules_after_loads(&owner, &rules, 1, &assets, "TEMPERATE")
+                    .unwrap()
+                    .simulation_config_hash()
+            });
             let resources = SimResources::new(rules);
             let saved = SavedScenarioResourcesRef::capture(
                 &resources,
@@ -579,9 +585,12 @@ fn saves_before_and_after_silo_blast_binding_keep_their_animation_set() {
             };
             let loaded = load(hash).unwrap();
             let restored = &loaded.resources.rules;
-            assert_eq!(restored.art().scheduler_anim_types().contains("COMPATGLOW"), bound);
-            assert_eq!(restored.simulation_config_hash(), resumed.simulation_config_hash());
-            if let Some(old) = old_hash {
+            assert!(restored.art().scheduler_anim_types().contains("COMPATGLOW"));
+            let resumed = restored.simulation_config_hash();
+            if let Some((old, resumed_old)) = older {
+                let expected = playback.unwrap();
+                assert_eq!(resumed_old, expected);
+                assert_eq!(resumed, expected);
                 assert_ne!(hash, old);
                 // A save that lists the launch art cannot use the old digest.
                 assert!(matches!(
@@ -589,7 +598,7 @@ fn saves_before_and_after_silo_blast_binding_keep_their_animation_set() {
                     Err(PlayerSavePrepareError::Snapshot(SnapshotError::RulesMismatch { .. }))
                 ));
             }
-            old_hash = Some(hash);
+            older = Some((hash, resumed));
         }
     });
 }

@@ -767,10 +767,10 @@ fn anim_class_roots_for_load(rules: &RuleSet, phase: TerrainAssetLoadPhase) -> V
     // The nuke's buildup (`sim::superweapon::nuke`): without this root the
     // falling missile waited on no anim and struck one frame after landing.
     insert(NUKE_BALL_ANIM);
-    // New games load the silo blast and its launch sound. A save already
-    // lists every animation it bound. Adding this one to an older save
-    // would change its rules digest, even if nobody launched a missile.
-    if phase == TerrainAssetLoadPhase::Fresh {
+    // Check the incoming save against the animations it recorded. Then
+    // load the silo blast and sound for play, so a recording made after
+    // loading an old save starts with the same effects as its playback.
+    if phase != TerrainAssetLoadPhase::VerifySaved {
         insert(&rules.general.nuke_take_off);
     }
     insert(PSI_WARNING_ANIM);
