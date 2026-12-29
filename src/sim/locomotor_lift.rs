@@ -523,9 +523,13 @@ impl Simulation {
             // leaves its cell and a bridge it is on before the lift starts.
             // The first frame of its flight marks it again.
             crate::sim::miner::clear_unload_latch(&mut self.substrate, target);
-            self.foot_mark_remove(target, rules, Some(rules.overlay_registry()));
-            if let Some(status) = self.substrate.entities.status_mut(target) {
-                status.on_bridge_mut().store(false);
+            // A Kratos wreck skips flight processing. It would never
+            // put itself back on the ground or on the bridge deck.
+            if !(rules.kratos() && object.kratos_freeze().frozen()) {
+                self.foot_mark_remove(target, rules, Some(rules.overlay_registry()));
+                if let Some(status) = self.substrate.entities.status_mut(target) {
+                    status.on_bridge_mut().store(false);
+                }
             }
         }
         let Some(entity) = self.substrate.entities.get_mut(target) else {

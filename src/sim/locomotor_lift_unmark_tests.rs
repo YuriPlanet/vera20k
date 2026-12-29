@@ -11,15 +11,15 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::{FrameEffects, Simulation, intern_rule_type_ids, path_grid_snapshot};
 
-fn lift_rules(phobos: bool) -> RuleSet {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+fn lift_rules(phobos: bool, miner_options: &str) -> RuleSet {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
         "[VehicleTypes]\n0=LIFTER\n1=MINER\n[InfantryTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
          [LIFTER]\nStrength=150\nArmor=light\nSpeed=5\nROT=5\nSize=6\nSight=10\n\
-         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Destroyer\n\
-         [MINER]\nStrength=300\nArmor=heavy\nSpeed=7\nROT=5\nSize=3\nSight=8\nHarvester=yes\n\
-         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+         Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\nMovementZone=Destroyer\n\
+         [MINER]\n{miner_options}Strength=300\nArmor=heavy\nSpeed=7\nROT=5\nSize=3\nSight=8\nHarvester=yes\n\
+         Locomotor={{4A582741-9839-11d1-B709-00A024DDAFD1}}\nMovementZone=Normal\n\
          [Clear]\nBuildable=yes\n",
-    ))
+    )))
     .unwrap();
     rules.set_phobos_for_test(phobos);
     rules
@@ -29,6 +29,7 @@ struct Scene {
     sim: Simulation,
     grid: PathGrid,
     rules: RuleSet,
+    lifter: u64,
     miner: u64,
 }
 
@@ -89,6 +90,7 @@ impl Scene {
             sim,
             grid,
             rules,
+            lifter,
             miner,
         };
         assert_eq!(scene.state(), (false, true, true, deck));
@@ -155,7 +157,7 @@ fn place(deck: bool) -> MovementLayer {
 #[test]
 fn phobos_takes_a_lifted_vehicle_off_its_cell_until_its_flight_starts() {
     for (phobos, deck) in [(false, false), (true, false), (false, true), (true, true)] {
-        let mut scene = Scene::new(lift_rules(phobos), deck);
+        let mut scene = Scene::new(lift_rules(phobos, ""), deck);
         let label = format!("phobos {phobos}, deck {deck}");
         let stays = !phobos;
         let bridge = deck && stays;
@@ -171,5 +173,41 @@ fn phobos_takes_a_lifted_vehicle_off_its_cell_until_its_flight_starts() {
             scene.listed().is_none()
         });
         assert_eq!(climb, Some(if deck { 2 } else { 43 }), "{label}: it is up");
+    }
+}
+
+/// A frozen wreck never takes a flight step that could put it back.
+#[test]
+fn a_lift_does_not_lose_a_frozen_wreck_from_its_cell() {
+    for phobos in [false, true] {
+        for deck in [false, true] {
+            for release_at_once in [true, false] {
+                let rules = lift_rules(phobos, "Wreck=yes\n");
+                assert!(rules.kratos());
+                let mut scene = Scene::new(rules, deck);
+                let label = format!("Phobos {phobos}, deck {deck}, immediate release {release_at_once}");
+                assert_eq!(scene.state(), (true, !phobos, true, deck), "{label}");
+                assert_eq!(scene.listed(), Some(place(deck)), "{label}");
+                if !release_at_once {
+                    for _ in 0..3 {
+                        scene.frame();
+                    }
+                }
+                scene.sim.release_locomotor(
+                    scene.lifter,
+                    true,
+                    &scene.rules,
+                    None,
+                    &mut FrameEffects::default(),
+                );
+                for _ in 0..8 {
+                    scene.frame();
+                }
+                assert_eq!(scene.listed(), Some(place(deck)), "{label}");
+                let (_, _, marked, on_bridge) = scene.state();
+                assert!(marked, "{label}");
+                assert_eq!(on_bridge, deck, "{label}");
+            }
+        }
     }
 }
