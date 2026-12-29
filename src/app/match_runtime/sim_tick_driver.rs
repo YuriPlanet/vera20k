@@ -87,7 +87,9 @@ pub(crate) fn flush_replay_log(state: &mut AppState) -> Option<std::path::PathBu
         }
     };
     let active = &mut state.match_state;
-    // Only a replay the player can watch is offered to the caller.
+// Only a replay the player can watch is offered to the caller.
+    // `write_replay_log` records the written file (including `.json`
+    // fallback segments) as the crash-dialog replay reference.
     write_replay_log(&mut active.match_diagnostics, session_tick)
         .filter(|path| crate::app::recent_replays::is_packed(path))
 }
