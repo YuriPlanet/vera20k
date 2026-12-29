@@ -1414,6 +1414,11 @@ fn think_with_cache(
                     && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
                     && object.mission != Some(crate::rules::mission_data::MissionType::Capture)))
                 && profiles.repairs_in(need.carrier, object.type_id)
+                && (!need.unstaffed || (!object.docked
+                    && !state.army.boarding.contains_key(&object.id)
+                    && view.army().any(|car| car.type_id == need.carrier && car.passengers == 0
+                        && army::recovery::home_crew(&view, &state.army, car)
+                        && army::can_staff(sim, rules, profiles, &state.army, car, object))))
         })
     });
     // Should its engineers not mend from the carrier (one taken from another
@@ -1422,16 +1427,18 @@ fn think_with_cache(
     let empty_carriers = repair.as_ref().map_or(0, |need| {
         view.army()
             .filter(|object| object.type_id == need.carrier && object.passengers == 0)
+            .filter(|object| !need.unstaffed
+                || army::recovery::home_crew(&view, &state.army, object))
             .count() as i64
     });
     let repair_engineer = repair.is_some()
         && empty_carriers > 0
-        && seats.can_crew_existing
+        && (seats.can_crew_existing || repair.as_ref().is_some_and(|need| need.unstaffed))
         && !free_engineer
         && engineers < REPAIR_ENGINEERS_MOST;
     let repair_carrier = repair
         .as_ref()
-        .filter(|need| seats.can_crew_new && empty_carriers < need.more)
+        .filter(|need| (seats.can_crew_new || need.unstaffed) && empty_carriers < need.more)
         .map(|need| need.carrier);
     let has_yard = yard_count > 0;
     let wanted_refinery = wanted_from_roster(

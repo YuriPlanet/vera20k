@@ -139,7 +139,7 @@ fn home_mechanic(view: &View, state: &ArmyState, orders: &Orders<'_>, m: &Own) -
         && matches!(orders.duty_of(state, m.id), None | Some(Duty::Service | Duty::Guard | Duty::Rally))
 }
 
-pub(super) fn home_crew(view: &View, state: &ArmyState, m: &Own) -> bool {
+pub(in super::super) fn home_crew(view: &View, state: &ArmyState, m: &Own) -> bool {
     m.kind == Kind::Vehicle && !m.in_team && !m.docked
         && distance_sq(m.cell, view.base_center) <= 26 * 26
         && !out_with_attack(state, m.id)
@@ -283,7 +283,7 @@ pub(super) fn pull_back(
     // tethered patient, a factory exit or an active approach off its path.
     for u in view.army().filter(|u| (u.docked || waiting_pads.contains_key(&u.cell))
         && matches!(u.kind, Kind::Vehicle | Kind::Naval)
-        && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard)))
+        && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Enter)))
     {
         let Some(actor) = sim.entities().get(u.id) else { continue };
         let id = if u.docked {
@@ -300,8 +300,26 @@ pub(super) fn pull_back(
         };
         let Some(&(bay, _, facility)) = bays.iter().find(|(b, _, _)| b.id == id) else { continue };
         let Some(p) = profiles.get(u.type_id) else { continue };
+        // An Enter order can retain both the radio link and the bay as
+        // its navigation target long after the building has gone idle.
+        // Only clear the front patient at the apron, never an approach
+        // across the map or a facility that has accepted the repair.
+        let entering = u.mission == Some(MissionType::Enter);
+        if entering && !(u.docked
+            && facility.seldom.radio_contacts.slot(0) == Some(u.id)
+            && distance_sq(u.cell, bay.cell) <= 4 * 4
+            && actor.navigation.nav_com().is_none_or(|n|
+                n == crate::sim::components::NavTargetRef::object(id))
+            && state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id
+                && view.frame.saturating_sub(o.frame) >= TRIP_FRAMES)
+            && sim.entities().mission(id).is_some_and(|m|
+                m.current().known() == Some(MissionType::Guard)
+                    && m.queued().known() != Some(MissionType::Repair)))
+        {
+            continue;
+        }
         if (u.docked && !facility.seldom.radio_contacts.contains(u.id)) || orders.held(u.id)
-            || actor.seldom.tether.partner().is_some() || actor.navigation.nav_com().is_some()
+            || actor.seldom.tether.partner().is_some() || (!entering && actor.navigation.nav_com().is_some())
             || u.deploy_transitioning || u.deployed || p.flies || p.speed <= 0
             || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < 150)
         {
@@ -1221,6 +1239,30 @@ fn a_damaged_tank_uses_a_land_bay_and_a_ship_uses_the_yard() {
             sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.insert(b).unwrap();
         }
         use crate::sim::mission::MissionId;
+        sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Repair), 2);
+        let mut entry = huts_view(1100, vec![view.own[index - 2].clone(), Own {
+            id, cell: at, hp: 7, mission: Some(MissionType::Enter), docked: true,
+            ..view.own[index].clone()
+        }], vec![]);
+        sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(Some(
+            crate::sim::components::NavTargetRef::object(provider),
+        ));
+        for (age, mission, clear) in [
+            (TRIP_FRAMES - 1, MissionType::Guard, false),
+            (TRIP_FRAMES, MissionType::Repair, false),
+            (TRIP_FRAMES, MissionType::Guard, true),
+        ] {
+            sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
+                .set_current_for_test(MissionId::from_known(mission), 0);
+            let mut line = ArmyState::default();
+            entry.frame = age + 10;
+            line.orders.insert(id, LastOrder { kind: ENTER, target: provider, frame: 10 });
+            let mut out = Orders::new(entry.owner, u64::from(entry.frame), entry.frame);
+            pull_back(&sim, &rules, &entry, &profiles, &mut line, &mut out);
+            assert_eq!(line.orders[&id].kind == MOVE, clear, "{mission:?} after {age}");
+        }
+        sim.entity_mut_for_test(id).unwrap().navigation.set_nav_com_for_test(None);
         sim.entities_mut_for_test().mission_mut_for_test(provider).unwrap()
             .set_current_for_test(MissionId::from_known(MissionType::Repair), 2);
         let mut q = ArmyState::default();

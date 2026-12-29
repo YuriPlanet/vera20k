@@ -5114,6 +5114,7 @@ pub(crate) struct RepairNeed {
     pub carrier: InternedId,
     /// How many more than it has and has on the way.
     pub more: i64,
+    pub unstaffed: bool,
 }
 
 pub(crate) fn repair_need(
@@ -5150,7 +5151,7 @@ pub(crate) fn repair_need(
             if unit.kind == Kind::Vehicle {
                 value += i64::from(profile.cost);
             }
-            if tuning.next_gen && !unit.docked
+            if tuning.next_gen
                 && (surface || unit.kind == Kind::Vehicle && distance_sq(unit.cell, view.base_center) <= 26 * 26)
                 && profiles.get(unit.type_id).is_some_and(|hull| needs_repair(unit.hp, hull.hp))
             {
@@ -5174,10 +5175,21 @@ pub(crate) fn repair_need(
     Some(RepairNeed {
         carrier,
         more: field.max(home).max(0),
+        unstaffed: tuning.next_gen && local == 0 && patients > 0,
     })
 }
 
-/// Reserve the closest empty carriers for engineers, in boarding order.
+pub(super) fn can_staff(
+    sim: &Simulation, rules: &RuleSet, profiles: &Profiles, state: &ArmyState,
+    carrier: &Own, unit: &Own,
+) -> bool {
+    let reach = board_reach(state, carrier, unit);
+    distance_sq(unit.cell, carrier.cell) <= reach * reach
+        && tech_rides::fits(sim, rules, carrier, unit)
+        && unit_reaches(sim, profiles, unit, carrier.cell, 2)
+}
+
+// Reserve the closest empty carriers for engineers, in boarding order.
 fn repair_seats<'a>(
     view: &View,
     profiles: &Profiles,
@@ -5189,6 +5201,8 @@ fn repair_seats<'a>(
         .iter()
         .copied()
         .filter(|unit| unit.type_id == need.carrier && !unit.docked)
+        .filter(|unit| !need.unstaffed || recovery::home_crew(view, state, unit)
+            || state.boarding.values().any(|&(target, _)| target == unit.id))
         .filter(|unit| {
             profiles
                 .get(unit.type_id)
@@ -5314,20 +5328,15 @@ fn fill_carriers(
                     && !state.boarding.contains_key(&unit.id)
             })
             .collect();
-        for carrier in empty {
-            if !crew_room(crewed) {
+        for (seat, carrier) in empty.into_iter().enumerate() {
+            if !(seat == 0 && need.unstaffed) && !crew_room(crewed) {
                 break;
             }
             crewed += 1;
             let nearest = idle
                 .iter()
                 .enumerate()
-                .filter(|(_, unit)| {
-                    let reach = board_reach(state, carrier, unit);
-                    distance_sq(unit.cell, carrier.cell) <= reach * reach
-                        && tech_rides::fits(sim, rules, carrier, unit)
-                        && unit_reaches(sim, profiles, unit, carrier.cell, 2)
-                })
+                .filter(|(_, unit)| can_staff(sim, rules, profiles, state, carrier, unit))
                 .min_by_key(|(_, unit)| (distance_sq(unit.cell, carrier.cell), unit.id))
                 .map(|(index, _)| index);
             if let Some(index) = nearest {
