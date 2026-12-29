@@ -661,7 +661,7 @@ def perform_preflight(args, phase):
     }
 
 
-def verify_repository_state(repo, upstream_sha, expected_tree):
+def verify_repository_state(repo, upstream_sha, expected_tree, expected_head=None):
     """Re-check exact checkout/index/untracked state after gates, before report."""
     transcript = Transcript()
     errors = []
@@ -669,7 +669,10 @@ def verify_repository_state(repo, upstream_sha, expected_tree):
     index_tree = None
     try:
         head = _git(transcript, repo, ["rev-parse", "--verify", "HEAD^{commit}"]).stdout.decode().strip()
-        if head != upstream_sha:
+        if expected_head is not None:
+            if head != expected_head:
+                errors.append("post-gate HEAD " + head + " does not match pre-gate HEAD " + expected_head)
+        elif head != upstream_sha:
             errors.append("post-gate HEAD " + head + " does not match --upstream-sha " + upstream_sha)
         index_tree = _git(transcript, repo, ["write-tree"]).stdout.decode().strip()
         if index_tree != expected_tree:
@@ -1343,7 +1346,7 @@ def run(args):
         by_id[gate["id"]] = gate_result
 
     verify_retained_logs(out, results)
-    postflight = verify_repository_state(repo, preflight["upstream_sha"], preflight["expected_tree"])
+    postflight = verify_repository_state(repo, preflight["upstream_sha"], preflight["expected_tree"], preflight["head"])
     try:
         (out / "postflight.log").write_text(postflight["output"], encoding="utf-8", newline="\n")
         _write_json(out / "postflight.json", {

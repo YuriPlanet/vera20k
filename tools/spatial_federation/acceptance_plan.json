@@ -494,7 +494,10 @@
         "view query shares the authoritative clock and does not advance it",
         "uncommitted native view is refused and faults the backend",
         "held foundation query shares the native clock without an admission sequence",
-        "held foundation query rejects a response stamped at a different native tick"
+        "held foundation query rejects a response stamped at a different native tick",
+        "captureView subdivides actor-budget refusals at one committed clock snapshot",
+        "dense single-cell actor refusal stays nonfatal and asks the caller to fail closed",
+        "submitAdmitted rejects a stale observed tick before native admission"
       ],
       "crate": "node:tools/spatial_federation/backend.test.mjs",
       "features": [],
@@ -626,7 +629,12 @@
         "traced native admission keeps exact ids and ordinary receipt shape",
         "native commit joins the admitted ticket exactly once and reaches view",
         "unknown, duplicate and future commit facts are not execution evidence",
-        "placement query and product-bound order preserve exact wire identity"
+        "placement query and product-bound order preserve exact wire identity",
+        "v2 handshake binds exact session/roster/committed revision and view_v2 serves committed pages",
+        "view_v2 serves bounded 20k-row pages and rejects expired page requests with 409",
+        "request_v2 returns one idempotent receipt, rejects conflicts, stale ticks, wrong sessions, and bounded replay",
+        "admission history is bounded without allowing an evicted client order ID to execute again",
+        "request_v2 traced deploy emits one receipt and joins native commit in view_v2 outcomes"
       ],
       "crate": "node:tools/spatial_federation/gateway.test.mjs",
       "features": [],
@@ -660,7 +668,14 @@
         "only one in-flight poll can mutate the baseline",
         "native parser preserves unsafe numeric IDs without rounding other fields",
         "manifest rejection identifies the failing predicate without consuming a revision",
-        "ready product identity remains exact in header and disappears when placed"
+        "ready product identity remains exact in header and disappears when placed",
+        "v2 handshake exposes exact identity, roster, seat and committed revision",
+        "v2 handshake rejects missing or inconsistent native roster projection",
+        "v2 dense 20k roster is split into bounded pages without truncation",
+        "v2 delta against the acknowledged snapshot pages only changed and removed rows",
+        "v2 expired or missing pages fail recoverably without mutating the snapshot baseline",
+        "v2 tile validation rejects overlapping or incomplete native snapshots",
+        "v2 validates exact u64 IDs and rejects committed-revision drift"
       ],
       "crate": "node:tools/spatial_federation/view.test.mjs",
       "features": [],
