@@ -359,7 +359,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
             .expect("released Destroyer descent and real touchdown");
         let sim = &runtime.simulation;
         let ship = entity(sim, ship);
-        if !sim.entities().lift(ship).swap_active()
+        if !sim.entities().lift(ship.stable_id()).swap_active()
             && ship.locomotor.as_ref().unwrap().active_kind() == LocomotorKind::Ship
         {
             // Touchdown's PerCell adds at the landing cell.

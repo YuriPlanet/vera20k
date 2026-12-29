@@ -505,16 +505,20 @@ impl Simulation {
             false,
         );
         self.apply_call_follow_ups(rules, effects);
-        let Some(entity) = self.substrate.entities.get_mut(target) else {
+        let contact_id = self
+            .substrate
+            .entities
+            .get(target)
+            .and_then(|entity| entity.seldom.radio_contacts.slot(0));
+        if self.substrate.entities.get_mut(target).is_none() {
             return;
-        };
-        let building_contact = entity.seldom.radio_contacts.slot(0).is_some_and(|contact| {
+        }
+        let building_contact = contact_id.is_some_and(|contact| {
             self.substrate
                 .entities
                 .get(contact)
                 .is_some_and(|contact| contact.category().is_structure())
         });
-        drop(entity);
         self.substrate.entities.start_swap(target);
         if building_contact {
             crate::sim::radio::broadcast_object_message(

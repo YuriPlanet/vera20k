@@ -464,7 +464,9 @@ impl Simulation {
             .substrate
             .entities
             .get_in_hot_slot(id)
-            .map(|(slot, _)| self.substrate.entities.lift_sparse_at(slot).clone())
+            .map(|(slot, _)| {
+                crate::util::sparse::Sparse::from_value(self.substrate.entities.lift_at(slot))
+            })
             .unwrap_or_default();
         let hash = hash.then(|| {
             self.substrate.entities.count_mission_ai_visit(id);
@@ -549,6 +551,7 @@ pub(super) fn finish_sleep_check(
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
+    let after_lift = crate::util::sparse::Sparse::from_value(store.lift_at(slot));
     let after = crate::sim::game_entity::GameEntityWireRef::from_parts(
         entity,
         store.hot_at(slot),
@@ -558,7 +561,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
-        store.lift_sparse_at(slot),
+        &after_lift,
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")

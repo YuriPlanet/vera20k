@@ -2988,6 +2988,14 @@ fn lift_link_writers_note_names_and_clears_do_not() {
     store.hold(2, 1);
     assert!(store.get(2).unwrap().names_unread(), "hold notes the row");
     let mut fresh = store_of([3, 4]);
+    // Insert notes every row; drain that note so a clear's effect is
+    // observable on its own.
+    for id in [3, 4] {
+        let _ = fresh
+            .get_mut(id)
+            .unwrap()
+            .take_names_unread(super::UnreadNamesAuthority::issue());
+    }
     fresh.drop_holder(3);
     fresh.drop_target(4);
     assert!(!fresh.get(3).unwrap().names_unread(), "clear does not note");

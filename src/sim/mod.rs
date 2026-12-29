@@ -100,6 +100,7 @@ pub(crate) mod kamikaze; // missiles out of their launcher's control (0x00ABC5F8
 pub mod light_sources;
 pub(crate) mod limpet; // Tiberian Sun limpets (Firestorm 2.0 Fire_At 0x006301A0)
 pub mod locomotor_lift; // the Magnetron's IsLocomotor= lift (ImbueLocomotor 0x00710000)
+pub use vera20k_sim_world::sim::locomotor_lift_state;
 pub mod multiplayer_checksum;
 pub mod native_identity;
 pub(crate) mod powered_by; // Ares PoweredBy= power sources (PoweredUnitClass 1006A6F0)
