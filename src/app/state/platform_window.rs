@@ -354,4 +354,18 @@ impl PlatformWindow {
             None => Err(HandleError::NotSupported),
         }
     }
+
+    /// Whether this window is backed by Wayland, whose winit backend ignores
+    /// visibility changes and cannot hide the game window behind a modal one.
+    #[cfg(target_os = "linux")]
+    pub fn is_wayland(&self) -> bool {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        self.winit().is_some_and(|window| {
+            matches!(
+                window.window_handle().map(|handle| handle.as_raw()),
+                Ok(RawWindowHandle::Wayland(_))
+            )
+        })
+    }
 }

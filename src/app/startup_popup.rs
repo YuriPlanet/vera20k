@@ -42,9 +42,62 @@ const DIALOG_MIN_SIZE: (f64, f64) = (520.0, 420.0);
 #[derive(Clone, Copy)]
 struct ResizeDrag {
     direction: ResizeDirection,
+    /// Pointer position in screen coordinates (physical pixels) when the drag
+    /// began. Winit reports `CursorMoved` relative to the window, so West and
+    /// North drags must add the moving window origin back to get this.
     start_cursor: (f32, f32),
     start_origin: (i32, i32),
     start_size: (u32, u32),
+}
+
+fn cursor_in_screen(origin: (i32, i32), cursor: (f32, f32)) -> (f32, f32) {
+    (origin.0 as f32 + cursor.0, origin.1 as f32 + cursor.1)
+}
+
+fn resized_bounds(
+    drag: ResizeDrag,
+    delta: (i32, i32),
+    min_size: (i32, i32),
+) -> ((i32, i32), (u32, u32)) {
+    let (dx, dy) = delta;
+    let (min_width, min_height) = min_size;
+    let start_width = drag.start_size.0 as i32;
+    let start_height = drag.start_size.1 as i32;
+    let mut x = drag.start_origin.0;
+    let mut y = drag.start_origin.1;
+    let mut width = start_width;
+    let mut height = start_height;
+    if matches!(
+        drag.direction,
+        ResizeDirection::East | ResizeDirection::NorthEast | ResizeDirection::SouthEast
+    ) {
+        width = (width + dx).max(min_width);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::West | ResizeDirection::NorthWest | ResizeDirection::SouthWest
+    ) {
+        width = (width - dx).max(min_width);
+        x = drag.start_origin.0 + (start_width - width);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::South | ResizeDirection::SouthWest | ResizeDirection::SouthEast
+    ) {
+        height = (height + dy).max(min_height);
+    }
+    if matches!(
+        drag.direction,
+        ResizeDirection::North | ResizeDirection::NorthWest | ResizeDirection::NorthEast
+    ) {
+        height = (height - dy).max(min_height);
+        y = drag.start_origin.1 + (start_height - height);
+    }
+    ((x, y), (width.max(1) as u32, height.max(1) as u32))
+}
+
+fn query_maximized_after_resize(manual_resize: bool, macos: bool) -> bool {
+    !(manual_resize && macos)
 }
 
 #[derive(Default)]
@@ -161,6 +214,18 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool 
 }
 
 fn open(state: &mut AppState, event_loop: &ActiveEventLoop) -> bool {
+    // Wayland's winit backend ignores Window::set_visible and
+    // with_visible(false), so the game window cannot be hidden behind this
+    // modal and the first frame cannot be prepared before the window maps.
+    // Keep the in-window startup card there instead of opening a second window
+    // that would flash beside the still-visible game window.
+    #[cfg(target_os = "linux")]
+    if state.platform.window.is_wayland() {
+        log::info!(
+            "Wayland cannot hide the game window for a modal startup dialog; keeping the in-window startup card"
+        );
+        return false;
+    }
     // The dialog uses its own command bar instead of a desktop frame, so the
     // red/gold Red Alert identity reads as one complete window. Dragging,
     // edge resizing, double-click maximise and the three window controls are
@@ -562,45 +627,21 @@ fn begin_window_resize(window: &Window, direction: ResizeDirection) -> bool {
 }
 
 fn manual_resize(window: &Window, drag: ResizeDrag, cursor: (f32, f32)) {
+    let origin = window
+        .outer_position()
+        .map(|position| (position.x, position.y))
+        .unwrap_or(drag.start_origin);
+    let cursor = cursor_in_screen(origin, cursor);
     let dx = (cursor.0 - drag.start_cursor.0).round() as i32;
     let dy = (cursor.1 - drag.start_cursor.1).round() as i32;
     let scale = window.scale_factor();
     let min_width = (DIALOG_MIN_SIZE.0 * scale).round() as i32;
     let min_height = (DIALOG_MIN_SIZE.1 * scale).round() as i32;
-    let start_width = drag.start_size.0 as i32;
-    let start_height = drag.start_size.1 as i32;
-    let mut x = drag.start_origin.0;
-    let mut y = drag.start_origin.1;
-    let mut width = start_width;
-    let mut height = start_height;
-    if matches!(
-        drag.direction,
-        ResizeDirection::East | ResizeDirection::NorthEast | ResizeDirection::SouthEast
-    ) {
-        width = (width + dx).max(min_width);
-    }
-    if matches!(
-        drag.direction,
-        ResizeDirection::West | ResizeDirection::NorthWest | ResizeDirection::SouthWest
-    ) {
-        width = (width - dx).max(min_width);
-        x = drag.start_origin.0 + (start_width - width);
-    }
-    if matches!(
-        drag.direction,
-        ResizeDirection::South | ResizeDirection::SouthWest | ResizeDirection::SouthEast
-    ) {
-        height = (height + dy).max(min_height);
-    }
-    if matches!(
-        drag.direction,
-        ResizeDirection::North | ResizeDirection::NorthWest | ResizeDirection::NorthEast
-    ) {
-        height = (height - dy).max(min_height);
-        y = drag.start_origin.1 + (start_height - height);
-    }
-    window.set_outer_position(Position::Physical(PhysicalPosition::new(x, y)));
-    let _ = window.request_inner_size(PhysicalSize::new(width as u32, height as u32));
+    let (origin, size) = resized_bounds(drag, (dx, dy), (min_width, min_height));
+    window.set_outer_position(Position::Physical(PhysicalPosition::new(
+        origin.0, origin.1,
+    )));
+    let _ = window.request_inner_size(PhysicalSize::new(size.0, size.1));
 }
 
 fn activate_control(control: TitleControl, state: &mut AppState, event_loop: &ActiveEventLoop) {
@@ -647,8 +688,10 @@ pub(crate) fn handle_window_event(
             }
         }
         WindowEvent::Resized(_) => {
-            #[cfg(not(target_os = "macos"))]
-            {
+            if query_maximized_after_resize(
+                state.startup_popup.resize_drag.is_some(),
+                cfg!(target_os = "macos"),
+            ) {
                 state.startup_popup.maximized = window.is_maximized();
             }
             state.startup_popup.needs_redraw = true;
@@ -725,11 +768,12 @@ pub(crate) fn handle_window_event(
                             let origin = window
                                 .outer_position()
                                 .unwrap_or(PhysicalPosition::new(0, 0));
+                            let start_origin = (origin.x, origin.y);
                             let inner = window.inner_size();
                             state.startup_popup.resize_drag = Some(ResizeDrag {
                                 direction,
-                                start_cursor: cursor,
-                                start_origin: (origin.x, origin.y),
+                                start_cursor: cursor_in_screen(start_origin, cursor),
+                                start_origin,
                                 start_size: (inner.width, inner.height),
                             });
                             state.startup_popup.needs_redraw = true;
@@ -872,4 +916,68 @@ pub(crate) fn handle_window_event(
         _ => {}
     }
     true
+}
+
+#[cfg(all(test, tests_app))]
+mod tests {
+    use super::*;
+
+    fn drag(direction: ResizeDirection, origin: (i32, i32), size: (u32, u32)) -> ResizeDrag {
+        let local = (2.0, 2.0);
+        ResizeDrag {
+            direction,
+            start_cursor: cursor_in_screen(origin, local),
+            start_origin: origin,
+            start_size: size,
+        }
+    }
+
+    #[test]
+    fn west_and_north_resizes_keep_screen_cursor_after_origin_moves() {
+        let west = drag(ResizeDirection::West, (100, 200), (600, 500));
+        // The pointer moves 10 px left. Once the window origin follows it, winit
+        // reports local x=2 again; screen coordinates must still say 92.
+        assert_eq!(
+            resized_bounds(west, (-10, 0), (520, 420)),
+            ((90, 200), (610, 500))
+        );
+        let moved_screen = cursor_in_screen((90, 200), (2.0, 2.0));
+        let dx = (moved_screen.0 - west.start_cursor.0).round() as i32;
+        assert_eq!(
+            resized_bounds(west, (dx, 0), (520, 420)),
+            ((90, 200), (610, 500))
+        );
+        // One more left pixel still grows from the original press position.
+        let moved_again = cursor_in_screen((90, 200), (1.0, 2.0));
+        let dx = (moved_again.0 - west.start_cursor.0).round() as i32;
+        assert_eq!(
+            resized_bounds(west, (dx, 0), (520, 420)),
+            ((89, 200), (611, 500))
+        );
+
+        let north = drag(ResizeDirection::North, (100, 200), (600, 500));
+        let moved_screen = cursor_in_screen((100, 190), (2.0, 2.0));
+        let dy = (moved_screen.1 - north.start_cursor.1).round() as i32;
+        assert_eq!(
+            resized_bounds(north, (0, dy), (520, 420)),
+            ((100, 190), (600, 510))
+        );
+    }
+
+    #[test]
+    fn west_resize_clamps_to_minimum_and_keeps_the_right_edge() {
+        let west = drag(ResizeDirection::West, (100, 200), (600, 500));
+        assert_eq!(
+            resized_bounds(west, (200, 0), (520, 420)),
+            ((180, 200), (520, 500))
+        );
+    }
+
+    #[test]
+    fn resized_events_skip_the_costly_maximized_query_during_manual_macos_resize() {
+        assert!(query_maximized_after_resize(false, true));
+        assert!(!query_maximized_after_resize(true, true));
+        assert!(query_maximized_after_resize(true, false));
+        assert!(query_maximized_after_resize(false, false));
+    }
 }

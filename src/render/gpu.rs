@@ -906,13 +906,27 @@ impl GpuContext {
     pub fn acquire_modal_frame(&self, modal: &mut ModalSurface) -> Result<Option<GpuFrame>> {
         self.handoff.waiter().wait();
         acquire_with_recovery(|recovery| {
-            if recovery.is_some() {
-                let surface = self
-                    .instance
-                    .create_surface(modal.window.clone())
-                    .context("recreate startup dialog surface")?;
-                surface.configure(&self.device, &modal.config);
-                modal.surface = surface;
+            if let Some(recovery) = recovery {
+                if recovery == SurfaceRecovery::Recreate {
+                    let surface = self
+                        .instance
+                        .create_surface(modal.window.clone())
+                        .context("recreate startup dialog surface")?;
+                    let caps = surface.get_capabilities(&self.adapter);
+                    if !caps.formats.contains(&modal.config.format)
+                        || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                        || !caps.alpha_modes.contains(&modal.config.alpha_mode)
+                        || !caps.present_modes.contains(&modal.config.present_mode)
+                    {
+                        bail!(
+                            "recreated startup dialog surface does not support its configuration"
+                        );
+                    }
+                    surface.configure(&self.device, &modal.config);
+                    modal.surface = surface;
+                } else {
+                    modal.surface.configure(&self.device, &modal.config);
+                }
             }
             Ok(modal.surface.get_current_texture())
         })
