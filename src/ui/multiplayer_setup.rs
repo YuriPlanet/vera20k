@@ -64,6 +64,7 @@ pub const LAN_AI_FILE:u16=0x7F21;
 pub const LAN_AI_REVIEW:u16=0x7F22;
 pub const LAN_AI_ACCEPT:u16=0x7F23;
 pub const LAN_AI_OFF:u16=0x7F24;
+pub const COPY_ADDRESS: u16 = 0x7F25;
 pub const LAN_AI_CONTROLS:[u16;4]=[LAN_AI_FILE,LAN_AI_REVIEW,LAN_AI_ACCEPT,LAN_AI_OFF];
 /// VERA-only, in an online room: Lobby, to the public lobby while the room
 /// goes on hidden (docs/en/lobby-protocol.md "Visiting the lobby").
@@ -825,11 +826,16 @@ pub const WOL_GUEST_PAGE: MenuPageSpec = MenuPageSpec {
 /// it, C2's Page place on WOL.
 const GAME_OPTIONS_BUTTON: MenuPageButtonSpec =
     MenuPageButtonSpec::new(GAME_OPTIONS, 0, "GUI:GameOptions", "");
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+const COPY_ADDRESS_BUTTON: MenuPageButtonSpec =
+    MenuPageButtonSpec::new(COPY_ADDRESS, 0, "VERA:CopyAddress", "VERA:CopyAddressTooltip");
 const MODERN_HOST_PAGE: MenuPageSpec = MenuPageSpec {
     stacked: &[
         HOST_PAGE.stacked[0],
         HOST_PAGE.stacked[1],
         GAME_OPTIONS_BUTTON.at(2 * HOST_PAGE.stacked[1].dlu_top - HOST_PAGE.stacked[0].dlu_top),
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        COPY_ADDRESS_BUTTON.at(3 * HOST_PAGE.stacked[1].dlu_top - 2 * HOST_PAGE.stacked[0].dlu_top),
     ],
     ..HOST_PAGE
 };
@@ -1336,6 +1342,7 @@ impl SetupView {
         }
         match id {
             BACK | CHAT | CHAT_LOG | GAME_OPTIONS => true,
+            COPY_ADDRESS => self.dialog.host && self.dialog.modern && !self.dialog.wol(),
             LOBBY => self.lobby_enabled,
             START => self.dialog.host && self.start_rules_ready && self.players_ready,
             CHOOSE_MAP => self.dialog.host && (!self.campaign || self.dialog.wol()),
@@ -1419,6 +1426,9 @@ pub enum SetupAction {
     /// VERA's Game Options box over the room opens on, or turns to, a page,
     /// or closes (`None`).
     GameOptions(Option<RoomBox>),
+    /// Copy the LAN host room's join address to the OS clipboard without
+    /// rendering it onscreen.
+    CopyAddress,
     /// Lobby in an online room: the public lobby, the room keeping this
     /// player's place.
     Lobby,
@@ -3683,6 +3693,7 @@ pub fn action(view: &SetupView, page: RoomBox, event: PageEvent) -> Option<Setup
             GAME_OPTIONS => SetupAction::GameOptions(Some(RoomBox::GameOptions)),
             GAME_OPTIONS_OK => SetupAction::GameOptions(None),
             GAME_OPTIONS_PAGE => SetupAction::GameOptions(Some(page.other_page())),
+            COPY_ADDRESS => SetupAction::CopyAddress,
             LOBBY => SetupAction::Lobby,
             MAP_OFFER_DOWNLOAD => SetupAction::MapOffer { download: true },
             MAP_OFFER_LEAVE => SetupAction::MapOffer { download: false },
@@ -3753,6 +3764,9 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     }
     if control == READY_STAR {
         return Some("VERA:ReadyStarHelp".into());
+    }
+    if control == COPY_ADDRESS {
+        return Some("VERA:CopyAddressTooltip".into());
     }
     if dialog.wol() {
         match control {

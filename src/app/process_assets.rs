@@ -412,6 +412,20 @@ impl ProcessAssets {
             });
     }
 
+    /// Active mod's `[NetTransport]` declaration and resolved `.wasm` path, if any.
+    pub fn net_transport_module(
+        &self,
+    ) -> Option<(
+        crate::assets::mod_definition::NetTransportDecl,
+        std::path::PathBuf,
+    )> {
+        let decl = self.resources.net_transport.clone()?;
+        let dir = self.resources.mod_folder.as_deref()?;
+        let path = crate::util::case_insensitive_path::find(dir, &decl.module)
+            .unwrap_or_else(|| dir.join(&decl.module));
+        Some((decl, path))
+    }
+
     /// The launch's mod folder's files, or why they could not be read;
     /// `None` without a mod.
     fn mod_files(&self) -> Option<&Result<ModFiles, String>> {
