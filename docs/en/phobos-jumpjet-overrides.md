@@ -57,6 +57,8 @@ JumpjetDeviation=                   ; integer leptons, inherits the target type
   target's Jumpjet block; fields that are unset keep the target type's values.
   The hook covers all nine fields, including `NoWobbles` and `Deviation`
   (`src/Ext/Unit/Hooks.Jumpjet.cpp`).
+- A Magnetron drops its victim as soon as its target changes: a new target,
+  Stop or a lost target.
 - `JumpjetHeight` is in leptons. A value below the cell height (208 leptons)
   is clamped to 208 by Jumpjet flight linking, including this override.
 - The override applies only when the installed locomotor is actually Jumpjet;

@@ -53,6 +53,8 @@ JumpjetDeviation=                   ; 整数，单位 lepton，默认继承目�
   目标 Jumpjet 参数中的对应字段；未设置的字段保留目标类型自己的值。该钩子
   覆盖全部 9 个字段，包括 `NoWobbles` 与 `Deviation`
   （`src/Ext/Unit/Hooks.Jumpjet.cpp`）。
+- 磁电坦克的目标一旦改变（改换目标、停止命令或失去目标），被吊起的载具会立即
+  落下。
 - `JumpjetHeight` 的单位为 lepton。低于格子高度（208 lepton）的值会在
   Jumpjet 飞行参数链接时被限制到 208，此覆盖值同样受该下限约束。
 - 只有实际安装的移动器是 Jumpjet 时才应用这些覆盖；其他移动器类型忽略

@@ -1330,6 +1330,16 @@ impl RuleSet {
         self.npatch_fixes() || self.fixes_original_bugs()
     }
 
+    /// Whether a Magnetron's target alone keeps its victim aloft, as Phobos
+    /// has it: any other target, or none, drops the victim at once (hook
+    /// `0x6FCF3E`), and going idle no longer does (`0x007389B1`). Natively
+    /// only the idle entry, a destination or the next lifting shot lets go,
+    /// so a Magnetron sent at a building leaves its victim hanging.
+    #[inline]
+    pub fn releases_lift_with_target(&self) -> bool {
+        self.phobos
+    }
+
     /// Whether a unit a Magnetron lifts flies as an unpowered object, as
     /// NPatch's fix (issue #2956): its own `Speed=` instead of
     /// `JumpjetSpeed=` (`0x0054AD5C`), no move sounds (`FootClass::AI @

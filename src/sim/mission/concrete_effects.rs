@@ -557,6 +557,14 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
             requested,
             Some((self.rules, &sim.interner)),
         );
+        if changes {
+            sim.release_lift_for_target(
+                prepared.receiver,
+                stored,
+                self.rules,
+                &mut self.frame_effects,
+            );
+        }
         let mission = sim
             .substrate
             .entities
