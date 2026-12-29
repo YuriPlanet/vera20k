@@ -1381,6 +1381,12 @@ impl Simulation {
         control: PointerExpiryControl,
         mut context: UninitContext<'_>,
     ) {
+        // The Limbo of a Foot whose UnInit leaves the rest to its destructor.
+        let control = if context.leaving_foot == Some(expired_id) {
+            PointerExpiryControl::DetachAll
+        } else {
+            control
+        };
         // Both halves of an active drain link drop whenever either side detaches
         // (including cloaking/limbo) or expires permanently.
         self.clear_drain_links_on_expiry(expired_id, context.rules);

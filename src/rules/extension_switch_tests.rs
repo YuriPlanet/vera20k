@@ -959,6 +959,7 @@ fn both_clients_recordings_have_these_rules() {
         RuleSet::repair_ifvs_take_the_first_friend,
     ];
     let of_phobos: &[Rule] = &[RuleSet::transports_range_by_the_weapons_fired_inside];
+    let of_both: &[Rule] = &[RuleSet::captives_leave_their_controller_when_deleted];
     for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut rules = rules_with_phobos("", PhobosSetting::Off);
         rules.set_ares_for_test(ares);
@@ -969,6 +970,7 @@ fn both_clients_recordings_have_these_rules() {
                 (of_the_original, true),
                 (of_ares, ares),
                 (of_phobos, phobos),
+                (of_both, ares && phobos),
             ] {
                 for (index, rule) in list.iter().enumerate() {
                     let expected = client.is_some() && needs;

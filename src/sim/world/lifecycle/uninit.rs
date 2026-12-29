@@ -75,7 +75,19 @@ impl Simulation {
         // ObjectClass::UnInit's first statement (`0x005F65F3`) defuses a
         // carried bomb silently: sold, crushed, erased.
         self.bombs.defuse(&mut self.sound_events, stable_id);
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        // A Foot that UnInit takes off the map leaves the announcement of its
+        // removal to its destructor. One already off it (cargo) has no Limbo
+        // to come, and is announced here.
+        let leaves = context.leaving_foot == Some(stable_id)
+            && self
+                .substrate
+                .entities
+                .status(stable_id)
+                .is_some_and(|status| !status.in_limbo());
+        if !leaves {
+            context.leaving_foot = None;
+            self.notify_pointer_expired(stable_id, context.reborrow());
+        }
         self.finish_uninit_kind(stable_id, kind, context);
         pending_delete::queue_uninit_delete(
             &mut self.substrate.phobos_limbo_control,

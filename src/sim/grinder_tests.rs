@@ -1149,3 +1149,93 @@ fn stock_infantry_grinder_click_preserves_delegated_control_multi_human_and_pass
         );
     }
 }
+
+/// A full controller (one of `limit` captives goes into the Grinder) with its
+/// scan due, and an enemy tank in range.
+fn controller_with_a_ground_captive(
+    limit: i32,
+    captives: usize,
+    recorded: bool,
+) -> (Simulation, RuleSet, u64, u64) {
+    let (mut sim, mut rules) = fixture_with(
+        "",
+        "[YURI]\nImage=GI\nStrength=100\nSpeed=4\nSight=8\nPrimary=MINDCONTROL\n\
+         Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+         [MINDCONTROL]\nDamage=1\nROF=20\nRange=7\nProjectile=BEAM\nWarhead=CONTROLLER\n\
+         [BEAM]\nInviso=yes\nAG=yes\n\
+         [CONTROLLER]\nMindControl=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    );
+    rules.set_ares_for_test(recorded);
+    rules.set_phobos_for_test(recorded);
+    rules.set_recording_for_test(recorded.then(|| {
+        crate::rules::recording_rules::RecordingRules::new(
+            crate::rules::cncnet_client::CncnetClient::V9_5_3,
+        )
+    }));
+    let yuri = spawn(&mut sim, &rules, "YURI", "Americans", 20, 20);
+    let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+    let held: Vec<_> = (0..captives)
+        .map(|i| spawn(&mut sim, &rules, "TANK", "Americans", 10, 10 + i as u16))
+        .collect();
+    let enemy = spawn(&mut sim, &rules, "TANK", "Russians", 23, 20);
+    crate::sim::arena_fixture::discover(&mut sim, enemy);
+    let entities = &mut sim.substrate.entities;
+    entities
+        .get_mut(yuri)
+        .unwrap()
+        .install_capture_manager(Box::new(
+            crate::sim::capture_manager::CaptureManagerState::with_victims_for_test(
+                limit, false, &held,
+            ),
+        ));
+    for &id in &held {
+        let captive = entities.get_mut(id).unwrap();
+        captive.seldom.mind_control.capture(yuri, 0);
+    }
+    grind(&mut sim, &rules, held[0], grinder);
+    (sim, rules, yuri, enemy)
+}
+
+fn captives(sim: &Simulation, controller: u64) -> i32 {
+    let controller = sim.substrate.entities.get(controller).unwrap();
+    controller.capture_manager().unwrap().count()
+}
+
+/// In a recording the captive's destructor frees the place, not its UnInit.
+#[test]
+fn a_recorded_captive_keeps_its_place_until_it_is_deleted() {
+    for (recorded, at_once) in [(false, 1), (true, 2)] {
+        let (mut sim, _, yuri, _) = controller_with_a_ground_captive(2, 2, recorded);
+        assert_eq!(captives(&sim, yuri), at_once, "{recorded}");
+        sim.process_pending_delete();
+        assert_eq!(captives(&sim, yuri), 1, "{recorded}");
+    }
+}
+
+/// A controller that was full looks for its next victim a frame later in a
+/// recording; one with room left does so at once.
+#[test]
+fn a_recorded_full_controller_scans_a_frame_after_the_grinder() {
+    for (limit, recorded, first) in [(1, false, 1), (1, true, 2), (2, false, 1), (2, true, 1)] {
+        let (mut sim, rules, yuri, enemy) = controller_with_a_ground_captive(limit, 1, recorded);
+        mission(&mut sim, yuri, MissionType::Guard, MissionId::NONE);
+        sim.substrate
+            .entities
+            .passive_scan_mut_for_test(yuri)
+            .unwrap()
+            .timer_mut_for_test()
+            .clear();
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let mut found = 0;
+        for frame in 1..=3 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            if sim.substrate.entities.attack_target_of(yuri)
+                == Some(crate::sim::combat::TargetKind::Entity(enemy))
+            {
+                found = frame;
+                break;
+            }
+        }
+        assert_eq!(found, first, "limit {limit}, recorded {recorded}");
+    }
+}

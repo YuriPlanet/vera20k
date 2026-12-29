@@ -480,6 +480,15 @@ impl RuleSet {
         self.ares && self.recording.is_some()
     }
 
+    /// Whether a mind-controlled unit that goes into a Grinder keeps its place
+    /// with its controller until it is deleted at the end of the frame, so that
+    /// a full controller looks for its next victim a frame later. With Ares
+    /// (`0x005F6612`) and Phobos (`0x005F530B`) such a unit is announced as gone
+    /// only by its destructor. The original and VERA free the place at once.
+    pub fn captives_leave_their_controller_when_deleted(&self) -> bool {
+        self.ares && self.phobos && self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

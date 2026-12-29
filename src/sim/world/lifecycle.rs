@@ -123,6 +123,9 @@ pub struct UninitContext<'a> {
     rules: &'a RuleSet,
     requested_facing: Option<u8>,
     limbo_game_active: bool,
+    /// The live Foot that this UnInit takes off the map without announcing
+    /// its removal ([`Self::for_leaving_foot`]).
+    leaving_foot: Option<u64>,
     effects: FrameEffects<'a>,
 }
 
@@ -134,6 +137,7 @@ impl<'a> UninitContext<'a> {
             rules,
             requested_facing: None,
             limbo_game_active: true,
+            leaving_foot: None,
             effects: FrameEffects::empty(),
         }
     }
@@ -149,7 +153,18 @@ impl<'a> UninitContext<'a> {
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
+            leaving_foot: self.leaving_foot,
             effects: effects.reborrow(),
+        }
+    }
+
+    /// For the UnInit of `foot`, on the map and alive: its Limbo announces that
+    /// it leaves the map, and only its destructor that it is gone. Every other
+    /// object that the same call removes is announced as usual.
+    pub(crate) fn for_leaving_foot(self, foot: u64) -> Self {
+        Self {
+            leaving_foot: Some(foot),
+            ..self
         }
     }
 
@@ -163,6 +178,7 @@ impl<'a> UninitContext<'a> {
             rules: self.rules,
             requested_facing: self.requested_facing,
             limbo_game_active: self.limbo_game_active,
+            leaving_foot: self.leaving_foot,
             effects: self.effects.reborrow(),
         }
     }

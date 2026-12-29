@@ -524,6 +524,19 @@ impl Simulation {
                 self.set_building_anim_slot(building_id, 10, damaged, false, 0, rules);
             }
         }
+        // Its controller keeps its place until the end of the frame.
+        let context = if grinding
+            && rules.captives_leave_their_controller_when_deleted()
+            && self
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|actor| actor.seldom.mind_control.controller().is_some())
+        {
+            context.for_leaving_foot(id)
+        } else {
+            context
+        };
         self.uninit_with_context(id, context);
         true
     }
