@@ -351,6 +351,17 @@ impl MatchLaunchDescriptor {
             self.validate_match_cheat_rules(personal, true)
                 .map_err(PreFillScenarioPrefixPlanError::InvalidMatchCheat)?;
         }
+        let recording = self.personal_rules().and_then(|rules| rules.recording());
+        if rules.recording() != recording {
+            return Err(PreFillScenarioPrefixPlanError::InvalidRecording(
+                "the loaded rules are another match's",
+            ));
+        }
+        if recording.is_some() && self.network_start.is_some() {
+            return Err(PreFillScenarioPrefixPlanError::InvalidRecording(
+                "a network match cannot follow recorded rules",
+            ));
+        }
         for slot in normalized_launch_slots(&self.session) {
             if rules.country_name(slot.country.index()).is_none() {
                 return Err(PreFillScenarioPrefixPlanError::MissingLaunchCountry {

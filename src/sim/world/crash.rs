@@ -43,7 +43,7 @@ use crate::util::native_x87::{NativeF32Bits, NativeF64Bits, X87Chop53};
 use super::{Simulation, UninitContext};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::{PlayfieldBounds, cell_is_in_playfield_leptons};
 use crate::sim::combat::destruction_effects::admit_death_anim;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::houses::Houses;
@@ -343,6 +343,7 @@ pub(super) fn fly_crash_fall(
     // `0x004CD70C..0x004CD736`: the cell of the unchanged XY, divided
     // toward zero.
     let cell = ((location.x / 256) as i16, (location.y / 256) as i16);
+    let crashing = entity.crash.is_crashing();
     let placed = map_cell_in_bounds(playfield_bounds, playfield_size_height, cell);
     let Some(runtime) = substrate
         .entities
@@ -421,6 +422,19 @@ pub(super) fn fly_crash_fall(
     let Some((entity, status)) = substrate.entities.get_with_status(id) else {
         return false;
     };
+    // The 9.5.4 client's hook at `0x004CD797` runs after the descent and
+    // tests the coordinate from before it.
+    if crashing
+        && rules.lands_fly_wreck_outside_playfield()
+        && map_size_diamond(playfield_bounds, playfield_size_height).is_some()
+        && !cell_is_in_playfield_leptons(
+            (location.x, location.y, location.z),
+            playfield_bounds,
+            map.resolved_terrain.as_ref(),
+        )
+    {
+        return true;
+    }
     current_fly_height(entity, status.on_bridge(), map.resolved_terrain.as_ref()) <= 0
 }
 

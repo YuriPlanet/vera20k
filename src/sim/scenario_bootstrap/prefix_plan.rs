@@ -445,6 +445,8 @@ pub(crate) struct ScenarioPrefixRngCheckpoints {
 pub enum PreFillScenarioPrefixPlanError {
     #[error("invalid match cheat approval: {0}")]
     InvalidMatchCheat(&'static str),
+    #[error("cannot play this recording: {0}")]
+    InvalidRecording(&'static str),
     #[error(
         "pre-Fill Scenario prefix expected RNG fingerprint {expected:#018x}, got {actual:#018x}"
     )]

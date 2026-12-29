@@ -23,6 +23,7 @@ use crate::rules::object_image::ObjectImageState;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::phobos_radiation::RadiationTypeCatalog;
 use crate::rules::phobos_shields::ShieldTypeCatalog;
+use crate::rules::recording_rules::RecordingRules;
 use std::collections::HashSet;
 
 impl ProcessedRulesLayers {
@@ -56,6 +57,17 @@ impl ProcessedRulesLayers {
         if count!=1 || section.entry_count()!=1 || !section.is_present("Profile"){return Err(invalid());}
         MatchCheatProfile::from_audit(&section.read_string("Profile","",256)).map(Some).map_err(|_|invalid())
     }
+    pub(crate) fn install_recording(
+        &mut self,
+        rules: Option<RecordingRules>,
+    ) -> Result<(), RulesError> {
+        RecordingRules::install(rules, &mut self.ini)
+    }
+
+    pub(crate) fn saved_recording(&self) -> Result<Option<RecordingRules>, RulesError> {
+        RecordingRules::saved(&self.ini)
+    }
+
     /// Resolve the agreed movement rule after the map and mode. Keep the
     /// saved INI and the simulation's pathfinder hash on the same choice.
     pub(crate) fn apply_match_pathfinder(&mut self, retail: bool) {

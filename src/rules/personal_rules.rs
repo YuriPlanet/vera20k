@@ -14,6 +14,7 @@
 use std::borrow::Cow;
 
 use crate::rules::ini_parser::IniFile;
+use crate::rules::recording_rules::{ORIGINAL_CHOICES, RecordingRules};
 
 /// Explicit owner-approved offline match rule. The normalized House ordinal
 /// AND exact internal name must match the frozen launch roster. This is
@@ -201,6 +202,10 @@ pub struct PersonalRules {
     /// controller grants. Absent in ordinary matches and older recordings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     match_cheat: Option<MatchCheatProfile>,
+    /// The match is played from a CnCNet recording. Never copied into
+    /// HostRules. Absent in every other match and in older recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording: Option<RecordingRules>,
     /// The skirmish Game Options' Terrain Deformation box (`[VERA] TerrainDeformation=`
     /// in VERA.INI). Each new scenario's root reads it, so it needs no restart.
     terrain_deformation: bool,
@@ -292,6 +297,19 @@ impl PersonalRules {
     pub fn with_match_cheat(mut self,profile:MatchCheatProfile)->Self {self.match_cheat=Some(profile);self}
     /// The player's own choices, without an earlier match's profile.
     pub fn without_match_cheat(mut self)->Self {self.match_cheat=None;self}
+    /// The rules of a match played from a CnCNet recording: none of the
+    /// player's own switches, and the original's pathfinding.
+    pub fn for_recording(recording: RecordingRules) -> Self {
+        Self {
+            recording: Some(recording),
+            ..Self::for_room(true)
+        }
+    }
+
+    pub fn recording(&self) -> Option<RecordingRules> {
+        self.recording
+    }
+
     pub fn set_wasm_budget(&mut self, budget: u32) {
         self.wasm_budget = budget;
     }
@@ -435,6 +453,7 @@ impl PersonalRules {
             || self.dropship_loadout
             || self.retail_pathfinding()
             || self.per_factory_queues
+            || self.recording.is_some()
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -503,6 +522,9 @@ impl PersonalRules {
         if self.retail_pathfinding() {
             general.push_str("AStarCorridor=no\n");
         }
+        if self.recording.is_some() {
+            general.push_str(ORIGINAL_CHOICES);
+        }
         if self.per_factory_queues {
             general.push_str("PerFactoryQueues=yes\n");
         }
@@ -570,6 +592,9 @@ impl PersonalRules {
         }
         if let Some(profile)=&self.match_cheat {
             header.push_str(&format!("MatchCheat={}\n",profile.audit()));
+        }
+        if let Some(recording) = self.recording {
+            header.push_str(&format!("Recording={}\n", recording.client().version()));
         }
         Some(IniFile::from_str(&header).native_crc())
     }

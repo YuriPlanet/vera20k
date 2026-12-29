@@ -346,6 +346,7 @@ pub mod process_owner;
 pub mod projectile_type;
 pub mod radar_event_config;
 pub mod recoil;
+pub mod recording_rules;
 pub mod retail_art_hash;
 pub mod retail_sources;
 pub mod room_inis;

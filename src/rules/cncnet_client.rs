@@ -5,7 +5,7 @@
 //! is matched to. An unknown library is no release: there is no nearest guess.
 
 /// A client release, named by its package version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CncnetClient {
     V9_5_3,
     V9_5_4,
@@ -16,6 +16,20 @@ impl CncnetClient {
 
     /// The library whose build tells the releases apart.
     pub const SPAWNER: &str = "CnCNet-Spawner.dll";
+
+    /// The package version, as saves and digests spell the client.
+    pub const fn version(self) -> &'static str {
+        match self {
+            Self::V9_5_3 => "9.5.3",
+            Self::V9_5_4 => "9.5.4",
+        }
+    }
+
+    pub fn from_version(version: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|client| client.version() == version)
+    }
 
     /// `SizeOfImage` and `TimeDateStamp` of the release's [`Self::SPAWNER`],
     /// as the running game lists its modules.

@@ -88,6 +88,17 @@ pub(in crate::rules) const LATER_PARTS: &[DigestPart] = &[
         ],
         fold: fold_phobos_multi_weapon,
     },
+    DigestPart {
+        tag: "vera-recording-rules-v1",
+        under: 0xEC49_47C1,
+        // The match's launch chooses it; no Rules key does.
+        keys: &[],
+        fold: |rules, hasher| {
+            if let Some(recording) = rules.recording() {
+                recording.client().version().hash(hasher);
+            }
+        },
+    },
 ];
 
 /// How many hits one radiation site may land on a building in one pass: the

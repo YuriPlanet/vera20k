@@ -1031,6 +1031,7 @@ impl NativeRulesProcessOwner {
         processed.validate_saved_state()?;
         let mut rules = RuleSet::from_processed_rules(processed)?;
         rules.match_cheat=processed.saved_match_cheat()?;
+        rules.recording = processed.saved_recording()?;
         if rules.match_cheat().is_some_and(|p|p.any_mobile_clones()) && (rules.ares_form() || rules.npatch()) {
             return Err(RulesError::InvalidSavedState("stock mobile clones do not support Ares or NPatch"));
         }
@@ -1410,6 +1411,12 @@ impl NativeRulesProcessOwner {
         if campaign && self.sources.personal_rules.match_cheat().is_some() {
             return Err(RulesError::ExtModule("match cheat profile requires offline Skirmish".into()));
         }
+        let recording = self.sources.personal_rules.recording();
+        if campaign && recording.is_some() {
+            return Err(RulesError::ExtModule(
+                "recording rules do not play campaign missions".into(),
+            ));
+        }
         let clear_classes = !matches!(&prefix, NativeScenarioRulesPrefix::RandomMap(_));
         let (pre_reset_trace, mode_rules_override) = match prefix {
             NativeScenarioRulesPrefix::NonCampaign(mode)
@@ -1513,7 +1520,10 @@ impl NativeRulesProcessOwner {
         // The marker is written only AFTER map/mod/extension processing.
         // A fresh source attempting to supply it is refused even while OFF.
         let approved=self.sources.personal_rules.match_cheat().cloned();
-        let projected=processed.install_match_cheat(approved.as_ref()).and_then(|()|{
+        let reserved = processed
+            .install_match_cheat(approved.as_ref())
+            .and_then(|()| processed.install_recording(recording));
+        let projected = reserved.and_then(|()| {
             let mut rules=RuleSet::from_processed_rules(&processed)?;
             if approved.as_ref().is_some_and(|p|p.income()!=1) && rules.ares_form(){
                 return Err(RulesError::ExtModule("match income profile does not support Ares storage".into()));
@@ -1522,6 +1532,7 @@ impl NativeRulesProcessOwner {
                 return Err(RulesError::ExtModule("stock mobile clones do not support Ares or NPatch".into()));
             }
             rules.match_cheat=approved;
+            rules.recording = recording;
             Ok(rules)
         });
         let mut rules = match projected {

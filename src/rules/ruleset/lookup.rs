@@ -1234,7 +1234,7 @@ impl RuleSet {
     /// threat scan keeps its pick on a strictly greater score only.
     #[inline]
     pub fn retaliation_keeps_equal_threat_target(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs()
     }
 
     /// Whether a Prism Tower under construction or being sold (body state 0,
@@ -1402,7 +1402,7 @@ impl RuleSet {
     /// conversion.
     #[inline]
     pub fn rounds_deploy_health(&self) -> bool {
-        self.phobos || self.fixes_original_bugs()
+        self.newer_phobos() || self.fixes_original_bugs()
     }
 
     /// Whether a shot-down Fly wreck whose cell lies outside the map's

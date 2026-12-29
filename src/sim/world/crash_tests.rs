@@ -1197,3 +1197,56 @@ fn fix_original_bugs_lands_a_fly_wreck_off_the_map() {
     let off_map = frames_to_land(true, true).expect("on: the wreck off the map lands");
     assert!(off_map <= 2, "on: lands at once, frame {off_map}");
 }
+
+/// A Fly wreck inside `Size=` but outside `LocalSize=`: the original lets it
+/// fall to the ground, and so does a recording of the 9.5.3 client. The 9.5.4
+/// client removes it at once, though only outside the playable area.
+#[test]
+fn a_recording_lands_a_fly_wreck_outside_the_playfield_as_its_client_did() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::combat::combat_aoe::AreaDamageReceiver;
+    let frames_to_land = |client: Option<CncnetClient>, outside: bool| {
+        let (mut sim, mut rules) =
+            fixture(&serde_json::json!({"health": 150, "crashing": 0, "moving": 0}));
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let soviets = sim.interner.intern("Soviets");
+        let warhead = sim.interner.intern("CrashWH");
+        let hit = crate::sim::combat::EntityDamageEvent::area(
+            1,
+            200,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            Some(soviets),
+            warhead,
+        );
+        sim.commit_noncombat_aoe_receivers(
+            &rules,
+            None,
+            &[AreaDamageReceiver::Entity(hit)],
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        if outside {
+            // The playable area now ends short of the wreck's cell (52, 52).
+            sim.playfield_bounds.as_mut().unwrap().off_108 = 10;
+        }
+        assert!(sim.map_cell_in_bounds((52, 52)));
+        let grid = crate::sim::pathfinding::PathGrid::test_all_passable(70, 70);
+        (1..=600).find(|_| {
+            sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            !sim.substrate
+                .entities
+                .hot_of(1)
+                .is_some_and(|hot| hot.status().lifecycle().object_alive())
+        })
+    };
+    let falls = frames_to_land(None, false).expect("a wreck over the map lands");
+    assert!(falls > 2);
+    for client in [None, Some(CncnetClient::V9_5_3)] {
+        assert_eq!(frames_to_land(client, true), Some(falls), "{client:?}");
+    }
+    let new = Some(CncnetClient::V9_5_4);
+    assert_eq!(frames_to_land(new, false), Some(falls));
+    let outside = frames_to_land(new, true).expect("removed outside the playable area");
+    assert!(outside <= 2, "at once, not on frame {outside}");
+}

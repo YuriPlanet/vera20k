@@ -931,6 +931,44 @@ fn one_player_battle_launch(selected_map_file: &str) -> MatchLaunchDescriptor {
     .expect("one-player Battle fixture is fully resolved")
 }
 
+#[test]
+fn a_launch_plays_recorded_rules_offline_and_with_its_own_rules_only() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::personal_rules::PersonalRules;
+    use crate::rules::recording_rules::RecordingRules;
+
+    let mut launch = one_player_battle_launch("recording.map");
+    launch.session.local_slot_mut().country = LaunchCountry::from_country_index(0);
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\n",
+    ))
+    .unwrap();
+    launch.validate_countries(&rules).unwrap();
+
+    let mine = RecordingRules::new(CncnetClient::V9_5_4);
+    let refused = |launch: &MatchLaunchDescriptor, rules: &RuleSet| {
+        matches!(
+            launch.validate_countries(rules),
+            Err(PreFillScenarioPrefixPlanError::InvalidRecording(_))
+        )
+    };
+    launch.set_personal_rules(PersonalRules::for_recording(mine));
+    assert!(
+        refused(&launch, &rules),
+        "the rules are an ordinary match's"
+    );
+    rules.set_recording_for_test(Some(RecordingRules::new(CncnetClient::V9_5_3)));
+    assert!(refused(&launch, &rules), "the rules are another client's");
+    rules.set_recording_for_test(Some(mine));
+    launch.validate_countries(&rules).unwrap();
+    launch.set_network_start(MatchNetworkStart {
+        max_ahead_frames: None,
+        tournament: 0,
+        squad_lists: Default::default(),
+    });
+    assert!(refused(&launch, &rules), "a network match");
+}
+
 fn prefix_map_with_starts(starts: &[Waypoint]) -> MapFile {
     MapFile {
         header: crate::map::map_file::MapHeader {

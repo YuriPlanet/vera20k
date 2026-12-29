@@ -50,6 +50,7 @@ mod extensions;
 pub mod general;
 mod loading;
 mod lookup;
+mod recording;
 pub mod sections;
 pub mod sound_names;
 
@@ -1317,6 +1318,8 @@ pub struct RuleSet {
     /// Only installed by the trusted scenario Rules owner after processing,
     /// or by the saved resource projection. Not an INI gameplay key.
     pub(crate) match_cheat: Option<crate::rules::personal_rules::MatchCheatProfile>,
+    /// Installed as `match_cheat` is.
+    pub(crate) recording: Option<crate::rules::recording_rules::RecordingRules>,
 }
 impl RuleSet {
     pub fn match_cheat(&self)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
