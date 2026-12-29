@@ -45,6 +45,27 @@ fn every_request_line_answers_one_event() {
 }
 
 #[test]
+fn poisoned_session_refuses_advance_and_views_until_quit() {
+    let mut session = session();
+    session.poison_for_test();
+    for request in [Request::State, Request::Tick { ticks: 1 }] {
+        match session.handle(request) {
+            Event::Error { fatal, message } => {
+                assert!(fatal);
+                assert!(message.contains("poisoned"), "unexpected message: {message}");
+            }
+            other => panic!("poisoned session answered {other:?}"),
+        }
+    }
+    assert_eq!(session.sim().session().tick(), 0,
+        "poisoned Tick advanced the native clock");
+    assert!(matches!(
+        session.handle(Request::Quit),
+        Event::Finished { reason: super::observe::FinishReason::Quit, .. }
+    ));
+}
+
+#[test]
 fn request_limit_counts_the_newline() {
     let quit = r#"{"cmd":"quit"}"#;
     let padding = " ".repeat(protocol::MAX_LINE_BYTES - quit.len() - 1);
@@ -1237,7 +1258,7 @@ fn spatial_retail_three_way_on_game_stack(regional:bool,migrate:bool,world:bool)
             if frames==0 {
                 eprintln!("spatial_retail_startup stage=first_tick_begin index={i} mode={:?}",configs[i].mode);
             }
-            let advance=|| f1e_chain_state(&mut sessions[i],Request::Tick{ticks:1});
+            let mut advance=|| f1e_chain_state(&mut sessions[i],Request::Tick{ticks:1});
             let ob = if world {
                 advance()
             } else {

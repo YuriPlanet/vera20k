@@ -583,7 +583,13 @@ def perform_preflight(args, phase):
     tools["cargo"] = None
     head = _git(transcript, repo, ["rev-parse", "--verify", "HEAD^{commit}"], include_stdout=True).stdout.decode().strip()
     if head != upstream_sha:
-        raise PreflightError("HEAD " + head + " does not match --upstream-sha " + upstream_sha)
+        # NEXT-02 candidates are committed descendants of the fixed upstream
+        # commit (N1/N2 checkpoints). Keep rejecting unrelated histories while
+        # accepting a clean candidate HEAD whose ancestry contains upstream.
+        ancestor = _git(transcript, repo, ["merge-base", "--is-ancestor", upstream_sha, head], check=False)
+        if ancestor.returncode != 0:
+            raise PreflightError("HEAD " + head + " does not match --upstream-sha " + upstream_sha
+                                 + " or descend from it")
     upstream_type = _git(transcript, repo, ["cat-file", "-t", upstream_sha]).stdout.decode().strip()
     if upstream_type != "commit":
         raise PreflightError("--upstream-sha is not a commit object: " + upstream_type)

@@ -2208,7 +2208,17 @@ mod tests {
         completions.send(Completion::Failed {
             message: "connection lost".into(), uncertain_order: true,
         }).unwrap();
-        assert_eq!(host.service_spatial_preview(rect), Err("connection lost".into()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let failure = loop {
+            match host.service_spatial_preview(rect) {
+                Err(error) => break error,
+                Ok(_) => {
+                    assert!(Instant::now() < deadline, "failed completion was not delivered");
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        };
+        assert_eq!(failure, "connection lost");
         // A failed/uncertain transport keeps the preview authoritative-read-only:
         // local gameplay, ticks and Copilot remain blocked until an explicit install.
         assert!(host.spatial_preview_active());

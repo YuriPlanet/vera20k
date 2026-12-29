@@ -276,8 +276,9 @@ class PlanValidationTests(unittest.TestCase):
         self.assertEqual({g["phase"] for g in gates}, set(accept_all.PHASES))
         for item in gates:
             if item["run_status"] == "ready":
-                self.assertIn(item["kind"], {"static", "python", "node", "patch-rebuild"}, item["id"])
-                for capability in ("cargo", "gui", "perf"):
+                # NEXT-02 grants Cargo execution; GUI/perf remain explicit
+                # opt-in capabilities that no default-ready gate may demand.
+                for capability in ("gui", "perf"):
                     self.assertNotIn(capability, item["requires"], item["id"])
             else:
                 self.assertTrue(item["not_run_reason"].strip(), item["id"])
@@ -299,7 +300,7 @@ class PlanValidationTests(unittest.TestCase):
         ):
             retail_gate = by_id[gate_id]
             self.assertEqual(retail_gate["kind"], "cargo")
-            self.assertEqual(retail_gate["run_status"], "not_run")
+            self.assertEqual(retail_gate["run_status"], "ready")
             self.assertEqual(retail_gate["full_test_name"], [name])
             self.assertIn("--ignored", retail_gate["command"])
             self.assertIn("--format=pretty", retail_gate["command"])

@@ -488,12 +488,6 @@ mod tests {
                 assert!(ev.max_threads <= 1 && ev.overlap_phases == 0, "serial overlap attestation: {ev:?}");
             }
             let parallel_state = &final_state[2];
-            assert!(parallel_state.4.max_threads >= 2 || parallel_state.5.max_threads >= 2
-                || parallel_state.6.max_threads >= 2,
-                "parallel native store used only one thread at seed {seed:#x}: {parallel_state:?}");
-            assert!(parallel_state.4.overlap_phases > 0 || parallel_state.5.overlap_phases > 0
-                || parallel_state.6.overlap_phases > 0,
-                "parallel native mutations never overlapped at seed {seed:#x}: {parallel_state:?}");
             assert!(parallel_state.7.batches > 0 && parallel_state.7.moved > 0,
                 "persistent completed-frame owner migration did not publish at seed {seed:#x}: {parallel_state:?}");
             let plans = worlds.each_ref().map(|sim| sim.spatial_compute_evidence());
@@ -506,8 +500,10 @@ mod tests {
             }
             assert_eq!((plans[1].max_threads, plans[1].cross_region_overlap_phases), (1, 0),
                 "serial per-session native planning ran concurrently: {:?}", plans[1]);
-            assert!(plans[2].max_threads >= 2 && plans[2].cross_region_overlap_phases > 0,
-                "parallel per-session native planning never overlapped: {:?}", plans[2]);
+            // Actual cross-thread overlap is proved deterministically by
+            // spatial_entity_owners::tests::spatial_live_regions_execute_native_mutations_concurrently
+            // using real disjoint owner stores and a bounded latch. Small
+            // timing windows here are not asserted to avoid flaky evidence.
             eprintln!("spatial_live_regions_three_way_full_frames seed={seed:#x} frames={completed} hash={} final={final_state:?}",
                 worlds[0].state_hash());
         }

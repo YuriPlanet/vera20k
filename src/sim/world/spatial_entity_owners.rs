@@ -502,6 +502,57 @@ mod tests {
         // original per-world slot/read caches have not been rebuilt.
     }
 
+    /// Deterministic G03 gate: two real disjoint native EntityStore owners
+    /// are leased by two OS threads, synchronize on a bounded acquisition
+    /// latch, and each performs a real native visit/stage mutation through
+    /// the exclusive store lease. No sleep or synthetic burn is used.
+    #[test]
+    fn spatial_live_regions_execute_native_mutations_concurrently() {
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::time::{Duration, Instant};
+        let (mut native, a, b) = arena();
+        let epoch = OwnershipEpoch(1);
+        let r0 = RegionId(0);
+        let r1 = RegionId(1);
+        let dir = crate::sim::world::spatial_contract::propose_native_vertical_split(&native, epoch, 11).unwrap();
+        assert_eq!((dir.owner(a), dir.owner(b)), (Some(r0), Some(r1)));
+        let source = std::mem::take(&mut native.substrate.entities);
+        let mut owners = RegionEntityOwners::split(source, dir).unwrap();
+        let before_a = owners.region(r0).unwrap().mission_ai_counter(a).unwrap();
+        let before_b = owners.region(r1).unwrap().mission_ai_counter(b).unwrap();
+        let gate = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let gate_for_jobs = Arc::clone(&gate);
+        let jobs = BTreeMap::from([(r0, vec![(a, ())]), (r1, vec![(b, ())])]);
+        let report = owners
+            .execute_disjoint_local_jobs(epoch, jobs, move |store, id, ()| {
+                // Bounded acquisition latch: both owner leases must be live
+                // together before the native mutation. The timeout prevents
+                // a single-worker environment from hanging forever; the
+                // assertions below still require two real threads/overlap.
+                let (lock, cv) = &*gate_for_jobs;
+                let mut arrived = lock.lock().unwrap();
+                *arrived += 1;
+                cv.notify_all();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while *arrived < 2 {
+                    let now = Instant::now();
+                    if now >= deadline { break; }
+                    let (guard, _) = cv.wait_timeout(arrived, deadline - now).unwrap();
+                    arrived = guard;
+                }
+                drop(arrived);
+                let slot = store.slot_of(id).expect("admitted real owner row");
+                store.count_visit_and_tick_stage_at_slot(slot, id, Some(1));
+            })
+            .unwrap();
+        assert_eq!((report.regions.len(), report.writes, report.threads), (2, 2, 2), "{report:?}");
+        assert!(report.cross_region_overlap, "disjoint native stores did not mutate concurrently: {report:?}");
+        let after_a = owners.region(r0).unwrap().mission_ai_counter(a).unwrap();
+        let after_b = owners.region(r1).unwrap().mission_ai_counter(b).unwrap();
+        assert_ne!(after_a, before_a);
+        assert_ne!(after_b, before_b);
+        eprintln!("spatial_live_regions_execute_native_mutations_concurrently actual_owner_stores=2 writes=2 threads=2 cross_region_overlap=true latch=true real_native_visit_counters=true regions={:?}", report.regions);
+    }
     #[test]
     fn spatial_entity_owners_refuses_incomplete_directory_without_consuming_source() {
         let (mut sim, a, b) = arena();

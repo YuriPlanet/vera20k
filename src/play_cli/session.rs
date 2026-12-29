@@ -255,6 +255,11 @@ impl Session {
         &mut self.runtime.simulation
     }
 
+    #[cfg(test)]
+    pub(super) fn poison_for_test(&mut self) {
+        self.poisoned = true;
+    }
+
     pub fn eof(&self) -> Event {
         self.finish(FinishReason::Eof)
     }

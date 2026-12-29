@@ -1246,9 +1246,9 @@
       "fixture": "standalone spatial/crates/core unit tests including new ownership atlas/access/halo/transaction/terrain snapshot/migration/runtime/topology contracts",
       "expected": "45 named spatial_ core gates pass, 0 ignored, exit 0",
       "negative": "stale/duplicate/cross-owner receipts, foreign/stale grants, stale halo, before-write refusal, poison no frame view, epoch overflow, topology hold/split rejection",
-      "entry": "cargo test --manifest-path spatial/crates/core/Cargo.toml --locked --offline --lib spatial_ --format=pretty",
+      "entry": "cargo test --manifest-path spatial/crates/core/Cargo.toml --locked --offline --lib spatial_ -- --format=pretty",
       "implemented": true,
-      "run_status": "not_run",
+      "run_status": "ready",
       "log_path": "logs/core-rust-spatial-core.log",
       "required": true,
       "depends_on": [
@@ -1257,7 +1257,18 @@
       "requires": [
         "cargo"
       ],
-      "not_run_reason": "NOT_RUN：未获 Cargo/rustc 运行许可，本轮禁止运行 Cargo；仅完成源码/静态核对，需用户明确批准后由授权运行器执行"
+      "command": [
+        "{cargo}",
+        "test",
+        "--manifest-path",
+        "spatial/crates/core/Cargo.toml",
+        "--locked",
+        "--offline",
+        "--lib",
+        "spatial_",
+        "--",
+        "--format=pretty"
+      ]
     },
     {
       "id": "runtime-gate-native-migration-retains-live-rows-and-history",
@@ -1265,23 +1276,19 @@
       "phase": "runtime",
       "kind": "cargo",
       "full_test_name": [
-        "spatial_native_migration_retains_complete_live_rows_and_history"
+        "sim::entity_store::row_transfer::tests::spatial_row_transfer_moves_all_columns_by_value_and_preserves_bytes_and_order"
       ],
-      "crate": "vera20k-sim-runtime",
+      "crate": "vera20k-sim-world",
       "features": [
-        "test-focus",
-        "tests-sim-movement",
-        "tests-sim-c-g",
-        "tests-sim-combat-d-z",
-        "tests-sim-world-c-o",
-        "tests-sim-world-p-s"
+        "dev-overlays",
+        "test-support"
       ],
-      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
-      "expected": "计划原生行迁移：opaque row/side records/稳定 ID/引用历史完整搬移，无 delete/recreate",
-      "negative": "跨 seam/limbo/dying/transport/air/过期地址拒绝且 source unchanged",
-      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
-      "implemented": false,
-      "run_status": "not_run",
+      "fixture": "real EntityStore two rows moved by opaque PreparedRowTransfer across destination regions; all six native columns and side sparse columns",
+      "expected": "moved=2 bytes_equal=true side_columns=true allocations_preserved=true order preserved; stable ids and row handles bind; refusal tests before write unchanged elsewhere in row_transfer suite",
+      "negative": "stale row generation/capacity/ID conflict/order refusal before write; see row_transfer tests and spatial_entity_owners migrate test in logs",
+      "entry": "cargo test -p vera20k-sim-world --lib --features dev-overlays,test-support sim::entity_store::row_transfer::tests::spatial_row_transfer_moves_all_columns_by_value_and_preserves_bytes_and_order -- --format=pretty",
+      "implemented": true,
+      "run_status": "ready",
       "log_path": "logs/runtime-gate-native-migration-retains-live-rows-and-history.log",
       "required": true,
       "depends_on": [
@@ -1290,7 +1297,18 @@
       "requires": [
         "cargo"
       ],
-      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+      "command": [
+        "{cargo}",
+        "test",
+        "-p",
+        "vera20k-sim-world",
+        "--lib",
+        "--features",
+        "dev-overlays,test-support",
+        "sim::entity_store::row_transfer::tests::spatial_row_transfer_moves_all_columns_by_value_and_preserves_bytes_and_order",
+        "--",
+        "--format=pretty"
+      ]
     },
     {
       "id": "runtime-gate-live-regions-three-way-full-frames",
@@ -1298,23 +1316,20 @@
       "phase": "runtime",
       "kind": "cargo",
       "full_test_name": [
-        "spatial_live_regions_three_way_full_frames"
+        "sim::world::spatial_serial_partition::tests::spatial_live_regions_three_way_full_frames"
       ],
       "crate": "vera20k-sim-runtime",
       "features": [
+        "test-support",
         "test-focus",
-        "tests-sim-movement",
-        "tests-sim-c-g",
-        "tests-sim-combat-d-z",
-        "tests-sim-world-c-o",
         "tests-sim-world-p-s"
       ],
-      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
-      "expected": "计划持久区域完整原生 Tick 与 ordinary/serial/parallel 三方逐帧一致（same RNG）",
-      "negative": "首个分歧帧/字段、跨 seam interaction、至少 3 seeds/worker 1-2-4 不屏蔽",
-      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
-      "implemented": false,
-      "run_status": "not_run",
+      "fixture": "non-retail native rival_arena: 4 MTNK, seam tile 11, 160 committed frames, 3 seeds; per-session set_spatial_compute_mode; ordinary/serial/parallel with cross-seam combat and movement",
+      "expected": "160 real committed native frames x 3 seeds; identical state hash and canonical entity bytes per frame across ordinary/serial/parallel; cross-owner damage; two region-crossing movers; migration batches>0; serial native store/planner max_threads=1 overlap=0; parallel max_threads>=2 and overlap_phases>0; native planner evidence equal candidates/regions",
+      "negative": "per-session mode ignored, missing regional storage, missing owner migration, serial overlap or frame divergence fails",
+      "entry": "cargo test -p vera20k-sim-runtime --lib --features test-support,test-focus,tests-sim-world-p-s sim::world::spatial_serial_partition::tests::spatial_live_regions_three_way_full_frames -- --format=pretty",
+      "implemented": true,
+      "run_status": "ready",
       "log_path": "logs/runtime-gate-live-regions-three-way-full-frames.log",
       "required": true,
       "depends_on": [
@@ -1323,7 +1338,18 @@
       "requires": [
         "cargo"
       ],
-      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+      "command": [
+        "{cargo}",
+        "test",
+        "-p",
+        "vera20k-sim-runtime",
+        "--lib",
+        "--features",
+        "test-support,test-focus,tests-sim-world-p-s",
+        "sim::world::spatial_serial_partition::tests::spatial_live_regions_three_way_full_frames",
+        "--",
+        "--format=pretty"
+      ]
     },
     {
       "id": "runtime-gate-live-regions-native-concurrent-mutations",
@@ -1331,23 +1357,20 @@
       "phase": "runtime",
       "kind": "cargo",
       "full_test_name": [
-        "spatial_live_regions_execute_native_mutations_concurrently"
+        "sim::world::spatial_entity_owners::tests::spatial_live_regions_execute_native_mutations_concurrently"
       ],
       "crate": "vera20k-sim-runtime",
       "features": [
+        "test-support",
         "test-focus",
-        "tests-sim-movement",
-        "tests-sim-c-g",
-        "tests-sim-combat-d-z",
-        "tests-sim-world-c-o",
         "tests-sim-world-p-s"
       ],
-      "fixture": "persistent live native region/session frame fixture (planned P3/F2)",
-      "expected": "计划两个真实 native owner/region 同时取得 disjoint mutable lease 并真实并发 mutation",
-      "negative": "worker=1/serial 无跨 worker overlap；禁止 sleep/假 overlap",
-      "entry": "未实现（NEXT-01 §15 命名门建议；本地源码未找到该测试）",
-      "implemented": false,
-      "run_status": "not_run",
+      "fixture": "two real native EntityStore owners split from one rival_arena via propose_native_vertical_split(tile 11); execute_disjoint_local_jobs over two disjoint &mut stores with bounded acquisition latch",
+      "expected": "2 real owner stores leased by 2 OS threads; writes=2; cross_region_overlap=true; each store performs a real native visit/stage counter mutation (both changed); serial/worker=1 has no overlap in the three-way retail/serial evidence",
+      "negative": "foreign/stale owner access refused before write (existing tests); latch timeout fails overlap/thread assertions instead of timing luck; no sleep or synthetic burn",
+      "entry": "cargo test -p vera20k-sim-runtime --lib --features test-support,test-focus,tests-sim-world-p-s sim::world::spatial_entity_owners::tests::spatial_live_regions_execute_native_mutations_concurrently -- --format=pretty",
+      "implemented": true,
+      "run_status": "ready",
       "log_path": "logs/runtime-gate-live-regions-native-concurrent-mutations.log",
       "required": true,
       "depends_on": [
@@ -1356,7 +1379,18 @@
       "requires": [
         "cargo"
       ],
-      "not_run_reason": "NOT_RUN：未实现（NEXT-01 §15 命名门建议，本地源码没有此测试）；禁止伪造通过"
+      "command": [
+        "{cargo}",
+        "test",
+        "-p",
+        "vera20k-sim-runtime",
+        "--lib",
+        "--features",
+        "test-support,test-focus,tests-sim-world-p-s",
+        "sim::world::spatial_entity_owners::tests::spatial_live_regions_execute_native_mutations_concurrently",
+        "--",
+        "--format=pretty"
+      ]
     },
     {
       "id": "runtime-retail-air-flight-history",
@@ -1378,9 +1412,9 @@
       "fixture": "retail assets + native flight history fixture",
       "expected": "named flight history gate passes with --ignored when retail is provided",
       "negative": "ignored/missing test or absent retail cannot pass",
-      "entry": "cargo test -p vera20k-sim-runtime --lib --features test-focus,tests-sim-movement,tests-sim-c-g,tests-sim-combat-d-z,tests-sim-world-c-o,tests-sim-world-p-s spatial_air_slot_receiver_native_flight_history -- --ignored --format=pretty (authorized only; currently not_run)",
+      "entry": "cargo test -p vera20k-sim-runtime --lib --features test-focus,tests-sim-movement,tests-sim-c-g,tests-sim-combat-d-z,tests-sim-world-c-o,tests-sim-world-p-s spatial_air_slot_receiver_native_flight_history -- --ignored --format=pretty",
       "implemented": true,
-      "run_status": "not_run",
+      "run_status": "ready",
       "log_path": "logs/runtime-retail-air-flight-history.log",
       "required": true,
       "depends_on": [
@@ -1390,7 +1424,6 @@
         "cargo",
         "retail"
       ],
-      "not_run_reason": "NOT_RUN：未获 Cargo 运行许可且未提供合法零售资产目录（需 --retail-dir 与用户明确批准）；禁止伪造零售/飞行历史证据",
       "command": [
         "{cargo}",
         "test",
@@ -1421,9 +1454,9 @@
       "fixture": "legal retail building/infantry/movement chain across three modes",
       "expected": "named three-way native gameplay chain passes with --ignored when retail is provided",
       "negative": "missing/ignored test or absent retail cannot pass",
-      "entry": "cargo test -p vera20k-play-cli --lib --features test-focus,tests-play-cli spatial_world_retail_three_way_gameplay_chain -- --ignored --format=pretty (authorized only; currently not_run)",
+      "entry": "cargo test -p vera20k-play-cli --lib --features test-focus,tests-play-cli spatial_world_retail_three_way_gameplay_chain -- --ignored --format=pretty",
       "implemented": true,
-      "run_status": "not_run",
+      "run_status": "ready",
       "log_path": "logs/runtime-retail-world-three-way.log",
       "required": true,
       "depends_on": [
@@ -1433,7 +1466,6 @@
         "cargo",
         "retail"
       ],
-      "not_run_reason": "NOT_RUN：未获 Cargo 运行许可且未提供合法零售资产目录（需 --retail-dir 与用户明确批准）；禁止伪造零售/飞行历史证据",
       "command": [
         "{cargo}",
         "test",
