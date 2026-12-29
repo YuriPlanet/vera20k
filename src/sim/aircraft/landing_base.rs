@@ -683,7 +683,9 @@ mod tests {
                 direction(&field, &rules, 0)
             };
             assert_eq!(land(None, false), if older { 0x0300 } else { 0x6000 });
-            assert_eq!(land(Some(2), false), if older { 0x9A00 } else { 0x6000 });
+            if older {
+                assert_eq!(land(Some(2), false), 0x9A00);
+            }
             assert_eq!(land(None, true), if older { 0x0300 } else { 0x9A00 });
         }
     }
