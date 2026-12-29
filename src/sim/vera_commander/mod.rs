@@ -1589,10 +1589,16 @@ fn think_with_cache(
         && factories.barracks > 0
         && !state.army.insertions.iter().any(|r| r.spy)
         && frame >= 3600
-        && (frame % 4500) < 900
         && own_army_value >= 5000
         && money >= 1500
-        && !has_live_spy;
+        && !has_live_spy
+        && ((frame % 4500) < 900 || (tuning.next_gen && (2250..3150).contains(&(frame % 4500))
+            && state.memory.objects.values().any(|object| {
+                object.building && !object.lost && view.enemies.contains(&object.owner)
+                    && profiles.get(object.type_id).is_some_and(|p| p.spyable)
+                    && sim.interner().object_type(object.type_id, rules)
+                        .is_some_and(|ty| army::rewards::follow_up(sim, rules, owner, ty))
+            })));
     let spy_passenger = if spy_window && !land_reach && raids_enabled {
         army::insertion::spy_for_ride(sim, rules, &view, profiles, &state.army, &roster)
     } else {
@@ -1626,6 +1632,8 @@ fn think_with_cache(
                     .object()
                     .and_then(|object| profiles.get(object.type_id))
                     .is_some_and(|profile| profile.spy)
+                    || (tuning.next_gen && factory.queue().iter().any(|q|
+                        profiles.get(q.type_id).is_some_and(|p| p.spy)))
             })
         && !module_claims(
             sim.houses(),
