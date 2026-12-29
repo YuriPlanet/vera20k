@@ -1811,5 +1811,43 @@ fn map_spawn_attaches_the_type_attach_effect_list() {
     );
 }
 
+/// A Slave Miner that is made and found no place for: its slaves go with it,
+/// in a recording at the end of the frame, as its destructor UnInits them
+/// (`0x006F4571`).
+#[test]
+fn a_recorded_abandoned_slave_miners_slaves_go_at_the_end_of_the_frame() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        let mut rules = constructor_rules();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut sim = Simulation::new();
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        let miner = sim
+            .construct_object_limbo_at_height("SMIN", "YuriCountry", 5, 5, 0, 0, &rules, effects)
+            .expect("Slave Miner");
+        let slaves: Vec<u64> = sim
+            .substrate
+            .slave_manager(miner)
+            .expect("its manager")
+            .slaves()
+            .collect();
+        assert_eq!(slaves.len(), 2);
+        assert!(sim.discard_constructed_limbo(miner, &rules, effects));
+        assert!(!sim.substrate.entities.contains(miner));
+        let left = |sim: &Simulation| {
+            let entities = &sim.substrate.entities;
+            slaves.iter().filter(|&&id| entities.contains(id)).count()
+        };
+        assert_eq!(
+            left(&sim),
+            if client.is_some() { 2 } else { 0 },
+            "{client:?}"
+        );
+        sim.process_pending_delete();
+        assert_eq!(left(&sim), 0, "{client:?}");
+    }
+}
+
 #[path = "country_veterancy_tests.rs"]
 mod country_veterancy_tests;

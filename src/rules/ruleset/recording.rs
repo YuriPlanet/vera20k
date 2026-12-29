@@ -433,6 +433,14 @@ impl RuleSet {
         self.ares && self.recording.is_some()
     }
 
+    /// Whether the slaves of a Slave Miner whose production is lost or cancelled
+    /// are deleted at the end of the frame, as in the original
+    /// (`0x006B0B81..0x006B0B90`). VERA deletes them with the miner. Nobody
+    /// sees them either way.
+    pub fn deletes_an_abandoned_miners_slaves_late(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

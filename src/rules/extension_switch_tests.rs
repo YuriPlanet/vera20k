@@ -951,7 +951,10 @@ fn both_clients_recordings_have_these_rules() {
     use crate::rules::cncnet_client::CncnetClient;
     use crate::rules::recording_rules::RecordingRules;
     type Rule = fn(&RuleSet) -> bool;
-    let of_the_original: &[Rule] = &[RuleSet::leaves_anims_at_zero_unplaced];
+    let of_the_original: &[Rule] = &[
+        RuleSet::leaves_anims_at_zero_unplaced,
+        RuleSet::deletes_an_abandoned_miners_slaves_late,
+    ];
     let of_ares: &[Rule] = &[RuleSet::open_topped_riders_show_no_marker];
     let of_phobos: &[Rule] = &[];
     for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {

@@ -2320,7 +2320,7 @@ impl Simulation {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let slave_children = self
+        let mut slave_children = self
             .substrate
             .slave_manager(stable_id)
             .map(|manager| manager.slaves().collect::<Vec<_>>())
@@ -2336,6 +2336,11 @@ impl Simulation {
             // authored-load deferred owner supplies its distinct GameState0.
             1,
         );
+        // The master's destructor UnInits its limbo slaves (`0x006F4571`),
+        // which stay in their class array until the frame's late delete.
+        if rules.deletes_an_abandoned_miners_slaves_late() {
+            slave_children.retain(|&id| !self.object_is_pending_delete(id));
+        }
         for child_id in spawn_children.into_iter().chain(slave_children) {
             if self.substrate.entities.contains(child_id) {
                 let discarded = self.discard_constructed_limbo(child_id, rules, frame_effects);
