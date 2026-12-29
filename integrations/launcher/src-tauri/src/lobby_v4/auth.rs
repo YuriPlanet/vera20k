@@ -600,6 +600,7 @@ impl LobbyManager {
             room_tournament: 0,
             room_quick_coop: false,
             watch_started: HashMap::new(),
+            newest_requests: HashMap::new(),
         };
 
         {

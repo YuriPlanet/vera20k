@@ -698,8 +698,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   let publishing: Promise<unknown> = Promise.resolve();
   /** Send settings once those before them have arrived. Older settings that
    * arrive last would stay in the room, and without a player who has joined
-   * since, the lobby would tell nobody. A lost request takes 15 seconds to
-   * fail, so it holds up the next settings for three at most. */
+   * since, the lobby would tell nobody. A request without an answer holds up
+   * the next settings for three seconds at most, and once they have gone out
+   * it is not sent again. */
   function sendHostOptions(options: Record<string, unknown>, publication: { sent: boolean }, current: () => boolean) {
     const sent = publishing.then(() => {
       publication.sent = current();
@@ -790,6 +791,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       } catch (err) {
         if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
         if (publishOpts?.omitAutoReady) rm.startSuppressedAutoReady = prevStartSuppressed;
+        if (rm.unpublished !== publication) return; // Newer settings took their place.
         throw err;
       }
       if (!res) return;
@@ -1615,10 +1617,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     returnToLobby(match);
   }
 
+  /** The player is in a room or looking for one. */
+  const movedOn = () =>
+    state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
+
   function returnToLobby(match: ResumableMatchInfo | null = null): void {
-    // The player may have moved on to another room or search already.
-    const movedOn = () =>
-      state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
     if (!state.online.connected || movedOn()) return;
     const returning = { rejected: false };
     returningToLobby = returning;
@@ -2050,6 +2053,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
         applyLobbyEvents(ev);
       }
     } catch (err) {
+      // The room is there after all, or the player has not waited for it.
+      if (movedOn() || state.online.qm.paired !== qmData) return;
       state.online.room.isQuickMatch = false;
       state.online.room.tournament = null;
       showToast(

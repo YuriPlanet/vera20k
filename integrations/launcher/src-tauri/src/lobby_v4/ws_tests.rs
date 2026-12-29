@@ -1,5 +1,6 @@
 //! What the launcher does when its lobby connection misses news, against a lobby on this machine.
 use super::*;
+use futures_util::future::{join, join_all};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -11,6 +12,14 @@ use tokio_tungstenite::tungstenite::{self, Message};
 /// A lobby whose `answer` gets each request's first line. A request without an answer hangs, and
 /// while one does, the event stream brings `news`.
 fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: Value) -> String {
+    lobby_reading(move |(request, _)| answer(&request), news)
+}
+
+/// As `lobby`, for an `answer` that also reads each request's body.
+fn lobby_reading(
+    mut answer: impl FnMut((String, Value)) -> Option<(u16, Value)> + Send + 'static,
+    news: Value,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -20,7 +29,7 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
             while socket.peek(&mut start).unwrap() < start.len() {}
             if start == *b"GET /v1/events/stream" {
                 stream = Some(tungstenite::accept(socket).unwrap());
-            } else if let Some((status, body)) = answer(&read_request(&socket)) {
+            } else if let Some((status, body)) = answer(read_request(&socket)) {
                 let body = body.to_string();
                 write!(
                     socket,
@@ -40,8 +49,8 @@ fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: V
 }
 
 /// Reads a request, which has to name the launcher, to its end and gives its first line, in lower
-/// case.
-fn read_request(socket: &TcpStream) -> String {
+/// case, and its body.
+fn read_request(socket: &TcpStream) -> (String, Value) {
     let mut request = BufReader::new(socket);
     let (mut first, mut length, mut named) = (String::new(), 0, false);
     loop {
@@ -60,8 +69,9 @@ fn read_request(socket: &TcpStream) -> String {
         }
     }
     assert!(named, "{first}");
-    request.take(length).read_to_end(&mut Vec::new()).unwrap();
-    first
+    let mut body = Vec::new();
+    request.take(length).read_to_end(&mut body).unwrap();
+    (first, serde_json::from_slice(&body).unwrap_or_default())
 }
 
 /// A launcher signed in to `lobby_url` that has read its news up to `cursor`.
@@ -86,6 +96,7 @@ fn session(lobby_url: String, cursor: u64) -> ActiveSession {
         room_tournament: 0,
         room_quick_coop: false,
         watch_started: HashMap::new(),
+        newest_requests: HashMap::new(),
     }
 }
 
@@ -259,4 +270,194 @@ fn an_answer_that_outlasts_its_sign_in_leaves_the_next_one_alone() {
         assert!(news.try_recv().is_err(), "{status}");
         assert_eq!(block_on(launcher.session_cursor()), Some(4), "{status}");
     }
+}
+
+#[test]
+fn a_request_without_an_answer_goes_out_again_as_the_same_one() {
+    let busy = json!({ "error": { "code": "busy", "message": "Later." } });
+    let cases = [
+        ("options", None),
+        ("map_status", Some((503, Value::Null))),
+        ("ready", Some((429, busy.clone()))),
+        ("start", Some((502, Value::Null))),
+        ("create", Some((429, busy))),
+    ];
+    let app = mock_app();
+    block_on(join_all(cases.map(|(operation, failure)| {
+        let app = app.handle().clone();
+        async move {
+            let (asked, requests) = mpsc::channel();
+            let launcher = LobbyManager::default();
+            let hears_more = launcher.clone();
+            let mut failure = Some(failure);
+            let lobby = lobby_reading(
+                move |(_, body)| {
+                    asked.send(body).unwrap();
+                    // News of the room arrives in between.
+                    let mut session = block_on(hears_more.session.lock());
+                    session.as_mut().unwrap().cursor = 5;
+                    let news = json!({ "events": [{ "kind": "game_started" }], "cursor": 6 });
+                    failure.take().unwrap_or(Some((200, news)))
+                },
+                Value::Null,
+            );
+            *launcher.session.lock().await = Some(session(lobby, 4));
+
+            let payload = json!({ "revision": 7, "status": 1 });
+            let begun = Instant::now();
+            let answer = match operation {
+                "create" => {
+                    launcher
+                        .create_room(&app, "Room", 2, "", true, 1, true)
+                        .await
+                }
+                _ => launcher.send_command(&app, operation, payload).await,
+            };
+            // A guest who plays from the game looks for the room for three seconds.
+            assert!(operation != "create" || begun.elapsed() < Duration::from_secs(3));
+            assert_eq!(answer.unwrap().cursor, 6, "{operation}");
+            let [mut first, again] = requests.try_iter().collect::<Vec<_>>().try_into().unwrap();
+            assert_eq!(first["operation"], operation);
+            assert_eq!(first["after"], 4);
+            first["after"] = json!(5);
+            assert_eq!(first, again);
+        }
+    })));
+}
+
+#[test]
+fn a_refused_request_does_not_go_out_again() {
+    for (operation, status, error) in [
+        ("options", 400, json!({ "code": "invalid_options" })),
+        ("start", 503, json!({ "code": "maintenance" })),
+        (
+            "ready",
+            429,
+            json!({ "code": "rate_limited", "retry_after": 3 }),
+        ),
+        // Nobody waits for these, so the player hears of a failure at once.
+        ("kick", 503, Value::Null),
+        ("create", 503, Value::Null),
+        ("map_status", 503, Value::Null),
+    ] {
+        let (asked, requests) = mpsc::channel();
+        let lobby = lobby(
+            move |request| {
+                asked.send(request.to_owned()).unwrap();
+                Some((status, json!({ "error": error })))
+            },
+            Value::Null,
+        );
+        let app = mock_app();
+        let launcher = signed_in(lobby, 4);
+        let downloading = json!({ "status": 2 });
+        block_on(launcher.send_command(app.handle(), operation, downloading)).unwrap_err();
+        assert_eq!(requests.try_iter().count(), 1, "{operation}");
+    }
+}
+
+#[test]
+fn a_lost_request_gives_way_to_newer_ones() {
+    let cases = [
+        ("options", "options", 1),
+        ("options", "leave", 1),
+        ("options", "sign out", 1),
+        // The matchbot still has to hear who is searching.
+        ("chat", "chat", 2),
+    ];
+    let app = mock_app();
+    block_on(join_all(cases.map(|(lost, newer, tries)| {
+        let app = app.handle().clone();
+        async move {
+            let (asked, requests) = mpsc::channel();
+            let mut failure = Some((503, Value::Null));
+            let lobby = lobby_reading(
+                move |(_, body)| {
+                    asked.send(body["payload"].clone()).unwrap();
+                    failure.take().or(Some((200, options(5, 8))))
+                },
+                Value::Null,
+            );
+            let launcher = LobbyManager::default();
+            *launcher.session.lock().await = Some(session(lobby, 4));
+
+            let newer = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if newer == "sign out" {
+                    *launcher.session.lock().await = None;
+                } else {
+                    launcher.send_command(&app, newer, json!(2)).await.unwrap();
+                }
+            };
+            let (answer, ()) =
+                join(launcher.send_until_answered(&app, lost, json!(1)), newer).await;
+            assert_eq!(answer.is_ok(), tries == 2);
+            let lost = requests.try_iter().filter(|payload| *payload == 1);
+            assert_eq!(lost.count(), tries);
+        }
+    })));
+}
+
+#[test]
+fn a_slow_answer_still_counts() {
+    let mut tries = 0;
+    let lobby = lobby_reading(
+        move |_| {
+            tries += 1;
+            (tries == 1).then(|| {
+                std::thread::sleep(Duration::from_secs(6));
+                (200, options(5, 8))
+            })
+        },
+        Value::Null,
+    );
+    let app = mock_app();
+    let launcher = signed_in(lobby, 4);
+    let answer = block_on(launcher.send_command(app.handle(), "ready", json!({})));
+    assert_eq!(answer.unwrap().cursor, 5);
+}
+
+#[test]
+fn a_guest_looks_for_its_room_until_it_opens_or_the_player_leaves() {
+    let app = mock_app();
+    block_on(join_all([false, true].map(|leaves| {
+        let app = app.handle().clone();
+        async move {
+            let (asked, requests) = mpsc::channel();
+            let opens = Instant::now() + Duration::from_secs(5);
+            let mut lists = 0;
+            let lobby = lobby_reading(
+                move |(request, body)| {
+                    if request.starts_with("post") {
+                        asked.send(body["operation"].clone()).unwrap();
+                        return Some((200, options(5, 8)));
+                    }
+                    let mut rooms = vec![json!({ "name": "Host's_game", "other_version": true })];
+                    if opens < Instant::now() {
+                        rooms.push(json!({ "name": "HOST's_game" }));
+                    }
+                    // The first list never comes.
+                    lists += 1;
+                    (lists > 1).then(|| (200, json!({ "channels": rooms })))
+                },
+                Value::Null,
+            );
+            let launcher = LobbyManager::default();
+            *launcher.session.lock().await = Some(session(lobby, 4));
+
+            let search = launcher.join_paired_quick_match(&app, "Host's_game");
+            let leave = async {
+                if leaves {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    let left = launcher.send_command(&app, "leave", json!({})).await;
+                    left.unwrap();
+                }
+            };
+            let (search, ()) = join(search, leave).await;
+            assert_eq!(search.is_err(), leaves);
+            assert!(opens.elapsed() < Duration::from_secs(5));
+            let last = if leaves { "leave" } else { "join" };
+            assert_eq!(requests.try_iter().collect::<Vec<_>>(), [last]);
+        }
+    })));
 }

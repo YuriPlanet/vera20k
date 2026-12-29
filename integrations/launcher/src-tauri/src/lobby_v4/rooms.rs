@@ -2,13 +2,14 @@ use crate::vera_cli::{
     run_probe, run_probe_with_room, spawn_engine_managed_with_room, LaunchResponse, ProbeMapInfo,
     ProbeReport, ProbeRoom, ProbeRoomAgreement, RunningEngine,
 };
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use reqwest::header::AUTHORIZATION;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use uuid::Uuid;
 
 use super::rejoin::{self, PlayerLaunch};
@@ -22,6 +23,10 @@ use super::{
     LobbyManager, MatchResumeResponse, RelayResumeConfig, RelayRoomKeys, RoomMapProbeResult,
     GAME_QUICK_MATCH_FLAG, PUBLIC_CHANNEL_NAME, QUICK_MATCH_CHANNEL_NAME, ROOM_EX_INFO,
 };
+
+/// How long the guest of a Quick Match looks for its host's room: as long as the host's launcher
+/// may need to get its `create` through (`RESEND_WAITS`).
+const PAIRED_ROOM_WAIT: Duration = Duration::from_secs(45);
 
 pub fn parse_match_resume_response(
     value: &Value,
@@ -537,7 +542,7 @@ impl LobbyManager {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_room(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         name: &str,
         max_users: u32,
         password: &str,
@@ -551,6 +556,10 @@ impl LobbyManager {
         }
         let payload =
             create_room_payload(trimmed, max_users, password, ranked, tournament, quick_match);
+        if quick_match {
+            // The paired guest is looking for this room.
+            return self.send_until_answered(app, "create", payload).await;
+        }
         self.send_command(app, "create", payload).await
     }
 
@@ -582,7 +591,7 @@ impl LobbyManager {
     ) -> Result<LobbyEventsPayload, String> {
         let mut all_events: Vec<Value> = Vec::new();
         let join_res = self
-            .send_command(
+            .send_until_answered(
                 app,
                 "join",
                 json!({ "channel": QUICK_MATCH_CHANNEL_NAME, "key": "" }),
@@ -592,7 +601,7 @@ impl LobbyManager {
 
         let text = format_quick_match_request(country_idx, color_idx);
         let chat_res = self
-            .send_command(
+            .send_until_answered(
                 app,
                 "chat",
                 json!({
@@ -615,7 +624,7 @@ impl LobbyManager {
 
     pub async fn join_paired_quick_match(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         target_room: &str,
     ) -> Result<LobbyEventsPayload, String> {
         let (base, token) = {
@@ -625,40 +634,50 @@ impl LobbyManager {
             };
             (sess.lobby_url.clone(), sess.token.clone())
         };
-        let needle = target_room.trim().to_ascii_lowercase();
+        let needle = target_room.trim();
         if needle.is_empty() {
             return Err("Missing Quick Match room name.".to_string());
         }
 
-        // Spec: poll `GET /v1/channels?kind=41` up to 30 times, 100 ms apart.
-        for _ in 0..30 {
-            if let Ok(res) = self
-                .http
-                .get(format!("{base}/v1/channels?kind=41"))
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .send()
-                .await
-            {
-                if res.status().is_success() {
-                    if let Ok(body) = res.json::<Value>().await {
-                        if let Some(chans) = body.get("channels").and_then(|v| v.as_array()) {
-                            for ch in chans {
-                                if ch.get("other_version").and_then(Value::as_bool) == Some(true) {
-                                    continue;
-                                }
-                                if let Some(cname) = ch.get("name").and_then(|v| v.as_str()) {
-                                    if cname.to_ascii_lowercase() == needle {
-                                        return self.join_room(app, cname, "").await;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        // Taken now, so that going anywhere else ends the search.
+        let id = self.new_request("join").await.map_err(|e| e.message)?;
+        let started = Instant::now();
+        let mut lists = FuturesUnordered::new();
+        for asked in 1.. {
+            if started.elapsed() > PAIRED_ROOM_WAIT || !self.is_newest("join", id).await {
+                break;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            lists.push(self.find_room(&base, &token, needle));
+            // A list that does not come is asked for again, and still counts if it does.
+            let list = tokio::time::timeout(Duration::from_secs(3), lists.next()).await;
+            if let Ok(Some(Some(name))) = list {
+                let payload = join_room_payload(&name, "");
+                return self.repeat_request(app, id, "join", payload).await;
+            }
+            // Spec: 30 times, 100 ms apart. A host whose `create` was lost needs longer.
+            let pause = if asked < 30 { 100 } else { 1000 };
+            tokio::time::sleep(Duration::from_millis(pause)).await;
         }
         Err(format!("Timed out waiting for Quick Match room '{target_room}'."))
+    }
+
+    /// The listed room of that name, in any case, if this launcher's game can join it.
+    async fn find_room(&self, base: &str, token: &str, name: &str) -> Option<String> {
+        let reply = self
+            .http
+            .get(format!("{base}/v1/channels?kind=41"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .ok()?;
+        let list: Value = reply.error_for_status().ok()?.json().await.ok()?;
+        list["channels"]
+            .as_array()?
+            .iter()
+            .filter(|room| room["other_version"] != true)
+            .filter_map(|room| room["name"].as_str())
+            .find(|listed| listed.eq_ignore_ascii_case(name))
+            .map(String::from)
     }
 
     pub async fn probe_room_map(
