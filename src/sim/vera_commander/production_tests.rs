@@ -1323,3 +1323,69 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         true
     ));
 }
+
+#[test]
+fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n[InfantryTypes]\n1=RIDER\n2=MECHANIC\n[RIDER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=2\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [MECHANIC]\nEngineer=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [GAWEAP]\nSpyable=yes\nCapturable=yes\n\
+         [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=VAN\n\
+         [VAN]\nStrength=200\nCost=300\nSpeed=8\nPassengers=1\nSizeLimit=2\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
+    );
+    for (x, name) in [(5, "GAPILE"), (10, "GAWEAP"), (12, "SMALL")] {
+        sim.spawn_object(name, "Russians", x, 7, 0, &rules).unwrap();
+    }
+    sim.spawn_object("GAWEAP", "Americans", 26, 15, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let request = |sim: &Simulation, spy| {
+        let mut view = View::read(sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = (6, 7);
+        view.map_size = (32, 32);
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let id = crate::sim::vera_commander::army::insertion::request_carrier(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &Default::default(),
+            &roster,
+            spy,
+        )?;
+        let situation = Situation {
+            raid_carrier: Some(id),
+            ..Default::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let result = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        assert_eq!(
+            result.unit.first(),
+            Some(&index(
+                &rules,
+                ObjectCategory::Vehicle,
+                sim.interner().resolve(id)
+            ))
+        );
+        Some(sim.interner().resolve(id).to_string())
+    };
+    assert_eq!(request(&sim, true), None);
+    assert_eq!(request(&sim, false).as_deref(), Some("VAN"));
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
+    assert_eq!(request(&sim, false), None);
+    assert_eq!(request(&sim, true).as_deref(), Some("ROOMY"));
+    sim.spawn_object("ROOMY", "Russians", 12, 9, 0, &rules)
+        .unwrap();
+    assert_eq!(request(&sim, true), None);
+}
