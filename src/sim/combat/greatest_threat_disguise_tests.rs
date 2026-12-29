@@ -238,6 +238,13 @@ fn vera_uses_only_the_live_blink_for_guard_and_return_fire() {
         sim.session.set_binary_frame_for_test(105);
         assert!(!returns_fire(&sim));
         assert_eq!(pick(&mut sim, rhino), None);
+        let moving = crate::sim::movement::DriveLocomotionRuntime::default()
+            .with_destination_for_test(Some(crate::sim::components::DriveCoord::cell(16, 20, 0)));
+        assert!(sim.substrate.entities.get_mut(mirage).unwrap()
+            .locomotor.as_mut().unwrap().install_drive_state_for_test(Some(moving)));
+        assert_eq!(returns_fire(&sim), reacts);
+        assert_eq!(pick(&mut sim, rhino), reacts.then_some(mirage));
+
     }
 }
 
