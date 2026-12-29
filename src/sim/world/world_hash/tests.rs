@@ -22,6 +22,8 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
         .map(|entity| {
             let id = entity.stable_id();
             let mut hasher = FrameHasher::new();
+            let (slot, _) = store.get_in_hot_slot(id).unwrap();
+            let emp = crate::util::sparse::Sparse::from_value(store.emp_at(slot).clone());
             hash_entity(
                 entity,
                 store.hot_of(id).unwrap(),
@@ -30,6 +32,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                &emp,
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,

@@ -84,7 +84,7 @@ pub(super) fn quiet_candidate(
         || miners
             .get(entity.stable_id())
             .is_some_and(|miner| miner.harvesting())
-        || extension_ai_acts(entity, health, object, rules)
+        || extension_ai_acts(entity, health, object, rules, entities.emp_remaining(entity.stable_id()))
     {
         return Rest::Blocked;
     }

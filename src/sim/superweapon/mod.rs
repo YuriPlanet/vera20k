@@ -3295,7 +3295,7 @@ fn provider_supers(
         // reads the online byte alone and has no Charging status.
         let powered = building.building_online()
             && (!ares
-                || (building.emp_remaining() <= 0
+                || (entities.emp_remaining(building.stable_id()) <= 0
                     && ares_is_operated(entities, interner, building.stable_id(), rules)));
         let charging = ares && powered && !entities.is_warped_out(building.stable_id()) && {
             use crate::sim::mission::MissionType::{Construction, Selling};

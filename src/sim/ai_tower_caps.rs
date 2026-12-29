@@ -427,7 +427,7 @@ pub fn yard_raiders(
                             == Some(crate::sim::mission::MissionType::Selling)
                         || status.is_warped_out()
                         || status.is_offline()
-                        || defense.emp_remaining() > 0
+                        || entities.emp_remaining(id) > 0
                         || !defense.building_online()
                     {
                         return None;
@@ -560,7 +560,7 @@ fn own_buildings<'r>(
                     ObjectCategory::Building,
                     rules,
                 )?,
-                gun_online: gun_online(entity, status),
+                gun_online: gun_online(entity, status, entities.emp_remaining(entity.stable_id())),
             })
         })
         .collect()
@@ -569,11 +569,12 @@ fn own_buildings<'r>(
 pub(crate) fn gun_online(
     entity: &crate::sim::game_entity::GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    emp_remaining: i32,
 ) -> bool {
     !status.is_dying()
         && !status.is_warped_out()
         && !status.is_offline()
-        && entity.emp_remaining() <= 0
+        && emp_remaining <= 0
         && entity.building_online()
 }
 

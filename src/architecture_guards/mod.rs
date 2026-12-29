@@ -1039,11 +1039,11 @@ fn authority_token_issuers_are_pinned() {
     );
 }
 
-/// `GameEntity::attachments_mut`, `GameEntity::foot_air_mut` and
-/// `Attachments::emp_mut` allocate the attachment box (and the slot behind
-/// it) on first use, so a caller that only needed a read would change save
-/// bytes and state hashes (upstream fix ccda54aa5a). sim-world makes them
-/// public for the runtime owners; each caller here writes state it owns.
+/// `GameEntity::attachments_mut` and `GameEntity::foot_air_mut` allocate
+/// the attachment box (and the slot behind it) on first use, so a caller
+/// that only needed a read would change save bytes and state hashes
+/// (upstream fix ccda54aa5a). sim-world makes them public for the runtime
+/// owners; each caller here writes state it owns.
 #[test]
 fn allocating_attachment_handouts_have_pinned_callers() {
     let pinned: &[(&str, &[(&str, usize)])] = &[
@@ -1053,20 +1053,9 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 11),
                 ("sim/game_entity/behind_indicator.rs", 3),
-                ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
                 ("sim/game_entity_state.rs", 7),
-                // Ares EMP (`game_entity::emp`): every use writes Techno+504
-                // or the held sparkle after deciding to change it.
-                ("sim/game_entity/emp.rs", 6),
-            ],
-        ),
-        (
-            "emp_mut",
-            &[
-                ("sim/game_entity/emp.rs", 6),
-                ("sim/game_entity_state.rs", 1),
             ],
         ),
         (
@@ -1091,7 +1080,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
         let Some(production) = file.production.as_deref() else {
             continue;
         };
-        for handout in ["attachments_mut", "foot_air_mut", "emp_mut"] {
+        for handout in ["attachments_mut", "foot_air_mut"] {
             let count = count_identifier(production, handout);
             if count > 0 {
                 found.insert((file.rel.as_str(), handout, count));
@@ -1307,6 +1296,71 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
                 "fn low_bridge_tube_state(",
                 "fn set_low_bridge_tube_state(",
                 "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Emp state lives only in the `Columns` column
+/// (`sim/entity_store/emp.rs`). `Attachments` no longer carries it,
+/// and no other production file defines an emp accessor: readers and
+/// writers go through the store. `walks.rs` `LiveSlot::emp_sparse` is a
+/// delegate to the column, and `emp_state.rs` keeps the pure state
+/// methods the store module calls.
+#[test]
+fn emp_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            // `.emp` needs an identifier boundary: `.empty_reload` is
+            // an unrelated field and must not trip the check.
+            let dot_emp = production.match_indices(".emp").any(|(at, _)| {
+                production[at + 4..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+            });
+            assert!(
+                !production.contains("emp:") && !dot_emp && !production.contains("emp::"),
+                "{} still references Attachments.emp",
+                file.rel
+            );
+        }
+        if file.rel.as_str() != "sim/entity_store/emp.rs"
+            && file.rel.as_str() != "sim/entity_store/indexes.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/game_entity/emp_state.rs"
+            && file.rel.as_str() != "sim/game_entity/emp_entity.rs"
+            && file.rel.as_str() != "sim/game_entity/emp_victim_tests.rs"
+            && file.rel.as_str() != "app/presentation/frame.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn emp(",
+                "fn emp_at(",
+                "fn emp_is_stored(",
+                "fn emp_sparse_at(",
+                "fn emp_remaining(",
+                "fn emp_last_mission(",
+                "fn emp_sparkle(",
+                "fn set_emp_remaining(",
+                "fn save_emp_last_mission(",
+                "fn retire_emp_sparkle(",
+                "fn emp_anim_pointer_expired(",
+                "fn hold_emp_sparkle(",
+                "fn hash_emp_state(",
+                "fn set_emp_remaining_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

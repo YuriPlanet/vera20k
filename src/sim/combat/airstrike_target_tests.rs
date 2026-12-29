@@ -133,6 +133,7 @@ fn chosen_weapon_for(
         0,
         rules,
         &sim.interner,
+        sim.substrate.entities.emp_remaining(target_entity.stable_id()),
     );
     what_weapon_should_i_use(
         rules,

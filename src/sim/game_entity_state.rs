@@ -430,10 +430,6 @@ pub struct GameEntity {
 /// allocates nothing. The snapshot adapter emits the historical field order.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Attachments {
-    /// Techno+504 and Ares held sparkle. One private counter owner; stock
-    /// constructor remains zero and only the Ares EMP producer writes it.
-    #[serde(default)]
-    emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
     /// Foot's independent tracker Cell, slot-notification Cell and retained
     /// airborne-vector membership. Only the shared Foot air owner writes them.
     /// `None` represents `FootAirState::new(self.stable_id)`.
@@ -499,18 +495,6 @@ pub struct Attachments {
 }
 
 impl Attachments {
-    /// The Ares EMP state (Techno+504 and the held sparkle).
-    #[inline]
-    pub fn emp(&self) -> &Sparse<crate::sim::game_entity::emp_state::EmpState> {
-        &self.emp
-    }
-
-    /// The Ares EMP state, for its owner (`game_entity::emp`).
-    #[inline]
-    pub fn emp_mut(&mut self) -> &mut Sparse<crate::sim::game_entity::emp_state::EmpState> {
-        &mut self.emp
-    }
-
     /// Whether the locomotor lift state holds storage.
     #[cfg(any(test, feature = "test-support"))]
     pub fn lift_is_stored_for_test(&self) -> bool {
@@ -2460,15 +2444,16 @@ impl GameEntity {
 
     /// The Anims held in the fields `Simulation::notify_anim_pointer_expired`
     /// clears when an Anim expires: Object+88's parachute (the owner's
-    /// Detach710410 reaching5F6DA0), the Ares EMP sparkle, the Ares
-    /// attached-effect Anims (10058770) and its ParasiteClass's grapple Anim
-    /// (Anim4's holder announcement725A16..725A4C, PointerExpired
-    /// 62A484..62A490). A field one of those callbacks compares must be
-    /// named here and registered by [`EntityStore`](crate::sim::entity_store::EntityStore).
-    pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
+    /// Detach710410 reaching5F6DA0), the Ares attached-effect Anims
+    /// (10058770) and its ParasiteClass's grapple Anim (Anim4's holder
+    /// announcement725A16..725A4C, PointerExpired 62A484..62A490).
+    /// The Ares EMP sparkle lives in the emp column, not here; the store
+    /// registers it through `EntityStore::hold_emp_sparkle`. A field one
+    /// of those callbacks compares must be named here and registered by
+    /// [`EntityStore`](crate::sim::entity_store::EntityStore).
+    pub fn held_anims_except_emp(&self) -> impl Iterator<Item = u64> + '_ {
         [
             self.parachute_animation(),
-            self.emp_sparkle(),
             self.parasite()
                 .class()
                 .and_then(|class| class.grapple_anim()),

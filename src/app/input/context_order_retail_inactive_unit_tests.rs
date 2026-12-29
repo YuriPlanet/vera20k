@@ -277,21 +277,21 @@ fn ares_emped_deployer_answers_no_deploy_over_himself() {
     let release = |sim: &Simulation, selection: &[u64]| {
         ares_head_hook_selection_click(sim, rules, selection, Some(&over_gi), (16, 16))
     };
-    sim.entity_mut_for_test(gi)
-        .unwrap()
-        .set_emp_remaining_for_test(150);
+    sim.entities_mut_for_test().set_emp_remaining_for_test(gi, 150);
     assert_eq!(
         hover_cursor(&sim, rules, &registry, gi, gi, kind, OrderModifier::Normal),
         Some(CursorId::NoDeploy)
     );
     assert_eq!(release(&sim, &[gi]), Some(Ok(LeftRelease::Dispatch)));
     for id in [gi, other] {
-        let (entity, status) = sim
-            .entities_mut_for_test()
-            .get_mut_with_status_for_test(id)
-            .unwrap();
-        status.deactivated_mut_for_test().set_for_test(true);
-        entity.set_emp_remaining_for_test(150);
+        {
+            let (_, status) = sim
+                .entities_mut_for_test()
+                .get_mut_with_status_for_test(id)
+                .unwrap();
+            status.deactivated_mut_for_test().set_for_test(true);
+        }
+        sim.entities_mut_for_test().set_emp_remaining_for_test(id, 150);
     }
     assert_eq!(release(&sim, &[gi, other]), Some(Ok(LeftRelease::Dispatch)));
 }

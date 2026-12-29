@@ -23,6 +23,7 @@ impl GameEntity {
         &self,
         status: crate::sim::entity_store::HotStatus,
         health: crate::sim::combat::Health,
+        emp_remaining: i32,
     ) -> bool {
         status.is_active()
             && health.is_alive()
@@ -30,7 +31,7 @@ impl GameEntity {
             && self.temporal().chain_head().is_none()
             && !status.is_warped_out()
             && !status.is_offline()
-            && self.emp_remaining() <= 0
+            && emp_remaining <= 0
             && self.building_online()
     }
 

@@ -165,7 +165,7 @@ fn operational_state_of(
             2
         },
         charger_bypass_ignores_charge: keeps_online,
-        emp_remaining: entity.emp_remaining(),
+        emp_remaining: entities.emp_remaining(entity.stable_id()),
         health: health.current(),
         powered: object.powered,
         power_drain: object.power_drain(),
@@ -231,7 +231,7 @@ pub(crate) fn building_operational_state_with_power(
             2
         },
         charger_bypass_ignores_charge: keeps_online,
-        emp_remaining: entity.emp_remaining(),
+        emp_remaining: entities.emp_remaining(id),
         health: health.current(),
         powered: false,
         power_drain: 0,

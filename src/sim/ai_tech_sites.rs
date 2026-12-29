@@ -458,7 +458,11 @@ fn missile_cover(
         let at = (e.position.rx(), e.position.ry());
         if base_defense(test.rules, b) {
             if crate::sim::ai_tower_caps::air_reach(test.rules, b) > 0
-                && crate::sim::ai_tower_caps::gun_online(e, status)
+                && crate::sim::ai_tower_caps::gun_online(
+                    e,
+                    status,
+                    test.substrate.entities.emp_remaining(id),
+                )
             {
                 guns.push((at, b));
             }
@@ -698,7 +702,7 @@ fn income_post_site(
                 && !hot.status().is_offline()
                 && !hot.status().is_warped_out()
                 && !unit.temporal().is_warped()
-                && unit.emp_remaining() == 0;
+                && entities.emp_remaining(id) == 0;
             infantry.push((at, usable));
         } else if other.is_base_defense
             && (other.anti_infantry_value > 0 || other.anti_armor_value > 0)

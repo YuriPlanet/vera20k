@@ -333,6 +333,7 @@ impl ExpiryListeners {
                         entity,
                         entities.attack_target_at(slot),
                         id,
+                        entities.emp_at(slot).sparkle(),
                         expired,
                         spawn_managers,
                     )
@@ -345,6 +346,7 @@ impl ExpiryListeners {
                                 entity,
                                 entities.attack_target_at(slot),
                                 id,
+                                entities.emp_at(slot).sparkle(),
                                 spawn_managers,
                                 |name| names.push(name),
                             )
@@ -398,6 +400,7 @@ impl ExpiryListeners {
                     entity,
                     stores.entities.attack_target(id).unwrap_or_default(),
                     id,
+                    stores.entities.emp_sparkle(id),
                     expired,
                     stores.spawn_managers,
                 )
@@ -465,6 +468,7 @@ impl ExpiryListeners {
                     entity,
                     entities.attack_target_at(slot),
                     id,
+                    entities.emp_at(slot).sparkle(),
                     spawn_managers,
                     |name| names.push(name),
                 )

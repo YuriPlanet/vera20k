@@ -43,6 +43,7 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod emp;
 mod gattling;
 mod ground_motion;
 mod hot_status;
@@ -187,6 +188,10 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// EMP counter, held sparkle and saved mission, slot-aligned with
+    /// `slots.ids()`. An absent row reads as the default; `insert` stores
+    /// `Sparse::EMPTY` and a load transfers the wire's value by move.
+    emp: Vec<Sparse<crate::sim::game_entity::emp_state::EmpState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

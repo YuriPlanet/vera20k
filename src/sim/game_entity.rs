@@ -34,6 +34,10 @@ pub(crate) use vera20k_sim_world::sim::game_entity_state::{
 // `sim-world`: re-exported so `world_spawn`'s construction staging and
 // the store's closed API share one path in this crate too.
 pub use vera20k_sim_world::sim::game_entity::voxel_recoil_state;
+// The emp column state type, owned by the `EntityStore` column in
+// `sim-world`: re-exported so the runtime crate's `crate::sim::game_entity::emp_state`
+// path resolves here too.
+pub use vera20k_sim_world::sim::game_entity::emp_state;
 
 mod attach_effect;
 mod emp;
@@ -535,6 +539,7 @@ mod mission_shadow_tests {
             crate::sim::combat::BerserkState::CALM,
             None,
             &crate::util::sparse::Sparse::EMPTY,
+            &crate::util::sparse::Sparse::EMPTY,
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(
@@ -542,7 +547,7 @@ mod mission_shadow_tests {
             "mission must round-trip — present in serialized form"
         );
         let restored: GameEntityWire = serde_json::from_str(&json).expect("deserialize entity");
-        let (_, restored_hot, _, _, _, _, _, _) = restored.into_parts();
+        let (_, restored_hot, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(
             restored_hot.mission().current(),
             MissionId::from_known(MissionType::Attack)

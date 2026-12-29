@@ -67,13 +67,21 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        emp_sparkle: Option<u64>,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            emp_sparkle,
+            spawn_managers,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -82,10 +90,14 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        emp_sparkle: Option<u64>,
         spawn_managers: &SpawnManagerStore,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        listener.held_anims().try_for_each(&mut name)?;
+        if let Some(sparkle) = emp_sparkle {
+            name(sparkle)?;
+        }
+        listener.held_anims_except_emp().try_for_each(&mut name)?;
         for target in [
             attack_target.target(),
             listener.seldom.suspended_attack_target.target(),
@@ -191,12 +203,19 @@ impl Simulation {
         listener: &GameEntity,
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
+        emp_sparkle: Option<u64>,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                emp_sparkle,
+                spawn_managers,
+                |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -1280,7 +1299,7 @@ pub(crate) fn notify_anim_pointer_expired(
     // (`AlphaShapeClass_CTOR_Anims`); it touches no other listener's state.
     alpha_shapes.anim_pointer_expired(expired_id);
     // VERA-only: each callback below clears only its own entity's fields
-    // that name the Anim (`GameEntity::held_anims`) and draws nothing, so
+    // that name the Anim (`GameEntity::held_anims_except_emp`) and draws nothing, so
     // visiting just the entities the anim-holder index finds, ascending,
     // changes exactly what visiting every entity would.
     let holders = substrate.entities.take_anim_holders(expired_id);
@@ -1288,7 +1307,6 @@ pub(crate) fn notify_anim_pointer_expired(
         if let Some(entity) = substrate.entities.get_mut(owner) {
             // Techno's Anim callback710455 reaches Object5F6DA0.
             entity.parachute_animation_expired(expired_id);
-            entity.emp_anim_pointer_expired(expired_id);
             // Ares 10058770: only Ares code attaches an effect's Anim, so
             // only a holder of this one writes its Ares part.
             if entity
@@ -1298,6 +1316,10 @@ pub(crate) fn notify_anim_pointer_expired(
                 entity.attached_effect_anim_expired(expired_id);
             }
         }
+        // The emp sparkle lives in the emp column, outside the hand-out.
+        substrate
+            .entities
+            .emp_anim_pointer_expired(owner, expired_id);
         substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
@@ -1714,6 +1736,7 @@ impl Simulation {
                                 listener,
                                 self.substrate.entities.attack_target_at(slot),
                                 listener_id,
+                                self.substrate.entities.emp_at(slot).sparkle(),
                                 expired_id,
                                 &self.substrate.spawn_managers,
                             );

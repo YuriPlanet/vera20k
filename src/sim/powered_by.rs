@@ -158,7 +158,7 @@ pub(crate) fn ares_update_spawn_manager(
     let Some(manager) = substrate.spawn_managers.get(id) else {
         return;
     };
-    let under_emp = entity.emp_remaining() > 0;
+    let under_emp = substrate.entities.emp_remaining(id) > 0;
     let rockets: Vec<u64> = if under_emp {
         manager
             .slots()
@@ -269,7 +269,7 @@ impl Simulation {
             // PowerUp: restore an offline object that EMP and its operator
             // do not hold down.
             if offline
-                && entity.emp_remaining() <= 0
+                && self.substrate.entities.emp_remaining(id) <= 0
                 && ares_is_operated(&self.substrate.entities, &self.interner, id, rules)
             {
                 ares_disable_emp_effect2(
@@ -377,7 +377,7 @@ fn powered_by_source_online(
                     .iter()
                     .any(|listed| listed.eq_ignore_ascii_case(name))
                     && !source_status.is_warped_out()
-                    && source.emp_remaining() <= 0
+                    && entities.emp_remaining(building) <= 0
                     && ares_is_operated(entities, interner, building, rules)
                     && building_operational_state(
                         entities,
@@ -420,7 +420,7 @@ pub(crate) fn ares_is_powered(
         house.base_projection().buildings().iter().any(|building| {
             entities.get(*building).is_some_and(|center| {
                 center.building.building_powered_center.is_counted()
-                    && center.emp_remaining() <= 0
+                    && entities.emp_remaining(*building) <= 0
                     && interner
                         .object_type(center.type_ref(), rules)
                         .and_then(|object| object.powers_unit.as_deref())
@@ -494,14 +494,20 @@ impl Simulation {
             }
             _ => {}
         }
-        let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(id) else {
+        let Some((entity, hot, emp)) = self
+            .substrate
+            .entities
+            .hot_slot_mut_with_emp(id)
+        else {
             return false;
         };
         if hot.status().is_offline() || !entity.ares_deactivation_advisable(hot.mission()) {
             return false;
         }
         let raw = hot.mission().current().raw();
-        entity.remember_emp_last_mission(raw);
+        if emp.last_mission() != raw {
+            emp.save_last_mission(raw);
+        }
         Self::temporal_release_if_warping(
             &mut self.substrate,
             &mut self.houses,

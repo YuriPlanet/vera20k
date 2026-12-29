@@ -373,8 +373,7 @@ fn teleport_request_refused(
                 .locomotor
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.is_powered()));
-    ares_refuses
-        || actor.is_under_emp(entities.unit_death_counter(id).unwrap_or_default())
+    ares_refuses || entities.is_under_emp(id)
         || actor.parasite().is_paralyzed(binary_frame)
         || status.is_warped_out()
         || actor.is_warping_in()

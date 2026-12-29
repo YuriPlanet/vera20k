@@ -84,9 +84,7 @@ pub(super) fn step(sim: &mut Simulation, rules: &RuleSet, grid: &PathGrid) {
 }
 
 pub(super) fn emp(sim: &Simulation, id: u64) -> i32 {
-    sim.entities()
-        .get(id)
-        .map_or(0, |entity| entity.emp_remaining())
+    sim.entities().emp_remaining(id)
 }
 
 pub(super) fn offline(sim: &Simulation, id: u64) -> bool {

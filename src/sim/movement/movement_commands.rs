@@ -90,6 +90,7 @@ pub(crate) fn prepare_walk_destination(
     timing: crate::sim::movement::DestinationTiming,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(entity_id).unwrap_or_default();
+    let emp_remaining = entities.emp_remaining(entity_id);
     let Some((entity, status)) = entities.get_mut_with_status(entity_id) else {
         return false;
     };
@@ -105,6 +106,7 @@ pub(crate) fn prepare_walk_destination(
         entity,
         *status,
         unit_death_counter,
+        emp_remaining,
         reference,
         coord,
         resolved_terrain,

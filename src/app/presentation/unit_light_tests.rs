@@ -407,8 +407,6 @@ fn ares_deactivate_dims_replace_the_stock_unit_halving() {
     }
     assert_eq!(level(&sim, 1), 250, "DeactivateDimPowered, not 500");
     assert_eq!(level(&sim, 2), 650, "an empty Operator hull uses 0.65");
-    sim.entity_mut_for_test(1)
-        .unwrap()
-        .set_emp_remaining_for_test(3);
+    sim.entities_mut_for_test().set_emp_remaining_for_test(1, 3);
     assert_eq!(level(&sim, 1), 800, "EMP's 0.8 takes precedence");
 }

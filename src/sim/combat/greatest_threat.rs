@@ -447,6 +447,7 @@ pub(crate) fn calculate_threat_score_prepared(
         frame,
         rules,
         interner,
+        entities.emp_remaining(candidate.stable_id()),
     );
     let scorer_weapon = resolve_selected_weapon(
         rules,
@@ -547,6 +548,7 @@ fn threat_score(
                 frame,
                 rules,
                 interner,
+                entities.emp_remaining(scorer.stable_id()),
             ),
         };
         if let Some(selected) = resolve_selected_weapon(
@@ -2132,6 +2134,7 @@ pub(crate) fn greatest_threat(
         frame,
         rules,
         interner,
+        entities.emp_remaining(scanner.stable_id()),
     );
     let ctx = ScanContext {
         entities,
@@ -2599,6 +2602,7 @@ fn phobos_greatest_threat(
             ctx.frame,
             ctx.rules,
             ctx.interner,
+            ctx.entities.emp_remaining(candidate.stable_id()),
         );
         let weapon_index = what_weapon_should_i_use(
             ctx.rules,
@@ -4223,6 +4227,7 @@ fn select_candidate_weapon<'a>(
                 ctx.frame,
                 ctx.rules,
                 ctx.interner,
+                ctx.entities.emp_remaining(candidate.stable_id()),
             );
             let target = Some(super::TargetKind::Entity(candidate.stable_id()));
             let check_index = what_weapon_should_i_use(
@@ -4259,6 +4264,7 @@ fn select_candidate_weapon<'a>(
             ctx.frame,
             ctx.rules,
             ctx.interner,
+            ctx.entities.emp_remaining(candidate.stable_id()),
         );
         let cell_land = match candidate_facts {
             crate::sim::combat::combat_weapon::TargetFacts::Techno { cell_land_type, .. } => {

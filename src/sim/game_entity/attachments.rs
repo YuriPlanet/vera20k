@@ -6,7 +6,6 @@ use super::*;
 
 impl Attachments {
     const EMPTY: Self = Self {
-        emp: Sparse::EMPTY,
         foot_air: None,
         rare_links: Sparse::EMPTY,
         passenger_role: Sparse::EMPTY,
@@ -33,8 +32,9 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
-    /// fall) is guaranteed to hold its default value.
+    /// parasite, cloak, passenger role, lift, temporal,
+    /// fall) is guaranteed to hold its default value. EMP lives in the
+    /// store's emp column, not here.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()

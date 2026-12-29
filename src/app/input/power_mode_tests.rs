@@ -51,9 +51,7 @@ fn only_ares_refuses_a_building_under_emp() {
         let id = sim
             .spawn_object("DRAIN", "Americans", 8, 8, 0, &rules)
             .unwrap();
-        sim.entity_mut_for_test(id)
-            .unwrap()
-            .set_emp_remaining_for_test(30);
+        sim.entities_mut_for_test().set_emp_remaining_for_test(id, 30);
         assert_eq!(admits(&sim, &rules, id), !ares, "ares {ares}");
     }
 }

@@ -145,12 +145,13 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        emp: &'a Sparse<crate::sim::game_entity::emp_state::EmpState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
         Self {
             stable_id: entity.stable_id,
-            emp: &attachments.emp,
+            emp,
             stage: hot.stage(),
             position: &entity.position,
             body_facing: hot.body_facing(),
@@ -421,6 +422,7 @@ impl GameEntityWire {
         crate::sim::combat::BerserkState,
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        Sparse<crate::sim::game_entity::emp_state::EmpState>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -482,8 +484,7 @@ impl GameEntityWire {
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
         // Loading a store column alone must leave attachments empty.
-        let linked = self.emp.is_stored()
-            || foot_air.is_some()
+        let linked = foot_air.is_some()
             || rare_links.is_stored()
             || self.passenger_role.is_stored()
             || self.pending_entry.get().is_some()
@@ -499,7 +500,6 @@ impl GameEntityWire {
             || self.kratos_aircraft_attitude.is_some();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
-                emp: self.emp,
                 foot_air,
                 rare_links,
                 passenger_role: self.passenger_role,
@@ -554,6 +554,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.berserk,
             self.low_bridge_tube_state,
             self.gattling,
+            self.emp,
         )
     }
 }
@@ -567,7 +568,7 @@ mod tests {
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
+        let encode = |e: &GameEntity, emp: &Sparse<crate::sim::game_entity::emp_state::EmpState>| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
@@ -577,40 +578,43 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                emp,
             ))
             .unwrap()
         };
-        let round_trip = |e: &GameEntity| {
-            let bytes = encode(e);
+        let round_trip = |e: &GameEntity, emp: &Sparse<crate::sim::game_entity::emp_state::EmpState>| {
+            let bytes = encode(e, emp);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
-            assert_eq!(encode(&loaded), bytes);
-            loaded
+            let (loaded, _, _, _, _, _, _, _, loaded_emp) = restored.into_parts();
+            assert_eq!(encode(&loaded, &loaded_emp), bytes);
+            (loaded, loaded_emp)
         };
 
         // Empty updates and reads are common on ordinary ground units.
         entity.clear_capture_manager();
         entity.install_cloak(None);
-        entity.set_emp_remaining_for_test(0);
         entity.clear_pending_entry();
         assert!(entity.behind_anim().is_none());
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity).attachments.is_none());
+        let (round_tripped, _) = round_trip(&entity, &Sparse::EMPTY);
+        assert!(round_tripped.attachments.is_none());
 
+        let mut emp_state = crate::sim::game_entity::emp_state::EmpState::default();
+        emp_state.run_for(23);
+        let emp_sparse = Sparse::from_value(emp_state);
         entity.set_pending_entry(Some(u64::MAX));
-        entity.set_emp_remaining_for_test(23);
         entity.parasite_mut().arm_paralysis(8, 9);
         entity.parasite_mut().arm_launch_lock(22);
         entity.parasite_mut().mark_limbo_reselect();
         entity.parasite_mut().attach_eater(0);
         entity.parasite_mut().allocate_class(36);
-        let mut loaded = round_trip(&entity);
+        let (mut loaded, loaded_emp) = round_trip(&entity, &emp_sparse);
         assert!(loaded.parasite().class().is_some());
         assert_eq!(loaded.parasite().eater(), Some(0));
         assert!(loaded.parasite().is_paralyzed(9));
         assert_eq!(loaded.parasite().launch_lock(), entity.parasite().launch_lock());
         assert!(loaded.parasite().limbo_reselect());
-        assert_eq!(loaded.emp_remaining(), 23);
+        assert_eq!(loaded_emp.remaining(), 23);
         loaded.expire_pending_entry(1);
         assert_eq!(loaded.pending_entry(), Some(u64::MAX));
         loaded.expire_pending_entry(u64::MAX);
@@ -632,12 +636,13 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

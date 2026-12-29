@@ -738,6 +738,7 @@ fn queue_odd_foundation_eject(
         .entities
         .unit_death_counter(unit_id)
         .unwrap_or_default();
+    let emp_remaining = substrate.entities.emp_remaining(unit_id);
     let coord = crate::sim::movement::navcom::target_cell_coord(
         cell.0,
         cell.1,
@@ -753,6 +754,7 @@ fn queue_odd_foundation_eject(
         unit,
         *status,
         unit_death_counter,
+        emp_remaining,
         crate::sim::components::NavTargetRef::cell(cell.0, cell.1),
         coord,
         resolved_terrain.as_ref(),

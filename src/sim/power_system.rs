@@ -670,7 +670,11 @@ pub fn active_power_plant_enhancers<'a>(
         .filter_map(|&id| {
             let (entity, core) = entities.get_with_core(id)?;
             if !entity.category().is_structure()
-                || !entity.is_power_plant_enhancer_active(core.status(), core.health())
+                || !entity.is_power_plant_enhancer_active(
+                    core.status(),
+                    core.health(),
+                    entities.emp_remaining(id),
+                )
             {
                 return None;
             }
@@ -872,7 +876,7 @@ fn recalculate_power_for_owner(
         // the Building+660 one above), and each enhancer naming the host's or
         // an upgrade's type applies to that type's output.
         let (power, extra_power) = if phobos {
-            if entity.emp_remaining() > 0 {
+            if entities.emp_remaining(id) > 0 {
                 (0, 0)
             } else {
                 let (mut power, mut extra) =
@@ -907,7 +911,7 @@ fn recalculate_power_for_owner(
         // 0x0044E855): an EMP'd plant (`+0x504` > 0) skips the positive sum
         // to 0x0044E873 and outputs nothing; Ares EMP leaves its online latch
         // set. Phobos' replacement above already zeroes it.
-        let (power, extra_power) = if !phobos && ares && entity.emp_remaining() > 0 {
+        let (power, extra_power) = if !phobos && ares && entities.emp_remaining(id) > 0 {
             (0, 0)
         } else {
             (power, extra_power)
@@ -1186,10 +1190,10 @@ fn radar_provider_available(
         // jammed or EMPed (+504 > 0) radar to the next one; a remaining
         // nonzero counter still ends the scan as508F12 does.
         if ares {
-            if entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0 {
+            if entity.seldom.ares.radar_jam.is_jammed() || entities.emp_remaining(id) > 0 {
                 continue;
             }
-            if entity.emp_remaining() != 0 {
+            if entities.emp_remaining(id) != 0 {
                 return false;
             }
         }
@@ -1815,9 +1819,14 @@ Powered=no
         let rules = rules_from_ini("[BuildingTypes]\n0=PLANT\n[PLANT]\nPower=100\nStrength=100\n");
         let plant = || building_at(1, "PLANT", "A", 10, 10, 100);
         assert_eq!(output_for(&rules, vec![plant()]), 100);
-        let (mut emp, emp_hp) = plant();
-        emp.set_emp_remaining_for_test(10);
-        assert_eq!(output_for(&rules, vec![(emp, emp_hp)]), 0);
+        let (emp, emp_hp) = plant();
+        let mut store = EntityStore::new();
+        insert_on_map_building(&mut store, (emp, emp_hp));
+        store.set_emp_remaining_for_test(1, 10);
+        let owner = store.get(1).unwrap().owner();
+        let mut states = PowerStates::default();
+        tick_power_states(&mut states, &mut store, &rules, &test_interner(), 0);
+        assert_eq!(states[&owner].total_output, 0);
     }
 
     /// `PowerPlantEnhancer.Amount` and `PowerPlant.DamageFactor` play in

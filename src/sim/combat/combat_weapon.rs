@@ -1714,6 +1714,7 @@ pub fn techno_target_facts<'a>(
     frame: i32,
     rules: &'a RuleSet,
     interner: &'a StringInterner,
+    emp_remaining: i32,
 ) -> TargetFacts<'a> {
     let cell_land_type = terrain
         .and_then(|grid| grid.hot_cell_at(target.position.rx(), target.position.ry()))
@@ -1735,10 +1736,7 @@ pub fn techno_target_facts<'a>(
         is_ally,
         webbable: target.category().is_infantry()
             && !target_obj.is_web_immune
-            && !target.is_immobilized(
-                frame,
-                crate::sim::animation_state::UnitDeathCounter::default(),
-            ),
+            && !(GameEntity::under_emp(emp_remaining, None) || target.is_webbed(frame)),
     }
 }
 
@@ -2011,6 +2009,7 @@ fn select_weapon_index_against_in_query_resolved(
                     binary_frame as i32,
                     rules,
                     interner,
+                    entities.emp_remaining(target_entity.stable_id()),
                 );
                 if let Some(cells) = cells
                     && let TargetFacts::Techno { flight, .. } = &mut facts

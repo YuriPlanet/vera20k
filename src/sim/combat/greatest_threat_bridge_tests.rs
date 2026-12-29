@@ -343,6 +343,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         0,
         &rules,
         interner,
+        world.substrate.entities.emp_remaining(firer.stable_id()),
     );
     let context = ScanContext {
         entities: &world.substrate.entities,

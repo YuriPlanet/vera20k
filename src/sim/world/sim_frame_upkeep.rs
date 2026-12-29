@@ -94,7 +94,7 @@ fn house_has_spy_sat_provider(
         }
         // Ares SpySat_Update_CheckEligible10024620 (hook508F91) skips a
         // jammed or EMPed uplink to the next one.
-        if rules.ares() && (entity.seldom.ares.radar_jam.is_jammed() || entity.emp_remaining() > 0)
+        if rules.ares() && (entity.seldom.ares.radar_jam.is_jammed() || entities.emp_remaining(stable_id) > 0)
         {
             continue;
         }

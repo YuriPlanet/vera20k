@@ -540,8 +540,9 @@ fn deploy_admission_matches_the_original_rows() {
     let int = |value: &serde_json::Value| value.as_i64().unwrap() as i32;
     for row in native["deploy_admission"].as_array().unwrap() {
         let (mut sim, rules, id) = fixture("AMCV", 64, 5, 4);
-        let unit = sim.substrate.entities.get_mut(id).unwrap();
-        unit.set_emp_remaining_for_test(int(&row["emp_counter"]));
+        sim.substrate
+            .entities
+            .set_emp_remaining_for_test(id, int(&row["emp_counter"]));
         sim.substrate
             .entities
             .unit_death_counter_mut_for_test(id)

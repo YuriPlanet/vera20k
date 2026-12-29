@@ -82,7 +82,7 @@ pub(crate) fn issue_order(
             status.is_object_alive()
                 && !status.in_limbo()
             && e.seldom.tether.partner().is_none()
-            && e.emp_remaining() <= 0
+            && sim.substrate.entities.emp_remaining(id) <= 0
             // Event9 has no occupant/cargo gate. Selection730B28 owns the
             // garrison D admission; an accepted Building event may be empty.
             && (matches!(e.category(), EntityCategory::Structure | EntityCategory::Infantry)
@@ -405,11 +405,7 @@ pub fn can_deploy_slash_unload(
             // admission (tools/mcv_deploy_oracle.json). For the live
             // Drive victim it vetoes both AI Hunt deploy and Guard→Unload
             // through this owner.
-            if entity.is_under_emp(
-                entities
-                    .unit_death_counter(entity.stable_id())
-                    .unwrap_or_default(),
-            ) {
+            if entities.is_under_emp(id) {
                 return false;
             }
             // Ares 3.0 TechnoClass_CanDeploySlashUnload_Immobile

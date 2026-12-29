@@ -447,6 +447,7 @@ impl Answers {
         mission: crate::sim::mission::MissionCom,
         unit_death_counter: crate::sim::animation::UnitDeathCounter,
         stage: crate::sim::StageClass,
+        emp_remaining: i32,
     ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
@@ -463,9 +464,16 @@ impl Answers {
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
-            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(status, health),
-            emp_remaining: entity.emp_remaining(),
-            is_under_emp: entity.is_under_emp(unit_death_counter),
+            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(
+                status,
+                health,
+                emp_remaining,
+            ),
+            emp_remaining,
+            is_under_emp: GameEntity::under_emp(
+                emp_remaining,
+                (entity.category().is_unit()).then(|| unit_death_counter.get()),
+            ),
         }
     }
 }
@@ -866,6 +874,7 @@ impl ObjectRecord {
             hot.mission(),
             hot.unit_death_counter(),
             hot.stage(),
+            at.sim.entities().emp_remaining(entity.stable_id()),
         );
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.

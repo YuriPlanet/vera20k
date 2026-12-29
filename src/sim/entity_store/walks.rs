@@ -109,6 +109,13 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
         self.store.low_bridge_tube_state_at(self.slot)
     }
+
+    /// The object's emp column row, for the wire and the hash.
+    pub fn emp_sparse(&self) -> &crate::util::sparse::Sparse<
+        crate::sim::game_entity::emp_state::EmpState,
+    > {
+        self.store.emp_sparse_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -42,20 +42,26 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    pub(super) fn add(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn add(&mut self, id: u64, entity: &GameEntity, emp_sparkle: Option<u64>) {
         self.list_owned(id, entity);
         self.airborne.extend(airborne_entry(entity));
         self.anim_holders
-            .extend(entity.held_anims().map(|anim| (anim, id)));
+            .extend(entity.held_anims_except_emp().map(|anim| (anim, id)));
+        if let Some(sparkle) = emp_sparkle {
+            self.anim_holders.insert((sparkle, id));
+        }
     }
 
-    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity) {
+    pub(super) fn remove(&mut self, id: u64, entity: &GameEntity, emp_sparkle: Option<u64>) {
         self.unlist_owned(id, entity);
         if let Some(entry) = airborne_entry(entity) {
             self.airborne.remove(&entry);
         }
-        for anim in entity.held_anims() {
+        for anim in entity.held_anims_except_emp() {
             self.anim_holders.remove(&(anim, id));
+        }
+        if let Some(sparkle) = emp_sparkle {
+            self.anim_holders.remove(&(sparkle, id));
         }
     }
 
@@ -91,9 +97,28 @@ impl EntityStore {
     }
 
     pub fn hold_emp_sparkle(&mut self, holder: u64, anim: u64) -> Option<()> {
-        self.write_held_anim(holder, |entity, authority| {
-            entity.hold_emp_sparkle(anim, authority)
-        })
+        // The emp sparkle lives in the emp column, not on the entity, so
+        // this cannot reuse `write_held_anim` (which only receives a
+        // `&mut GameEntity`): same prelude, then a column write, then
+        // re-registration of the entity's other held Anims plus the new
+        // sparkle.
+        let slot = self.slot(holder)?;
+        self.blocker_changes.mark(slot);
+        self.touched.note(holder, self.cols.slots.len());
+        self.cols.rest.wake(slot);
+        let entity = self.cols.entities[slot].as_mut()?;
+        // A held Anim is one of the names the pointer-expiry index reads.
+        let _ = entity.note_names();
+        self.cols.emp[slot].hold_sparkle(anim);
+        self.cols.indexes.anim_holders.extend(
+            entity
+                .held_anims_except_emp()
+                .map(|held| (held, holder)),
+        );
+        self.cols.indexes
+            .anim_holders
+            .insert((anim, holder));
+        Some(())
     }
 
     /// Return the Anim replaced at `index`, if the effect held one.
@@ -118,12 +143,14 @@ impl EntityStore {
         .flatten()
     }
 
-    /// Store an Anim in one of `holder`'s fields [`GameEntity::held_anims`]
-    /// names through `write`, that field's own write, then note every Anim
-    /// the holder holds for [`Self::take_anim_holders`]. The only route to
-    /// such a store: those writes take an [`AnimHolderAuthority`], which
-    /// only this module makes. Clearing a field needs no note. `None` when
-    /// `holder` is not stored.
+    /// Store an Anim in one of `holder`'s fields
+    /// [`GameEntity::held_anims_except_emp`] names through `write`, that
+    /// field's own write, then note every Anim the holder holds for
+    /// [`Self::take_anim_holders`]. The emp sparkle is not such a field:
+    /// [`Self::hold_emp_sparkle`] writes its column directly. The only
+    /// route to such a store: those writes take an
+    /// [`AnimHolderAuthority`], which only this module makes. Clearing a
+    /// field needs no note. `None` when `holder` is not stored.
     fn write_held_anim<R>(
         &mut self,
         holder: u64,
@@ -140,15 +167,16 @@ impl EntityStore {
         self.cols
             .indexes
             .anim_holders
-            .extend(entity.held_anims().map(|anim| (anim, holder)));
+            .extend(entity.held_anims_except_emp().map(|anim| (anim, holder)));
         Some(written)
     }
 
     /// The stored entities that may hold `anim` in a field
-    /// [`GameEntity::held_anims`] names, ascending, leaving none noted for
-    /// it: the caller, `Simulation::notify_anim_pointer_expired`, clears
-    /// every such field naming it. Debug builds check that every stored
-    /// entity holding it is among them (the live-read check).
+    /// [`GameEntity::held_anims_except_emp`] names or in the emp column,
+    /// ascending, leaving none noted for it: the caller,
+    /// `Simulation::notify_anim_pointer_expired`, clears every such
+    /// field naming it. Debug builds check that every stored entity
+    /// holding it is among them (the live-read check).
     pub fn take_anim_holders(&mut self, anim: u64) -> Vec<u64> {
         let mut holders: Vec<u64> = self
             .cols
@@ -164,10 +192,27 @@ impl EntityStore {
         });
         debug_assert!(
             !crate::sim::live_read_check_enabled()
-                || self
-                    .par_select(|_, entity| entity.held_anims().any(|held| held == anim))
-                    .iter()
-                    .all(|holder| holders.binary_search(holder).is_ok()),
+                || {
+                    let mut expected: Vec<u64> = self
+                        .par_select(|_, entity| {
+                            entity
+                                .held_anims_except_emp()
+                                .any(|held| held == anim)
+                        });
+                    expected.extend(
+                        self.cols
+                            .emp
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, row)| row.sparkle() == Some(anim))
+                            .map(|(index, _)| self.cols.slots.ids()[index]),
+                    );
+                    expected.sort_unstable();
+                    expected.dedup();
+                    expected
+                        .iter()
+                        .all(|holder| holders.binary_search(holder).is_ok())
+                },
             "an entity holds Anim {anim} without a noted pair"
         );
         holders
