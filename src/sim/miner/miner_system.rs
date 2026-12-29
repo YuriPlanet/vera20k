@@ -2740,7 +2740,7 @@ pub(crate) fn effective_purifier_count(
     real.wrapping_add(virtual_count)
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_h_o))]
 mod refinery_staging_tests {
     use super::refinery_staging_passability;
     use crate::rules::ini_parser::IniFile;
