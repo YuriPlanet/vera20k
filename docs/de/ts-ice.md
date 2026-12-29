@@ -22,6 +22,13 @@ Ist die Originalkarte aus Yuri’s Revenge installiert, legt VERA einmalig
 `8_Arctic_Circle_Ice_Crossings.yrm` im Ordner `Maps` Ihres Profils an.
 Sie können die Variante bearbeiten oder löschen. Das Original bleibt spielbar.
 
+Wählen Sie auf Karten mit VERA-Eis **Crazy Ivan** aus und greifen Sie mit
+gedrückter **Strg**-Taste ein freies Eisfeld an. Sobald die rote Sprengladung
+erscheint, bringen Sie Ivan in Sicherheit. Nach der üblichen Zündzeit brechen
+im Umkreis von drei Feldern bis zu 29 zusammenhängende Eisfelder auf.
+Einheiten auf dem Eis können versinken. Bricht das Eis unter der Ladung
+vorher, geht die Ladung verloren.
+
 <a id="use-the-bundled-ice-in-a-map"></a>
 ## Benutze das gebündelte Eis in einer Karte
 

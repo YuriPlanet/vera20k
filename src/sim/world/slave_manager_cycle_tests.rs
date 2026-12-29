@@ -1531,3 +1531,274 @@ fn slave_scanning_prefers_same_elevation_ore_over_closer_cliff_ore() {
         "scanning slave on the plateau must target same-elevation ore (11,13) over closer valley ore (16,13)"
     );
 }
+
+/// A refinery, or a Slave Miner for `owner` "unit", with two slaves outside
+/// and one inside, in a match that also has Russians and a Civilian-side
+/// Neutral house, with or without Fix Original Gameplay Bugs.
+fn slaves_to_credit(fixed: bool, owner: &str) -> (SlaveScene, [crate::sim::intern::InternedId; 2]) {
+    let mut s = row_scene_edited(
+        &serde_json::json!({
+            "name": "credit",
+            "owner": owner,
+            "nodes": [
+                {"state": 1, "cell": [17, 12]},
+                {"state": 1, "cell": [16, 14]},
+                {"state": 0, "cell": [13, 13], "limbo": true},
+            ],
+        }),
+        |text, _| {
+            text.push_str(
+                "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+                 [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+                 [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n[Neutral]\nSide=Civilian\n",
+            );
+        },
+    );
+    s.scene.rules.general.fix_original_bugs = fixed;
+    s.scene.sim.session.game_options_mut_for_test().short_game = false;
+    let houses = [("Russians", 1), ("Neutral", 2)].map(|(name, side)| {
+        let house = s.scene.sim.interner.intern(name);
+        s.scene
+            .sim
+            .houses
+            .register(crate::sim::house_state::HouseState::new(
+                house, side, None, true, 0, 10,
+            ));
+        house
+    });
+    (s, houses)
+}
+
+/// The frame's deferred destructors, with the scene's own rules.
+fn release_dead(s: &mut SlaveScene) {
+    s.scene.sim.process_pending_delete_with(
+        &s.scene.rules,
+        &mut crate::sim::world::FrameEffects::default(),
+        1,
+        true,
+    );
+}
+
+fn slave_owners(s: &SlaveScene) -> Vec<crate::sim::intern::InternedId> {
+    [0, 1]
+        .map(|index| {
+            let slave = s
+                .scene
+                .sim
+                .substrate
+                .entities
+                .get(s.slaves[&index])
+                .unwrap();
+            assert_eq!(slave.seldom.slave.owner(), None, "slave {index} is free");
+            slave.owner()
+        })
+        .to_vec()
+}
+
+/// A Lightning Storm's bolts name the storm's house and no attacker
+/// (`0x0053A5BD..0x0053A5D0`). Natively the death arm drops that house
+/// (`0x0070205C`) and the slaves of the refinery it destroys turn neutral;
+/// with the fix they join the storm's owner.
+#[test]
+fn a_lightning_storm_frees_a_refinerys_slaves_to_its_owner_with_the_fix() {
+    use crate::sim::superweapon::lightning_storm::{LightningStorm, ground_strike};
+    for fixed in [false, true] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        s.scene.rules.general.lightning_damage = 100_000;
+        s.scene.rules.general.lightning_warhead = "KILLWH".into();
+        s.scene.sim.lightning_storm = LightningStorm::raging_for_test(russians, (12, 12));
+        for _ in 0..10 {
+            if s.scene.sim.substrate.slave_managers.get(s.master).is_none() {
+                break;
+            }
+            let _ = ground_strike(
+                &mut s.scene.sim,
+                &s.scene.rules,
+                0,
+                Some(registry()),
+                [12 * 256 + 128, 12 * 256 + 128, 0],
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}");
+    }
+}
+
+/// A Psychic Dominator's strike has no attacker either and names the
+/// Lightning Storm's house (`0x0053B150`), so natively the slaves of the
+/// refinery it destroys turn neutral whether or not a storm rages. With the
+/// fix the strike names the Dominator's owner and they join it, not the owner
+/// of a storm raging elsewhere.
+#[test]
+fn a_dominator_frees_a_refinerys_slaves_to_its_owner_with_the_fix() {
+    use crate::sim::superweapon::lightning_storm::LightningStorm;
+    use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
+    for (fixed, storm) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        s.scene.rules.general.dominator_damage = 100_000;
+        s.scene.rules.general.dominator_warhead = "KILLWH".into();
+        s.scene.rules.general.dominator_capture_range = 0;
+        // Off every frame the scene reaches, so the storm drops no bolt.
+        s.scene.rules.general.lightning_hit_delay = 100_000;
+        s.scene.rules.general.lightning_scatter_delay = 100_000;
+        let americans = s.scene.sim.interner.intern("Americans");
+        for _ in 0..10 {
+            if s.scene.sim.substrate.slave_managers.get(s.master).is_none() {
+                break;
+            }
+            if storm {
+                s.scene.sim.lightning_storm = LightningStorm::raging_for_test(americans, (26, 26));
+            }
+            // Status 2 strikes in the next frame: a missing anim has finished.
+            s.scene.sim.psychic_dominator =
+                PsychicDominatorState::for_test(2, (12, 12), Some(russians), None);
+            frame(&mut s);
+        }
+        assert!(s.scene.sim.substrate.slave_managers.get(s.master).is_none());
+        assert_eq!(s.scene.sim.lightning_storm.first_owner().is_some(), storm);
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}, storm {storm}");
+    }
+}
+
+/// With an attacker its own house takes the slaves, whatever house the hit
+/// names; with neither they turn neutral in the fixed game too.
+#[test]
+fn the_fix_credits_a_house_only_for_a_hit_without_an_attacker() {
+    for fixed in [false, true] {
+        for attacked in [false, true] {
+            let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+            let killer = attacked.then(|| {
+                s.scene
+                    .sim
+                    .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+                    .expect("killer")
+            });
+            let master = s.master;
+            kill(&mut s, master, killer);
+            let heir = if attacked { russians } else { neutral };
+            assert_eq!(
+                slave_owners(&s),
+                [heir; 2],
+                "fixed {fixed}, attacked {attacked}"
+            );
+        }
+    }
+}
+
+/// A vehicle a Magnetron drops on a cell headed by infantry removes the whole
+/// cell without damage (`0x0054CD55..0x0054CD6E`), a deployed Slave Miner
+/// included. With the fix the slaves outside go to whom the game credits:
+/// the Magnetron, else the house recorded with the drop, else the vehicle.
+/// The slave inside dies as that object's kill; a house alone gets none for
+/// it, as natively.
+#[test]
+fn a_dropped_vehicle_frees_the_slaves_of_the_refinery_it_crushes_with_the_fix() {
+    for (fixed, credit) in [
+        (false, "magnetron"),
+        (true, "magnetron"),
+        (true, "house"),
+        (true, "vehicle"),
+    ] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "refinery");
+        let sim = &mut s.scene.sim;
+        let magnetron = sim
+            .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+            .expect("magnetron");
+        let vehicle_owner = if credit == "vehicle" {
+            "Russians"
+        } else {
+            "Americans"
+        };
+        let vehicle = sim
+            .spawn_object("MTNK", vehicle_owner, 12, 20, 0, &s.scene.rules)
+            .expect("vehicle");
+        let passer_by = sim
+            .spawn_object("SLAV", "Americans", 14, 20, 0, &s.scene.rules)
+            .expect("infantry");
+        // The infantryman heads the refinery cell's list; the vehicle is in
+        // the air over it.
+        sim.remove_entity_occupancy(vehicle);
+        sim.remove_entity_occupancy(passer_by);
+        for id in [vehicle, passer_by] {
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .unwrap()
+                .position
+                .put_location(crate::sim::components::DriveCoord::cell(12, 12, 0));
+        }
+        sim.add_entity_occupancy(passer_by);
+        let drop = &mut sim
+            .substrate
+            .entities
+            .get_mut(vehicle)
+            .unwrap()
+            .seldom
+            .drop_credit;
+        match credit {
+            "magnetron" => drop.set_manipulated_by_for_test(Some(magnetron)),
+            "house" => drop.set_warped_by_house_for_test(Some(russians)),
+            _ => {}
+        }
+        s.scene.sim.dropped_impact(
+            vehicle,
+            &s.scene.rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        release_dead(&mut s);
+        assert!(s.scene.sim.substrate.slave_managers.get(s.master).is_none());
+        let heir = if fixed { russians } else { neutral };
+        assert_eq!(slave_owners(&s), [heir; 2], "fixed {fixed}, {credit}");
+        // The infantryman, the two slaves taken over (`0x0070164D`) and the
+        // one inside.
+        let kills = match (fixed, credit) {
+            (false, _) => 1,
+            (true, "house") => 3,
+            (true, _) => 4,
+        };
+        assert_eq!(
+            s.scene.sim.houses[&russians].stats().units_killed(),
+            kills,
+            "fixed {fixed}, {credit}"
+        );
+    }
+}
+
+/// A Slave Miner a Magnetron drops is removed after its fall's two bullets
+/// without further damage (`0x00746381`; this scene has no `DeathWeapon=`, so
+/// they leave it standing). With the fix its slaves outside go to the
+/// Magnetron's house; a drop nobody is credited with leaves them neutral.
+#[test]
+fn a_dropped_slave_miner_frees_its_slaves_to_the_magnetron_with_the_fix() {
+    for (fixed, credited) in [(false, true), (true, true), (true, false)] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(fixed, "unit");
+        let magnetron = s
+            .scene
+            .sim
+            .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+            .expect("magnetron");
+        let master = s.master;
+        let miner = s.scene.sim.substrate.entities.get_mut(master).unwrap();
+        miner.lift_mut().set_swap_active_for_test(true);
+        miner
+            .seldom
+            .drop_credit
+            .set_manipulated_by_for_test(credited.then_some(magnetron));
+        s.scene.sim.jumpjet_crash_impact(
+            master,
+            &s.scene.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        release_dead(&mut s);
+        assert!(s.scene.sim.substrate.slave_managers.get(master).is_none());
+        let heir = if fixed && credited { russians } else { neutral };
+        assert_eq!(
+            slave_owners(&s),
+            [heir; 2],
+            "fixed {fixed}, credited {credited}"
+        );
+    }
+}

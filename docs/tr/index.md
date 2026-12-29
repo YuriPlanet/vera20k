@@ -61,7 +61,7 @@ Normal oyun, tanılama amaçlı tekrar kaydı için tüm durumun hash'ini 15 kar
 - [Film altyazıları](../en/movie-subtitles.md): düzeltilen CJK glif kırpılması, `[VERA] MovieSubtitleOutline=` seçeneği ve çevrimdışı `subtitle-preview` işleyicisi.
 - [Renk görüşü filtresi](../en/color-vision-config.md): tüm görünüm alanını daltonize eden `[VERA] ColorVisionMode=` istemci seçeneği.
 - [Geniş ekran resimleri](../en/widescreen.md): bir modun ya da oyuncunun `[VERA] WideMainMenu=` menüleri, puan sayfaları ve yükleme ekranları için kendi resimleri.
-- [HD görseller](../en/hd-art.md): `[VERA] HdArt=` anahtarı, tekerlekle yakınlaştırılan savaş alanının üzerinde yapay zekâyla büyütülmüş görseller ve HD yan panel (Page Up değiştirir).
+- [HD görseller](../en/hd-art.md): `[VERA] HdArtWithPack=` anahtarı, tekerlekle yakınlaştırılan savaş alanının üzerinde yapay zekâyla büyütülmüş görseller ve HD yan panel (Page Up değiştirir).
 - [Opus sesleri ve müziği](../en/opus-audio.md): bir ses, müzik parçası ya da alay yerine `<name>.opus` dosyası çalınır.
 - [Oyun sonu ekranları](../en/ini-end-game-screens.md): sonuç kartı, teması ve puan ekranının kendi görselleri.
 - [Feribot emri](../en/ferry.md): J'ye basıp bir bırakma noktasına tıklayın; taşıyıcı birimleri oraya götürsün ve daha fazlası için geri dönsün.

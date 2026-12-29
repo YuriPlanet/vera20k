@@ -290,12 +290,8 @@ impl Simulation {
         false
     }
 
-    /// Firestorm 2.0 UnitClass::AI 0x64dfa3..0x64e122, after Foot AI: a unit
-    /// sinking through ice moves three leptons along its body facing's
-    /// eighth (table 0x80f818, whose north-west row is zero) and nine down
-    /// through Set_Coord (vt+0x188). Below -400 leptons (Height_AGL,
-    /// vt+0x19C) it records a kill with no attacker (vt+0xD0) and is deleted
-    /// (vt+0xE4). No draw, wake or sound.
+    /// A vehicle sinking through ice drifts along its facing. Once it sinks
+    /// more than 400 leptons below the surface, the kill has no attacker.
     fn tick_ice_sinking(
         &mut self,
         id: u64,
@@ -316,17 +312,27 @@ impl Simulation {
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
+        let frame = self.session.binary_frame();
         let facing = self
             .substrate
             .entities
-            .body_facing_current(id, self.session.binary_frame())
+            .body_facing_current(id, frame)
             .unwrap_or(0);
         let (dx, dy) = DRIFT[super::ice::facing_eighth(facing)];
         let on_bridge = status.on_bridge();
         let mut coord = position_world_coord(&entity.position);
-        coord.x = coord.x.wrapping_add(3 * dx);
-        coord.y = coord.y.wrapping_add(3 * dy);
-        coord.z = coord.z.wrapping_sub(9);
+        let terrain = self.map.resolved_terrain.as_ref();
+        let (drift, drop) = if terrain.is_some_and(|grid| grid.uses_bundled_ice()) {
+            // Spread two normal steps (6 forward, 18 down) over five
+            // frames so the hull sinks smoothly along the same path.
+            const STEPS: [(i32, i32); 5] = [(1, 4), (1, 3), (2, 4), (1, 3), (1, 4)];
+            STEPS[frame as usize % STEPS.len()]
+        } else {
+            (3, 9)
+        };
+        coord.x = coord.x.wrapping_add(drift * dx);
+        coord.y = coord.y.wrapping_add(drift * dy);
+        coord.z = coord.z.wrapping_sub(drop);
         self.foot_set_location_marked(id, coord, rules, registry);
         let floor = ground_surface_z_at(
             [coord.x, coord.y],

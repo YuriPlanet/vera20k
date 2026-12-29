@@ -11,6 +11,7 @@ use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
 use crate::sim::house_state::HouseState;
 use crate::sim::passenger::PassengerRole;
 use crate::sim::rng::SimRng;
+use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
 use crate::sim::trigger_runtime::classify_map_triggers;
 use crate::sim::trigger_runtime::initialize_trigger_definitions;
@@ -860,6 +861,7 @@ fn signed_country_crew_type_and_rng_match_original() {
                 &mut sim.scenario_rng,
                 &rules,
                 row["country_side"].as_i64().unwrap() as i32,
+                row["country_side"].as_i64().unwrap() as i32,
                 row["armed"].as_bool().unwrap()
             )
             .as_deref(),
@@ -1506,5 +1508,111 @@ fn an_off_floor_crewman_is_refused_by_a_vehicle_on_the_plane_he_would_enter() {
             constructor_only.state(),
             "{context}"
         );
+    }
+}
+
+/// Neutral, Special and Other of one Country side, that side third or, with
+/// `Yuri` before it, fourth as in retail.
+fn special_houses(ares: bool, fourth: bool, mode: ScenarioGameMode) -> (Simulation, RuleSet) {
+    let _ares = crate::rules::ares_switch::read_ares_way(ares);
+    let ini = format!(
+        "{}\n[Countries]\n0=Americans\n1=Russians\n2=Neutral\n3=Special\n4=Other\n\
+         [Sides]\nAllied=Americans\nSoviet=Russians\n{}Civilian=Neutral,Special,Other\n",
+        RULES.replace("CrewEscape=50%", "CrewEscape=100%"),
+        if fourth { "Yuri=Nobody\n" } else { "" }
+    );
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(&ini),
+        &IniFile::from_str(ART),
+    )
+    .unwrap();
+    let mut sim = Simulation::with_seed(31);
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.session.set_game_mode(mode);
+    crate::sim::scenario_bootstrap::populate_special_houses(&mut sim, &Default::default(), &rules);
+    let other = sim.interner.intern("Other");
+    let side = if fourth { 3 } else { 2 };
+    sim.houses
+        .register(HouseState::new(other, side, Some(other), false, 0, 10));
+    for owner in ["Neutral", "Special", "Other"] {
+        let id = sim.interner.get(owner).unwrap();
+        assert_eq!(
+            sim.houses[&id].side_index(),
+            side,
+            "{owner}'s Country side is kept for its other readers"
+        );
+    }
+    (sim, rules)
+}
+
+/// A skirmish's Neutral and Special keep the House constructor's side
+/// (`0x004F6455..0x004F648A`): none when their Country's is past the third, as
+/// in retail, and none at all with Ares (hook 0x4F645F). Without one, their
+/// vehicles carry a Technician and their buildings nobody. Any other House of
+/// that Country's side, and a campaign's two, keep the side's own crew.
+#[test]
+fn neutral_houses_have_no_side_crew() {
+    use ScenarioGameMode::{Campaign, Skirmish};
+    for (ares, fourth, mode, special_side) in [
+        (false, false, Skirmish, true),
+        (true, false, Skirmish, false),
+        (false, true, Skirmish, false),
+        (true, true, Skirmish, false),
+        (true, false, Campaign, true),
+    ] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        for (owner, has_side) in [
+            ("Neutral", special_side),
+            ("Special", special_side),
+            ("Other", true),
+        ] {
+            let context = format!("{owner}, fourth side {fourth}, Ares {ares}, {mode:?}");
+            let (mut sim, rules) = special_houses(ares, fourth, mode);
+            let yard = spawn(&mut sim, &rules, "GACNST", owner, 10, 10);
+            let survivors = sim.building_survivor_count(&rules, yard);
+            assert_eq!(survivors > 0, has_side, "building: {context}");
+            let (mut sim, rules) = special_houses(ares, fourth, mode);
+            crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+            let unit = spawn(&mut sim, &rules, "AMCV", owner, 10, 10);
+            let before = sim.substrate.entities.keys_sorted();
+            kill(&mut sim, &rules, unit, ORDINARY);
+            let crew: Vec<_> = new_ids(&sim, &before)
+                .into_iter()
+                .map(|id| type_name(&sim, id))
+                .collect();
+            let expected = match (has_side, fourth) {
+                (false, _) => "CTECH",
+                (true, false) => "INIT",
+                (true, true) => "E1",
+            };
+            assert_eq!(crew, [expected], "vehicle: {context}");
+        }
+    }
+}
+
+/// `0x00707D81..0x00707D8B` asks the Country's side, not the House's: Neutral's
+/// armed object still takes the 15% draw every armed object of a Country with
+/// a side takes, though either answer is a Technician.
+#[test]
+fn a_neutral_armed_object_still_draws_the_technician_roll() {
+    let (sim, rules) = special_houses(false, true, ScenarioGameMode::Skirmish);
+    for (owner, side) in [("Neutral", -1), ("Special", -1), ("Other", 3)] {
+        let house = &sim.houses[&sim.interner.get(owner).unwrap()];
+        assert_eq!(crew_side(&sim.session, &sim.interner, &rules, house), side);
+        for armed in [false, true] {
+            let mut rng = SimRng::new(31);
+            let before = rng.native_state_hex();
+            let crew = techno_crew_type(
+                &mut rng,
+                &rules,
+                side,
+                country_side(&sim.interner, &rules, house),
+                armed,
+            );
+            if side == -1 {
+                assert_eq!(crew.as_deref(), Some("CTECH"));
+            }
+            assert_eq!(rng.native_state_hex() != before, armed, "{owner}");
+        }
     }
 }

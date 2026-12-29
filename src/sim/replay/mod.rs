@@ -84,6 +84,31 @@ mod tests {
     use crate::sim::world::Simulation;
 
     #[test]
+    fn diagnostic_replay_metadata_is_optional_and_round_trips() {
+        let mut log = ReplayLog::new(ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 45,
+            seed: 7,
+            map_name: "Test.map".to_owned(),
+            rules_hash: 17,
+        });
+        let old = serde_json::to_vec(&log).unwrap();
+        assert!(!String::from_utf8_lossy(&old).contains("metadata"));
+        assert_eq!(ReplayLog::decode_json(&old).unwrap().metadata, None);
+        for commit in [None, Some("abc123".to_owned())] {
+            log.metadata = Some(ReplayMetadata {
+                game_version: "0.5.4".to_owned(),
+                vera20k_commit: commit,
+            });
+            let bytes = serde_json::to_vec(&log).unwrap();
+            let decoded = ReplayLog::decode_json(&bytes).unwrap();
+            assert_eq!(decoded.metadata, log.metadata);
+            assert_eq!(decoded.header.rules_hash, 17);
+        }
+    }
+
+    #[test]
     fn obsolete_diagnostic_replay_versions_are_rejected_before_startup_decode() {
         // Version 6 predates the per-building superweapon launch (0x35).
         let old_log = br#"{"header":{"version":6},"startup":{"version":6},"ticks":[]}"#;

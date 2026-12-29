@@ -288,6 +288,33 @@ pub(super) fn prepare_geometry(
 }
 
 impl Geometry {
+    /// Keep the same fixed-point sampling grid across an animation. Crop
+    /// origins move by whole pixels. Shifting the stores before the pixel
+    /// and depth tests also preserves the low bits used at close zoom.
+    fn align_to(&mut self, base: &Self, index: usize) {
+        let (Some(anchor), Some(reference)) = (self.sections.get(index), base.sections.get(index))
+        else {
+            return;
+        };
+        let shift: [u16; 2] = std::array::from_fn(|axis| {
+            let to_screen = |rect: [i32; 6]| i64::from(rect[axis]) - i64::from(rect[axis + 2]);
+            let pixels = to_screen(base.rect) - to_screen(self.rect);
+            reference.params.origin_xy[axis]
+                .wrapping_add((pixels as u16) << 8)
+                .wrapping_sub(anchor.params.origin_xy[axis])
+        });
+        let dz = reference
+            .params
+            .origin_z
+            .wrapping_sub(anchor.params.origin_z);
+        for section in &mut self.sections {
+            for (origin, delta) in section.params.origin_xy.iter_mut().zip(shift) {
+                *origin = origin.wrapping_add(delta);
+            }
+            section.params.origin_z = section.params.origin_z.wrapping_add(dz);
+        }
+    }
+
     /// The order 754510 rasterizes the sorted list in: from the last section
     /// under UseBuffer (`0x007545F3`), from the first otherwise.
     pub fn raster_order(&self) -> impl Iterator<Item = usize> + '_ {
@@ -561,7 +588,7 @@ fn prepare_lit(
     }
     let draw_matrix =
         super::voxel_params_draw_rotation(params, super::voxel_facing_step(params.facing));
-    let geometry = prepare_geometry(
+    let mut geometry = prepare_geometry(
         vxl,
         hva,
         params.frame,
@@ -569,6 +596,13 @@ fn prepare_lit(
         params.use_buffer,
         params.section,
     )?;
+    if let Some(index) = params.anchor_section
+        && params.section.is_none()
+        && params.frame != 0
+        && let Some(base) = prepare_geometry(vxl, hva, 0, draw_matrix, params.use_buffer, None)
+    {
+        geometry.align_to(&base, index);
+    }
     // 706ED0 calls 753D00 once for the VXL, before submitting its sections;
     // VoxelAnimClass::DrawIt calls 753C80 instead (749DA3). Either reads the
     // normal mode from limb zero, not switched for every limb.
@@ -1056,6 +1090,64 @@ impl PreparedDraw {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn nighthawk_rotors_leave_fuselage_stores_fixed_in_all_facings() {
+        use super::super::{UNIT_FACING_STEP, VOXEL_FACING_STEPS, VplFile, VxlRenderParams};
+        let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        let vxl = VxlFile::from_bytes(assets.get_ref("SHAD.VXL").unwrap()).unwrap();
+        let hva = HvaFile::from_bytes(assets.get_ref("SHAD.HVA").unwrap()).unwrap();
+        let vpl = VplFile::from_bytes(assets.get_ref("VOXELS.VPL").unwrap()).unwrap();
+        for use_buffer in [false, true] {
+            for step in 0..VOXEL_FACING_STEPS as u8 {
+                // Keep the whole model's crop and lighting. Compare writes
+                // before the blades can cover any part of the fuselage.
+                let draw = |frame, anchor_section| {
+                    let params = VxlRenderParams {
+                        frame,
+                        facing: step * UNIT_FACING_STEP,
+                        use_buffer,
+                        anchor_section,
+                        ..Default::default()
+                    };
+                    let (g, pages) = prepare_lit(&vxl, Some(&hva), &params).unwrap();
+                    let [left, top, x, y, ..] = g.rect;
+                    assert!(crop_fits(g.rect));
+                    let mut sections = [vec![], vec![], vec![]];
+                    for section in &g.sections {
+                        let i = section.limb_index;
+                        paint_section(
+                            &vxl.limbs[i],
+                            section,
+                            &pages,
+                            Some(&vpl),
+                            use_buffer,
+                            &mut |w, z| {
+                                assert!(crop_index(g.rect, w.address).is_some());
+                                if use_buffer {
+                                    assert!(crop_index(g.rect, w.address + 1).is_some());
+                                }
+                                let sx = left + i32::from(w.address & 255) - x;
+                                let sy = top + i32::from(w.address >> 8) - y;
+                                sections[i].push((sx, sy, w.half, w.color, w.depth.to_bits(), z));
+                            },
+                        )
+                        .unwrap();
+                    }
+                    sections
+                };
+                let base = draw(0, None);
+                let next = draw(1, Some(2));
+                assert!(!base[2].is_empty());
+                assert!(base[2] == next[2], "fuselage {step}, buffered {use_buffer}");
+                for rotor in 0..2 {
+                    assert!(base[rotor] != next[rotor], "rotor {rotor} at {step}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn cropped_paint_matches_full_surface_at_edges_and_after_erases() {

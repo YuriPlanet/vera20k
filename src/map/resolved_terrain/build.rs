@@ -1372,16 +1372,24 @@ pub(super) fn load_native_tmp_draw_heights(
         return LookupMap::default();
     };
     let mut heights = LookupMap::default();
+    let mut missing_names = 0usize;
+    let mut missing_assets = 0usize;
+    let mut invalid_headers = 0usize;
+    let mut first_missing: Option<String> = None;
+    let mut first_invalid: Option<String> = None;
     for id in 0..theater.lookup.len() {
         let Ok(id) = u16::try_from(id) else {
             break;
         };
         let Some(name) = theater.lookup.filename(i32::from(id)) else {
-            log::warn!("TMP draw dimensions unavailable: tile {id} has no registered filename");
+            missing_names += 1;
             continue;
         };
         let Some(bytes) = assets.get(name) else {
-            log::warn!("TMP draw dimensions unavailable: tile {id} asset {name} is missing");
+            missing_assets += 1;
+            if first_missing.is_none() {
+                first_missing = Some(format!("{id}:{name}"));
+            }
             continue;
         };
         match TmpFile::pristine_header_fields_from_bytes(&bytes) {
@@ -1394,7 +1402,36 @@ pub(super) fn load_native_tmp_draw_heights(
                     },
                 );
             }
-            Err(error) => log::warn!("TMP draw dimensions unavailable for {name}: {error}"),
+            Err(error) => {
+                invalid_headers += 1;
+                if first_invalid.is_none() {
+                    first_invalid = Some(format!("{name}: {error}"));
+                }
+            }
+        }
+    }
+    if missing_names + missing_assets + invalid_headers > 0 {
+        // Repeated map loads must not repeat one warning per tile.
+        static WARN_LIMIT: crate::util::logging::RateLimited =
+            crate::util::logging::RateLimited::new(60_000);
+        if let Some(suppressed) = WARN_LIMIT.check(crate::util::observability::monotonic_millis()) {
+            let mut detail = Vec::new();
+            if missing_names > 0 {
+                detail.push(format!("{missing_names} without filename"));
+            }
+            if missing_assets > 0 {
+                detail.push(format!("{missing_assets} missing assets"));
+            }
+            if invalid_headers > 0 {
+                detail.push(format!("{invalid_headers} invalid headers"));
+            }
+            let example = first_invalid
+                .or(first_missing)
+                .map_or_else(String::new, |example| format!(" (first: {example})"));
+            log::warn!(
+                "TMP draw dimensions unavailable: {}{example}; {suppressed} similar report(s) suppressed",
+                detail.join(", "),
+            );
         }
     }
     heights
@@ -1557,11 +1594,19 @@ pub(super) fn merge_tmp_file_metadata(
     let relative_extra_y = tile.map_or(0, |tile| tile.relative_extra_y);
     match height_in_pixels_from_tmp(tmp.tile_height, relative_extra_y) {
         Some(height_in_pixels) => metadata.height_in_pixels = height_in_pixels,
-        None => log::warn!(
-            "ResolvedTerrain: TMP effective height overflow (header {}, relative extra-Y {})",
-            tmp.tile_height,
-            relative_extra_y,
-        ),
+        None => {
+            static WARN_LIMIT: crate::util::logging::RateLimited =
+                crate::util::logging::RateLimited::new(60_000);
+            if let Some(suppressed) =
+                WARN_LIMIT.check(crate::util::observability::monotonic_millis())
+            {
+                log::warn!(
+                    "ResolvedTerrain: TMP effective height overflow (header {}, relative extra-Y {}; {suppressed} similar report(s) suppressed)",
+                    tmp.tile_height,
+                    relative_extra_y,
+                );
+            }
+        }
     }
     let Some(tile) = tile else {
         mark_invalid_subtile_metadata(metadata, terrain_rules);

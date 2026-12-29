@@ -353,7 +353,16 @@ pub(crate) fn should_retaliate(
     // `0x00708880`: the owner's one-way alliance with the source's house;
     // `0x00708899`: the source is disguised to the owner (vt+0xC8).
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
-    if allied || source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner) {
+    if allied
+        || (source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner)
+            && !crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                house,
+                human,
+                source,
+                source_type,
+                session.binary_frame(),
+            ))
+    {
         return false;
     }
     // Every weapon read below goes through GetWeapon (vt+0x3F8), which for an

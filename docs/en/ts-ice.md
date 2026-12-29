@@ -19,14 +19,29 @@ in `VERA20k/Maps`. On macOS and Linux, the game copies it from the app into
 the profile's `Maps` folder on first launch. You can edit the file or remove it.
 Select the map in Skirmish to play with the ice crossings. The map enables them automatically.
 
-In Skirmish, open **Choose Map → Commander’s Choice** and select **Ice Crossings**.
-**Arctic Circle - Ice Crossings** keeps the original eight starts, bridges and
-resources. Ice covers the central lake and adds four crossings. Heavy ships
-can cut channels and tanks risk falling through as the ice refreezes.
+In Skirmish, open **Choose Map → Commander’s Choice**. Both Arctic Circle
+variants keep the original eight starts, bridges and resources.
+
+- **Ice Crossings** freezes the central lake and adds four crossings.
+- **Split Ice** leaves open water between two routes across the central lake.
+  Wider ice covers the east and west bays. The narrow northern and southern
+  crossings can each be cut with a well-placed Crazy Ivan charge.
 
 With the original Yuri's Revenge Arctic Circle installed, VERA creates
-`8_Arctic_Circle_Ice_Crossings.yrm` once in your profile's `Maps` folder.
-The original stays available. You can edit or delete the variant.
+`8_Arctic_Circle_Ice_Crossings.yrm` and `8_Arctic_Circle_Split_Ice.yrm` once
+in your profile's `Maps` folder. The original stays available. You can edit
+or delete either variant independently.
+
+Heavy ships can cut channels and tanks risk falling through as the ice
+refreezes. On maps using VERA's bundled ice, a sinking vehicle loses control
+immediately and takes about two and a half times as long to go under as it
+does on a mod's ice. It drifts more slowly along the same path.
+
+On maps with VERA ice, select **Crazy Ivan**, hold **Ctrl** and use the attack
+button on an empty ice tile. When the red charge appears, move Ivan clear.
+His usual fuse gives you time to leave. The blast can open up to 29 connected
+ice tiles within three cells of the charge. Units on that ice can sink. If
+the ice under the charge breaks first, the charge is lost.
 
 ## Use the bundled ice in a map
 

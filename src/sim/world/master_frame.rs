@@ -473,6 +473,7 @@ impl Simulation {
             {
                 self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
+            crate::util::observability::sim_progress();
             if self.trigger_movie_waiting() {
                 let resume = TriggerMovieResume::Logic {
                     step: logic_step,
@@ -490,6 +491,7 @@ impl Simulation {
             }
         }
         let tail_result = self.run_late_region(inputs, &mut frame, None)?;
+        crate::util::observability::sim_progress();
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);
         }
@@ -708,6 +710,10 @@ impl Simulation {
                 // object pass; a limboed Ares initial payload is absent from
                 // the live walk, so this sweep is its only AutoDeath visit.
                 self.update_auto_death_objects_in_limbo(rules, effects);
+                if !self.map.ice_charges.is_empty() {
+                    frame.bridge_state_changed |=
+                        self.tick_ice_charges(rules, overlay_registry, effects);
+                }
                 Self::bomb_list_update(
                     &self.interner,
                     &mut self.substrate,

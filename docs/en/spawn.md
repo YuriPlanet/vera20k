@@ -518,9 +518,11 @@ It cannot go with a watch ticket.
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
 without acting, or refuses it). If the lobby has lost the session's event history, the game stops
-using the session and leaves it to the launcher instead of logging it out. Its `finish` also says
-whether every opponent had left (`opponents_left`), for a launcher's own game service; the lobby
-refuses that field, and the game then finishes again without it.
+using the session and leaves it to the launcher instead of logging it out. With `Room`, its `finish`
+carries the [`network_quality`](lobby-protocol.md) report of a match that was played, the one in
+`spawn_result.json`. Without it, for a launcher's own game service, `finish` says instead whether
+every opponent had left (`opponents_left`); a service that refuses that field gets the same `finish`
+again without it.
 
 Probe the room to learn what the game will report to it:
 

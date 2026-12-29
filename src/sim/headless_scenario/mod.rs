@@ -633,6 +633,7 @@ pub fn record_authored_match(
         rules_hash: scene.runtime.resources.rules.simulation_config_hash(),
         pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
     });
+    log.metadata = Some(crate::sim::replay::ReplayMetadata::current());
     log.startup = Some(Box::new(crate::sim::replay::ReplayStartup::capture(
         &scene.runtime,
         launch,
