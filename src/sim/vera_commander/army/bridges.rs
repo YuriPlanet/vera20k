@@ -481,7 +481,11 @@ fn cease_fire(state: &mut ArmyState, orders: &mut Orders<'_>, units: &[&Own], ke
 /// Apply the same safety and retry policy before buying the engineer and
 /// when assigning the repair. The caller checks reach from the actual origin.
 pub(crate) fn usable_hut(
-    view: &View, state: &ArmyState, tuning: &BrainTuning, id: u64, cell: (u16, u16),
+    view: &View,
+    state: &ArmyState,
+    tuning: &BrainTuning,
+    id: u64,
+    cell: (u16, u16),
 ) -> bool {
     let cut_off = state.land_reach == Some(false);
     (cut_off || tuning.mend_bridges && !blew(state, cell))

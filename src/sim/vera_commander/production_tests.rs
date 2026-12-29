@@ -837,12 +837,7 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
     }
     let profiles = Profiles::new(sim.interner(), &rules);
     let request = |sim: &Simulation| {
-        let mut view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
-        for unit in &mut view.own {
-            if unit.kind == Kind::Engineer {
-                unit.docked = true;
-            }
-        }
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
         let factories = Factories::of(&view, &profiles, &rules, sim);
         let roster = PlayerBuildRoster::of(sim, &rules, owner);
         let mut situation = Situation {
@@ -890,12 +885,33 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
         Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
     );
     let mut emerging = sim.clone();
-    emerging.spawn_object("MECH", "Russians", 6, 9, 0, &rules).unwrap();
+    let unit = emerging
+        .spawn_object("MECH", "Russians", 6, 9, 0, &rules)
+        .unwrap();
+    let producer = View::read(&emerging, &rules, &profiles, owner, false, false)
+        .unwrap()
+        .own
+        .iter()
+        .find(|u| u.type_id == sim.interner().get("GAPILE").unwrap())
+        .unwrap()
+        .id;
+    emerging
+        .entity_mut_for_test(unit)
+        .unwrap()
+        .set_tether_for_test(Some(producer));
     assert!(!request(&emerging).0.wants_engineer);
     let passenger = sim.interner().get("ALT").unwrap();
-    assert!(sim.production_mut_for_test().factories_mut().test_enqueue_kernel(
-        owner, crate::sim::production::ProductionCategory::Infantry, passenger, 1, 500
-    ));
+    assert!(
+        sim.production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(
+                owner,
+                crate::sim::production::ProductionCategory::Infantry,
+                passenger,
+                1,
+                500
+            )
+    );
     assert!(!request(&sim).0.wants_engineer);
 }
 
@@ -1335,4 +1351,73 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         "RelativeDamage=yes\nRelativeDamage.Infantry=100",
         true
     ));
+}
+
+#[test]
+fn unit_supply_counts_the_queue_and_factory_exit_but_not_an_occupied_vehicle() {
+    use super::super::supply;
+    use crate::sim::production::ProductionCategory;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let factory = sim
+        .spawn_object("GAWEAP", "Russians", 8, 7, 0, &rules)
+        .unwrap();
+    let bay = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("GOOD", "Russians", 9, 10, 0, &rules)
+        .unwrap();
+    let tank_type = sim.interner().get("GOOD").unwrap();
+    let other = sim.interner().get("CHEAP").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let count = |sim: &Simulation| {
+        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let total = supply::supplied(sim, &view, &profiles, |_| true)
+            .filter(|&id| id == tank_type)
+            .count();
+        let leaving = supply::leaving(sim, &view, &profiles, view.unit(tank).unwrap());
+        (total, leaving)
+    };
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(factory));
+    assert_eq!(count(&sim), (1, true));
+    let queues = sim.production_mut_for_test().factories_mut();
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, other, 1, 500);
+    queues.test_enqueue_kernel(owner, ProductionCategory::Vehicle, tank_type, 2, 600);
+    assert_eq!(count(&sim), (2, true));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(Some(bay));
+    assert_eq!(count(&sim), (1, false));
+    sim.entity_mut_for_test(tank)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert_eq!(count(&sim), (2, false));
+}
+
+#[test]
+fn a_ship_at_a_repair_berth_is_not_a_new_recruit() {
+    use super::super::supply;
+    let (rules, mut sim, owner) = arena_with(12000, "");
+    let yard = sim
+        .spawn_object("GAYARD", "Russians", 13, 7, 0, &rules)
+        .unwrap();
+    let ship = sim
+        .spawn_object("BOAT", "Russians", 13, 11, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    for contact in [None, Some(yard), None] {
+        sim.entity_mut_for_test(ship)
+            .unwrap()
+            .set_tether_for_test(contact);
+        let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+        let u = view.unit(ship).unwrap();
+        assert!(!supply::leaving(&sim, &view, &profiles, u));
+        assert_eq!(
+            supply::for_demand(&sim, &view, &profiles, u),
+            contact.is_none()
+        );
+    }
 }

@@ -39,6 +39,7 @@ mod power_margin;
 mod national;
 mod production;
 mod route;
+mod supply;
 mod team;
 mod view;
 
@@ -929,19 +930,6 @@ fn think_and_route(
     groups
 }
 
-/// A completed recruit may take the last free slot before the next
-/// commander update. Count both the current order and the sidebar queue.
-fn engineer_orders<'a>(
-    sim: &'a Simulation, owner: InternedId, profiles: &'a model::Profiles,
-) -> impl Iterator<Item = InternedId> + 'a {
-    sim.production().factories().holders_insertion_ordered()
-        .filter(move |(_, f)| f.owner() == owner
-            && f.category() == crate::sim::production::ProductionCategory::Infantry)
-        .flat_map(|(_, f)| f.object().map(|u| u.type_id).into_iter()
-            .chain(f.queue().iter().map(|u| u.type_id)))
-        .filter(move |&id| profiles.get(id).is_some_and(|p| p.kind == model::Kind::Engineer))
-}
-
 fn covers_tech(trip: Option<u64>, tech: &[(u64, (u16, u16))]) -> bool {
     trip.is_none_or(|goal| tech.iter().any(|&(id, _)| id == goal))
 }
@@ -1268,13 +1256,17 @@ fn think_with_cache(
                 has_engineer = true;
                 if !object.in_team {
                     engineers += 1;
-                    if !state.army.boarding.contains_key(&object.id)
+                    if (!tuning.next_gen || supply::for_demand(sim, &view, profiles, object))
+                        && !state.army.boarding.contains_key(&object.id)
                         && state.army.tech_ride.is_none_or(|r| r.engineer != object.id)
                     {
                         free_engineers += 1;
-                        if !tuning.next_gen || covers_tech(
-                            state.army.hut_trips.get(&object.id).map(|trip| trip.hut), &view.tech,
-                        ) {
+                        if !tuning.next_gen
+                            || covers_tech(
+                                state.army.hut_trips.get(&object.id).map(|trip| trip.hut),
+                                &view.tech,
+                            )
+                        {
                             covering_tech += 1;
                         }
                     }
@@ -1328,7 +1320,13 @@ fn think_with_cache(
             })
     };
     let pending_engineers = if tuning.next_gen {
-        engineer_orders(sim, owner, profiles).count()
+        supply::pending(sim, &view)
+            .filter(|&id| {
+                profiles
+                    .get(id)
+                    .is_some_and(|p| p.kind == model::Kind::Engineer)
+            })
+            .count()
     } else {
         0
     };
@@ -1344,7 +1342,8 @@ fn think_with_cache(
             .count();
         covering_tech + pending_engineers < nearby_tech.min(2)
     } else {
-        !has_engineer && pending_engineers == 0
+        !has_engineer
+            && pending_engineers == 0
             && view.tech.iter().any(|tech| {
                 model::distance_sq(tech.1, view.base_center) <= 45 * 45 && reachable_tech(tech)
             })
@@ -1353,7 +1352,8 @@ fn think_with_cache(
     let mends = &outlook.mends;
     let cut_off = state.army.land_reach == Some(false);
     let wants_engineer = wants_tech_engineer
-        || (!has_engineer && pending_engineers == 0
+        || (!has_engineer
+            && pending_engineers == 0
             && view.huts.iter().any(|&(id, cell)| {
                 let near = model::distance_sq(cell, view.base_center) <= 45 * 45
                     || enemy_way.is_some_and(|enemy| {
@@ -1361,14 +1361,18 @@ fn think_with_cache(
                             <= MEND_WAY_CELLS * MEND_WAY_CELLS
                     });
                 if !tuning.next_gen {
-                    return cut_off || tuning.mend_bridges && (mends.ore.contains(&id)
-                        || (near && !army::blew(&state.army, cell)
-                            && !army::hut_given_up(&state.army, id, view.frame)));
+                    return cut_off
+                        || tuning.mend_bridges
+                            && (mends.ore.contains(&id)
+                                || (near
+                                    && !army::blew(&state.army, cell)
+                                    && !army::hut_given_up(&state.army, id, view.frame)));
                 }
                 (cut_off || (tuning.mend_bridges && (near || mends.ore.contains(&id))))
                     && army::usable_hut(&view, &state.army, tuning, id, cell)
-                    && (sim.zone_grid().is_none() || home_infantry_reach
-                        .is_some_and(|home| army::reaches(sim, home, cell, 2)))
+                    && (sim.zone_grid().is_none()
+                        || home_infantry_reach
+                            .is_some_and(|home| army::reaches(sim, home, cell, 2)))
             }));
     // A way it mends or breaks open counts as open (`RepairableReach=`).
     let land_reach = outlook
@@ -1423,10 +1427,20 @@ fn think_with_cache(
         && empty_carriers > 0
         && seats.can_crew_existing
         && !free_engineer
+        && !repair.as_ref().is_some_and(|need| {
+            supply::pending(sim, &view).any(|id| profiles.repairs_in(need.carrier, id))
+        })
         && engineers < REPAIR_ENGINEERS_MOST;
     let repair_carrier = repair
         .as_ref()
-        .filter(|need| seats.can_crew_new && empty_carriers < need.more)
+        .filter(|need| {
+            seats.can_crew_new
+                && (empty_carriers
+                    + supply::pending(sim, &view)
+                        .filter(|&id| id == need.carrier)
+                        .count() as i64)
+                    < need.more
+        })
         .map(|need| need.carrier);
     let has_yard = yard_count > 0;
     let wanted_refinery = wanted_from_roster(
@@ -1618,21 +1632,7 @@ fn think_with_cache(
                     .is_some_and(|ty| (rules.ares_form() && ty.infiltration_rules().custom) || army::rewards::score(sim,rules,owner,object.owner,ty,
                         state.army.mode==army::Mode::Advance,0).is_some()))
         })
-        && !sim
-            .production()
-            .factories()
-            .iter_insertion_ordered()
-            .into_iter()
-            .filter(|factory| {
-                factory.owner() == owner
-                    && factory.category() == crate::sim::production::ProductionCategory::Infantry
-            })
-            .any(|factory| {
-                factory
-                    .object()
-                    .and_then(|object| profiles.get(object.type_id))
-                    .is_some_and(|profile| profile.spy)
-            })
+        && !supply::pending(sim, &view).any(|id| profiles.get(id).is_some_and(|p| p.spy))
         && !module_claims(
             sim.houses(),
             sim.ext_modules(),
@@ -1806,20 +1806,8 @@ fn think_with_cache(
         }
     };
     let mobile_refinery_in_production = slave_miner_economy
-        && sim
-            .production()
-            .factories()
-            .iter_insertion_ordered()
-            .into_iter()
-            .filter(|factory| factory.owner() == owner)
-            .any(|factory| {
-                factory
-                    .object()
-                    .and_then(|object| sim.interner().object_type(object.type_id, rules))
-                    .and_then(|ty| ty.deploys_into.as_deref())
-                    .and_then(|name| rules.object(name))
-                    .is_some_and(|building| model::is_refinery(rules, building))
-            });
+        && supply::pending(sim, &view)
+            .any(|id| profiles.get(id).is_some_and(|p| p.deploys_into_refinery));
     let econ_ready = if slave_miner_economy {
         refineries >= 1 && (refineries >= 2 || harvesters >= 10 || money >= 1500)
     } else {
@@ -2472,11 +2460,11 @@ fn think_with_cache(
         if have < 2 && profiles.production_candidates(UnitChoiceKind::Infantry).iter()
             .any(|&(_, _, i)| runner(profiles.profile_at(i)))
             && have < army::pickups::remote_land(sim, rules, &view, profiles)
-            && !sim.production().factories().holders_insertion_ordered()
-                .filter(|(_, f)| f.owner() == owner).filter_map(|(_, f)| f.object())
-                .any(|o| profiles.get(o.type_id).is_some_and(runner))
-            && let Some((_, index)) = profiles.production_candidates(UnitChoiceKind::Infantry)
-                .iter().filter_map(|&(index, id, i)| {
+            && !supply::pending(sim, &view).any(|id| profiles.get(id).is_some_and(runner))
+            && let Some((_, index)) = profiles
+                .production_candidates(UnitChoiceKind::Infantry)
+                .iter()
+                .filter_map(|&(index, id, i)| {
                     let ty = sim.interner().object_type(id, rules)?;
                     let cost = sim.cost_of(owner, ty, rules);
                     (runner(profiles.profile_at(i)) && roster.can_build(sim, rules, ty)

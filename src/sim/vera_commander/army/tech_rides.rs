@@ -120,17 +120,30 @@ pub(crate) fn request_shuttle(
     situation: &mut super::super::production::Situation,
 ) -> bool {
     use crate::sim::ai_unit_choice::UnitChoiceKind;
-    // Production also counts a recruit still leaving the barracks. Actual
-    // boarding checks docking separately once the factory releases it.
-    let waiting = view.own.iter().find(|u| {
-        u.kind == Kind::Engineer
-            && !u.in_team
-            && !insertion::reserved(state, u.id)
+    use super::super::supply;
+    let shuttles = || {
+        supply::supplied(sim, view, profiles, |_| true).filter(|&id| {
+            profiles
+                .get(id)
+                .is_some_and(|p| p.kind == Kind::Transport && crosses(p))
+        })
+    };
+    let mut riders = supply::supplied(sim, view, profiles, |u| {
+        !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
             && u.mission != Some(MissionType::Capture)
-    });
-    let Some(passenger) = waiting.map(|u| u.type_id).or_else(|| {
+    })
+    .filter(|&id| profiles.get(id).is_some_and(|p| p.kind == Kind::Engineer));
+    let waiting = riders.next();
+    if waiting
+        .into_iter()
+        .chain(riders)
+        .any(|rider| shuttles().any(|carrier| accepts(sim, rules, carrier, rider)))
+    {
+        return false;
+    }
+    let Some(passenger) = waiting.or_else(|| {
         profiles
             .production_candidates(UnitChoiceKind::Infantry)
             .iter()
@@ -145,13 +158,8 @@ pub(crate) fn request_shuttle(
         return false;
     };
     let carries = |id| accepts(sim, rules, id, passenger);
-    let shuttle = |u: &&Own| u.kind == Kind::Transport && !u.in_team
-        && profiles.get(u.type_id).is_some_and(crosses);
-    if view.own.iter().filter(shuttle).any(|u| carries(u.type_id)) {
-        let on_order = super::super::engineer_orders(sim, view.owner, profiles).any(|id| {
-            view.own.iter().filter(shuttle).any(|u| accepts(sim, rules, u.type_id, id))
-        });
-        situation.wants_engineer |= waiting.is_none() && !on_order;
+    if shuttles().any(carries) {
+        situation.wants_engineer |= waiting.is_none();
         return false;
     }
     // A combat drop, a replacement yard or an MCV crossing takes priority.
