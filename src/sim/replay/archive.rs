@@ -380,7 +380,7 @@ impl ReplayMinutes for Minutes {
         };
         let (world, extras, checksum) = split_boundary(bytes)?;
         Ok((
-            current.restore_replay_payload(world, extras, entry.tick, minute.state_hash)?,
+            current.restore_indexed_minute(world, extras, entry.tick, minute.state_hash)?,
             checksum,
         ))
     }
