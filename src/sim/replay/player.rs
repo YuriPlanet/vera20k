@@ -275,6 +275,9 @@ pub struct ReplayStartup {
     /// Older recorded routes assumed crate cells blocked computer infantry.
     #[serde(default)]
     commander_crate_entry: bool,
+    /// Older starts and saved games retain the animation types they recorded.
+    #[serde(default)]
+    damaged_weather_effects: bool,
     /// Raw computer slots that used either VERA commander at frame zero.
     /// A replay from before the commander has none and uses the old team AI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -356,6 +359,10 @@ impl ReplayStartup {
 
     pub fn recorded_game_mode(&self) -> crate::sim::scenario_session::ScenarioGameMode {
         self.session().game_mode()
+    }
+
+    pub fn legacy_weather_control(&self) -> bool {
+        !self.damaged_weather_effects
     }
 
     pub fn smudge_placement(&self) -> crate::sim::smudge_grid::MapSmudgePlacement {
@@ -484,6 +491,7 @@ impl ReplayStartup {
             per_house_starting_armies: true,
             direct_map_smudges: true,
             commander_crate_entry: true,
+            damaged_weather_effects: true,
             room_inis: None,
             phobos_setting,
             vera_commander_slots: match launch {
