@@ -2115,7 +2115,7 @@ pub(super) fn techno_after_acquisition(
     // Ares 3.0 1004B820 (hook 0x6FA743): a crashing or sinking techno skips
     // both pulses, resuming at the cloak tick (0x6FA941).
     let heals = if rules.ares() {
-        !entity.crash.is_crashing() && !entity.sinking().is_active()
+        !entity.crash.is_crashing() && !sim.substrate.entities.sinking_is_active_at(slot)
     } else {
         !quiet
     };

@@ -394,6 +394,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed sinking.
+                    crate::sim::world::sinking_state::SinkingState::AFLOAT,
                 ),
             )
         })
@@ -2083,10 +2085,10 @@ fn rocking_update_sinking_materialises_and_returns_no_damage() {
 
     let mut store = EntityStore::new();
     store.insert(make_entity(1));
-    {
-        let entity = store.get_mut_for_test(1).unwrap();
-        *entity.sinking_mut() = crate::sim::world::sinking_state::SinkingState::active_for_test();
-    }
+    store.set_sinking_for_test(
+        1,
+        crate::sim::world::sinking_state::SinkingState::active_for_test(),
+    );
     assert!(store.rocking(1).is_none());
     assert!(store.rocking_updates(1), "sinking admits a visit");
     store.sleep_until(1, 50, 0);
@@ -2350,6 +2352,171 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
+}
+
+fn sinking_state_for_test(
+    active: bool,
+    seen: bool,
+) -> crate::sim::world::sinking_state::SinkingState {
+    let mut state = crate::sim::world::sinking_state::SinkingState::AFLOAT;
+    state.set_active_for_test(active);
+    state.set_sound_edge_seen_for_test(seen);
+    state
+}
+
+#[test]
+fn sinking_interleaved_afloat_active_and_ice_and_middle_insert() {
+    use crate::sim::world::sinking_state::SinkingState;
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.sinking(1), SinkingState::AFLOAT);
+    assert_eq!(store.sinking(5), SinkingState::AFLOAT);
+    assert_eq!(store.sinking(42), SinkingState::AFLOAT, "absent reads as AFLOAT");
+    assert!(!store.sinking_is_active(1));
+    assert!(!store.set_sinking_for_test(42, SinkingState::active_for_test()));
+    assert!(store.set_sinking_for_test(1, SinkingState::active_for_test()));
+    assert!(store.set_sinking_for_test(5, sinking_state_for_test(true, false)));
+    assert_eq!(store.sinking(1), SinkingState::active_for_test());
+    assert!(store.sinking_is_active(1));
+    assert_eq!(store.sinking(5), sinking_state_for_test(true, false));
+    assert_ne!(store.sinking(5), SinkingState::AFLOAT);
+    store.insert(make_entity(3));
+    assert!(store.start_ice_sinking(3));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.sinking(1), SinkingState::active_for_test());
+    assert!(store.sinking(3).is_ice() && store.sinking(3).is_active());
+    assert!(store.sinking_is_active_at(store.slot_of(3).unwrap()));
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(live.sinking(), store.sinking(3));
+    assert!(live.sinking().is_ice());
+}
+
+#[test]
+fn sinking_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    assert!(store.start_sinking(1));
+    assert!(store.start_ice_sinking(2));
+    assert!(store.set_sinking_for_test(4, sinking_state_for_test(true, false)));
+    store.insert(make_entity(2));
+    assert_eq!(
+        store.sinking(2),
+        crate::sim::world::sinking_state::SinkingState::AFLOAT,
+        "replace resets sinking to AFLOAT"
+    );
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.sinking(4),
+        crate::sim::world::sinking_state::SinkingState::AFLOAT
+    );
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.sinking_is_active(1), "holes keep live rows aligned");
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.sinking_is_active(1));
+    store.insert(make_entity(4));
+    assert_eq!(
+        store.sinking(4),
+        crate::sim::world::sinking_state::SinkingState::AFLOAT
+    );
+}
+
+#[test]
+fn sinking_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.start_sinking(1));
+    let mut clone = store.clone();
+    assert!(clone.set_sinking_for_test(
+        1,
+        crate::sim::world::sinking_state::SinkingState::AFLOAT
+    ));
+    assert!(store.sinking_is_active(1));
+    assert!(!clone.sinking_is_active(1));
+}
+
+#[test]
+fn sinking_round_trip_afloat_active_ice_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    assert!(store.start_sinking(2));
+    assert!(store.start_ice_sinking(3));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(
+        restored.sinking(1),
+        crate::sim::world::sinking_state::SinkingState::AFLOAT
+    );
+    assert!(restored.sinking_is_active(2));
+    assert!(restored.sinking(3).is_ice());
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn sinking_writers_wake_once_and_reads_wake_nothing() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let _ = store.sinking(1);
+    let _ = store.sinking_is_active(2);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    assert!(store.start_sinking(1));
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+    let hand_outs = store.hand_outs();
+    assert!(!store.start_sinking(42), "absent id: no wake");
+    assert_eq!(store.hand_outs(), hand_outs);
+    // `begin_ship_sinking` is one prepare: health 1, alive, sinking.
+    let hand_outs = store.hand_outs();
+    assert!(store.begin_ship_sinking(2));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "composite wakes exactly once");
+    assert_eq!(store.health_at(store.slot_of(2).unwrap()).current(), 1);
+    assert!(store.sinking_is_active(2));
+    assert_eq!(store.sleeps_until(2), None);
+}
+
+#[test]
+fn sinking_sound_edge_peek_gated() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.note_sinking_sound_edge(1, true), "AFLOAT: no pending edge");
+    assert!(!store.note_sinking_sound_edge(42, true), "absent: no wake");
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    assert!(store.set_sinking_for_test(
+        1,
+        crate::sim::world::sinking_state::SinkingState::active_for_test()
+    ));
+    // active == seen: no pending edge.
+    assert!(!store.sinking_sound_edge_pending(1));
+    assert!(!store.note_sinking_sound_edge(1, true));
+    assert_eq!(store.hand_outs(), hand_outs);
+    // Pending edge: one wake, latches the captured active.
+    assert!(store.set_sinking_for_test(1, sinking_state_for_test(true, false)));
+    assert!(store.sinking_sound_edge_pending(1));
+    assert!(store.note_sinking_sound_edge(1, true));
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+    assert!(!store.sinking_sound_edge_pending(1));
 }
 
 fn low_bridge_tube_state_for_test(

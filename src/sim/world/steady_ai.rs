@@ -509,7 +509,7 @@ fn rocking_local_tick_safe(
     rules: &RuleSet,
 ) -> bool {
     if !rules.object_has_loaded_voxel(type_handle)
-        || entity.sinking().is_active()
+        || entities.sinking_is_active_at(slot)
         || entity.crash.is_crashing()
     {
         return false;

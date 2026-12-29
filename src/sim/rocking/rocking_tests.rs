@@ -256,7 +256,7 @@ fn production_update_materializes_zero_state_for_a_newly_sinking_ship_only() {
         .body_facing_current(ship, frame)
         .unwrap();
     assert_eq!(facing, 0);
-    assert!(sim.substrate.entities.get(ship).unwrap().sinking().is_active());
+    assert!(sim.substrate.entities.sinking_is_active(ship));
     assert!(sim.substrate.entities.rocking(ship).is_none());
     assert!(!sim.substrate.entities.update_rocking(
         ship,

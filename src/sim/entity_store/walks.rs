@@ -101,6 +101,12 @@ impl<'a> LiveSlot<'a> {
         self.store.berserk_at(self.slot)
     }
 
+    /// The object's sinking lifetime and sound edge.
+    #[inline]
+    pub fn sinking(&self) -> crate::sim::world::sinking_state::SinkingState {
+        self.store.sinking_at(self.slot)
+    }
+
     /// The object's raw low-bridge tube state, by value, once a
     /// producer has created it.
     #[inline]

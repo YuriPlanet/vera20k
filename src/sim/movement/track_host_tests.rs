@@ -1441,6 +1441,7 @@ fn crusher_all_paid_crossing_caps_the_next_track_speed_prefix() {
             let (entity, status) = sim.substrate.entities.get_mut_with_status_for_test(1).unwrap();
             super::super::track_speed::advance(
                 entity,
+                false,
                 status.on_bridge(),
                 mover_facts,
                 rules.object("MTNK"),
@@ -1590,6 +1591,7 @@ fn retail_battle_fortress_preserves_nonaccelerating_speed_during_crush() {
     );
     super::super::track_speed::advance(
         actor,
+        false,
         status.on_bridge(),
         mover_facts,
         Some(object),

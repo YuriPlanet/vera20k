@@ -741,7 +741,10 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     let Some(loco) = entity.locomotor.as_ref() else {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     };
-    if entity.sinking().is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
+    if view.entry.entities.sinking_is_active_at(slot)
+        || (!quiet && entity.is_falling_down())
+        || status.in_limbo()
+    {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
     if view.entry.rules.ares() && entity.ares_drop_pod().is_some() {
@@ -2583,6 +2586,7 @@ fn compute_track_fresh_accept(
     let mover_facts = view.entry.entities.mover_facts_at(slot);
     let Some(speed) = super::track_speed::advance_pure_with_track(
         entity,
+        view.entry.entities.sinking_is_active_at(slot),
         status.on_bridge(),
         mover_facts,
         Some(object),
@@ -2675,6 +2679,7 @@ fn compute_active_track(
     let mover_facts = view.entry.entities.mover_facts_at(slot);
     let Some(speed) = super::track_speed::advance_pure(
         entity,
+        view.entry.entities.sinking_is_active_at(slot),
         status.on_bridge(),
         mover_facts,
         object,

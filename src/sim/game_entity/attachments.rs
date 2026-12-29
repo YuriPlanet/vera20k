@@ -16,7 +16,6 @@ impl Attachments {
         parasite: FootParasite::UNLINKED,
         invulnerability: None,
         flight_attitude: FlightAttitude::LEVEL,
-        sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
         temporal: Sparse::EMPTY,
@@ -32,9 +31,10 @@ impl Default for Attachments {
 
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
-    /// When `false`, every attachment-backed state (sinking, invulnerability,
+    /// When `false`, every attachment-backed state (invulnerability,
     /// parasite, cloak, passenger role, lift, temporal, EMP,
-    /// fall) is guaranteed to hold its default value.
+    /// fall) is guaranteed to hold its default value. Sinking is a dense
+    /// `EntityStore` column, not an attachment.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
@@ -164,17 +164,6 @@ impl GameEntity {
         if let Some(fields) = self.attachments.as_deref_mut() {
             fields.kratos_aircraft_attitude = None;
         }
-    }
-
-    /// The sinking lifetime and its sound edge.
-    #[inline]
-    pub fn sinking(&self) -> SinkingState {
-        self.attachments().sinking
-    }
-
-    #[inline]
-    pub fn sinking_mut(&mut self) -> &mut SinkingState {
-        &mut self.attachments_mut().sinking
     }
 
     /// The object-level fall state.

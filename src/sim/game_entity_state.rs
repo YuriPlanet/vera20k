@@ -18,7 +18,6 @@ use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
-use crate::sim::world::sinking_state::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
 
 /// The [`crate::sim::radio::Tether`] latch inside [`Seldom`]: [`Self::partner`]
@@ -476,11 +475,6 @@ pub struct Attachments {
     /// rocking and of the active or suspended locomotor.
     #[serde(default)]
     flight_attitude: FlightAttitude,
-    /// The retained sinking lifetime and the sound edge the previous turn
-    /// saw. `world::sinking` owns its changes; it is independent of the
-    /// crash latch.
-    #[serde(default)]
-    sinking: SinkingState,
     /// Object-level fall state, shared by Paradrop and DropAsBomb.
     #[serde(default)]
     fall: Sparse<ObjectFallState>,

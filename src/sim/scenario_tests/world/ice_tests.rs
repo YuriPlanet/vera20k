@@ -120,7 +120,7 @@ fn the_breaking_weight_opens_only_the_occupied_ice_at_a_bank_on_risk_maps() {
         terrain.set_ice_tile((5, 4), TILES.shore, true);
         place(&mut sim, 1, "HEAVY", (5, 5));
         arrive(&mut sim, &rules, 1);
-        assert_eq!(sim.entities().get(1).unwrap().sinking().is_ice(), variable);
+        assert_eq!(sim.entities().sinking(1).is_ice(), variable);
         assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), variable);
         assert_eq!(tile(&sim, (5, 4)).0, TILES.shore);
         assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
@@ -166,7 +166,7 @@ fn weak_patches_survive_a_cold_or_live_player_load_with_a_different_seed() {
         *loaded.test_parts_mut().scenario_rng =
             crate::sim::rng::SimRng::with_next_draws_for_test(&[draw]);
         arrive(&mut loaded, &rules, 1);
-        assert!(loaded.entities().get(1).unwrap().sinking().is_ice());
+        assert!(loaded.entities().sinking(1).is_ice());
     }
 }
 
@@ -209,9 +209,8 @@ fn variable_ice_collapse_uses_vehicle_weight_and_doubles_on_weak_or_cracked_ice(
                 *sim.test_parts_mut().scenario_rng =
                     SimRng::with_next_draws_for_test(&[roll_range, draw]);
                 arrive(&mut sim, &rules, 1);
-                let unit = sim.entities().get(1).unwrap();
                 assert_eq!(
-                    unit.sinking().is_ice(),
+                    sim.entities().sinking(1).is_ice(),
                     sinks,
                     "{kind} {weak} {cracked} {draw}"
                 );
@@ -284,7 +283,7 @@ fn heavy_ships_cut_slowly_and_a_channel_only_refreezes_after_the_ship_leaves() {
         assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
         assert_eq!(tile(&sim, (6, 5)).1, LandType::Ice.as_index());
         arrive(&mut sim, &rules, 1);
-        assert!(!sim.entities().get(1).unwrap().sinking().is_active());
+        assert!(!sim.entities().sinking_is_active(1));
         assert_eq!(tile(&sim, (5, 5)).1 == LandType::Water.as_index(), cuts);
         assert_eq!(tile(&sim, (5, 4)).1, LandType::Ice.as_index());
         if !cuts {
@@ -443,7 +442,7 @@ fn new_ice_checks_weight_once_without_stacking_weak_terrain_or_resetting_on_surv
                 *sim.test_parts_mut().scenario_rng = SimRng::with_next_draws_for_test(&[draw]);
                 arrive(&mut sim, &rules, 2);
                 assert_eq!(
-                    sim.entities().get(2).unwrap().sinking().is_ice(),
+                    sim.entities().sinking(2).is_ice(),
                     falls,
                     "{kind} weak={weak} draw={draw}"
                 );
@@ -473,7 +472,7 @@ fn a_diagonal_ship_step_into_water_still_cuts_one_connecting_tile() {
     sim.cut_ship_channel(1, (4, 4), &rules, None, &mut FrameEffects::default());
     assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
     assert_eq!(tile(&sim, (5, 4)).1, LandType::Water.as_index());
-    assert!(!sim.entities().get(2).unwrap().sinking().is_ice());
+    assert!(!sim.entities().sinking(2).is_ice());
     // Repeating the turn uses the existing channel.
     sim.cut_ship_channel(1, (4, 4), &rules, None, &mut FrameEffects::default());
     assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
@@ -567,7 +566,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.ice[0]);
     assert!(sim.map_mut_for_test().ice_cracks_for_test().is_empty());
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.sinking_is_active(1));
 
     let mut sim = snow(true);
     place(&mut sim, 1, "LIGHT", (5, 5));
@@ -577,7 +576,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
         sim.map_for_test().ice_cracks_for_test(),
         [CrackedIce::new_for_test((5, 5), 510)]
     );
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.sinking_is_active(1));
 
     // Facing north breaks the 2x2 footprint stepping north-east.
     place(&mut sim, 2, "HEAVY", (5, 5));
@@ -590,7 +589,7 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     }
     assert_eq!(tile(&sim, (4, 5)).1, LandType::Ice.as_index());
     for id in [1, 2] {
-        let sinking = sim.test_parts_mut().substrate.entities.get(id).unwrap().sinking();
+        let sinking = sim.test_parts_mut().substrate.entities.sinking(id);
         assert!(sinking.is_active() && sinking.is_ice(), "{id}");
     }
 
@@ -621,7 +620,7 @@ fn a_heavy_unit_on_open_water_breaks_no_ice() {
     assert_eq!(sim.test_parts().scenario_rng.native_state_hex(), rng);
     assert_eq!(tile(&sim, (5, 5)).0, TILES.water);
     assert_eq!(tile(&sim, (6, 4)).0, TILES.ice[0]);
-    assert!(!sim.test_parts_mut().substrate.entities.get(1).unwrap().sinking().is_active());
+    assert!(!sim.test_parts_mut().substrate.entities.sinking_is_active(1));
 }
 
 #[test]
@@ -723,8 +722,7 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
             && scene
                 .sim()
                 .entities()
-                .get(rhino)
-                .is_some_and(|unit| unit.sinking().is_ice())
+                .sinking(rhino).is_ice()
         {
             break;
         }
@@ -736,9 +734,8 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
             .unwrap()
             .is_cracked(tile(sim, crossing).0)
     );
-    assert!(!sim.entities().get(grizzly).unwrap().sinking().is_active());
-    let rhino = sim.entities().get(rhino).expect("Rhino entering the water");
-    assert!(rhino.sinking().is_ice());
+    assert!(!sim.entities().sinking_is_active(grizzly));
+    assert!(sim.entities().sinking(rhino).is_ice());
     assert_eq!(
         tile(sim, (rhino.position.rx(), rhino.position.ry())).1,
         LandType::Water.as_index()
@@ -855,7 +852,7 @@ fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
     assert!(!sim.sees_ice_charge(target));
     assert!(!sim.ivan_ice_target(ivan, target, &scene.runtime.resources.rules));
     assert!(sim.entities().is_object_alive(ivan));
-    assert!(sim.entities().get(tank).unwrap().sinking().is_ice());
+    assert!(sim.entities().sinking(tank).is_ice());
     for y in 59u16..=67 {
         for x in 59u16..=67 {
             let in_blast = x.abs_diff(63).pow(2) + y.abs_diff(63).pow(2) <= 9;

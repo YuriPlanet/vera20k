@@ -58,13 +58,9 @@ pub fn begin_ship_sinking(
     call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
-    let Some((entity, mut hot)) = entities.hot_slot_mut(id) else {
+    if !entities.begin_ship_sinking(id) {
         return;
-    };
-    let (status, health) = hot.status_and_health_mut();
-    health.set(1);
-    status.lifecycle_mut().restore_alive();
-    entity.sinking_mut().start();
+    }
     // The Stun is this start's last act: left for the world caller
     // ([`CallFollowUp::Stun`]), which makes it when its call returns.
     call_follow_ups.push(CallFollowUp::Stun { id });
@@ -85,10 +81,9 @@ pub(crate) fn begin_living_ship_sinking(
     trigger: LivingSinkTrigger,
     rules: &RuleSet,
 ) {
-    let Some(entity) = entities.get_mut(id) else {
+    if !entities.start_sinking(id) {
         return;
-    };
-    entity.sinking_mut().start();
+    }
     // Squid629C69..629C80 announces after +3CD and before Stun.
     // Warp718968/718ABF has no announcement. Neither rewrites health,
     // Alive, marking or loss accounting as the fatal receiver does.
@@ -119,10 +114,9 @@ pub(crate) fn begin_ice_sinking(
     call_follow_ups: &mut CallFollowUps,
     id: u64,
 ) {
-    let Some(entity) = entities.get_mut(id) else {
+    if !entities.start_ice_sinking(id) {
         return;
-    };
-    entity.sinking_mut().start_on_ice();
+    }
     call_follow_ups.push(CallFollowUp::Stun { id });
 }
 
@@ -141,7 +135,7 @@ impl Simulation {
         let Some(entity) = substrate.entities.get(id) else {
             return;
         };
-        let state = entity.sinking();
+        let state = substrate.entities.sinking(id);
         if state.is_active() == state.sound_edge_seen() {
             return;
         }
@@ -183,9 +177,9 @@ impl Simulation {
         {
             sound_events.emit(SimSoundEvent::ObjectSoundReleased { owner: id });
         }
-        if let Some(entity) = substrate.entities.get_mut(id) {
-            entity.sinking_mut().note_sound_edge(state.is_active());
-        }
+        // Peek-gated: a pending edge wakes once and latches the captured
+        // `active`; a row whose edge was already seen wakes nothing.
+        substrate.entities.note_sinking_sound_edge(id, state.is_active());
     }
 
     /// Unit7364A1..7365BB and Aircraft414DB6..414ED0, after Foot AI and before the class
@@ -202,17 +196,19 @@ impl Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
-        let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return false;
         };
+        let status = self.substrate.entities.status_at(slot);
+        let sinking = self.substrate.entities.sinking_at(slot);
         if !matches!(
             entity.category(),
             EntityCategory::Unit | EntityCategory::Aircraft
-        ) || !entity.sinking().is_active()
+        ) || !sinking.is_active()
         {
             return false;
         }
-        if entity.sinking().is_ice() {
+        if sinking.is_ice() {
             return self.tick_ice_sinking(id, rules, registry, frame_effects);
         }
         let mut coord = position_world_coord(&entity.position);

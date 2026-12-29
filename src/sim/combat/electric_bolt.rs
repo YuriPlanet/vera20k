@@ -231,7 +231,7 @@ pub(crate) fn fired(
                 .entities
                 .health(source_id)
                 .is_some_and(|health| health.current() > 0)
-            && !source.sinking().is_active())
+            && !substrate.entities.sinking_is_active(source_id))
         .then_some(ElectricBoltOwner {
             unit: source_id,
             weapon_index: index,
