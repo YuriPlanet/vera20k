@@ -6,7 +6,7 @@
 //!
 //! Parts: `records` (native record encode/decode), `wall_sale` (selling a wall
 //! at a cell), `selection` (rally points and selection), `admission` (ownership
-//! checks and command subjects).
+//! checks and command subjects), `stop` (Phobos's Stop).
 //!
 //! Dependency rules: same as sim/ (depends on rules/, map/; never render/ui/audio/net).
 
@@ -127,6 +127,7 @@ pub(crate) use wall_sale::begin_wall_sale;
 mod admission;
 mod records;
 mod selection;
+mod stop;
 mod wall_sale;
 
 /// Decoded sender, grant, and planning metadata carried from
@@ -1196,11 +1197,16 @@ impl Simulation {
                 // ground drawn behind a cliff) ends the event here, before any
                 // write, as DEPLOY's arm does. A harvesting miner there keeps
                 // its mission and NavCom.
-                if crate::sim::movement::ground_pose::event_hidden_flat_cell(
+                let phobos_stop = rules.phobos_stop();
+                if phobos_stop {
+                    self.phobos_stop_deploy_fire(*entity_id, rules);
+                }
+                let hidden = crate::sim::movement::ground_pose::event_hidden_flat_cell(
                     &self.substrate.entities,
                     self.map.resolved_terrain.as_ref(),
                     *entity_id,
-                ) {
+                );
+                if hidden && !phobos_stop {
                     *skip_postlude = true;
                     return Ok(());
                 }
@@ -1235,7 +1241,7 @@ impl Simulation {
                 // Fix Original Gameplay Bugs: an aircraft on its pad keeps it,
                 // or another lands on top of it (Phobos 0x4C75DA). One still
                 // coming down loses it anyway to the Fly Stop below and lands
-                // as natively.
+                // as natively, unless Phobos plays (`phobos_stop`).
                 let keeps_pad = rules.stop_keeps_aircraft_pad()
                     && self
                         .substrate
@@ -1269,11 +1275,15 @@ impl Simulation {
                 // TarCom skips the Stop (`0x004D9672`). Building455D50 clears
                 // an eligible rally ArchiveTarget without touching Foot NavCom;
                 // its native matrix is factory_destination.json.
-                self.assign_null_destination(*entity_id, rules);
-                self.apply_call_follow_ups(rules, frame_effects);
-                // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
-                // destination4C75ED, including the Infantry class effects.
-                let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                if phobos_stop {
+                    self.phobos_stop(*entity_id, hidden, rules, frame_effects);
+                } else {
+                    self.assign_null_destination(*entity_id, rules);
+                    self.apply_call_follow_ups(rules, frame_effects);
+                    // Event Stop4C75F8 invokes virtual+3C8 AFTER its null
+                    // destination4C75ED, including the Infantry class effects.
+                    let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
+                }
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
                 if rules.releases_lift_without_beam()
@@ -1300,7 +1310,7 @@ impl Simulation {
                     .get(*entity_id)
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .is_some_and(|object| object.balloon_hover);
-                if balloon {
+                if balloon && !phobos_stop {
                     self.assign_null_destination(*entity_id, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
