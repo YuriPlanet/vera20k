@@ -1471,10 +1471,12 @@ impl RuleSet {
     /// and neither removal of a dropped vehicle's landing calls it at all: the
     /// cell it crushes (`0x0054CD6E`) and the dropped vehicle itself
     /// (`0x00746381`) leave it to the Techno destructor, which knows no
-    /// killer. The slaves then go to the Civilian house.
+    /// killer. The slaves then go to the Civilian house. The 9.5.4 CnCNet
+    /// client has the same fix (hooks at `0x0070205C`, `0x0054CD55` and
+    /// `0x0074637D`), so its recordings play with it.
     #[inline]
     pub fn credits_freed_slaves(&self) -> bool {
-        self.fixes_original_bugs()
+        self.fixes_original_bugs() || self.recorded_client_credits_freed_slaves()
     }
 
     /// Whether an ordinary capture of a mind-controlled building ends the

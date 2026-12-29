@@ -416,6 +416,11 @@ impl RuleSet {
         self.recording.is_none()
     }
 
+    /// The recorded client's part of [`Self::credits_freed_slaves`].
+    pub(super) fn recorded_client_credits_freed_slaves(&self) -> bool {
+        self.recorded_with(CncnetClient::V9_5_4)
+    }
+
     /// Whether an order to sell a vehicle or an aircraft asks it again whether
     /// it can be sold, as the 9.5.4 client's hook at `0x004C6F55` makes it.
     pub fn sell_orders_ask_the_unit_again(&self) -> bool {

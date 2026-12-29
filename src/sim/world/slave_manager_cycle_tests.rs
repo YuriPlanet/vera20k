@@ -1950,3 +1950,67 @@ fn a_dropped_slave_miner_frees_its_slaves_to_the_magnetron_with_the_fix() {
         );
     }
 }
+
+/// The 9.5.4 CnCNet client has the same fix; the 9.5.3 client leaves the
+/// original's rule. The storm goes through the death arm, the dropped Slave
+/// Miner through the removal at its landing.
+#[test]
+fn a_recorded_match_credits_freed_slaves_as_its_client_did() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::superweapon::lightning_storm::{LightningStorm, ground_strike};
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        let (mut s, [russians, neutral]) = slaves_to_credit(false, "refinery");
+        let heir = if client == Some(V9_5_4) {
+            russians
+        } else {
+            neutral
+        };
+        let recording = client.map(RecordingRules::new);
+        s.scene.rules.set_recording_for_test(recording);
+        s.scene.rules.general.lightning_damage = 100_000;
+        s.scene.rules.general.lightning_warhead = "KILLWH".into();
+        s.scene.sim.lightning_storm = LightningStorm::raging_for_test(russians, (12, 12));
+        for _ in 0..10 {
+            if s.scene.sim.substrate.slave_managers.get(s.master).is_none() {
+                break;
+            }
+            let _ = ground_strike(
+                &mut s.scene.sim,
+                &s.scene.rules,
+                0,
+                Some(registry()),
+                [12 * 256 + 128, 12 * 256 + 128, 0],
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+        assert_eq!(slave_owners(&s), [heir; 2], "storm, {client:?}");
+
+        let (mut s, [russians, neutral]) = slaves_to_credit(false, "unit");
+        let heir = if client == Some(V9_5_4) {
+            russians
+        } else {
+            neutral
+        };
+        s.scene.rules.set_recording_for_test(recording);
+        let magnetron = s
+            .scene
+            .sim
+            .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
+            .expect("magnetron");
+        let miner = s.scene.sim.substrate.entities.get_mut(s.master).unwrap();
+        miner.lift_mut().set_swap_active_for_test(true);
+        miner
+            .seldom
+            .drop_credit
+            .set_manipulated_by_for_test(Some(magnetron));
+        s.scene.sim.jumpjet_crash_impact(
+            s.master,
+            &s.scene.rules,
+            Some(registry()),
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        release_dead(&mut s);
+        assert_eq!(slave_owners(&s), [heir; 2], "drop, {client:?}");
+    }
+}
