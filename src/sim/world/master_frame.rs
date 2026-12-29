@@ -533,6 +533,9 @@ impl Simulation {
                 // MainTick55DBC8 sorts Ground here, before Logic55DC9E. The
                 // simulation keeps Ground unordered (`DisplayLayers::submit`);
                 // the picture sorts it (`Simulation::ground_draw_order`).
+                if rules.folds_original_checksum() {
+                    self.sort_original_ground(rules);
+                }
                 // MainTick55DBCD saves the post-input world before Logic.
                 effects.before_logic(self);
                 self.lifecycle_outputs.emit(LifecycleOutput::LogicVisit);
@@ -1193,12 +1196,13 @@ impl Simulation {
         // `Queue_AI_Multiplayer` computes and stores the sync checksum
         // (`0x00647684`, history `0x00B04474[Frame & 0xFF]`) before any
         // command transfer or dispatch; the single-player body never does.
-        // VERA appends money, health and trigger terms to the native fold.
+        // VERA appends money, health and trigger terms to the native fold,
+        // except where a recording holds the native one.
         if self.session.execution_topology().command_queue_route() == CommandQueueRoute::Multiplayer
         {
             self.frame_sync_checksum = Some(FrameSyncChecksum {
                 frame: self.session.binary_frame(),
-                checksum: self.multiplayer_frame_checksum(),
+                checksum: self.multiplayer_frame_checksum(inputs.rules.folds_original_checksum()),
             });
         }
 

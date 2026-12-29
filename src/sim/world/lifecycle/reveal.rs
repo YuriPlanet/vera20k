@@ -864,9 +864,16 @@ impl Simulation {
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
             )
-            && let Some(barrel) = entity.barrel_facing.as_mut()
         {
-            barrel.snap(u16::from(facing) << 8, self.session.binary_frame());
+            let (facing, frame) = (u16::from(facing) << 8, self.session.binary_frame());
+            if let Some(barrel) = entity.barrel_facing.as_mut() {
+                barrel.snap(facing, frame);
+            } else if entity.category() == EntityCategory::Unit
+                && context.rules().folds_original_checksum()
+            {
+                let order = self.substrate.original_order.get_or_insert_default();
+                order.place_unit(stable_id, facing, frame);
+            }
         }
         // Establish cloak state on every successful reveal, including immediate
         // cloaking for cloakable vehicles revealed outside the playfield.

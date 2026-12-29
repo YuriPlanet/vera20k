@@ -373,7 +373,7 @@ pub(super) fn admit_attacker_fire<'r>(
             Refusal::None => {}
             Refusal::Turn => {
                 if let Some(hull) = admission_phases::turn_to_refused_target(
-                    &mut world.substrate.entities,
+                    &mut world.substrate,
                     rules,
                     snap.stable_id,
                     obj,

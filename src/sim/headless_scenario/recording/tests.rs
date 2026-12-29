@@ -209,11 +209,12 @@ fn a_match_that_cannot_be_reproduced_is_refused_by_name() {
     launch(&recording).unwrap();
 }
 
+const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+     [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
+
 /// The client never ran the modules only VERA reads from a map.
 #[test]
 fn a_recorded_map_with_vera_modules_is_refused_by_name() {
-    const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
-         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
     let played = |more: &str| {
         let mut recording = recording();
         recording.map = format!("{MAP}{more}").into();
@@ -398,4 +399,85 @@ fn a_run_says_whether_the_recording_was_whole() {
         let json = serde_json::to_value(&run).unwrap();
         assert_eq!(json["complete"], complete);
     }
+}
+
+/// A match on open ground, from the rules a recording plays by.
+fn small_match() -> HeadlessScenario {
+    let ini = crate::rules::ini_parser::IniFile::from_str("");
+    let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
+    rules.set_recording_for_test(Some(RecordingRules::new(CncnetClient::V9_5_4)));
+    let mut simulation = crate::sim::world::Simulation::with_seed(77);
+    simulation
+        .session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Lan);
+    simulation.install_network_timing(MAX_AHEAD);
+    HeadlessScenario {
+        runtime: crate::sim::runtime::SimRuntime {
+            simulation,
+            resources: std::sync::Arc::new(crate::sim::runtime::SimResources::new(rules)),
+        },
+        map: MapFile::from_bytes(MAP.as_bytes()).unwrap(),
+        source: LoadedMapSource::LegacyFallback {
+            label: MAP_FILE.into(),
+        },
+        phobos_setting: PhobosSetting::On,
+    }
+}
+
+/// Playback holds each frame's own checksum against the recorded one.
+#[test]
+fn playing_a_frame_compares_its_checksum() {
+    let mut original = small_match();
+    let recorded: Vec<_> = (0..4)
+        .map(|_| {
+            let checksum = original.runtime.advance_frame_for_tooling(&[], SIM_TICK_MS);
+            checksum.unwrap().unwrap() as u16
+        })
+        .collect();
+    assert!(recorded.windows(2).all(|pair| pair[0] != pair[1]));
+    let play = |change: fn(&mut Vec<RecordedFrame>)| {
+        let mut recording = recording();
+        recording.frames = frames_to(4, |_| ());
+        for (frame, &checksum) in recording.frames.iter_mut().zip(&recorded) {
+            frame.checksum = Some(checksum);
+        }
+        change(&mut recording.frames);
+        let mut playback = RecordingPlayback::new(&recording);
+        let mut scenario = small_match();
+        while playback.advance(&mut scenario).unwrap() {}
+        let run = playback.run;
+        assert_eq!((run.frames, run.orders_fit()), (4, true));
+        (
+            run.checksums,
+            run.first_difference.map(|first| first.frame),
+            run.checksums_agree(),
+        )
+    };
+    assert_eq!(play(|_| ()), (4, None, true));
+    fn other(frame: &mut RecordedFrame) {
+        frame.checksum = frame.checksum.map(|sum| !sum);
+    }
+    assert_eq!(play(|frames| other(&mut frames[2])), (4, Some(2), false));
+    assert_eq!(play(|frames| other(&mut frames[3])), (4, Some(3), false));
+    // Nothing to compare is no agreement.
+    assert_eq!(play(|frames| frames[1].checksum = None), (3, None, false));
+    let none = play(|frames| frames.iter_mut().for_each(|frame| frame.checksum = None));
+    assert_eq!(none, (0, None, false));
+}
+
+#[test]
+fn only_the_first_different_checksum_is_reported() {
+    let mut run = RecordingRun::default();
+    // A recording keeps the low half.
+    run.compare(0, 0x1234, 0xabcd_1234);
+    assert_eq!((run.checksums, run.first_difference), (1, None));
+    run.compare(1, 0x1234, 0x1235);
+    run.compare(2, 7, 8);
+    run.compare(3, 9, 9);
+    let first = ChecksumDifference {
+        frame: 1,
+        recorded: 0x1234,
+        played: 0x1235,
+    };
+    assert_eq!((run.checksums, run.first_difference), (4, Some(first)));
 }

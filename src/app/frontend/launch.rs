@@ -101,7 +101,8 @@ where
 }
 
 /// Plays a CnCNet client's recording to its end and prints what it did. Exits
-/// 0 when every order found its object, 1 otherwise.
+/// 0 when every frame has the recorded checksum and every order found its
+/// object, 1 otherwise.
 fn verify_cncnet_recording(
     path: &Path,
     retail_dir: &Path,
@@ -119,15 +120,27 @@ fn verify_cncnet_recording(
 }
 
 fn recording_exit_code(run: &crate::sim::headless_scenario::recording::RecordingRun) -> i32 {
-    if run.orders_fit() {
-        return 0;
+    if let Some(difference) = run.first_difference {
+        eprintln!(
+            "This match did not stay the recorded one: its checksum differs from frame {} on.",
+            difference.frame
+        );
     }
-    eprintln!(
-        "This match did not stay the recorded one: of {} orders that name an object, \
-         {} name one it does not have and {} one of another player.",
-        run.object_orders, run.unknown_objects, run.foreign_objects
-    );
-    1
+    if run.checksums != run.frames {
+        eprintln!(
+            "The recording has a checksum for only {} of its {} frames, \
+             so nothing shows whether the others are the same.",
+            run.checksums, run.frames
+        );
+    }
+    if !run.orders_fit() {
+        eprintln!(
+            "This match did not stay the recorded one: of {} orders that name an object, \
+             {} name one it does not have and {} one of another player.",
+            run.object_orders, run.unknown_objects, run.foreign_objects
+        );
+    }
+    i32::from(!(run.checksums_agree() && run.orders_fit()))
 }
 
 /// The installer runs this before normal application startup. Keep its argument
@@ -777,6 +790,22 @@ mod tests {
             })
         };
         assert_eq!([code(0, 0), code(1, 0), code(0, 1)], [0, 1, 1]);
+        let checksums = |checksums, first_difference| {
+            recording_exit_code(&RecordingRun {
+                frames: 9,
+                checksums,
+                first_difference,
+                ..RecordingRun::default()
+            })
+        };
+        let codes = [
+            checksums(9, None),
+            checksums(9, Some(Default::default())),
+            // Without them nothing was compared.
+            checksums(8, None),
+            checksums(0, None),
+        ];
+        assert_eq!(codes, [0, 1, 1, 1]);
     }
 
     #[test]

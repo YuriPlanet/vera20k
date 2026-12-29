@@ -7,7 +7,7 @@ use crate::util::lookup_hash::LookupMap;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
-use crate::sim::world::display_layers::DisplayLayers;
+use crate::sim::world::OriginalOrder;
 // The retail fold and the object record it folds, kept in
 // `vera20k-sim-command` so the network transport folds its packets without
 // depending on this crate.
@@ -31,6 +31,8 @@ const RTTI_TERRAIN: i32 = 0x24;
 /// (`MOV EAX, 0x29; RET`).
 const RTTI_VOXEL_ANIM: i32 = 0x29;
 const RTTI_WAVE: i32 = 0x240;
+/// The `AbstractType` the original folds for a wave.
+const ORIGINAL_RTTI_WAVE: i32 = 0x2b;
 
 /// The value stored for one multiplayer frame plus the second, diagnostic-only
 /// Scenario RNG sample consumed at the same native point.
@@ -66,11 +68,12 @@ fn wave_world_xy(wave: &crate::sim::wave::Wave) -> Option<(i32, i32)> {
 }
 
 #[inline]
-fn secondary_facing(entity: &GameEntity, frame: u32) -> u16 {
-    entity
-        .barrel_facing
-        .as_ref()
-        .map_or(0, |facing| facing.current(frame))
+fn secondary_facing(entity: &GameEntity, original: Option<&OriginalOrder>, frame: u32) -> u16 {
+    match (&entity.barrel_facing, original) {
+        (Some(facing), _) => facing.current(frame),
+        (None, Some(order)) => order.hidden_turret(entity.stable_id(), frame),
+        (None, None) => 0,
+    }
 }
 
 #[inline]
@@ -89,17 +92,33 @@ impl crate::sim::world::Simulation {
     pub(crate) fn retail_multiplayer_checksum(
         &mut self,
     ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
-        let objects = fold_checksum_objects(
-            &self.substrate.object_stores(
-                &self.terrain_objects,
-                &self.projectiles,
-                &self.waves,
-                self.map.smudge_grid.as_ref(),
-            ),
-            &self.substrate.display,
-            &self.houses,
-            self.session.binary_frame(),
+        let objects = self.substrate.object_stores(
+            &self.terrain_objects,
+            &self.projectiles,
+            &self.waves,
+            self.map.smudge_grid.as_ref(),
         );
+        let display = &self.substrate.display;
+        let original = self.substrate.original_order.as_deref();
+        let frame = self.session.binary_frame();
+        let objects = match original {
+            Some(order) => fold_checksum_objects(
+                &objects,
+                order.display_ids(display).into_iter(),
+                original_turn_order(&objects).into_iter(),
+                original,
+                &self.houses,
+                frame,
+            ),
+            None => fold_checksum_objects(
+                &objects,
+                display.ordered_ids().copied(),
+                objects.turn_ids(),
+                None,
+                &self.houses,
+                frame,
+            ),
+        };
         let checksum_rng_sample = self.scenario_rng.next_u32();
         let diagnostic_rng_sample = self.scenario_rng.next_u32();
         let mut checksum = objects?;
@@ -112,10 +131,15 @@ impl crate::sim::world::Simulation {
 
     /// The frame exchanged by peers extends the retail fold with balances
     /// in house order, health in stable ID order, triggers and extensions.
+    /// `original` leaves it as the original has it, for a recorded one.
     pub(crate) fn multiplayer_frame_checksum(
         &mut self,
+        original: bool,
     ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
         let frame = self.retail_multiplayer_checksum()?;
+        if original {
+            return Ok(frame);
+        }
         let mut checksum = RetailChecksumAccumulator::from_value(frame.value);
         for house in self.houses.in_order() {
             checksum.fold_value(house.economy().credits() as u32);
@@ -138,7 +162,7 @@ impl crate::sim::world::Simulation {
     pub fn multiplayer_frame_checksum_for_test(
         &mut self,
     ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
-        self.multiplayer_frame_checksum()
+        self.multiplayer_frame_checksum(false)
     }
 }
 
@@ -146,7 +170,9 @@ impl crate::sim::world::Simulation {
 /// display and turn order.
 fn fold_checksum_objects(
     objects: &ObjectStores<'_>,
-    display: &DisplayLayers,
+    display_ids: impl Iterator<Item = u64>,
+    turn_ids: impl Iterator<Item = u64>,
+    original: Option<&OriginalOrder>,
     houses: &Houses,
     frame: u32,
 ) -> Result<RetailChecksumAccumulator, MultiplayerChecksumError> {
@@ -167,7 +193,7 @@ fn fold_checksum_objects(
             x,
             y,
             body_facing.current(frame),
-            secondary_facing(entity, frame),
+            secondary_facing(entity, original, frame),
         );
     }
     for (body_facing, _, entity) in cols.iter_category(EntityCategory::Structure) {
@@ -197,21 +223,42 @@ fn fold_checksum_objects(
         .particles()
         .map(|particle| (particle.stable_id(), particle))
         .collect();
-    for stable_id in display.ordered_ids().copied().chain(objects.turn_ids()) {
+    for stable_id in display_ids.chain(turn_ids) {
         let object = particles
             .get(&stable_id)
             .copied()
             .map(StoredObject::Particle)
             .or_else(|| objects.get(stable_id))
             .ok_or(MultiplayerChecksumError::MissingObject(stable_id))?;
-        checksum.fold_object(checksum_object(stable_id, object)?);
+        checksum.fold_object(checksum_object(stable_id, object, original.is_some())?);
     }
     Ok(checksum)
+}
+
+/// Turn order as the original starts it: a building before the animations it
+/// was built with, where VERA puts those first. An animation that joined later
+/// keeps its place.
+fn original_turn_order(objects: &ObjectStores<'_>) -> Vec<u64> {
+    let mut ids: Vec<_> = objects.turn_ids().collect();
+    buildings_before_their_art(&mut ids, |id| match objects.get(id) {
+        Some(StoredObject::Anim(anim)) => anim.building_slot().map(|(building, _)| building),
+        _ => None,
+    });
+    ids
+}
+
+fn buildings_before_their_art(ids: &mut [u64], building_of: impl Fn(u64) -> Option<u64>) {
+    for at in (1..ids.len()).rev() {
+        if building_of(ids[at - 1]) == Some(ids[at]) {
+            ids.swap(at - 1, at);
+        }
+    }
 }
 
 fn checksum_object(
     stable_id: u64,
     object: StoredObject<'_>,
+    original: bool,
 ) -> Result<ChecksumObject, MultiplayerChecksumError> {
     let object = match object {
         StoredObject::Entity(entity) => {
@@ -260,7 +307,12 @@ fn checksum_object(
                     id: stable_id,
                     wave_type: wave.wave_type(),
                 })?;
-            ChecksumObject::new(world_x, world_y, RTTI_WAVE, 0)
+            let rtti = if original {
+                ORIGINAL_RTTI_WAVE
+            } else {
+                RTTI_WAVE
+            };
+            ChecksumObject::new(world_x, world_y, rtti, 0)
         }
         // Smudges cannot join either order.
         StoredObject::Smudge(_) => return Err(MultiplayerChecksumError::MissingObject(stable_id)),
@@ -302,7 +354,7 @@ mod tests {
         let ground = crate::sim::world::display_layers::DisplayLayer::GROUND;
         assert!(sim.substrate.display.submit(91, Some(ground)));
         assert_eq!(
-            sim.multiplayer_frame_checksum(),
+            sim.multiplayer_frame_checksum(false),
             Err(super::MultiplayerChecksumError::MissingObject(91))
         );
         assert_eq!(
@@ -366,6 +418,100 @@ mod tests {
                 .scenario,
             expected_rng.logical_state()
         );
+    }
+
+    /// A match played from a recording stores the original's own checksum:
+    /// no money, the original's layer order, the turret facing of a vehicle
+    /// without a turret, and a wave by its abstract type. Any other match
+    /// keeps VERA's.
+    #[test]
+    fn a_recorded_match_stores_the_originals_checksum() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::projectile::ProjectileCoord;
+        use crate::sim::world::display_layers::DisplayLayer;
+        use crate::sim::world::{FrameEffects, TickLane};
+        for recorded in [false, true] {
+            let ini = crate::rules::ini_parser::IniFile::from_str("");
+            let mut rules = RuleSet::from_ini(&ini).unwrap();
+            rules.set_recording_for_test(
+                recorded.then_some(RecordingRules::new(CncnetClient::V9_5_3)),
+            );
+            let mut sim = Simulation::with_seed(0x30c);
+            let owner = sim.intern("Americans");
+            sim.houses
+                .register(HouseState::new(owner, 0, None, true, 1000, 10));
+            sim.session
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+            sim.session.install_network_timing(10);
+            let unit = GameEntity::test_default(40, "AMCV", "Americans", 5, 6);
+            let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&unit.position);
+            sim.substrate.entities.insert(unit);
+            if recorded {
+                let order = sim.substrate.original_order.get_or_insert_default();
+                order.place_unit(40, 0x4000, 0);
+            }
+            for id in [1, 9, 3] {
+                let at = ProjectileCoord::new(id as i32 * 100, 0, 0);
+                sim.waves.spawn(id, crate::sim::wave::Wave::new(3, at, at));
+                assert!(sim.substrate.display.submit(id, Some(DisplayLayer::TOP)));
+            }
+            assert!(sim.substrate.display.remove(1));
+
+            let mut expected = RetailChecksumAccumulator::new();
+            let (turret, wave, order) = if recorded {
+                (0x4000, 43, [9, 3])
+            } else {
+                (0, 0x240, [3, 9])
+            };
+            expected.fold_unit(x, y, 0, turret);
+            expected.fold_house(0);
+            for id in order {
+                expected.fold_object(ChecksumObject::new(id * 100, 0, wave, 0));
+            }
+            expected.fold_value(sim.scenario_rng.clone().next_u32());
+            if !recorded {
+                expected.fold_value(1000);
+                for health in sim.substrate.entities.checksum_columns().healths_sorted() {
+                    expected.fold_value(health.current() as u32);
+                }
+                sim.trigger_runtime.fold_match_checksum(0, &mut expected);
+            }
+            let checksum = sim
+                .multiplayer_frame_checksum(rules.folds_original_checksum())
+                .unwrap();
+            assert_eq!(checksum.value, expected.value());
+            // The frame itself keeps the original's order only when asked to.
+            let mut empty = Simulation::with_seed(1);
+            empty
+                .session
+                .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+            empty.session.install_network_timing(10);
+            empty
+                .advance_app_frame(
+                    &[],
+                    &rules,
+                    67,
+                    TickLane::Ordinary,
+                    &mut FrameEffects::default(),
+                )
+                .expect("the frame completes");
+            assert_eq!(empty.substrate.original_order.is_some(), recorded);
+        }
+    }
+
+    #[test]
+    fn a_building_takes_its_turn_before_the_animations_it_started_with() {
+        let mut ids = [1, 2, 3, 4, 5, 6, 7, 8];
+        super::buildings_before_their_art(&mut ids, |id| match id {
+            1 | 2 | 4 => Some(3),
+            5 | 7 => Some(8),
+            _ => None,
+        });
+        // 4 and 5 joined later: something else stands between.
+        assert_eq!(ids, [3, 1, 2, 4, 5, 6, 8, 7]);
     }
 
     /// The retail fold misses a client whose wallet, unit health or trigger

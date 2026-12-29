@@ -68,6 +68,20 @@ pub struct RecordingRun {
     pub unknown_objects: u32,
     /// The ones given to an object that is not the player's in this match.
     pub foreign_objects: u32,
+    /// Recorded checksums compared with the match's own.
+    pub checksums: u32,
+    /// The first frame whose checksum is another one. Before it no difference
+    /// shows in the checksum, which leaves out money, health, production and
+    /// missions. What comes after says nothing.
+    pub first_difference: Option<ChecksumDifference>,
+}
+
+/// A frame's two checksums, of which a recording keeps the low 16 bits.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct ChecksumDifference {
+    pub frame: u32,
+    pub recorded: u16,
+    pub played: u16,
 }
 
 impl RecordingRun {
@@ -75,6 +89,23 @@ impl RecordingRun {
     /// the recorded one. That it did does not prove the two are the same.
     pub fn orders_fit(&self) -> bool {
         self.unknown_objects == 0 && self.foreign_objects == 0
+    }
+
+    /// Whether every frame has a recorded checksum and the match had the same.
+    pub fn checksums_agree(&self) -> bool {
+        self.checksums == self.frames && self.first_difference.is_none()
+    }
+
+    fn compare(&mut self, frame: u32, recorded: u16, played: u32) {
+        let played = played as u16;
+        self.checksums += 1;
+        if recorded != played && self.first_difference.is_none() {
+            self.first_difference = Some(ChecksumDifference {
+                frame,
+                recorded,
+                played,
+            });
+        }
     }
 }
 
@@ -366,10 +397,14 @@ impl<'a> RecordingPlayback<'a> {
         }
         let due = orders(record, &self.objects, &mut self.opening, &mut self.run)?;
         let due = sim.take_due_replay_commands(due);
-        scenario
+        let played = scenario
             .runtime
             .advance_frame_for_tooling(&due, SIM_TICK_MS)
             .with_context(|| format!("play frame {frame}"))?;
+        if let Some(recorded) = record.checksum {
+            let played = played.with_context(|| format!("frame {frame} has no checksum"))?;
+            self.run.compare(frame, recorded, played);
+        }
         self.run.frames += 1;
         Ok(true)
     }

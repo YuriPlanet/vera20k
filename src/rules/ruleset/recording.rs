@@ -65,6 +65,13 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether the frame checksum is the original's own: its terms alone, over
+    /// its display order, so that it can be compared with a recorded one. The
+    /// match keeps that order next to its own, which it does not change.
+    pub fn folds_original_checksum(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a chat message's record draws its random numbers.
     pub fn draws_for_recorded_chat(&self) -> bool {
         self.recording.is_some()

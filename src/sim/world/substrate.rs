@@ -159,6 +159,9 @@ pub struct ObjectSubstrate {
     /// with both Ares and Fix Original Gameplay Bugs off.
     #[serde(default)]
     ares_temporal_factory_refresh: Vec<u64>,
+    /// Kept only by a match checked against a CnCNet recording.
+    #[serde(skip)]
+    pub(crate) original_order: Option<Box<super::OriginalOrder>>,
 }
 
 impl ObjectSubstrate {
@@ -267,6 +270,8 @@ impl ObjectSubstrate {
             particle_systems,
             pending_delete,
             ares_temporal_factory_refresh: self.ares_temporal_factory_refresh.clone(),
+            // No picture shows it.
+            original_order: None,
         }
     }
 }
@@ -298,6 +303,7 @@ impl ObjectSubstrate {
             particle_systems: ParticleSystemStore::default(),
             pending_delete: DeferredDeleteQueue::default(),
             ares_temporal_factory_refresh: Vec::new(),
+            original_order: None,
         }
     }
 }

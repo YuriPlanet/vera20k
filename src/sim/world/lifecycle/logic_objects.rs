@@ -412,7 +412,13 @@ pub(crate) fn register_terrain_object(
         });
     // Terrain ctor71BC76 reveals at the retained type-adjusted coordinate;
     // Object5F4260 selects Ground even on elevated cells.
-    Simulation::submit_object_display(&mut *substrate, stable_id, DisplayLayer::GROUND);
+    if substrate
+        .display
+        .submit(stable_id, Some(DisplayLayer::GROUND))
+    {
+        let coord = terrain.world_coord();
+        substrate.note_ground_submission(stable_id, coord.x.wrapping_add(coord.y));
+    }
     // ObjectUnlimbo5F4FE2 submits Display before the independent Logic
     // admission5F4FEF..5F5040; ordinary trees still complete Unlimbo.
     if joins_logic {

@@ -20,6 +20,9 @@ use crate::sim::movement::ground_pose::{building_render_order_parts, position_wo
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::display_layers::DisplayLayers;
 
+mod original_order;
+pub(crate) use original_order::OriginalOrder;
+
 /// Foot4DB7E0 / Aircraft41ADC0 dispatch to the active locomotor. Tunnel72A1A0
 /// answers from its State, Fly4CFCF0 reads physical GetHeight, Jumpjet54B8D0 additionally reads structural
 /// bridge, falling, its owner's virtual +54 (IsHighFlying,
@@ -265,7 +268,9 @@ impl Simulation {
         id: u64,
         layer: DisplayLayer,
     ) {
-        substrate.display.submit(id, Some(layer));
+        if substrate.display.submit(id, Some(layer)) && layer == DisplayLayer::GROUND {
+            substrate.note_ground_submission(id, 0);
+        }
     }
 
     fn draw_view<'a>(&'a self, rules: Option<&'a RuleSet>) -> DrawView<'a> {
@@ -389,6 +394,22 @@ impl Simulation {
             resolved_terrain.as_ref(),
             Some((rules, interner)),
         );
+        if substrate.original_order.is_some()
+            && layer == DisplayLayer::GROUND
+            && entity.category().is_structure()
+        {
+            let object = interner.object_type_in_category(
+                entity.type_ref(),
+                entity.category().into(),
+                rules,
+            );
+            let fixed_key =
+                entity_sort_key(entity, object).wrapping_sub(entity_sort_key(entity, None));
+            if substrate.display.submit(id, Some(layer)) {
+                substrate.note_ground_submission(id, fixed_key);
+            }
+            return;
+        }
         Self::submit_entity_display_layer(substrate, id, layer);
     }
 
@@ -432,6 +453,11 @@ impl Simulation {
                 anim_id,
                 rules,
             );
+            // The original submits it again even where its layer stays, which
+            // gives it a new place in Ground.
+            if substrate.display.layer_of(anim_id) == Some(DisplayLayer::GROUND) {
+                substrate.note_ground_submission(anim_id, 0);
+            }
         }
     }
 }

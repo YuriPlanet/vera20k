@@ -620,7 +620,11 @@ pub(crate) fn submit_anim_display(
         id,
         rules,
     );
-    substrate.display.submit_if_layer_changed(id, layer);
+    if substrate.display.submit_if_layer_changed(id, layer)
+        && layer == Some(crate::sim::world::display_layers::DisplayLayer::GROUND)
+    {
+        substrate.note_ground_submission(id, 0);
+    }
 }
 
 impl Simulation {

@@ -128,14 +128,15 @@ pub(super) fn turn_to_omni_fire(
 /// The turn a Unit refused for FACING makes toward its target at once. Returns
 /// the hull destination its Facing_Update applies first, when its hull turns.
 pub(super) fn turn_to_refused_target(
-    entities: &mut EntityStore,
+    substrate: &mut crate::sim::world::ObjectSubstrate,
     rules: &RuleSet,
     firer_id: u64,
     obj: &ObjectType,
     dir: u16,
     binary_frame: u32,
 ) -> Option<u16> {
-    let (firer, body) = entities.get_mut_with_body_facing(firer_id)?;
+    let original_order = &mut substrate.original_order;
+    let (firer, body) = substrate.entities.get_mut_with_body_facing(firer_id)?;
     let mut hull = None;
     // `Turret && !HasTurret` is every `Turret=yes` unit:
     // ReadINI sets `HasTurret = !Turret` at 0x00747759.
@@ -150,6 +151,18 @@ pub(super) fn turn_to_refused_target(
             barrel.set(desired, binary_frame);
         }
     } else {
+        let mut aim_secondary = |barrel: &mut Option<crate::sim::movement::FacingClass>| {
+            if let Some(barrel) = barrel {
+                barrel.set(dir, binary_frame);
+            } else if let Some(order) = original_order {
+                let turn_rate = if rules.ares() {
+                    obj.secondary_turn_rate()
+                } else {
+                    obj.turret_rot
+                };
+                order.aim_unit(firer_id, dir, turn_rate, binary_frame);
+            }
+        };
         let jumpjet_phase = firer
             .locomotor
             .as_ref()
@@ -172,9 +185,7 @@ pub(super) fn turn_to_refused_target(
                 if phase == STATE_GROUND {
                     hull = Some(dir);
                 }
-                if let Some(barrel) = firer.barrel_facing.as_mut() {
-                    barrel.set(dir, binary_frame);
-                }
+                aim_secondary(&mut firer.barrel_facing);
             }
         } else if firer.navigation.nav_com().is_none()
             && crate::sim::movement::motion_query::is_moving(firer) != Some(true)
@@ -183,9 +194,7 @@ pub(super) fn turn_to_refused_target(
             // secondary only while stationary with no
             // destination (`0x0073701C`).
             hull = Some(dir);
-            if let Some(barrel) = firer.barrel_facing.as_mut() {
-                barrel.set(dir, binary_frame);
-            }
+            aim_secondary(&mut firer.barrel_facing);
         }
     }
     hull
