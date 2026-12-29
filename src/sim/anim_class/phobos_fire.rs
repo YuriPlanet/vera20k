@@ -92,8 +92,9 @@ pub(super) fn spawn_phobos_fire_anims(
     // entry; chance rolls, list picks and `LoopAnims` draw from that local
     // copy while `GetRandomCoordsNear`, `GameCreate` and
     // `SetAnimOwnerHouseKind` keep using the scenario stream. Flamer runs
-    // Small then Large against the same local copy.
-    let mut random = (*world.rng).clone();
+    // Small then Large against the same local copy. Phobos 0.4.0.2 makes no
+    // copy.
+    let mut random = (!rules.fire_anims_draw_from_the_match()).then(|| (*world.rng).clone());
     if config.flamer {
         spawn_group(world, &mut random, parent, config, true);
         spawn_group(world, &mut random, parent, config, false);
@@ -102,9 +103,10 @@ pub(super) fn spawn_phobos_fire_anims(
     }
 }
 
+/// `copy` holds the draws of a group that do not come from the match's stream.
 fn spawn_group(
     world: &mut FireAnimWorld<'_>,
-    random: &mut SimRng,
+    copy: &mut Option<SimRng>,
     parent: FireAnimParent,
     config: &AnimTypeRuntimeConfig,
     small: bool,
@@ -192,10 +194,11 @@ fn spawn_group(
                 .bits();
             f64::from_bits(bits)
         };
-        if chance < random.random_double() {
+        if chance < copy.as_mut().unwrap_or(world.rng).random_double() {
             continue;
         }
         let type_name = if resolved_custom.len() > 1 {
+            let random = copy.as_mut().unwrap_or(world.rng);
             let pick =
                 random.next_range_i32_inclusive(0, (resolved_custom.len() - 1) as i32) as usize;
             Some(resolved_custom[pick])
@@ -258,6 +261,7 @@ fn spawn_group(
                 };
             }
         }
+        let random = copy.as_mut().unwrap_or(world.rng);
         let loop_count = random.next_range_i32_inclusive(1, 2);
         let attach_owner_object = config.phobos_attach_fire_anims_to_parent();
         spawn_owned_anim_ext(

@@ -222,6 +222,50 @@ fn phobos_scorch_and_flamer_spawn_fire_anims_with_custom_lists() {
     assert_eq!(sim.anims().count(), 1, "scorch refuses water by default");
 }
 
+/// The clients' Phobos rolls the chance, the pick from the list and the loop
+/// count with the match's own random numbers; the newer one with copies.
+#[test]
+fn a_recorded_fire_draws_from_the_match() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let coord = AnimWorldCoord {
+        x: 8 * 256 + 128,
+        y: 8 * 256 + 128,
+        z: 0,
+    };
+    let clients = [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)];
+    for (chance, anims, children) in [(0, "", 0), (1, "", 1), (1, "SMALL_A,SMALL_B", 1)] {
+        let mut rules = fire_rules(&format!(
+            "[FIRE]\nScorch=yes\nRate=1\nSmallFireAnims={anims}\nSmallFireChances={chance}\n\
+             [SMALLFIRE]\nRate=1\n[SMALL_A]\nRate=1\n[SMALL_B]\nRate=1\n"
+        ));
+        rules.set_phobos_for_test(true);
+        for client in clients {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let mut sim = fire_sim();
+            spawn_fire_anim(&mut sim, &rules, "FIRE", coord, None);
+            let parent = *sim.anims().next().unwrap().0;
+            let mut expected = sim.scenario_rng.clone();
+            trigger_middle(&mut sim, &rules, parent, InternedId::from_index(3));
+            assert_eq!(child_types(&sim, parent).len(), children);
+            if client.is_some() {
+                let _ = expected.random_double();
+                if !anims.is_empty() {
+                    expected.next_range_i32_inclusive(0, 1);
+                }
+                if children > 0 {
+                    expected.next_range_i32_inclusive(1, 2);
+                }
+            }
+            assert_eq!(
+                sim.scenario_rng.native_state_hex(),
+                expected.native_state_hex(),
+                "{client:?} {chance} {anims}"
+            );
+        }
+    }
+}
+
 fn spawn_landing_anim(
     world: &mut Simulation,
     rules: &RuleSet,

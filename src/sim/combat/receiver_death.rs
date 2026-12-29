@@ -338,7 +338,7 @@ pub(crate) fn handle_death(
                 // carries it, and a module's weapon in place of the type's.
                 if explodes
                     && plan.death_weapon
-                    && let Some(detonation) = super::super::death_weapon_detonation(
+                    && let Some(mut detonation) = super::super::death_weapon_detonation(
                         &mut world.interner,
                         &world.substrate,
                         &world.map.resolved_terrain,
@@ -347,6 +347,15 @@ pub(crate) fn handle_death(
                         plan.weapon(rules),
                     )
                 {
+                    if rules.explodes_death_weapon_bullets() {
+                        detonation.reason =
+                            crate::sim::projectile::ProjectileDetonationReason::ReachedTarget;
+                    }
+                    if rules.numbers_death_weapon_bullets() {
+                        crate::sim::native_identity::next_native_runtime_id(
+                            &mut world.native_unique_ids,
+                        );
+                    }
                     let commit =
                         commit_projectiles(world, run, &[detonation], rules, overlay_registry);
                     under_attack_events.extend(commit.under_attack_events);

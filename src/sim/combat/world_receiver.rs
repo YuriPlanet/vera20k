@@ -3477,8 +3477,10 @@ fn emit_detonation_anim(
     // Phobos jumps over this scatter (`DEFINE_JUMP(LJMP, 0x469AC1,
     // 0x469AF0)`): the light and the Iron Curtain anim keep the raw impact,
     // and its `0x469C46` tail scatters each animation itself. With the Phobos
-    // switch off the stock scatter runs here.
-    let (x, y) = if inviso && !rules.phobos() {
+    // switch off, or by the Phobos 0.4.0.2 of a CnCNet recording's client,
+    // the stock scatter runs here.
+    let scattered = inviso && rules.scatters_invisible_impacts();
+    let (x, y) = if scattered {
         inviso_scatter::random_direction_coord(
             cell_grid(
                 playfield_bounds,
@@ -3636,7 +3638,7 @@ fn emit_detonation_anim(
                 warhead,
                 detonation.payload.warhead,
                 selection,
-                inviso,
+                inviso && !scattered,
                 placement,
                 detonation.source_id,
                 crit_active,

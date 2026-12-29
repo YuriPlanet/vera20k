@@ -784,3 +784,81 @@ fn phobos_explodes_during_buildup_skips_the_death_weapon() {
         "the key only covers construction and selling"
     );
 }
+
+/// A building's death weapon next to a tank: the damage the tank takes, the
+/// next object ID and the random numbers after it.
+fn building_death_weapon_bullet(
+    phobos: bool,
+    client: Option<crate::rules::cncnet_client::CncnetClient>,
+    cluster: i32,
+    anims: &str,
+) -> (i32, i32, crate::sim::rng::SimRng) {
+    use crate::rules::art_data::ArtRegistry;
+    use crate::sim::native_identity::{NativeUniqueIdCursor, next_native_runtime_id};
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[BuildingTypes]\n0=BUILD\n[VehicleTypes]\n0=TANK\n\
+         [BUILD]\nStrength=1000\nArmor=concrete\nExplodes=yes\nDeathWeapon=BOOM\n\
+         [TANK]\nStrength=10000\nArmor=heavy\n\
+         [BOOM]\nDamage=1000\nWarhead=WH\nProjectile=SHOT\n\
+         [SHOT]\nInviso=yes\nCluster={cluster}\n\
+         [Animations]\n0=BANG\n\
+         [WH]\nCellSpread=6\nPercentAtMax=1\nAnimList={anims}\n\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    ));
+    let mut rules = RuleSet::from_ini(&ini).expect("death weapon fixture parses");
+    rules.replace_art_registry_for_test(ArtRegistry::from_ini(&IniFile::from_str(
+        "[BANG]\nEnd=10\nRate=100\n",
+    )));
+    rules.bind_anim_frame_count_for_test("BANG", 10);
+    rules.set_phobos_for_test(phobos);
+    rules.set_recording_for_test(client.map(crate::rules::recording_rules::RecordingRules::new));
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
+    sim.native_unique_ids = Some(NativeUniqueIdCursor::for_synthetic_simulation());
+    let building = sim
+        .spawn_object("BUILD", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("TANK", "Russians", 11, 10, 0, &rules)
+        .unwrap();
+    let warhead = sim.interner.intern("WH");
+    let hit = EntityDamageEvent::area(building, 5000, 0, tank, None, warhead);
+    let effects = &mut crate::sim::world::FrameEffects::default();
+    sim.commit_noncombat_aoe_hits(&rules, None, &[hit], effects);
+    let health = sim.substrate.entities.health(tank).unwrap().current();
+    let next = next_native_runtime_id(&mut sim.native_unique_ids);
+    (10_000 - health, next, sim.scenario_rng.clone())
+}
+
+/// In a recorded match the death weapon's bullet takes an object ID, and the
+/// clients' Phobos makes it burst once per `Cluster=` and draw the next place
+/// after each. In any other match it is one blast that draws nothing.
+#[test]
+fn a_recorded_death_weapon_goes_off_like_any_bullet() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    let blast = |phobos, client, cluster| building_death_weapon_bullet(phobos, client, cluster, "");
+    let (damage, next, rng) = blast(true, None, 1);
+    assert_eq!(damage, 1000);
+    for client in [V9_5_3, V9_5_4] {
+        let (recorded_damage, recorded_next, recorded_rng) = blast(true, Some(client), 1);
+        assert_eq!((recorded_damage, recorded_next), (damage, next + 1));
+        let mut expected = rng.clone();
+        // The invisible impact's own scatter, then the next place.
+        expected.next_u32();
+        expected.next_range_i32_inclusive(0x100, 0x200);
+        expected.next_u32();
+        assert_eq!(recorded_rng.native_state_hex(), expected.native_state_hex());
+        // Its animation stays where that scatter put it and draws nothing.
+        let (_, shown_next, shown_rng) =
+            building_death_weapon_bullet(true, Some(client), 1, "BANG");
+        assert_eq!(shown_next, recorded_next + 1);
+        assert_eq!(shown_rng.native_state_hex(), expected.native_state_hex());
+        let twice = blast(true, Some(client), 2);
+        assert_eq!(twice.0, 2000);
+    }
+    assert_eq!(blast(true, None, 2).0, 1000);
+    // The bullet is the original's; only its burst comes from Phobos.
+    let (_, _, plain) = blast(false, None, 1);
+    let (_, plain_next, plain_rng) = blast(false, Some(V9_5_3), 1);
+    assert_eq!(plain_next, next + 1);
+    assert_eq!(plain_rng.native_state_hex(), plain.native_state_hex());
+}

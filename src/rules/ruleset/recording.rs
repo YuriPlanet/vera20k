@@ -90,6 +90,34 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether an `Inviso=yes` shot's impact is moved a little before the
+    /// original chooses its animation (`0x00469AC1`), which draws a random
+    /// number each time. The newer Phobos skips that and moves each animation.
+    pub fn scatters_invisible_impacts(&self) -> bool {
+        !self.newer_phobos()
+    }
+
+    /// Whether the fires that a `Scorch=` or `Flamer=` animation lights draw
+    /// all their random numbers from the match, as in the clients' Phobos.
+    /// The newer one takes most of them from a copy.
+    pub fn fire_anims_draw_from_the_match(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a death weapon's bullet goes off like any other: where the
+    /// object died, once per `Cluster=`, drawing the next place after each.
+    /// The clients' Phobos has it so (hook at `0x0070D77F`).
+    pub fn explodes_death_weapon_bullets(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
+
+    /// Whether a death weapon's bullet takes an object ID, as in the original
+    /// (`0x0046B050`). Without it every later object has a lower one than in
+    /// the recording.
+    pub fn numbers_death_weapon_bullets(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// `Some` when the client's start of a match spends object IDs the
     /// original's own start does not: as many as one more pass of houses and
     /// cells takes before the map's own rules are read, this many more, and a
