@@ -1,6 +1,5 @@
-//! Nearby friendly weapons and all captives can help. Only captives linked to an overloaded controller
-//! become targets, and they remain targets while that link lasts and a
-//! viable attack exists.
+//! Clear overloaded links or a full controller's cheap, stranded
+//! captive. Local helpers never have to chase a routine disposal.
 use super::super::LastOrder;
 use super::{ArmyState, Orders, Own, Profiles, RuleSet, Simulation, View, distance_sq};
 use crate::sim::{combat::TargetKind, command::Command};
@@ -56,6 +55,7 @@ pub(super) fn resolve(
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
     links: &BTreeMap<u64, u64>,
+    plants: &[(&Own, bool)],
 ) -> BTreeSet<u64> {
     let mut active = BTreeSet::new();
     let mut firing = BTreeSet::new();
@@ -68,6 +68,8 @@ pub(super) fn resolve(
         return active;
     }
     let mut hot = BTreeSet::new();
+    let mut full = BTreeSet::new();
+    let mut unlimited = BTreeSet::new();
     for controller in links.values().copied().collect::<BTreeSet<_>>() {
         let Some(manager) = sim
             .entities()
@@ -76,12 +78,19 @@ pub(super) fn resolve(
         else {
             continue;
         };
-        if !manager.infinite() || !manager.has_any() {
+        if !manager.has_any() {
             continue;
         }
         let count = sim
             .capture_effective_count(controller, rules)
             .unwrap_or_else(|| manager.count());
+        if !manager.infinite() {
+            if manager.is_full(count) {
+                full.insert(controller);
+            }
+            continue;
+        }
+        unlimited.insert(controller);
         let table = &rules.mind_control;
         let overloaded = table
             .overload_row(count)
@@ -91,11 +100,41 @@ pub(super) fn resolve(
             hot.insert(controller);
         }
     }
+    let inexpensive = |u: &Own| {
+        let controller = links[&u.id];
+        if !full.contains(&controller) || u.airborne || u.passengers > 0
+            || u.invulnerable || u.kind.building() { return false; }
+        let Some(p) = profiles.get(u.type_id) else { return false };
+        let Some(master) = view.unit(controller).and_then(|v| profiles.get(v.type_id)) else {
+            return false;
+        };
+        if super::useful(u.kind, p) || p.cost <= 0 || p.cost.saturating_mul(2) > master.cost
+            || sim.entities().get(u.id).is_none_or(|e| e.parasite().is_infested()
+                || e.capture_manager().is_some_and(|m| m.has_any())) {
+            return false;
+        }
+        // A short, legal refund is worth the trip. A plant across the
+        // channel must not keep a slot locked for the rest of the game.
+        !plants.iter().any(|&(plant, grinder)| {
+            distance_sq(plant.cell, u.cell) <= 12 * 12
+                && (if grinder {
+                    crate::sim::commander_bridge::accepts_salvage(sim, rules, plant.id, u.id)
+                } else { u.category == crate::map::entities::EntityCategory::Infantry })
+                && super::super::unit_reaches(sim, profiles, u, plant.cell, 2)
+        })
+    };
+    let expendable: BTreeSet<_> = links.keys().filter_map(|&id| view.unit(id))
+        .filter(|u| inexpensive(u)).map(|u| u.id).collect();
     let captives: Vec<_> = links
         .keys()
         .filter_map(|&id| view.unit(id))
         .filter(|u| {
-            orders.jobs.owner(u.id).is_none() && !u.docked
+            orders.jobs.owner(u.id).is_none()
+                && (!u.docked || (expendable.contains(&u.id)
+                    && sim.entities().get(u.id).is_some_and(|e| {
+                        e.seldom.tether.partner().is_none() && e.seldom.radio_contacts.slot(0)
+                            .and_then(|id| view.unit(id)).is_some_and(|b| distance_sq(u.cell, b.cell) > 12 * 12)
+                    })))
                 && !u.deploy_transitioning
                 && !crate::sim::commander_bridge::in_team(sim, u.id)
         })
@@ -105,11 +144,11 @@ pub(super) fn resolve(
         .copied()
         .filter(|u| {
             let controller = links[&u.id];
-            hot.contains(&controller)
-                || state
+            hot.contains(&controller) || expendable.contains(&u.id)
+                || (unlimited.contains(&controller) && state
                     .orders
                     .get(&u.id)
-                    .is_some_and(|o| o.kind == INFIGHT && o.target == controller)
+                    .is_some_and(|o| o.kind == INFIGHT && o.target == controller))
         })
         .collect();
     if !targets.is_empty() {
@@ -147,7 +186,20 @@ pub(super) fn resolve(
             let Some((target, (_, amount))) = targets
                 .iter()
                 .copied()
-                .filter_map(|b| Some((b, viable_shot(sim, rules, profiles, actor, b, captive)?)))
+                .filter_map(|b| {
+                    let local = expendable.contains(&b.id);
+                    if local && (actor.id == links[&b.id] || sim.entities()
+                        .attack_target_of(actor.id).and_then(|t| t.object_id()).is_some()) {
+                        return None;
+                    }
+                    let shot = viable_shot(sim, rules, profiles, actor, b, captive && !local)?;
+                    if local && (shot.1 <= 0 || occupied.contains(&b.cell)
+                        || shot.0 > 0 && occupied.iter().any(|&cell| distance_sq(cell, b.cell) <= shot.0)
+                        || committed.get(&b.id).copied().unwrap_or(0) >= b.hp) {
+                        return None;
+                    }
+                    Some((b, shot))
+                })
                 // Remember viable pairs through temporary shields or a
                 // friendly crossing the target cell, even if fire pauses.
                 .inspect(|(b, _)| {
@@ -166,7 +218,7 @@ pub(super) fn resolve(
                                 .any(|&cell| distance_sq(cell, b.cell) <= spread))
                 })
                 .filter(|(b, _)| captive || committed.get(&b.id).copied().unwrap_or(0) < b.hp)
-                .min_by_key(|(b, _)| (distance_sq(actor.cell, b.cell), b.id))
+                .min_by_key(|(b, _)| (expendable.contains(&b.id), distance_sq(actor.cell, b.cell), b.id))
             else {
                 continue;
             };

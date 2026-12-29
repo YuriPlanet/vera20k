@@ -66,7 +66,7 @@ fn useful(kind: Kind, p: &super::super::model::Profile) -> bool {
         || (kind != Kind::Infantry
             && p.passengers == 0
             && (p.hits_ground() || p.hits_air())
-            && p.cost >= 1500)
+            && (p.cost >= 1500 || (p.cost >= 1200 && p.ground_range >= 9)))
 }
 
 fn infestation_retreat(
@@ -137,7 +137,7 @@ pub(crate) fn plan(
             plants.push((u, t.grinding));
         }
     }
-    let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links);
+    let mut reserve = overload::resolve(sim, rules, view, profiles, state, orders, &links, &plants);
     // Exclude existing jobs from all helper pools, including rescues.
     // Only new assignments from this planner are committed below.
     reserve.extend(view.own.iter().filter(|u| orders.jobs.owner(u.id).is_some()).map(|u| u.id));
@@ -145,6 +145,19 @@ pub(crate) fn plan(
     let engaged = |u: &Own, state: &ArmyState| {
         let controller = links.get(&u.id);
         let Some(p) = profiles.get(u.type_id) else { return false };
+        // A routine captive with a short legal trip can leave the
+        // fight. A distant depot does not take a gun out of combat.
+        if controller.is_some() && !useful(u.kind, p)
+            && plants.iter().any(|&(plant, grinder)| {
+                distance_sq(u.cell, plant.cell) <= 12 * 12
+                    && (if grinder {
+                        crate::sim::commander_bridge::accepts_salvage(sim, rules, plant.id, u.id)
+                    } else { u.category == EntityCategory::Infantry })
+                    && super::unit_reaches(sim, profiles, u, plant.cell, 2)
+            })
+        {
+            return false;
+        }
         let unlimited = controller.is_some_and(|&id| sim.entities().get(id)
             .and_then(|e| e.capture_manager()).is_some_and(|m| m.infinite()));
         (controller.is_some() || wounded(u.hp, p.hp))

@@ -525,6 +525,48 @@ fn other_controllers_can_clear_an_unarmed_overload_without_becoming_targets() {
     check_overload(true);
 }
 
+#[test]
+fn local_help_frees_a_full_link_only_away_from_a_refund() {
+    for (plant, expected) in [(None, true), (Some(20), false), (Some(32), true)] {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &data.rules;
+    let mut sim = rival_arena_with_size(rules, 42, 48);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    sim.set_input_delay_ticks(0);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    let owner = sim.interner().get("Russians").unwrap();
+    let h = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    h.set_difficulty_for_test(HouseDifficulty::Hard);
+    h.play_ai_profile(AiProfile::Adaptive, rules, 0, 0);
+    crate::sim::commander_bridge::fixtures::set_base_center(h, (12, 12));
+    sim.spawn_object("YAPOWR", "Russians", 9, 9, 0, rules)
+        .unwrap();
+    sim.spawn_object("GAPOWR", "Americans", 38, 38, 0, rules)
+        .unwrap();
+    let ctrl = sim
+        .spawn_object("YURIPR", "Russians", 13, 15, 0, rules)
+        .unwrap();
+    let friend = sim
+        .spawn_object("MTNK", "Russians", 14, 15, 0, rules)
+        .unwrap();
+    if let Some(x) = plant {
+        sim.spawn_object("YAGRND", "Russians", x, 17, 0, rules).unwrap();
+    }
+    let victim = sim.spawn_object("HTK", "Americans", 17, 15, 0, rules).unwrap();
+    assert!(sim.capture_unit_for_test(ctrl, victim, rules, None, &mut Default::default()));
+    let cmds = think_once(&sim, rules, owner, AiProfile::Adaptive, &mut Default::default());
+    assert_eq!(cmds.iter().any(|c| matches!(c, Command::ForceAttackCell {
+        attacker_id, target_rx: 17, target_ry: 15
+    } if *attacker_id == friend)), expected, "{plant:?} {cmds:?}");
+    }
+}
+
 fn check_overload(need_help: bool) {
     let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
     else {
