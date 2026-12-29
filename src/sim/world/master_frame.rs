@@ -39,7 +39,9 @@ use crate::sim::world::planning::publish_planning_commands;
 use crate::sim::world::shroud_refresh::tick_fog_regrowth;
 use crate::sim::world::shroud_refresh::tick_shroud_growth;
 use crate::sim::world::sim_frame_upkeep::refresh_fog;
-use crate::sim::world::sim_frame_upkeep::spawn_wakes_for_frame;
+use crate::sim::world::sim_frame_upkeep::{
+    WakePass, spawn_wakes_for_frame, wakes_follow_each_mover,
+};
 use crate::sim::world::sim_map_services::natural_outcome_exit_ready;
 use crate::sim::world::sim_map_services::termination_frame_requested;
 use crate::sim::world::sim_map_services::tick_ore_growth_rungs;
@@ -793,29 +795,33 @@ impl Simulation {
                 // Ready/Commence.
             }
             // Native gate and cadence in `spawn_wakes_for_frame`.
-            FrameStep::Wakes => spawn_wakes_for_frame(
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &mut self.terrain_objects,
-                &self.ore_growth_config,
-                &mut self.ore_growth_state,
-                &self.session,
-                &mut self.scenario_rng,
-                &mut self.native_unique_ids,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &mut self.projectiles,
-                &self.houses,
-                &mut self.map.resolved_terrain,
-                &self.map.shared_cell_dummy,
-                &mut self.map.overlay_grid,
-                &mut self.map.smudge_grid,
-                &mut self.dirty_cells,
-                &mut self.alpha_shapes,
-                rules,
-                &inputs.tube_turns,
-            ),
+            FrameStep::Wakes => {
+                if !wakes_follow_each_mover(rules, self.turn_streams_separate()) {
+                    spawn_wakes_for_frame(
+                        self.object_placement_scope_depth(),
+                        &mut self.substrate,
+                        &mut self.interner,
+                        &mut self.terrain_objects,
+                        &self.ore_growth_config,
+                        &mut self.ore_growth_state,
+                        &self.session,
+                        &mut self.scenario_rng,
+                        &mut self.native_unique_ids,
+                        &mut self.lifecycle_test_events,
+                        &mut self.sound_events,
+                        &mut self.projectiles,
+                        &self.houses,
+                        &mut self.map.resolved_terrain,
+                        &self.map.shared_cell_dummy,
+                        &mut self.map.overlay_grid,
+                        &mut self.map.smudge_grid,
+                        &mut self.dirty_cells,
+                        &mut self.alpha_shapes,
+                        rules,
+                        WakePass::Frame(&inputs.tube_turns),
+                    );
+                }
+            }
             FrameStep::Vision => {
                 // Sources open, move and close their sight at their own events
                 // (Unlimbo, arrival, Limbo), so an object spawned after this

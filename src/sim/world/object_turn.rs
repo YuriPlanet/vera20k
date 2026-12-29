@@ -3130,7 +3130,38 @@ impl Simulation {
                         ..LocomotorProcess::default()
                     }
                 } else {
-                    sim.process_active_locomotor(stable_id, rules, object_ctx)?
+                    let process = sim.process_active_locomotor(stable_id, rules, object_ctx)?;
+                    if process.admitted
+                        && super::sim_frame_upkeep::wakes_follow_each_mover(
+                            rules,
+                            sim.turn_streams_separate(),
+                        )
+                    {
+                        super::sim_frame_upkeep::spawn_wakes_for_frame(
+                            sim.object_placement_scope_depth(),
+                            &mut sim.substrate,
+                            &mut sim.interner,
+                            &mut sim.terrain_objects,
+                            &sim.ore_growth_config,
+                            &mut sim.ore_growth_state,
+                            &sim.session,
+                            &mut sim.scenario_rng,
+                            &mut sim.native_unique_ids,
+                            &mut sim.lifecycle_test_events,
+                            &mut sim.sound_events,
+                            &mut sim.projectiles,
+                            &sim.houses,
+                            &mut sim.map.resolved_terrain,
+                            &sim.map.shared_cell_dummy,
+                            &mut sim.map.overlay_grid,
+                            &mut sim.map.smudge_grid,
+                            &mut sim.dirty_cells,
+                            &mut sim.alpha_shapes,
+                            rules,
+                            super::sim_frame_upkeep::WakePass::Mover(stable_id),
+                        );
+                    }
+                    process
                 };
                 if let Some(before) = phase2_entry_rng {
                     full_drew_scenario_rng |= !sim.scenario_rng.same_state_as(&before);

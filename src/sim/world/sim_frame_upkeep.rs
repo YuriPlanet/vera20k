@@ -554,6 +554,22 @@ impl Simulation {
     }
 }
 
+/// Whether this frame's wakes come in each mover's turn ([`WakePass::Mover`])
+/// and not after the object walk. With separate turn streams units move in a
+/// pass of their own, without a turn to leave a wake in.
+pub(super) fn wakes_follow_each_mover(rules: &RuleSet, separate_turn_streams: bool) -> bool {
+    rules.wakes_follow_each_mover() && !separate_turn_streams
+}
+
+/// Whose wakes [`spawn_wakes_for_frame`] spawns.
+pub(super) enum WakePass<'a> {
+    /// Every mover's, after the object walk; these took a tube turn instead of
+    /// their locomotor's.
+    Frame(&'a std::collections::BTreeSet<u64>),
+    /// One mover's, right after its own Process.
+    Mover(u64),
+}
+
 /// The Drive, Hover and Ship locomotors each spawn `Rules->Wake`
 /// (Rules+0x94) from their own process; [`wake_anchor_for`] holds the
 /// three gates. All three build `AnimClass(Wake, Location, 0, 1, 0x600,
@@ -564,7 +580,10 @@ impl Simulation {
 /// unchanged) and `SetLocation` (`0x005F6940`), so a Hover's wake starts
 /// at its hovering hull, not on the water below.
 ///
-/// RESIDUAL: this one pass builds every wake after movement, where Drive
+/// A recording's match builds each mover's wake in the mover's own turn
+/// ([`WakePass::Mover`]): its checksum holds an animation's ID.
+///
+/// RESIDUAL: elsewhere one pass builds every wake after movement, where Drive
 /// (`0x004B078C..0x004B0823`), Hover (`0x00514A21..0x00514AC3`) and Ship
 /// (`0x0069FE97..0x0069FEEB`) build theirs inside each unit's Process. A
 /// wake draws no random number, so three things differ, none visible:
@@ -573,7 +592,7 @@ impl Simulation {
 /// is read after the whole LogicVector, not in the unit's own Process;
 /// and its first AI comes a frame late, since a native wake made
 /// mid-walk joins that frame's walk.
-pub(crate) fn spawn_wakes_for_frame(
+pub(super) fn spawn_wakes_for_frame(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -594,7 +613,7 @@ pub(crate) fn spawn_wakes_for_frame(
     dirty_cells: &mut DirtyCells,
     alpha_shapes: &mut AlphaShapes,
     rules: &RuleSet,
-    tube_turns: &std::collections::BTreeSet<u64>,
+    pass: WakePass<'_>,
 ) {
     if !session.binary_frame().is_multiple_of(10) && !session.binary_frame().is_multiple_of(8) {
         return;
@@ -608,9 +627,17 @@ pub(crate) fn spawn_wakes_for_frame(
     let binary_frame = session.binary_frame();
     let rules_context = crate::sim::movement::SpeedRules::new(rules, &*interner, houses);
     let water_land = crate::rules::terrain_rules::LandType::Water.as_index();
-    let wake_positions: Vec<(crate::sim::anim_class::AnimWorldCoord, String)> = substrate
-        .entities
-        .live_slots()
+    let slots = match pass {
+        WakePass::Frame(_) => 0..substrate.entities.slot_count(),
+        WakePass::Mover(id) => {
+            let Some(slot) = substrate.entities.slot_of(id) else {
+                return;
+            };
+            slot.index()..slot.index() + 1
+        }
+    };
+    let wake_positions: Vec<(crate::sim::anim_class::AnimWorldCoord, String)> = slots
+        .filter_map(|index| substrate.entities.live_slot(index))
         .filter(|slot| {
             matches!(
                 slot.category(),
@@ -630,7 +657,7 @@ pub(crate) fn spawn_wakes_for_frame(
             }
             // Unit AI 7363A4 and Infantry AI 51BAB8 took TubeMovement
             // in place of their locomotor, even on the exit turn.
-            if tube_turns.contains(&entity.stable_id()) {
+            if matches!(pass, WakePass::Frame(tubes) if tubes.contains(&entity.stable_id())) {
                 return None;
             }
             let object = interner.object_type(entity.type_ref(), rules)?;

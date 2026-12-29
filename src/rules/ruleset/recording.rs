@@ -364,6 +364,13 @@ impl RuleSet {
         self.recorded_with(CncnetClient::V9_5_4)
     }
 
+    /// Whether each ship and hover unit leaves its wake in its own turn, as the
+    /// original's locomotors do. VERA leaves them all after the last turn,
+    /// which gives a wake a later ID than what the other turns made.
+    pub fn wakes_follow_each_mover(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

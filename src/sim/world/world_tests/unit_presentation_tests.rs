@@ -217,6 +217,34 @@ fn a_drive_type_makes_wake_override_replaces_the_stock_anim() {
     );
 }
 
+/// A recording's wake appears in its boat's own turn, so the object walk
+/// still reaches it in the same frame. Elsewhere it waits for the next one, as
+/// it does when units move in a pass of their own.
+#[test]
+fn a_recordings_wake_belongs_to_its_boats_turn() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    let clients = [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)];
+    for (client, separate) in clients.into_iter().flat_map(|c| [(c, false), (c, true)]) {
+        let (mut sim, mut rules, _) = moving_drive_boat();
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        crate::sim::arena_fixture::supply_native_map(&mut sim);
+        sim.separate_turn_streams(separate);
+        sim.session.set_binary_frame_for_test(10);
+        sim.advance_tick(&[], Some(&rules), None, Some(rules.overlay_registry()), 33);
+        let waiting: Vec<_> = sim
+            .anims()
+            .filter(|(_, anim)| sim.interner.resolve(anim.type_id()) == "WAKE1")
+            .map(|(_, anim)| anim.runtime().first_ai_guard)
+            .collect();
+        assert_eq!(
+            waiting,
+            [client.is_none() || separate],
+            "{client:?}, {separate}"
+        );
+    }
+}
+
 #[test]
 fn walk_wake_uses_the_global_switch_and_the_type_wake() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
