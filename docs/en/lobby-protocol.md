@@ -76,14 +76,15 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
-256 KiB of UTF-8 JSON. A command's own events can wait for the next response when others were
-unread, and a refusal brings none: a client refused with a 409 such as `stale_revision`
-polls at once for what it missed.
+256 KiB of UTF-8 JSON. A command's own events follow the unread ones, or wait for the next
+response when they do not fit. A refusal brings none: a client refused with a 409 such as
+`stale_revision` polls at once for what it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last
 frame, so one can repeat events a command reply already delivered or arrive behind it;
-the game keeps the newer cursor and drops events it has. Its only message is
+the game keeps the newer cursor and drops events it has. `revision` starts again in each
+room, so a client tells overtaken `options` by their `sequence`. The stream's only message is
 `{"ack":<cursor>}`, every 15 seconds (at most 60 a minute): it counts as a request for
 idle expiry and is answered with a frame, empty when nothing is new. A newer stream of
 the session closes the older with 4000 `replaced`; a stream whose request would now fail
