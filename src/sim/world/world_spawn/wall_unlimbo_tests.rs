@@ -199,6 +199,117 @@ fn damaged_wall_keeps_its_gate_connection_until_the_gate_is_destroyed() {
     );
 }
 
+/// `[AI] EWGates=`/`NSGates=` with Phobos on: `0x00480552` joins every wall
+/// type to a listed gate's ends, and `0x00441053`/`0x004410E1` refresh those
+/// ends when it is placed. gamemd joins no wall to a gate only listed there.
+#[test]
+fn phobos_joins_every_wall_to_a_listed_gate() {
+    for (list, foundation, width, height, mask) in
+        [("EWGates", "3x1", 3, 1, 0xA), ("NSGates", "1x3", 1, 3, 0x5)]
+    {
+        for wall in [0, GAWALL, MODWALL, 26] {
+            for phobos in [false, true] {
+                let (mut sim, mut rules, registry) = connection_arena("GDIPowerPlant", foundation);
+                let gates = vec!["gate".to_string()];
+                if list == "EWGates" {
+                    rules.ew_gate_types = gates;
+                } else {
+                    rules.ns_gate_types = gates;
+                }
+                rules.set_phobos_for_test(phobos);
+                let sides = [
+                    ((10, 9), 4),
+                    ((10 + width, 10), 8),
+                    ((10, 10 + height), 1),
+                    ((9, 10), 2),
+                ];
+                let grid = sim.map.overlay_grid.as_mut().unwrap();
+                for ((x, y), _) in sides {
+                    grid.place_overlay(x, y, wall, 0);
+                }
+                let gate = sim
+                    .spawn_object_with_overlay_registry(
+                        "GATE",
+                        "Americans",
+                        10,
+                        10,
+                        0,
+                        &rules,
+                        &registry,
+                    )
+                    .expect("gate placed");
+                // Phobos hooks no removal: the walls keep their frames then.
+                for removed in [false, true] {
+                    if removed {
+                        sim.substrate
+                            .entities
+                            .health_mut_for_test(gate)
+                            .unwrap()
+                            .set_for_test(0);
+                        sim.techno_limbo_with_rules(gate, &rules);
+                    }
+                    let grid = sim.map.overlay_grid.as_ref().unwrap();
+                    for ((x, y), bit) in sides {
+                        let cell = grid.cell(x, y);
+                        let joined = if phobos { mask & bit } else { 0 };
+                        assert_eq!(
+                            (cell.overlay_id, cell.overlay_data),
+                            (Some(wall), joined),
+                            "{list}, Phobos {phobos}, wall {wall}, ({x},{y}), removed {removed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A damaged Soviet wall between a listed gate and one other wall loses that
+/// wall to an explosion. The gate alone keeps it standing with Phobos on.
+#[test]
+fn a_listed_gate_keeps_a_damaged_wall_standing_with_phobos_on() {
+    use crate::map::overlay_mark::OverlayMarkOutcome;
+    use crate::sim::combat::{RAD_NO_ATTACKER, world_receiver::apply_area_damage};
+    use crate::sim::projectile::ProjectileCoord;
+
+    for phobos in [false, true] {
+        let (mut sim, mut rules, registry) = connection_arena("GDIPowerPlant", "3x1");
+        rules.ew_gate_types = vec!["GATE".into()];
+        rules.set_phobos_for_test(phobos);
+        sim.spawn_object_with_overlay_registry("GATE", "Americans", 10, 10, 0, &rules, &registry)
+            .unwrap();
+        for cell in [(9, 10), (8, 10)] {
+            assert_eq!(
+                sim.mark_overlay_for_test(&rules, &registry, cell, 26),
+                OverlayMarkOutcome::Marked
+            );
+        }
+        let grid = sim.map.overlay_grid.as_mut().unwrap();
+        let joined = if phobos { 0xA } else { 0x8 };
+        assert_eq!(grid.cell(9, 10).overlay_data, joined);
+        grid.set_overlay_data(9, 10, 0x20 | joined);
+        let demolition = sim.interner.intern("DEMOLITION");
+        apply_area_damage(
+            &mut sim,
+            &rules,
+            Some(&registry),
+            ProjectileCoord::new(8 * 256 + 128, 10 * 256 + 128, 0),
+            200,
+            rules.warhead("DEMOLITION").unwrap(),
+            false,
+            (RAD_NO_ATTACKER, None, demolition),
+            &mut crate::sim::world::FrameEffects::empty(),
+        );
+        let grid = sim.map.overlay_grid.as_ref().unwrap();
+        assert_eq!(grid.cell(8, 10).overlay_id, None);
+        let end = grid.cell(9, 10);
+        assert_eq!(end.overlay_id, phobos.then_some(26), "Phobos {phobos}");
+        if phobos {
+            assert_eq!(end.overlay_data, 0x22);
+        }
+    }
+}
+
 #[test]
 fn wall_connections_walk_past_dead_buildings_and_skip_the_bridge_deck() {
     use crate::sim::cell_kernel::WallFamily;
@@ -219,7 +330,7 @@ fn wall_connections_walk_past_dead_buildings_and_skip_the_bridge_deck() {
     let connects = |sim: &Simulation| {
         sim.substrate
             .wall_buildings(&sim.interner, &rules)
-            .connects(at, WallFamily::Gdi, true)
+            .connects(at, Some(WallFamily::Gdi), true)
     };
     sim.substrate.occupancy.add(
         at.0,
