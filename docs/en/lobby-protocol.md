@@ -76,12 +76,15 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
-256 KiB of UTF-8 JSON.
+256 KiB of UTF-8 JSON. A command's own events follow the unread ones, or wait for the next
+response when they do not fit. A refusal brings none: a client refused with a 409 such as
+`stale_revision` polls at once for what it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last
 frame, so one can repeat events a command reply already delivered or arrive behind it;
-the game keeps the newer cursor and drops events it has. Its only message is
+the game keeps the newer cursor and drops events it has. `revision` starts again in each
+room, so a client tells overtaken `options` by their `sequence`. The stream's only message is
 `{"ack":<cursor>}`, every 15 seconds (at most 60 a minute): it counts as a request for
 idle expiry and is answered with a frame, empty when nothing is new. A newer stream of
 the session closes the older with 4000 `replaced`; a stream whose request would now fail
@@ -154,7 +157,7 @@ Commands and their payloads:
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}` (accepted and ignored; only older games send it) |
+| `ping` | `{}` (changes nothing; the launcher sends it for its unread events) |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |
@@ -287,6 +290,8 @@ Windows punctuation and fits the lobby's 256 UTF-8 bytes without control charact
 `launch.local_player_index` from the authenticated player; it never uses the host's.
 `slot` uses `SkirmishLocalSlot` serde. Options are authored only by the room owner;
 the service increments `revision` and clears guest readiness on a material change.
+A guest's `choices` clears that guest's readiness. Unchanged options reach nobody, so the
+launcher answers every choice with another `seed`; a match takes its seed from `game_started`.
 Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers

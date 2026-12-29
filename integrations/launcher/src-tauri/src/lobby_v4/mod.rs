@@ -6,6 +6,8 @@ mod spawn_ini;
 #[cfg(test)]
 mod tests;
 mod ws;
+#[cfg(all(test, not(windows)))]
+mod ws_tests;
 
 pub use auth::get_remembered_account;
 #[cfg(test)]
@@ -31,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 use tokio::sync::{watch, Mutex};
 use uuid::Uuid;
 
@@ -293,6 +295,8 @@ fn try_begin_watch_launch(
 impl Default for LobbyManager {
     fn default() -> Self {
         let http = reqwest::Client::builder()
+            // Launchers up to 0.5.4 name themselves only when they sign in.
+            .user_agent(crate::updater::LAUNCHER_USER_AGENT)
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(8))
             .build()
@@ -432,7 +436,12 @@ pub fn encode_vera_changes_header(raw: &str) -> Option<String> {
     Some(encoded)
 }
 
-fn emit_lobby_status_alert(app: &AppHandle, status: reqwest::StatusCode, body: &str, message: &str) {
+fn emit_lobby_status_alert(
+    app: &AppHandle<impl Runtime>,
+    status: reqwest::StatusCode,
+    body: &str,
+    message: &str,
+) {
     let code = extract_error_code(body);
     if status == reqwest::StatusCode::UPGRADE_REQUIRED
         || code.as_deref() == Some("upgrade_required")
@@ -598,7 +607,7 @@ impl LobbyManager {
 
     pub async fn send_command(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
@@ -610,7 +619,7 @@ impl LobbyManager {
     /// One command, whose failure says whether sending it again could work.
     async fn try_command(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, CommandError> {
@@ -641,10 +650,19 @@ impl LobbyManager {
 
         let st = res.status();
         let body = res.text().await;
+        if !self.signed_in_with(&token).await {
+            return Err(CommandError::lasting("Not signed in to VERA 20000 Online."));
+        }
         if !st.is_success() {
             let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
+            // The room is not as this launcher believes, and a refusal brings
+            // no news. Until it has read what it missed, the lobby refuses its
+            // every report, start and setting.
+            if st == reqwest::StatusCode::CONFLICT {
+                let _ = self.poll_events_once(app).await;
+            }
             return Err(CommandError {
                 message,
                 temporary: temporary_status(st),
@@ -686,6 +704,11 @@ impl LobbyManager {
         };
         if !out.events.is_empty() {
             let _ = app.emit("lobby-events", &out);
+        }
+        // A reply with other news can leave the command's own for the next
+        // answer. A host must not miss the match that its start opened.
+        if operation == "start" && out.events.iter().all(|ev| ev["kind"] != "game_started") {
+            let _ = self.poll_events_once(app).await;
         }
         Ok(out)
     }
@@ -774,6 +797,13 @@ impl LobbyManager {
         })
     }
 
+    /// Whether the session that sent a request is still the one signed in. An
+    /// answer can hang past a sign-out, and says nothing about the next sign-in.
+    async fn signed_in_with(&self, token: &str) -> bool {
+        let session = self.session.lock().await;
+        session.as_ref().is_some_and(|sess| sess.token == token)
+    }
+
     /// The last lobby event this launcher read on its session: a launched game reads on after it
     /// (`[Relay] Cursor`).
     async fn session_cursor(&self) -> Option<u64> {
@@ -782,17 +812,29 @@ impl LobbyManager {
 
     pub async fn resume_match(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<impl Runtime>,
         match_id: &str,
     ) -> Result<MatchResumeResponse, String> {
+        self.try_resume_match(app, match_id)
+            .await
+            .map_err(|e| e.message)
+    }
+
+    async fn try_resume_match(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        match_id: &str,
+    ) -> Result<MatchResumeResponse, CommandError> {
         let trimmed = match_id.trim();
         if trimmed.is_empty() {
-            return Err("Match ID is required to resume.".to_string());
+            return Err(CommandError::lasting("Match ID is required to resume."));
         }
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
-                return Err("Sign in to VERA 20000 Online before resuming a match.".to_string());
+                return Err(CommandError::lasting(
+                    "Sign in to VERA 20000 Online before resuming a match.",
+                ));
             };
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
@@ -803,15 +845,26 @@ impl LobbyManager {
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .send()
             .await
-            .map_err(|e| format!("Failed to reach /v1/match/resume: {e}"))?;
+            .map_err(|e| CommandError {
+                message: format!("Failed to reach /v1/match/resume: {e}"),
+                temporary: true,
+            })?;
         let status = res.status();
         let body = res.text().await.unwrap_or_default();
-        if !status.is_success() {
-            return Err(extract_api_error(status, &body));
+        if !self.signed_in_with(&token).await {
+            return Err(CommandError::lasting("Not signed in to VERA 20000 Online."));
         }
-        let parsed: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("Invalid /v1/match/resume JSON: {e}"))?;
-        let (resume, event) = parse_match_resume_response(&parsed, trimmed, cursor)?;
+        if !status.is_success() {
+            return Err(CommandError {
+                message: extract_api_error(status, &body),
+                temporary: temporary_status(status),
+            });
+        }
+        let parsed: Value = serde_json::from_str(&body).map_err(|e| {
+            CommandError::lasting(format!("Invalid /v1/match/resume JSON: {e}"))
+        })?;
+        let (resume, event) =
+            parse_match_resume_response(&parsed, trimmed, cursor).map_err(CommandError::lasting)?;
         let new_cursor = resume.cursor;
         {
             let mut guard = self.session.lock().await;

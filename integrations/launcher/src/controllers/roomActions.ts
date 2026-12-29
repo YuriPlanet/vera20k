@@ -378,6 +378,12 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openOnlineAuthModal('signin');
         return;
       }
+      // Joining the room again would bring it back without its settings.
+      if (state.online.room.inRoom && state.online.room.channelId === r.id) {
+        openActiveRoom();
+        void sendGuestChoice(true);
+        return;
+      }
       if (r.locked) {
         openJoinPasswordModal(r.name);
         return;

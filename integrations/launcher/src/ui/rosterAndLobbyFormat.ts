@@ -625,6 +625,7 @@ export function clearLiveRoomState(): void {
   rm.members = [];
   resetRoomReports(rm);
   rm.hostOptions = null;
+  rm.unpublished = null;
   rm.officialMapFileName = null;
   rm.mapUploadFailed = null;
   rm.officialRuleset = null;
