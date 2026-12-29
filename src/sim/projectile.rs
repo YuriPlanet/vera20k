@@ -1986,16 +1986,20 @@ impl ProjectileStore {
     /// Source, target and awaited Anim are independent arms: all matching
     /// references change in the same synchronous callback. The projectile
     /// itself remains stored and registered; repeated callbacks are no-ops.
+    ///
+    /// `keep_source` leaves the firer in place: Phobos (hook `0x00468503`) does
+    /// for one that only dropped out of sight and is still in the game.
     pub fn pointer_expired(
         &mut self,
         projectile_id: u64,
         expired_id: u64,
         replacement_target: ProjectileTarget,
         expired_scalable_bullet_uninit: bool,
+        keep_source: bool,
     ) -> Option<(bool, bool)> {
         let projectile = self.get_mut(projectile_id)?;
         let mut changed = false;
-        if projectile.source_id == expired_id {
+        if projectile.source_id == expired_id && !keep_source {
             changed |= expired_id != crate::sim::combat::RAD_NO_ATTACKER;
             projectile.source_id = crate::sim::combat::RAD_NO_ATTACKER;
         }
