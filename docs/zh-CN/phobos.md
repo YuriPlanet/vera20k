@@ -140,6 +140,7 @@ lang: zh-CN
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）
 - [铁幕与力场护盾：有机单位、染色与部署继承](phobos-invulnerability.md)（`[CombatDamage]`、`[AudioVisual]` 与 TechnoType 的 `IronCurtain.*` / `ForceShield.*`）
 - [Superweapon sidebar](phobos-superweapon-sidebar.md)（左边缘超级武器图标、切换和位置热键）
+- 触发动作 506：由地图触发在路径点处发射超级武器，所属方不必已获得它。参数依次为超级武器编号、所属方（`-1` 为随机玩家，`-2` 为中立方，`-3` 为随机人类玩家）和路径点
 - [Prone movement speed](phobos-prone-speed.md)（`ProneSpeed` 用于爬行和非爬行俯卧步兵）
 - [仅陆地副武器开火序列](phobos-wet-secondary-fire.md)（`SecondaryFireSequenceLandOnly` 让水上步兵不再播放 `SecondaryFire`／`SecondaryProne`）
 - [Type select for buildings](phobos-building-type-selectable.md)（`BuildingTypeSelectable` 适用于每种建筑类型）
