@@ -165,6 +165,7 @@ lang: zh-CN
 - [弹头碎片动画与数量限制](phobos-warhead-debris-anims.md)（每个弹头的 `DebrisAnims`、`Debris.Conventional`、`DebrisTypes.Limit` 和 `DebrisMinimums`，以及全局 `Debris.Conventional`）
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
 - [磁电拖拽弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)（每个弹头的九个可空 `Jumpjet*` 键，由磁电坦克类 Jumpjet 拖拽应用）
+- 磁电坦克吊起载具的瞬间，载具停止卸货，并且从这一刻到飞行的第一帧为止不占所在格，也不算在桥上（钩子 `0x710352`）。飞行第一帧会把它放回该格（原本在桥上的放到桥下），之后随升高离开，与没有 Phobos 时相同
 - [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
 - [Temporal 伤害与 Psychedelic 叠加](phobos-temporal-psychedelic.md)（全局和按弹头的 `Temporal.ApplyVersus`、`Temporal.ApplyMultiplier`、`Damage.Deployed` 与 `Psychedelic.StackingMode`）
 - [战斗要塞内的超时空军团兵](phobos-temporal-psychedelic.md)（`OpenToppedWarpDistance=` 量到建筑边缘而不是中心，也不计高度）
