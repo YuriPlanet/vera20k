@@ -179,7 +179,14 @@ pub(super) fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radi
             matches!(order.kind, MOVE | ATTACK_MOVE | GUARD_AREA)
                 && home(decode_cell_key(order.target))
         })
-        && Some(unit.id) != state.scout
+        && unassigned(state, unit)
+        && !view.contacts().any(|enemy| {
+            enemy.kind.fights() && distance_sq(enemy.cell, unit.cell) <= BUSY_CELLS * BUSY_CELLS
+        })
+}
+
+pub(super) fn unassigned(state: &ArmyState, unit: &Own) -> bool {
+    Some(unit.id) != state.scout
         && !state.guard.contains(&unit.id)
         && !state.boarding.contains_key(&unit.id)
         && !state.raiders.contains_key(&unit.id)
@@ -192,9 +199,6 @@ pub(super) fn idle_at_home(view: &View, state: &ArmyState, unit: &Own, home_radi
             .trips
             .iter()
             .any(|trip| trip.passengers.contains(&unit.id))
-        && !view.contacts().any(|enemy| {
-            enemy.kind.fights() && distance_sq(enemy.cell, unit.cell) <= BUSY_CELLS * BUSY_CELLS
-        })
 }
 
 // Adding the reserve can exceed the stored power range before output is deducted.

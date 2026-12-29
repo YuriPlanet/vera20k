@@ -15,6 +15,9 @@ const MUTATION_SITE: u8 = 35;
 const COLLECT_WORKERS: u8 = 37;
 // Tag income trips separately from ordinary boarding and wounded-unit disposal.
 const RETURN_PRODUCT: u8 = 42;
+// A recruit can still be leaving the barracks, or dispersing while a
+// hostile converter charges. Neither move makes it available to the army.
+const RESERVE_RECRUIT: u8 = 43;
 
 fn train_only(eta: i32, collecting: bool) -> bool {
     eta > 2700 || (collecting && eta > 0)
@@ -142,6 +145,10 @@ fn product(rules: &RuleSet) -> Option<&crate::rules::object_type::ObjectType> {
         .then_some(result)
 }
 
+fn grants(t: &crate::rules::object_type::ObjectType) -> impl Iterator<Item = &String> {
+    t.super_weapon.iter().chain(&t.super_weapon2).chain(t.additional_super_weapons())
+}
+
 fn converter(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(InternedId, i32)> {
     let supers = sim.super_weapons().get(&owner)?;
     rules
@@ -244,6 +251,14 @@ fn local_bank(sim: &Simulation, home: Cell) -> BTreeSet<Cell> {
 }
 
 
+fn reserve_recruit(u: &mut Own, state: &mut ArmyState, orders: &mut Orders<'_>, plant: u64, frame: u32) {
+    state.orders.insert(u.id, LastOrder {
+        kind: RESERVE_RECRUIT, target: plant, frame,
+    });
+    orders.hold(u.id);
+    u.in_team = true;
+}
+
 pub(crate) fn manage(
     sim: &Simulation,
     rules: &RuleSet,
@@ -253,6 +268,16 @@ pub(crate) fn manage(
     orders: &mut Orders<'_>,
     roster: &PlayerBuildRoster<'_>,
 ) -> Option<(i32, i32)> {
+    // Renew reservations only for this cycle's eligible recruits. A lost
+    // facility, a changed role or Last Stand releases them automatically.
+    let mut reserved = BTreeSet::new();
+    state.orders.retain(|&id, o| {
+        if o.kind == RESERVE_RECRUIT {
+            reserved.insert(id);
+            return false;
+        }
+        true
+    });
     let owner = view.owner;
     if !sim.session().game_options().super_weapons
         || module_claims(
@@ -305,6 +330,7 @@ pub(crate) fn manage(
     if let Some(c)=prior && charge.is_some() {
         state.orders.insert(id,LastOrder{kind:MUTATION_SITE,target:cell_key(c),frame});
     }
+    let previous = old;
     let collecting = old.filter(|(_, o)| matches!(o.kind, COLLECT_MUTANTS | COLLECT_WORKERS)
         && frame.saturating_sub(o.frame) <= 900);
     let old = old.filter(|(_, o)| o.kind == STAGE_MUTATION);
@@ -358,7 +384,44 @@ pub(crate) fn manage(
         orders.hold(u.id);
         u.in_team = true;
     }
-    let eta = charge.map_or(1200, |r| r.1);
+    if state.strategy.approach == Approach::LastStand {
+        return None;
+    }
+    let Some((weapon, eta)) = charge else {
+        // Keep only the existing batch through a brief outage or rebuild.
+        // Do not recruit or hold a weapon while the facility is offline.
+        let (_, site) = previous.filter(|(plant, o)| *plant == id
+            && matches!(o.kind, MUTATION_SITE | STAGE_MUTATION))?;
+        let c = decode_cell_key(site.target);
+        let since = if site.kind == STAGE_MUTATION { frame } else { site.frame };
+        let age = frame.saturating_sub(since);
+        let rebuilding = rules.type_array_ids(crate::rules::object_type::ObjectCategory::Building)
+            .iter().filter_map(|name| rules.object(name)).any(|t| {
+                grants(t)
+                    .filter_map(|name| rules.super_weapon(name))
+                    .any(|sw| sw.kind == SuperWeaponKind::GeneticConverter && !sw.use_charge_drain
+                        && age < sw.recharge_time_frames.max(0) as u32)
+                    && (view.own.iter().any(|u| sim.interner().get(&t.id) == Some(u.type_id))
+                        || roster.can_build(sim, rules, t))
+            });
+        if rebuilding && !threatened(view, profiles, c) {
+            for u in &mut view.own {
+                if u.kind == Kind::Infantry && !u.in_team && !u.docked
+                    && (reserved.contains(&u.id) || (site.kind == STAGE_MUTATION
+                        && state.orders.get(&u.id).is_some_and(|o|
+                            o.kind == MOVE && area.covers(c, decode_cell_key(o.target)))))
+                    && bio_reactors::unassigned(state, u) && !state.wave.contains(&u.id)
+                {
+                    if site.kind == STAGE_MUTATION {
+                        orders.push([Command::Scatter { entity_id: u.id }]);
+                    }
+                    reserve_recruit(u, state, orders, id, frame);
+                }
+            }
+            state.orders.insert(id, LastOrder {kind: MUTATION_SITE, frame: since, ..site});
+        }
+        return None;
+    };
     let rival = sim
         .houses()
         .order()
@@ -367,31 +430,10 @@ pub(crate) fn manage(
         .filter(|&h| h != owner && !sim.house_alliances().is_allied(sim.interner(), owner, h))
         .filter_map(|h| converter(sim, rules, h).map(|r| r.1))
         .min();
-    if rival.is_some_and(|e| e <= eta.saturating_add(450)) {
-        if let Some((_, o)) = old {
-            let c = decode_cell_key(o.target);
-            for u in &mut view.own {
-                if !u.in_team
-                    && u.kind == Kind::Infantry
-                    && (area.covers(c, u.cell)
-                        || state.orders.get(&u.id).is_some_and(|l| {
-                            l.kind == MOVE && area.covers(c, decode_cell_key(l.target))
-                        }))
-                {
-                    orders.push([Command::Scatter { entity_id: u.id }]);
-                    orders.hold(u.id);
-                    u.in_team = true;
-                }
-            }
-        }
-        return None;
-    }
-    let (weapon, eta) = charge?;
+    // A rival winning the charge race makes a dense formation unsafe.
+    // It does not remove the need to train or protect the next batch.
+    let disperse = rival.is_some_and(|e| e == 0 || (eta > 0 && e <= eta.saturating_add(450)));
     let money = crate::sim::credit_income::available_money(sim.houses(), owner);
-    if state.strategy.approach == Approach::LastStand
-    {
-        return None;
-    }
     // Construction is paid in installments. Use spendable credits for
     // the next recruit, not the full price of every pending structure.
     let started = old.map_or(frame, |(_, o)| o.frame);
@@ -450,21 +492,20 @@ pub(crate) fn manage(
                 && ty(u).is_some_and(|t| {
                     !t.not_human && !t.cyborg && pays(sim.cost_of(owner, t, rules), refund, copies(t))
                 })
-                && (bio_reactors::idle_at_home(view, state, u, 32)
-                    || (prior.is_some_and(|c| area.covers(c, u.cell))
-                        && matches!(u.mission, Some(MissionType::Move | MissionType::Guard
+                && !u.docked && !u.deployed
+                && !state.wave.contains(&u.id)
+                && bio_reactors::unassigned(state, u)
+                && (reserved.contains(&u.id)
+                    || bio_reactors::idle_at_home(view, state, u, 32)
+                    // A factory exit or rally move has no commander order.
+                    || (u.mission == Some(MissionType::Move)
+                        && !state.orders.contains_key(&u.id)
+                        && distance_sq(home, u.cell) <= 32 * 32)
+                    || (matches!(u.mission, Some(MissionType::Move | MissionType::Guard
                             | MissionType::AreaGuard | MissionType::Stop))
-                        && !state.boarding.contains_key(&u.id) && !state.wave.contains(&u.id))
-                    || old.is_some_and(|(_, o)| {
-                        matches!(u.mission, Some(MissionType::Move | MissionType::Guard | MissionType::AreaGuard | MissionType::Stop))
-                            && state.orders.get(&u.id).is_some_and(|l| {
-                                l.kind == MOVE
-                                    && area.covers(
-                                        decode_cell_key(o.target),
-                                        decode_cell_key(l.target),
-                                    )
-                            })
-                    }))
+                        && prior.is_some_and(|c| area.covers(c, u.cell)
+                            || state.orders.get(&u.id).is_some_and(|l|
+                                l.kind == MOVE && area.covers(c, decode_cell_key(l.target))))))
         })
         .map(|u| u.id)
         .collect();
@@ -521,29 +562,20 @@ pub(crate) fn manage(
     // Train for the next charge during collection. Keep recruits out of
     // the blast area until the final minute, and start the assembly timeout
     // only when they actually receive movement orders.
-    if train_only(eta, collecting.is_some()) {
-        let capacity = open_cells(area, sim, &avoid, center?).count() * 3;
-        // Reserve only idle candidates, without packing them together early.
-        // Recent recruits still walking out of the barracks count towards
-        // the budget but keep their existing rally or defense assignment.
-        let mut available = group.len();
-        let training = recruit.map(|(index, _)| index);
+    if disperse || train_only(eta, collecting.is_some()) {
+        let c = center?;
+        let capacity = open_cells(area, sim, &avoid, c).count() * 3;
+        group.truncate(capacity);
         for u in &mut view.own {
-            if group.contains(&u.id) {
-                if group.iter().take(capacity).any(|&id| id == u.id) {
-                    orders.hold(u.id);
-                    u.in_team = true;
-                }
-            } else if !u.docked && u.mission == Some(MissionType::Move)
-                && distance_sq(home, u.cell) <= 32 * 32
-                && let Some(t) = sim.interner().object_type(u.type_id, rules)
-                && training.is_some_and(|i| rules.type_array_index(
-                    crate::rules::object_type::ObjectCategory::Infantry, &t.id) == Some(i))
-            {
-                available += 1;
+            if !group.contains(&u.id) {
+                continue;
             }
+            if disperse && old.is_some() {
+                orders.push([Command::Scatter { entity_id: u.id }]);
+            }
+            reserve_recruit(u, state, orders, id, frame);
         }
-        return (available < capacity).then_some(recruit).flatten();
+        return (group.len() < capacity).then_some(recruit).flatten();
     }
     let ready = eta == 0;
     let can_train = recruit.is_some_and(|(_,cost)| cost <= money);
@@ -603,8 +635,7 @@ pub(crate) fn manage(
         }
     }
     let c = center?;
-    if short && !can_train && old.is_none()
-    {
+    if short && !can_train && old.is_none() && reserved.is_empty() {
         return None;
     }
     let cells: Vec<_> = open_cells(area,sim,&avoid,c).collect();
@@ -626,17 +657,33 @@ pub(crate) fn manage(
     safe_occupants.extend(view.own.iter().filter(|u| area.covers(c,u.cell)
         && profiles.get(u.type_id).is_some_and(|p| !affected(p))).map(|u|u.id));
     let unobstructed = clear(area, sim, view, &avoid, c, home, &safe_occupants);
-    if ready && unobstructed
-        && cash_out(
+    // Once the minimum batch is in place, do not lose the charge waiting
+    // for stragglers while the last provider is being destroyed.
+    let urgent = || {
+        let providers = view.own.iter().filter(|u| u.kind.building() && online(u)
+            && ty(u).is_some_and(|t| grants(t).any(|s| sim.interner().get(s) == Some(weapon))));
+        let mut health = providers.filter_map(|u| profiles.get(u.type_id)
+            .map(|p| u.hp.saturating_mul(2) <= p.hp));
+        rival.is_some_and(|due| due <= 450)
+            || (health.next() == Some(true) && health.all(|damaged| damaged))
+    };
+    if ready && unobstructed && arrived >= floor
+        && (urgent() || cash_out(
             arrived,
             group.len(),
             capacity,
             floor,
             frame.saturating_sub(started),
             can_train,
-        )
+        ))
     {
         orders.launch_super_weapon(weapon, c);
+        for u in &mut view.own {
+            if group.contains(&u.id) && area.covers(c, u.cell) {
+                orders.hold(u.id);
+                u.in_team = true;
+            }
+        }
         state.orders.insert(
             id,
             LastOrder {
@@ -702,8 +749,12 @@ pub(crate) fn manage(
             counts[i] += 1;
             orders.move_to_exact(state, u, cells[i]);
         }
-        orders.hold(u.id);
-        u.in_team = true;
+        if cells.contains(&u.cell) {
+            reserve_recruit(u, state, orders, id, frame);
+        } else {
+            orders.hold(u.id);
+            u.in_team = true;
+        }
     }
     (group.len() < capacity).then_some(recruit).flatten()
 }
@@ -771,6 +822,10 @@ Speed=4
 Strength=100
 [BuildingTypes]
 0=RECYCLE
+1=GENE
+[GENE]
+Strength=800
+SuperWeapon=CONVERTER
 [RECYCLE]
 Strength=500
 Grinding=yes
@@ -908,6 +963,66 @@ RechargeTime=5
             assert!(view.contacts().any(|u| u.id == id));
             assert_eq!(threatened(&view, &profiles, (18,18)), i == 2);
         }
+    }
+
+    #[test]
+    fn a_faster_rival_delays_assembly_without_releasing_the_recruits() {
+        let rules = fixture();
+        let mut sim = rival_arena_with_size(&rules, 5, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.session_mut_for_test().game_options_mut_for_test().super_weapons = true;
+        let owner = sim.interner().get("Russians").unwrap();
+        let rival = sim.interner().get("Americans").unwrap();
+        let sw = sim.interner().get("CONVERTER").unwrap();
+        let plant = sim.spawn_object("RECYCLE", "Russians", 12, 12, 0, &rules).unwrap();
+        sim.spawn_object("GENE", "Russians", 10, 10, 0, &rules).unwrap();
+        let recruit = sim.spawn_object("LINE", "Russians", 14, 13, 0, &rules).unwrap();
+        let guard = sim.spawn_object("LINE", "Russians", 14, 14, 0, &rules).unwrap();
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let mut state = ArmyState::default();
+        state.guard.push(guard);
+        let arm = |s: &mut Simulation, h, eta, suspended| {
+            let mut inst = SuperWeaponInstance::new(sw, h, 0);
+            inst.set_is_active_for_test(true);
+            inst.set_charge_start_tick_for_test(0);
+            inst.set_charge_duration_for_test(eta);
+            inst.set_is_suspended_for_test(suspended);
+            crate::sim::commander_bridge::fixtures::insert_super_weapon(s, h, sw, inst);
+        };
+        arm(&mut sim, owner, 1400, false);
+        arm(&mut sim, rival, 400, false);
+        let run = |s: &Simulation, st: &mut ArmyState, frame| {
+            let mut v = View::read(s, &rules, &profiles, owner, false, true).unwrap();
+            v.frame = frame;
+            for u in &mut v.own {
+                if u.id == recruit || u.id == guard {
+                    u.mission = Some(if frame == 0 { MissionType::Move } else { MissionType::AreaGuard });
+                }
+            }
+            let mut orders = Orders::new(owner, 0, frame);
+            manage(s, &rules, &mut v, &profiles, st, &mut orders,
+                &PlayerBuildRoster::of(s, &rules, owner));
+            assert!(!orders.held(guard));
+            assert_eq!(v.unit(recruit).unwrap().in_team, orders.held(recruit));
+            (orders.held(recruit), orders.into_groups())
+        };
+        let (held, waiting) = run(&sim, &mut state, 0);
+        assert!(held && waiting.is_empty());
+        assert_eq!(state.orders[&plant].kind, MUTATION_SITE);
+        assert_eq!(state.orders[&recruit].kind, RESERVE_RECRUIT);
+        arm(&mut sim, owner, 1400, true);
+        let mut outage = state.clone();
+        assert!(run(&sim, &mut outage, 30).0);
+        assert!(!run(&sim, &mut outage, 5000).0);
+        assert!(!outage.orders.contains_key(&recruit));
+        arm(&mut sim, owner, 1400, false);
+        arm(&mut sim, rival, 4500, false);
+        let (held, _) = run(&sim, &mut state, 60);
+        assert!(held);
+        assert_eq!(state.orders[&plant].kind, STAGE_MUTATION);
+        state.strategy.approach = Approach::LastStand;
+        assert!(!run(&sim, &mut state, 90).0);
     }
 
     fn run_conversion(burst: bool, workers: bool) {
