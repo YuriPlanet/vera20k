@@ -91,7 +91,14 @@ impl<'a> Field<'a> {
             Some(sim.house_alliances()),
         )?;
         let weapon = selected?.weapon;
-        Some((weapon.range_leptons / 256).max(0))
+        // The spy can take a disguise without approaching at all.
+        if i64::from(weapon.range_leptons)
+            == vera20k_util::util::lepton::WEAPON_RANGE_ALWAYS_IN_RANGE_LEPTONS
+        {
+            return Some(i32::MAX);
+        }
+        let (_, max_range) = self.walkers.get(&id)?;
+        Some((weapon.range_leptons / 256).max(0).min(*max_range))
     }
 
     /// A ranged shot from clean ground need not move the firer.
@@ -101,16 +108,11 @@ impl<'a> Field<'a> {
         };
         let shot = |target| {
             self.target(target).is_some_and(|to| {
-                let reach = self.stop_range(id, target).map_or_else(
-                    || {
-                        if distance_sq(from, to) <= range.saturating_mul(range) {
-                            range
-                        } else {
-                            0
-                        }
-                    },
-                    |selected| selected.min(range),
-                );
+                let reach = match self.stop_range(id, target) {
+                    Some(reach) => reach,
+                    None if distance_sq(from, to) <= range.saturating_mul(range) => return false,
+                    None => 0,
+                };
                 self.crosses_before_range(id, from, to, reach)
             })
         };

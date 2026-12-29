@@ -11,7 +11,9 @@ fn arena() -> (RuleSet, Simulation, Profiles, InternedId) {
 
 fn scene(phobos: bool) -> (RuleSet, Simulation, Profiles, InternedId) {
     let mut rules = RuleSet::from_ini(&clear_ground_ini(
-        "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n5=RIFLE\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
+        "[RadiationTypes]\n0=HARMLESS\n1=OWNED\n2=LIVE\n[HARMLESS]\nRadSiteWarhead=ZERO\n[OWNED]\nRadHasOwner=yes\nRadHasInvoker=no\n[LIVE]\nRadHasOwner=no\nRadHasInvoker=yes\n[InfantryTypes]\n0=WALKER\n1=SHIELDED\n2=OTHER\n3=PLATED\n4=IMMUNE\n5=RIFLE\n6=SPY\n[IMMUNE]\nSpeed=5\nStrength=125\nImmune=yes\n\
+         [SPY]\nSpeed=5\nStrength=125\nArmor=none\nPrimary=MakeupKit\nSpy=yes\n\
+         [MakeupKit]\nDamage=1\nRange=-2\nROF=100\nProjectile=Round\nWarhead=FIELD\n\
          [RIFLE]\nSpeed=5\nStrength=125\nArmor=none\nPrimary=Shot\nSecondary=LongShot\n\
          [LongShot]\nDamage=10\nRange=9\nROF=20\nProjectile=Round\nWarhead=FIELD\n\
          [Shot]\nDamage=10\nRange=5\nROF=20\nProjectile=Round\nWarhead=FIELD\n[Round]\nAG=yes\n\
@@ -282,6 +284,35 @@ fn forecast_matches_live_pulses_before_the_first_hit() {
             assert_eq!(hurt, expected, "{kind}");
         }
     }
+}
+
+#[test]
+fn a_spy_can_disguise_across_fallout_without_crossing_it() {
+    let (rules, mut sim, profiles, owner) = arena();
+    let spy = sim
+        .spawn_object("SPY", "Russians", 16, 24, 0, &rules)
+        .unwrap();
+    let target = sim
+        .spawn_object("WALKER", "Americans", 32, 24, 0, &rules)
+        .unwrap();
+    contaminate(&mut sim, &rules);
+    let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    let response = prepare(&sim, &rules, &profiles, &view, &ArmyState::default(), false);
+    let field = response.field.unwrap();
+    assert!(field.blocks(
+        spy,
+        &Command::MoveToObject {
+            entity_id: spy,
+            target_id: target
+        }
+    ));
+    assert!(!field.blocks(
+        spy,
+        &Command::Attack {
+            attacker_id: spy,
+            target_id: target
+        }
+    ));
 }
 
 #[test]
