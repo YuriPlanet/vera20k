@@ -140,6 +140,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
 - [Eigene Ausrückzelle für Kasernen](phobos-barracks-exit-cell.md) (`BarracksExitCell` je Gebäudetyp ersetzt die originalen bevorzugten Zellversätze und setzt `ExitCoord` auf die gewählte Dockzelle)
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
+- [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
