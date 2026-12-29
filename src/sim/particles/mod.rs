@@ -1081,6 +1081,37 @@ impl ParticleSystemStore {
         i32::try_from(count).unwrap_or(i32::MAX)
     }
 
+    /// Test-support: install one live GasCloudSys with synthetic Gas particles
+    /// at the given cells. Used only to exercise positive gas-cell reads;
+    /// real gameplay creates the system through scenario setup/Ares gas spawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_gas_cloud_for_test(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        cells: &[((u16, u16), usize)],
+    ) -> Option<u64> {
+        let gas_type = (0..rules.particle_type_count())
+            .map(|i| ParticleTypeId(i as u32))
+            .find(|id| rules.particle_type(*id).behaves_like == ParticleBehavesLike::Gas)?;
+        let id = self.systems.keys().next_back().copied().unwrap_or(0).saturating_add(1);
+        let mut sys = ParticleSystem::test_fixture(id, ParticleSystemTypeId(0), IVec3::ZERO);
+        let mut next_stable = 1u64;
+        for &((x, y), count) in cells {
+            for _ in 0..count {
+                let mut particle = Particle::test_fixture(
+                    gas_type,
+                    IVec3::new(i32::from(x) << 8, i32::from(y) << 8, 0),
+                );
+                particle.stable_id = next_stable;
+                next_stable += 1;
+                sys.particles.push(particle);
+            }
+        }
+        self.insert(sys);
+        self.gas_cloud_system = Some(id);
+        Some(id)
+    }
+
     /// `DispatchPointerExpiredCleanup @ 0x007258D0` (`0x0072590E..0x0072591F`):
     /// the gas cloud (`0x00A8ED78`) lets go of a system whose expiry is
     /// announced, before any listener runs. What the next gas particle does

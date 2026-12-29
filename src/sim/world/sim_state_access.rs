@@ -1445,6 +1445,13 @@ impl Simulation {
         substrate_mut_for_test(&mut self.substrate)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn particle_systems_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::particles::ParticleSystemStore {
+        &mut self.substrate.particle_systems
+    }
+
     /// The world-owned harvester record of `id`.
     pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
         self.substrate.miners.get(id)

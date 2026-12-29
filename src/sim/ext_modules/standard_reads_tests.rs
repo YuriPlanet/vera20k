@@ -10646,3 +10646,27 @@ fn round32_radiation_positive_exposure_and_fog_cell_are_current_sight() {
         );
     });
 }
+
+#[test]
+fn round36_gas_cloud_positive_density_and_fog_hidden() {
+    let ini = rules_ini_with_extra(
+        "[Particles]\n0=GasP\n[GasP]\nBehavesLike=Gas\nMaxEC=0\n",
+    );
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("gas rules");
+    let mut scene = arena_with_rules(BotSeatPolicy::StandardPlayer, false, rules);
+    let system = scene
+        .sim
+        .particle_systems_mut_for_test()
+        .install_gas_cloud_for_test(&scene.rules, &[((4, 4), 3), ((10, 10), 2)])
+        .expect("gas cloud fixture");
+    assert_ne!(system, 0);
+    scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+        // Current-sight cell reports live gas particle density; the same
+        // cloud on a fogged cell stays HIDDEN, and off-map is NotFound.
+        assert_eq!(host.get(cell_ref(4, 4), property_id("VisibleGasCloud").unwrap()).unwrap(), (1, Status::Ok));
+        assert_eq!(host.get(cell_ref(4, 4), property_id("GasDensity").unwrap()).unwrap(), (3, Status::Ok));
+        assert_eq!(host.get(cell_ref(10, 10), property_id("VisibleGasCloud").unwrap()).unwrap(), HIDDEN);
+        assert_eq!(host.get(cell_ref(10, 10), property_id("GasDensity").unwrap()).unwrap(), HIDDEN);
+        assert_eq!(host.get(cell_ref(99, 99), property_id("GasDensity").unwrap()).unwrap(), (0, Status::NotFound));
+    });
+}
