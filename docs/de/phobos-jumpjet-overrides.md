@@ -62,6 +62,10 @@ JumpjetDeviation=                   ; Ganzzahl in Lepton, erbt vom Zieltyp
 - `JumpjetHeight` ist in Lepton angegeben. Ein Wert unterhalb der Zellhöhe
   (208 Lepton) wird beim Verknüpfen der Jumpjet-Flugparameter auf 208
   begrenzt; dieses Override unterliegt derselben Untergrenze.
+- Ein Fahrzeug mit `Crashable=yes`, etwa ein gelandeter Night Hawk oder
+  Belagerungshubschrauber, das zerstört wird, während ein Magnetron es hält,
+  stürzt ab und wird entfernt. Ohne Phobos landet sein Rumpf ohne
+  Trefferpunkte und bleibt auf der Karte stehen.
 - Das Override wirkt nur, wenn der installierte Locomotor tatsächlich Jumpjet
   ist; andere Locomotor-Arten ignorieren die Jumpjet-Tasten.
 - Bei ausgeschaltetem Phobos wird das Override geleert, und die gewöhnlichen

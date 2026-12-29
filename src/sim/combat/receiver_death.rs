@@ -517,6 +517,23 @@ fn finish_concrete_death(
         entity.position.ry(),
         world.substrate.entities.animation_at(slot).is_some(),
     );
+    // Phobos `0x737D57`: a `Crashable=` unit killed while a Magnetron holds
+    // it is no longer lifted, so its impact crashes it. gamemd keeps `+0x6AD`,
+    // and its Jumpjet lands and hands over to the hull's own locomotor with
+    // Health 0.
+    if category.is_unit()
+        && rules.phobos()
+        && world
+            .object_type(type_id, rules)
+            .is_some_and(|object| object.crashable)
+        && let Some(lift) = world
+            .substrate
+            .entities
+            .get_mut(dead_id)
+            .and_then(|unit| unit.lift_if_stored_mut())
+    {
+        lift.clear_swap();
+    }
     let mut concrete_smudge_plans = Vec::new();
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020, hook
     // 0x702050) marks the victim of a `UnitLost.Suppress=yes` kill;
@@ -1038,3 +1055,7 @@ fn finish_concrete_death(
         effects.immediate_uninit_ids.push(dead_id);
     }
 }
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "receiver_death_lift_tests.rs"]
+mod lift_tests;
