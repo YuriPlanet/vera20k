@@ -64,6 +64,9 @@ JumpjetDeviation=                   ; Ganzzahl in Lepton, erbt vom Zieltyp
   begrenzt; dieses Override unterliegt derselben Untergrenze.
 - Das Override wirkt nur, wenn der installierte Locomotor tatsächlich Jumpjet
   ist; andere Locomotor-Arten ignorieren die Jumpjet-Tasten.
+- Ein Schwebefahrzeug, das ein Magnetron absetzt, schwebt, wenn es in diesem
+  Moment aktiv ist. Ein Roboterpanzer, dessen Roboterkontrollzentrum während
+  des Anhebens ausfiel oder zurückkam, behält nicht mehr den vorherigen Zustand.
 - Bei ausgeschaltetem Phobos wird das Override geleert, und die gewöhnlichen
   Jumpjet-Werte des Zieltyps gelten.
 
