@@ -537,6 +537,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
+    ("audio/output_health.rs", "Once", 1, TEST_THREADS),
     ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
@@ -607,6 +608,11 @@ const PROCESS_OUTPUT: Why = Why(
     "PROCESS_OUTPUT",
     "the process's one audio output: its device callback has no receiver to reach an owner, \
      and both players plus the dashboard tap read the same mix through it",
+);
+const TEST_THREADS: Why = Why(
+    "TEST_THREADS",
+    "compiled only for tests on Windows: keeps the system's audio service loaded for the \
+     process, since each test asks for it from a thread that ends with the test",
 );
 const PANIC_HOOK: Why = Why(
     "PANIC_HOOK",
