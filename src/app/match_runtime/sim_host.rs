@@ -661,6 +661,10 @@ impl SimHost {
     pub fn service_spatial_preview(&mut self, rect: super::spatial_replica::Rect) -> Result<bool, String> {
         use super::spatial_io::{Completion, Operation};
         let Some(mut view) = self.spatial_view.take() else { return Ok(false); };
+        // Always restore the taken view state, including every early error
+        // return: a failed completion must retain the last verified picture
+        // (read-only) while the closed transport stops new polls/orders.
+        let result = (|| -> Result<bool, String> {
         let mut changed = false;
         if let Some(completion) = view.io.take_completion() {
             match completion {
@@ -773,8 +777,10 @@ impl SimHost {
                     .map_err(|e| format!("spatial held preview submit: {e:?}"))?;
             }
         }
-        self.spatial_view = Some(view);
         Ok(changed)
+        })();
+        self.spatial_view = Some(view);
+        result
     }
 
     /// A test-only host without VERA AI, simulation module or team script
@@ -2286,5 +2292,66 @@ mod tests {
         assert!(host.tick_parts().is_none());
         assert!(host.lend_parts().is_none());
         assert!(!host.lend(Box::new(|_| panic!("failed handshake must never run a local simulation job"))));
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[test]
+    fn spatial_preview_failed_after_verified_view_retains_last_picture_and_stays_frozen() {
+        use super::super::spatial_io::{Completion, Operation};
+        use super::super::spatial_replica::Rect;
+        let (mut host, completions, operations) = spatial_test_host();
+        let rect = Rect { x: 0, y: 0, width: 2, height: 2 };
+        assert_eq!(host.service_spatial_preview(rect), Ok(false));
+        let Operation::View(_) = operations.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("the first operation must be a view request");
+        };
+        host.spatial_view.as_mut().unwrap().next_poll = Instant::now() + Duration::from_secs(3600);
+        completions.send(Completion::View(spatial_test_picture(7))).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if host.service_spatial_preview(rect).unwrap() { break; }
+            assert!(Instant::now() < deadline, "verified view was not published");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(host.spatial_sidebar_header().map(|h| h.tick), Some(70));
+        assert!(host.spatial_view.as_ref().unwrap().last.is_some());
+        // Trigger one more poll, then complete it with a transport failure.
+        host.spatial_view.as_mut().unwrap().next_poll = Instant::now();
+        assert_eq!(host.service_spatial_preview(rect), Ok(false));
+        let Operation::View(_) = operations.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("the follow-up operation must be a view request");
+        };
+        completions.send(Completion::Failed {
+            message: "connection lost".into(), uncertain_order: false,
+        }).unwrap();
+        let failure_deadline = Instant::now() + Duration::from_secs(5);
+        let failure = loop {
+            match host.service_spatial_preview(rect) {
+                Err(error) => break error,
+                Ok(_) => {
+                    assert!(Instant::now() < failure_deadline, "failure was not delivered");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        };
+        assert_eq!(failure, "connection lost");
+        // The last verified picture survives for read-only presentation and
+        // diagnostics; the closed transport stops new polls/orders and local writes.
+        assert!(host.spatial_preview_active());
+        assert_eq!(host.spatial_sidebar_header().map(|h| h.tick), Some(70));
+        assert_eq!(host.spatial_view.as_ref().unwrap().last.as_ref().unwrap().header().map(|h| h.tick), Some(70));
+        assert!(host.spatial_view.as_ref().unwrap().io.is_closed());
+        assert_eq!(host.service_spatial_preview(rect), Ok(false));
+        assert!(matches!(operations.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+        assert_eq!(host.submit_spatial_order(&crate::sim::command::Command::DeployMcv { entity_id: 42 }).unwrap_err(),
+            "spatial attachment is closed");
+        for route in [SimWrite::Command, SimWrite::Debug, SimWrite::Lifecycle,
+            SimWrite::Tick, SimWrite::Network, SimWrite::Presentation, SimWrite::Rules] {
+            assert!(host.write_sim(route).is_none());
+        }
+        assert!(host.tick_parts().is_none());
+        assert!(host.lend_parts().is_none());
+        assert!(!host.lend(Box::new(|_| panic!("failed preview must never run a simulation job"))));
+        assert_eq!(host.committed_tick(), 0);
     }
 }
