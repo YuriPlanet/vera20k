@@ -132,11 +132,6 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "Defines the three parallel entity walks. The paired picture columns read the same components.",
     ),
     (
-        "sim/entity_store/indexes.rs",
-        1,
-        "The debug membership check reads held animations only.",
-    ),
-    (
         "sim/entity_store/ground_motion.rs",
         1,
         "Only disjoint entity rows, their local motion and precomputed updates are \
