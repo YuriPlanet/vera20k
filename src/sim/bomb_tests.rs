@@ -1367,3 +1367,92 @@ fn a_limbo_carrier_does_not_expire_its_bomb() {
         .set_in_limbo_for_test(false);
     assert!(expired(&sim), "the fuse does not restart on unlimbo");
 }
+
+/// An Ivan beside his own transport with a bomb on an enemy tank, in a game
+/// with Ares and Phobos switched as asked.
+fn planter_scene(ares: bool, phobos: bool) -> (Simulation, RuleSet, [u64; 3]) {
+    let mut rules = rules_from(&RULES.replace("[LTNK]", "[LTNK]\nPassengers=3\nSizeLimit=2"));
+    rules.set_ares_for_test(ares);
+    rules.set_phobos_for_test(phobos);
+    let (mut sim, _) = arena(69, &rules);
+    let ivan = spawn(&mut sim, &rules, "IVAN", "Russians", 11, 10);
+    let transport = spawn(&mut sim, &rules, "LTNK", "Russians", 10, 10);
+    let target = spawn(&mut sim, &rules, "HTNK", "Americans", 12, 10);
+    sim.bomb_attach_for_test(ivan, Some(target), &rules);
+    assert_eq!(bomb(&sim, target).unwrap().planter(), Some(ivan));
+    (sim, rules, [ivan, transport, target])
+}
+
+/// Phobos (hooks 0x5F530B and 0x725961): an Ivan who boards a transport is
+/// away, not gone, so his bomb stays his until he really dies in there.
+#[test]
+fn phobos_an_ivan_in_a_transport_keeps_his_bomb() {
+    for (ares, phobos) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut sim, rules, [ivan, transport, target]) = planter_scene(ares, phobos);
+        assert!(crate::sim::passenger::board_passenger(
+            &mut sim,
+            &rules,
+            ivan,
+            transport,
+            crate::sim::passenger::BoardingArm::InfantryTransport,
+            None,
+            &mut FrameEffects::default(),
+        ));
+        assert!(sim.substrate.entities.status(ivan).unwrap().in_limbo());
+        assert_eq!(
+            bomb(&sim, target).unwrap().planter(),
+            phobos.then_some(ivan),
+            "aboard: Ares {ares}, Phobos {phobos}"
+        );
+        sim.uninit_with_rules(ivan, &rules);
+        assert_eq!(bomb(&sim, target).unwrap().planter(), None, "dead aboard");
+    }
+}
+
+/// What the planter is for: the kills of a bomb that goes off while he rides
+/// a transport count for his house.
+#[test]
+fn phobos_a_bomb_scores_for_an_ivan_in_a_transport() {
+    for phobos in [false, true] {
+        let (mut sim, rules, [ivan, transport, target]) = planter_scene(false, phobos);
+        assert!(crate::sim::passenger::board_passenger(
+            &mut sim,
+            &rules,
+            ivan,
+            transport,
+            crate::sim::passenger::BoardingArm::InfantryTransport,
+            None,
+            &mut FrameEffects::default(),
+        ));
+        let bystander = spawn(&mut sim, &rules, "ENGINEER", "Americans", 12, 11);
+        sim.session.set_binary_frame_for_test(451);
+        sim.bomb_fuse_step(target, &rules, None, &mut FrameEffects::default());
+        assert!(!sim.bombs.has_bomb(target));
+        let core = sim.substrate.entities.core_of(bystander);
+        assert!(!core.is_some_and(|core| core.health().current() > 0));
+        let russians = sim.interner.get("Russians").unwrap();
+        assert_eq!(
+            sim.houses[&russians].stats().units_killed(),
+            u32::from(phobos),
+            "Phobos {phobos}"
+        );
+    }
+}
+
+/// The same hook skips a planter who only cloaks, as Ares' does; a killed one
+/// loses the bomb whatever the game.
+#[test]
+fn a_cloaking_planter_keeps_and_a_killed_one_loses_the_bomb() {
+    for (ares, phobos) in [(false, false), (true, false), (false, true)] {
+        let (mut sim, rules, [ivan, _, target]) = planter_scene(ares, phobos);
+        sim.detach_all_pointer_expired(ivan, &rules, &mut FrameEffects::default());
+        assert_eq!(
+            bomb(&sim, target).unwrap().planter(),
+            (ares || phobos).then_some(ivan),
+            "cloaked: Ares {ares}, Phobos {phobos}"
+        );
+        let (mut sim, rules, [ivan, _, target]) = planter_scene(ares, phobos);
+        kill(&mut sim, &rules, ivan);
+        assert_eq!(bomb(&sim, target).unwrap().planter(), None, "killed");
+    }
+}
