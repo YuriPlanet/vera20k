@@ -14,7 +14,7 @@ use crate::util::direction_tables::dir_from_facing16;
 
 impl Simulation {
     /// Phobos's Stop for a vehicle that fires its deploy weapon
-    /// (`EventClass_Execute_StopUnitDeployFire`, hook `0x4C7512`): it leaves
+    /// (`EventClass_Execute_StopCommand`, hook `0x4C7512`): it leaves
     /// Unload, whose handler would aim at its cell and fire again. Its target
     /// goes in [`Self::phobos_stop`]. Retail: the Chaos Drone.
     pub(super) fn phobos_stop_deploy_fire(&mut self, id: u64, rules: &RuleSet) {
@@ -40,7 +40,7 @@ impl Simulation {
     /// Aircraft's setter skips the stop (`0x004D9672`).
     ///
     /// `hidden` is `ground_pose::event_hidden_flat_cell`, on which the
-    /// original drops the whole order. Phobos (patch `0x4C756B`) lets go of
+    /// original drops the whole order. Phobos (patch `0x4C752A`) lets go of
     /// the target there and leaves only the mission and the destination.
     pub(super) fn phobos_stop(
         &mut self,
@@ -62,17 +62,18 @@ impl Simulation {
             return;
         };
         entity.clear_pending_entry();
+        // Every Foot forgets its post. A building keeps the field.
+        if !entity.category().is_structure() {
+            entity.set_archive_target(None);
+        }
         // An airstrike's plane and one sent for a single mission take the
-        // ground units' arm, which leaves an aircraft's archive alone.
+        // ground units' arm.
         let own_aircraft = entity.category().is_aircraft()
             && entity.airstrike_link().is_none()
             && !entity.is_mission_only();
         if own_aircraft {
             self.phobos_stop_aircraft(id, rules, effects);
             return;
-        }
-        if entity.category().is_infantry() || entity.category().is_unit() {
-            entity.set_archive_target(None);
         }
         let in_air = self
             .substrate

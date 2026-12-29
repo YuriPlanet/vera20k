@@ -68,7 +68,10 @@ struct Scene {
 
 impl Scene {
     fn new(phobos: bool) -> Self {
-        let rules = rules(phobos);
+        Self::with_rules(rules(phobos))
+    }
+
+    fn with_rules(rules: RuleSet) -> Self {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
         sim.set_input_delay_ticks(0);
         intern_rule_type_ids(&mut sim.interner, &rules);
@@ -419,22 +422,29 @@ fn phobos_stop_halts_a_free_aircraft_ahead() {
     }
 }
 
-/// The post and the place in a building's queue go with a vehicle's Stop. A
-/// building's own order leaves the same field alone.
+/// The post and the place in a building's queue go with a vehicle's Stop, the
+/// post also with any aircraft's: an ordinary one, one sent for a single
+/// mission and an airstrike's. A building's own order leaves the field alone.
 #[test]
 fn phobos_stop_forgets_the_post_and_the_waiting_place() {
     for phobos in [false, true] {
         let mut scene = Scene::new(phobos);
         let depot = scene.spawn("DEPOT", "Americans", (20, 20));
         let tank = scene.spawn("TANK", "Americans", (6, 16));
+        let [plane, sent, striker] = [8, 10, 12].map(|y| scene.spawn("HELI", "Americans", (6, y)));
+        let entities = &mut scene.sim.substrate.entities;
+        entities.get_mut(sent).unwrap().seldom.mission_only.mark();
+        let link = &mut entities.get_mut(striker).unwrap().seldom.airstrike;
+        link.attach_link(tank);
         let post = Some(TargetKind::Cell(9, 9));
-        for id in [depot, tank] {
+        let all = [depot, tank, plane, sent, striker];
+        for id in all {
             let entity = scene.sim.substrate.entities.get_mut(id).unwrap();
             entity.set_archive_target(post);
         }
         let entities = &mut scene.sim.substrate.entities;
         crate::sim::docking::building_dock::set_pending_entry(entities, tank, Some(depot));
-        for id in [depot, tank] {
+        for id in all {
             let stop = Command::Stop { entity_id: id };
             assert!(
                 scene
@@ -443,13 +453,46 @@ fn phobos_stop_forgets_the_post_and_the_waiting_place() {
             );
         }
         let entity = |id| scene.sim.substrate.entities.get(id).unwrap();
-        assert_eq!(entity(tank).archive_target(), post.filter(|_| !phobos));
+        for id in [tank, plane, sent, striker] {
+            assert_eq!(
+                entity(id).archive_target(),
+                post.filter(|_| !phobos),
+                "phobos {phobos}, unit {id}"
+            );
+        }
         assert_eq!(
             entity(tank).pending_entry(),
             (!phobos).then_some(depot),
             "phobos {phobos}"
         );
         assert_eq!(entity(depot).archive_target(), post);
+    }
+}
+
+/// With `ExtendedAircraftMissions=yes` an aircraft flies to its guarded place
+/// for as long as it remembers it. Stopped on the way it stays away.
+#[test]
+fn phobos_stop_takes_an_aircraft_off_its_guarded_area() {
+    let text = RULES.replace("[General]", "[General]\nExtendedAircraftMissions=yes");
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&text);
+    let mut rules = RuleSet::from_ini(&ini).unwrap();
+    rules.set_phobos_for_test(true);
+    for stop in [false, true] {
+        let mut scene = Scene::with_rules(rules.clone());
+        let plane = scene.spawn("HELI", "Americans", (4, 16));
+        scene.order(Command::Guard {
+            entity_id: plane,
+            target: Some(TargetKind::Cell(26, 16)),
+        });
+        assert!((0..300).any(|_| {
+            scene.frame();
+            scene.cell(plane).0 >= 10
+        }));
+        if stop {
+            scene.stop(plane);
+        }
+        scene.frames(600);
+        assert_eq!(scene.cell(plane).0 > 20, !stop, "stop {stop}");
     }
 }
 

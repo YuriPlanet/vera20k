@@ -28,13 +28,16 @@ support:
 - **Jumpjet。** 距目的地超过一格时，停在前方的下一格，不再掉头回到脚下那一格。更近的则停在
   目的地。
 - **飞机。** 弹药耗尽、正飞回停机位的飞机保留停机位并继续飞。`AirportBound=yes` 且有弹药的飞机放下目标
-  后立即返航，不再停在空中等待。其他有弹药的飞机与 Jumpjet 一样，停在前方的下一格。
+  后立即返航，不再停在空中等待。其他有弹药的飞机与 Jumpjet 一样，停在前方的下一格。在
+  [`ExtendedAircraftMissions=yes`](phobos-extended-aircraft-missions.md) 下警戒某区域的飞机会放弃该区域，
+  不再飞回去。
 
 已停在停机位上的飞机，在 [Fix Original Gameplay Bugs](original-bug-fixes.md) 下停止时也保留停机位。
 
-来源（Phobos 0.4.0.2）：`EventClass_RespondToEvent_Stop`，hook `0x4C75DA`，以及补丁 `0x4C756B`
-（`src/Misc/Hooks.BugFixes.cpp`），取代原版的 `0x004C75DA..0x004C7629`；
-`EventClass_Execute_StopUnitDeployFire`，hook `0x4C7512`（`src/Ext/Unit/Hooks.DeployFire.cpp`）。
+来源（Phobos develop `cd63bf031f`）：`EventClass_RespondToEvent_Stop`，hook `0x4C75DA`，以及从
+`0x4C752A` 跳到 `0x4C757D` 的补丁（`src/Misc/Hooks.BugFixes.cpp`），取代原版的
+`0x004C75DA..0x004C7629`；`EventClass_Execute_StopCommand`，hook `0x4C7512`
+（`src/Ext/Techno/Hooks.Misc.cpp`）。Phobos 0.4.0.2 中，停止命令不清除飞机警戒的地点。
 
 ## VERA20K 中的位置
 

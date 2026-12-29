@@ -38,16 +38,20 @@ bleibt Stopp wie im Original.
 - **Flugzeuge.** Ein leeres Flugzeug auf dem Weg zu seinem Landeplatz behält den
   Platz und fliegt weiter. Ein Flugzeug mit `AirportBound=yes` und Munition lässt sein
   Ziel los und fliegt sofort heim, statt in der Luft zu warten. Ein anderes
-  Flugzeug mit Munition hält wie ein Jumpjet in der nächsten Zelle vor ihm.
+  Flugzeug mit Munition hält wie ein Jumpjet in der nächsten Zelle vor ihm. Ein
+  Flugzeug, das mit
+  [`ExtendedAircraftMissions=yes`](phobos-extended-aircraft-missions.md) ein
+  Gebiet bewacht, gibt es auf, statt dorthin zurückzufliegen.
 
 Ein auf seinem Landeplatz stehendes Flugzeug behält ihn beim Stopp auch unter
 [Fix Original Gameplay Bugs](original-bug-fixes.md).
 
-Quelle (Phobos 0.4.0.2): `EventClass_RespondToEvent_Stop`, Hook `0x4C75DA`, und
-der Patch `0x4C756B` (`src/Misc/Hooks.BugFixes.cpp`), anstelle von
-`0x004C75DA..0x004C7629` des Originals;
-`EventClass_Execute_StopUnitDeployFire`, Hook `0x4C7512`
-(`src/Ext/Unit/Hooks.DeployFire.cpp`).
+Quelle (Phobos develop `cd63bf031f`): `EventClass_RespondToEvent_Stop`, Hook
+`0x4C75DA`, und der Patch `0x4C752A` nach `0x4C757D`
+(`src/Misc/Hooks.BugFixes.cpp`), anstelle von `0x004C75DA..0x004C7629` des
+Originals; `EventClass_Execute_StopCommand`, Hook `0x4C7512`
+(`src/Ext/Techno/Hooks.Misc.cpp`). Phobos 0.4.0.2 ließ einem Flugzeug beim Stopp
+seinen bewachten Ort.
 
 ## Zuständige Stellen in VERA20K
 

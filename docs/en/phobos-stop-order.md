@@ -34,16 +34,19 @@ rework. It has no key of its own, and with Phobos off Stop is the original's.
 - **Aircraft.** An empty aircraft on its way to its pad keeps the pad and
   flies on. An `AirportBound=yes` aircraft with ammo drops its target and flies home at
   once instead of waiting in the air. Another aircraft with ammo halts in the
-  next cell ahead, as a Jumpjet does.
+  next cell ahead, as a Jumpjet does. An aircraft that guards an area with
+  [`ExtendedAircraftMissions=yes`](phobos-extended-aircraft-missions.md) gives
+  it up, instead of flying back to it.
 
 An aircraft standing on its pad keeps it through Stop under
 [Fix Original Gameplay Bugs](original-bug-fixes.md) too.
 
-Source (Phobos 0.4.0.2): `EventClass_RespondToEvent_Stop`, hook `0x4C75DA`, and
-the patch `0x4C756B` (`src/Misc/Hooks.BugFixes.cpp`), in place of
-`0x004C75DA..0x004C7629` of the original;
-`EventClass_Execute_StopUnitDeployFire`, hook `0x4C7512`
-(`src/Ext/Unit/Hooks.DeployFire.cpp`).
+Source (Phobos develop `cd63bf031f`): `EventClass_RespondToEvent_Stop`, hook
+`0x4C75DA`, and the patch `0x4C752A` to `0x4C757D`
+(`src/Misc/Hooks.BugFixes.cpp`), in place of `0x004C75DA..0x004C7629` of the
+original; `EventClass_Execute_StopCommand`, hook `0x4C7512`
+(`src/Ext/Techno/Hooks.Misc.cpp`). Phobos 0.4.0.2 left an aircraft its guarded
+place on Stop.
 
 ## Where VERA20K owns it
 
