@@ -2625,7 +2625,8 @@ impl Simulation {
                 // ScenarioInit is set (`0x004477A2..0x004477B0`), and in that
                 // arm also starts the type's animations by damage state
                 // (`0x004477DB..0x00447853`, `0x00451890`). VERA's Begin_Mode
-                // has neither: this applies the Unlimbo's Idle to an authored
+                // has neither (Grand_Opening starts those animations, a map
+                // refinery's too): this applies the Unlimbo's Idle to an authored
                 // building that is already idle, whose Begin_Mode only queued
                 // it. Trigger: every map building and convenience spawn.
                 // Effect on the body: none (same mode, same frame).

@@ -34,7 +34,8 @@
 
 use super::TargetKind;
 use super::combat_weapon::{
-    attacker_facts, is_ally_by_object, techno_target_facts, what_weapon_should_i_use,
+    attacker_facts_with_gattling_stage, is_ally_by_object, techno_target_facts,
+    what_weapon_should_i_use,
 };
 use super::threat_range::{self, ScanMission};
 use crate::map::entities::EntityCategory;
@@ -214,10 +215,11 @@ pub(crate) fn retaliation_weapon_index(
     what_weapon_should_i_use(
         rules,
         victim_type,
-        &attacker_facts(
+        &attacker_facts_with_gattling_stage(
             victim,
             entities.mission(victim.stable_id()).unwrap_or_default(),
             victim_type,
+            entities.gattling(victim.stable_id()).stage(),
         ),
         Some(&source_as_target),
         |index| {
@@ -351,7 +353,16 @@ pub(crate) fn should_retaliate(
     // `0x00708880`: the owner's one-way alliance with the source's house;
     // `0x00708899`: the source is disguised to the owner (vt+0xC8).
     let allied = is_ally_by_object(Some(alliances), interner, victim.owner(), source.owner());
-    if allied || source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner) {
+    if allied
+        || (source.is_disguised_to(victim.owner(), Some(fog), Some(alliances), interner)
+            && !crate::sim::cloak_disguise::vera_recognizes_motion_or_fire(
+                house,
+                human,
+                source,
+                source_type,
+                session.binary_frame(),
+            ))
+    {
         return false;
     }
     // Every weapon read below goes through GetWeapon (vt+0x3F8), which for an

@@ -907,13 +907,14 @@ impl Simulation {
 /// ([`super::navcom::object_navigation_coordinate`]), then one lookup.
 pub fn entity_navigation_cell_identity(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     cells: &NativeCellQuery<'_>,
     rules: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<NativeCellIdentity, String> {
-    entity_navigation_cell_words(entity, Some(cells.terrain()), rules)
+    entity_navigation_cell_words(entity, active_tube, Some(cells.terrain()), rules)
         .map(|cell| cells.lookup(cell))
 }
 
@@ -921,13 +922,14 @@ pub fn entity_navigation_cell_identity(
 /// from the object already in hand, even in a frame without terrain.
 pub fn entity_navigation_cell_words(
     entity: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     terrain: Option<&ResolvedTerrainGrid>,
     rules: Option<(
         &crate::rules::ruleset::RuleSet,
         &crate::sim::intern::StringInterner,
     )>,
 ) -> Result<(i16, i16), String> {
-    let point = super::navcom::object_navigation_coordinate(entity, None, terrain, rules, || {
+    let point = super::navcom::object_navigation_coordinate(entity, active_tube, None, terrain, rules, || {
         Err("a null requester has no coordinate".into())
     })?;
     Ok(navigation_cell_words(point))

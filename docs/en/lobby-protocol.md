@@ -76,12 +76,15 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
-256 KiB of UTF-8 JSON.
+256 KiB of UTF-8 JSON. A command's own events follow the unread ones, or wait for the next
+response when they do not fit. A refusal brings none: a client refused with a 409 such as
+`stale_revision` polls at once for what it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last
 frame, so one can repeat events a command reply already delivered or arrive behind it;
-the game keeps the newer cursor and drops events it has. Its only message is
+the game keeps the newer cursor and drops events it has. `revision` starts again in each
+room, so a client tells overtaken `options` by their `sequence`. The stream's only message is
 `{"ack":<cursor>}`, every 15 seconds (at most 60 a minute): it counts as a request for
 idle expiry and is answered with a frame, empty when nothing is new. A newer stream of
 the session closes the older with 4000 `replaced`; a stream whose request would now fail
@@ -154,7 +157,7 @@ Commands and their payloads:
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}` (accepted and ignored; only older games send it) |
+| `ping` | `{}` (changes nothing; the launcher sends it for its unread events) |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |
@@ -163,6 +166,7 @@ Commands and their payloads:
 | `ladder` | `{names:[name]}` |
 | `balance` | `{}` |
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
+| `match_exit` | `{match_id,session_id,ended,during}` ([Matches a game went away from](#matches-a-game-went-away-from)) |
 
 `chat` reaches the other members of the sender's room, or with `visit:true` of the lobby
 they visit, and with `to` only those it names, by exact name; it succeeds when `to` names
@@ -286,6 +290,8 @@ Windows punctuation and fits the lobby's 256 UTF-8 bytes without control charact
 `launch.local_player_index` from the authenticated player; it never uses the host's.
 `slot` uses `SkirmishLocalSlot` serde. Options are authored only by the room owner;
 the service increments `revision` and clears guest readiness on a material change.
+A guest's `choices` clears that guest's readiness. Unchanged options reach nobody, so the
+launcher answers every choice with another `seed`; a match takes its seed from `game_started`.
 Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers
@@ -633,7 +639,8 @@ once-a-minute alarm, or its latest 429 `busy` refusal.
 
 A game whose online match reached play adds `network_quality` to that match's
 `finish`: its own record of how the match ran, which it also logs as
-`Network quality:`. It is
+`Network quality:`. So does one whose match did not load, to say what failed
+(`failure`, below). It is
 `{played_seconds,catch_up:{episodes,seconds,max_backlog_frames,skipped_draws},`
 `network:{gaps,repair_pulls,command_round_trip_ms,max_jitter_reserve_ms,underruns,`
 `underrun_wait_ms,max_underrun_wait_ms,link},`
@@ -652,8 +659,15 @@ error that ended the match on this game: `agreement_mismatch`, `start_cancelled`
 (status replies stopped before the start), `modified_retry`,
 `invalid_cursor`, `refused`, `history_expired`, `invalid_timeline`, `desync`, `unavailable`,
 `federation_lost` (a marked game ended after its relays lost contact),
-`absent` (no answer from the relay for ten minutes), `queue_full`, `newer_client_required` or
-`local_error`. `start_hash` is null once the
+`absent` (no answer from the relay for ten minutes), `queue_full`, `newer_client_required`,
+`local_error` or `graphics_lost` (this game's graphics device was lost). A match that did
+not load on this game, or loaded and could not begin, names the part that failed:
+`load_map`, `load_rules`, `load_assets` (the game's or the mod's archives),
+`load_graphics`, `load_sidebar`, `load_screen` (the loading screen), `load_network` (the
+connection, as when the relay fell silent meanwhile) or `load_other`. Nothing was played
+then, and the rest of that report says no more than `platform` and, for a game that was
+coming back to its match, that it had `started`. Later games can name other errors.
+`start_hash` is null once the
 relay's clock started; before that it maps each part of the start this game offered the
 relay, at most 64, to 16 hex digits, so two games' reports of one match differ in the part
 that differs: the `setup_*` parts, `world` with the world's own parts, `build`, `rules`
@@ -711,13 +725,17 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
     when the system named none from 20 to 1000 Hz, and `vsync` the player's
     VSync setting.
 
-A start cancelled before play and a locally timed solo game have no network
-sample. A launched game with a live lobby visit can attach the same report to
-its finish. The service may keep reports for its operator without the player's
-name or address. If the service cannot read one it drops that report and the
-match still finishes. A service that refuses the field gets the same finish
-again without it. `tests/fixtures/lobby/network_quality.json` is a report as a
-game sends it, every field filled, kept current by the game's tests.
+A start cancelled before the map has loaded, also by a player who left while others
+loaded, and a locally timed solo game have no network sample. A game that a launcher
+started in a room of this lobby ([`[Relay] Room`](spawn.md#online-rooms)) sends its
+report the same way; one played through a launcher's own game service sends none. A game
+that came back to a running match reports what it played since it caught up, with the
+return among its `reconnects`. The service may keep reports for its operator without the
+player's name or address. If the service cannot read one it drops that report and the
+match still finishes. A service that refuses the field gets the same finish again
+without it. `tests/fixtures/lobby/network_quality.json` is a report as a game sends it,
+every field filled, and `why_games_fail.json` beside it holds the words for what fails on
+a player's side. The game's tests keep both current.
 
 `POST /v1/translate` accepts exactly `{text,target}` with the bearer and returns
 `{text}`: `text` translated into `target`, a language tag such as `en` or `zh-Hans`.
@@ -1019,6 +1037,37 @@ A guest's game shows the line that asks for Accept and, in another window, calls
 (a taskbar flash, a Dock bounce or an urgency hint). A game that does not know the event
 ignores it. To a lobby without the feature, the host's Start stays greyed until everyone is
 ready.
+
+## Matches a game went away from
+
+A game that crashes, is closed or is killed in an online match never sends that match's
+`finish`, so its lobby learns only that it fell silent. While it is in an online match, a
+game therefore keeps a note beside `VERA.INI`, `OnlineMatches/<match_id>.txt`: the lobby's
+address, its `session_id` and one fixed word for each thing that happens to it. It deletes
+the note once the lobby has answered its `finish`. The next game there that reaches the same
+lobby tells it what became of the matches whose notes were left behind: at its sign-in, if
+the lobby lists `match_exit` in `features`, or, when a launcher started it and signed in
+for it, as its own match begins to load. It sends one `match_exit` after the other, the
+newest match first and at most eight, and deletes the note of each that the lobby takes. A
+lobby that refuses one gets no more. The game drops a note after seven days, and says
+nothing to the player.
+
+- `session_id` is the SHA-256 of the session's `token` that the player had in that match, as
+  unpadded base64url. It opens nothing, and no other player can tell it, so a game speaks
+  only for its own player.
+- `ended` is how the game went away: `crashed`, `closed`, `background` (it went to the
+  background, as on a phone, and never came back), `graphics_lost`, `signed_out` (its
+  lobby session ended with the match in it, so no `finish` could follow) or `stopped`
+  (without a word: it was killed, the device went off, or what it runs on crashed, such as
+  a graphics driver).
+- `during` is how far the match was: `start` (the lobby had not begun it), `load` (also while
+  a game that has loaded waits for the others), `play` (also while a game that came back to it
+  catches up) or `over` (over for this player: the game showed the score, or its `finish` had
+  no answer yet).
+
+The answer is 200 without an event, also for a match or session that the lobby does not
+know. A lobby may keep these words for its operator, without the player's name or address.
+Nothing else can depend on them, since a client can claim anything of its own match.
 
 ## Watching
 
@@ -1343,38 +1392,39 @@ for the rest of the run; unticking Remember password drops it too.
 
 ## The mod library
 
-The service may keep a mod library: mods its operator adds, each kept once as a ZIP under its
-SHA-256. Both reads are public, need no session and also answer HEAD, or 503
-`service_unavailable` when the library's storage fails. A service without a library does not
-have these paths.
+The public library holds operator-reviewed mods, bots and co-pilots. Each file
+is stored once by SHA-256. Reads need no session, support HEAD, and return 503
+`service_unavailable` when storage fails. A service without a library omits these routes.
 
-`GET /v1/mods/catalog` returns `{mods:[…]}`, one entry for each mod:
+`GET /v1/mods/catalog` returns an object with a `mods` array.
 
 | Field | Meaning |
 |---|---|
-| `id` | Names the mod from one version to the next |
-| `name`, `version` | `Name=` and `Version=` of its `mod.ini` |
-| `author`, `about`, `terms`, `needs` | The same file's other lines, where it has them. `needs` is the oldest VERA20k that plays the mod |
-| `extensions` | The extensions its `mod.ini` turns on, where it does |
-| `file_name` | The ZIP's name. Without `.zip` it names the mod's folder in the player's `Mods` |
-| `sha256`, `byte_length` | The ZIP's checksum, in lower-case hex, and its length |
-| `installed_length` | The length of the files in it |
-| `previous` | The SHA-256 of the version before, where there was one |
-| `updated_at` | When it was published, in Unix seconds |
+| `id` | Stable package identity across versions |
+| `kind` | `mod` (also the default when absent), `bot` or `copilot` |
+| `name`, `version` | Display name and version |
+| `author`, `about`, `terms`, `needs` | Optional details. `needs` gives the oldest compatible VERA20K version |
+| `extensions` | Extensions the mod requests, if any |
+| `file_name` | A mod ZIP or one versioned `.wasm` file |
+| `sha256`, `byte_length` | Lowercase SHA-256 and length of the exact download |
+| `installed_length` | Total extracted bytes for a ZIP, or the download length for a module |
+| `previous` | SHA-256 of the preceding version, if any |
+| `updated_at` | Publication time in Unix seconds |
 
-The answer carries an `ETag` and is 304 for a matching `If-None-Match`, weak or not. A game
-leaves out an entry it cannot use, so later kinds can be added.
+The catalog carries an `ETag` and answers 304 for a matching `If-None-Match`, weak
+or strong. Clients ignore entries they cannot use, including unknown kinds.
+Older games recognize only `.zip` filenames, so they skip standalone modules.
 
-`GET /v1/mods/files/<sha256>` downloads the ZIP. `Range: bytes=<from>-` returns the rest of it
-from that byte on (206 with `Content-Range`, or 416 at its end or later); any other range
-returns the whole file. What a SHA-256 names never changes.
+`GET /v1/mods/files/<sha256>` returns the immutable file. `Range: bytes=<from>-`
+continues from that byte (206 with `Content-Range`, or 416 past the last byte).
+Any other range returns the whole file.
 
-The game reads the catalog each time the player opens
-[Get Mods](modding.md#downloading-mods-in-game-get-mods) and keeps the last one beside its
-settings. A download that breaks off continues from the byte it reached. After four tries in a
-row that bring nothing it stops, and pressing Download again continues it. The game installs a
-mod only when its length and SHA-256 match the catalog, through the same checks as a ZIP the
-player imports.
+[Get Mods](modding.md#downloading-mods-in-game-get-mods) refreshes the cached
+catalog on opening. The client checks the length and SHA-256 before installing.
+Mods follow the Add Mod ZIP checks. Bots and co-pilots use separate directories
+beside `Mods`, with a maximum of 8 MiB per file. Each module is named
+`<name> <version>.wasm`. A new version installs alongside existing files without
+selecting a bot, changing automation permissions or switching the active mod.
 
 ## Survival leaderboard
 

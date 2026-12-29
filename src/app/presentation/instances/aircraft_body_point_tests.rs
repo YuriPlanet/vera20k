@@ -276,3 +276,79 @@ fn climbing_black_hawk_and_harrier_share_height_and_facing_with_their_ground_sha
         );
     }
 }
+
+#[test]
+fn small_steering_corrections_keep_the_airframe_and_shadow_together() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::world::Simulation;
+    let Some(rules) = crate::rules::retail_ini_fixture::retail_unlayered_rules_with_art() else {
+        return;
+    };
+    let terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
+    // Two straight flights on Oceania. Successive headings straddle
+    // different sector edges. Both should keep the first change.
+    for (name, a, b, nearest, held) in [("SHAD", 15116, 15368, 7, 8), ("SCHP", 19355, 19588, 9, 10)]
+    {
+        let mut sim = Simulation::new();
+        let id = sim
+            .spawn_object(name, "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let mut motion = UnitMotion::default();
+        let mut coord = DriveCoord::cell(10, 10, 500);
+        for (index, heading) in [a, b, a, a, b, a, b, a, a].into_iter().enumerate() {
+            let frame = index as u32;
+            if index < 8 {
+                coord.x += 29;
+                coord.y -= 3;
+            }
+            sim.entities_mut_for_test()
+                .body_facing_mut_for_test(id)
+                .unwrap()
+                .snap(heading, frame);
+            sim.entity_mut_for_test(id)
+                .unwrap()
+                .position
+                .put_location(coord);
+            let record = ObjectRecord::of_test_sim(&sim, &rules, id);
+            // Reach cruising height on the first reversal and dip below it again.
+            let band = if (2..5).contains(&index) {
+                EntityDrawBand::Top
+            } else {
+                EntityDrawBand::Air
+            };
+            for fraction in [0.25, 0.5, 0.75, 1.0] {
+                motion.begin_draw(frame, Some(fraction), 2.);
+                let draw = VehicleGeometry::read(
+                    &record,
+                    band,
+                    frame,
+                    Some(&rules),
+                    rules.object(name),
+                    Some(&motion),
+                    || true,
+                );
+                if matches!(index, 2 | 5) {
+                    assert_eq!(draw.pose.screen, record.pose.screen);
+                    assert_eq!(draw.xyz, [coord.x, coord.y, coord.z]);
+                }
+                let shadow = lifted_unit_shadow_pose(&record, &terrain, &draw).unwrap();
+                let wanted = match index {
+                    0 | 8 => nearest,
+                    1 => crate::render::vxl_raster::voxel_facing_step_u16(
+                        crate::app::presentation::unit_motion::facing_between(a, b, fraction),
+                    ),
+                    _ => held,
+                };
+                assert_eq!(
+                    crate::render::vxl_raster::voxel_facing_step_u16(draw.pose.body),
+                    wanted,
+                    "{name} {frame} {fraction}"
+                );
+                assert_eq!(shadow.facing, wanted * 8);
+                assert_eq!(record.pose.body, heading);
+                motion.drawn(id, draw.sample.unwrap());
+                motion.commit_presented();
+            }
+        }
+    }
+}

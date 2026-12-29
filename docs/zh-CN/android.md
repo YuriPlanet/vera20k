@@ -99,7 +99,7 @@ sccache --show-stats                  # hits, misses, cache location
 
 1. 菜单写入 `files/tmp/mappic-request`：桌面运行会收到的参数，一行一个，包括地图、其 SHA-256、PNG 路径、游戏的 mod 与 RA2 模式（`map_picture::start_helper`、`MapPictureRequest::run_args`）。只有上一个的进程结束后才会启动新的辅助进程，这释放了它对 `files/tmp/mappic.lock` 持有的锁（`map_picture::helper_ended`）：若启动时撞上仍在结束的进程，该运行会在那里执行并随它一起丢失。
 2. `util::mappic::start` 到达 `VeraActivity.startMapPicture`，在 `:mappic` 进程中启动 `MapPictureService`。用服务而不是活动：启动活动会暂停游戏自己的活动，winit 会丢掉表面与音频，一张图片就会让菜单冻结数秒。
-3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
+3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture-<UTC>-<pid>.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
 4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代缩略图或黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
 
 辅助进程是客户端的第二份拷贝，因此通过 `ui-fonts` 特性省掉 Noto/Unifont 后备字体（27.3 MB）；其起始标记的数字来自原版 GAME.FNT。只有 Android 构建读取该特性：其他构建无论特性如何都有字体，而游戏库会打开它（`android/lib_main/Cargo.toml`）。它不进入联网构建检查。辅助进程保留 Wasm 引擎：该运行会像对局一样加载地图与 mod 的 Wasm 模块，没有它们就无法加载这类地图。
@@ -108,17 +108,17 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## Android 上的 Mods 页面
 
-应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表与 Use This Mod、Check Files、New Mod；右栏其他行是 Android 自己的：
+应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表与 Use This Mod；右栏其他行是 Android 自己的：
 
 | 行 | 动作 |
 |---|---|
-| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。 |
+| Add Mod | 选择 ZIP 与选择文件夹打开系统文件管理器（`VeraActivity.pickModZip`、`pickModFolder`）。活动把所选内容复制进 `files/tmp/mod-import-*/` 并保留名称，Add Mod 常规的预览与安装从那里取用（`app::shell_mod_import`）。导入结束、Add Mod 关闭以及下次启动时都会删除这些副本。Make Your Own 则改为新建一个 mod。 |
 | Export Mod | 询问导出 ZIP 还是文件夹副本。ZIP 会打包进自己的缓存文件夹，使更早的分享仍可读。取消或返回会停止打包。结果在系统分享面板打开（`VeraActivity.exportModZip`，FileProvider）；文件夹副本走 `ACTION_OPEN_DOCUMENT_TREE`（`exportMod`）。 |
 | Rename Mod | 询问新名称；重命名文件夹，并让已显示的 `mod.ini` `Name=` 与下次启动的选择保持同步。 |
 | Delete Mod | 先询问，再删除文件夹及其主屏快捷方式。 |
 | Add Desktop Entry | 为所选 mod 固定一个主屏快捷方式（`VeraActivity.pinMod`）。 |
 
-New Mod 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
+Make Your Own 与 Rename Mod 在页面自己的对话框里询问名称（`ui::mods_shell::NAME_EDIT`），软键盘向其中输入（`app::input::ime`）。活动的 toast 用玩家语言说明导出或复制失败的结果；引擎通过 `util::mod_actions` 到达活动，只有 Android crate 安装这些钩子。
 
 ## 从快捷方式启动 mod
 

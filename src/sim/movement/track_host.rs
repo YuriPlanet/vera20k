@@ -1124,6 +1124,9 @@ impl Simulation {
         if crossing && self.foot_mark_put(id, rules, registry) {
             observe(self, id, TrackWorldEvent::MarkPut);
         }
+        if crossing && rules.general.ice.ship_channels && paid != Some(TrackFamily::Drive) {
+            self.cut_ship_channel(id, old, rules, registry, effects);
+        }
         if let Some(target) = pre_entry_cell {
             // Drive4B1999..4B1A58, after Mark(DOWN)4B1993 and before
             // SetHeight/track continuation. Type+D2B is TiltsWhenCrushes;
@@ -1523,13 +1526,18 @@ fn track_reached_destination(
     } else {
         coord
     };
-    let destination = entity
+    let Some(loco) = entity
         .locomotor
         .as_ref()
-        .and_then(|loco| loco.track_destination(family));
-    let Some(destination) = destination else {
+        .filter(|loco| loco.has_track_state(family))
+    else {
         return Ok(false);
     };
+    // No null test here: an empty destination is the zero coordinate
+    // (Drive 0x004AF4E0, Ship 0x0069EBF0), so its Z compares as 0.
+    let destination = loco
+        .track_destination(family)
+        .unwrap_or(super::foot_coordinate::NULL_COORD);
     // Drive4B2180..2194 / Ship6A17C3..17D7 query OWNER +4C for Z.
     // The cleared head makes ordinary +4C resolve to the placed owner;
     // NavCom contributes only the horizontal cell test.

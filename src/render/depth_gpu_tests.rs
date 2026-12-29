@@ -43,7 +43,7 @@ impl Shader {
         use super::tactical_shader::{sprite_source, world_source};
         match self {
             Self::Batch => sprite_source(include_str!("batch_shader.wgsl")),
-            Self::Terrain => world_source(include_str!("zdepth_shader.wgsl")),
+            Self::Terrain => world_source(super::batch::ZDEPTH_SHADER),
             Self::SpriteRead | Self::SpriteWrite => {
                 sprite_source(include_str!("zsprite_shader.wgsl"))
             }
@@ -1994,6 +1994,46 @@ pub fn render_terrain_lighting_probe(
         twin: false,
     };
     Gpu::new().render_sized(&[layer], [tile.width, tile.height])
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn broken_ice_shows_the_same_lit_sea_as_an_open_tile() {
+    // Left slot is the old dark opening with one bright piece of ice.
+    // Right slot has two water colours to catch an offset atlas sample.
+    let mut layer = Layer::solid(Shader::Terrain, BLUE, 0.0);
+    layer.source_size = [120, 30];
+    layer.z_bytes = vec![0; 120 * 30];
+    layer.rgba = (0..30)
+        .flat_map(|_| {
+            (0..120).flat_map(|x| match x {
+                44 => [220, 235, 244, 255],
+                0..60 => [13, 20, 33, 255],
+                60..90 => [22, 57, 108, 255],
+                _ => [39, 90, 144, 255],
+            })
+        })
+        .collect();
+    layer.instance.size = [60., 30.];
+    layer.instance.uv_size = [0.5, 1.];
+    layer.instance.tint = [0.8, 0.9, 1.0];
+    layer.instance.zshape_origin = [-1.; 2];
+    let gpu = Gpu::new();
+    let draw = |layer| gpu.render_sized(&[layer], [60, 30]);
+    let mut sea = layer.clone();
+    sea.instance.uv_origin = [0.5, 0.];
+    let reference = draw(sea);
+    let at = |x: usize| 15 * 60 + x;
+    assert_ne!(reference[at(29)], reference[at(30)]);
+    // Nine neighbours, with only the centre wet. The high bit preserves
+    // the painted rim of a single break, unlike a through channel.
+    layer.instance.draw_state.remap_row = (1 << 31) | (16 << 9) | (511 ^ 16);
+    layer.instance.draw_state.fx_flags = 32768 + 1;
+    let hole = draw(layer);
+    for x in [23, 29, 30, 31] {
+        assert_eq!(hole[at(x)], reference[at(x)]);
+    }
+    assert_ne!(hole[at(44)], reference[at(44)]);
 }
 
 /// A tile's HD twin covers exactly the target pixels its 1x page covers at

@@ -103,12 +103,12 @@ impl Simulation {
             now,
             &LiveReadyInputProvider { rules },
         );
-        if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(target) {
+        if let Some((_entity, mission)) = self.substrate.entities.get_mut_with_mission(target) {
             mission.clear_ai_counter();
-            if let Some(gattling) = entity.gattling_if_stored_mut() {
-                gattling.set_stage(0);
-            }
         }
+        // Stage only, after the borrow drops: the column clear peeks
+        // `is_stored` first, so an unwritten row wakes nothing.
+        self.substrate.entities.clear_gattling_stage(target);
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
             let placement_scope_depth = self.object_placement_scope_depth();

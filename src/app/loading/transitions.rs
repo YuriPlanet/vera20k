@@ -512,7 +512,7 @@ pub(crate) fn build_beacon_art(
         &match_state.sim_runtime,
         rules,
     );
-    let beacon_ares = rules.is_some_and(|rules| rules.ares());
+    let sidebar = match_state.match_presentation.atlases().sidebar_chrome();
     process_assets.manager().and_then(|assets| {
         let runtime = match_state.sim_runtime.runtime()?;
         let sim = &runtime.simulation;
@@ -540,7 +540,7 @@ pub(crate) fn build_beacon_art(
             &renderer.batch_renderer,
             assets,
             beacon_side,
-            beacon_ares,
+            sidebar,
             unit_palette.as_ref(),
             &ramps,
             crate::render::interface_picture::PictureSizes::Art(runtime.resources.rules.art()),
@@ -861,6 +861,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         startup,
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
     );
+    let is_network_startup = matches!(
+        startup,
+        crate::app::match_bootstrap::LoadingStartup::Network(_)
+    );
     let (installation, initial_replay_effects) = acknowledge_scenario_startup(
         &state.platform,
         &state.config,
@@ -906,7 +910,17 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             // the dashboard asks it to start (`app::match_hold`).
             crate::app::match_hold::arm(state);
         }
-        Err(err) => reject_scenario_startup(&mut state.frontend, &mut state.match_state, err),
+        Err(err) => {
+            if is_network_startup {
+                super::pump::report_failed_start(
+                    state.match_state.lan_service.as_ref(),
+                    state.frontend.wol.as_mut(),
+                    &err,
+                );
+            }
+            let err = err.to_string();
+            reject_scenario_startup(&mut state.frontend, &mut state.match_state, err);
+        }
     }
     refresh_loaded_sidebar_projection(
         &state.platform,
@@ -1446,7 +1460,7 @@ fn acknowledge_scenario_startup(
     external_launch: &mut crate::app::external_launch::ExternalLaunch,
     startup: crate::app::match_bootstrap::LoadingStartup,
 ) -> (
-    Result<(), String>,
+    anyhow::Result<()>,
     Vec<crate::sim::trigger_runtime::TriggerEffect>,
 ) {
     let mut initial_replay_effects = Vec::new();
@@ -1468,15 +1482,16 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
-            installed
+            installed.map_err(anyhow::Error::msg)
         }
-        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => {
-            match_state.startup.acknowledge(
+        crate::app::match_bootstrap::LoadingStartup::Accepted(prepared) => match_state
+            .startup
+            .acknowledge(
                 prepared,
                 match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
                 matches!(frontend.chrome.screen(), GameScreen::Loading),
             )
-        }
+            .map_err(anyhow::Error::msg),
         crate::app::match_bootstrap::LoadingStartup::Network(prepared) => {
             match_state.session.assert_network_start(&prepared);
             match_state.startup.clear();
@@ -1489,6 +1504,8 @@ fn acknowledge_scenario_startup(
                     .simulation
                     .restore_campaign_carry_over(record, &runtime.resources.rules);
             }
+            let connected =
+                crate::app::lan_service::relay_connected(match_state.lan_service.as_ref());
             let installed = crate::app::lan_service::install_gameplay(
                 platform.capture.running(),
                 config.game_config(),
@@ -1512,7 +1529,14 @@ fn acknowledge_scenario_startup(
                     &mut audio.sfx_player,
                 );
             }
-            installed.map_err(|error| error.to_string())
+            // The connection was lost while the match loaded.
+            installed.map_err(|error| {
+                if connected {
+                    error
+                } else {
+                    super::part::LoadPart::Network.failed(error)
+                }
+            })
         }
         crate::app::match_bootstrap::LoadingStartup::Replay { .. }
         | crate::app::match_bootstrap::LoadingStartup::AuthoredCampaignReplay { .. } => {

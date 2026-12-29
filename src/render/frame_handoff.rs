@@ -41,6 +41,9 @@ impl Shared {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     fn finish(&self, panic: Option<Panic>) {
         let mut slot = self.lock();
+        // Finish the heartbeat before waking a waiter that may send the next
+        // frame right away; otherwise this Done could clear the new Queued.
+        crate::util::observability::handoff_finished();
         match panic {
             // Left outstanding, so the next wait takes the slow path and sees it.
             Some(panic) => *slot = Some(panic),
@@ -84,6 +87,9 @@ impl HandoffWaiter {
     /// continues here.
     pub fn wait(&self) {
         if self.0.outstanding.load(Ordering::Acquire) {
+            let _phase = crate::util::observability::PhaseGuard::enter(
+                crate::util::observability::Phase::HandoffWait,
+            );
             self.0.block();
         }
     }
@@ -158,6 +164,9 @@ impl FrameHandoff {
             .name("frame-handoff".into())
             .spawn(move || {
                 for job in inbox {
+                    crate::util::observability::handoff_stage(
+                        crate::util::observability::HandoffStage::Submit,
+                    );
                     let run = std::panic::AssertUnwindSafe(|| run_job(job));
                     finished.finish(std::panic::catch_unwind(run).err());
                 }
@@ -181,13 +190,29 @@ impl FrameHandoff {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         if let Some(worker) = &self.worker {
             self.shared.outstanding.store(true, Ordering::Release);
-            worker
-                .jobs
-                .send(Box::new(job))
-                .expect("the frame hand-off thread outlives its sender");
+            crate::util::observability::handoff_queued();
+            let job: Job = Box::new(job);
+            if let Err(error) = worker.jobs.send(job) {
+                // The worker thread is gone: run this frame here instead of
+                // leaving `outstanding` set forever for the next wait.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_job(error.0);
+                }));
+                crate::util::observability::handoff_finished();
+                self.shared.outstanding.store(false, Ordering::Release);
+                self.shared.changed.notify_all();
+                if let Err(panic) = result {
+                    std::panic::resume_unwind(panic);
+                }
+            }
             return;
         }
-        job();
+        crate::util::observability::handoff_queued();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        crate::util::observability::handoff_finished();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
     }
 }
 
@@ -287,6 +312,26 @@ mod tests {
         assert_eq!(raised.downcast_ref::<&str>(), Some(&"the driver went away"));
         waiter.wait();
         handoff.send(|| {});
+        handoff.waiter().wait();
+    }
+
+    #[test]
+    fn a_dead_handoff_worker_runs_the_job_inline_instead_of_stalling() {
+        let mut handoff = FrameHandoff::new();
+        if let Some(Worker { jobs, thread }) = handoff.worker.take() {
+            drop(jobs);
+            let _ = thread.join();
+        }
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        drop(inbox);
+        handoff.worker = Some(Worker {
+            jobs,
+            thread: std::thread::spawn(|| {}),
+        });
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ran);
+        handoff.send(move || flag.store(true, Ordering::SeqCst));
+        assert!(ran.load(Ordering::SeqCst));
         handoff.waiter().wait();
     }
 

@@ -131,7 +131,7 @@ The composer handles each artifact class explicitly inside the staged folder:
 | **Wasm modules** (`rules.wasm`, `ui.wasm`) | A lone `rules.wasm` or `ui.wasm` stages at root; 2+ `rules.wasm` (or 2+ `ui.wasm`) stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini`. Every `[UI]` entry (including a lone `ui.wasm` in a 2+ mod stack) records its original `storage_key` and optional `RulesLayer` index linking it to the same source mod's `rules.wasm` layer (or omitting `RulesLayer` when that mod ships no `rules.wasm`). | Preserves every mod's Wasm package in exact execution order, keeps per-mod `ui.wasm` storage intact, prevents cross-mod message routing when only a subset of mods ship `rules.wasm`/`ui.wasm`, and hashes everything automatically for multiplayer. |
 
 > **Full-copy INIs vs. delta INIs:** If a later mod ships a complete copy of
-> `rulesmd.ini` (such as one created by **New Mod**) rather than a delta
+> `rulesmd.ini` (such as one created by **Make Your Own**) rather than a delta
 > included via `[$Include]`, its stock-copied keys will overwrite earlier mods'
 > edits to those same keys when merged after them. Put total-conversion or
 > full-copy mods earlier in the load order and modular/delta mods after them.
@@ -240,7 +240,7 @@ in `Mods/` in one ordered list:
 - **Disabled mods** appear immediately below them in alphabetical order.
 - Enabled and disabled mods remain identical, untouched folders on disk;
   highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
-  `Needs`) and supports **Check Files**.
+  `Needs`).
 - **Controls:**
   - **Enable Mod / Disable Mod:** updates dynamically for the selected mod; one
     click adds a disabled mod to the end of the active order or removes an
@@ -250,10 +250,10 @@ in `Mods/` in one ordered list:
   - **Apply Order:** enabled whenever the edited order differs from the
     running stack or saved `[MultiMod]` list; confirms, saves `[MultiMod]`,
     and restarts cleanly via `Restart::Mod`.
-  - **Check Files**, **New Mod**, **Get Mods** (desktop; downloaded mods show
-    an installed notice and are highlighted when returning to the Multi-Mod
-    list without modifying `[Paths] Mod`), **Open Mods Folder** (or **Export
-    Mod** on Android), and **Back** stay available.
+  - **Get Mods** (desktop; downloaded mods show an installed notice and are
+    highlighted when returning to the Multi-Mod list without modifying
+    `[Paths] Mod`), **Open Mods Folder** (or **Export Mod** on Android), and
+    **Back** stay available.
 - **Conflicting full-conversion warning banner:** Multi-Mod Mode still allows
   enabling multiple full-conversion mods (e.g. an external `ClientInstall` mod
   plus a standalone `rulesmd.ini`/`aimd.ini` overhaul), but whenever two or
@@ -267,7 +267,8 @@ in `Mods/` in one ordered list:
   the Add Mod dialog cannot be opened — so players never confuse destructive
   on-disk part merging with non-destructive multi-mod composition. Turn off
   Multi-Mod Mode (or drop folders into **Open Mods Folder**) when importing a
-  multi-part archive to disk.
+  multi-part archive to disk. **Make Your Own** is part of Add Mod, so turn the
+  mode off to start a new mod, too.
 
 ## Where VERA20k owns it
 

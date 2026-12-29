@@ -1,16 +1,14 @@
 //! VERA's Mods page (`ui::mods_shell`), opened by the Mods button of Options:
-//! lists what is in the `Mods` folder, and provides buttons to switch mods,
-//! open/export/rename/delete/pin them, check files, or create a new mod.
+//! lists what is in the `Mods` folder, and provides buttons to switch mods
+//! and to open/export/rename/delete/pin them. A new mod is made here for Add
+//! Mod's box (`app::shell_mod_import`).
 
 use crate::app::PlatformState;
-use crate::app::frontend::frontend_owners::{
-    MainMenuOwner, ModFilesBox, ShellMessageBoxPurpose,
-};
+use crate::app::frontend::frontend_owners::{MainMenuOwner, ShellMessageBoxPurpose};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{ShellLayout, mods_layout_for};
 use crate::app::input::state::MatchInputState;
-use crate::app::mod_files::{Against, Checked, PageCheck, Step};
 use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -29,7 +27,6 @@ use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::modal::ShellBox;
 use crate::util::config::GameConfig;
-use crate::util::time::Instant;
 
 /// Host effect requested by the Mods page.
 #[derive(Clone, Copy)]
@@ -309,7 +306,6 @@ pub fn handle_mods_mouse(
     strings: &Strings,
     sfx_player: &mut Option<SfxPlayer>,
     settings: &RetailOptionsProfile,
-    on_mods_page: bool,
     down: Option<bool>,
 ) -> Option<ModsAction> {
     let layout = mods_sync(&renderer.gpu, mods, dialogs, shell_layout);
@@ -333,7 +329,6 @@ pub fn handle_mods_mouse(
                 mods.switch_to(selected).is_some()
             },
         ),
-        (mods_shell::CHECK, mods.picked_is_mod(selected)),
         (
             mods_shell::MULTI_TOGGLE,
             multi_mod
@@ -483,7 +478,8 @@ pub fn handle_mods_mouse(
             process_assets,
             strings,
             settings,
-            on_mods_page,
+            // The button is the shown page's own.
+            true,
             true,
         ),
         #[cfg(target_os = "android")]
@@ -498,7 +494,8 @@ pub fn handle_mods_mouse(
             process_assets,
             strings,
             settings,
-            on_mods_page,
+            // The button is the shown page's own.
+            true,
             false,
         ),
         #[cfg(target_os = "android")]
@@ -553,35 +550,6 @@ pub fn handle_mods_mouse(
             process_assets,
             strings,
             settings,
-        ),
-        Some(mods_shell::CHECK) => check_picked_mod(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            main_menu,
-            mods,
-            dialogs,
-            process_assets,
-            strings,
-            settings,
-        ),
-        #[cfg(target_os = "android")]
-        Some(mods_shell::NEW) => open_name_dialog(mods, dialogs, crate::app::mods::NameDialog::New),
-        #[cfg(not(target_os = "android"))]
-        Some(mods_shell::NEW) => make_new_mod(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            main_menu,
-            mods,
-            dialogs,
-            process_assets,
-            strings,
-            settings,
-            on_mods_page,
-            &tr("VERA:ModNewFolder"),
         ),
         Some(mods_shell::BACK) => return Some(ModsAction::BackToOptions),
         _ => {}
@@ -888,34 +856,6 @@ pub(super) fn open_mods_box(
     );
 }
 
-fn open_mod_files_found(
-    window: &crate::app::state::PlatformWindow,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-    text: String,
-) {
-    let ok = strings.label("TXT_OK", "OK");
-    let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Found);
-    open_mods_box(
-        window,
-        renderer,
-        shell_art,
-        main_menu,
-        dialogs,
-        process_assets,
-        options_profile,
-        text,
-        ok,
-        String::new(),
-        purpose,
-    );
-}
-
 fn show_folder_is_here(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
@@ -941,226 +881,9 @@ fn show_folder_is_here(
     );
 }
 
-fn check_picked_mod(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-) {
-    let selected = mods_selected(dialogs);
-    let picked = config
-        .game_config()
-        .and_then(|config| mods.picked_mod(&config.paths, selected));
-    let Some((title, dir)) = picked else {
-        return;
-    };
-    let started = dir
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
-        .and_then(|dir| crate::app::mod_files::start(title.clone(), dir));
-    match started {
-        Ok(check) => {
-            mods.set_files_check(Some(check));
-            let text = tr_fill("VERA:ModChecking", &[("mod", &title)]);
-            let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Reading);
-            open_mods_box(
-                &platform.window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                process_assets,
-                options_profile,
-                text,
-                tr("VERA:Cancel"),
-                String::new(),
-                purpose,
-            );
-        }
-        Err(error) => {
-            log::warn!("Mods: {title}'s files cannot be read: {error}");
-            open_mod_files_found(
-                &platform.window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                process_assets,
-                strings,
-                options_profile,
-                tr_fill("VERA:ModFilesNotRead", &[("mod", &title)]),
-            );
-        }
-    }
-}
-
-pub fn poll_mod_files(
-    window: &crate::app::state::PlatformWindow,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-) -> Option<Instant> {
-    use std::sync::mpsc::TryRecvError;
-    const LOOK_AGAIN: crate::util::time::Duration =
-        crate::util::time::Duration::from_millis(100);
-    let check = mods.take_files_check()?;
-    let Step::Reading { result, .. } = &check.step else {
-        mods.set_files_check(Some(check));
-        return None;
-    };
-    let checked = match result.try_recv() {
-        Err(TryRecvError::Empty) => {
-            mods.set_files_check(Some(check));
-            return Some(Instant::now() + LOOK_AGAIN);
-        }
-        Ok(Ok(checked)) => Some(checked),
-        Ok(Err(error)) => {
-            log::warn!("Mods: {} could not be read: {error}", check.dir.display());
-            None
-        }
-        Err(TryRecvError::Disconnected) => None,
-    };
-    let PageCheck { title, dir, .. } = check;
-    let Some(Checked { found, against }) = checked else {
-        open_mod_files_found(
-            window,
-            renderer,
-            shell_art,
-            main_menu,
-            dialogs,
-            process_assets,
-            strings,
-            options_profile,
-            tr_fill("VERA:ModFilesNotRead", &[("mod", &title)]),
-        );
-        return None;
-    };
-    let (count, code) = (found.len(), found.code());
-    let found_text = |key| tr_fill(key, &[("mod", &title), ("count", &count), ("code", &code)]);
-    let (text, offer) = match &against {
-        Against::Same => (found_text("VERA:ModFilesSame"), None),
-        Against::NoList => (found_text("VERA:ModFilesNoList"), Some("VERA:ModFilesMake")),
-        Against::BadList => (
-            found_text("VERA:ModFilesListBad"),
-            Some("VERA:ModFilesMake"),
-        ),
-        Against::Differs(differences) => (
-            tr_fill(
-                "VERA:ModFilesDiffer",
-                &[
-                    ("mod", &title),
-                    ("changed", &differences.changed.len()),
-                    ("missing", &differences.missing.len()),
-                    ("extra", &differences.extra.len()),
-                    ("code", &code),
-                ],
-            ),
-            Some("VERA:ModFilesUpdate"),
-        ),
-    };
-    match offer {
-        None => open_mod_files_found(
-            window,
-            renderer,
-            shell_art,
-            main_menu,
-            dialogs,
-            process_assets,
-            strings,
-            options_profile,
-            text,
-        ),
-        Some(write_key) => {
-            mods.set_files_check(Some(PageCheck {
-                title,
-                dir,
-                step: Step::Offered(found),
-            }));
-            let purpose = ShellMessageBoxPurpose::ModFiles(ModFilesBox::Offer);
-            open_mods_box(
-                window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                process_assets,
-                options_profile,
-                text,
-                tr(write_key),
-                tr("VERA:Close"),
-                purpose,
-            );
-        }
-    }
-    None
-}
-
-pub fn answer_mod_files(
-    window: &crate::app::state::PlatformWindow,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-    which: ModFilesBox,
-    confirmed: bool,
-) {
-    let Some(check) = mods.take_files_check() else {
-        return;
-    };
-    match (which, check.step) {
-        (ModFilesBox::Reading, Step::Reading { stop, .. }) => {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        (ModFilesBox::Offer, Step::Offered(found)) if confirmed => {
-            let text = match found.write(&check.dir) {
-                Ok(list) => {
-                    log::info!("Mods: wrote {}", list.display());
-                    tr_fill(
-                        "VERA:ModFilesMade",
-                        &[
-                            ("mod", &check.title),
-                            ("count", &found.len()),
-                            ("code", &found.code()),
-                        ],
-                    )
-                }
-                Err(error) => {
-                    let list = check.dir.join(crate::app::mod_files::LIST_NAME);
-                    log::warn!("Mods: could not write {}: {error}", list.display());
-                    tr_fill("VERA:ModFilesNotMade", &[("file", &list.display())])
-                }
-            };
-            open_mod_files_found(
-                window,
-                renderer,
-                shell_art,
-                main_menu,
-                dialogs,
-                process_assets,
-                strings,
-                options_profile,
-                text,
-            );
-        }
-        _ => {}
-    }
-}
-
-fn make_new_mod(
+/// Make Your Own in Add Mod's box, and Android's name dialog after it: a
+/// folder `name` in `Mods` with the original game's files to change.
+pub fn make_new_mod(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1253,7 +976,7 @@ fn make_new_mod(
 }
 
 #[cfg(target_os = "android")]
-fn open_name_dialog(
+pub fn open_name_dialog(
     mods: &mut Mods,
     dialogs: &mut DialogController,
     dialog: crate::app::mods::NameDialog,
@@ -1618,7 +1341,10 @@ pub fn draw_name_dialog_over(
     let Some(atlas) = shell_art.skirmish_chrome() else {
         return;
     };
-    let scale = mods_layout(&renderer.gpu, shell_layout.wide()).page.scale;
+    let multi_mod = mods.multi_draft().is_some();
+    let scale = mods_layout_for(&renderer.gpu, shell_layout.wide(), multi_mod)
+        .page
+        .scale;
     let parts = name_dialog_parts(&renderer.gpu, shell_art);
     let mut sprites = Vec::new();
     if let Some(art) = atlas.ra2_dialog_background {

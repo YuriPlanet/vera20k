@@ -89,6 +89,38 @@ use vera20k_wasm_ext::{ClientEvent, ClientModule, Fault, Limits};
 
 pub(crate) use vera20k_wasm_ext::client::Source;
 
+/// Check the host interface and resource limits before a downloaded module
+/// becomes selectable. No match callbacks or player orders run here.
+pub fn validate_library_guest(
+    kind: crate::util::mod_library::PackageKind,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use crate::util::mod_library::PackageKind;
+    use vera20k_wasm_ext::{Export, SimModule};
+    let has_callback = match kind {
+        PackageKind::Bot => SimModule::load(bytes, Limits::BOT).map(|module| {
+            [Export::ScenarioStart, Export::Events, Export::Frame]
+                .into_iter()
+                .any(|export| module.has_export(export))
+        }),
+        PackageKind::Copilot => ClientModule::load(
+            bytes,
+            Limits::PLAYER,
+            vera20k_wasm_ext::client::CLIENT_FRAME_BUDGET,
+        )
+        .map(|module| {
+            ["client_on_start", "client_on_events", "client_on_render"]
+                .into_iter()
+                .any(|export| module.has_export(export))
+        }),
+        PackageKind::Mod => return Err("Expected a bot or co-pilot".into()),
+    }
+    .map_err(|error| error.to_string())?;
+    has_callback
+        .then_some(())
+        .ok_or_else(|| "Missing bot or co-pilot callbacks".into())
+}
+
 /// Host-internal identity of a loaded client `ui.wasm` slot.
 ///
 /// Preserves the guest ABI (`vera20k_wasm_ext_abi::Source` stays unchanged:
@@ -1077,7 +1109,7 @@ pub fn install(
         ctx.config
             .game_config()
             .map(|cfg| cfg.paths.copilots_dirs()),
-        crate::ui::skirmish_shell::SkirmishShellState::COPILOT_UI_VISIBLE,
+        false, // A stale saved selection should not interrupt a match.
         &mut lines,
     );
     if sources.is_empty() && lines.is_empty() && copilot_bytes.is_none() {
@@ -1765,6 +1797,23 @@ pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputSt
 mod tests {
     use super::*;
     use crate::sim::vision_fixtures::FogStateFixtures;
+
+    #[test]
+    fn library_guest_roles_require_the_expected_callbacks() {
+        use crate::util::mod_library::PackageKind::{Bot, Copilot};
+        for (var, expected, other) in [
+            ("VERA20K_VALIDATE_CLIENT_WASM", Copilot, Bot),
+            ("VERA20K_VALIDATE_BOT_WASM", Bot, Copilot),
+        ] {
+            assert!(validate_library_guest(expected, b"\0asm\x01\0\0\0").is_err());
+            if let Some(path) = std::env::var_os(var) {
+                let bytes = std::fs::read(path).unwrap();
+                validate_library_guest(expected, &bytes).unwrap();
+                assert!(validate_library_guest(other, &bytes).is_err());
+            }
+        }
+    }
+
     #[test]
     fn map_layout_sections_are_veraui_and_its_parts() {
         assert!(is_map_layout_section("VeraUI"));

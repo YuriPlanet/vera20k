@@ -155,7 +155,7 @@ impl Simulation {
         let mut reports = Vec::new();
         let mut trailers = Vec::new();
         for (id, actor, _) in self.entities().iter_with_hot() {
-            if actor.gattling().report_latched() {
+            if self.entities().gattling(id).report_latched() {
                 reports.push(id);
             }
             if let Some(rocket) = actor.locomotor.as_ref().and_then(|l| l.rocket_runtime()) {
@@ -322,14 +322,13 @@ impl SimRuntime {
                 rocket.resume_replay_trailer(timer);
             }
             for &id in &extra.reports {
-                let actor = sim
-                    .substrate
-                    .entities
-                    .get_mut(id)
-                    .ok_or_else(|| anyhow::anyhow!("missing replay actor {id}"))?;
-                let mut gun = *actor.gattling();
-                gun.resume_report_loop();
-                actor.set_gattling(gun);
+                if !sim.substrate.entities.contains(id) {
+                    return Err(anyhow::anyhow!("missing replay actor {id}"));
+                }
+                // Re-arms the latch even from an unwritten row (the latch
+                // makes the stored value non-default); absent ids were
+                // rejected above, matching the old get_mut gate.
+                sim.substrate.entities.resume_gattling_report_loop(id);
             }
         }
         managers.install_decoded(&mut sim);

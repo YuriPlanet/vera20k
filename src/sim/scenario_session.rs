@@ -2569,6 +2569,19 @@ impl ScenarioSession {
         self.ice_growth != 0
     }
 
+    /// Weak patches belong to the map. Its size and first start survive
+    /// player loads even when the process replaces the random seed.
+    pub fn ice_layout_seed(&self) -> u32 {
+        let size = (u32::from(self.map_width) << 16) | u32::from(self.map_height);
+        let (x, y) = self
+            .mp_start_waypoints
+            .values()
+            .next()
+            .copied()
+            .unwrap_or_default();
+        size.rotate_left(7) ^ (u32::from(x) << 16) ^ u32::from(y)
+    }
+
     /// Execute97@6DD8EE and its shared6E3B20 entry: ignore all operands.
     pub(crate) fn toggle_train_crate(&mut self) {
         self.train_crate = !self.train_crate;

@@ -941,7 +941,12 @@ impl ObjectRecord {
             offline: status.is_offline(),
             repairing: entity.building.repairing.is_on(),
             lifecycle: status.lifecycle(),
-            in_tube: entity.low_bridge_tube_state().is_some(),
+            // Raw presence from the store column, not the gated fact.
+            in_tube: at
+                .sim
+                .entities()
+                .low_bridge_tube_state(entity.stable_id())
+                .is_some(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
             has_destination: destination.is_some(),
             radar_destination,
@@ -954,7 +959,9 @@ impl ObjectRecord {
             building_art: entity.building_art.clone(),
             animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
+                // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
+                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
@@ -964,7 +971,8 @@ impl ObjectRecord {
                             at.sim.houses(),
                         ),
                         at.binary_frame.wrapping_sub(1),
-                    ),
+                    )
+                    && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
@@ -981,17 +989,22 @@ impl ObjectRecord {
             seen,
             hud,
             details,
-            radar: crate::render::radar::RadarFacts::capture(
-                entity,
-                crate::sim::movement::ground_pose::entity_navigation_cell_words(
+            radar: {
+                let active_tube = at.sim.entities().active_tube(entity.stable_id());
+                crate::render::radar::RadarFacts::capture(
                     entity,
-                    at.cells.as_ref().map(|cells| cells.terrain()),
-                    Some((at.rules, at.sim.interner())),
+                    active_tube,
+                    crate::sim::movement::ground_pose::entity_navigation_cell_words(
+                        entity,
+                        active_tube,
+                        at.cells.as_ref().map(|cells| cells.terrain()),
+                        Some((at.rules, at.sim.interner())),
+                    )
+                    .ok(),
+                    at.cells.as_ref(),
+                    at.binary_frame,
                 )
-                .ok(),
-                at.cells.as_ref(),
-                at.binary_frame,
-            ),
+            },
             pose,
             shp_body_facing: if at.rules.ares() {
                 hot.body_facing().current_ares(at.binary_frame)
@@ -1335,7 +1348,7 @@ pub(crate) struct Miner {
 }
 
 impl Miner {
-    /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
+    /// The miner is at rest on its resource layer in this frame.
     pub(crate) fn is_harvesting_at_rest(self) -> bool {
         self.harvesting_at_rest
     }

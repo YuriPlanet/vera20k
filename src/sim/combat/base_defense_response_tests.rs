@@ -219,6 +219,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
         sim.substrate
             .entities
             .insert_with_hot_for_test(victim, victim_hot);
+        native::install_tube(&mut sim.substrate.entities, &row["victim"], 1);
         if victim_is_slave {
             sim.substrate
                 .entities
@@ -233,6 +234,7 @@ fn run_native_bridge_response_seams(victim_is_slave: bool) {
         sim.substrate
             .entities
             .insert_with_hot_for_test(defender, defender_hot);
+        native::install_tube(&mut sim.substrate.entities, input, 3);
         let seed = 0x708080;
         sim.scenario_rng = SimRng::new(seed);
         let mut expected_rng = SimRng::new(seed);
@@ -436,10 +438,12 @@ fn defender_answers(ra2: bool, defender: &str) -> bool {
     sim.substrate
         .entities
         .insert_with_hot_for_test(victim, victim_hot);
+    native::install_tube(&mut sim.substrate.entities, &row["victim"], 1);
     let (candidate, candidate_hot) = native::candidate(input, 3, "DEFENDER");
     sim.substrate
         .entities
         .insert_with_hot_for_test(candidate, candidate_hot);
+    native::install_tube(&mut sim.substrate.entities, input, 3);
     sim.substrate
         .entities
         .status_mut_for_test(3)

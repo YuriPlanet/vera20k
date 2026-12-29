@@ -165,7 +165,7 @@ pub use drive_locomotion::{DriveLocomotionRuntime, ShipLocomotionRuntime};
 #[cfg(any(test, feature = "test-support"))]
 pub use foot_speed::owner_current_speed_from_fraction;
 pub use foot_speed::owner_speed_bonus;
-pub use foot_speed::{SpeedRules, owner_current_speed};
+pub use foot_speed::{SpeedRules, owner_current_speed, target_lead_speed};
 
 pub(crate) use foot_approach::approach_deploy_tail;
 pub use movement_commands::DestinationTiming;

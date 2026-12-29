@@ -304,6 +304,10 @@ impl Simulation {
                     b"dynamic-terrain-cells-v2".hash(h);
                     self.map.dynamic_terrain_cells.hash_simulation(h);
                     hash_ice_cracks(&self.map.ice_cracks, h);
+                    if !self.map.ice_charges.is_empty() {
+                        b"ice-charges-v1".hash(h);
+                        self.map.ice_charges.hash(h);
+                    }
                     hash_terrain_dent(&self.map.terrain_dent, h);
                 }),
             ),
@@ -538,6 +542,8 @@ impl Simulation {
                 entities.damage_fires(slot.id()),
                 slot.rocking(),
                 slot.berserk(),
+                slot.low_bridge_tube_state(),
+                entities.gattling(slot.id()),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -939,6 +945,10 @@ fn hash_projectiles(
             .map(|id| id.index())
             .hash(hasher);
         projectile.payload().bright().hash(hasher);
+        if let Some(cell) = projectile.payload().ice_charge_cell() {
+            b"ice-charge-target-v1".hash(hasher);
+            cell.hash(hasher);
+        }
         projectile
             .payload()
             .installed_weapon()
@@ -1585,6 +1595,8 @@ fn entity_digest(
     damage_fires: &vera20k_sim_world::sim::anim_class::damage_fire_state::DamageFires,
     rocking: Option<&crate::sim::rocking::RockingState>,
     berserk: vera20k_sim_world::sim::combat::BerserkState,
+    low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1599,6 +1611,8 @@ fn entity_digest(
         damage_fires,
         rocking,
         berserk,
+        low_bridge_tube_state,
+        gattling,
         slave_managers,
         spawn_managers,
         miners,

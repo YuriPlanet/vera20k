@@ -289,11 +289,7 @@ pub(super) fn launch_source(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(cell.0, cell.1, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// Case 4 (`0x006CC4B2..0x006CCD3E`), the Chrono Warp from the source cell
@@ -435,11 +431,8 @@ pub(super) fn launch_warp(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(target.0, target.1, 0).into();
-    sim.sound_events.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sim.sound_events
+        .emit(sim.super_weapons.launched_event(owner, sw_type, world));
 }
 
 /// What case 4 hands each object of the source block.

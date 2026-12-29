@@ -35,7 +35,7 @@ VERA20k 除了读原版的 SHP 和 VXL，还能直接画两种普通格式的美
 
 文件放在 Mod 文件夹里，和放 SHP 一样：
 
-1. 游戏里 **选项 → Mods → New Mod**，建一个带原版文件的 Mod，比如 `Mods/MyArt`。
+1. 游戏里 **选项 → 模组 → 添加模组 → 自己制作模组**，建一个带原版文件的 Mod，比如 `Mods/MyArt`。
    它里面已经有一份 `artmd.ini`。
 2. 下面做的 `.png`、`.glb` 直接放在 `Mods/MyArt/` 里（不要放子文件夹），或者打进
    `expandmd50.mix` 这样的包里。
