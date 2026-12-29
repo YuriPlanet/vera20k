@@ -522,6 +522,8 @@ pub enum SnapshotError {
     MapMismatch { expected: u64, found: u64 },
     #[error("rules hash {found:#018x} does not match active rules {expected:#018x}")]
     RulesMismatch { expected: u64, found: u64 },
+    #[error("fixed ARTMD differs from the saved game")]
+    ArtMismatch,
     #[cfg(any(test, feature = "test-support"))]
     #[error("snapshot map name {found:?} does not match active map {expected:?}")]
     MapNameMismatch { expected: String, found: String },

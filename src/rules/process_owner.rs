@@ -1047,12 +1047,9 @@ impl NativeRulesProcessOwner {
         // A game reads its Rules one way, the way it says by shipping
         // `ares.mix` or not (`AssetManager::ships_ares`): Rules read the other
         // way are another game's.
-        if processed.native_registry_state().reads_ares_way() != self.sources.ships_ares {
-            return Err(RulesError::InvalidSavedState(if self.sources.ships_ares {
-                "saved Rules are from a game without Ares, and the game now open ships ares.mix"
-            } else {
-                "saved Rules are from a game with Ares (ares.mix), which the game now open is not"
-            }));
+        let saved_with_ares = processed.native_registry_state().reads_ares_way();
+        if saved_with_ares != self.sources.ships_ares {
+            return Err(RulesError::SavedAresMismatch { saved_with_ares });
         }
         processed.validate_saved_state()?;
         let mut rules = self.project_rules(processed)?;

@@ -82,6 +82,10 @@ impl<I> SavedSeedPrompt<I> {
         let shell_box = ShellBox::new(dialog, self.body.clone()).button(YES, &*self.affirmative);
         match &self.negative {
             Some(no) => shell_box.button(NO, no.as_str()),
+            // An error can carry a reason, longer than the retail body holds.
+            None if matches!(self.purpose, SavedSeedPromptPurpose::Error) => {
+                shell_box.template(crate::ui::shell::modal::NOTICE_TEMPLATE)
+            }
             None => shell_box,
         }
     }

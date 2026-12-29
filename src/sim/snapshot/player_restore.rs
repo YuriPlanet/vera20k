@@ -251,10 +251,7 @@ impl StagedPlayerSave {
             local_view: _,
         } = self;
         if saved.fixed_art_hash() != rules_owner.fixed_art().content_hash() {
-            return Err(PlayerSavePrepareError::Resources(
-                "fixed ARTMD differs from the saved game".into(),
-            )
-            .into());
+            return Err(PlayerSavePrepareError::from(SnapshotError::ArtMismatch).into());
         }
         saved
             .terrain()
