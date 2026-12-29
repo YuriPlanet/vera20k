@@ -794,7 +794,7 @@ fn gsi_05_02_graph_restore_allows_static_terrain_and_requires_fired_objects() {
 /// does not. Either way the shell lets go of it as a target.
 #[test]
 fn a_shell_keeps_a_firer_that_is_still_in_the_game_with_phobos() {
-    for phobos in [false, true] {
+    for (phobos, target_is_firer) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut rules =
             crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
                 "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
@@ -804,9 +804,16 @@ fn a_shell_keeps_a_firer_that_is_still_in_the_game_with_phobos() {
         let mut sim = Simulation::new();
         let firer = sim.substrate.allocate_stable_id();
         insert_entity(&mut sim, firer, EntityCategory::Unit);
+        let target = if target_is_firer {
+            firer
+        } else {
+            let target = sim.substrate.allocate_stable_id();
+            insert_entity(&mut sim, target, EntityCategory::Unit);
+            target
+        };
         let shell = sim.substrate.allocate_stable_id();
         let mut spawn = gsi_05_02_projectile(firer, None);
-        spawn.target = ProjectileTarget::Entity(firer);
+        spawn.target = ProjectileTarget::Entity(target);
         admit_projectile(
             &mut sim.substrate,
             &mut sim.lifecycle_outputs,
@@ -822,8 +829,16 @@ fn a_shell_keeps_a_firer_that_is_still_in_the_game_with_phobos() {
         sim.detach_all_pointer_expired(firer, &rules, &mut FrameEffects::default());
 
         let held = sim.projectiles.get(shell).unwrap();
-        assert_eq!(held.source_id() == firer, phobos, "Phobos {phobos}");
-        assert_ne!(held.target(), ProjectileTarget::Entity(firer));
+        assert_eq!(
+            held.source_id() == firer,
+            phobos,
+            "Phobos {phobos}, target_is_firer {target_is_firer}"
+        );
+        if target_is_firer {
+            assert_ne!(held.target(), ProjectileTarget::Entity(firer));
+        } else {
+            assert_eq!(held.target(), ProjectileTarget::Entity(target));
+        }
         sim.uninit_with_rules(firer, &rules);
         assert_ne!(sim.projectiles.get(shell).unwrap().source_id(), firer);
     }
