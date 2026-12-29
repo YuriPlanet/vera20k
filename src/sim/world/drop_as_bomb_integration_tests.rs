@@ -903,6 +903,59 @@ fn in_air_type_conversion_to_an_impassable_cell_arms_a_bomb() {
     );
 }
 
+/// Over a high bridge an object that turns into a ground type in the air glides
+/// down onto the deck, except above the lane units cannot drive onto: there it
+/// crashes, as on any impassable cell.
+#[test]
+fn in_air_type_conversion_over_a_bridges_outer_lane_arms_a_bomb() {
+    for (flags, refuses, crashes) in [
+        (0x300, true, false),
+        (0x100, true, true),
+        (0x100, false, false),
+    ] {
+        let (mut sim, mut rules, _) = super::entry_test_fixture::fixture_with_rules_and_fixed_art(
+            CUSTOM_EXTRA,
+            &IniFile::from_str(ART),
+        );
+        for name in ["DROPWAKE", "DROPSMALL", "DROPLARGE", "DROPBOOM"] {
+            rules.bind_anim_frame_count_for_test(name, 40);
+        }
+        houses(&mut sim);
+        let transport = sim
+            .spawn_object("TRANSPORT", "Americans", CELL.0, CELL.1, 0, &rules)
+            .unwrap();
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.bind_deck_edge_rule(refuses);
+        let cell = terrain.cell_mut_for_test(CELL.0, CELL.1).unwrap();
+        cell.bridge_facts.raw_flags = flags;
+        cell.has_bridge_deck = true;
+        cell.bridge_walkable = true;
+        cell.bridge_deck_level = cell.level + 4;
+        let entity = sim.substrate.entities.get_mut(transport).unwrap();
+        entity.position.set_exact_z_leptons_for_test(Some(900));
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "TESTCAR".to_owned(),
+        };
+        assert!(sim.convert_techno_type(transport, &target, &rules, &mut FrameEffects::default()));
+        let entity = sim.substrate.entities.get(transport).unwrap();
+        assert!(entity.is_falling_down(), "{flags:#x} {refuses}");
+        let fall = (entity.was_dropped_as_bomb(), entity.on_parachuted());
+        assert_eq!(fall, (crashes, !crashes), "{flags:#x} {refuses}");
+        // A frame binds the rule from the Phobos switch again.
+        if !refuses {
+            continue;
+        }
+        for _ in 0..200 {
+            let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+        }
+        let landed = sim.substrate.entities.get(transport);
+        assert_eq!(landed.is_none(), crashes, "{flags:#x}");
+        assert!(landed.is_none_or(|entity| !entity.is_falling_down()));
+    }
+}
+
 #[test]
 fn custom_falling_damage_uses_strength_on_land_and_the_water_ratio() {
     for (water, expected_health) in [(false, 18), (true, 28)] {

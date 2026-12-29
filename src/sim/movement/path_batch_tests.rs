@@ -1070,6 +1070,7 @@ fn a_redirect_keeps_its_slot_while_the_previous_track_finishes() {
     batch.prepare_move(
         &sim.substrate.entities,
         actor,
+        None,
         sim.map.resolved_terrain.as_ref(),
         frame,
         &sim.interner,

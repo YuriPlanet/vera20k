@@ -289,6 +289,7 @@ impl SavedTerrainTemplate {
             land_speed_costs: land_speed_cost_profiles(None),
             original_ground: false,
             overlay_passability: Default::default(),
+            refuses_deck_edges: false,
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy,
             mutation_epoch: 0,

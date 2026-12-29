@@ -236,6 +236,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         state.match_state.sim_runtime.rules(),
         &mut state.process_assets,
         &state.strings,
+        &mut state.platform.clipboard,
         action,
     );
     match outcome {

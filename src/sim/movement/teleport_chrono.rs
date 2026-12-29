@@ -613,6 +613,10 @@ impl Simulation {
                     entity.seldom.drop_credit.forget();
                     entity.set_archive_target(None);
                 }
+                // VERA-only: the move it was on ends here as well.
+                if let Some(batch) = self.path_batch.as_mut() {
+                    batch.cancel_arrival(id);
+                }
                 self.assign_null_destination(id, rules);
                 self.apply_call_follow_ups(rules, &mut ctx.effects);
                 let delay = self

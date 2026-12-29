@@ -40,8 +40,9 @@ use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_ui::ui;
 use vera20k_util::util;
 
+use vera20k_rules::assets;
 #[cfg(any(test, feature = "test-support"))]
-use vera20k_rules::{assets, test_fixture};
+use vera20k_rules::test_fixture;
 
 #[path = ".."]
 pub mod app {

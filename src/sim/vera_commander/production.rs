@@ -125,7 +125,7 @@ pub(crate) struct Situation {
     /// How many more transports it wants.
     pub transports_wanted: i32,
     /// One construction vehicle needs a ferry during this production decision.
-    pub island_load: i32,
+    pub island_load: Option<InternedId>,
     /// More land units wait at home than its transports carry in two trips.
     pub ferry_full: bool,
     /// It has neither a construction yard nor a vehicle that deploys into one.
@@ -146,6 +146,7 @@ pub(crate) struct Situation {
     pub repair_carrier: Option<InternedId>,
     /// A drop would pay with a flying transport the army lacks.
     pub lift_wanted: bool,
+    pub raid_carrier: Option<InternedId>,
     /// A type that can actually carry the engineer to the island.
     pub tech_shuttle: Option<InternedId>,
     /// Open seats across staged flying transports waiting at home for combat
@@ -1018,6 +1019,7 @@ pub(crate) fn plan_with_roster(
         let mut repairer = None;
         let mut transport = None;
         let mut lift = None;
+        let mut raid_carrier = None;
         let mut mcv = None;
         let mut mcv_price = i32::MAX;
         let type_ids = rules.type_array_ids(category);
@@ -1030,6 +1032,15 @@ pub(crate) fn plan_with_roster(
             };
             let profile = profiles.profile_at(profile_idx);
             if tuning.next_gen && super::national::skip(rules, object, profile) {
+                continue;
+            }
+            if situation.raid_carrier == Some(type_id) && kind == UnitChoiceKind::Unit
+                && !situation.wants_mcv && !situation.save_for_mcv
+                && cost_of(sim.interner(), sim.houses(), owner, object, rules)
+                    <= money.saturating_sub(situation.building_reserve)
+                && can_build_obj(object)
+            {
+                raid_carrier = Some(index as i32);
                 continue;
             }
             if profile.kind == Kind::Engineer {
@@ -1092,8 +1103,8 @@ pub(crate) fn plan_with_roster(
             }
             if profile.kind == Kind::Transport && !profile.no_manual_enter {
                 if situation.transports_wanted > 0
-                    && (situation.island_load == 0 || super::house_mcv(sim, rules, owner)
-                        .is_some_and(|mcv| super::army::island_ore::carries(rules, profile, object, mcv)))
+                    && (situation.island_load.is_none_or(|id| sim.interner().object_type(id, rules)
+                        .is_some_and(|mcv| super::army::island_ore::carries(rules, profile, object, mcv))))
                     && transport.is_none()
                     && matches!(
                         profile.zone,
@@ -1440,6 +1451,7 @@ pub(crate) fn plan_with_roster(
             .chain(transport)
             .chain(first_ship.filter(|_| kind == UnitChoiceKind::NavalUnit))
             .chain(lift)
+            .chain(raid_carrier)
             .collect();
         plan.lead[kind_slot(kind)] = list.len() as u8;
         plan.near[kind_slot(kind)] = scored

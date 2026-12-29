@@ -1028,7 +1028,20 @@ fn dispatch_deployed_infantry_guard_shim(
         weapon.weapon.rad_type.as_deref(),
         rules,
     );
-    let fired = if level < weapon.weapon.rad_level / 3 {
+    // Phobos replaces the original's test from `0x005213B4`. It fires with no
+    // level left, or with less than a third of what EBX holds. The original
+    // puts the weapon's level there only later (`0x005213E1`); until then EBX
+    // is left over from `TechnoClass::AI`, which sets it to -1 (`0x006F9EC1`)
+    // and later changes its low byte alone (`0x006FA312..0x006FA3F9`): below
+    // zero, so only "no level left" fires. In between the original's promotion
+    // check loads an address into it (`0x006FA05A`). Ares skips that check;
+    // with Phobos alone VERA keeps to the weapon's level.
+    let fire = if rules.phobos() && rules.ares() {
+        level == 0
+    } else {
+        level < weapon.weapon.rad_level / 3
+    };
+    let fired = if fire {
         try_direct_deployed_radiation_fire(sim, id, rules, ctx, object, target, bridge_changed)
     } else {
         false

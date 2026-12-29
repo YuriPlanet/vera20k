@@ -69,7 +69,8 @@ const WATCH_SAMPLES: usize = 16;
 const WATCH_SILENCE_MS: u32 = 60_000;
 const RECONNECT_MS: u32 = 3_000;
 // The relay allows a minute of silence while loading. Count time spent
-// listening for a status, not time spent waiting for another PC to load.
+// listening for a status, not time spent waiting for another PC to load, nor
+// an outage in a match that keeps this place (`place_kept`).
 const START_SILENCE_MS: u32 = 60_000;
 
 /// One match's ordered delivery as the app reads it: a copy of what the
@@ -773,6 +774,8 @@ fn order_entry_sequence(entry: &OrderEntry) -> u64 {
 #[derive(Debug, Default)]
 struct StartupContact {
     last_status: Option<u32>,
+    /// The last service that found the relay out of reach (`place_kept`).
+    cut_off: Option<u32>,
     scheduled: bool,
     reprobed: bool,
     sent: u32,
@@ -802,6 +805,8 @@ pub(super) struct SequencedSession {
     /// The relay has run this match's clock at some point; this never clears.
     ever_started: bool,
     startup: StartupContact,
+    /// `LanUdpTransport::relay_keeps_place`.
+    place_kept: bool,
     head_frame: u32,
     failure: Option<Failure>,
     last_response: Option<u32>,
@@ -940,6 +945,7 @@ impl SequencedSession {
         let mut session = Self::with_roster(houses, local_source, identity, cert.tick_hz);
         session.pacing = cert.pacing;
         session.watch = watch_delay.map(Watch::new);
+        session.place_kept = transport.relay_keeps_place();
         Ok(session)
     }
 
@@ -963,6 +969,7 @@ impl SequencedSession {
             started: false,
             ever_started: false,
             startup: StartupContact::default(),
+            place_kept: false,
             head_frame: 0,
             failure: None,
             last_response: None,
@@ -1369,8 +1376,17 @@ impl SequencedSession {
         let Some(last) = self.startup.last_status.or(self.first_service) else {
             return;
         };
+        // Only a relay in reach owes a status. Until then a kept place waits
+        // as during play: the player quits, or `relay_absent` ends the match.
+        if self.place_kept && !transport.relay_ready() {
+            self.startup.cut_off = Some(now);
+        }
         let silence = now.wrapping_sub(last) as i32;
-        if silence >= START_SILENCE_MS as i32 {
+        let owed = self
+            .startup
+            .cut_off
+            .map_or(silence, |at| silence.min(now.wrapping_sub(at) as i32));
+        if owed >= START_SILENCE_MS as i32 {
             self.fail(if self.startup.last_status.is_some() {
                 SequencedError::StartReplyLost
             } else if self.startup.sent == 0 {
@@ -1892,8 +1908,9 @@ impl SequencedSession {
                 // the rest by its RTO (spec §6.4).
                 OrderError::NotStarted | OrderError::Backpressure | OrderError::BatchGap => {}
                 OrderError::HistoryGap => return Err(SequencedError::HistoryExpired),
-                // Only a match that never started: a restored session has not
-                // heard from the relay yet, and its match did start.
+                // Only a match that never started. A restored session has not
+                // heard from the relay yet and cannot tell: its match had
+                // started unless its process ended while it loaded.
                 OrderError::Inactive if !self.ever_started && !self.restoring => {
                     return Err(SequencedError::StartCancelled);
                 }
@@ -1942,6 +1959,7 @@ impl SequencedSession {
             &mut self.last_response,
             &mut self.first_service,
             &mut self.startup.last_status,
+            &mut self.startup.cut_off,
         ]
         .into_iter()
         .flatten()

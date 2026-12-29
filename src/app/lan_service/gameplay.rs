@@ -8,16 +8,17 @@ use crate::app::process_assets::ProcessAssets;
 use crate::net::global::GlobalDestination;
 use crate::net::live_commands::{LiveCommandMode, LiveCommandSession};
 use crate::net::reliable::RetryTiming;
-use crate::net::udp::LanUdpTransport;
 use crate::util::config::GameConfig;
 
 use super::{LanService, direct, gameplay_connections};
 
-/// Whether this start's relay has answered lately. A LAN start has none.
-pub fn relay_connected(service: Option<&LanService>) -> bool {
+/// Whether a game that has loaded can enter its online match: the relay has
+/// answered lately, or keeps this game's place, and the match waits for the
+/// connection at its first frame. A LAN start has no relay.
+pub fn relay_holds_place(service: Option<&LanService>) -> bool {
     service
         .and_then(|service| service.transport.as_ref())
-        .is_some_and(LanUdpTransport::relay_ready)
+        .is_some_and(|transport| transport.relay_ready() || transport.relay_keeps_place())
 }
 
 /// Session697B70 binds source nodes to the actual constructed House table.
@@ -42,7 +43,7 @@ pub fn install_gameplay(
     }
     if session_mode == SessionMode::Wol {
         anyhow::ensure!(
-            relay_connected(lan_service.as_ref()),
+            relay_holds_place(lan_service.as_ref()),
             "online startup requires a connected relay"
         );
     }
@@ -415,6 +416,63 @@ pub fn send_sources(
                 direct(endpoint),
                 true,
             );
+        }
+    }
+}
+
+#[cfg(all(test, tests_app_services))]
+mod tests {
+    use super::*;
+    use crate::net::udp::test_support::{SecretKey, derive_packet_key};
+    use crate::net::udp::{OrderingCertificate, RelayTicket};
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    /// Two players start together, so one whose connection is gone when the
+    /// match has loaded cannot begin it. In a match of three the relay keeps
+    /// the place, and the game waits at its first frame.
+    #[test]
+    fn a_lost_connection_ends_only_a_start_that_waits_for_everyone() {
+        assert!(!relay_holds_place(None));
+        for (players, holds) in [(2, false), (3, true)] {
+            let (mut service, ..) = super::super::loading_test_pair();
+            assert!(!relay_holds_place(Some(&service)), "a LAN start");
+            let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
+            let room = [11; 16];
+            let ticket = RelayTicket {
+                room,
+                player: [1; 16],
+                source: 0,
+                generation: 1,
+                expires: u64::MAX,
+                nonce: [1; 16],
+            }
+            .sign(&key)
+            .unwrap();
+            let certificate = OrderingCertificate {
+                room,
+                sources_mask: (1 << players) - 1,
+                tick_hz: 30,
+                expires: u64::MAX,
+                pacing: Default::default(),
+                ordered_alone: false,
+            }
+            .sign(&key)
+            .unwrap();
+            let transport = service.transport.as_mut().unwrap();
+            transport.clear_lan_scope();
+            transport
+                .enable_relay(
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+                    &ticket,
+                    *derive_packet_key(&key, &ticket).expose_for_https(),
+                    [55; 32],
+                )
+                .unwrap();
+            transport
+                .set_ordering_certificate(certificate.to_vec())
+                .unwrap();
+            assert!(!transport.relay_ready());
+            assert_eq!(relay_holds_place(Some(&service)), holds, "{players} players");
         }
     }
 }

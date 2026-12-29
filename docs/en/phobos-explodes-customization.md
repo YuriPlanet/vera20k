@@ -45,6 +45,12 @@ Both keys inherit from `[General]`, whose defaults are true; a type's own value
 overrides the global one. With the Phobos switch off neither getter reads the
 keys and the stock death runs unchanged.
 
+With Phobos on, a death weapon also detonates where its owner is
+(`0x0070D77F`): the animation is chosen for the land there, so an aircraft that
+crashes into water uses the warhead's `SplashList=`, and shrapnel starts from
+that place. The original never moves the death weapon's bullet from the map's
+origin and reads the land and the shrapnel's start there.
+
 ## Native sites
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` at `0x702603`

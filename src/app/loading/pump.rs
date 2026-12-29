@@ -490,22 +490,23 @@ impl LoadingRequest {
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
         {
+            let super_weapons = session.options.super_weapons;
             let additions = |map: &str| {
                 crate::app::mod_additions::MapAdditions::client_mode(
                     asset_manager,
                     map,
                     &session.mode,
+                    super_weapons,
                 )
                 .map_err(anyhow::Error::msg)
             };
             let name = self.selected_map_file();
-            let additions = if let Some(expected) = self.replay_map_hash
-                && !name.contains(['/', '\\'])
-            {
+            let additions = if let Some(expected) = self.replay_map_hash {
                 crate::app::mod_additions::MapAdditions::replay_client_mode(
                     asset_manager,
                     name,
                     &session.mode,
+                    super_weapons,
                     &loaded.map_data().ini,
                     map_additions,
                     expected,
@@ -3555,9 +3556,10 @@ fn apply_network_loading_disconnects(
 ) -> Vec<crate::app::match_runtime::network_match::ConnectionDestroyed> {
     use crate::app::match_runtime::network_match::{ConnectionError, destroy_connection};
     // VERA online adaptation: the relay certificate fixes an online match's
-    // sources, and the relay departs a player who never becomes ready in the
-    // first frame for every client. A local disconnect would leave this
-    // client's roster short of that certificate.
+    // sources, and only the relay ends one, at the same frame for every
+    // client. It keeps the place of a player the others start without
+    // (services/relay/README.md "Missing players"). A local disconnect would
+    // leave this client's roster short of that certificate.
     if session.network_return_context()
         == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
     {

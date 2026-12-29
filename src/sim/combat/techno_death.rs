@@ -5,6 +5,7 @@ use super::*;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::movement::navcom::navigation_target_coordinate;
+use crate::sim::projectile::ProjectileDetonationReason;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -317,7 +318,14 @@ pub(crate) fn death_weapon_detonation(
             weapon.bright,
         )
         .with_installed_weapon(Some(weapon_ref)),
-        reason: crate::sim::projectile::ProjectileDetonationReason::DeathWeapon,
+        // Phobos `TechnoClass_FireDeathWeapon_ProjectileFix` (`0x0070D77F`)
+        // moves the bullet to its firer's GetCoords and calls Explode, which
+        // the original's unplaced bullet never does.
+        reason: if rules.phobos() {
+            ProjectileDetonationReason::AttachEffectShot
+        } else {
+            ProjectileDetonationReason::DeathWeapon
+        },
     })
 }
 
