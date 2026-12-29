@@ -956,7 +956,14 @@ fn complete_multiplayer_after_defeat(
     let Some(decision) = multiplayer_decision(interner, &*session, alliances, &*houses) else {
         return;
     };
+    let own = rules
+        .flags_only_own_result()
+        .then(|| session.current_house())
+        .flatten();
     for (owner, won) in decision {
+        if own.is_some_and(|own| own != owner) {
+            continue;
+        }
         if won {
             flag_house_to_win(
                 entities,

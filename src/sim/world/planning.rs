@@ -4152,6 +4152,19 @@ pub fn publish_planning_commands_for_test(
     );
 }
 
+impl PlanningState {
+    /// Playing a recording: it already holds every leg's event in its own
+    /// frame, so the ones this match has just made are not sent.
+    pub(super) fn drop_pending_legs(&mut self) {
+        self.pending_publication.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_pending_leg_for_test(&mut self, record: CommandRecord) {
+        self.pending_publication.push(record);
+    }
+}
+
 /// PlanMgr637550 -> EventClass::Add652230 (gamemd.exe instructions):
 /// reverse pending traversal and ring prepend retain generation order
 /// ahead of existing DoList events. Stamp only the independent copy.

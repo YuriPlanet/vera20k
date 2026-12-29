@@ -1,0 +1,340 @@
+use super::*;
+use crate::rules::cncnet_client::CncnetClient;
+use crate::sim::replay::yrrp::{DroppedHouse, RecordedRng, RecordedSettings};
+
+fn player(index: u8, recorder: bool) -> RecordedPlayer {
+    RecordedPlayer {
+        name: format!("P{index}"),
+        country: Some(index * 2),
+        color: index + 1,
+        start: None,
+        recorder,
+    }
+}
+
+fn recording() -> Recording {
+    let rng = SimRng::new(77).logical_state();
+    Recording {
+        client: CncnetClient::V9_5_4,
+        seed: 77,
+        rng: RecordedRng {
+            indices: [rng.index_a as u32, rng.index_b as u32],
+            words: rng.words.to_vec(),
+        },
+        next_object_id: 1_000_000,
+        game_speed: 1,
+        started_unix: 0,
+        settings: RecordedSettings {
+            players: vec![player(0, false), player(3, true)],
+            game_mode: "Battle".into(),
+            map_name: "Map".into(),
+            client_version: "YR 9.5.4".into(),
+            ra2_mode: false,
+            tournament: 0,
+            credits: 7500,
+            unit_count: 3,
+            tech_level: 9,
+            short_game: true,
+            bases: true,
+            super_weapons: false,
+            crates: true,
+            mcv_redeploy: false,
+            multi_engineer: true,
+            build_off_ally: true,
+            bridges_destroyable: false,
+            allies_allowed: false,
+            harvester_truce: true,
+            fog_of_war: false,
+        },
+        client_files: vec![],
+        map: vec![],
+        frames: vec![RecordedFrame::default()],
+        complete: true,
+    }
+}
+
+#[test]
+fn the_recorded_settings_start_the_match() {
+    let mut recording = recording();
+    recording.settings.players[1].start = Some(5);
+    let launch = launch(&recording).unwrap();
+    let session = launch.session();
+    let seats: Vec<_> = session
+        .humans
+        .iter()
+        .map(|human| {
+            (
+                human.raw_slot_index,
+                human.slot.country,
+                human.slot.color_index,
+                human.slot.start_position,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seats,
+        [
+            (
+                Some(0),
+                LaunchCountry::from_country_index(0),
+                1,
+                LaunchStartPosition::Auto
+            ),
+            (
+                Some(1),
+                LaunchCountry::from_country_index(6),
+                4,
+                LaunchStartPosition::Position(5)
+            ),
+        ]
+    );
+    assert_eq!(session.local_player_index, 1);
+    let options = &session.options;
+    assert_eq!(
+        (
+            options.starting_credits,
+            options.unit_count,
+            options.tech_level,
+            options.game_speed
+        ),
+        (7500, 3, 9, 1)
+    );
+    assert!(options.short_game && options.bases && options.crates && options.multi_engineer);
+    assert!(options.build_off_ally && options.harvester_truce);
+    assert!(!options.super_weapons && !options.mcv_redeploy && !options.bridges_destroyable);
+    assert!(!options.fog_of_war && !options.ally_change_allowed);
+    assert_eq!(
+        launch
+            .personal_rules()
+            .and_then(PersonalRules::recording)
+            .map(|recording| recording.client()),
+        Some(CncnetClient::V9_5_4)
+    );
+}
+
+/// `count` frames, the last one as `change` leaves it.
+fn frames_to(count: u32, change: fn(&mut RecordedFrame)) -> Vec<RecordedFrame> {
+    let mut frames: Vec<_> = (0..count)
+        .map(|frame| RecordedFrame {
+            frame,
+            ..RecordedFrame::default()
+        })
+        .collect();
+    change(frames.last_mut().unwrap());
+    frames
+}
+
+fn event(opcode: u8, house: i32, body: &[u8]) -> RecordedEvent {
+    RecordedEvent::Order(CommandRecord::encode(opcode, house, 0, body).unwrap())
+}
+
+#[test]
+fn a_match_that_cannot_be_reproduced_is_refused_by_name() {
+    let refused = |change: fn(&mut Recording)| {
+        let mut recording = recording();
+        change(&mut recording);
+        launch(&recording)
+            .err()
+            .map_or(String::new(), |error| error.to_string())
+    };
+    let cases: [(fn(&mut Recording), &str); 15] = [
+        (|r| r.next_object_id += 1, "middle of a match"),
+        (|r| r.rng.words[9] ^= 1, "middle of a match"),
+        (|r| r.settings.game_mode = "Unholy Alliance".into(), "mode"),
+        (|r| r.settings.players.truncate(1), "1 players"),
+        // Three players could start with other object IDs.
+        (
+            |r| r.settings.players.push(player(2, false)),
+            "3 players; only matches of two",
+        ),
+        (|r| r.settings.players[1].country = None, "country"),
+        (|r| r.settings.players[1].recorder = false, "who made it"),
+        (
+            |r| r.frames = frames_to(13, |f| f.selection_triggers = vec![1]),
+            "frame 12 selecting",
+        ),
+        (
+            |r| r.frames = frames_to(3, |f| f.speed = Some(3)),
+            "frame 2 the game speed",
+        ),
+        (|r| r.frames.clear(), "no frames"),
+        // A few bytes could otherwise ask for hours of empty frames.
+        (
+            |r| r.frames = frames_to(3, |f| f.frame = 2_000_000),
+            "no frame 2",
+        ),
+        (
+            |r| {
+                r.frames = frames_to(5, |f| {
+                    f.dropped = vec![DroppedHouse {
+                        house: 2,
+                        flagged_frame: 4,
+                    }]
+                })
+            },
+            "frame 4 names a player",
+        ),
+        (
+            |r| r.frames = frames_to(5, |f| f.events = vec![event(0x08, 2, &[])]),
+            "frame 4 names a player",
+        ),
+        (
+            |r| r.frames = frames_to(5, |f| f.events = vec![event(0x08, -1, &[])]),
+            "frame 4 names a player",
+        ),
+        (
+            |r| {
+                r.frames = frames_to(5, |f| {
+                    f.events = vec![RecordedEvent::ChatFingerprint { house: 9, draws: 1 }]
+                })
+            },
+            "frame 4 names a player",
+        ),
+    ];
+    let missed: Vec<_> = cases
+        .into_iter()
+        .enumerate()
+        .map(|(case, (change, reason))| (case, reason, refused(change)))
+        .filter(|(_, reason, error)| !error.contains(reason))
+        .collect();
+    assert_eq!(missed, []);
+    let mut recording = recording();
+    recording.frames = frames_to(5, |f| {
+        f.events = vec![event(0x08, 1, &[])];
+        f.dropped = vec![DroppedHouse {
+            house: 1,
+            flagged_frame: 4,
+        }];
+    });
+    launch(&recording).unwrap();
+}
+
+/// One frame's orders, as playback hands them to the match.
+fn sent(
+    events: Vec<RecordedEvent>,
+    objects: &RecordedObjects,
+    opening: &mut Opening,
+    run: &mut RecordingRun,
+) -> Result<usize> {
+    let record = RecordedFrame {
+        frame: 40,
+        events,
+        ..RecordedFrame::default()
+    };
+    orders(&record, objects, opening, run).map(|orders| orders.len())
+}
+
+#[test]
+fn a_recorded_menu_or_save_is_no_order() {
+    let events = [OPTIONS_OPCODE, SAVE_GAME_EVENT, 0x08].map(|opcode| event(opcode, 0, &[]));
+    let mut run = RecordingRun::default();
+    let sent = sent(
+        events.into(),
+        &RecordedObjects::default(),
+        &mut Opening::default(),
+        &mut run,
+    );
+    assert_eq!((sent.unwrap(), run.orders), (1, 1));
+}
+
+const MINE: i32 = 1_020_000;
+const THEIRS: i32 = 1_020_001;
+const NONE: i32 = 1_020_002;
+
+fn two_objects() -> RecordedObjects {
+    let mut objects = RecordedObjects::default();
+    objects.add(MINE, 7, Some(0));
+    objects.add(THEIRS, 8, Some(1));
+    objects
+}
+
+fn deploy(house: i32, id: i32) -> RecordedEvent {
+    let [a, b, c, d] = id.to_le_bytes();
+    event(0x09, house, &[a, b, c, d, 0x34])
+}
+
+/// A start whose IDs are off by a few gives the first orders to other objects
+/// that do exist, so they have to be the player's own.
+#[test]
+fn a_wrong_start_stops_playback() {
+    let produce = || event(PRODUCE_OPCODE, 0, &[0; 12]);
+    let play = |events| {
+        sent(
+            events,
+            &two_objects(),
+            &mut Opening::default(),
+            &mut RecordingRun::default(),
+        )
+        .map_err(|error| error.to_string())
+    };
+    let mut missed = Vec::new();
+    for (events, reason) in [
+        (vec![deploy(0, NONE)], "does not have"),
+        (vec![deploy(0, THEIRS)], "another player"),
+        // Every order before the first production counts.
+        (vec![deploy(0, MINE), deploy(0, THEIRS)], "another player"),
+        (vec![deploy(0, MINE), deploy(0, NONE)], "does not have"),
+        // So does each player's first, however late.
+        (
+            vec![deploy(0, MINE), produce(), deploy(1, MINE)],
+            "player 1 orders an object of another player",
+        ),
+    ] {
+        let error = play(events).err().unwrap_or_default();
+        if !(error.contains("frame 40") && error.contains(reason)) {
+            missed.push((reason, error));
+        }
+    }
+    assert_eq!(missed, []);
+    let own = vec![deploy(0, MINE), deploy(1, THEIRS), produce()];
+    assert_eq!(play(own), Ok(3));
+}
+
+/// Later the two matches may differ. Such orders are counted, and only one
+/// without its object is left out.
+#[test]
+fn later_orders_that_miss_their_object_are_counted() {
+    let mut run = RecordingRun::default();
+    let events = vec![
+        deploy(0, MINE),
+        deploy(1, THEIRS),
+        event(PRODUCE_OPCODE, 0, &[0; 12]),
+    ];
+    let (objects, mut opening) = (two_objects(), Opening::default());
+    let first = sent(events, &objects, &mut opening, &mut run).unwrap();
+    assert_eq!(first, 3);
+    assert!(run.orders_fit());
+    let late = vec![deploy(0, NONE), deploy(0, THEIRS), deploy(0, THEIRS)];
+    let mut one_missing = run.clone();
+    let mut one_foreign = run.clone();
+    for (event, run) in [
+        (deploy(0, NONE), &mut one_missing),
+        (deploy(0, THEIRS), &mut one_foreign),
+    ] {
+        sent(vec![event], &objects, &mut opening, run).unwrap();
+        assert!(!run.orders_fit());
+    }
+    let sent = sent(late, &objects, &mut opening, &mut run).unwrap();
+    assert_eq!(
+        (
+            sent,
+            run.orders,
+            run.object_orders,
+            run.unknown_objects,
+            run.foreign_objects
+        ),
+        (2, 6, 5, 1, 2)
+    );
+}
+
+#[test]
+fn a_run_says_whether_the_recording_was_whole() {
+    for complete in [true, false] {
+        let mut recording = recording();
+        recording.complete = complete;
+        let run = RecordingPlayback::new(&recording).run;
+        assert_eq!(run.complete, complete);
+        let json = serde_json::to_value(&run).unwrap();
+        assert_eq!(json["complete"], complete);
+    }
+}

@@ -102,6 +102,8 @@ const OUTSIDE_DATA_FILES: &[&str] = &[
     "rules/ini_parser.rs",
     "rules/ini_value.rs",
     "sim/command.rs",
+    "sim/headless_scenario/recording.rs",
+    "sim/headless_scenario/recording/objects.rs",
     "sim/replay/yrrp.rs",
     "sim/replay/yrrp/archives.rs",
     "sim/replay/yrrp/client.rs",

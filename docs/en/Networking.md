@@ -849,6 +849,26 @@ Solo campaigns, matches with mod or map modules and recordings in an older
 replay format cannot be converted. `--replay` and `--replay-verify` open `.vrep`
 and JSON files, and the replay list shows those in `replays/`.
 
+`vera20k --replay-verify <recording.yrrp> --ra2-dir <retail-directory>
+[--client-dir <cncnet-directory>]` plays a recording made by the CnCNet client
+9.5.3 or 9.5.4 by that client's rules, without a window. It needs the client's
+own `cncnet.mix` and `ares.mix`, and `ra2mode.mix` for a match with its Red Alert
+2 rules, from the game folder or your CnCNet folder. VERA does not include them.
+A missing file, or one that differs from the recorded match's, is named and
+nothing is played. So far only Battle matches between two people without
+spectators play.
+
+VERA cannot reproduce a whole recorded match yet. In the full matches tried, the
+game left the recorded one within its first 1,500 frames, and most later orders
+no longer fit. The command plays all frames anyway and prints how many orders
+named an object this match does not have (`unknown_objects`) or one of another
+player (`foreign_objects`). It exits with 0 only if there were none, which does
+not prove that the two matches are the same. If the start itself does not fit,
+it stops with an error. `complete` is false for a recording that was cut off,
+which plays up to its last whole frame. A match with the client's Red Alert 2
+rules still runs by the original game's rules that VERA's RA2 Mode uses, while
+the client runs the Yuri's Revenge program there.
+
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
 standalone native replay format has its own compatibility rules. [Campaign
@@ -1682,7 +1702,9 @@ command stream above is an intentional adaptation.
   fixed unit kept in that slot, 200 + n the House's initial unit n, counted
   from 0 across its dropships in order, and any value below 200 a candidate
   index. Record 0x39 has the same body and carries a player's picks while they
-  still choose. The 0x33 body is a native House slot byte, an inner economic
+  still choose. 0x3A is only made while playing a CnCNet recording, for the
+  random numbers a chat message drew, and no packet may hold one: the packet
+  codec refuses it as an unknown record. The 0x33 body is a native House slot byte, an inner economic
   opcode byte, and 21 bytes of inner payload with zero padding.
   The event header still authenticates the issuing source. The simulation
   requires FullControl over the target. Ordinary production, placement and

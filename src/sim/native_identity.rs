@@ -14,7 +14,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
 use crate::sim::world::Simulation;
 
-pub(crate) use vera20k_sim_world::sim::native_identity_state::FRESH_SCENARIO_NATIVE_ID_SEED;
+pub use vera20k_sim_world::sim::native_identity_state::FRESH_SCENARIO_NATIVE_ID_SEED;
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::native_identity_state::MAP_READ_NATIVE_ID_RESERVATION;
 use vera20k_sim_world::sim::native_identity_state::advance;

@@ -42,7 +42,8 @@ where
         let usage = if convert {
             "usage: vera20k --replay-convert <recording> <new.vrep> --ra2-dir <retail-directory>"
         } else {
-            "usage: vera20k --replay-verify <recording> --ra2-dir <retail-directory>"
+            "usage: vera20k --replay-verify <recording> --ra2-dir <retail-directory> \
+             [--client-dir <cncnet-directory>]"
         };
         let path = PathBuf::from(args.next().context(usage)?);
         let output = if convert {
@@ -55,6 +56,20 @@ where
             usage
         );
         let retail_dir = PathBuf::from(args.next().context(usage)?);
+        let cncnet = path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("yrrp"));
+        if cncnet && !convert {
+            let client_dir = match args.next() {
+                Some(name) if name == "--client-dir" => {
+                    Some(PathBuf::from(args.next().context(usage)?))
+                }
+                Some(_) => bail!(usage),
+                None => None,
+            };
+            ensure!(args.next().is_none(), usage);
+            return verify_cncnet_recording(&path, &retail_dir, client_dir.as_deref());
+        }
         ensure!(args.next().is_none(), usage);
         if let Some(output) = &output {
             ensure!(output.extension() == Some(OsStr::new("vrep")), usage);
@@ -83,6 +98,36 @@ where
         println!("{}", serde_json::to_string(&receipt)?);
         Ok(0)
     })())
+}
+
+/// Plays a CnCNet client's recording to its end and prints what it did. Exits
+/// 0 when every order found its object, 1 otherwise.
+fn verify_cncnet_recording(
+    path: &Path,
+    retail_dir: &Path,
+    client_dir: Option<&Path>,
+) -> Result<i32> {
+    let recording = crate::sim::replay::yrrp::Recording::read(path)?;
+    // The recording's own settings choose the edition, not this launch's.
+    crate::util::ra2_launch::set(recording.settings.ra2_mode);
+    let run = crate::headless_scenario::play_recording(retail_dir, client_dir, &recording)?;
+    println!("{}", serde_json::to_string(&run)?);
+    if !run.complete {
+        eprintln!("The recording was cut off. It was played up to its last whole frame.");
+    }
+    Ok(recording_exit_code(&run))
+}
+
+fn recording_exit_code(run: &crate::sim::headless_scenario::recording::RecordingRun) -> i32 {
+    if run.orders_fit() {
+        return 0;
+    }
+    eprintln!(
+        "This match did not stay the recorded one: of {} orders that name an object, \
+         {} name one it does not have and {} one of another player.",
+        run.object_orders, run.unknown_objects, run.foreign_objects
+    );
+    1
 }
 
 /// The installer runs this before normal application startup. Keep its argument
@@ -717,6 +762,22 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+    /// A script reading the exit code must not take a match that ran off the
+    /// recorded one for a good one.
+    #[test]
+    fn a_recording_that_ran_differently_does_not_exit_with_0() {
+        use crate::sim::headless_scenario::recording::RecordingRun;
+        let code = |unknown_objects, foreign_objects| {
+            recording_exit_code(&RecordingRun {
+                object_orders: 9,
+                unknown_objects,
+                foreign_objects,
+                ..RecordingRun::default()
+            })
+        };
+        assert_eq!([code(0, 0), code(1, 0), code(0, 1)], [0, 1, 1]);
+    }
 
     #[test]
     fn version_dispatch_is_strict_and_only_first() {

@@ -570,6 +570,11 @@ const DROPSHIP_PICKS_LEN: usize = 16;
 /// moves no money: the countdown's end accepts the last one, and observers,
 /// live watchers and replays show it. Same body as 0x38.
 pub const VERA_DROPSHIP_DRAFT_OPCODE: u8 = 0x39;
+/// VERA-only: the random numbers a chat message drew in a CnCNet recording,
+/// as one byte, 1 to 4. Only playback of one makes or carries it out
+/// (`RuleSet::draws_for_recorded_chat`). It has no [`event_body_len`], so no
+/// network packet can hold it.
+pub const RECORDED_CHAT_DRAWS_OPCODE: u8 = 0x3a;
 /// The largest message (RFC 0001 15.4).
 pub const MODULE_MESSAGE_BYTES: usize = crate::sim::MAX_MESSAGE_BYTES;
 /// VERA-only: `SPECIAL_PLACE` scoped to a specific provider building id for

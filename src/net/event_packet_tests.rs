@@ -124,6 +124,34 @@ fn compare_decode(codec: &mut EventPacketCodec, bytes: &[u8], expected: &NativeD
     }
 }
 
+/// A CnCNet recording's chat draws are carried out only by its own playback:
+/// no packet can hold them, and one that claims to is refused as before.
+#[test]
+fn a_recorded_chat_draw_never_travels() {
+    use crate::sim::command::RECORDED_CHAT_DRAWS_OPCODE as DRAWS;
+    let controls = corpus();
+    let step = &controls.flows[0].steps[0];
+    let source = record(&step.inputs[0], 0xa5);
+    let mut bytes = unhex(&step.packet);
+    let chat = CommandRecord::encode(DRAWS, 2, 25, &[1]).unwrap();
+    let mut codec = EventPacketCodec::default();
+    let encoded = codec
+        .encode_packet(&[&source, &chat], header(&bytes), 15, 558)
+        .unwrap();
+    assert_eq!(encoded.bytes, bytes);
+    assert_eq!(encoded.blocked, Some(EncodeBlock::UnsupportedOpcode(DRAWS)));
+    bytes.extend([DRAWS, 1]);
+    let mut admitted = Vec::new();
+    let error = codec
+        .decode_packet(&bytes, |record| {
+            admitted.push(record.opcode());
+            true
+        })
+        .unwrap_err();
+    assert_eq!(error.kind, DecodeFailureKind::UnsupportedOpcode(DRAWS));
+    assert!(!admitted.contains(&DRAWS));
+}
+
 #[test]
 fn original_packet_bytes_mirrors_caches_and_expansion_match() {
     let controls = corpus();

@@ -50,4 +50,22 @@ impl RuleSet {
     pub fn factories_take_object_ids(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether the end of a match flags only this computer's own player, as
+    /// the original does (`0x004FC680`). VERA flags every player, which would
+    /// refuse a recorded self-destruct of the opponent afterwards.
+    pub fn flags_only_own_result(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether each planned waypoint leg is a recorded order. The match must
+    /// not send its own as well.
+    pub fn plan_legs_are_recorded(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// Whether a chat message's record draws its random numbers.
+    pub fn draws_for_recorded_chat(&self) -> bool {
+        self.recording.is_some()
+    }
 }

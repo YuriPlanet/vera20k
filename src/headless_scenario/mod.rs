@@ -232,6 +232,15 @@ pub fn verify_replay(
     loader::verify_replay(&HeadlessPlugins, retail_dir, replay, map_beside)
 }
 
+/// [`loader::recording::play_recording`]: play a CnCNet client's recording.
+pub fn play_recording(
+    retail_dir: &Path,
+    client_dir: Option<&Path>,
+    recording: &crate::sim::replay::yrrp::Recording,
+) -> anyhow::Result<loader::recording::RecordingRun> {
+    loader::recording::play_recording(&HeadlessPlugins, retail_dir, client_dir, recording)
+}
+
 /// [`loader::pack_replay`]: check a recording and write it as one file.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub fn pack_replay(

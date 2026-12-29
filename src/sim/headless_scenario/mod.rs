@@ -24,6 +24,7 @@
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod bridge_test_evidence;
+pub mod recording;
 
 use std::path::Path;
 
@@ -945,6 +946,50 @@ fn load_with_inputs(
     recorded_tiberium: Option<TiberiumFlags>,
     smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
 ) -> Result<HeadlessScenario, HeadlessLoadError> {
+    let manifest = match launch {
+        HeadlessLaunch::Campaign { manifest, .. } => manifest,
+        _ => None,
+    };
+    let loaded_map =
+        crate::map::source::load_map_by_name_or_path_with_assets(retail_dir, map_file_name, assets)
+            .map_err(|error| match manifest {
+                Some(stage) => HeadlessLoadError::Manifest(stage.map_error(
+                    format!("cannot decode '{}': {error}", stage.map),
+                    "Set Map to a valid authored scenario",
+                )),
+                None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
+            })?;
+    load_map_with_inputs(
+        plugins,
+        loaded_map,
+        map_file_name,
+        seed,
+        launch,
+        assets,
+        game_mode,
+        accepted_native_id_prefix,
+        process_rules,
+        mod_module,
+        recorded_tiberium,
+        smudge_placement,
+    )
+}
+
+/// [`load_with_inputs`] on a map already read, as a recording holds it.
+fn load_map_with_inputs(
+    plugins: &dyn ScenarioPlugins,
+    loaded_map: crate::map::source::LoadedMap,
+    map_file_name: &str,
+    seed: u32,
+    launch: HeadlessLaunch<'_>,
+    assets: &mut AssetManager,
+    game_mode: crate::sim::scenario_session::ScenarioGameMode,
+    accepted_native_id_prefix: Option<u32>,
+    process_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+    mod_module: Option<&[u8]>,
+    recorded_tiberium: Option<TiberiumFlags>,
+    smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
+) -> Result<HeadlessScenario, HeadlessLoadError> {
     let (slot_launch, campaign, manifest, campaign_speed, logical_map) = match launch {
         HeadlessLaunch::Mission { .. } => (None, None, None, None, None),
         HeadlessLaunch::Slots(launch) => (
@@ -961,15 +1006,6 @@ fn load_with_inputs(
             logical_map,
         } => (None, Some(launch.start), manifest, game_speed, logical_map),
     };
-    let loaded_map =
-        crate::map::source::load_map_by_name_or_path_with_assets(retail_dir, map_file_name, assets)
-            .map_err(|error| match manifest {
-                Some(stage) => HeadlessLoadError::Manifest(stage.map_error(
-                    format!("cannot decode '{}': {error}", stage.map),
-                    "Set Map to a valid authored scenario",
-                )),
-                None => HeadlessLoadError::Runtime(format!("load map {map_file_name}: {error}")),
-            })?;
     let source = loaded_map.source;
     // A loose mission may be given as a relative or absolute path. Its
     // optional INI is a game filename in the selected provider either way.

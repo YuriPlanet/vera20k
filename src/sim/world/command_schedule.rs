@@ -2015,6 +2015,16 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
                 .command_applied(self.sim, record, applied);
             return;
         }
+        // No player's order: a CnCNet recording's chat message only draws.
+        if self.rules.draws_for_recorded_chat()
+            && let Some(record) = entry.record()
+            && record.opcode() == crate::sim::command::RECORDED_CHAT_DRAWS_OPCODE
+        {
+            for _ in 0..record.payload()[0].min(4) {
+                self.sim.scenario_rng.next_u32();
+            }
+            return;
+        }
         if let Some(record) = entry.record()
             && record.opcode() == crate::sim::command::planning_batch::OPCODE
         {

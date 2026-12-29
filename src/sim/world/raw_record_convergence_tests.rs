@@ -615,3 +615,92 @@ fn a_move_onto_a_high_cell_word_round_trips() {
         Some(order)
     );
 }
+
+/// A CnCNet recording's chat message draws its random numbers in turn with the
+/// orders, and only a match played from a recording carries it out.
+#[test]
+fn a_recorded_chat_message_draws_its_random_numbers() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::sim::command::{CommandRecord, RECORDED_CHAT_DRAWS_OPCODE};
+    let after = |recording: Option<RecordingRules>, draws: Option<u8>| {
+        let (mut sim, mut rules, ..) = combat_scene();
+        rules.set_recording_for_test(recording);
+        let chat = draws.map(|draws| {
+            let record = CommandRecord::encode(RECORDED_CHAT_DRAWS_OPCODE, 0, 0, &[draws]);
+            CommandEnvelope::synchronized(record.unwrap(), 0)
+        });
+        checksum_frame(&mut sim, &rules, chat.as_slice());
+        sim.scenario_rng.clone()
+    };
+    let recording = Some(RecordingRules::new(CncnetClient::V9_5_3));
+    for draws in [1, 4] {
+        let mut expected = after(recording, None);
+        for _ in 0..draws {
+            expected.next_u32();
+        }
+        assert_eq!(
+            after(recording, Some(draws)).logical_state(),
+            expected.logical_state()
+        );
+    }
+    assert_eq!(
+        after(None, Some(4)).logical_state(),
+        after(None, None).logical_state()
+    );
+}
+
+/// The original flags only its own player when the match ends, so the
+/// opponent's recorded self-destruct still counts afterwards.
+#[test]
+fn a_recorded_match_flags_only_its_own_player_at_the_end() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (recording, winner_flagged) in [
+        (None, true),
+        (Some(RecordingRules::new(CncnetClient::V9_5_4)), false),
+    ] {
+        let (mut sim, mut rules, ..) = combat_scene();
+        rules.set_recording_for_test(recording);
+        let [local, enemy] = ["Local", "Enemy"].map(|name| sim.interner.get(name).unwrap());
+        sim.session.set_current_house_for_test(Some(enemy));
+        assert!(sim.flag_house_to_die(enemy));
+        for _ in 0..3 {
+            checksum_frame(&mut sim, &rules, &[]);
+        }
+        assert!(sim.houses[&enemy].is_defeated());
+        assert_eq!(sim.houses[&local].has_won(), winner_flagged);
+    }
+}
+
+/// Every planned waypoint leg of a recorded match is a recorded order.
+#[test]
+fn a_recorded_match_sends_no_plan_legs_of_its_own() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (recording, sent) in [
+        (None, true),
+        (Some(RecordingRules::new(CncnetClient::V9_5_4)), false),
+    ] {
+        let (mut sim, mut rules, actor, ..) = combat_scene();
+        rules.set_recording_for_test(recording);
+        let local = sim.interner.get("Local").unwrap();
+        let order = Command::Move {
+            entity_id: actor,
+            target_rx: 14,
+            target_ry: 10,
+        };
+        let mut leg = encode_megamission_record(
+            &sim.substrate.entities,
+            &sim.session,
+            &sim.houses,
+            local,
+            &order,
+        )
+        .unwrap();
+        leg.payload_mut()[crate::sim::command::MEGAMISSION_PLANNING_OFFSET] = 2;
+        sim.planning.add_pending_leg_for_test(leg);
+        checksum_frame(&mut sim, &rules, &[]);
+        assert_eq!(sim.pending_commands.iter().count() == 1, sent);
+    }
+}

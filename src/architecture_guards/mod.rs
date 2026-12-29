@@ -733,7 +733,7 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/command_schedule.rs", 2),
                 ("sim/world/fog_objects.rs", 1),
                 ("sim/world/gap_generator.rs", 1),
-                ("sim/world/house_defeat.rs", 8),
+                ("sim/world/house_defeat.rs", 9),
                 ("sim/world/house_sight.rs", 3),
                 ("sim/world/jumpjet_cruise.rs", 1),
                 ("sim/world/lifecycle/discovery.rs", 5),

@@ -1171,6 +1171,9 @@ impl Simulation {
     ) -> Result<FrameTailResult, FrameAdvanceError> {
         // MainTick55DD9B -> PlanMgr637550 publishes Logic-generated plan
         // events before Queue_AI's CRC and network exchange, even if it waits.
+        if inputs.rules.plan_legs_are_recorded() {
+            self.planning.drop_pending_legs();
+        }
         publish_planning_commands(
             &self.session,
             &mut self.pending_commands,
@@ -1376,6 +1379,9 @@ impl Simulation {
         // MainTick55DE45 -> PlanMgr637550 publishes command-generated plans
         // after Queue_AI, using any TIMING change it just applied. Native
         // publishes before checking the terminal flags55DE4F..55DE71 too.
+        if inputs.rules.plan_legs_are_recorded() {
+            self.planning.drop_pending_legs();
+        }
         publish_planning_commands(
             &self.session,
             &mut self.pending_commands,
