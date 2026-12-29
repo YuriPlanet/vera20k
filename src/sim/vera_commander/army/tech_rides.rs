@@ -120,10 +120,11 @@ pub(crate) fn request_shuttle(
     situation: &mut super::super::production::Situation,
 ) -> bool {
     use crate::sim::ai_unit_choice::UnitChoiceKind;
+    // Production also counts a recruit still leaving the barracks. Actual
+    // boarding checks docking separately once the factory releases it.
     let waiting = view.own.iter().find(|u| {
         u.kind == Kind::Engineer
             && !u.in_team
-            && !u.docked
             && !insertion::reserved(state, u.id)
             && !state.boarding.contains_key(&u.id)
             && !state.hut_trips.contains_key(&u.id)
@@ -144,14 +145,12 @@ pub(crate) fn request_shuttle(
         return false;
     };
     let carries = |id| accepts(sim, rules, id, passenger);
-    if view.own.iter().any(|u| {
-        u.kind == Kind::Transport
-            && !u.in_team
-            && profiles.get(u.type_id).is_some_and(crosses)
-            && carries(u.type_id)
-    }) {
-        let on_order = super::super::engineer_orders(sim, view.owner, profiles)
-            .any(|id| id == passenger);
+    let shuttle = |u: &&Own| u.kind == Kind::Transport && !u.in_team
+        && profiles.get(u.type_id).is_some_and(crosses);
+    if view.own.iter().filter(shuttle).any(|u| carries(u.type_id)) {
+        let on_order = super::super::engineer_orders(sim, view.owner, profiles).any(|id| {
+            view.own.iter().filter(shuttle).any(|u| accepts(sim, rules, u.type_id, id))
+        });
         situation.wants_engineer |= waiting.is_none() && !on_order;
         return false;
     }

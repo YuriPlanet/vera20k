@@ -827,7 +827,7 @@ fn gunships_and_flying_infantry_share_one_recruitment_bonus() {
 fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
     let (rules, mut sim, owner) = arena_with(
         12000,
-        "[InfantryTypes]\n1=MECH\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+        "[InfantryTypes]\n1=MECH\n2=ALT\n[ALT]\nEngineer=yes\nSize=1\nStrength=90\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[MECH]\nEngineer=yes\nSize=2\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
          [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=FREIGHT\n[FREIGHT]\nStrength=300\nCost=500\nSpeed=7\nPassengers=4\nSizeLimit=3\nNaval=yes\nMovementZone=Amphibious\nOwner=Russians\nTechLevel=1\nPrerequisite=GAYARD\n\
          [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
          [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
@@ -837,7 +837,12 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
     }
     let profiles = Profiles::new(sim.interner(), &rules);
     let request = |sim: &Simulation| {
-        let view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        let mut view = View::read(sim, &rules, &profiles, owner, false, false).unwrap();
+        for unit in &mut view.own {
+            if unit.kind == Kind::Engineer {
+                unit.docked = true;
+            }
+        }
         let factories = Factories::of(&view, &profiles, &rules, sim);
         let roster = PlayerBuildRoster::of(sim, &rules, owner);
         let mut situation = Situation {
@@ -884,7 +889,10 @@ fn an_engineer_shuttle_must_accept_its_passenger_before_purchase() {
         after.infantry.first(),
         Some(&index(&rules, ObjectCategory::Infantry, "MECH"))
     );
-    let passenger = sim.interner().get("MECH").unwrap();
+    let mut emerging = sim.clone();
+    emerging.spawn_object("MECH", "Russians", 6, 9, 0, &rules).unwrap();
+    assert!(!request(&emerging).0.wants_engineer);
+    let passenger = sim.interner().get("ALT").unwrap();
     assert!(sim.production_mut_for_test().factories_mut().test_enqueue_kernel(
         owner, crate::sim::production::ProductionCategory::Infantry, passenger, 1, 500
     ));
