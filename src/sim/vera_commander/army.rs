@@ -1455,9 +1455,6 @@ pub(crate) fn think_keeping(
     if tuning.next_gen {
         lift::release(sim,rules,view,profiles,state,orders);
         charge_defenses(sim, view, profiles, state, orders);
-        if state.mode != Mode::Retreat {
-            intercept::local(sim, rules, view, profiles, state, orders, &mut resting);
-        }
     }
     if tuning.deploy_infantry {
         deploy_infantry(sim, view, profiles, tuning, state, orders, log);
@@ -2278,6 +2275,15 @@ pub(crate) fn think_keeping(
     let air_guard = post_air_guard(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
+
+    // Assign spare responders only after base defense and allied relief.
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        let spare: Vec<_> = walkers.iter().copied()
+            .filter(|u| !air_guard.contains(&u.id) && !defenders.iter().any(|d| d.id == u.id))
+            .collect();
+        let sent = intercept::local(sim, rules, view, profiles, state, orders, &spare);
+        defenders.extend(sent);
+    }
 
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.

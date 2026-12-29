@@ -1808,15 +1808,18 @@ fn two_escorts_share_one_formation_move() {
 fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     let mut f = Field::new();
     let id = f.sim.spawn_object("RIFLE", "Russians", 11, 10, 0, &f.rules).unwrap();
-    let mut v = huts_view(900, vec![f.tank(1)], vec![]);
+    let tank = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
+    let miner = f.sim.spawn_object("MINER", "Russians", 13, 10, 0, &f.rules).unwrap();
+    let other = f.sim.spawn_object("MINER", "Russians", 21, 10, 0, &f.rules).unwrap();
+    let mut v = huts_view(900, vec![f.tank(tank)], vec![]);
     v.enemies = vec![f.key("Russians")];
     v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
     let decide = |v: &View, held: bool| {
         let mut s = ArmyState::default();
         let mut o = Orders::new(v.owner, 900, 900);
-        if held { o.hold(1); }
-        intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &mut BTreeSet::new());
-        s.orders.get(&1).map(|x| (x.kind, x.target))
+        if held { o.hold(tank); }
+        intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &[&v.own[0]]);
+        s.orders.get(&tank).map(|x| (x.kind, x.target))
     };
     assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
     assert_eq!(decide(&v, true), None);
@@ -1825,9 +1828,9 @@ fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
     v.seen[0].invulnerable = false;
     v.seen.push(f.enemy(1000, "TOWER", (14, 10), 500));
     assert_eq!(decide(&v, false), None);
-    v.seen = vec![f.enemy(2000, "MINER", (13, 10), 700)];
-    assert_eq!(decide(&v, false), Some((ATTACK, 2000)));
-    v.seen[0].cell = (21, 10);
+    v.seen = vec![f.enemy(miner, "MINER", (13, 10), 700)];
+    assert_eq!(decide(&v, false), Some((ATTACK, miner)));
+    v.seen[0] = f.enemy(other, "MINER", (21, 10), 700);
     assert_eq!(decide(&v, false), None);
     v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });
     assert_eq!(decide(&v, false), Some((ATTACK_MOVE, cell_key((21,10)))));

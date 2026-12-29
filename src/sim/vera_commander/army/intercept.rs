@@ -1,29 +1,15 @@
 //! Short local engagements for free line vehicles. No strategic chase.
 use super::*;
-use crate::sim::movement::bump_crush::{CrushCapability, CrushTarget, can_crush};
 
-fn crush(sim: &Simulation, rules: &RuleSet, view: &View, tank: &Own, enemy: &Seen) -> bool {
+fn crush(sim: &Simulation, rules: &RuleSet, tank: &Own, enemy: &Seen) -> bool {
     let Some(hull) = sim.interner().object_type(tank.type_id, rules) else {
         return false;
     };
-    let Some(unit) = sim.entities().get(enemy.id) else {
+    let Some(unit) = sim.entities().get(tank.id) else {
         return false;
     };
-    let Some(ty) = sim.interner().object_type(unit.type_ref(), rules) else {
-        return false;
-    };
-    can_crush(
-        CrushCapability::new(hull.crusher, hull.omni_crusher),
-        CrushTarget {
-            category: unit.category(),
-            crushable: ty.crushable,
-            deploy_crush_immune: unit.native_crush_immunity() != 0,
-            omni_crush_resistant: ty.omni_crush_resistant,
-            iron_curtained: enemy.invulnerable,
-            owner: unit.owner(),
-        },
-        |owner| !view.enemies.contains(&owner),
-    )
+    crate::sim::combat::veterancy::is_crusher(unit.veterancy.rank_kind(), hull)
+        && sim.object_crushable_by_unit(tank.id, enemy.id, rules)
 }
 
 fn covered(view: &View, profiles: &Profiles, hull: &Profile, enemy: &Seen) -> bool {
@@ -35,27 +21,42 @@ fn covered(view: &View, profiles: &Profiles, hull: &Profile, enemy: &Seen) -> bo
         let threatens = |p: &Profile| {
             p.ground_range > 0 && p.rate_vs(hull) > 0 && d <= (p.ground_range.min(32) + 1).pow(2)
         };
-        profiles.get(guard.type_id).is_some_and(|p| {
-            (guard.kind != Kind::Infantry && threatens(p))
-                || (p.occupy_fire && !guard.cargo.is_empty() && d <= 8 * 8)
-        }) || guard
+        let Some(p) = profiles.get(guard.type_id) else {
+            return false;
+        };
+        let gun = guard
             .cargo
-            .iter()
-            .any(|&id| profiles.get(id).is_some_and(threatens))
+            .first()
+            .filter(|_| p.gunner)
+            .and_then(|&id| profiles.part(Part::Gunner(guard.type_id, id)))
+            .unwrap_or(p);
+        threatens(gun)
+            || guard
+                .cargo
+                .iter()
+                .filter(|_| p.occupy_fire || p.open_topped)
+                .any(|&id| {
+                    profiles
+                        .part(Part::Rider(guard.type_id, id))
+                        .is_some_and(threatens)
+                })
     })
 }
 
-pub(super) fn local(
+pub(super) fn local<'a>(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
     orders: &mut Orders<'_>,
-    resting: &mut BTreeSet<u64>,
-) {
-    let mut tanks = view
-        .army()
+    spare: &[&'a Own],
+) -> Vec<&'a Own> {
+    let mut sent = Vec::new();
+    let mut patrols = 0;
+    let mut tanks = spare
+        .iter()
+        .copied()
         .filter_map(|unit| {
             let p = profiles.get(unit.type_id)?;
             (unit.kind == Kind::Vehicle
@@ -70,23 +71,31 @@ pub(super) fn local(
                 && !unit.airborne
                 && !unit.deployed
                 && unit.hp > p.hp / 2
-                && !resting.contains(&unit.id)
                 && !orders.held(unit.id)
                 && oil_post::available(view, state, unit))
             .then_some((unit, p))
         })
         .collect::<Vec<_>>();
     if tanks.is_empty() {
-        return;
+        return sent;
     }
-    let intruders = view.nearby(tanks.iter().map(|(u, _)| (u.cell, 13)), |e| {
-        e.hp > 0 && !e.invulnerable && matches!(e.kind, Kind::Harvester | Kind::Infantry)
+    let intruders = view.nearby(tanks.iter().map(|(u, _)| (u.cell, 30)), |e| {
+        e.hp > 0
+            && !e.invulnerable
+            && (e.kind == Kind::Harvester
+                || sim
+                    .entities()
+                    .get(e.id)
+                    .is_some_and(|unit| unit.category().is_infantry()))
     });
     for enemy in intruders {
         let Some(target) = profiles.get(enemy.type_id) else {
             continue;
         };
-        let foot = enemy.kind == Kind::Infantry;
+        let foot = enemy.kind != Kind::Harvester;
+        if !foot && patrols >= 2 {
+            continue;
+        }
         let home = !foot
             && view.own.iter().any(|b| {
                 b.kind.building()
@@ -96,7 +105,7 @@ pub(super) fn local(
                         .is_some_and(|p| p.construction_yard || p.refinery || p.is_weapons_factory)
             });
         tanks.sort_by_key(|(u, _)| (distance_sq(u.cell, enemy.cell), u.id));
-        let mut remaining = if home { 2 } else { 1 };
+        let mut remaining = if home { 2 - patrols } else { 1 };
         for &(tank, hull) in &tanks {
             let d = distance_sq(tank.cell, enemy.cell);
             if orders.held(tank.id)
@@ -105,7 +114,7 @@ pub(super) fn local(
                 || d > (if foot {
                     3
                 } else if home {
-                    13
+                    30
                 } else {
                     hull.ground_range
                 })
@@ -114,17 +123,16 @@ pub(super) fn local(
             {
                 continue;
             }
-            let close = d <= hull.ground_range.pow(2);
+
             if foot {
-                if !hull.crusher
-                    || !crush(sim, rules, view, tank, enemy)
-                    || covered(view, profiles, hull, enemy)
-                {
+                if !crush(sim, rules, tank, enemy) || covered(view, profiles, hull, enemy) {
                     continue;
                 }
                 orders.move_to_exact(state, tank, enemy.cell);
             } else {
-                if hull.rate_vs(target) <= 0
+                let close = tactics::can_fire_now(sim, rules, tank.id, enemy.id);
+                if (!close && (!home || d <= hull.ground_range.pow(2)))
+                    || hull.rate_vs(target) <= 0
                     || hull.vs_ground[target.armor] <= 0
                     || (!close && covered(view, profiles, hull, enemy))
                     || matches!(tank.mission, Some(MissionType::Attack))
@@ -149,7 +157,10 @@ pub(super) fn local(
                             || (o.kind == ATTACK_MOVE && o.target == cell_key(enemy.cell))))
             }) {
                 orders.hold(tank.id);
-                resting.insert(tank.id);
+                sent.push(tank);
+                if !foot {
+                    patrols += 1;
+                }
                 remaining -= 1;
                 if remaining == 0 {
                     break;
@@ -157,4 +168,5 @@ pub(super) fn local(
             }
         }
     }
+    sent
 }
