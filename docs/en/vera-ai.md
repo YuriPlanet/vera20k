@@ -280,23 +280,30 @@ In a LAN game, turns between command frames run at the next one.
   house can pay for them. Historical profiles keep early expansion disabled.
   VERA AI
   (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
-  historical commanders keep it off) puts a new refinery by the ore: at the
-  site off the ore, its middle within 20 cells across and down of the middle
-  of one of its construction yards and within 10 of one of its buildings,
-  where it may build, with the most ore within 7 cells of its middle that no
-  refinery of it already serves (ore within 6 cells of a refinery's middle);
-  the ore's worth as it lies now and each ore mine or gem drill there counted
-  as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. With `RefineriesPerField=yes`
-  as well (also on only in `vera_ai_adaptive.ini`), the commander still builds
-  one more refinery every 6000 frames past its first two (up to 4), and past
-  its first two, while such a site holds 4000 of ore that no refinery of it
-  serves, it builds one more ahead of its radar, battle lab and economy
-  multipliers, up to 6 standing. With `RefineryNeedsOre=yes` as well (also
-  on only in `vera_ai_adaptive.ini`), a refinery the clock adds past its
-  first two waits until such a site holds 1500 of ore that no refinery of it
-  serves, and ore counts for a site only where a harvester gets to it from
-  one of its construction yards, not behind a wall or a broken bridge. VERA AI (`TechSiting=yes`
+  historical commanders keep it off) looks for clear ground near ore. The
+  site must be within 20 cells on each axis of a construction yard or a
+  captured tech building that extends the base, and within 10 cells of one of
+  its buildings. A captured building on a cliff can support a refinery on
+  legal ground below it. The AI prefers the site with the most unserved ore
+  within 7 cells of its middle (ore within 6 cells of an existing refinery's
+  middle already counts as served). It uses the ore's current value and
+  counts each ore mine or gem drill as 2000. With no site worth 1500, the
+  original search places it. Yuri's slave miners deploy where they dig, as
+  before.
+
+  The normal schedule adds a refinery every 6000 frames after the first
+  two, up to four or up to five with base expansion and multiple yards.
+  With `RefineriesPerField=yes`, a new field worth at least 4000 can move
+  the next refinery ahead of radar, the battle lab and economy multipliers,
+  up to six standing refineries. With `RefineryNeedsOre=yes`, only ore in
+  harvester zones around a yard or an eligible outpost counts. A scheduled
+  refinery after the first two needs at least 1500 in unserved ore. When both
+  `NextGen=yes` and `RefineryNeedsOre=yes` are active, the commander raises
+  the minimum after the first two refineries to 4000 plus 1500 for each
+  harvester beyond one per refinery. The same minimum applies to refineries
+  requested on the regular schedule.
+
+  VERA AI (`TechSiting=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
   tech building, one that neither makes units nor defends, nor gathers, nor
   serves units (radar, battle lab, ore purifier, industrial plant, spy
