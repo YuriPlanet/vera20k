@@ -315,7 +315,7 @@ fn phobos_radiation_rules_with_art(art: &IniFile) -> RuleSet {
 [WIDEBLDG]\nStrength=5000\nArmor=none\n\n\
 [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadApplicationDelay.Building=16\nRadLevelMax=500\nRadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n\n\
 [Warheads]\n0=RadSite\n1=RadSiteToxic\n2=RadSiteBlast\n3=RadSiteZero\n\n\
-[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n\n\
+[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n12=FullBlast\n\n\
 [ToxicField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [OtherField]\nRadLevelFactor=0.1\nRadLevelMax=250\n\n\
 [VioletField]\nRadColor=255,0,255\nRadLightFactor=1.0\nRadTintFactor=1.0\n\n\
@@ -323,6 +323,7 @@ fn phobos_radiation_rules_with_art(art: &IniFile) -> RuleSet {
 [OwnerRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadHasOwner=yes\nRadHasInvoker=yes\n\n\
 [BlastRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteBlast\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
 [ZeroBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
+[FullBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=yes\n\n\
 [CountedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [UnlimitedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadBuildingDamageMaxCount=-1\nRadSiteWarhead=RadSiteToxic\n\n\
 [ZeroLife]\nRadDurationMultiple=0\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
@@ -648,8 +649,11 @@ fn a_dog_killed_by_radiation_skips_its_step_with_phobos() {
 fn only_a_lethal_direct_hit_stops_a_dog_in_overlapping_fields() {
     use DogOutcome::*;
     for split in [false, true] {
-        check_dog_radiation_step(true, split, 300, &["ZeroBlast", "ToxicField"], DiesStill);
-        check_dog_radiation_step(true, split, 300, &["ToxicField", "ZeroBlast"], DiesMoving);
+        for blast in ["ZeroBlast", "FullBlast"] {
+            check_dog_radiation_step(true, split, 300, &[blast, "ToxicField"], DiesStill);
+            check_dog_radiation_step(true, split, 300, &["ToxicField", blast], DiesMoving);
+            check_dog_radiation_step(true, split, 1, &[blast, "ToxicField"], DiesMoving);
+        }
     }
 }
 

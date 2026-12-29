@@ -406,9 +406,9 @@ fn radiation_hit(
 ///
 /// Each type's sites sort by level descending, the summed level caps at the
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
-/// RadLevelFactor` through the type's own `RadSiteWarhead`. A commit that
-/// kills the target ends the whole loop, as native's `ApplyRadiationDamage`
-/// returning false does. For a building, a positive
+/// RadLevelFactor` through the type's own `RadSiteWarhead`. Stop when the
+/// object becomes inactive. A lethal direct hit also ends a unit's pass
+/// while its death animation is still active. For a building, a positive
 /// `RadBuildingDamageMaxCount` stops one site after that many accepted hits
 /// in this pass, across all foundation cells.
 pub(crate) fn apply_radiation(
@@ -481,10 +481,8 @@ pub(crate) fn apply_radiation(
                         hit.source_house,
                         hit.warhead_id,
                     );
-                    // Phobos ends the pass on a new direct death, including
-                    // a dog retained for its animation. A blast checks only
-                    // whether the object still exists below. Keep the health
-                    // transition local to this hit when fields overlap.
+                    // Check only this hit. A later blast can kill a unit
+                    // that survived it and leave the object active.
                     let alive = !building && world.substrate.entities.is_alive(stable_id);
                     on_hit(world.commit_direct_damage_receiver(
                         rules,
