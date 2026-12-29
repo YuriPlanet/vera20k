@@ -77,10 +77,14 @@ impl Scene {
         Self { sim, grid, rules }
     }
 
-    fn spawn(&mut self, kind: &str, owner: &str, (x, y): (u16, u16)) -> u64 {
+    fn spawn(&mut self, kind: &str, owner: &str, cell: (u16, u16)) -> u64 {
+        self.spawn_facing(kind, owner, cell, 0)
+    }
+
+    fn spawn_facing(&mut self, kind: &str, owner: &str, (x, y): (u16, u16), facing: u8) -> u64 {
         let id = self
             .sim
-            .spawn_object(kind, owner, x, y, 0, &self.rules)
+            .spawn_object(kind, owner, x, y, facing, &self.rules)
             .unwrap();
         crate::sim::arena_fixture::discover(&mut self.sim, id);
         id
@@ -290,7 +294,8 @@ fn phobos_stop_halts_a_jumpjet_over_ground_behind_a_cliff() {
 fn phobos_stop_halts_a_jumpjet_in_the_next_cell() {
     for phobos in [false, true] {
         let mut scene = Scene::new(phobos);
-        let jet = scene.spawn("ROCK", "Americans", (4, 16));
+        // It faces east, the way it flies, so it has no turn left to finish.
+        let jet = scene.spawn_facing("ROCK", "Americans", (4, 16), 0x40);
         scene.move_to(jet, (28, 16));
         assert!((0..200).any(|_| {
             scene.frame();
