@@ -1776,7 +1776,7 @@ impl Simulation {
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
-            &self.substrate.entities,
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.scenario_rng,

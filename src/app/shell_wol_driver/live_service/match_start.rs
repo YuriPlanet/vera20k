@@ -35,7 +35,7 @@ use crate::util::config::GameConfig;
 use crate::util::time::Instant;
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 /// The steps of a match start that read what the setup events before them
 /// changed.
@@ -506,7 +506,7 @@ struct RelayStart {
     /// Canonical source order: name and lobby flags (bit 0 room owner).
     users: Vec<(String, u32)>,
     seed: u32,
-    address: SocketAddrV4,
+    address: SocketAddr,
     /// A spawn launch's `[Relay] GatewayUrl`; the built-in lobby uses the compiled one.
     gateway: Option<String>,
     grant: DecodedRelayGrant,

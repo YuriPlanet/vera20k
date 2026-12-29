@@ -184,8 +184,8 @@ pub struct RetailOptionsProfile {
     /// (`ThemeRuntime::set_edition_songs_only`).
     mix_edition_playlists: bool,
     /// `[VERA] DistanceSound=`: whether distance and the camera's height shape
-    /// the battle's sound ([`crate::audio::sfx::SpatialListener`]). Off by
-    /// default, so new profiles hear the original's.
+    /// the battle's sound ([`crate::audio::sfx::SpatialListener`]). On by
+    /// default; off, the battle has the original's sound.
     distance_sound: bool,
     /// `[VERA] SkipIntro=`: start straight at the main menu, without the logo
     /// movie, the splash and the first-run intro that `Init_Game` plays before
@@ -242,15 +242,9 @@ pub struct RetailOptionsProfile {
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
-    /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
-    /// pixels, the radar draws at that multiple too (`render::radar::hd`).
-    /// Off by default; presentation only.
+    /// `[VERA] HdRadar=` draws enlarged radar terrain on a finer grid
+    /// independent of the stock artwork filter. Off by default.
     hd_radar: bool,
-    /// `[VERA] SmoothSidebar=`: when the sidebar draws at a whole multiple of
-    /// its pixels, its cameos and frame pieces draw from lightly smoothed xBR
-    /// copies at that multiple (`render::sidebar_smoothing`). Off by default;
-    /// presentation only.
-    smooth_sidebar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
     /// default; presentation only.
@@ -315,6 +309,9 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
     terrain_deformation: bool,
+    /// `[VERA] CheatRpc=`: start the local JSON-RPC endpoint automatically when
+    /// an offline cheat match begins.
+    cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
@@ -579,6 +576,10 @@ pub struct RetailOptionsProfile {
     /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
     /// building when placing buildings. Client presentation only; default off.
     placement_preview: bool,
+    /// `[VERA] MultiModMode=`: combine multiple installed mods in a chosen load
+    /// order from the Mods screen without altering mod folders on disk, while
+    /// `experimental_master` holds. Default off.
+    multi_mod_mode: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
@@ -646,7 +647,7 @@ impl Default for RetailOptionsProfile {
             sidebar_columns: crate::ui::main_menu_dialogs::options::SidebarColumns::Two,
             yr_original_style: false,
             mix_edition_playlists: false,
-            distance_sound: false,
+            distance_sound: true,
             skip_intro: false,
             show_string_keys: false,
             mouse_wheel_zoom: false,
@@ -666,7 +667,6 @@ impl Default for RetailOptionsProfile {
             vera_icon: cfg!(target_os = "android"),
             graphics_api: GraphicsApi::Auto,
             hd_radar: false,
-            smooth_sidebar: false,
             smooth_online_menus: false,
             wide_main_menu: false,
             campaign_wide_layout: false,
@@ -689,6 +689,7 @@ impl Default for RetailOptionsProfile {
             unit_rebalance: false,
             dropship_loadout: false,
             retail_pathfinding: false,
+            cheat_rpc: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
             production_queue_limit: 0,
@@ -739,6 +740,7 @@ impl Default for RetailOptionsProfile {
             chat_box_top_left: ChatBoxTopLeft::default(),
             build_perimeter: true,
             placement_preview: false,
+            multi_mod_mode: false,
             upgrade_symbols: true,
             active_profile: String::new(),
             play_profiles_enabled: false,
@@ -759,7 +761,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -896,9 +898,10 @@ impl RetailOptionsProfile {
     }
 
     /// Whether distance and the camera's height shape the battle's sound
-    /// (`[VERA] DistanceSound=`); off, it is the original's.
-    pub fn distance_sound(&self) -> bool {
-        self.distance_sound
+    /// (`[VERA] DistanceSound=`); off, it is the original's. Captures, among
+    /// them replay videos, keep the original's, which retail comparisons check.
+    pub fn plays_distance_sound(&self, capture: Option<&CapturePresentation>) -> bool {
+        capture.is_none() && self.distance_sound
     }
 
     /// `OptionsClass::Set_Score_Volume` at `0x005FA4A0` stores an upper-only
@@ -1054,7 +1057,6 @@ impl RetailOptionsProfile {
                 self.graphics_api = GraphicsApi::from_ini_value(value);
             }
             self.hd_radar = vera.read_bool("HdRadar", self.hd_radar);
-            self.smooth_sidebar = vera.read_bool("SmoothSidebar", self.smooth_sidebar);
             self.smooth_online_menus =
                 vera.read_bool("SmoothOnlineMenus", self.smooth_online_menus);
             self.wide_main_menu = vera.read_bool("WideMainMenu", self.wide_main_menu);
@@ -1087,6 +1089,7 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
@@ -1168,6 +1171,7 @@ impl RetailOptionsProfile {
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
+            self.multi_mod_mode = vera.read_bool("MultiModMode", self.multi_mod_mode);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1419,10 +1423,6 @@ impl RetailOptionsProfile {
                 ("Phobos", self.phobos.ini_value().to_string()),
                 ("HdRadar", format_bool(self.hd_radar).to_string()),
                 (
-                    "SmoothSidebar",
-                    format_bool(self.smooth_sidebar).to_string(),
-                ),
-                (
                     "SmoothOnlineMenus",
                     format_bool(self.smooth_online_menus).to_string(),
                 ),
@@ -1535,6 +1535,10 @@ impl RetailOptionsProfile {
                     format_bool(self.placement_preview).to_string(),
                 ),
                 (
+                    "MultiModMode",
+                    format_bool(self.multi_mod_mode).to_string(),
+                ),
+                (
                     "UpgradeSymbols",
                     format_bool(self.upgrade_symbols).to_string(),
                 ),
@@ -1579,6 +1583,7 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
                 (
@@ -1629,9 +1634,8 @@ impl RetailOptionsProfile {
         let output =
             crate::util::ini_writer::set_ini_byte_values(&output, NETWORK_SECTION, &network);
         let output = apply_formatted_section(&output, VERA_SECTION, &formatted.vera);
-        // Keys earlier builds wrote: a windowed launch now always opens
-        // centred, at gamemd's startup size, and only shell captures select
-        // the offline WOL test service.
+        // Remove settings retired by earlier builds and the former sidebar
+        // switch. Enlarged bars now smooth automatically during play.
         crate::util::ini_writer::remove_ini_keys(
             &output,
             VERA_SECTION,
@@ -1639,6 +1643,7 @@ impl RetailOptionsProfile {
                 "MenuLevel",
                 "RA2Look",
                 "SmoothLighting",
+                "SmoothSidebar",
                 "SoundDefaultsApplied",
                 "SkipStartupLogo",
                 "WindowX",
@@ -1985,6 +1990,9 @@ impl RetailOptionsProfile {
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
     }
+    pub fn cheat_rpc_default(&self) -> bool {
+        self.skirmish_cheats() && self.cheat_rpc
+    }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
     }
@@ -2219,6 +2227,16 @@ impl RetailOptionsProfile {
         self.experimental_master && self.placement_preview
     }
 
+    pub fn multi_mod_mode(&self) -> bool {
+        self.multi_mod_mode
+    }
+
+    /// Whether experimental Multi-Mod Mode is active while its master switch
+    /// and its own tick are both on.
+    pub fn effective_multi_mod_mode(&self) -> bool {
+        self.experimental_master && self.multi_mod_mode
+    }
+
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
@@ -2293,12 +2311,6 @@ impl RetailOptionsProfile {
         capture.map_or(self.hd_radar, |capture| capture.hd_radar)
     }
 
-    /// Whether VERA's smooth sidebar draws (`[VERA] SmoothSidebar=`); a
-    /// capture takes its profile's choice.
-    pub fn draws_smooth_sidebar(&self, capture: Option<&CapturePresentation>) -> bool {
-        capture.map_or(self.smooth_sidebar, |capture| capture.smooth_sidebar)
-    }
-
     /// The Sidebar size the match frame uses; a capture takes its own,
     /// Normal unless its profile says.
     pub fn sidebar_size(&self, capture: Option<&CapturePresentation>) -> SidebarSize {
@@ -2357,7 +2369,6 @@ macro_rules! stored_box {
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
             C::VeraIcon => $($borrow)+ $profile.vera_icon,
             C::HdRadar => $($borrow)+ $profile.hd_radar,
-            C::SmoothSidebar => $($borrow)+ $profile.smooth_sidebar,
             C::SmoothOnlineMenus => $($borrow)+ $profile.smooth_online_menus,
             C::WideMainMenu => $($borrow)+ $profile.wide_main_menu,
             C::VSync => $($borrow)+ $profile.vsync,
@@ -2386,6 +2397,7 @@ macro_rules! stored_box {
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
             C::ChatBox => $($borrow)+ $profile.chat_box,
             C::PlacementPreview => $($borrow)+ $profile.placement_preview,
+            C::MultiModMode => $($borrow)+ $profile.multi_mod_mode,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -3146,7 +3158,11 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert_eq!(load.retained_profile.sidebar, SidebarSize::Large);
         assert!(!load.retained_profile.yr_original_style);
         assert!(!load.retained_profile.mix_edition_playlists);
-        assert!(!load.retained_profile.distance_sound);
+        // Distance shapes the sound until the player turns it off, and never
+        // in a capture.
+        let capture = CapturePresentation::default();
+        assert!(load.retained_profile.plays_distance_sound(None));
+        assert!(!load.retained_profile.plays_distance_sound(Some(&capture)));
         assert!(!load.retained_profile.skip_intro);
         assert!(load.retained_profile.shift_queue);
         assert!(load.retained_profile.solo_skirmish);
@@ -3174,7 +3190,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             skip_intro: true,
             show_string_keys: true,
             mix_edition_playlists: true,
-            distance_sound: true,
+            distance_sound: false,
             shift_queue: true,
             shift_queue_count: 7,
             solo_skirmish: true,
@@ -3185,7 +3201,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .unwrap();
         assert!(
             output.contains(
-                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nDistanceSound=yes\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
+                "[VERA]\r\nFullScreen=yes\r\nZoom=150\r\nOriginalShape=yes\r\nSidebar=200\r\nSidebarColumns=4\r\nYROriginalStyle=yes\r\nMixEditionPlaylists=yes\r\nDistanceSound=no\r\nSkipIntro=yes\r\nShiftQueue=yes\r\nShiftQueueCount=7\r\nSoloSkirmish=yes\r\n"
             ),
             "{output}"
         );
@@ -3200,7 +3216,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         );
         assert!(reread.retained_profile.yr_original_style);
         assert!(reread.retained_profile.mix_edition_playlists);
-        assert!(reread.retained_profile.distance_sound);
+        assert!(!reread.retained_profile.plays_distance_sound(None));
         assert!(reread.retained_profile.skip_intro);
         assert!(reread.retained_profile.show_string_keys);
         assert!(reread.retained_profile.shift_queue);
@@ -3220,6 +3236,23 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
     }
 
     #[test]
+    fn cheat_rpc_requires_opt_in_and_preserves_other_profile_settings() {
+        let startup = RetailStartupOptions::default();
+        for input in ["", "SkirmishCheats=yes", "CheatRpc=yes"] {
+            let settings = format!("[VERA]\n{input}\n");
+            assert!(!load_snapshot(&startup, settings.as_bytes()).retained_profile.cheat_rpc_default());
+        }
+        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nMultiModMode=yes\nDistanceSound=no\n";
+        let profile = load_snapshot(&startup, settings).retained_profile;
+        assert!(profile.cheat_rpc_default());
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.cheat_rpc_default());
+        assert!(loaded.multi_mod_mode());
+        assert!(!loaded.plays_distance_sound(None));
+    }
+
+    #[test]
     fn credits_digit_grouping_defaults_off_and_round_trips() {
         let startup = RetailStartupOptions::default();
         assert!(!load_snapshot(&startup, b"").retained_profile.group_credits_digits());
@@ -3229,25 +3262,26 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
     }
 
-    /// A windowed launch opens centred, so the window keys earlier builds
-    /// wrote are dropped at the next save.
+    /// Window centring and sidebar filtering are automatic. Drop both
+    /// sets of obsolete keys on the next save.
     #[test]
     fn saved_window_keys_retire() {
         let startup = RetailStartupOptions::default();
         let output = RetailOptionsProfile::default().transform_settings(
             b"[VERA]\nWindowX=5\nWindowY=6\nWindowWidth=1280\nWindowHeight=720\n\
-              WindowMaximized=yes\n",
+              WindowMaximized=yes\nSmoothSidebar=no\n",
         );
         let ini = IniFile::from_bytes(&output).unwrap();
         let vera = ini.section(VERA_SECTION).unwrap();
         assert!(!vera.keys().any(|key| key.starts_with("Window")));
+        assert!(
+            !vera
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("SmoothSidebar"))
+        );
         let unset = load_snapshot(&startup, &output).retained_profile;
-        // The lock starts off, its icon is the red star, the radar is native
-        // and the sidebar and online menus sharp, and map previews are VERA's
-        // own, and the main menu 4:3 and wide Skirmish's map large; all
-        // eight round-trip.
         assert!(!unset.lock_cursor && !unset.vera_icon);
-        assert!(!unset.hd_radar && !unset.smooth_sidebar && unset.hd_map_previews);
+        assert!(!unset.hd_radar && unset.hd_map_previews);
         assert!(!unset.smooth_online_menus && !unset.wide_main_menu);
         assert!(!unset.skirmish_panel_map);
         assert_eq!(unset.graphics_api, GraphicsApi::Auto);
@@ -3256,7 +3290,6 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             vera_icon: true,
             graphics_api: GraphicsApi::DirectX12,
             hd_radar: true,
-            smooth_sidebar: true,
             smooth_online_menus: true,
             wide_main_menu: true,
             skirmish_panel_map: true,
@@ -3266,7 +3299,7 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         .transform_settings(b"");
         let changed = load_snapshot(&startup, &changed).retained_profile;
         assert!(changed.lock_cursor && changed.vera_icon);
-        assert!(changed.hd_radar && changed.smooth_sidebar && !changed.hd_map_previews);
+        assert!(changed.hd_radar && !changed.hd_map_previews);
         assert!(changed.smooth_online_menus && changed.wide_main_menu);
         assert!(changed.skirmish_panel_map);
         assert_eq!(changed.graphics_api, GraphicsApi::DirectX12);
@@ -4437,6 +4470,30 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
             let reloaded = read(&profile.transform_settings(b""));
             assert_eq!(reloaded.placement_preview(), on);
+        }
+    }
+
+    #[test]
+    fn multi_mod_mode_requires_experimental_master_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let mut profile = RetailOptionsProfile::default();
+        assert!(!profile.multi_mod_mode());
+        assert!(!profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::MultiModMode, true);
+        assert!(profile.multi_mod_mode());
+        assert!(!profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
+        assert!(profile.effective_multi_mod_mode());
+        profile.tick_box(LauncherCheckboxId::MultiModMode, false);
+        assert!(!profile.effective_multi_mod_mode());
+
+        assert!(!read(b"").multi_mod_mode());
+        for on in [false, true] {
+            let mut profile = read(b"");
+            profile.tick_box(LauncherCheckboxId::MultiModMode, on);
+            let reloaded = read(&profile.transform_settings(b""));
+            assert_eq!(reloaded.multi_mod_mode(), on);
         }
     }
 }

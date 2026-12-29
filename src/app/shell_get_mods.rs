@@ -10,7 +10,6 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{ShellLayout, get_mods_layout};
 use crate::app::input::state::MatchInputState;
-use crate::app::mod_library::Standing;
 use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -56,7 +55,8 @@ pub fn picked<'a>(mods: &'a Mods, dialogs: &DialogController) -> Option<&'a Libr
 /// Whether Download has something to do for the mod picked.
 pub fn can_download(mods: &Mods, dialogs: &DialogController) -> bool {
     let installed = mods.page().unwrap_or_default();
-    picked(mods, dialogs).is_some_and(|offered| Standing::of(offered, installed).can_download())
+    picked(mods, dialogs)
+        .is_some_and(|offered| mods.library().standing(offered, installed).can_download())
 }
 
 fn first_row(mods: &Mods) -> Option<usize> {
@@ -98,6 +98,10 @@ pub fn poll_get_mods(
 pub fn refresh_get_mods_page(game_config: Option<&GameConfig>, mods: &mut Mods) {
     if mods.library().is_open() {
         mods.set_page(Some(installed_mods(game_config)));
+        if let Some(config) = game_config {
+            mods.library_mut()
+                .refresh_modules(config.paths.settings_dir());
+        }
     }
 }
 

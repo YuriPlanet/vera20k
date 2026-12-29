@@ -507,13 +507,20 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
         terrain.cells().to_vec(),
         vec![TubeFact::explicit((15, 15), (u16::MAX, 2), 0, vec![0])],
     ));
-    let e = sim.substrate.entities.get_mut(id).unwrap();
-    e.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(0),
-        0,
-        DriveCoord::cell(7, 8, 999),
-    )));
-    e.locomotor = None;
+    {
+        let e = sim.substrate.entities.get_mut(id).unwrap();
+        e.locomotor = None;
+    }
+    sim.substrate
+        .entities
+        .set_low_bridge_tube_state(
+            id,
+            Some(LowBridgeTubeMovementState::for_test(
+                TubeId(0),
+                0,
+                DriveCoord::cell(7, 8, 999),
+            )),
+        );
     let coord = foot_navigation_coordinate(
         &sim.substrate.entities,
         sim.map.resolved_terrain.as_ref(),

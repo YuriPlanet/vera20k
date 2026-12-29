@@ -344,7 +344,11 @@ and formation destinations keep their own assignments.
 from the current map. Tracked and wheeled drivers prefer to line up on
 the approach. A diagonal merge at the ramp costs less than changing lanes
 on the deck. A driver expects moving traffic ahead to clear its lane.
-A stationary obstacle can still force a lane change. The driver follows
+A stationary obstacle can still force a lane change. A friendly vehicle or
+soldier parked in the lane costs more than changing lanes and back, as long
+as some lane is clear in that row and the next. The driver usually passes
+it instead of waiting for it to move. With opposing traffic it can still
+wait when only the outer lane against the flow is free. The driver follows
 the same tracks and pays the same turning time as on other moves.
 
 On deck a vehicle can keep its current directions through a brief

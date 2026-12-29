@@ -94,7 +94,9 @@ use super::combat_targeting::AttackerSnapshot;
 #[cfg(test)]
 use super::combat_weapon::get_weapon;
 use super::combat_weapon::{
-    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts, controlled_transport_house,
+    AttackerFacts, SelectedWeapon, TargetFacts, attacker_facts,
+    attacker_facts_with_gattling_stage,
+    controlled_transport_house,
     current_weapon, fixed_weapon_index_with_slots, get_weapon_against, is_ally_by_object, is_armed,
     is_occupied, occupied_reach_cells_upgraded, passive_scan_class_bits,
     primary_warhead_spares_medium_and_wood, resolve_selected_weapon, resolve_weapon_index_against,
@@ -450,7 +452,12 @@ pub(crate) fn calculate_threat_score_prepared(
         rules,
         scorer.scorer,
         pair.scorer_type,
-        &attacker_facts(scorer.scorer, scorer.scorer_mission, pair.scorer_type),
+        &attacker_facts_with_gattling_stage(
+            scorer.scorer,
+            scorer.scorer_mission,
+            pair.scorer_type,
+            entities.gattling(scorer.scorer.stable_id()).stage(),
+        ),
         Some(&candidate_as_target),
         entities,
         interner,
@@ -546,7 +553,12 @@ fn threat_score(
             rules,
             candidate,
             candidate_type,
-            &attacker_facts(candidate, candidate_mission, candidate_type),
+            &attacker_facts_with_gattling_stage(
+                candidate,
+                candidate_mission,
+                candidate_type,
+                entities.gattling(candidate.stable_id()).stage(),
+            ),
             Some(&scorer_as_target),
             entities,
             interner,
@@ -1814,7 +1826,12 @@ pub(crate) fn greatest_threat(
     let scanner_mission = entities.mission_at(scanner_slot);
     let scanner_coords = object_get_coords(scanner, scanner_status.on_bridge(), terrain);
     let scan_coord = scan_coord.unwrap_or([scanner_coords.x, scanner_coords.y, scanner_coords.z]);
-    let facts = attacker_facts(scanner, scanner_mission, attacker_obj);
+    let facts = attacker_facts_with_gattling_stage(
+        scanner,
+        scanner_mission,
+        attacker_obj,
+        entities.gattling_at(scanner_slot).stage(),
+    );
     let standing = ScannerStanding::resolve(fire_world, attacker);
     // Resolve slots 0 and 1 once for this scanner so healer check, mask
     // override, fixed-weapon check, web-duration check, armed check, and

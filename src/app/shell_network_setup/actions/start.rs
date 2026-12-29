@@ -430,6 +430,10 @@ pub(super) fn request_start(
         .ok_or_else(|| anyhow::anyhow!("selected scenario is unavailable"))?;
     let preparation = multiplayer_shell_runtime.prepare_network_mode_start(&launch, map)?;
     session.apply_network_ai_preparation(preparation.declared_count, preparation.opponents)?;
+    let picked = session
+        .network_setup()
+        .expect("mode callback retains setup")
+        .clone();
     // VERA's room with Teams set gives each player still on a Random start
     // one by team before the assignment's farthest free start would.
     super::super::teams::team_starts(
@@ -453,6 +457,8 @@ pub(super) fn request_start(
     let resolved = multiplayer_shell_runtime.resolve_network_assignments(&launch, &banned)?;
     session.accept_network_assignments(resolved)?;
     if is_wol {
+        // An online start can still fail with its room open.
+        session.keep_start_draw(picked);
         // C2: slot names 77DB90 before options 5E32D0(1,1).
         queue(protocol, NetworkSetupRequest::PublishRoster);
         queue(protocol, NetworkSetupRequest::PublishOptions);

@@ -378,14 +378,17 @@ fn entry_active_tube_excludes_drive_slope_process_for_the_whole_turn() {
     entity.set_owner_for_test(sim.intern("Americans"));
     entity.set_type_ref_for_test(sim.intern("DRIVE"));
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    entity.set_low_bridge_tube_state(Some(
-        crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
-            crate::map::tube_facts::TubeId(0),
-            0,
-            DriveCoord::cell(0, 0, 0),
-        ),
-    ));
     sim.substrate.entities.insert(entity);
+    sim.substrate.entities.set_low_bridge_tube_state(
+        1,
+        Some(
+            crate::sim::movement::tube_movement::LowBridgeTubeMovementState::for_test(
+                crate::map::tube_facts::TubeId(0),
+                0,
+                DriveCoord::cell(0, 0, 0),
+            ),
+        ),
+    );
 
     drive_ship_slope_process_tick(&mut sim, &terrain, 30);
     assert_eq!(

@@ -387,17 +387,6 @@ impl App {
                 &mut state.saved_games,
                 &mut state.audio.sfx_player,
             ),
-            crate::app::shell_mods::poll_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-            ),
             #[cfg(any(
                 windows,
                 target_os = "macos",

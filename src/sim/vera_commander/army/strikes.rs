@@ -1062,6 +1062,41 @@ pub(super) fn lead_navy(
     buildings: &[(u64, (u16, u16), InternedId)],
     log: &mut Vec<String>,
 ) {
+    if !tuning.next_gen {
+        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, naval, buildings, log);
+        return;
+    }
+    // Only combine firepower and issue movement orders within one sea.
+    let mut fleets = std::collections::BTreeMap::new();
+    for &ship in naval {
+        if let Some(reach) = reach_at(sim, MovementZone::Water, ship.cell) {
+            fleets.entry(reach.component()).or_insert_with(Vec::new).push(ship);
+        }
+    }
+    let previous = state.naval_target;
+    let mut selected = None;
+    for fleet in fleets.values() {
+        state.naval_target = previous;
+        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, fleet, buildings, log);
+        selected = selected.or(state.naval_target);
+    }
+    state.naval_target = selected;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lead_component(
+    sim: &Simulation,
+    _rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    naval: &[&Own],
+    buildings: &[(u64, (u16, u16), InternedId)],
+    log: &mut Vec<String>,
+) {
     if naval.is_empty() {
         return;
     }

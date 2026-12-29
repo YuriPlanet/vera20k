@@ -5,7 +5,7 @@
 //! (0x00629F20). Expected values come from instruction reading.
 
 use super::TargetKind;
-use super::combat_weapon::{attacker_facts, select_weapon_against};
+use super::combat_weapon::{attacker_facts_with_gattling_stage, select_weapon_against};
 use super::world_receiver::{ReceiverRun, commit_projectiles};
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
@@ -270,7 +270,12 @@ fn a_web_gun_is_chosen_only_against_a_man_it_can_web() {
             &rules,
             firer,
             object,
-            &attacker_facts(firer, firer_hot.mission(), object),
+            &attacker_facts_with_gattling_stage(
+                firer,
+                firer_hot.mission(),
+                object,
+                sim.substrate.entities.gattling(spider).stage(),
+            ),
             Some(&TargetKind::Entity(target)),
             &sim.substrate.entities,
             &sim.terrain_objects,

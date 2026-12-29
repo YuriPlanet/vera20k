@@ -155,6 +155,15 @@ fn skirmish_scenario_records_in(
     if !crate::util::ra2_launch::enabled() {
         append_loose_yro_records(&mut records, ra2_dir, assets, csf)?;
     }
+    let stock_yr = assets.mod_dir().is_none()
+        && assets.ini_roots().is_stock()
+        && !crate::util::ra2_launch::enabled();
+    if stock_yr
+        && let Some(dir) = maps_dir
+        && let Err(error) = crate::map::installed::install_ice_crossings(dir, assets)
+    {
+        log::warn!("Could not prepare Arctic Circle - Ice Crossings: {error}");
+    }
     append_loose_map_records(
         &mut records,
         &game_folders_in(ra2_dir, assets.mod_dir()),
@@ -164,25 +173,18 @@ fn skirmish_scenario_records_in(
 
     // The stock YR catalog also looks up its release maps by name. The loose
     // scan above already handles files installed in the player's Maps folder.
-    if assets.mod_dir().is_none()
-        && assets.ini_roots().is_stock()
-        && !crate::util::ra2_launch::enabled()
-    {
-        // A fresh profile contains Arctic Circle before the first scan. If it
-        // is the only loose row, keep it for the release-map pass so the
-        // game-folder fallback still lists maps from uncatalogued installs.
-        let mut installed_arctic = match records.as_slice() {
-            [row]
-                if row
-                    .file_name
-                    .eq_ignore_ascii_case(crate::map::installed::ARCTIC_MAP)
-                    && matches!(row.source, SkirmishScenarioSource::LooseMap(_)) =>
-            {
-                records.pop()
-            }
-            _ => None,
-        };
-        if records.is_empty() {
+    if stock_yr {
+        use crate::map::installed::{ARCTIC_MAP, ICE_CROSSINGS};
+        // Either or both editable maps may already be in a fresh profile.
+        // They must not displace the fallback for an uncatalogued install.
+        let mut installed = Vec::new();
+        if records.iter().all(|row| {
+            matches!(row.source, SkirmishScenarioSource::LooseMap(_))
+                && [ARCTIC_MAP, ICE_CROSSINGS]
+                    .iter()
+                    .any(|name| row.file_name.eq_ignore_ascii_case(name))
+        }) {
+            installed = std::mem::take(&mut records);
             // Keep the normal shell fallback for installs without a PKT/YRO
             // catalog, before Ice Lake makes this list nonempty.
             records.extend(
@@ -192,21 +194,27 @@ fn skirmish_scenario_records_in(
                     .map(|(index, map)| SkirmishScenarioRecord::from_map_menu_entry(index, map)),
             );
         }
-        for name in [
-            crate::map::source::ICE_LAKE,
-            crate::map::installed::ARCTIC_MAP,
-        ] {
-            if records
+        for name in [crate::map::source::ICE_LAKE, ARCTIC_MAP, ICE_CROSSINGS] {
+            let listed = records
                 .iter()
-                .any(|record| record.file_name.eq_ignore_ascii_case(name))
+                .position(|record| record.file_name.eq_ignore_ascii_case(name));
+            if let Some(index) = installed
+                .iter()
+                .position(|row| row.file_name.eq_ignore_ascii_case(name))
             {
+                let mut row = installed.swap_remove(index);
+                // A game-folder YRM also appears in the fallback. Keep its
+                // position, but use the full header for mode and size filters.
+                if let Some(ordinal) = listed {
+                    row.source_ordinal = ordinal;
+                    records[ordinal] = row;
+                } else {
+                    row.source_ordinal = records.len();
+                    records.push(row);
+                }
                 continue;
             }
-            if let Some(mut row) =
-                installed_arctic.take_if(|row| row.file_name.eq_ignore_ascii_case(name))
-            {
-                row.source_ordinal = records.len();
-                records.push(row);
+            if listed.is_some() {
                 continue;
             }
             let Ok(loaded) =
@@ -756,6 +764,152 @@ mod tests {
     use super::*;
     use crate::map::preview::{PreviewSourceBounds, PreviewStartPoint};
     use crate::map::source::test_support::TestDirectory;
+
+    #[test]
+    fn both_installed_crossings_keep_the_uncatalogued_game_folder_fallback() {
+        use crate::map::installed::{ARCTIC_MAP, ICE_CROSSINGS};
+        let game = TestDirectory::new("ice-fallback-game");
+        let maps = TestDirectory::new("ice-fallback-maps");
+        let header = b"[Basic]\nName=Test map\nGameMode=standard\n[Map]\nSize=0,0,16,16\n";
+        game.write("LocalArena.map", header);
+        maps.write(ARCTIC_MAP, header);
+        maps.write(ICE_CROSSINGS, header);
+        let mut assets = AssetManager::from_loose_root_for_test(game.path());
+        let rows = skirmish_scenario_records_in(game.path(), &mut assets, None, Some(maps.path()))
+            .unwrap();
+        for expected in [
+            "LocalArena.map",
+            ARCTIC_MAP,
+            ICE_CROSSINGS,
+            crate::map::source::ICE_LAKE,
+        ] {
+            assert_eq!(
+                rows.iter().filter(|row| row.file_name == expected).count(),
+                1,
+                "{expected}"
+            );
+        }
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(i, row)| row.source_ordinal == i)
+        );
+    }
+
+    #[test]
+    fn uncatalogued_game_folder_crossings_keeps_its_own_filters() {
+        use crate::map::installed::ICE_CROSSINGS;
+        let game = TestDirectory::new("ice-override-game");
+        let maps = TestDirectory::new("ice-override-maps");
+        let profile = b"[Basic]\nName=Profile\nGameMode=standard\n[Map]\nSize=0,0,16,16\n";
+        maps.write(ICE_CROSSINGS, profile);
+        game.write("LocalArena.map", profile);
+        game.write(
+            ICE_CROSSINGS,
+            b"[Basic]\nName=Override\nGameMode=freeforall\nMinPlayers=3\nMaxPlayers=6\n\
+              [Map]\nSize=0,0,72,48\n",
+        );
+        let mut assets = AssetManager::from_loose_root_for_test(game.path());
+        let rows = skirmish_scenario_records_in(game.path(), &mut assets, None, Some(maps.path()))
+            .unwrap();
+        let mut matches = rows.iter().filter(|row| row.file_name == ICE_CROSSINGS);
+        let row = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert_eq!(row.display_name, "Override");
+        assert_eq!(row.game_modes, ["freeforall"]);
+        assert_eq!(row.dimensions, Some([72, 48]));
+        assert_eq!((row.min_players, row.max_players), (Some(3), Some(6)));
+        assert!(rows.iter().any(|row| row.file_name == "LocalArena.map"));
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(i, row)| row.source_ordinal == i)
+        );
+    }
+
+    #[test]
+    fn ice_crossings_uses_the_local_arctic_circle_with_eight_starts_and_no_practice_units() {
+        use crate::map::installed::ICE_CROSSINGS;
+        use crate::map::map_file::MapFile;
+        use crate::map::skirmish_scenarios::is_valid_map;
+
+        let Some((root, mut assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
+            return;
+        };
+        assets.register_neutral_archives().unwrap();
+        let maps = TestDirectory::new("arctic-crossings");
+        let rows =
+            skirmish_scenario_records_in(&root, &mut assets, None, Some(maps.path())).unwrap();
+        let mut matches = rows
+            .iter()
+            .filter(|row| row.file_name.eq_ignore_ascii_case(ICE_CROSSINGS));
+        let row = matches.next().expect("stock YR Ice Crossings map");
+        assert!(matches.next().is_none());
+        assert_eq!(row.display_name, "[8] Arctic Circle - Ice Crossings");
+        assert_eq!(row.player_capacity, 8);
+        assert_eq!(row.max_players, Some(8));
+        assert_eq!(row.multiplayer_start_waypoints.len(), 8);
+        let modes = crate::skirmish_modes::stock_skirmish_modes();
+        let battle = crate::skirmish_modes::default_skirmish_mode(&modes).unwrap();
+        assert!(is_valid_map(row, battle, false));
+        let file = maps.path().join(&row.file_name);
+        let map = crate::map::source::load_map_by_name_or_path_with_assets(
+            &root,
+            file.to_str().unwrap(),
+            &assets,
+        )
+        .unwrap()
+        .map;
+        let original = MapFile::from_bytes(assets.get_ref("XMP22S8.MAP").unwrap()).unwrap();
+        assert_eq!(map.cells.len(), original.cells.len());
+        assert_eq!(
+            map.cells.iter().filter(|c| c.legacy_ice_byte == 1).count(),
+            2535
+        );
+        assert!(map.ini.section_or_empty("Map").read_bool("VeraIce", false));
+        assert!(
+            map.ini
+                .section_or_empty("General")
+                .read_bool("VeraIceRisk", false)
+        );
+        assert_eq!(
+            map.ini
+                .section_or_empty("AudioVisual")
+                .read_int("VeraThinIceFrames", 0),
+            625
+        );
+        let preview = crate::map::preview::decode_preview_image_from_ini;
+        assert_ne!(
+            preview(&map.ini).unwrap().unwrap().rgba,
+            preview(&original.ini).unwrap().unwrap().rgba
+        );
+        for section in original.ini.differing_sections(&map.ini) {
+            assert!(
+                matches!(
+                    section.as_str(),
+                    "Basic"
+                        | "Map"
+                        | "PreviewPack"
+                        | "IsoMapPack5"
+                        | "General"
+                        | "AudioVisual"
+                        | "MTNK"
+                        | "HTNK"
+                        | "APOC"
+                ),
+                "unexpected change in [{section}]"
+            );
+        }
+        let second = TestDirectory::new("arctic-crossings-repeat");
+        crate::map::installed::install_ice_crossings(second.path(), &assets).unwrap();
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            std::fs::read(second.path().join(ICE_CROSSINGS)).unwrap()
+        );
+        std::fs::remove_file(&file).unwrap();
+        crate::map::installed::install_ice_crossings(maps.path(), &assets).unwrap();
+        assert!(!file.exists());
+    }
 
     #[test]
     fn nested_maps_keep_relative_names_and_respect_game_folder_precedence() {

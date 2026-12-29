@@ -730,8 +730,9 @@ fn should_bridge(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let actor = entities.get(id);
-    if actor.is_some_and(|a| a.category().is_foot() && a.active_tube().is_some()) {
+    if actor.is_some_and(|a| a.category().is_foot()) && in_tube {
         return false;
     }
     let navigation = navigation_target_coordinate(

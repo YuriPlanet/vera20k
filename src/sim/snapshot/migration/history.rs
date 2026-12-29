@@ -1342,6 +1342,15 @@ const HISTORY: &[Writer] = &[
         after: &[0xC301_EB3F],
         adds: &[Fields("ArmyState", &["pending_sales"])],
     },
+    // Older saves have no stacked Multi-Mod rules.wasm layers or layer claims.
+    Writer {
+        layout: 0xEC49_47C1,
+        after: &[0x9AD2_E705],
+        adds: &[
+            Variant("ModuleSource", "ModLayer"),
+            Fields("HouseClaim", &["by_mod_layer"]),
+        ],
+    },
     // Older commanders start without pending allied drops and preparation for teleportation.
     Writer {
         layout: 0xB2B5_22EB,
@@ -1350,6 +1359,12 @@ const HISTORY: &[Writer] = &[
             Fields("ArmyState", &["pair_wait", "warp_plan"]),
             Fields("TeamReport", &["drop_request"]),
         ],
+    },
+    // Merge allied teleport plans with stacked rules modules.
+    Writer {
+        layout: 0xCA03_380F,
+        after: &[0xEC49_47C1, 0xB2B5_22EB],
+        adds: &[],
     },
 ];
 

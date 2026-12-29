@@ -4,7 +4,7 @@
 
 use super::NetworkMapAdmission;
 use super::validate_network_rows;
-use crate::skirmish_launch::SkirmishLaunchSession;
+use crate::skirmish_launch::{SkirmishLaunchSession, SkirmishLocalSlot};
 use std::sync::Arc;
 
 use super::{
@@ -12,6 +12,50 @@ use super::{
     NetworkSession, ParticipantAdmission, PauseEventLimiters, SessionMode, WolStartTerms,
     admit_network_start_roster,
 };
+
+/// A host's setup before and after its start drew the Random picks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StartDraw {
+    picked: SkirmishLaunchSession,
+    drawn: SkirmishLaunchSession,
+}
+
+impl StartDraw {
+    /// Each player and computer still in `launch` gets back what it had
+    /// picked before the draw.
+    fn undo(&self, launch: &mut SkirmishLaunchSession) {
+        for (picked, drawn) in self.picked.humans.iter().zip(&self.drawn.humans) {
+            let mut humans = launch.humans.iter_mut();
+            if let Some(human) = humans.find(|human| human.name == drawn.name) {
+                undo_draw(&mut human.slot, &picked.slot, &drawn.slot);
+            }
+        }
+        for (picked, drawn) in self.picked.opponents.iter().zip(&self.drawn.opponents) {
+            let mut opponents = launch.opponents.iter_mut();
+            if let Some(ai) = opponents.find(|ai| ai.raw_slot_index == drawn.raw_slot_index) {
+                let mut choices = ai.choices();
+                undo_draw(&mut choices, &picked.choices(), &drawn.choices());
+                ai.set_choices(choices);
+            }
+        }
+    }
+}
+
+/// Puts back what a seat had picked where it still shows what was drawn: a
+/// player can pick again while the host's countdown runs.
+fn undo_draw(slot: &mut SkirmishLocalSlot, picked: &SkirmishLocalSlot, drawn: &SkirmishLocalSlot) {
+    if (slot.country, slot.country_random) == (drawn.country, drawn.country_random) {
+        slot.country = picked.country;
+        slot.country_random = picked.country_random;
+    }
+    if (slot.color_index, slot.color_random) == (drawn.color_index, drawn.color_random) {
+        slot.color_index = picked.color_index;
+        slot.color_random = picked.color_random;
+    }
+    if slot.start_position == drawn.start_position {
+        slot.start_position = picked.start_position;
+    }
+}
 
 impl MatchSession {
     /// Host-local assignment completion or a received resolved start. Source
@@ -57,6 +101,19 @@ impl MatchSession {
         resolved.use_live_house_rows();
         *current = resolved;
         Ok(())
+    }
+
+    /// VERA: the host's setup before its start drew the Random picks, kept
+    /// beside what the setup now holds in case the start fails
+    /// ([`Self::undo_wol_start`]).
+    pub fn keep_start_draw(&mut self, picked: SkirmishLaunchSession) {
+        if let Some(NetworkPhase::Setup {
+            launch, start_draw, ..
+        }) = self.network.as_mut().map(|network| &mut network.phase)
+        {
+            let drawn = launch.clone();
+            *start_draw = Some(Box::new(StartDraw { picked, drawn }));
+        }
     }
 
     pub fn set_network_player_ready(
@@ -261,6 +318,37 @@ impl MatchSession {
         if let Some(network) = self.network.as_mut() {
             network.wol_start = terms;
         }
+    }
+
+    /// VERA: a WOL start failed before its match began and its room stays
+    /// open, so what that start fixed goes: its terms, its timing, the
+    /// players' relay addresses and, on the host, what it drew for their
+    /// Random picks. An address follows a player's place in the start's
+    /// order, which changes once somebody leaves, and the next start could
+    /// not give a stale one to anyone else. Returns whether a pick is Random
+    /// again, which the room has to hear from its host.
+    pub fn undo_wol_start(&mut self) -> bool {
+        let Some(network) = self.network.as_mut() else {
+            return false;
+        };
+        let NetworkPhase::Setup {
+            launch, start_draw, ..
+        } = &mut network.phase
+        else {
+            return false;
+        };
+        network.wol_start = WolStartTerms::default();
+        network.max_ahead_frames = None;
+        network.endpoints.clear();
+        // A campaign start draws nothing: what is kept then is from a start
+        // aborted before the room changed to its mode.
+        let draw = start_draw.take();
+        let Some(draw) = draw.filter(|draw| draw.drawn.mode == launch.mode) else {
+            return false;
+        };
+        let before = launch.clone();
+        draw.undo(launch);
+        *launch != before
     }
 
     /// The WOL start terms: the setup's, then the frozen start's.

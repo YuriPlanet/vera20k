@@ -125,7 +125,7 @@ fn retail_gattling_updates_its_loop_position_before_guard_releases_it() {
         started,
         "the stock cannon starts its report through its real Attack visit"
     );
-    assert!(sim.entities().get(cannon).unwrap().gattling().report_latch());
+    assert!(sim.entities().gattling(cannon).report_latch());
     assert!(sim.apply_command(
         "Americans",
         &Command::Stop { entity_id: cannon },
@@ -269,14 +269,18 @@ fn prepare(sim: &mut Simulation, id: u64, input: &Value) {
         dispatch_timer: MissionDispatchTimer::from_raw(FRAME as i32, 0),
     });
     entity.mission_leaf.set_building_ready_latch(0);
-    *entity.gattling_mut() = GattlingState::from_fields(
-        int("stage", 0) as i32,
-        int("value", 0) as i32,
-        int("latch", 0) == 1,
-    );
     if state["veterancy"].as_f64().unwrap_or(0.0) >= 2.0 {
         entity.veterancy.set_rank_for_test(RANK_ELITE_U16);
     }
+    // The column is store-owned: set it once the hot-slot borrow ends.
+    sim.test_parts_mut().substrate.entities.set_gattling(
+        id,
+        GattlingState::from_fields(
+            int("stage", 0) as i32,
+            int("value", 0) as i32,
+            int("latch", 0) == 1,
+        ),
+    );
     sim.test_parts_mut().substrate
         .entities
         .last_fire_frame_mut_for_test(id)
@@ -382,20 +386,20 @@ fn with_draws(sim: &mut Simulation, row: &Value, call: impl FnOnce(&mut Simulati
 fn assert_gattling(sim: &Simulation, rules: &RuleSet, id: u64, row: &Value, stage_before: i32) {
     let name = &row["input"]["name"];
     let native = &row["gattling"];
-    let entity = sim.test_parts().substrate.entities.get(id).unwrap();
-    let stage = entity.gattling().stage();
+    let state = *sim.test_parts().substrate.entities.gattling(id);
+    let stage = state.stage();
     assert_eq!(
         i64::from(stage),
         native["stage"].as_i64().unwrap(),
         "{name} stage"
     );
     assert_eq!(
-        i64::from(entity.gattling().value()),
+        i64::from(state.value()),
         native["value"].as_i64().unwrap(),
         "{name} value"
     );
     assert_eq!(
-        entity.gattling().report_latch(),
+        state.report_latch(),
         native["latch"] == 1,
         "{name} latch"
     );
@@ -444,13 +448,7 @@ fn gattling_attack_matches_the_original() {
         if input["target"] == true {
             aim_at(&mut sim, building, target);
         }
-        let stage_before = sim
-            .test_parts().substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .gattling()
-            .stage();
+        let stage_before = sim.test_parts().substrate.entities.gattling(building).stage();
         let events = row["events"].as_array().unwrap();
         let (returns, fire_calls) = with_building_fire_stub(None, || {
             with_draws(&mut sim, row, |sim| {
@@ -633,13 +631,7 @@ fn gattling_guard_matches_the_original() {
         // An unseeded oracle row draws from the fixture's state, whose first
         // draw is 1 like seed 1's.
         *sim.test_parts_mut().scenario_rng = SimRng::new(input["seed"].as_u64().unwrap_or(1));
-        let stage_before = sim
-            .test_parts().substrate
-            .entities
-            .get(building)
-            .unwrap()
-            .gattling()
-            .stage();
+        let stage_before = sim.test_parts().substrate.entities.gattling(building).stage();
         // The whole handler, as the dispatch runs it: its notes apply
         // before the Rate tail.
         let returns = with_draws(&mut sim, row, |sim| {
@@ -724,7 +716,7 @@ fn gattling_idle_decay_matches_the_original() {
             .last_fire_frame_mut_for_test(building)
             .unwrap()
             .set_for_test(i64::from(FRAME) - since);
-        let (entity, mut hot) = sim
+        let (_entity, mut hot) = sim
             .test_parts_mut()
             .substrate
             .entities
@@ -739,7 +731,7 @@ fn gattling_idle_decay_matches_the_original() {
         }
         let dead = row["ended"].as_u64().unwrap() == 0x0044_0573;
         assert_eq!(dead, input["dead"] == true, "{name}");
-        let stage_before = entity.gattling().stage();
+        let stage_before = sim.test_parts().substrate.entities.gattling(building).stage();
         with_draws(&mut sim, row, |sim| {
             { let __tp = sim.test_parts_owners_mut(); gattling_idle(
                 &*__tp.interner,
@@ -751,6 +743,39 @@ fn gattling_idle_decay_matches_the_original() {
             0
         });
         assert_gattling(&sim, &rules, building, row, stage_before);
+    }
+}
+
+#[test]
+fn gattling_negative_rate_down_charges_an_idle_cannon_from_zero() {
+    let rules = rules(36, -5, true);
+    let (mut sim, building, _) = fixture(&rules, "GAT", (8, 5));
+    prepare(&mut sim, building, &serde_json::json!({"mission": "guard"}));
+    assert!(!sim.entities().gattling_is_stored(building));
+
+    // The original starts charging on the first frame past the idle delay.
+    for (since, charge, animation) in [(41, 0, 0), (42, 5, 1)] {
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .last_fire_frame_mut_for_test(building)
+            .unwrap()
+            .set_for_test(i64::from(FRAME) - since);
+        let parts = sim.test_parts_owners_mut();
+        gattling_idle(
+            parts.interner,
+            parts.session,
+            parts.substrate,
+            building,
+            &rules,
+        );
+        let entities = sim.entities();
+        assert_eq!(entities.gattling(building).value(), charge);
+        assert_eq!(
+            entities.turret_anim_frame(building).unwrap().frame(),
+            animation
+        );
+        assert_eq!(entities.gattling_is_stored(building), charge > 0);
     }
 }
 
@@ -1027,12 +1052,13 @@ fn retail_dustbowl_gattling_cannon_spins_up_and_winds_down() {
     let owner = gattling_sound_owner(cannon);
     let state = |scenario: &crate::headless_scenario::HeadlessScenario| {
         let entities = scenario.sim().entities();
-        let (entity, hot) = entities.get_with_hot(cannon).unwrap();
+        let (_entity, hot) = entities.get_with_hot(cannon).unwrap();
+        let state = *entities.gattling(cannon);
         (
             hot.mission().current().known(),
             hot.attack_target().target().is_some(),
-            entity.gattling().stage(),
-            entity.gattling().value(),
+            state.stage(),
+            state.value(),
         )
     };
     let loops = |output: &crate::sim::world::SimFrameOutput, rules: &RuleSet| {

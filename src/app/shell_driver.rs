@@ -1580,19 +1580,26 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
-            Purpose::ModFiles(which) => super::shell_mods::answer_mod_files(
-                &state.platform.window,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend.main_menu,
-                &mut state.frontend.mods,
-                &mut state.dialogs,
-                &state.process_assets,
-                &state.strings,
-                &state.settings,
-                which,
-                yes,
-            ),
+            Purpose::MultiModRestart(folders) => {
+                if super::shell_mods::answer_multi_mod_restart(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.chrome,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    &mut state.exit,
+                    folders,
+                    yes,
+                ) {
+                    ShellExitThen::ConfirmQuit.run(state);
+                }
+            }
             #[cfg(target_os = "android")]
             Purpose::ModNotice => state.platform.window.request_redraw(),
             #[cfg(target_os = "android")]
@@ -1630,6 +1637,39 @@ impl App {
                 &dir,
                 yes,
             ),
+            // Android asks for the new mod's name first.
+            #[cfg(target_os = "android")]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                crate::util::mod_actions::clear_picked();
+                super::shell_mods::open_name_dialog(
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    crate::app::mods::NameDialog::New,
+                );
+                state.platform.window.request_redraw();
+            }
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            Purpose::ModImport(dialog) if super::shell_mod_import::is_make_own(&dialog, answer) => {
+                let on_mods_page = crate::app::input::precedence::route_page(
+                    &state.frontend,
+                    &state.saved_games,
+                    &state.movies,
+                ) == ScreenPage::Mods;
+                super::shell_mods::make_new_mod(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.frontend.mods,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.strings,
+                    &state.settings,
+                    on_mods_page,
+                    &crate::i18n::tr("VERA:ModNewFolder"),
+                );
+            }
             #[cfg(any(
                 windows,
                 target_os = "macos",
@@ -1655,27 +1695,31 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => match answer {
-                0 => super::shell_mod_import::open_add_mod(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                ),
-                2 => super::shell_mod_import::open_append_import(
-                    &state.platform.window,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.main_menu,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.settings,
-                    folder,
-                ),
-                _ => {}
+            Purpose::ModAddChoice(folder) => {
+                if !state.settings.effective_multi_mod_mode() {
+                    match answer {
+                        0 => super::shell_mod_import::open_add_mod(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                        ),
+                        2 => super::shell_mod_import::open_append_import(
+                            &state.platform.window,
+                            &state.renderer,
+                            &mut state.shell_art,
+                            &mut state.frontend.main_menu,
+                            &mut state.dialogs,
+                            &state.process_assets,
+                            &state.settings,
+                            folder,
+                        ),
+                        _ => {}
+                    }
+                }
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {
@@ -2973,7 +3017,6 @@ impl App {
             &state.strings,
             &mut state.audio.sfx_player,
             &state.settings,
-            page == ScreenPage::Mods,
             down,
         ) {
             Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,

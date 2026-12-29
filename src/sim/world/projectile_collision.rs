@@ -929,6 +929,69 @@ mod tests {
         }
     }
 
+    /// A shell asks a cell for its building (`0x0047C520`) and its nearest
+    /// object (`0x0047C3D0`) through one list, so a wreck or body that
+    /// something stands before is found by neither.
+    #[test]
+    fn a_shell_meets_only_casualties_still_linked_in_their_cell() {
+        let (casualty, tank) = (1, 2);
+        for category in [EntityCategory::Structure, EntityCategory::Infantry] {
+            for (ahead, dead) in [(false, false), (false, true), (true, false), (true, true)] {
+                let mut sim = Simulation::new();
+                install_common_raw_terrain(&mut sim, 4, 4, 0, None);
+                insert_entity(&mut sim, casualty, category);
+                let position = &mut sim.substrate.entities.get_mut(casualty).unwrap().position;
+                position.set_sub_x_for_test(SimFixed::from_num(8));
+                position.set_sub_y_for_test(SimFixed::from_num(8));
+                insert_entity(&mut sim, tank, EntityCategory::Unit);
+                let mut list = |id, category| {
+                    let order = CellListInsertion::from_category(category);
+                    let ground = MovementLayer::Ground;
+                    sim.substrate.occupancy.add(2, 3, id, ground, None, order);
+                };
+                list(casualty, category);
+                if ahead {
+                    list(tank, EntityCategory::Unit);
+                }
+                if dead {
+                    sim.substrate
+                        .entities
+                        .health_mut_for_test(casualty)
+                        .unwrap()
+                        .set_for_test(0);
+                    let rules = RuleSet::empty_for_test();
+                    sim.notify_pointer_expired(casualty, UninitContext::new(rules));
+                }
+                let collision = world(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                );
+                let cell = collision.cell(ProjectileCoord::new(2 * 256 + 128, 3 * 256 + 128, 0));
+                let found = if category.is_structure() {
+                    collision.building(&cell)
+                } else {
+                    collision
+                        .nearest(&cell)
+                        .map(|(id, _)| id)
+                        .filter(|&id| id == casualty)
+                };
+                let linked = !(ahead && dead);
+                assert_eq!(
+                    found,
+                    linked.then_some(casualty),
+                    "{category:?} ahead={ahead} dead={dead}"
+                );
+            }
+        }
+    }
+
     fn coord(row: &Value, key: &str, default: [i32; 3]) -> ProjectileCoord {
         let values = row
             .get(key)

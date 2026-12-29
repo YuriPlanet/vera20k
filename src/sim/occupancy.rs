@@ -1079,6 +1079,17 @@ impl CellOccupancy {
     }
 }
 
+/// The next pointer (`ObjectClass+0x30`) a casualty keeps after
+/// [`OccupancyGrid::bypass_expired`] took it out of its cell's list.
+#[derive(Debug, Clone, Copy)]
+struct ExpiredLink {
+    id: u64,
+    is_building: bool,
+    cell: (u16, u16),
+    layer: MovementLayer,
+    next: Option<u64>,
+}
+
 /// Persistent per-cell occupancy index, owned by `ObjectSubstrate`.
 ///
 /// These are actual ordered memberships, not a projection of current position or
@@ -1117,6 +1128,10 @@ pub struct OccupancyGrid {
     /// True when any `CellOccupant` may have `slot == None`.
     #[serde(skip)]
     has_unresolved_slots: bool,
+    /// Read only by a walk already standing on the casualty when it died, so
+    /// each object pass starts with none. Never serialized or hashed.
+    #[serde(skip)]
+    expired_links: Vec<ExpiredLink>,
 }
 
 impl std::fmt::Debug for OccupancyGrid {
@@ -1316,6 +1331,7 @@ impl OccupancyGrid {
             entry_dirty: EntryCellTouchLog::everything(),
             synced_layout: None,
             has_unresolved_slots: false,
+            expired_links: Vec::new(),
         }
     }
 
@@ -1424,6 +1440,7 @@ impl OccupancyGrid {
         if slot.is_none() {
             self.has_unresolved_slots = true;
         }
+        self.expired_links.retain(|link| link.id != entity_id);
         let new_occupant = CellOccupant {
             entity_id,
             layer,
@@ -1472,6 +1489,115 @@ impl OccupancyGrid {
         if building {
             self.building_changes = self.building_changes.wrapping_add(1);
         }
+    }
+
+    /// `ObjectClass::PointerExpired` (`0x005F5257..0x005F5265`) for a dead
+    /// object: the object before it in this cell's list links past it. Nothing
+    /// rewrites the cell's own head pointer, so a casualty at the head stays
+    /// listed. Mark still owns its raw occupation bits. `terrain_ahead` says
+    /// the cell lists a Terrain object, which stands before every building.
+    /// Returns whether the casualty left the list.
+    pub fn bypass_expired(&mut self, rx: u16, ry: u16, id: u64, terrain_ahead: bool) -> bool {
+        let Some(cell) = self.cells.get(&(rx, ry)) else {
+            return false;
+        };
+        let Some(expired) = cell.iter().find(|o| o.entity_id == id).copied() else {
+            return false;
+        };
+        let layer = expired.layer;
+        let next = cell.next_on_layer(layer, id);
+        let has_predecessor = cell.first_on_layer(layer) != Some(id)
+            || (terrain_ahead && expired.is_building && layer == MovementLayer::Ground);
+        for link in &mut self.expired_links {
+            if link.next == Some(id) && link.cell == (rx, ry) && link.layer == layer {
+                link.next = next;
+            }
+        }
+        if !has_predecessor {
+            return false;
+        }
+        self.expired_links.push(ExpiredLink {
+            id,
+            is_building: expired.is_building,
+            cell: (rx, ry),
+            layer,
+            next,
+        });
+        self.remove_on_layer(rx, ry, id, layer);
+        true
+    }
+
+    pub fn clear_expired_links(&mut self) {
+        self.expired_links.clear();
+    }
+
+    /// The cell list a casualty was bypassed on, whose members its retained
+    /// next pointer still names.
+    pub fn expired_list(&self, id: u64) -> Option<((u16, u16), MovementLayer)> {
+        self.expired_links
+            .iter()
+            .find(|link| link.id == id)
+            .map(|link| (link.cell, link.layer))
+    }
+
+    fn expired_link(
+        &self,
+        rx: u16,
+        ry: u16,
+        layer: MovementLayer,
+        id: u64,
+    ) -> Option<&ExpiredLink> {
+        self.expired_links
+            .iter()
+            .find(|link| link.id == id && link.cell == (rx, ry) && link.layer == layer)
+    }
+
+    /// [`CellOccupancy::next_on_layer`] for a walk whose `current` may have
+    /// died under it: a bypassed casualty keeps its next pointer, as
+    /// RemoveContent clears only that of an object it finds (`0x0047EAE8`).
+    pub fn next_entity(&self, rx: u16, ry: u16, layer: MovementLayer, current: u64) -> Option<u64> {
+        let cell = self.get(rx, ry)?;
+        let Some(link) = self.expired_link(rx, ry, layer, current) else {
+            return cell.next_on_layer(layer, current);
+        };
+        link.next
+            .filter(|&next| cell.iter_layer(layer).any(|o| o.entity_id == next))
+    }
+
+    /// The member after `current` in [`Self::cell_objects`]' order, read as
+    /// [`Self::next_entity`] does.
+    pub fn next_member<'a, I>(
+        &'a self,
+        rx: u16,
+        ry: u16,
+        layer: MovementLayer,
+        terrain_ids: I,
+        current: CellObjectMember,
+    ) -> Option<CellObjectMember>
+    where
+        I: IntoIterator<Item = u64> + 'a,
+        I::IntoIter: 'a,
+    {
+        if let CellObjectMember::Entity(id) = current
+            && let Some(link) = self.expired_link(rx, ry, layer, id)
+        {
+            let next = self.next_entity(rx, ry, layer, id);
+            let next_is_mobile = next.is_some_and(|next| {
+                self.get(rx, ry)
+                    .is_some_and(|cell| cell.iter().any(|o| o.entity_id == next && !o.is_building))
+            });
+            if layer == MovementLayer::Ground
+                && !link.is_building
+                && !next_is_mobile
+                && let Some(terrain) = terrain_ids.into_iter().next()
+            {
+                return Some(CellObjectMember::Terrain(terrain));
+            }
+            return next.map(CellObjectMember::Entity);
+        }
+        let mut members = self.cell_objects(rx, ry, layer, terrain_ids);
+        members.find(|&member| member == current)?;
+        members.next()
     }
 
     /// Move an entity from one cell to another (layer-agnostic remove + add).
@@ -1563,7 +1689,8 @@ impl OccupancyGrid {
     /// is no `CellClass::GetBuilding` in this program.)
     /// Callers own native GameActive (`A8E9A0`) admission; this is the stored
     /// list query for an admitted active context. Health, dying and limbo are
-    /// not query predicates: Mark owns list membership and lifetime. Original
+    /// not query predicates: Mark owns list membership and lifetime, except
+    /// that a death can bypass the building ([`Self::bypass_expired`]). Original
     /// 47C520..54E is exercised by the consumed engineer_repair_admission
     /// controls in tools/spatial_oracle; inactive app/teardown lifetime is not
     /// inferred from ScenarioSession.started (a different native byte).
@@ -1660,6 +1787,7 @@ impl OccupancyGrid {
             entry_dirty: _,
             synced_layout: _,
             has_unresolved_slots: _,
+            expired_links: _,
         } = self;
         cells.sync_into(&mut mirror.cells);
         mirror.generation = *generation;
@@ -1706,6 +1834,113 @@ impl AirSlotGrid {
 #[cfg(all(test, tests_sim_world))]
 mod tests {
     use super::*;
+
+    fn ground_list(ids: &[u64], buildings: &[u64]) -> OccupancyGrid {
+        let mut grid = OccupancyGrid::new();
+        for &id in ids.iter().rev() {
+            let order = CellListInsertion::PrependNonBuilding;
+            grid.add(7, 9, id, MovementLayer::Ground, None, order);
+        }
+        for &id in buildings {
+            let order = CellListInsertion::AppendBuilding;
+            grid.add(7, 9, id, MovementLayer::Ground, None, order);
+        }
+        grid
+    }
+
+    fn listed(grid: &OccupancyGrid, layer: MovementLayer) -> Vec<u64> {
+        grid.get(7, 9)
+            .map_or_else(Vec::new, |cell| cell.snapshot_layer(layer))
+    }
+
+    /// `0x005F5257..0x005F5265` rewrites a predecessor's next pointer; the
+    /// cell's head pointer has no such writer.
+    #[test]
+    fn a_casualty_leaves_its_cell_list_only_through_a_predecessor() {
+        let ground = MovementLayer::Ground;
+        let mut grid = ground_list(&[1, 2, 3], &[]);
+        assert!(!grid.bypass_expired(7, 9, 1, false), "the head stays");
+        assert_eq!(listed(&grid, ground), [1, 2, 3]);
+        assert!(grid.bypass_expired(7, 9, 2, false));
+        assert_eq!(listed(&grid, ground), [1, 3]);
+        assert!(!grid.bypass_expired(7, 9, 2, false), "announced again");
+
+        // The broken link outlives the predecessor, and the save keeps it:
+        // the saved list is the linked one.
+        grid.remove_on_layer(7, 9, 1, ground);
+        let bytes = crate::util::save_codec::serialize(&grid).unwrap();
+        let restored: OccupancyGrid = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(listed(&restored, ground), [3]);
+
+        // A body that moves is linked again at the head, as any mover is.
+        let order = CellListInsertion::PrependNonBuilding;
+        grid.add(7, 9, 2, ground, None, order);
+        assert_eq!(listed(&grid, ground), [2, 3]);
+        assert_eq!(grid.next_entity(7, 9, ground, 2), Some(3));
+
+        // A newcomer in front of a body at the head changes nothing until
+        // the death is announced again.
+        grid.add(7, 9, 4, ground, None, order);
+        assert_eq!(listed(&grid, ground), [4, 2, 3]);
+        assert!(grid.bypass_expired(7, 9, 2, false));
+        assert_eq!(listed(&grid, ground), [4, 3]);
+    }
+
+    #[test]
+    fn the_two_cell_lists_and_the_terrain_ahead_decide_predecessors() {
+        let (ground, deck) = (MovementLayer::Ground, MovementLayer::Bridge);
+        let mut grid = ground_list(&[1], &[]);
+        let order = CellListInsertion::PrependNonBuilding;
+        grid.add(7, 9, 2, deck, None, order);
+        assert!(!grid.bypass_expired(7, 9, 2, true), "alone on the deck");
+        assert!(
+            !grid.bypass_expired(7, 9, 1, true),
+            "a mobile object is first"
+        );
+        assert_eq!(listed(&grid, ground), [1]);
+        assert_eq!(listed(&grid, deck), [2]);
+
+        let mut grid = ground_list(&[], &[5]);
+        assert!(!grid.bypass_expired(7, 9, 5, false));
+        assert_eq!(grid.first_building_on_layer(7, 9, ground), Some(5));
+        let changes = grid.building_changes();
+        assert!(grid.bypass_expired(7, 9, 5, true), "a tree is ahead");
+        assert_eq!(grid.first_building_on_layer(7, 9, ground), None);
+        assert_ne!(grid.building_changes(), changes);
+    }
+
+    /// RemoveContent clears the next pointer only of an object it finds
+    /// (`0x0047EAE8` skips `0x0047EAF0`), so a walk standing on a bypassed
+    /// casualty goes on where one standing on a removed object ends.
+    #[test]
+    fn a_walk_standing_on_a_casualty_reaches_its_successor() {
+        let ground = MovementLayer::Ground;
+        let entity = CellObjectMember::Entity;
+        let mut grid = ground_list(&[1, 2, 3, 4], &[5]);
+        assert!(grid.bypass_expired(7, 9, 2, false));
+        assert_eq!(grid.next_entity(7, 9, ground, 2), Some(3));
+        // The successor dies too: both broken links pass it.
+        assert!(grid.bypass_expired(7, 9, 3, false));
+        assert_eq!(listed(&grid, ground), [1, 4, 5]);
+        for casualty in [2, 3] {
+            grid.remove_on_layer(7, 9, casualty, ground);
+            assert_eq!(grid.next_entity(7, 9, ground, casualty), Some(4));
+        }
+        grid.remove_on_layer(7, 9, 1, ground);
+        assert_eq!(grid.next_entity(7, 9, ground, 1), None);
+
+        // Mobile objects, then terrain, then buildings.
+        assert!(!grid.bypass_expired(7, 9, 4, true));
+        let order = CellListInsertion::PrependNonBuilding;
+        grid.add(7, 9, 6, ground, None, order);
+        assert!(grid.bypass_expired(7, 9, 4, true));
+        let next = |terrain: Option<u64>| grid.next_member(7, 9, ground, terrain, entity(4));
+        assert_eq!(next(Some(8)), Some(CellObjectMember::Terrain(8)));
+        assert_eq!(next(None), Some(entity(5)));
+        assert_eq!(grid.expired_list(4), Some(((7, 9), ground)));
+        grid.clear_expired_links();
+        assert_eq!(grid.next_entity(7, 9, ground, 4), None);
+    }
 
     #[test]
     fn infantry_owner_indices_follow_selected_plane_and_functional_bits() {

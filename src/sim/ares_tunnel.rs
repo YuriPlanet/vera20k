@@ -296,15 +296,13 @@ impl Simulation {
             .map(|(entity, mission)| {
                 entity.set_archive_target(None);
                 mission.clear_ai_counter();
-                if let Some(gattling) = entity.gattling_if_stored_mut() {
-                    gattling.set_value(0);
-                    gattling.set_stage(0);
-                }
                 entity.category()
             })
         else {
             return false;
         };
+        // Value + stage, after the borrow drops (mission clear first).
+        self.substrate.entities.clear_gattling_stage_value(foot);
         if let Some(controller) = self
             .substrate
             .entities

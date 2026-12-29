@@ -1986,7 +1986,12 @@ fn full_foot_entry_inner<'a>(
                 let selected = combat_weapon::what_weapon_should_i_use(
                     live.rules,
                     obj,
-                    &combat_weapon::attacker_facts(e, *mover.mission_com, obj),
+                    &combat_weapon::attacker_facts_with_gattling_stage(
+                        e,
+                        *mover.mission_com,
+                        obj,
+                        live.entities.gattling(e.stable_id()).stage(),
+                    ),
                     Some(&combat_weapon::TargetFacts::Terrain),
                     |index| {
                         combat_weapon::get_weapon(

@@ -145,9 +145,7 @@ pub(super) fn plan<'a>(
     let mut support_strike: Option<StrikePlan<'a>> = None;
     let push = support::Push::current(view,state,profiles,tuning);
     for &(_, object, worth, sortie, profile) in options.iter().take(PLAN_TARGETS) {
-        // A unit moves: the strike is sent at it straight, as the engine
-        // follows it. A building is flown to by the way around the fire.
-        let way = if object.kind.building() {
+        let around = || {
             route::find_paced(
                 sim,
                 dangers,
@@ -159,14 +157,25 @@ pub(super) fn plan<'a>(
                 object.cell,
                 &[],
             )
+        };
+        let way = if object.kind.building() {
+            around()
         } else {
-            dangers
+            // A unit moves: the strike is sent straight at it where nothing
+            // fires on the way, else around the fire where a way is found.
+            // Each turn aims at where the unit is by then.
+            let straight = dangers
                 .lost_along(&fire, air_hp, JET_TILE_FRAMES, from, object.cell)
                 .map(|lost| Way {
                     turns: vec![object.cell],
                     lost,
                     ..Way::default()
-                })
+                });
+            if tuning.next_gen && straight.as_ref().is_some_and(|way| way.lost > 0) {
+                around().or(straight)
+            } else {
+                straight
+            }
         };
         let Some(way) = way else {
             continue;
@@ -412,7 +421,7 @@ pub(super) fn fly(
                 || view
                     .contact(target)
                     .is_some_and(|enemy| enemy.kind.building());
-            let turn = if !building || distance_sq(unit.cell, cell) <= STRIKE_NEAR * STRIKE_NEAR {
+            let turn = if (!building && !tuning.next_gen) || distance_sq(unit.cell, cell) <= STRIKE_NEAR * STRIKE_NEAR {
                 cell
             } else {
                 ways.next(sim, dangers, profiles, unit, cell)
