@@ -355,6 +355,12 @@ impl SlaveManagerPlan<'_> {
     /// keeps its node ([`SlaveManager::new`]).
     pub(crate) fn add_slave(&mut self, entities: &mut EntityStore, slave: Option<u64>) {
         if let Some(entity) = slave.and_then(|slave| entities.get_mut(slave)) {
+            // `0x006AF265` calls InfantryClass::Limbo on the slave it has just
+            // made, which has him stand (`0x0051DF49` writes Doing 0), so he
+            // can fidget in his first turn on the map.
+            if let Err(error) = entity.mission_leaf.set_infantry_doing_verified(DO_READY) {
+                log::debug!("new slave keeps his action: {error:?}");
+            }
             entity.set_slave_owner(Some(self.master));
         }
         self.slaves.push(slave);
@@ -3479,5 +3485,37 @@ mod tests {
             before,
             "the write reuses the node buffer"
         );
+    }
+
+    /// A Slave Miner's slaves are made standing (`0x006AF265`, `0x0051DF49`),
+    /// ready to fidget in their first turn; no other new soldier is.
+    #[test]
+    fn new_slaves_stand_ready() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[CABHUT]\nEnslaves=ENGINEER\nSlavesNumber=2\n",
+        );
+        let mut construct = |kind| {
+            sim.construct_object_limbo_at_height(
+                kind,
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap()
+        };
+        let ordinary = construct("ENGINEER");
+        let master = construct("CABHUT");
+        let doing = |id| {
+            let man = sim.substrate.entities.get(id).unwrap();
+            man.mission_leaf.as_infantry().unwrap().doing()
+        };
+        assert_eq!(doing(ordinary), -1);
+        let manager = sim.substrate.slave_manager(master).unwrap();
+        assert_eq!(manager.slaves().count(), 2);
+        assert!(manager.slaves().all(|slave| doing(slave) == DO_READY));
     }
 }
