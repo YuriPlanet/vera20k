@@ -455,33 +455,43 @@ fn replay(row: &Value) {
             .sim
             .session
             .set_binary_frame_for_test(u32::try_from(before["frame"].as_u64().unwrap()).unwrap());
+        let lift = {
+            let (entity, hot) = scene
+                .sim
+                .substrate
+                .entities
+                .hot_slot_mut_for_test(scene.miner)
+                .unwrap();
+            let _ = hot;
+            let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+            // Only the recipe's declared inputs are supplied between operations.
+            // No after-state is fed back into the production controller.
+            match label {
+                "reuse_move" => supply_retained(entity, &before["state"]["drives"]["drive1"]),
+                "disable_end" => {
+                    assert!(entity.locomotor.as_mut().unwrap().store_track_head(
+                        TrackFamily::Drive,
+                        nonnull_coord(&before["state"]["drives"]["drive1"]["head"]),
+                    ));
+                }
+                "swap_end_refusal" | "successful_end" => {
+                    lift.set_swap_active_for_test(byte(&before["state"]["foot"]["swap_6ad"]) != 0);
+                }
+                _ => {}
+            }
+            lift
+        };
+        scene
+            .sim
+            .substrate
+            .entities
+            .set_lift_for_test(scene.miner, lift);
         let (entity, hot) = scene
             .sim
             .substrate
             .entities
             .hot_slot_mut_for_test(scene.miner)
             .unwrap();
-        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
-        // Only the recipe's declared inputs are supplied between operations.
-        // No after-state is fed back into the production controller.
-        match label {
-            "reuse_move" => supply_retained(entity, &before["state"]["drives"]["drive1"]),
-            "disable_end" => {
-                assert!(entity.locomotor.as_mut().unwrap().store_track_head(
-                    TrackFamily::Drive,
-                    nonnull_coord(&before["state"]["drives"]["drive1"]["head"]),
-                ));
-            }
-            "swap_end_refusal" | "successful_end" => {
-                lift.set_swap_active_for_test(byte(&before["state"]["foot"]["swap_6ad"]) != 0);
-            }
-            _ => {}
-        }
-        scene
-            .sim
-            .substrate
-            .entities
-            .set_lift_for_test(scene.miner, lift);
         let saved = owned_state(entity, hot.mission(), lift);
         assert_boundary(&scene, row, before, &format!("{label}: before"));
         let rng_before = (
@@ -568,7 +578,11 @@ fn replay(row: &Value) {
                         .get_with_hot(scene.miner)
                         .unwrap();
                     assert_eq!(
-                        owned_state(entity, hot.mission()),
+                        owned_state(
+                            entity,
+                            hot.mission(),
+                            scene.sim.substrate.entities.lift(scene.miner)
+                        ),
                         saved,
                         "{label}: refused complete state"
                     );
