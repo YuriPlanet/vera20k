@@ -160,11 +160,8 @@ impl CheatPanelState {
 
     pub fn audience_waves(&mut self, tick: u64) {
         let s = &mut self.data.streamer;
-        if !s.live
+        if !s.active()
             || s.mode != Mode::Audience
-            || !s.connected
-            || s.game_paused
-            || s.paused
             || !s.opponent_ready
             || !s.audience.wave_due(tick)
         {

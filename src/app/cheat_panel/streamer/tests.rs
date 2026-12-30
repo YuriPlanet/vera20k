@@ -12,7 +12,11 @@ fn example() -> Streamer {
         rows: presets::starter_set(),
         players: vec!["Soviet".into(), "Other".into()],
         waypoints: vec![None, Some(0), Some(1)],
-        feed: Some(Feed::default()),
+        feed: Some({
+            let feed = Feed::default();
+            feed.lock().unwrap().connected = true;
+            feed
+        }),
         ..Default::default()
     }
 }
@@ -419,6 +423,14 @@ fn catalog_reused_only_for_the_current_scenario() {
     assert!(panel.needs_catalog(7));
 }
 
+fn acknowledge_start(panel: &mut CheatPanelState) {
+    {
+        let mut inbox = panel.data.streamer.feed.as_ref().unwrap().lock().unwrap();
+        inbox.drained = inbox.epoch;
+    }
+    panel.poll_streamer(false, 0, 0);
+}
+
 fn streamer_match() -> CheatPanelState {
     let mut panel = CheatPanelState::new();
     panel.set_admitted(true);
@@ -463,7 +475,15 @@ fn viewer_gifts_detection_does_not_start_interactions_and_lost_links_disarm() {
     assert!(!panel.data.streamer.live);
     panel.data.stream_button(Button::Start);
     assert!(panel.data.streamer.live);
+    assert!(!panel.data.streamer.active() && !panel.data.streamer.guide_visible());
     assert!(!feed.lock().unwrap().paused);
+    acknowledge_start(&mut panel);
+    assert!(panel.data.streamer.active() && panel.data.streamer.guide_visible());
+    panel.data.stream_button(Button::Pause);
+    panel.data.stream_button(Button::Resume);
+    assert!(!panel.data.streamer.active());
+    acknowledge_start(&mut panel);
+    assert!(panel.data.streamer.active());
     assert!(!panel.has_pending_actions());
     panel.data.stream_button(Button::Mode(Mode::Chaos));
     assert_eq!(panel.data.streamer.mode, Mode::Reinforcements);
@@ -578,6 +598,7 @@ fn viewer_gifts_audience_switching_cannot_repeat_free_units_or_redirect_earlier_
     panel.data.stream_button(Button::Mode(Mode::Audience));
     panel.refresh_gift_guide();
     panel.data.stream_button(Button::Start);
+    acknowledge_start(&mut panel);
     let now = Instant::now();
     let stream = &mut panel.data.streamer;
     let join = |seat| Event::Team {
@@ -631,6 +652,7 @@ fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_round
     panel.set_audience_match(true, |_| true);
     panel.refresh_gift_guide();
     panel.data.stream_button(Button::Start);
+    acknowledge_start(&mut panel);
     let feed = panel.data.streamer.feed.clone().unwrap();
     let now = Instant::now();
     feed.lock().unwrap().events.push_back(Event::Team {
@@ -673,6 +695,7 @@ fn viewer_gifts_announce_strikes_through_impact_without_hiding_other_gifts() {
     panel.data.stream_button(Button::Mode(Mode::Chaos));
     panel.refresh_gift_guide();
     panel.data.stream_button(Button::Start);
+    acknowledge_start(&mut panel);
     panel.poll_streamer(false, 100, 250);
     for index in [3, 4, 0, 1] {
         let s = &panel.data.streamer;

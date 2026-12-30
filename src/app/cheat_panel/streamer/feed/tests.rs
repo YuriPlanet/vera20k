@@ -70,12 +70,11 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
         // Simulate a gift buffered during the reader's sleep, immediately
         // before the press. The reader must find the new epoch empty first.
         send(&mut ws, 100);
-        inbox.epoch += 1;
-        inbox.paused = false;
+        inbox.transition(false, false);
     }
     wait_for(|| {
         let inbox = feed.lock().unwrap();
-        inbox.epoch == inbox.drained
+        inbox.accepting()
     });
     assert!(feed.lock().unwrap().events.is_empty());
     send(&mut ws, 1);
@@ -97,12 +96,11 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
         let mut inbox = feed.lock().unwrap();
         assert!(inbox.events.is_empty());
         send(&mut ws, 101);
-        inbox.epoch += 1;
-        inbox.paused = false;
+        inbox.transition(false, false);
     }
     wait_for(|| {
         let inbox = feed.lock().unwrap();
-        inbox.epoch == inbox.drained
+        inbox.accepting()
     });
     assert!(feed.lock().unwrap().events.is_empty());
     for n in 3..3 + INBOX_LIMIT + 2 {

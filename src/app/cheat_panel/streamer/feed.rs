@@ -56,9 +56,26 @@ pub(super) struct Inbox {
     pub epoch: u64,
     /// The reader last ran out of buffered messages in this epoch.
     pub drained: u64,
+    reader: Option<std::thread::Thread>,
     pub events: VecDeque<Event>,
     pub audience: bool,
     pub dropped: u32,
+}
+
+impl Inbox {
+    pub fn transition(&mut self, paused: bool, audience: bool) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.paused = paused;
+        self.audience = audience;
+        self.events.clear();
+        if let Some(reader) = &self.reader {
+            reader.unpark();
+        }
+    }
+
+    pub fn accepting(&self) -> bool {
+        self.connected && !self.closed && !self.paused && self.drained == self.epoch
+    }
 }
 
 pub(super) type Feed = Arc<Mutex<Inbox>>;
@@ -244,7 +261,12 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
     )
     .map_err(drop)?;
     socket.get_ref().set_nonblocking(true).map_err(drop)?;
-    sink.upgrade().ok_or(())?.lock().map_err(drop)?.connected = true;
+    {
+        let mailbox = sink.upgrade().ok_or(())?;
+        let mut inbox = mailbox.lock().map_err(drop)?;
+        inbox.reader = Some(std::thread::current());
+        inbox.connected = true;
+    }
     let mut decoder = Decoder::default();
     while let Some(mailbox) = sink.upgrade() {
         // Sample before the read. After Start, Resume or a rematch, discard
@@ -252,11 +274,7 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
         // epoch. No lock is held across WebSocket reads or decoding.
         let (epoch, audience, armed) = {
             let inbox = mailbox.lock().map_err(drop)?;
-            (
-                inbox.epoch,
-                inbox.audience,
-                !inbox.paused && inbox.drained == inbox.epoch,
-            )
+            (inbox.epoch, inbox.audience, inbox.accepting())
         };
         match socket.read() {
             Ok(Message::Text(text)) if armed => {
@@ -276,7 +294,7 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
             Ok(_) => {}
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 mailbox.lock().map_err(drop)?.drained = epoch;
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::park_timeout(Duration::from_millis(20));
             }
             Err(_) => break,
         }

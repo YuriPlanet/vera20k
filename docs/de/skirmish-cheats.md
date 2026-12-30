@@ -40,7 +40,8 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
    stoppen oder im Standby mit den Pfeilen durch die Seiten blättern.
    **Für Chat kopieren**
    kopiert die aktuellen Regeln mit Zielen und Wegpunkten.
-4. Klicken Sie auf **Interaktionen starten**. Frühere Geschenke zählen
+4. Klicken Sie auf **Interaktionen starten**. Warten Sie auf **Interaktionen aktiv**,
+   bevor Sie um Geschenke bitten. Frühere Geschenke zählen
    nicht. **Anleitung im Spiel** blendet die Regeln im Wechsel ein.
    Erfolgreiche Aktionen erscheinen kurz im Spiel. Unter **Aktivität**
    sehen Sie die letzten zehn Versuche einschließlich Tests und Fehlern.

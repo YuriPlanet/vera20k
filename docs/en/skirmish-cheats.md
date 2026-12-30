@@ -86,7 +86,8 @@ you used.
    **Preview guide** cycles through every rule for free. Stop it early or
    use the page arrows in standby to browse a long list. **Copy for chat**
    copies the current list, including the recipient and any waypoint.
-4. Press **Start interactions**. Earlier gifts are ignored. Successful live
+4. Press **Start interactions**. Wait for **Interactions on** before asking
+   viewers to send gifts. Earlier gifts are ignored. Successful live
    actions show briefly in the game. **Show guide in game** rotates the
    active rules above the battlefield. **Activity** keeps the last ten
    attempts, including errors and tests, in the control window.

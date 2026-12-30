@@ -214,6 +214,9 @@ pub(super) struct Streamer {
     pack: Vec<Preset>,
     pub page: Page,
     pub live: bool,
+    /// The button has been pressed, but the socket reader hasn't finished
+    /// draining the previous epoch. Don't advertise live gifts yet.
+    pub starting: bool,
     pub game_paused: bool,
     pub guide: modes::Guide,
     pub guide_dirty: bool,
@@ -267,6 +270,10 @@ pub(super) struct Notice {
 }
 
 impl Streamer {
+    pub fn active(&self) -> bool {
+        self.live && !self.starting && self.connected && !self.paused && !self.game_paused
+    }
+
     pub fn running(&self) -> bool {
         self.feed.is_some()
     }
@@ -451,10 +458,8 @@ impl Streamer {
         self.next_spawn = None;
         if let Some(feed) = &self.feed {
             let mut inbox = feed.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.paused = paused;
-            inbox.epoch = inbox.epoch.wrapping_add(1);
-            inbox.audience = self.mode == Mode::Audience;
-            inbox.events.clear();
+            inbox.transition(paused, self.mode == Mode::Audience);
+            self.starting = !paused;
         }
     }
 
@@ -509,15 +514,15 @@ impl Streamer {
             return (false, None);
         };
         let muted = !self.live || game_paused || self.paused;
-        let (connected, closed, events, dropped) = {
+        let (connected, closed, starting, events, dropped) = {
             let mut inbox = feed.lock().unwrap_or_else(|e| e.into_inner());
             if inbox.paused != muted {
-                inbox.epoch = inbox.epoch.wrapping_add(1);
-                inbox.paused = muted;
+                inbox.transition(muted, self.mode == Mode::Audience);
             }
             (
                 inbox.connected,
                 inbox.closed,
+                !muted && !inbox.accepting(),
                 std::mem::take(&mut inbox.events),
                 std::mem::take(&mut inbox.dropped),
             )
@@ -544,12 +549,16 @@ impl Streamer {
             self.retry_at = Some(now + Duration::from_secs(3));
             return (true, None);
         }
-        let mut changed = self.connected != connected || dropped > 0 || !events.is_empty();
+        let mut changed = self.connected != connected
+            || self.starting != starting
+            || dropped > 0
+            || !events.is_empty();
+        self.starting = starting;
         if connected && !self.connected && self.message == tr("VERA:StreamLost") {
             self.message.clear();
         }
         self.connected = connected;
-        if muted {
+        if muted || starting {
             changed |= !self.pending.is_empty();
             self.pending.clear();
             self.next_spawn = None;

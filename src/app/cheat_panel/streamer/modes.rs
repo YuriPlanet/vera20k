@@ -226,7 +226,7 @@ impl Streamer {
     }
 
     pub fn guide_visible(&self) -> bool {
-        self.guide.preview || (self.live && !self.paused && !self.game_paused && !self.guide.hidden)
+        self.guide.preview || (self.active() && !self.guide.hidden)
     }
 
     pub fn select_mode(&mut self, mode: Mode) {

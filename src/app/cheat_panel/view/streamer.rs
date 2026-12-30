@@ -31,7 +31,7 @@ pub fn dashboard_draws<'a>(
         RA2_YELLOW,
         false,
     );
-    let counts = if model.live {
+    let counts = if model.live && !model.starting {
         tr(if model.paused || model.game_paused {
             "VERA:StreamPaused"
         } else {
@@ -44,7 +44,7 @@ pub fn dashboard_draws<'a>(
         font,
         ui.rect(244., -76., 176., 30.),
         &counts,
-        if model.live && !model.paused && !model.game_paused {
+        if model.active() {
             LED_ON
         } else {
             pal.section_text
@@ -58,6 +58,13 @@ pub fn dashboard_draws<'a>(
         model.message.clone()
     } else if let Some(why) = model.blocked_reason() {
         why
+    } else if model.page == Page::Play && model.guide.preview {
+        format!(
+            "{}   {}/{}",
+            tr("VERA:StreamPreview"),
+            model.guide.index + 1,
+            model.guide.lines.len()
+        )
     } else if model.page == Page::Play && !model.live {
         tr("VERA:StreamReadyHint")
     } else {
@@ -788,7 +795,9 @@ fn play(
         true,
     );
     if model.live {
-        let title = if model.paused || model.game_paused {
+        let title = if model.starting {
+            tr("VERA:StreamStandby")
+        } else if model.paused || model.game_paused {
             tr("VERA:StreamPaused")
         } else if model.mode == Mode::Audience {
             model.audience.score()
@@ -797,13 +806,13 @@ fn play(
         };
         view.fill(
             ui.rect(0., 342., 420., 32.),
-            if model.paused { BANNER_BG } else { LED_ON_BG },
+            if model.active() { LED_ON_BG } else { BANNER_BG },
         );
         view.text_at(
             font,
             ui.rect(4., 342., 412., 32.),
             &title,
-            if model.paused { RA2_GOLD } else { LED_ON },
+            if model.active() { LED_ON } else { RA2_GOLD },
             true,
         );
     } else {
@@ -812,7 +821,7 @@ fn play(
                 view,
                 Button::Preview,
                 &tr(if model.guide.preview {
-                    "VERA:StreamStop"
+                    "VERA:StreamEndPreview"
                 } else {
                     "VERA:StreamPreview"
                 }),
