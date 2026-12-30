@@ -7,8 +7,9 @@ lang: en
 # Computer Takeover
 
 The computer can play a player's base in their place. It takes over when someone
-leaves a team game, so the rest of the team isn't left a base short, and in a match
-of your own you can hand your base over and take it back whenever you like.
+leaves a team game, so the rest of the team isn't left a base short. Online it also plays
+for whoever drops out, until they are back. And in a match of your own you can hand your
+base over and take it back whenever you like.
 
 ## When a player leaves
 
@@ -24,11 +25,34 @@ who still plays, a leaver's base goes as it always did. A base the computer has 
 over fights on when the last of that team is beaten and watches. Once nobody of the
 team is in the match any more, not even watching, the computer lets go of it.
 
-It is off by default. The host of a LAN room ticks it on the second page of the room's
-Game Options; rooms don't save it, and every player needs a game that knows the
-option. Online rooms don't offer it yet, and Quick Match plays without it. A
-launcher's network match has `ComputerTakeover=yes` in `spawn.ini`'s `[Settings]`. A
-save and a replay keep the setting their match started with.
+It is off by default. A room's host ticks it on the second page of the room's Game
+Options, or under More Options in the launcher. Rooms don't save it, and every player
+needs a game that knows the option. Quick Match plays without it, and online games with
+it are unranked. A launcher's network match outside a room has `ComputerTakeover=yes` in
+`spawn.ini`'s `[Settings]`. A save and a replay keep the setting their match started with.
+
+## In online rooms
+
+An online match plays on while someone is away. The computer steps in for them until they
+are back, with or without a teammate, and lines tell everyone what happens:
+
+- **Dropping out.** Once a player's game has been silent for about half a minute, the
+  computer plays their base. A shorter loss of the connection changes nothing.
+- **Coming back.** The player's game first runs through what it missed. Then the base is
+  theirs again, with all the computer built and lost, and its unfinished builds are
+  refunded. A game that only lost its connection does this by itself. After a crash,
+  choose **Reconnect to Match** in the launcher on the same computer.
+- **Quitting.** Quitting or closing the game hands the base over at once. In a match
+  started from the launcher, the player can still return with **Reconnect to Match**, and
+  the box that asks whether to quit says so. The way back closes when the match ends or
+  the player joins another room or Quick Match. A match started from the game's own lobby
+  has no such way back, so there quitting is leaving for good.
+- **Staying away.** After ten minutes the player is out of the match, as in every online
+  game. The computer keeps the base if somebody on their team still plays. Otherwise the
+  base is destroyed.
+
+Players who share a base play on for each other, so the computer takes over only when none
+of them is there. The half minute is counted at the speed the match started with.
 
 ## Hand over your own base
 
@@ -50,10 +74,19 @@ You can hand over only your own base, not an ally's or an enemy's, and only offl
 
 `Command::HandOver` names the House and who plays it: its player, or a computer at a
 level. `sim/stand_in.rs` carries it out on the same frame in every player's game, and a
-leaver's base changes hands on the frame that runs their leaving, so nothing extra is
-sent. The House becomes a computer's in every rule. `HouseState::stand_in` remembers the
-player's name and difficulty, whether they left, and what the computer has no part in,
-such as the map they explored (`HouseState::is_player_seat`).
+leaver's base changes hands on the frame that runs their leaving. The House becomes a
+computer's in every rule. `HouseState::stand_in` remembers the player's name and
+difficulty, whether they left, and what the computer has no part in, such as the map they
+explored (`HouseState::is_player_seat`).
+
+Online the relay orders the match and plays on without a player who is silent, but no game
+can tell from the match alone who that is. So with the setting on every player's game
+signs, every three seconds of play, that its player is there and how far it has come
+(`Command::Presence`). The orders reach every game on the same frame, and so does what
+follows: a House whose last sign is 30 seconds old goes to the computer, and a sign from a
+game no more than 3 seconds behind the match gives it back. A player who leaves for now
+says so in the same order. A game that only runs through what it missed doesn't sign, nor
+does a LAN game, which waits for a silent player and then drops them.
 
 The original game does the same for a player who leaves a modem game, and VERA follows its
 order: the House loses its person, gets the highest IQ and the name Computer, its
@@ -68,6 +101,9 @@ it has. Three things differ:
 - the other computers don't turn on the House's team.
 
 `GameOptions::computer_takeover` holds the match's setting. The desync hash adds it only
-while it is on. LAN sends it as `body.room.options.computer_takeover`, `true` or left out.
+while it is on. A room sends it as `computer_takeover: true` among its launch options, or
+leaves it out ([Networking](Networking.md#room-rules)). The lobby's part is under
+[Computer Takeover](lobby-protocol.md#computer-takeover) in its protocol, the launcher's
+under [Coming back](spawn.md#coming-back).
 `sim-bench --scenario skirmish --hand-over 1=vera,3000=player` plays a windowless match in
 which the local base changes hands, and can record it as a replay.

@@ -418,6 +418,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
   if (r.options.noHarvesterAutoAttack) activeExtraRoomTags.push(t.optNoHarv);
   if (roomOnlineMode.allies_allowed && !r.options.allyChangeAllowed) activeExtraRoomTags.push(L('No Allies', '禁结盟', 'Keine Bündnisse', 'ห้ามพันธมิตร', 'Cấm liên minh'));
   if (r.options.extraUpgradeCrates) activeExtraRoomTags.push(t.optExtraUpgradeCrates);
+  if (r.options.computerTakeover) activeExtraRoomTags.push(t.optComputerTakeover);
 
   const groups =
     r.teamsCount === 0
@@ -885,6 +886,12 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
               ${renderRoomSwitch('data-opt-toggle="noHarvesterAutoAttack"', t.optNoHarv, r.options.noHarvesterAutoAttack, !isHost)}
               ${renderRoomSwitch('data-opt-toggle="allyChangeAllowed"', tr().engineUi.optAlliesAllowed, roomOnlineMode.allies_allowed && r.options.allyChangeAllowed, !isHost || !roomOnlineMode.allies_allowed)}
               ${renderRoomSwitch('data-opt-toggle="extraUpgradeCrates"', t.optExtraUpgradeCrates, r.options.extraUpgradeCrates, !isHost)}
+              ${
+                // A lobby from before it refuses the room's options.
+                state.online.features.includes('computer_takeover')
+                  ? `<div title="${esc(t.computerTakeoverHelp)}">${renderRoomSwitch('data-opt-toggle="computerTakeover"', t.optComputerTakeover, r.options.computerTakeover, !isHost)}</div>`
+                  : ''
+              }
             </div>
           </div>
         </div>

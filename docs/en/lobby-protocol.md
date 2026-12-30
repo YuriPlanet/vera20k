@@ -18,7 +18,8 @@ text the game prints in the chat lobby, one line per `\n`. Without it the game p
 lists: `visit_lobby` ([Visiting the lobby](#visiting-the-lobby)), `official_rulesets`
 ([Official online rulesets](#official-online-rulesets)), `relay_probes`
 ([Relay probes](#relay-probes)), `campaign_rooms`
-(HostOptions `campaign` below), and `chat_box` ([Chat box](#chat-box)).
+(HostOptions `campaign` below), `computer_takeover`
+([Computer Takeover](#computer-takeover)), and `chat_box` ([Chat box](#chat-box)).
 A game says what it is and what it can do in [sign-in headers](#sign-in-headers).
 Each entry receives a fresh random player
 UUID and bearer token. `expires_at` is a Unix timestamp in seconds by the lobby's clock,
@@ -762,7 +763,8 @@ same message while it is translated share one model call. Translation never wait
 for, or delays, room commands.
 
 `GET /v1/match/resume?match_id=<UUID>` requires the bearer and its own
-unfinished playing match. It returns `{match_id,cursor,relay}` with a fresh
+unfinished playing match, or one with [Computer Takeover](#computer-takeover) that its
+player left for now. It returns `{match_id,cursor,relay}` with a fresh
 short-lived ticket for the existing source/generation and the current shell cursor.
 This recovers an expired lobby event cursor without skipping gameplay: missed
 commands still come from the relay's complete journal. It shares the existing
@@ -1031,6 +1033,25 @@ start check are the same as in any room. A game from before the field ignores it
 by itself. A lobby without `auto_ready_option` gets no field, and the host's Auto-ready
 stays ticked and greyed. Quick Match rooms never carry it. A LAN host's Auto-ready rides in
 its options the same way (`auto_ready`, missing is on).
+
+## Computer Takeover
+
+A lobby that lists `computer_takeover` in the sign-in's `features` takes a room's
+[Computer Takeover](computer-takeover.md): `launch.options.computer_takeover`, `true` or
+left out while it is off. Every player's match plays it. Games offer the setting online only
+there, since a lobby without the feature refuses options that carry it. A Quick Match room
+refuses it with 400 `invalid_options`, and the matches of a room that has it are unranked
+and ineligible for Survival scores.
+
+A player who leaves such a match, whose `finish` says `quit` or `disconnected`, can come
+back to it. For ten minutes, while the match goes on, `GET /v1/match/resume` answers them as
+it answers a player who never finished and puts them back in the match. Their session
+outlives the idle limit for as long. The way back ends when they create or join another
+room, enter Quick Match or sign out. The `finish` they send when they leave next counts in
+place of the first one.
+
+The lobby has no other part in it. That a player is there, that the computer plays their
+base and that they are back are orders of the match, which its relays carry like any other.
 
 ## Start prompt
 
@@ -1442,7 +1463,7 @@ The survival leaderboard is separate from seasons and OS. It uses existing
 `finish` reports from public online rooms where the host left **Ranked game**
 enabled. These games do not set `timing_confirmed.ranked`. Players sign in
 to accounts and play Battle or Team Game with the official Yuri's Revenge rules,
-without personal rules, Retail pathfinding, Unit Rebalance, Dropships, or Allow Automation. The lobby matches the map's `source_sha256` to a reviewed
+without personal rules, Retail pathfinding, Unit Rebalance, Dropships, Allow Automation, or Computer Takeover. The lobby matches the map's `source_sha256` to a reviewed
 library file. The defenders play on one team without shared starts, against a
 single AI in the map's designated starting position. Some maps require additional
 settings, such as Team D for the AI and zero starting units on Rubeno Tower.

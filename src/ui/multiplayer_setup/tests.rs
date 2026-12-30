@@ -1338,6 +1338,7 @@ fn vera_room_view() -> SetupView {
         session_checks: [false; 5],
         room_checks: [false; ROOM_CHECKBOXES.len()],
         vera_pathfinding: true,
+        offers_takeover: true,
         row_icons: std::array::from_fn(|_| None),
         headers: std::array::from_fn(|_| None),
         lobby_enabled: false,
@@ -1462,17 +1463,20 @@ fn dropships_checkbox_shows_help_and_only_the_host_can_toggle_it() {
     );
 }
 
-/// The online lobby refuses options it does not know.
+/// A lobby refuses options it does not know, so an online room shows Computer
+/// Takeover only where the lobby takes it. The help says what each room does.
 #[test]
-fn computer_takeover_is_for_local_rooms_only() {
+fn computer_takeover_shows_in_local_rooms_and_where_the_lobby_takes_it() {
     let control = COMPUTER_TAKEOVER;
-    room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(
-        &[SetupFlavor::Lan],
-        control,
-        "VERA:ComputerTakeoverHelp",
-    );
+    for (room, help) in [
+        (SetupFlavor::Lan, "VERA:ComputerTakeoverHelp"),
+        (SetupFlavor::Wol, "VERA:ComputerTakeoverOnlineHelp"),
+    ] {
+        room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&[room], control, help);
+    }
     let mut view = vera_room_view();
-    view.dialog = dialog(true, SetupFlavor::Wol, true);
+    assert!(on_game_options_page(&view, RoomBox::MoreOptions, control));
+    view.offers_takeover = false;
     assert!(!view.enabled(control));
     assert!(!on_game_options_page(&view, RoomBox::MoreOptions, control));
 }

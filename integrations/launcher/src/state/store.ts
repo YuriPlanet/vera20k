@@ -350,6 +350,7 @@ export interface ActiveRoomOptions {
   bridgesDestroyable: boolean;
   allyChangeAllowed: boolean;
   noHarvesterAutoAttack: boolean;
+  computerTakeover: boolean;
   terrainDeformation: boolean;
   buildingQueue: boolean;
   bans: ActiveRoomBans;
@@ -376,6 +377,7 @@ export function freshRoomOptions(): ActiveRoomOptions {
     bridgesDestroyable: true,
     allyChangeAllowed: true,
     noHarvesterAutoAttack: true,
+    computerTakeover: false,
     terrainDeformation: true,
     buildingQueue: false,
     bans: {

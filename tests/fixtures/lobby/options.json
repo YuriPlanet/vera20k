@@ -761,6 +761,7 @@
           "bases": true,
           "bridges_destroyable": true,
           "build_off_ally": true,
+          "computer_takeover": true,
           "crates": true,
           "default_ai_difficulty": 0,
           "extra_upgrade_crates": true,

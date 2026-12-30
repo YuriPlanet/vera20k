@@ -105,7 +105,7 @@ Launch
     │       │     Multi-Engineer, Harvester Truce, No Harvester Auto-Attack, VERA20K Pathfinding, More Options
     │       └─ Superweapon Limit, Destroyable Bridges, In-game Allying, No Yuri, No France, No Spy, No Stolen Tech,
     │             Terrain Deformation, Building Production Queue, Fix Original Gameplay Bugs, Unit Rebalance, Dropships,
-    │             Computer Takeover (LAN only); Main Options
+    │             Computer Takeover; Main Options
     │       【retail items in [LAN] or [WonlinePref]; VERA's additions this run only】
     │
     ├─ Movies & Credits: Sneak Peeks, Play Movies → movie list (Play Movie/Back), View Credits, Main Menu

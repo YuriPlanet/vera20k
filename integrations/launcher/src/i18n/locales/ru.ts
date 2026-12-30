@@ -100,6 +100,9 @@ export const RU_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'Сборка МСЦ',
       optNoHarv: 'Без автоатаки харвестеров',
       optExtraUpgradeCrates: 'Доп. ящики улучшений',
+      optComputerTakeover: 'Замена компьютером',
+      computerTakeoverHelp:
+        'Если игрок выходит или теряет связь, за его базу играет компьютер, пока он не вернётся. Без рейтинга.',
       upgradeCrateLimit: 'Лимит ящиков улучшений',
       upgradeCrateLimitOff: 'Выкл.',
       optTerrainDeform: 'Деформация местности',

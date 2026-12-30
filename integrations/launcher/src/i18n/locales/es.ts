@@ -100,6 +100,9 @@ export const ES_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'Replegar MCV',
       optNoHarv: 'Sin ataque automático a recolectores',
       optExtraUpgradeCrates: 'Cajas de mejora extra',
+      optComputerTakeover: 'Relevo del ordenador',
+      computerTakeoverHelp:
+        'Si un jugador sale o se desconecta, el ordenador juega con su base hasta que vuelva. No cuenta para la clasificación.',
       upgradeCrateLimit: 'Límite de cajas de mejora',
       upgradeCrateLimitOff: 'No',
       optTerrainDeform: 'Deformación del terreno',

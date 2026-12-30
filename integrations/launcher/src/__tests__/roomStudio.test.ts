@@ -3477,6 +3477,58 @@ describe('Online Room Studio & protocol parity', () => {
     }
   });
 
+  it('offers Computer Takeover where the lobby takes it, for one room at a time', async () => {
+    const { features, room } = app.state.online;
+    const { options } = app.state.activeRoom;
+    const hostRules = app.state.hostRules;
+    const wasQuickMatch = room.isQuickMatch;
+    const toggle = () => document.querySelector<HTMLElement>('[data-opt-toggle="computerTakeover"]');
+    const sent = () =>
+      (app.buildHostOptionsPayload() as { launch: { options: Record<string, unknown> } }).launch.options;
+    try {
+      room.isQuickMatch = false;
+      app.state.online.features = [];
+      app.openActiveRoom();
+      app.renderAll();
+      document.getElementById('room-more-options-btn')!.click();
+      expect(toggle()).toBeNull();
+
+      app.state.online.features = ['computer_takeover'];
+      app.renderAll();
+      expect(options.computerTakeover).toBe(false);
+      expect('computer_takeover' in sent()).toBe(false);
+      toggle()!.click();
+      expect(options.computerTakeover).toBe(true);
+      expect(sent().computer_takeover).toBe(true);
+      // It makes the room unranked, so the next room starts without it.
+      expect(app.state.hostRules.computerTakeover).toBe(false);
+
+      room.isQuickMatch = true;
+      expect('computer_takeover' in sent()).toBe(false);
+      room.isQuickMatch = false;
+
+      // Whoever takes over as host keeps what the room had.
+      for (const on of [false, true]) {
+        app.hydrateActiveRoomFromHostOptions(9, {
+          launch: {
+            mode: { id: 1, class: 'Battle', override_file: 'MPBattleMD.ini' },
+            humans: [],
+            opponents: [],
+            options: { game_speed: 0, ...(on ? { computer_takeover: true } : {}) },
+          },
+          map_metadata: { display_name: 'Heck' },
+        });
+        expect(app.state.activeRoom.options.computerTakeover).toBe(on);
+      }
+    } finally {
+      app.state.online.features = features;
+      app.state.hostRules = hostRules;
+      app.state.activeRoom.options.computerTakeover = false;
+      room.isQuickMatch = wasQuickMatch;
+      document.getElementById('room-more-options-back')?.click();
+    }
+  });
+
   it('rejects untrusted remote official map paths, handles official->custom same-SHA switches, and syncs handover before async probe', async () => {
     expect(isSafeBareLogicalMapName('XMP03T4.MAP')).toBe(true);
     expect(isSafeBareLogicalMapName('BayOPigs.mmx')).toBe(true);

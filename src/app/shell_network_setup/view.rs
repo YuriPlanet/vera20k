@@ -1312,6 +1312,7 @@ pub fn view(
             options.no_harvester_auto_attack,
         ],
         vera_pathfinding: !options.host_rules.retail_pathfinding,
+        offers_takeover: !dialog.wol() || crate::app::shell_wol::lobby_computer_takeover(ctx.wol),
         room_checks: [
             options.bridges_destroyable,
             options.ally_change_allowed,

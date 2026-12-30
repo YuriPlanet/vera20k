@@ -82,8 +82,10 @@ pub struct GameOptions {
     #[serde(default)]
     pub extra_upgrade_crates: bool,
     /// VERA's Computer Takeover, an option gamemd never had: the computer
-    /// plays the base of a player who leaves on, while a teammate still plays.
-    /// Without it their base blows up, as in gamemd. Read through
+    /// plays the base of a player who leaves on, while a teammate still plays,
+    /// and online that of anyone who is away, until they are back
+    /// ([`stand_in`](crate::sim::stand_in)). Without it a leaver's base blows
+    /// up, as in gamemd. Read through
     /// [`ScenarioSession::computer_takeover`](crate::sim::scenario_session::ScenarioSession::computer_takeover).
     #[serde(default)]
     pub computer_takeover: bool,

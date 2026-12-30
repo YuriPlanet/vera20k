@@ -419,6 +419,9 @@ pub struct WolVisit {
     /// VERA: the lobby takes the host's Auto-ready in a room's options, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Auto-ready").
     lobby_auto_ready_option: bool,
+    /// VERA: the lobby takes Computer Takeover in a room's options, as its
+    /// sign-in answered (docs/en/lobby-protocol.md "Computer Takeover").
+    lobby_computer_takeover: bool,
     /// VERA: the lobby turns the in-match chat box on in its matches, as
     /// its sign-in answered (docs/en/lobby-protocol.md "Chat box").
     lobby_chat_box: bool,
@@ -518,6 +521,7 @@ impl WolVisit {
             lobby_campaign_rooms: false,
             lobby_official_rulesets: false,
             lobby_auto_ready_option: false,
+            lobby_computer_takeover: false,
             lobby_chat_box: false,
             lobby_start_prompt: false,
             connected: false,
@@ -944,6 +948,12 @@ impl WolVisit {
 /// options (`auto_ready_option`).
 pub fn lobby_auto_ready_option(wol: Option<&WolVisit>) -> bool {
     wol.is_some_and(|visit| visit.lobby_auto_ready_option)
+}
+
+/// VERA: whether the online lobby takes Computer Takeover in a room's options
+/// (`computer_takeover`).
+pub fn lobby_computer_takeover(wol: Option<&WolVisit>) -> bool {
+    wol.is_some_and(|visit| visit.lobby_computer_takeover)
 }
 
 /// VERA: whether the online lobby carries the host's call for Accept to the

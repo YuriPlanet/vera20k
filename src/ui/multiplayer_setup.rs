@@ -632,8 +632,8 @@ pub const UNIT_REBALANCE: u16 = 0x7F20;
 /// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
 /// The room's Computer Takeover
-/// ([`GameOptions`](crate::sim::game_options::GameOptions::computer_takeover)).
-/// Local rooms only: the online lobby does not know the option yet.
+/// ([`GameOptions`](crate::sim::game_options::GameOptions::computer_takeover)),
+/// where it can have it ([`SetupView::offers_takeover`]).
 pub const COMPUTER_TAKEOVER: u16 = 0x7F28;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
@@ -1225,7 +1225,7 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
         SUPERWEAPON_LIMIT_CAPTION => {
             page == RoomBox::MoreOptions && view.trackbar_shows(SUPERWEAPON_LIMIT)
         }
-        COMPUTER_TAKEOVER if view.dialog.wol() => false,
+        COMPUTER_TAKEOVER if !view.offers_takeover => false,
         id => game_options_controls(page).contains(&id),
     }
 }
@@ -1282,6 +1282,9 @@ pub struct SetupView {
     /// [`ROOM_CHECKBOXES`]' states.
     pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
+    /// The room can have Computer Takeover: a local room, or one whose lobby
+    /// takes it.
+    pub offers_takeover: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
@@ -1375,7 +1378,7 @@ impl SetupView {
                     || self.row_icons[row].as_ref().is_some_and(|icon| icon.accepted)
             }),
             0x54E | BASES if self.short_game_locked => false,
-            COMPUTER_TAKEOVER if self.dialog.wol() => false,
+            COMPUTER_TAKEOVER if !self.offers_takeover => false,
             id if CHECKBOXES.contains(&id)
                 || id == VERA_PATHFINDING
                 || SESSION_CHECKBOXES.contains(&id)
@@ -3768,7 +3771,14 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
         return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
     }
     if control == COMPUTER_TAKEOVER {
-        return Some("VERA:ComputerTakeoverHelp".into());
+        return Some(
+            if dialog.wol() {
+                "VERA:ComputerTakeoverOnlineHelp"
+            } else {
+                "VERA:ComputerTakeoverHelp"
+            }
+            .into(),
+        );
     }
     let host = dialog.host;
     if control == AUTO_READY {

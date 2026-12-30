@@ -100,6 +100,9 @@ export const SV_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'MCV kan packas ihop',
       optNoHarv: 'Ingen autoattack på skördare',
       optExtraUpgradeCrates: 'Extra uppgraderingslådor',
+      optComputerTakeover: 'Datorn tar över',
+      computerTakeoverHelp:
+        'När en spelare lämnar eller tappar anslutningen spelar datorn basen tills spelaren är tillbaka. Matchen blir orankad.',
       upgradeCrateLimit: 'Gräns för uppgraderingslådor',
       upgradeCrateLimitOff: 'Av',
       optTerrainDeform: 'Terrängdeformation',

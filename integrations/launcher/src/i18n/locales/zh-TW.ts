@@ -100,6 +100,9 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: '基地車重新部署',
       optNoHarv: '礦車不被自動攻擊',
       optExtraUpgradeCrates: '額外升級寶箱',
+      optComputerTakeover: '電腦接管',
+      computerTakeoverHelp:
+        '有玩家退出或斷線時，在其回來之前由電腦操作其基地。本局不計排名。',
       upgradeCrateLimit: '升級寶箱上限',
       upgradeCrateLimitOff: '關閉',
       optTerrainDeform: '地形變形',

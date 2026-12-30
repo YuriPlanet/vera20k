@@ -100,6 +100,9 @@ export const TR_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'MCV Toplanabilir',
       optNoHarv: 'Toplayıcılara Otomatik Saldırı Yok',
       optExtraUpgradeCrates: 'Ek Geliştirme Kasaları',
+      optComputerTakeover: 'Bilgisayar Devralır',
+      computerTakeoverHelp:
+        'Bir oyuncu ayrılınca ya da bağlantısı kopunca geri dönene kadar üssünü bilgisayar oynar. Oyun derecesizdir.',
       upgradeCrateLimit: 'Geliştirme Kasası Sınırı',
       upgradeCrateLimitOff: 'Kapalı',
       optTerrainDeform: 'Arazi Deformasyonu',

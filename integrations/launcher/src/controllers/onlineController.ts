@@ -453,6 +453,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
       if (r.options.noHarvesterAutoAttack) {
         opts.no_harvester_auto_attack = true;
       }
+      if (r.options.computerTakeover) {
+        opts.computer_takeover = true;
+      }
       const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
       if (crateLimit >= 2) {
         opts.upgrade_crate_limit = crateLimit;
@@ -1235,6 +1238,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.bridgesDestroyable = Boolean(opts.bridges_destroyable ?? true);
     r.options.allyChangeAllowed = Boolean(opts.ally_change_allowed ?? true);
     r.options.noHarvesterAutoAttack = Boolean(opts.no_harvester_auto_attack ?? false);
+    r.options.computerTakeover = Boolean(opts.computer_takeover ?? false);
     const bansObj = (opts.bans || {}) as Record<string, unknown>;
     r.options.bans = {
       yuri: Boolean(bansObj.yuri ?? false),
@@ -2021,6 +2025,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     r.options.superweapons = false;
     r.options.mcvRepacks = true;
     r.options.noHarvesterAutoAttack = false;
+    r.options.computerTakeover = false;
     r.options.upgradeCrateLimit = 0;
     r.options.extraUpgradeCrates = false;
     r.options.terrainDeformation = false;

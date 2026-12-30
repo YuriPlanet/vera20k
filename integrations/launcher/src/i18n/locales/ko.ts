@@ -100,6 +100,9 @@ export const KO_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'MCV 재포장',
       optNoHarv: '채굴기 자동 공격 금지',
       optExtraUpgradeCrates: '추가 업그레이드 상자',
+      optComputerTakeover: '컴퓨터 인계',
+      computerTakeoverHelp:
+        '플레이어가 나가거나 연결이 끊기면 돌아올 때까지 컴퓨터가 기지를 플레이합니다. 랭크에 반영되지 않습니다.',
       upgradeCrateLimit: '업그레이드 상자 한도',
       upgradeCrateLimitOff: '끄기',
       optTerrainDeform: '지형 변형',

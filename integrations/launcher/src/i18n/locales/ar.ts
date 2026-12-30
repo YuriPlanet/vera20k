@@ -100,6 +100,9 @@ export const AR_LOCALE: ExtraLocaleBundle = {
       optMcvRepacks: 'إعادة طي مركبة الإنشاء',
       optNoHarv: 'بلا هجوم تلقائي على الحصّادات',
       optExtraUpgradeCrates: 'صناديق ترقية إضافية',
+      optComputerTakeover: 'الكمبيوتر يكمل',
+      computerTakeoverHelp:
+        'عندما يخرج لاعب أو ينقطع اتصاله، يلعب الكمبيوتر بقاعدته إلى أن يعود. تصبح المباراة غير مصنفة.',
       upgradeCrateLimit: 'حد صناديق الترقية',
       upgradeCrateLimitOff: 'إيقاف',
       optTerrainDeform: 'تشوّه التضاريس',

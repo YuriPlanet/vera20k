@@ -190,7 +190,8 @@ impl Simulation {
     /// player hands over their own base only, to the computer at any level and
     /// back. False when nothing changes hands.
     ///
-    /// Not in a network game yet, where only a leaver's base changes hands.
+    /// Not in a network game, where the match itself hands over the bases of
+    /// players who are away.
     pub(crate) fn hand_house_over(
         &mut self,
         sender: InternedId,
