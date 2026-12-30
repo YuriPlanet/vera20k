@@ -9,12 +9,6 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{ShellLayout, mods_layout};
 use crate::app::input::state::MatchInputState;
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
 use crate::app::mod_library::{Place, Removal};
 use crate::app::mods::{Listed, Mods, NameDialog};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -72,9 +66,8 @@ pub fn open_mods_page(
     if let Some(folder) = mods.library_mut().take_added() {
         select_installed_mod(game_config, false, mods, dialogs, &folder);
     }
-    if let Some(made) = mods.take_made() {
-        let row = mods.page().and_then(|rows| rows.iter().position(|row| row.mix == made));
-        update_mods_list(mods, dialogs, row, true);
+    if let Some(row) = mods.take_made() {
+        update_mods_list(mods, dialogs, Some(row), true);
     }
 }
 
@@ -291,7 +284,7 @@ pub fn handle_mods_mouse(
         (mods_shell::NAME_CLOSE, naming),
     ];
     #[cfg(target_os = "android")]
-    let names = name_dialog_parts(&renderer.gpu, shell_art);
+    let names = name_dialog_parts(renderer, shell_art, layout.page.scale);
     let rect_of = |id| {
         #[cfg(target_os = "android")]
         if let Some(rect) = names.rect_of(id) {
@@ -410,12 +403,6 @@ pub fn handle_mods_mouse(
                 open_name_dialog(mods, dialogs, crate::app::mods::NameDialog::Rename(folder));
             }
         }
-        #[cfg(any(
-            windows,
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "android"
-        ))]
         Some(mods_shell::DELETE) => ask_delete_picked_mod(
             platform,
             renderer,
@@ -475,12 +462,6 @@ fn picked_folder(mods: &Mods, dialogs: &DialogController) -> Option<String> {
     mods.page()?.get(selected)?.folder.clone()
 }
 
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
 fn mods_notice(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
@@ -509,12 +490,6 @@ fn mods_notice(
     );
 }
 
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
 fn ask_delete_picked_mod(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -563,12 +538,6 @@ fn ask_delete_picked_mod(
 /// and name the mixes a mod goes from.
 /// The desktop game does not take away a mod it is playing: it still reads
 /// that folder, and Windows would refuse.
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
 pub(super) fn ask_removal(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -626,12 +595,6 @@ pub(super) fn ask_removal(
 }
 
 /// The answer to [`ask_removal`], on the Mods page or on Get Mods.
-#[cfg(any(
-    windows,
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "android"
-))]
 pub fn answer_removal(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -680,30 +643,28 @@ pub fn answer_removal(
             tr_fill("VERA:ModDeleteFailed", &[("mod", &removal.title)])
         }
     };
-    let kept = match &removal.place {
-        Place::Folder(folder) if removed.is_ok() => mods.replace_folder(folder, None),
-        Place::Mix(folders) => Some(mods.drop_mix(folders)),
-        _ => None,
+    // The next start must not ask for a folder that is gone.
+    let paths = &game_config.paths;
+    let saved = match &removal.place {
+        Place::Folder(folder) if removed.is_ok() => mods.replace_folder(paths, folder, None),
+        Place::Mix(folders) => mods.drop_mix(paths, folders),
+        _ => Ok(()),
     };
-    // First, so the pages are right also where VERA.INI cannot be written.
     refresh_mods_page(config.game_config(), on_mods_page, mods, dialogs);
     super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
-    // The next start must not ask for a folder that is gone.
-    if let Some(kept) = kept
-        && !keep_order(
+    if let Err(error) = saved {
+        say_not_saved(
             platform,
             config,
             renderer,
             shell_art,
             main_menu,
-            mods,
             dialogs,
             process_assets,
             strings,
             options_profile,
-            &kept,
-        )
-    {
+            &error,
+        );
         return;
     }
     mods_notice(
@@ -1021,21 +982,34 @@ pub fn open_name_dialog(
         NameDialog::Rename(folder) => folder.clone(),
     };
     let nodes = name_dialog_nodes(dialogs, dialog.page());
-    let whole = matches!(dialog, NameDialog::Mix(_));
+    let mix = matches!(dialog, NameDialog::Mix(_));
+    // Android's keyboard edits the text it finds there, and would lose the whole
+    // name with its first Backspace.
+    let whole = mix && !cfg!(target_os = "android");
     mods.set_name_dialog(Some(dialog));
     let Some(nodes) = nodes else {
         return;
     };
     let gui = dialogs.gui_mut();
     let _ = gui.set(nodes.edit, Prop::Visible, Value::Bool(true));
+    let _ = gui.set(nodes.edit, Prop::MaxLen, Value::Int(if mix { MIX_NAME_LEN } else { 0 }));
     let _ = gui.set(nodes.edit, Prop::Text, Value::Text(text));
     let _ = gui.set_focus(Some(nodes.edit));
     let _ = gui.set(nodes.edit, Prop::AllSelected, Value::Bool(whole));
 }
 
-pub fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::NameDialogRects {
+/// The most letters a mix's name takes.
+const MIX_NAME_LEN: i32 = 64;
+
+/// The name dialog on a page of `scale`.
+pub fn name_dialog_parts(
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    scale: crate::ui::shell::geom::ShellScale,
+) -> mods_shell::NameDialogRects {
     let template = ShellBox::message(" ".into(), " ".into(), " ".into(), String::new());
-    let parts = crate::app::frontend::shell_layout::shell_box_parts(gpu, &template);
+    let parts = crate::app::frontend::shell_layout::shell_box_parts(&renderer.gpu, &template);
+    let line = (renderer.bit_font.cell_height() * scale.factor()).round() as i32;
     let aspect = shell_art
         .skirmish_chrome()
         .and_then(|atlas| atlas.ra2_dialog_background)
@@ -1046,29 +1020,50 @@ pub fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::
         parts.button(0),
         parts.button(1),
         aspect,
+        (line, name_field_inset(scale)),
     )
+}
+
+fn name_field_inset(scale: crate::ui::shell::geom::ShellScale) -> i32 {
+    (2.0 * scale.factor()).round() as i32
+}
+
+/// Where the input method's window goes: the name's field while it takes keys.
+#[cfg(not(any(target_os = "android", target_os = "horizon")))]
+pub fn ime_name_rect(
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    screen: &crate::ui::game_screen::GameScreen,
+    mods: &Mods,
+    shell_layout: &ShellLayout,
+    blocked: bool,
+) -> Option<crate::ui::shell::geom::RectPx> {
+    let takes_keys = *screen == crate::ui::game_screen::GameScreen::MainMenu && !blocked;
+    (takes_keys && mods.name_dialog().is_some()).then(|| {
+        let scale = mods_layout(&renderer.gpu, shell_layout.wide()).page.scale;
+        name_dialog_parts(renderer, shell_art, scale).field
+    })
 }
 
 /// Show or hide the name dialog's widgets of `page`, which has none on a page
 /// that names nothing.
 pub fn sync_name_dialog(
-    gpu: &GpuContext,
+    renderer: &RendererState,
     shell_art: &ShellArt,
     mods: &Mods,
     dialogs: &mut DialogController,
     page: DialogResourceId,
+    scale: crate::ui::shell::geom::ShellScale,
 ) {
     use vera20k_gui::{Prop, Value};
     let Some(nodes) = name_dialog_nodes(dialogs, page) else {
         return;
     };
     let open = mods.name_dialog().is_some_and(|dialog| dialog.page() == page);
-    let parts = name_dialog_parts(gpu, shell_art);
-    let off_screen =
-        crate::ui::shell::geom::RectPx::new(-4096, -4096, parts.ok.w.max(1), parts.ok.h.max(1));
+    let parts = name_dialog_parts(renderer, shell_art, scale);
     let gui = dialogs.gui_mut();
     for (node, rect) in [
-        (nodes.edit, off_screen),
+        (nodes.edit, parts.field),
         (nodes.ok, parts.ok),
         (nodes.close, parts.close),
     ] {
@@ -1077,6 +1072,16 @@ pub fn sync_name_dialog(
     }
     let _ = gui.set(nodes.ok, Prop::Enabled, Value::Bool(open));
     let _ = gui.set(nodes.close, Prop::Enabled, Value::Bool(open));
+    if open && !picked_whole(gui, nodes.edit) {
+        let font = &renderer.bit_font;
+        let _ = gui.keep_caret_in_view(nodes.edit, &|text| font.text_width(text));
+    }
+}
+
+/// Whether the name offered is still picked whole, for typing to replace it.
+fn picked_whole(gui: &vera20k_gui::Gui, edit: vera20k_gui::NodeId) -> bool {
+    let whole = gui.get(edit, vera20k_gui::Prop::AllSelected);
+    matches!(whole, Ok(Some(vera20k_gui::Value::Bool(true))))
 }
 
 #[cfg(any(
@@ -1246,6 +1251,9 @@ pub fn answer_name_dialog(
         })
         .unwrap_or_default();
     let _ = dialogs.gui_mut().set_focus(None);
+    if let Some(nodes) = nodes {
+        let _ = dialogs.gui_mut().set(nodes.edit, Prop::Visible, Value::Bool(false));
+    }
     platform.window.request_redraw();
     if !ok {
         return false;
@@ -1403,19 +1411,18 @@ fn rename_mod(
     log::info!("Mods: renamed {from} to {name}");
     set_mod_name(&mods_dir.join(name), name);
     let _ = crate::util::mod_actions::forget(from, "");
-    if let Some(kept) = mods.replace_folder(from, Some(name)) {
-        let _ = keep_order(
+    if let Err(error) = mods.replace_folder(&game_config.paths, from, Some(name)) {
+        say_not_saved(
             platform,
             config,
             renderer,
             shell_art,
             main_menu,
-            mods,
             dialogs,
             process_assets,
             strings,
             options_profile,
-            &kept,
+            &error,
         );
     }
     select_installed_mod(config.game_config(), on_mods_page, mods, dialogs, name);
@@ -1448,7 +1455,7 @@ pub fn draw_name_dialog_over(
     let scale = mods_layout(&renderer.gpu, shell_layout.wide())
         .page
         .scale;
-    let parts = name_dialog_parts(&renderer.gpu, shell_art);
+    let parts = name_dialog_parts(renderer, shell_art, scale);
     let mut sprites = Vec::new();
     if let Some(art) = atlas.ra2_dialog_background {
         shell_paint::push_entry_sized(
@@ -1500,15 +1507,7 @@ pub fn draw_name_dialog_over(
             scale.factor(),
         )
     };
-    let body = parts.body;
-    let line_h = (font.cell_height() * scale.factor()).round() as i32;
-    let inset = (2.0 * scale.factor()).round() as i32;
-    let field = RectPx::new(
-        body.x,
-        body.y + line_h + (line_h / 2).max(4),
-        body.w,
-        line_h + 2 * inset,
-    );
+    let (field, inset) = (parts.field, name_field_inset(scale));
     let mut text = Vec::new();
     let node = dialogs
         .root_in(dialog.page())
@@ -1517,10 +1516,7 @@ pub fn draw_name_dialog_over(
         .and_then(|node| dialogs.gui().edit_state(node))
         .unwrap_or_default();
     // The name offered is picked whole, which its fill shows.
-    let whole = node.is_some_and(|node| {
-        let whole = dialogs.gui().get(node, vera20k_gui::Prop::AllSelected);
-        matches!(whole, Ok(Some(vera20k_gui::Value::Bool(true))))
-    });
+    let whole = node.is_some_and(|node| picked_whole(dialogs.gui(), node));
     if let Some(white) = atlas.white_pixel.filter(|_| whole) {
         let width = (font.text_width(&edit_state.painted_text()) as f32 * scale.factor()).round();
         let fill = RectPx::new(
@@ -1561,7 +1557,7 @@ pub fn draw_name_dialog_over(
     };
     text.push(line(
         &hint,
-        RectPx::new(body.x, body.y, body.w, line_h),
+        RectPx::new(parts.body.x, parts.body.y, parts.body.w, field.y - parts.body.y),
         ShellAlign::NONE,
     ));
     let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
@@ -1675,7 +1671,7 @@ pub(super) fn ask_play(
     order: Vec<String>,
 ) {
     if mods.plays_order(&order) {
-        if keep_order(
+        let _ = keep_order(
             platform,
             config,
             renderer,
@@ -1687,9 +1683,7 @@ pub(super) fn ask_play(
             strings,
             options_profile,
             &order,
-        ) {
-            mods.set_draft(order);
-        }
+        );
         return;
     }
     let title = match order.as_slice() {

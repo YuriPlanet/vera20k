@@ -79,7 +79,11 @@ assembles the selected mods into the exact existing `ActiveMod` contract
 - `[ModMix1]`, `[ModMix2]` and so on are the player's mixes, each with its mods
   as `[MultiMod]` lists them. They say nothing about what is played. `Name` is
   empty where the player kept the name on offer, and the mix is then called
-  after its first two mods.
+  after its first two mods. A mix that only `[MultiMod]` lists is one of them
+  too, also when `[Paths] Mod` names another mod by now; the next change to the
+  mixes or to what is played gives it a section of its own. Each change is made
+  to the file as it is then, so two open games keep each other's mixes, and
+  `[ModMixN]` sections that cannot be read as a mix are left alone.
 - Two mixes never have the same mods in the same order. A `[MultiMod]` order
   that counts and is no mix yet, saved before mixes had names or by an older
   version, is listed as one too, and written as one with the next change.
@@ -262,7 +266,8 @@ row, and leads to two more pages. Highlighting a row shows the mod's metadata
     installed.
   - **Delete:** asks, then deletes the selected mod's folder and takes the mod
     out of the saved order and out of every mix, which the question names. A mix
-    with one mod left is dropped. For a mix it only drops the mix, and refuses
+    with one mod left, or that then equals another, is dropped. For a mix it only
+    drops the mix, and refuses
     that for the one this run plays. On desktop, a mod this run plays is refused,
     because the game still reads its files. The folder is renamed to
     `.vera20k-deleted-<number>` first, so one that another program holds open

@@ -449,7 +449,7 @@ pub fn render_mods_page(
     let tree = page_tree(dialogs, dialog, page.nodes(), rect_of, &enabled);
     // The name dialog's widgets; the dialog itself is drawn after the page, in
     // `shell_mods::draw_name_dialog_over`.
-    crate::app::shell_mods::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs, dialog);
+    crate::app::shell_mods::sync_name_dialog(renderer, shell_art, mods, dialogs, dialog, scale);
     sync_texts(page, dialogs, selected);
     let status = mods_status_key(page, dialogs, selected);
     let panel = page_panel_state(

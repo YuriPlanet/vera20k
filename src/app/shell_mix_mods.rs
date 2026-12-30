@@ -150,13 +150,12 @@ pub fn handle_mix_mods_mouse(
         .and_then(|row| mods.page()?.get(row))
         .cloned();
     let enabled = enabled(mods, picked.as_ref());
-    let naming = name_dialog_parts(&renderer.gpu, shell_art);
+    let naming = name_dialog_parts(renderer, shell_art, layout.page.scale);
     // The name dialog keeps the page under it, and its own focus, from a press
-    // beside its buttons.
+    // beside its field and buttons.
     let (x, y) = input.cursor_px();
-    let on_it = |rect: crate::ui::shell::geom::RectPx| rect.contains(x, y);
-    if mods.name_dialog().is_some() && down == Some(true) && !on_it(naming.ok) && !on_it(naming.close)
-    {
+    let mut own = [naming.field, naming.ok, naming.close].into_iter();
+    if mods.name_dialog().is_some() && down == Some(true) && !own.any(|rect| rect.contains(x, y)) {
         return false;
     }
     let mut sounds = UiSounds::default();
@@ -225,10 +224,7 @@ mod tests {
     #[test]
     fn two_mods_make_a_mix_and_naming_it_takes_the_page() {
         let row = |name: &str| Listed::for_test(name, "1.0");
-        let too_new = Listed {
-            needs: Some("99.0.0".into()),
-            ..row("Future")
-        };
+        let too_new = Listed::too_new_for_test("Future");
         let mut mods = Mods::default();
         mods.set_page(Some(vec![row("Alpha"), row("Beta"), too_new.clone()]));
         mods.set_draft(Vec::new());

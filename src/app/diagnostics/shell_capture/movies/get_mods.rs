@@ -104,15 +104,15 @@ pub(super) fn mix_two(host: &mut dyn ShellCaptureHost) -> Result<()> {
 /// Create Mix with two mods in the mix, and OK in the box that asks for its name
 /// where `ok`.
 pub(super) fn name_mix(host: &mut dyn ShellCaptureHost, ok: bool) -> Result<()> {
-    let create = {
+    let (create, scale) = {
         let owners = host.owners();
-        crate::app::frontend::shell_layout::mix_mods_layout(
+        let page = crate::app::frontend::shell_layout::mix_mods_layout(
             &owners.renderer.gpu,
             owners.shell_layout.wide(),
         )
-        .page
-        .button_rect(crate::ui::mix_mods_shell::CREATE)
-        .context("no Create Mix")?
+        .page;
+        let create = page.button_rect(crate::ui::mix_mods_shell::CREATE);
+        (create.context("no Create Mix")?, page.scale)
     };
     press(host, create);
     ensure!(
@@ -122,7 +122,7 @@ pub(super) fn name_mix(host: &mut dyn ShellCaptureHost, ok: bool) -> Result<()> 
     if ok {
         let ok = {
             let owners = host.owners();
-            crate::app::shell_mods::name_dialog_parts(&owners.renderer.gpu, owners.shell_art).ok
+            crate::app::shell_mods::name_dialog_parts(owners.renderer, owners.shell_art, scale).ok
         };
         press(host, ok);
         ensure!(

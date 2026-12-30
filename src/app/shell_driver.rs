@@ -1602,19 +1602,7 @@ impl App {
                     );
                 }
             }
-            #[cfg(any(
-                windows,
-                target_os = "macos",
-                target_os = "linux",
-                target_os = "android"
-            ))]
             Purpose::ModNotice => state.platform.window.request_redraw(),
-            #[cfg(any(
-                windows,
-                target_os = "macos",
-                target_os = "linux",
-                target_os = "android"
-            ))]
             Purpose::ModDelete(removal) => {
                 let on_mods_page = crate::app::input::precedence::route_page(
                     &state.frontend,
@@ -3001,7 +2989,8 @@ impl App {
                 &state.settings,
                 down,
             ) {
-                Self::close_mix_mods(state);
+                let then = ShellExitThen::CloseMixMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
             }
             return;
         }
@@ -3054,12 +3043,6 @@ impl App {
             None => return,
         };
         Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, then);
-    }
-
-    /// Mix Mods slides out and the Mods page opens, on the mix just made.
-    pub(super) fn close_mix_mods(state: &mut AppState) {
-        let then = ShellExitThen::CloseMixMods;
-        Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---

@@ -1187,7 +1187,11 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
-            ScreenPage::MixMods => Self::close_mix_mods(state),
+            ScreenPage::MixMods => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::MixMods,
+                ShellExitThen::CloseMixMods,
+            ),
             ScreenPage::GetMods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::GetMods,

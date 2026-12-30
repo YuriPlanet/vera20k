@@ -444,7 +444,8 @@ impl MoviesCapture {
                     .take(geometry.visible_rows)
                     .position(|row| {
                         let in_use = press == ModsPress::DeleteInUse;
-                        row.folder.is_some() && mods.in_use(row) == in_use && row.needs.is_none()
+                        let playable = row.needs.is_none() && row.missing.is_none();
+                        !row.is_original() && playable && mods.in_use(row) == in_use
                     })
                     .map(|visible| geometry.row(visible))
                     .context("the Mods list shows no row to pick")?;

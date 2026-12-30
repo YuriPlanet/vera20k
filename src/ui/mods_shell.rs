@@ -100,21 +100,25 @@ pub(super) fn nodes_of(page: &MenuPageSpec, prompt: &'static str) -> NodeSpec {
 pub struct NameDialogRects {
     /// The panel: the template's dialog in `PUDLGBGN.SHP`'s shape.
     pub panel: RectPx,
-    /// Where the hint and the name field start, as a box's text does.
+    /// Where the hint starts, as a box's text does.
     pub body: RectPx,
+    /// The name's field, under the hint.
+    pub field: RectPx,
     pub ok: RectPx,
     pub close: RectPx,
 }
 
 impl NameDialogRects {
     /// `aspect`: the panel art's height over its width, when it is loaded;
-    /// the panel keeps that shape, centred on the template's dialog.
+    /// the panel keeps that shape, centred on the template's dialog. `line`: a
+    /// text line's height, and `inset` the field's space above and below one.
     pub fn new(
         dialog: RectPx,
         body: RectPx,
         ok: RectPx,
         close: RectPx,
         aspect: Option<f32>,
+        (line, inset): (i32, i32),
     ) -> Self {
         let h = aspect
             .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
@@ -125,14 +129,21 @@ impl NameDialogRects {
         Self {
             panel: RectPx::new(dialog.x, y.max(0), dialog.w, h),
             body,
+            field: RectPx::new(
+                body.x,
+                body.y + line + (line / 2).max(4),
+                body.w,
+                line + 2 * inset,
+            ),
             ok,
             close,
         }
     }
 
-    /// OK's or Close's window.
+    /// The field's, OK's or Close's window.
     pub fn rect_of(&self, id: u16) -> Option<RectPx> {
         match id {
+            NAME_EDIT => Some(self.field),
             NAME_OK => Some(self.ok),
             NAME_CLOSE => Some(self.close),
             _ => None,
@@ -140,9 +151,9 @@ impl NameDialogRects {
     }
 }
 
-/// The name dialog's widgets, flat under the page's dialog: the edit,
-/// which only takes keys (the overlay paints its field and the hint), OK and
-/// Close. `app::shell_mods` shows them and places them.
+/// The name dialog's widgets, flat under the page's dialog: the edit, whose
+/// field the overlay paints with the hint, OK and Close. `app::shell_mods`
+/// shows them and places them.
 pub(super) fn name_dialog_nodes() -> [NodeSpec; 3] {
     let hidden = |spec: NodeSpec| spec.with(Prop::Visible, Value::Bool(false));
     let button =
@@ -175,7 +186,6 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(MIX, 149, "VERA:MixMods", "VERA:MixModsHelp"),
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(DELETE, 176, "VERA:ModDelete", "VERA:ModDeleteHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(GET, 203, "VERA:GetMods", "VERA:GetModsHelp"),

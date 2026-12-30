@@ -71,7 +71,11 @@ impl App {
                 event,
             );
             if made {
-                Self::close_mix_mods(state);
+                Self::leave_shell_dialog_then(
+                    state,
+                    crate::app::frontend::shell_transition::ShellSlideKind::MixMods,
+                    crate::app::shell_driver::ShellExitThen::CloseMixMods,
+                );
             }
             return;
         }

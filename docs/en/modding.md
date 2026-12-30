@@ -694,7 +694,7 @@ Phobos=no
 To remove a mod, select it and press **Delete**. VERA20k asks first, then deletes the mod's
 folder for good. On desktop, play something else first if the mod is in use. If a mix uses the
 mod, the question names the mix: it goes on without the mod, or goes too when only one mod is
-left in it.
+left in it or another mix has the same mods in the same order.
 
 <a id="mix-mods"></a>
 ### Mix mods
