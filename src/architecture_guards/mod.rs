@@ -1051,7 +1051,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 11),
+                ("sim/game_entity/attachments.rs", 10),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1307,6 +1307,65 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
                 "fn low_bridge_tube_state(",
                 "fn set_low_bridge_tube_state(",
                 "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Sinking lives only in the `Columns` column
+/// (`sim/entity_store/sinking.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a sinking accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::sinking` is a delegate to the column. The pure
+/// `SinkingState` state methods in `world/sinking_state.rs` keep
+/// their own signatures; the store module is their only production
+/// caller.
+#[test]
+fn sinking_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("sinking:") && !production.contains(".sinking"),
+                "{} still references Attachments.sinking",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::sinking` is a delegate to the column.
+        // `world/sinking_state.rs` owns the pure `SinkingState` transitions.
+        if file.rel.as_str() != "sim/entity_store/sinking.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/world/sinking_state.rs"
+            && file.rel.as_str() != "sim/world/sinking.rs"
+            && file.rel.as_str() != "render/snapshot.rs"
+            && file.rel.as_str() != "app/presentation/frame.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn sinking(",
+                "fn sinking_mut(",
+                "fn sinking_at(",
+                "fn sinking_is_active(",
+                "fn sinking_is_active_at(",
+                "fn sinking_sound_edge_pending(",
+                "fn sinking_sound_edge_pending_at(",
+                "fn begin_ship_sinking(",
+                "fn start_sinking(",
+                "fn start_ice_sinking(",
+                "fn note_sinking_sound_edge(",
+                "fn set_sinking_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

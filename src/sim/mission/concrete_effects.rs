@@ -878,7 +878,7 @@ pub fn assign_target_commits(
             if let Some((target, core)) = entities.get_with_core(id) {
                 core.status().is_object_alive()
                     && core.health().current() != 0
-                    && !target.sinking().is_active()
+                    && !entities.sinking_is_active(id)
                     && !(target.category().is_infantry()
                         && target.mission_leaf.as_infantry().is_some_and(|leaf| {
                             crate::sim::movement::infantry_action::in_death_sequence(leaf.doing())

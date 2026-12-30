@@ -46,7 +46,7 @@ pub(crate) fn kratos_techno_dead(
     !entities.is_alive(id)
         || !entities.is_object_alive(id)
         || entity.crash.is_crashing()
-        || entity.sinking().is_active()
+        || entities.sinking_is_active(id)
 }
 
 /// Kratos `AnimStatus::OnUpdate_Damage` (`AnimStatus.cpp`): start the

@@ -2785,7 +2785,7 @@ fn phobos_wait_until_full_ammo(
         if !core.is_alive()
             || core.status().in_limbo()
             || (action == 10101
-                && (!core.status().is_object_alive() || entity.sinking().is_active()))
+                && (!core.status().is_object_alive() || sim.entities().sinking_is_active(id)))
         {
             return None;
         }

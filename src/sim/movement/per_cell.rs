@@ -436,9 +436,10 @@ impl Simulation {
         let Some(terrain) = self.map.resolved_terrain.as_ref() else {
             return false;
         };
-        let Some((entity, hot)) = self.substrate.entities.get_with_hot(id) else {
+        let Some((slot, entity)) = self.substrate.entities.get_in_hot_slot(id) else {
             return false;
         };
+        let hot = self.substrate.entities.hot_at(slot);
         if super::motion_query::is_moving(entity) != Some(false) {
             return false;
         }
@@ -462,7 +463,7 @@ impl Simulation {
                 .bridge_flags_0x1180()
                     & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
                     != 0
-            || entity.sinking().is_active()
+            || self.substrate.entities.sinking_is_active_at(slot)
         {
             return false;
         }

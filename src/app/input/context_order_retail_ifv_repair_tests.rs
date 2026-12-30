@@ -794,7 +794,7 @@ fn a_sinking_destroyer_switches_from_repair_to_select_at_minus_twenty() {
         let grid = sim.path_grid_snapshot().unwrap();
         for step in 0..=4 {
             let (body, core) = sim.entities().get_with_core(ship).unwrap();
-            assert!(body.sinking().is_active());
+            assert!(sim.entities().sinking_is_active(ship));
             assert_eq!(core.health().current(), 1);
             let height = crate::sim::movement::air_movement::current_fly_height(
                 body,

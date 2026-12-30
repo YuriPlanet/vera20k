@@ -742,7 +742,7 @@ fn stock_squid_third_party_victim_death_uninits_suppressed_owner_and_owned_anim(
     // The fatal receiver records the loss before Unit737E43..737E58
     // restores Health1/Alive and retains the hull for sinking, not UnInit.
     assert!(host.seldom.kill_record.is_recorded());
-    assert!(host.sinking().is_active());
+    assert!(scene.sim.substrate.entities.sinking_is_active(scene.ship));
     assert!(host_core.status().is_object_alive());
     assert_eq!(
         host_core.health().current(),
@@ -977,9 +977,9 @@ fn stock_squid_cull_thresholds_include_red_and_elite_yellow_boundaries() {
                 .entities
                 .get_with_core(scene.ship)
                 .unwrap();
-            if target.sinking().is_active() || target_core.health().current() != health {
+            if scene.sim.substrate.entities.sinking_is_active(scene.ship) || target_core.health().current() != health {
                 assert_eq!(
-                    target.sinking().is_active(),
+                    scene.sim.substrate.entities.sinking_is_active(scene.ship),
                     should_cull,
                     "elite={elite}, supplied HP={health}"
                 );
@@ -1051,7 +1051,7 @@ fn phobos_squid_grab_replaces_the_living_sink_with_fatal_c4_damage() {
         // living sink would retain a hull and a removal alone scores no kill.
         if let Some((target, core)) = scene.sim.substrate.entities.get_with_core(scene.ship) {
             assert!(
-                !target.sinking().is_active(),
+                !scene.sim.substrate.entities.sinking_is_active(scene.ship),
                 "fatal C4 follows Sinkable=no instead of forcing the living sink"
             );
             if core.health().current() > 0 {
@@ -1337,7 +1337,7 @@ fn compare_native_grapple_state(scene: &Encounter, expected: &serde_json::Value)
         ])
     );
     assert_eq!(
-        json!(u8::from(victim.sinking().is_active())),
+        json!(u8::from(scene.sim.substrate.entities.sinking_is_active(scene.ship))),
         expected["victim"]["sinking"]
     );
     let expected_roll = f32::from_bits(expected["victim"]["angle_bits"].as_u64().unwrap() as u32);

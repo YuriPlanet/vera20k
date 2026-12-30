@@ -834,7 +834,7 @@ fn ctrl_click_on_a_sinking_transport_still_dispatches_the_passenger_action() {
         let grid = sim.path_grid_snapshot().unwrap();
         for _ in 0..180 {
             let body = sim.entities().get(carrier).unwrap();
-            if body.sinking().is_active() && body.position.exact_z_leptons() == Some(-20) {
+            if sim.entities().sinking_is_active(carrier) && body.position.exact_z_leptons() == Some(-20) {
                 break;
             }
             sim.advance_tick(
@@ -846,7 +846,7 @@ fn ctrl_click_on_a_sinking_transport_still_dispatches_the_passenger_action() {
             );
         }
         let body = sim.entities().get(carrier).unwrap();
-        assert!(body.sinking().is_active());
+        assert!(sim.entities().sinking_is_active(carrier));
         assert_eq!(body.position.exact_z_leptons(), Some(-20));
         let enter = Command::MegaMission {
             entity_id: gi,

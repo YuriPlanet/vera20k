@@ -420,6 +420,7 @@ impl<'a> FireSubject<'a> {
         let firer_core = self.entities.core_at(firer_slot);
         let berserk = self.entities.berserk_is_active_at(firer_slot);
         let firer_mission = self.entities.mission_at(firer_slot);
+        let firer_sinking = self.entities.sinking_is_active_at(firer_slot);
         let body_facing_now = firer_core.body_facing().current(frame);
         let firer_status = firer_core.status();
         let (
@@ -444,7 +445,7 @@ impl<'a> FireSubject<'a> {
                 firer.emp_remaining(),
                 berserk,
                 firer.is_falling_down(),
-                firer.sinking().is_active(),
+                firer_sinking,
                 firer.passenger_role().in_open_transport(),
                 match transport {
                     None => Transporter::None,
@@ -488,7 +489,7 @@ impl<'a> FireSubject<'a> {
                 0,
                 berserk,
                 false,
-                false,
+                firer_sinking,
                 false,
                 Transporter::None,
                 false,
@@ -677,10 +678,9 @@ impl<'a> FireSubject<'a> {
                 (Some(entity), Some(target_obj)) => {
                     let target_status = resolved.status;
                     let category = entity.category();
-                    let (sinking, iron_curtained, parasite_lock_until) = if entity.has_attachments()
-                    {
+                    let sinking = self.entities.sinking_is_active(entity.stable_id());
+                    let (iron_curtained, parasite_lock_until) = if entity.has_attachments() {
                         (
-                            entity.sinking().is_active(),
                             crate::sim::superweapon::invulnerability::is_invulnerable(
                                 entity.invulnerability(),
                                 frame,
@@ -688,7 +688,7 @@ impl<'a> FireSubject<'a> {
                             entity.parasite().launch_lock() as i32,
                         )
                     } else {
-                        (false, false, 0)
+                        (false, 0)
                     };
                     let chrono_warp_latch = entity.locomotor.as_ref().is_some_and(|loco| {
                         loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Teleport

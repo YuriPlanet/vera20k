@@ -431,17 +431,20 @@ impl Simulation {
         use crate::rules::locomotor_type::LocomotorKind;
         // A quiet unit is not falling (`world::quiet_units`).
         let quiet = self.quiet(stable_id);
-        let admitted =
-            self.substrate
-                .entities
-                .get_with_status(stable_id)
-                .and_then(|(entity, status)| {
-                    let sinking = entity.sinking().is_active();
-                    entity.locomotor.as_ref().and_then(|locomotor| {
-                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                            .then(|| locomotor.active_kind())
-                    })
-                });
+        let admitted = self.substrate.entities.get_in_hot_slot(stable_id).and_then(
+            |(slot, entity)| {
+                let status = self.substrate.entities.status_at(slot);
+                // A quiet unit is not sinking (quiet_candidate requires
+                // rocking_updates, which includes sinking, to be off), so
+                // the sinking read starts from the slot already resolved
+                // above and adds no lookup.
+                let sinking = !quiet && self.substrate.entities.sinking_is_active_at(slot);
+                entity.locomotor.as_ref().and_then(|locomotor| {
+                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
+                        .then(|| locomotor.active_kind())
+                })
+            },
+        );
         let Some(kind) = admitted else {
             return Ok(LocomotorProcess::default());
         };
@@ -3278,14 +3281,18 @@ impl Simulation {
             // Aircraft414DA8..414DB0 rereads Object+90 after the complete Foot
             // tail. A dead aircraft returns before descent, wake draws and the
             // remaining class suffix, regardless of which callback cleared Alive.
-            let current = sim.substrate.entities.get_with_status(stable_id);
-            let category = current.map(|(entity, _)| entity.category());
-            let mut alive = current.is_some_and(|(_, status)| status.is_object_alive());
+            let current = sim.substrate.entities.get_in_hot_slot(stable_id);
+            let category = current.map(|(_, entity)| entity.category());
+            let mut alive = current.is_some_and(|(slot, _)| {
+                sim.substrate.entities.status_at(slot).is_object_alive()
+            });
             if category.is_some_and(|c| c.is_aircraft()) && !alive {
                 break 'post;
             }
             // Only a sinking hull can run callbacks between the two alive checks.
-            if current.is_some_and(|(entity, _)| entity.sinking().is_active()) {
+            if current.is_some_and(|(slot, _)| {
+                sim.substrate.entities.sinking_is_active_at(slot)
+            }) {
                 if sim.tick_ship_sinking(
                     stable_id,
                     rules,

@@ -571,6 +571,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                 .unwrap();
             let (speed, _) = super::super::track_speed::advance(
                 entity,
+                false,
                 status.on_bridge(),
                 mover_facts,
                 rules.object("MOVER"),

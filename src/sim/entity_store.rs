@@ -54,6 +54,7 @@ mod mut_views;
 mod records;
 mod rest;
 mod rocking;
+mod sinking;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -187,6 +188,10 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// Sinking lifetime and sound edge, slot-aligned with `slots.ids()`.
+    /// A dense value column: `AFLOAT` is a real value. `insert` installs
+    /// `AFLOAT` and a load transfers the wire's value by move.
+    sinking: Vec<crate::sim::world::sinking_state::SinkingState>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

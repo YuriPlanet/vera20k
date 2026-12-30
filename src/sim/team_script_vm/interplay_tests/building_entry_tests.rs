@@ -277,11 +277,7 @@ fn phobos_ammo_wait_checks_the_entire_team_before_the_next_line() {
         assert_eq!(returning(&sim), enabled, "{action}");
         // The newer wait ignores a sinking member even with positive HP.
         if sinks {
-            sim.entities_mut_for_test()
-                .get_mut(plane)
-                .unwrap()
-                .sinking_mut()
-                .start();
+            sim.entities_mut_for_test().start_sinking(plane);
         } else {
             ammo(&mut sim, plane, 2);
         }

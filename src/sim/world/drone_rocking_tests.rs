@@ -760,7 +760,7 @@ fn compare_drone_component(scene: &DroneScene, native: &serde_json::Value) {
         ])
     );
     assert_eq!(
-        json!(u8::from(victim.sinking().is_active())),
+        json!(u8::from(scene.sim.substrate.entities.sinking_is_active(scene.tank))),
         native["victim"]["sinking"]
     );
     let actual = scene

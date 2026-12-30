@@ -629,8 +629,9 @@ fn crashing_sinking_and_limbo_aircraft_freeze_the_attitude_update() {
                 .crash
                 .set_crashing_for_test(true),
             1 => {
-                *sim.substrate.entities.get_mut(plane).unwrap().sinking_mut() =
-                    crate::sim::world::SinkingState::active_for_test();
+                sim.substrate
+                    .entities
+                    .set_sinking_for_test(plane, crate::sim::world::SinkingState::active_for_test());
             }
             _ => {
                 sim.substrate

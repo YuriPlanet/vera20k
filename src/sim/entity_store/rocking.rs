@@ -84,7 +84,7 @@ impl EntityStore {
         let Some(entity) = cols.entities[index].as_ref() else {
             return false;
         };
-        entity.sinking().is_active()
+        cols.sinking[index].is_active()
             || cols.rocking[index]
                 .as_deref()
                 .is_some_and(|state| entity.crash.is_crashing() || !state.at_rest())
@@ -168,7 +168,7 @@ impl EntityStore {
         let Some(entity) = self.cols.entities[slot].as_ref() else {
             return false;
         };
-        let sinking = entity.sinking().is_active();
+        let sinking = self.cols.sinking[slot].is_active();
         let inputs = RockingUpdateInputs {
             direct_rocker_linked: false,
             is_foot: matches!(

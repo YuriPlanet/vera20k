@@ -589,7 +589,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
                     native["initial"]["health"].as_i64().unwrap() as i32
                 );
             }
-            if actor.sinking().is_active() {
+            if scene.sim().entities().sinking_is_active(ship) {
                 assert!(!engineer_present);
                 assert_retained_naval_ship(
                     scene.sim(),
@@ -783,7 +783,7 @@ fn assert_retained_naval_ship(
     assert_eq!(actor_status.is_object_alive(), native["alive"] == 1);
     assert_eq!(actor_status.in_limbo(), native["limbo"] == 1);
     assert_eq!(actor_status.cell_marked(), native["marked"] == 1);
-    assert_eq!(actor.sinking().is_active(), native["sinking"] == 1);
+    assert_eq!(sim.entities().sinking_is_active(id), native["sinking"] == 1);
     assert_eq!(
         sim.in_logic_vector(actor.stable_id()),
         native["logic_registered"] == 1

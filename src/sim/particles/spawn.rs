@@ -1193,7 +1193,7 @@ impl Simulation {
                 || !status.is_live_on_map(core.is_alive())
                 || status.is_warped_out()
                 || entity.crash.is_crashing()
-                || entity.sinking().is_active()
+                || self.substrate.entities.sinking_is_active(stable_id)
                 || entity
                     .cloak()
                     .is_some_and(|cloak| matches!(cloak.state(), 1 | 2))

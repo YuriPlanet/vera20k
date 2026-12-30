@@ -106,16 +106,15 @@ fn clear_attitude(entities: &mut EntityStore, id: u64) {
 /// zero/absent health, cleared ObjectClass Alive flag, crashing, sinking,
 /// missing type or limbo.
 fn alive(entities: &EntityStore, interner: &StringInterner, rules: &RuleSet, id: u64) -> bool {
-    let Some((entity, status)) = entities.get_with_status(id) else {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
         return false;
     };
-    let Some(health) = entities.health(id) else {
-        return false;
-    };
+    let status = entities.status_at(slot);
+    let health = entities.health_at(slot);
     health.is_alive()
         && status.is_object_alive()
         && !entity.crash.is_crashing()
-        && !entity.sinking().is_active()
+        && !entities.sinking_is_active_at(slot)
         && !status.in_limbo()
         && interner.object_type(entity.type_ref(), rules).is_some()
 }

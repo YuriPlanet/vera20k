@@ -409,7 +409,7 @@ fn can_detonate_on(
     if status.in_limbo()
         || !status.is_object_alive()
         || !core.is_alive()
-        || target.sinking().is_active()
+        || entities.sinking_is_active(target_id)
         || status.is_warped_out()
     {
         return false;

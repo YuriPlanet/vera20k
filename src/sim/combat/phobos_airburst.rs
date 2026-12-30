@@ -384,7 +384,7 @@ impl<'a> ChildContext<'a> {
                 && status.is_object_alive()
                 && core.is_alive()
                 && !status.in_limbo()
-                && !techno.sinking().is_active()
+                && !substrate.entities.sinking_is_active(techno_id)
                 && (ext.retarget_self || techno_id != self.source_id)
                 && splits_projectile_check(
                     &substrate.entities,

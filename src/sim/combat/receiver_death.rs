@@ -772,11 +772,7 @@ fn finish_concrete_death(
         effects.despawned_ids.push(dead_id);
     } else if has_animation
         && deferred_death.is_none()
-        && !world
-            .substrate
-            .entities
-            .get(dead_id)
-            .is_some_and(|entity| entity.sinking().is_active())
+        && world.substrate.entities.sinking_is_active(dead_id)
     {
         // Non-Infantry SHP lifetime remains on its existing, VERA-only path.
         // Natively only InfantryClass::ReceiveDamage reads InfDeath; this
@@ -865,11 +861,7 @@ fn finish_concrete_death(
         effects.despawned_ids.push(dead_id);
     } else if category.is_unit()
         && !crashable
-        && world
-            .substrate
-            .entities
-            .get(dead_id)
-            .is_some_and(|entity| entity.sinking().is_active())
+        && world.substrate.entities.sinking_is_active(dead_id)
     {
         // Unit738493 checks +3CD after Mark(UP), passenger/crew handling and
         // Crashable; a Crashable type its Crash refused is UnInit even when

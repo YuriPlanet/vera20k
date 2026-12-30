@@ -1213,9 +1213,9 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
     if status.in_limbo()
         || !health.is_alive()
         || !status.is_object_alive()
-        || entity.sinking().is_active()
+        || world.substrate.entities.sinking_is_active(id)
     {
-        if !health.is_alive() || !status.is_object_alive() || entity.sinking().is_active() {
+        if !health.is_alive() || !status.is_object_alive() || world.substrate.entities.sinking_is_active(id) {
             // The shield pointer is gone; its attached idle animation still
             // belongs to this object's animation owner until `UnInit`.
             if let Some(mut dropped) = world

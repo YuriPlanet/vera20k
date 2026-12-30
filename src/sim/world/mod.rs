@@ -2000,6 +2000,7 @@ const WAKE_DRAW_FLAGS: u32 = 0x600;
 /// `TechnoTypeExt::Wake`, else `[General] Wake`.
 pub(crate) fn wake_anchor_for<'a>(
     entity: &crate::sim::game_entity::GameEntity,
+    sinking: bool,
     active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     body_facing: crate::sim::movement::FacingClass,
     on_bridge: bool,
@@ -2012,7 +2013,7 @@ pub(crate) fn wake_anchor_for<'a>(
 ) -> Option<(crate::sim::anim_class::AnimWorldCoord, &'a str)> {
     // Foot4DA81A bypasses the locomotor (and its movement-wake producer)
     // while sinking. Unit AI owns that hull's separate jittered wake.
-    if entity.sinking().is_active() {
+    if sinking {
         return None;
     }
     let locomotor = entity.locomotor.as_ref().map(|loco| loco.active_kind())?;

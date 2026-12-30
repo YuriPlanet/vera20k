@@ -953,7 +953,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
     );
     sim.commit_noncombat_aoe_hits(&rules, None, &[hit], &mut FrameEffects::default());
     let (retained, retained_core) = sim.substrate.entities.get_with_core(ship).unwrap();
-    assert!(retained.sinking().is_active());
+    assert!(sim.substrate.entities.sinking_is_active(ship));
     assert_eq!(retained_core.health().current(), 1);
     assert!(retained_core.status().is_object_alive() && !retained_core.status().in_limbo());
     assert!(!retained_core.status().cell_marked());

@@ -83,16 +83,17 @@ fn retains_dying_hull(
     rules: &RuleSet,
     id: u64,
 ) -> bool {
-    entities.get(id).is_some_and(|entity| {
-        if interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| object.crashable)
-        {
-            entity.crash.is_crashing()
-        } else {
-            entity.sinking().is_active()
-        }
-    })
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
+        return false;
+    };
+    if interner
+        .object_type(entity.type_ref(), rules)
+        .is_some_and(|object| object.crashable)
+    {
+        entity.crash.is_crashing()
+    } else {
+        entities.sinking_is_active_at(slot)
+    }
 }
 
 /// The live CellClass level of a cell in the terrain the simulation owns,

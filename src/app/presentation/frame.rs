@@ -978,7 +978,7 @@ impl ObjectRecord {
             warped: entity.temporal().is_warped(),
             berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),
-            sinking: entity.sinking().is_active(),
+            sinking: at.sim.entities().sinking_is_active(entity.stable_id()),
             inside_transport: entity.passenger_role().is_inside_transport(),
             rocking: at.sim.entities().rocking(entity.stable_id()).map(|_| ()),
             mission: Mission::of(&hot.mission()),

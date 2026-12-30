@@ -1306,12 +1306,12 @@ fn chrono_walk_tail(
     if rules.chrono_walk_skips_dead_owner_mark()
         && !substrate
             .entities
-            .get_with_hot(id)
-            .is_some_and(|(entity, hot)| {
-                hot.status().is_object_alive()
-                    && !hot.status().in_limbo()
-                    && hot.health().current() > 0
-                    && !entity.sinking().is_active()
+            .get_in_hot_slot(id)
+            .is_some_and(|(slot, _)| {
+                substrate.entities.status_at(slot).is_object_alive()
+                    && !substrate.entities.status_at(slot).in_limbo()
+                    && substrate.entities.health_at(slot).current() > 0
+                    && !substrate.entities.sinking_is_active_at(slot)
             })
     {
         return true;

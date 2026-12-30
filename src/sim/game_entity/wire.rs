@@ -115,7 +115,7 @@ pub struct GameEntityWireRef<'a> {
     death: crate::sim::world::lifecycle_state::TerminalLifetime,
     move_sound: crate::sim::world::move_sound_state::MoveSoundState,
     crash: &'a crate::sim::world::crash_state::CrashLatch,
-    sinking: &'a crate::sim::world::sinking_state::SinkingState,
+    sinking: crate::sim::world::sinking_state::SinkingState,
     passenger_role: &'a Sparse<PassengerRole>,
     bunker: &'a Sparse<crate::sim::docking::bunker_link_state::BunkerLinks>,
     door: &'a crate::sim::door::DoorClass,
@@ -145,6 +145,7 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        sinking: crate::sim::world::sinking_state::SinkingState,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -213,7 +214,7 @@ impl<'a> GameEntityWireRef<'a> {
             death: status.death(),
             move_sound: hot.move_sound(),
             crash: &entity.crash,
-            sinking: &attachments.sinking,
+            sinking,
             passenger_role: &attachments.passenger_role,
             bunker: &entity.bunker,
             door: &entity.door,
@@ -421,6 +422,7 @@ impl GameEntityWire {
         crate::sim::combat::BerserkState,
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        crate::sim::world::sinking_state::SinkingState,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -481,7 +483,9 @@ impl GameEntityWire {
         .then(|| Box::new(self.foot_air));
         // A rare state at its default keeps no storage, so an ordinary
         // object loads without attachments.
-        // Loading a store column alone must leave attachments empty.
+        // Voxel recoil, rocking, berserk and sinking are store columns,
+        // not attachments: a recoil-, rocking-, berserk- or sinking-only
+        // load must not materialise an otherwise-empty `Attachments`.
         let linked = self.emp.is_stored()
             || foot_air.is_some()
             || rare_links.is_stored()
@@ -492,7 +496,6 @@ impl GameEntityWire {
             || !self.parasite.is_unlinked()
             || self.invulnerability.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
-            || !self.sinking.is_default()
             || self.fall.is_stored()
             || self.lift.is_stored()
             || self.temporal.is_stored()
@@ -509,7 +512,6 @@ impl GameEntityWire {
                 parasite: self.parasite,
                 invulnerability: self.invulnerability,
                 flight_attitude: self.flight_attitude,
-                sinking: self.sinking,
                 fall: self.fall,
                 lift: self.lift,
                 temporal: self.temporal,
@@ -554,6 +556,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.berserk,
             self.low_bridge_tube_state,
             self.gattling,
+            self.sinking,
         )
     }
 }
@@ -577,13 +580,14 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                crate::sim::world::sinking_state::SinkingState::AFLOAT,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -632,12 +636,13 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                crate::sim::world::sinking_state::SinkingState::AFLOAT,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -646,7 +651,6 @@ mod tests {
     fn rare_states_left_at_their_defaults_need_no_storage() {
         use crate::sim::movement::fly_height::FlightAttitude;
         use crate::sim::temporal_state::TemporalState;
-        use crate::sim::world::sinking_state::SinkingState;
 
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
@@ -665,7 +669,6 @@ mod tests {
         assert!(!entity.parasite().is_paralyzed(0));
         assert!(entity.invulnerability().is_none());
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
-        assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
         assert!(!entity.temporal_is_stored());
@@ -684,8 +687,10 @@ mod tests {
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
-        // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 8] = [
+        // Rocking, berserk and sinking are store columns, not attachments:
+        // their round trips are covered by the store tests
+        // (`entity_store_tests.rs`), which serialise through `EntityStore`.
+        let cases: [(&str, fn(&mut GameEntity)); 7] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {
@@ -700,10 +705,6 @@ mod tests {
                     100,
                     crate::util::fixed_math::SimFixed::lit("0.5"),
                 );
-            }),
-            ("sinking", |e| {
-                *e.sinking_mut() =
-                    crate::sim::world::sinking_state::SinkingState::active_for_test();
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),

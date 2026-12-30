@@ -55,6 +55,7 @@ fn a_jumpjet_cruising_over_water_leaves_no_wake() {
     assert_eq!(
         super::wake_anchor_for(
             jumpjet,
+            false,
             jumpjet_active_tube,
             jumpjet_facing,
             sim.substrate.entities.on_bridge(id),
@@ -273,6 +274,7 @@ Wake=MYWAKE
     let walker_facing = sim.substrate.entities.body_facing(id).expect("walker facing");
     let (_, name) = super::wake_anchor_for(
         walker,
+        false,
         walker_active_tube,
         walker_facing,
         sim.substrate.entities.on_bridge(id),

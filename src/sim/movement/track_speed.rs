@@ -209,6 +209,7 @@ pub(super) struct PureTrackSpeed {
 /// (`Drive 0x004B0F20..0x004B1295`, `Ship 0x006A05F0..0x006A095D`).
 pub(super) fn advance_pure(
     entity: &GameEntity,
+    sinking: bool,
     on_bridge: bool,
     mover_facts: crate::sim::world::MoverFacts,
     object: Option<&ObjectType>,
@@ -223,6 +224,7 @@ pub(super) fn advance_pure(
     let retained_target = loco.track_target_fraction_native(family);
     advance_pure_with_track(
         entity,
+        sinking,
         on_bridge,
         mover_facts,
         object,
@@ -241,6 +243,7 @@ pub(super) fn advance_pure(
 /// without mutating the entity first.
 pub(super) fn advance_pure_with_track(
     entity: &GameEntity,
+    sinking: bool,
     on_bridge: bool,
     mover_facts: crate::sim::world::MoverFacts,
     object: Option<&ObjectType>,
@@ -275,7 +278,7 @@ pub(super) fn advance_pure_with_track(
         accel: object.map_or(NativeF64Bits::POSITIVE_ZERO, |o| o.accel_factor),
         decel: object.map_or(NativeF64Bits::POSITIVE_ZERO, |o| o.decel_factor),
         slowdown_distance: object.map_or(0, |o| o.slowdown_distance),
-        sinking: entity.sinking().is_active(),
+        sinking,
         crush_slowdown: entity.foot_speed.crush_slowdown(),
         crush_slowdown_multiplier: object
             .map_or(super::drive_locomotion::CRUSH_SLOWDOWN_CAP, |object| {
@@ -333,6 +336,7 @@ pub(super) fn advance_pure_with_track(
 /// `0x006A05F0..0x006A095D`.
 pub(super) fn advance(
     entity: &mut GameEntity,
+    sinking: bool,
     on_bridge: bool,
     mover_facts: crate::sim::world::MoverFacts,
     object: Option<&ObjectType>,
@@ -343,6 +347,7 @@ pub(super) fn advance(
 ) -> (i32, Option<u64>) {
     let Some(pure) = advance_pure(
         entity,
+        sinking,
         on_bridge,
         mover_facts,
         object,
