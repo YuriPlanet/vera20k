@@ -25,6 +25,17 @@ fn main() {
         // tests, libraries and non-Windows targets at their existing defaults.
         println!("cargo::rustc-link-arg-bin=vera20k={argument}");
     }
+    // The UCRT import library otherwise satisfies the executable's
+    // `_seh_filter_exe` reference before the rlib object defining the
+    // unhandled-crash filter override is pulled in.
+    if target_os == "windows" && target_env == "msvc" {
+        let symbol = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86") {
+            "__seh_filter_exe"
+        } else {
+            "_seh_filter_exe"
+        };
+        println!("cargo::rustc-link-arg-bin=vera20k=/include:{symbol}");
+    }
     if target_os == "windows" {
         embed_windows_resources();
     }

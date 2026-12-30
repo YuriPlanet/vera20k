@@ -49,7 +49,7 @@ const SUPPORTED_UPDATER_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 1024;
 const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
-const LAUNCHER_USER_AGENT: &str = concat!(
+pub(crate) const LAUNCHER_USER_AGENT: &str = concat!(
     "VERA20k-Desktop-Launcher/",
     env!("CARGO_PKG_VERSION"),
     " (+https://vera20k.org)"

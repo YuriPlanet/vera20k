@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::watch;
+use tokio::time::MissedTickBehavior;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ use super::{
 const ACK_INTERVAL: Duration = Duration::from_secs(15);
 const ACK_REPLY: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const ROOM_LIST_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The lobby answers every ACK. One left unanswered means the connection has
 /// died, even while the socket still looks open.
@@ -45,6 +47,15 @@ impl AckWatch {
             Some(due) => tokio::time::sleep_until(due.into()).await,
             None => std::future::pending().await,
         }
+    }
+}
+
+/// Ends its task when the one that holds it ends.
+struct AbortOnDrop(tauri::async_runtime::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -166,9 +177,8 @@ impl LobbyManager {
             }
             return Ok(payload);
         }
-        // The lobby's `POST /v1/commands` returns already-pending unread events first
-        // (`pendingResponse`), queuing `watch_started` at the next cursor, and the concurrent
-        // WebSocket stream may consume it in parallel. Drain /v1/events and check recorded grants.
+        // The grant can also come behind the reply, or on the WebSocket stream, which records it.
+        // Drain /v1/events and check recorded grants.
         for _ in 0..8 {
             if let Some(payload) = {
                 let mut guard = self.session.lock().await;
@@ -210,7 +220,12 @@ impl LobbyManager {
 
     /// Starts a relay probe pass when one is due, never while a game starts
     /// or runs.
-    pub(super) fn maybe_probe(&self, app: &AppHandle, base: &str, stop_rx: &watch::Receiver<bool>) {
+    pub(super) fn maybe_probe(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        base: &str,
+        stop_rx: &watch::Receiver<bool>,
+    ) {
         if *stop_rx.borrow() {
             return;
         }
@@ -226,7 +241,7 @@ impl LobbyManager {
     /// otherwise.
     fn spawn_relay_probe_task(
         &self,
-        app: AppHandle,
+        app: AppHandle<impl Runtime>,
         base: String,
         token: String,
         mut stop_rx: watch::Receiver<bool>,
@@ -268,15 +283,7 @@ impl LobbyManager {
                 }
                 stop_watch.store(true, Ordering::Release);
             });
-            struct AbortOnDrop(Option<tauri::async_runtime::JoinHandle<()>>);
-            impl Drop for AbortOnDrop {
-                fn drop(&mut self) {
-                    if let Some(handle) = self.0.take() {
-                        handle.abort();
-                    }
-                }
-            }
-            let _watcher_guard = AbortOnDrop(Some(watcher_handle));
+            let _watcher_guard = AbortOnDrop(watcher_handle);
 
             let res = match mgr
                 .http
@@ -421,9 +428,32 @@ impl LobbyManager {
         });
     }
 
+    /// Refreshes the room list, and starts relay probe passes as they come
+    /// due (`maybe_probe`). The lobby can take many seconds to answer, and
+    /// its news must not wait for that.
+    fn spawn_room_list_refresh(
+        &self,
+        app: AppHandle<impl Runtime>,
+        base: String,
+        stop_rx: watch::Receiver<bool>,
+    ) -> AbortOnDrop {
+        let mgr = self.clone();
+        AbortOnDrop(tauri::async_runtime::spawn(async move {
+            let mut tick = tokio::time::interval(ROOM_LIST_INTERVAL);
+            tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                if let Ok(snap) = mgr.fetch_snapshot_internal().await {
+                    let _ = app.emit("lobby-snapshot", &snap);
+                    mgr.maybe_probe(&app, &base, &stop_rx);
+                }
+            }
+        }))
+    }
+
     pub(super) async fn spawn_stream_worker(
         &self,
-        app: AppHandle,
+        app: AppHandle<impl Runtime>,
         session_base: String,
     ) -> watch::Receiver<bool> {
         if let Some(old) = self.stop_tx.lock().await.take() {
@@ -435,10 +465,8 @@ impl LobbyManager {
 
         let mgr = self.clone();
         tauri::async_runtime::spawn(async move {
+            let _room_list = mgr.spawn_room_list_refresh(app.clone(), session_base, rx.clone());
             let mut backoff_secs = 5u64;
-            // The snapshot refresh also starts relay probe passes as they come
-            // due (`maybe_probe`), while the lobby answers.
-            let mut snapshot_tick = tokio::time::interval(Duration::from_secs(5));
             // A stream that was up has dropped: probe again once it is back.
             // A first connect that fails is not one; sign-in already probed.
             let mut ws_disconnected = false;
@@ -488,8 +516,8 @@ impl LobbyManager {
                         let mut ack = AckWatch::default();
 
                         loop {
-                            // A slow snapshot holds up this loop. In this order, frames
-                            // that arrived meanwhile count before the silence is judged.
+                            // In this order, frames that arrived while this loop was held
+                            // up count before the silence is judged.
                             tokio::select! {
                                 biased;
                                 _ = rx.changed() => {
@@ -535,12 +563,6 @@ impl LobbyManager {
                                     }
                                     ack.sent(Instant::now());
                                 }
-                                _ = snapshot_tick.tick() => {
-                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
-                                        let _ = app.emit("lobby-snapshot", &snap);
-                                        mgr.maybe_probe(&app, &session_base, &rx);
-                                    }
-                                }
                             }
                         }
                         ws_disconnected = true;
@@ -560,12 +582,6 @@ impl LobbyManager {
                                         return;
                                     }
                                 }
-                                _ = snapshot_tick.tick() => {
-                                    if let Ok(snap) = mgr.fetch_snapshot_internal().await {
-                                        let _ = app.emit("lobby-snapshot", &snap);
-                                        mgr.maybe_probe(&app, &session_base, &rx);
-                                    }
-                                }
                             }
                         }
                         backoff_secs = (backoff_secs * 2).min(60);
@@ -576,7 +592,7 @@ impl LobbyManager {
         initial_stop_rx
     }
 
-    async fn set_stream_mode(&self, app: &AppHandle, mode: &str) {
+    async fn set_stream_mode(&self, app: &AppHandle<impl Runtime>, mode: &str) {
         let guard = {
             let mut g = self.session.lock().await;
             if let Some(s) = g.as_mut() {
@@ -590,7 +606,7 @@ impl LobbyManager {
         }
     }
 
-    async fn deliver_polled_frame(&self, app: &AppHandle, parsed: Value) {
+    async fn deliver_polled_frame(&self, app: &AppHandle<impl Runtime>, parsed: Value) {
         let mut events = parsed
             .get("events")
             .and_then(|v| v.as_array())
@@ -620,7 +636,10 @@ impl LobbyManager {
         }
     }
 
-    async fn poll_events_once(&self, app: &AppHandle) -> Result<(), String> {
+    pub(super) async fn poll_events_once(
+        &self,
+        app: &AppHandle<impl Runtime>,
+    ) -> Result<(), String> {
         let (base, token, cursor, active_match_id) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
@@ -642,21 +661,29 @@ impl LobbyManager {
             .await;
         if let Ok(r) = res {
             let st = r.status();
+            let body = r.text().await;
+            if !self.signed_in_with(&token).await {
+                return Err("signed_out".to_string());
+            }
             if st == reqwest::StatusCode::UNAUTHORIZED {
                 *self.session.lock().await = None;
                 let status_ev = status_from_session(&None, &base, Some("Session expired".to_string()));
                 let _ = app.emit("lobby-status", &status_ev);
                 return Err("unauthorized".to_string());
             }
-            if st == reqwest::StatusCode::GONE {
+            // The lobby no longer has the news after this cursor.
+            if st == reqwest::StatusCode::CONFLICT {
                 if let Some(mid) = active_match_id {
-                    if self.resume_match(app, &mid).await.is_ok() {
-                        return Ok(());
+                    match self.try_resume_match(app, &mid).await {
+                        Err(e) if !e.temporary => {}
+                        // Resumed, or the lobby is busy and the next poll asks again. It
+                        // takes no logout during a match.
+                        _ => return Ok(()),
                     }
                 }
-                // Cursor evicted outside an active match, or match resume failed:
-                // terminate the stale session cleanly instead of looping on 410 GONE.
-                *self.session.lock().await = None;
+                // Outside an active match, or match resume failed: sign out, so that
+                // the room does not keep this player, instead of looping on the refusal.
+                self.sign_out(app).await;
                 let status_ev = status_from_session(
                     &None,
                     &base,
@@ -666,13 +693,13 @@ impl LobbyManager {
                 return Err("cursor_expired".to_string());
             }
             if st == reqwest::StatusCode::UPGRADE_REQUIRED {
-                let txt = r.text().await.unwrap_or_default();
+                let txt = body.unwrap_or_default();
                 let err = extract_api_error(st, &txt);
                 emit_lobby_status_alert(app, st, &txt, &err);
                 return Ok(());
             }
             if st.is_success() {
-                if let Ok(parsed) = r.json::<Value>().await {
+                if let Some(parsed) = body.ok().and_then(|txt| serde_json::from_str(&txt).ok()) {
                     self.deliver_polled_frame(app, parsed).await;
                 }
             }

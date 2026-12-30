@@ -376,8 +376,17 @@ pub(super) fn prepare_bullet<'r>(
         ),
     };
     if let Some((velocity, launch_speed)) = launch {
-        let (weapon_id, payload) =
+        let (weapon_id, mut payload) =
             shot_phases::shot_payload(substrate, interner, rules, snap, selected, prepared, head);
+        // A disappearing object can leave the bullet aimed at its last
+        // cell. Only an original order to attack the ice may plant on it.
+        if obj.ivan
+            && let TargetKind::Cell(x, y) = snap.target
+            && let Some(terrain) = map.resolved_terrain()
+            && crate::sim::world::ice::supports_ice_charge(terrain, (x, y))
+        {
+            payload = payload.with_ice_charge_cell((x, y));
+        }
         let bullet = super::super::FiredBullet {
             native_unique_id,
             source_id: snap.stable_id,

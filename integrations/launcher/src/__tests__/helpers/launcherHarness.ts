@@ -254,6 +254,7 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.state.online.room.visitingLobby = false;
   app.state.online.room.isQuickMatch = false;
   app.state.online.room.qmAutoStarted = false;
+  app.state.online.room.unpublished = null;
   app.state.online.room.stagingDigest = '';
   app.state.online.room.randomMapMeta = null;
   app.state.online.room.seed = 4242;

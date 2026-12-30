@@ -188,12 +188,12 @@ pub enum Tilt {
 }
 
 impl Tilt {
-    /// Slope type `slope` by the first type with the same tilt, 0 for level
+    /// Slope row `slope` by the first row with the same tilt, 0 for level
     /// ground (`voxel_slope::SLOPE_MATRICES`).
     pub fn same_slope(slope: u8) -> u8 {
         match slope {
             9..=12 => slope - 4,
-            0..=16 => slope,
+            0..=16 | 21..=24 => slope,
             _ => 0,
         }
     }

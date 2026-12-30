@@ -37,6 +37,8 @@ pub use link::{
     HopFeedback, LEAVE_ATTEMPTS, LEAVE_INTERVAL_MS, LinkState, OrderingGap, PACE_INTERVAL_MS,
     READY_REQUEST_INTERVAL_MS, REORDER_WINDOW, RESTORE_PULL_INTERVAL_MS, RecvWindow,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use sequenced::federation::sign_federation_roster;
 pub use sequenced::federation::{FEDERATION_LOST, FederationOutcome, MAX_FEDERATED_RELAYS};
 pub use sequenced::watch::{
     MAX_ROOM_WATCHERS, MAX_WATCH_DELAY_SECONDS, WATCH_MARK_MS, WATCH_TICKET_VERSION, WatchTicket,
@@ -292,6 +294,8 @@ pub struct ClientSession {
     // Relay datagrams of this session with a wrong tag (spec §6.4 item 6).
     mac_failures: u64,
     ordering: Option<sequenced::ClientOrdering>,
+    // This hop's Leave, as its sequence and exact bytes, once it was sent.
+    leave: Option<(u64, Vec<u8>)>,
     // The lobby's relay roster of a federated match, sent with each CONFIRM.
     federation: Option<Vec<u8>>,
     hop: link::HopLink,
@@ -353,6 +357,7 @@ impl ClientSession {
             session: None,
             mac_failures: 0,
             ordering: None,
+            leave: None,
             federation: None,
             hop: link::HopLink::default(),
             clock_ms: 0,
@@ -384,6 +389,10 @@ impl ClientSession {
         }
         self.federation = Some(roster.to_vec());
         Ok(())
+    }
+
+    pub fn is_federated(&self) -> bool {
+        self.federation.is_some()
     }
 
     pub fn source(&self) -> u8 {

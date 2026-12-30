@@ -859,6 +859,17 @@ impl ObjectRecord {
             at.sim.entities().voxel_recoil(entity.stable_id()),
             at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
+        if at.rules.phobos()
+            && entity.is_voxel()
+            && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                at.cells.as_ref(),
+                primary_facing,
+                at.binary_frame,
+            )
+        {
+            pose.stand_jumpjet(stance);
+        }
         let answers = Answers::of(
             entity,
             status,
@@ -898,7 +909,7 @@ impl ObjectRecord {
                 )
             });
         if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
-            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty, at.rules);
         }
         let mut seen = Seen::of(entity, at, object);
         let details =
@@ -959,7 +970,9 @@ impl ObjectRecord {
             building_art: entity.building_art.clone(),
             animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
+                // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
+                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
@@ -969,7 +982,8 @@ impl ObjectRecord {
                             at.sim.houses(),
                         ),
                         at.binary_frame.wrapping_sub(1),
-                    ),
+                    )
+                    && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
@@ -1345,7 +1359,7 @@ pub(crate) struct Miner {
 }
 
 impl Miner {
-    /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
+    /// The miner is at rest on its resource layer in this frame.
     pub(crate) fn is_harvesting_at_rest(self) -> bool {
         self.harvesting_at_rest
     }

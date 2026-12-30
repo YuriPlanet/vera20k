@@ -112,10 +112,12 @@ pub struct UnitSpriteKey {
     pub layer: VxlLayer,
     /// HVA animation frame index. 0 for most units; >0 for multi-frame animations.
     pub frame: u32,
-    /// Terrain slope type (0–16). 0 = flat, 1-4 = edge ramps, 5-8 = corner
-    /// ramps, 9-12 = corner tilt at NW/NE/SE/SW (alias of 5-8 in gamemd.exe),
-    /// 13-16 = edge tilt at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
-    /// clamps any value ≥ 17 to 0 before constructing this key. Different
+    /// Slope table row (`voxel_slope::ramp_row`): the terrain slope type
+    /// (0–16), or 21–24 for an edge ramp with Phobos on. 0 = flat,
+    /// 1-4 = edge ramps, 5-8 = corner ramps, 9-12 = corner tilt at
+    /// NW/NE/SE/SW (alias of 5-8 in gamemd.exe), 13-16 = edge tilt
+    /// at NW/NE/SE/SW. The consumer in app/presentation/instances/units.rs
+    /// clamps any slope type ≥ 17 to 0 before constructing this key. Different
     /// slopes produce distinct sprites with tilted models.
     pub slope_type: u8,
     /// A barrel's pitch step, `d32 - 8` of the unit's barrel elevation
@@ -707,8 +709,8 @@ impl Resident {
                     );
                     return;
                 };
-                let page = self.page_slots.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+let page = self.page_slots.len();
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
                 self.page_slots.push(PageSlot {
                     size,
                     shared_with: None,
@@ -1409,6 +1411,32 @@ impl UnitModel {
         })
     }
 
+    /// In the Nighthawk animation the first two sections are rotors.
+    /// Only anchor this layout when its fuselage really is stationary.
+    fn animation_anchor(&self, key: &UnitSpriteKey) -> Option<usize> {
+        const FUSELAGE: usize = 2;
+        if key.frame != 1 || key.layer != VxlLayer::Composite || self.type_id != "SHAD" {
+            return None;
+        }
+        let body = self.body.as_ref()?;
+        let hva = body.hva()?;
+        if body.identity() != ("SHAD", Some("SHAD"))
+            || body.vxl().limbs.len() != 3
+            || hva.frame_count != 2
+            || hva.section_count != 3
+            || !matches!(self.gun_parts(key.turret_index), (None, None))
+        {
+            return None;
+        }
+        for section in 0..hva.section_count {
+            let fixed = hva.get_transform(0, section)? == hva.get_transform(1, section)?;
+            if fixed != (section as usize == FUSELAGE) {
+                return None;
+            }
+        }
+        Some(FUSELAGE)
+    }
+
     /// Invalid mod indices have no gun parts. Native instead performs an
     /// unchecked array access (73B8D9..73B94F); no fallback to gun zero is
     /// claimed as parity. A valid model's hull remains drawable.
@@ -1468,6 +1496,7 @@ impl UnitModel {
         }
         let params = key.raster_params(None, true);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1499,6 +1528,7 @@ impl UnitModel {
         }
         let params = key.raster_params(slope_blend, use_buffer);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1799,6 +1829,7 @@ impl UnitModel {
         };
         let params = VxlRenderParams {
             frame: key.frame,
+            anchor_section: self.animation_anchor(key),
             facing: key.facing,
             slope_type: key.slope_type,
             body_tilt: Some(body_tilt),

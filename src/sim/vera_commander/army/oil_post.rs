@@ -50,7 +50,7 @@ fn unassigned(view: &View, state: &ArmyState, unit: &Own) -> bool {
             .any(|h| h.units.contains(&unit.id))
 }
 
-fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
+pub(super) fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
     !unit.docked && unassigned(view, state, unit)
 }
 

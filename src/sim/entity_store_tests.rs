@@ -191,7 +191,12 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
         let cell = crate::map::resolved_terrain::test_flat_cell(center.0, center.1);
         assert_eq!(
             store
-                .airborne_in_query_order(&crate::sim::sim_geo::CellRef::Real(&cell), radius, extent)
+                .airborne_in_query_order(
+                    &crate::sim::sim_geo::CellRef::Real(&cell),
+                    radius,
+                    extent,
+                    false,
+                )
                 .collect::<Vec<_>>(),
             expected,
             "{}",
@@ -2831,4 +2836,26 @@ fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
     assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
     assert!(!store.idle_decay_gattling(42, &table, false));
     assert!(!store.contains(42));
+}
+
+/// Phobos `0x412B40` reads each bucket of the square once, clamped to the
+/// 20 x 20 grid; the original's runs skip (3, 1) and its like.
+#[test]
+fn phobos_air_query_reads_the_whole_square_once() {
+    use crate::sim::occupancy_buckets::{
+        air_spatial_query_bucket_order, phobos_air_query_bucket_order,
+    };
+    // An extent of 10 makes a bucket one cell wide.
+    let square: Vec<u16> = phobos_air_query_bucket_order((5, 5), 3, 10, 10).collect();
+    let expected: Vec<u16> = (2..=8)
+        .flat_map(|row| (2..=8).map(move |column| row * 20 + column))
+        .collect();
+    assert_eq!(square, expected);
+    let stock: Vec<u16> = air_spatial_query_bucket_order(5, 5, 3, 10, 10).collect();
+    assert!(!stock.contains(&(6 * 20 + 8)));
+    assert!(square.contains(&(6 * 20 + 8)));
+    let near_origin: Vec<u16> = phobos_air_query_bucket_order((-1, 0), 0, 10, 10).collect();
+    assert_eq!(near_origin, [0, 20]);
+    let far_corner: Vec<u16> = phobos_air_query_bucket_order((19, 19), 1, 21, 21).collect();
+    assert_eq!(far_corner, [378, 379, 398, 399]);
 }

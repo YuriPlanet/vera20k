@@ -156,6 +156,8 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
+  /** Stands for the host's latest settings until the lobby has accepted them. */
+  unpublished: { sent: boolean } | null;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -682,6 +684,7 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
+        unpublished: null,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,

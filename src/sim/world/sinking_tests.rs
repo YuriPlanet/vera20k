@@ -692,3 +692,72 @@ fn retained_ship_skips_process_but_keeps_its_head_and_runs_sinking_ai() {
     );
     assert!(hull.sinking().sound_edge_seen());
 }
+
+/// Phobos `FootClass_ReceiveDamage_DyingFix` (`0x004D7431`): a sinking hull
+/// keeps the one hit point its death gave back, so the original destroys it
+/// again on every hit and books another loss each time. With Phobos on that
+/// point is lost once, with one more loss, and the hull goes on sinking until
+/// it is gone.
+#[test]
+fn phobos_a_sinking_ship_is_not_destroyed_again() {
+    use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
+    for phobos in [false, true] {
+        let (mut sim, mut rules, id) = fixture(0);
+        rules.set_phobos_for_test(phobos);
+        intern_rule_type_ids(&mut sim.interner, &rules);
+        resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
+        sim.map
+            .resolved_terrain
+            .as_mut()
+            .unwrap()
+            .cell_mut_for_test(113, 59)
+            .unwrap()
+            .land_type = crate::rules::terrain_rules::LandType::Water.as_index();
+        let warhead = sim.interner.intern(&rules.bridge_warheads.c4_name);
+        let owner = sim.interner.get("Americans").unwrap();
+        let before = sim.houses[&owner].stats().units_lost();
+        for frame in 10..13 {
+            sim.session.set_binary_frame_for_test(frame);
+            let event = EntityDamageEvent::direct_receiver(
+                id,
+                50,
+                0,
+                RAD_NO_ATTACKER,
+                None,
+                warhead,
+                ReceiverCallFlags {
+                    ignore_defenses: true,
+                    arg6: true,
+                },
+            );
+            sim.commit_direct_damage_receiver(
+                &rules,
+                None,
+                event,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+            let (hull, core) = sim.substrate.entities.get_with_core(id).unwrap();
+            assert!(hull.sinking().is_active());
+            assert_eq!(
+                core.health().current(),
+                i32::from(!phobos),
+                "Phobos {phobos}, frame {frame}"
+            );
+        }
+        assert_eq!(
+            sim.houses[&owner].stats().units_lost() - before,
+            if phobos { 1 } else { 3 },
+            "Phobos {phobos}: losses booked by three hits"
+        );
+        let gone = (13..200).any(|frame| {
+            sim.session.set_binary_frame_for_test(frame);
+            let _ = sim.advance_live_object_turn(
+                id,
+                &rules,
+                &mut crate::sim::world::techno_ai::ObjectAiCtx::default(),
+            );
+            !sim.substrate.entities.is_object_alive(id)
+        });
+        assert!(gone, "Phobos {phobos}: the hull sinks out of the map");
+    }
+}

@@ -37,6 +37,8 @@ AircraftDockingDir.DefaultToPoseDir=no
 
 ## 行为
 
+属于生成者的飞机（如航母的大黄蜂、驱逐舰的鱼鹰）降落时朝向生成者当时的朝向，优先于本页所有键。
+
 建筑的停靠位朝向优先于飞机的 `LandingDir`。VERA 通过飞机无线电 0 号槽的联络找到建筑，再用建筑上该飞机的联络槽确定停靠位序号；联络缺失或序号未知时读取建筑的 0 号位。
 
 `AircraftDockingDir` 与 `AircraftDockingDir0` 是同一个设置。后续停靠位没有单独写 `AircraftDockingDirN` 时也回落到 0 号位。停靠位键仅在 `NumberOfDocks > 0` 时读取，超出该数量的停靠位会被忽略。
@@ -69,11 +71,10 @@ AircraftDockingDir.DefaultToPoseDir=no
 - `src/rules/ruleset/config_hash.rs` — `phobos-landing-direction-v1` 覆盖解析后的 `LandingDir` 与按建筑停靠位方向；`phobos-aircraft-docking-default-v1` 覆盖全局 `false` 和不同于全局值的建筑 ART 覆盖。
 - `src/rules/phobos_switch.rs` — 把全局键与 ART 覆盖列入 Phobos 输入。
 
-回归测试：`phobos_reads_landing_and_docking_directions`、`nonpositive_docks_leave_no_docking_direction`、`aircraft_docking_dir_alone_is_slot_zero`、`building_slot_direction_overrides_the_aircraft_landing_dir`、`aircraft_landing_dir_is_a_256_way_heading`、`positive_landing_dir_applies_to_non_airport_bound_aircraft`、`negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`、`phobos_dock_default_is_pose_dir_as_a_256_way_byte`、`phobos_field_default_scales_pose_dir_by_32`、`stock_landing_direction_keeps_the_eight_way_pose_shift`、`phobos_reads_docking_default_to_pose_dir`、`docking_default_false_uses_the_building_facing_before_landing_dir`、`building_art_docking_default_can_override_the_global_value`、`explicit_docking_dir_wins_over_default_false`、`a_false_docking_default_uses_the_factory_facing_on_unlimbo_only`、`simulation_config_hash_covers_phobos_landing_and_docking_directions`、`an_airfield_puts_each_aircraft_it_builds_on_its_own_pad`、`a_hover_pad_grand_opening_spawns_its_pad_aircraft`。
+回归测试：`phobos_reads_landing_and_docking_directions`、`nonpositive_docks_leave_no_docking_direction`、`aircraft_docking_dir_alone_is_slot_zero`、`building_slot_direction_overrides_the_aircraft_landing_dir`、`a_spawned_aircraft_lands_facing_as_its_spawner_does`、`a_returning_hornet_lands_facing_as_its_carrier_does_with_phobos`、`aircraft_landing_dir_is_a_256_way_heading`、`positive_landing_dir_applies_to_non_airport_bound_aircraft`、`negative_landing_dir_on_a_non_airport_bound_aircraft_keeps_current_heading`、`phobos_dock_default_is_pose_dir_as_a_256_way_byte`、`phobos_field_default_scales_pose_dir_by_32`、`stock_landing_direction_keeps_the_eight_way_pose_shift`、`phobos_reads_docking_default_to_pose_dir`、`docking_default_false_uses_the_building_facing_before_landing_dir`、`building_art_docking_default_can_override_the_global_value`、`explicit_docking_dir_wins_over_default_false`、`a_false_docking_default_uses_the_factory_facing_on_unlimbo_only`、`simulation_config_hash_covers_phobos_landing_and_docking_directions`、`an_airfield_puts_each_aircraft_it_builds_on_its_own_pad`、`a_hover_pad_grand_opening_spawns_its_pad_aircraft`。
 
 ## 残留
 
 - `AircraftDockingDir.DefaultToPoseDir` 仅在 Phobos 开启时读取。只写 ART 覆盖不会单独开启 Phobos；与其他 ART-only Phobos 键一样，mod 需要全局键或 `[General] Phobos=yes`。
-- 未移植 `AircraftExt::GetLandingDir` 的 spawner owner 分支。
 - 生产出口与 Grand Opening 在 HELLO 建立联络之前执行，因此只看到 0 号位回落；飞机获得停靠位后才会应用每停靠位的 `AircraftDockingDirN`。
 - 对有效停靠位但没有单独 `AircraftDockingDirN` 的情况，VERA 按需求回落到 0 号位；Phobos 源码在该情况下会继续走建筑/飞机默认值。此回落是有意的。

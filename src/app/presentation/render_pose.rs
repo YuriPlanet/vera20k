@@ -26,6 +26,8 @@ pub struct RenderPose {
     /// frame after it (`0x0055DE7E`), so the picture of logic frame N
     /// reads frame N + 1, the committed one.
     pub slope: Option<crate::sim::movement::slope_transition::SlopeRenderPhase>,
+    /// Whether a voxel Jumpjet is landed, when Phobos' matrix draws it.
+    pub phobos_jumpjet: Option<bool>,
 }
 
 impl RenderPose {
@@ -81,6 +83,18 @@ impl RenderPose {
             slope: crate::sim::movement::slope_transition::phase_for_entity(
                 entity, on_bridge, frame,
             ),
+            phobos_jumpjet: None,
         }
+    }
+
+    /// Lean a voxel Jumpjet as Phobos' Draw_Matrix does. `body` stays the
+    /// hull's facing, where Phobos draws the locomotor's.
+    pub(crate) fn stand_jumpjet(
+        &mut self,
+        stance: crate::sim::movement::jumpjet_movement::JumpjetStance,
+    ) {
+        use crate::sim::movement::slope_transition::SlopeRenderPhase;
+        self.slope = Some(SlopeRenderPhase::Stable(stance.slope));
+        self.phobos_jumpjet = Some(stance.landed);
     }
 }

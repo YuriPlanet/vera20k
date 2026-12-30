@@ -603,6 +603,51 @@ fn heavy_units_crack_then_break_the_ice_and_what_stood_there_sinks() {
     );
 }
 
+#[test]
+fn bundled_ice_slows_the_whole_sink_without_extending_the_drift() {
+    let rules = rules();
+    // Entry can happen on any frame of the five-step motion.
+    for start in 10..15 {
+        let mut sim = snow(true);
+        sim.resolved_terrain_mut_for_test()
+            .as_mut()
+            .unwrap()
+            .test_install_bundled_ice_catalog(TILES);
+        sim.test_parts_mut()
+            .session
+            .set_binary_frame_for_test(start);
+        place(&mut sim, 1, "HEAVY", (5, 5));
+        arrive(&mut sim, &rules, 1);
+        assert!(sim.entities().get(1).unwrap().sinking().is_ice());
+        let coord =
+            |sim: &Simulation| position_world_coord(&sim.entities().get(1).unwrap().position);
+        let before = coord(&sim);
+        let mut previous = before;
+        for elapsed in 1..=112 {
+            sim.test_parts_mut()
+                .session
+                .set_binary_frame_for_test(start + elapsed - 1);
+            let gone = sim.tick_ship_sinking(1, &rules, None, &mut FrameEffects::default());
+            assert_eq!(gone, elapsed == 112, "start {start}, step {elapsed}");
+            assert_eq!(sim.entities().is_object_alive(1), !gone);
+            if gone {
+                // The turn queues the dead hull for end-of-frame removal.
+                assert!(sim.test_parts().substrate.pending_delete.contains_object(&1));
+                break;
+            }
+            let now = coord(&sim);
+            assert!(now.z < previous.z && now.y < previous.y);
+            if elapsed % 5 == 0 {
+                let steps = (elapsed / 5) as i32;
+                assert_eq!(now.x, before.x);
+                assert_eq!(now.y, before.y - 6 * steps);
+                assert_eq!(now.z, before.z - 18 * steps);
+            }
+            previous = now;
+        }
+    }
+}
+
 /// VERA deviation (docs/en/ts-ice.md): a heavy hull on open water breaks
 /// nothing, though the water and the ice beside it make a breakable
 /// footprint.
@@ -743,6 +788,163 @@ fn ice_lake_grizzly_cracks_the_crossing_and_rhino_sinks() {
         tile(sim, (rhino.position.rx(), rhino.position.ry())).1,
         LandType::Water.as_index()
     );
+}
+
+#[test]
+#[ignore = "requires the installed Yuri's Revenge assets"]
+fn ivan_can_plant_on_ice_leave_and_reload_before_the_crossing_opens() {
+    use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
+    use crate::sim::command::Command;
+    use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+    use crate::sim::world::SnapshotProcessState;
+    use crate::skirmish_launch::{AiDifficulty, LaunchCountry};
+
+    let Some((root, _)) = crate::rules::retail_ini_fixture::retail_assets() else {
+        return;
+    };
+    let map = "vera-ice-lake.map";
+    let launch = battle_session(map, &[(LaunchCountry::Russia, AiDifficulty::Easy)]);
+    let mut scene = load_session(&root, map, 17, launch).unwrap();
+    let sim = scene.sim();
+    let owner = sim
+        .resolve(sim.session().current_house().unwrap())
+        .to_owned();
+    let template = sim.resolved_terrain().unwrap().clone();
+    let target = (63, 63);
+    let rt = &mut scene.runtime;
+    let rules = &rt.resources.rules;
+    let ivan = rt
+        .simulation
+        .spawn_object("IVAN", &owner, 62, 63, 0, rules)
+        .unwrap();
+    let tank = rt
+        .simulation
+        .spawn_object("MTNK", &owner, 65, 63, 0, rules)
+        .unwrap();
+    assert!(!rt.simulation.ivan_ice_target(tank, target, rules));
+    assert!(!rt.simulation.ivan_ice_target(ivan, (55, 72), rules));
+    assert!(!rt.simulation.ivan_ice_target(ivan, (u16::MAX, 0), rules));
+    assert!(rt.simulation.ivan_ice_target(ivan, target, rules));
+    let delay = rules.combat_damage.ivan_timed_delay as u32;
+    assert!(rt.apply_command_for_test(
+        &owner,
+        &Command::ForceAttackCell {
+            attacker_id: ivan,
+            target_rx: target.0,
+            target_ry: target.1,
+        }
+    ));
+    for _ in 0..150 {
+        scene.tick();
+        if scene.sim().sees_ice_charge(target) {
+            break;
+        }
+    }
+    assert!(scene.sim().sees_ice_charge(target));
+    let planted = scene.sim().session().binary_frame();
+    assert!(scene.runtime.apply_command_for_test(
+        &owner,
+        &Command::Move {
+            entity_id: ivan,
+            target_rx: 58,
+            target_ry: 63,
+        }
+    ));
+    for _ in 0..(delay / 2) {
+        scene.tick();
+    }
+
+    // Load with the normal map rebinding path. The charge must stay on the
+    // sheet when the planter leaves and must keep its original deadline.
+    let reload = |scene: &HeadlessScenario| {
+        let sim = scene.sim();
+        let rules = &scene.runtime.resources.rules;
+        let map_hash = scene.map.ini.content_hash();
+        let rules_hash = rules.simulation_config_hash();
+        let bytes = GameSnapshot::save_validated(sim, map_hash, rules_hash, "ice crossing", 0);
+        let snapshot =
+            GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session().map_name())
+                .unwrap();
+        let land = template
+            .capture_user_saved_template(sim.resolved_terrain().unwrap())
+            .unwrap()
+            .user_load_land_values()
+            .unwrap();
+        let (restored, _) = snapshot
+            .restore_player_world(
+                SnapshotProcessState::Live(sim),
+                rules,
+                template.clone(),
+                sim.terrain_speed_config().clone(),
+                PlayerSaveCells::Saved {
+                    land,
+                    prepare_assets: &mut |_, _, _| Ok(()),
+                },
+            )
+            .unwrap();
+        restored
+    };
+    let restored = reload(&scene);
+    let sim = scene.sim();
+    let rules = &scene.runtime.resources.rules;
+    assert!(restored.sees_ice_charge(target));
+    assert_eq!(
+        restored.ice_charge_clocks(rules).collect::<Vec<_>>(),
+        sim.ice_charge_clocks(rules).collect::<Vec<_>>()
+    );
+    scene.runtime.simulation = restored;
+    for _ in 0..=delay {
+        if scene.sim().session().binary_frame() >= planted + delay {
+            break;
+        }
+        scene.tick();
+    }
+    assert!(scene.sim().sees_ice_charge(target));
+    assert_ne!(tile(scene.sim(), target).1, LandType::Water.as_index());
+    scene.tick();
+    let sim = scene.sim();
+    assert!(!sim.sees_ice_charge(target));
+    assert!(!sim.ivan_ice_target(ivan, target, &scene.runtime.resources.rules));
+    assert!(sim.entities().is_object_alive(ivan));
+    assert!(sim.entities().get(tank).unwrap().sinking().is_ice());
+    for y in 59u16..=67 {
+        for x in 59u16..=67 {
+            let in_blast = x.abs_diff(63).pow(2) + y.abs_diff(63).pow(2) <= 9;
+            assert_eq!(
+                tile(sim, (x, y)).1 == LandType::Water.as_index(),
+                in_blast,
+                "{x},{y}"
+            );
+        }
+    }
+
+    // Reload between steps of the five-frame drift. The descent and
+    // removal tick must match an uninterrupted crossing.
+    for _ in 0..37 {
+        scene.tick();
+    }
+    let sinking = reload(&scene);
+    let remaining = |scene: &mut HeadlessScenario| {
+        let mut path = Vec::new();
+        for _ in 0..112 {
+            let sim = scene.sim();
+            if !sim.entities().is_object_alive(tank) {
+                return path;
+            }
+            let unit = sim.entities().get(tank).unwrap();
+            assert!(unit.sinking().is_ice());
+            path.push((
+                sim.session().binary_frame(),
+                position_world_coord(&unit.position),
+            ));
+            scene.tick();
+        }
+        panic!("tank stayed in the water past the end of its descent");
+    };
+    let expected = remaining(&mut scene);
+    assert!(!expected.is_empty());
+    scene.runtime.simulation = sinking;
+    assert_eq!(remaining(&mut scene), expected);
 }
 
 fn naval_ice_rules() -> RuleSet {

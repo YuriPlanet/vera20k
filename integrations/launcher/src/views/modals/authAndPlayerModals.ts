@@ -6,7 +6,6 @@ import {
   forgetRememberedAccount,
   forgotLobbyPassword,
   isTauriRuntime,
-  joinLobbyRoom,
   registerLobbyAccount,
   renameLobbyAccount,
   requestDeleteAccountCode,
@@ -52,6 +51,7 @@ export type SignInInput = Partial<LobbySignInRequest> & {
 export interface AuthAndPlayerModalsDeps {
   renderAll: () => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
+  joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
   clearLocalOnlineSessionState: () => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
   performSignIn: (req: SignInInput) => Promise<string | null>;
@@ -65,6 +65,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
   const {
     renderAll,
     applyLobbyEvents,
+    joinRoom,
     clearLocalOnlineSessionState,
     openAccountModal,
     performSignIn,
@@ -74,7 +75,7 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
     triggerRealWatchMatch,
   } = deps;
 
-  function openJoinPasswordModal(roomName: string): void {
+  function openJoinPasswordModal(roomName: string, joined?: () => void): void {
     const root = openModal(`
       <div class="glass-modal rounded-[4px] w-full max-w-sm overflow-hidden">
         <div class="px-5 py-3.5 border-b border-[#52a0f2]/30 bg-[#08162c]/85 flex items-center justify-between">
@@ -93,16 +94,11 @@ export function createAuthAndPlayerModals(deps: AuthAndPlayerModalsDeps) {
     `);
     root.querySelector('#jp-close')?.addEventListener('click', closeModal);
     root.querySelector('#jp-cancel')?.addEventListener('click', closeModal);
-    root.querySelector('#jp-form')?.addEventListener('submit', async (e) => {
+    root.querySelector('#jp-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const key = (root.querySelector('#jp-pass') as HTMLInputElement).value;
       closeModal();
-      try {
-        const ev = await joinLobbyRoom(roomName, key);
-        applyLobbyEvents(ev);
-      } catch (err) {
-        showToast(String(err), 'warning');
-      }
+      void joinRoom(roomName, key, joined);
     });
   }
 

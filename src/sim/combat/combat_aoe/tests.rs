@@ -732,7 +732,7 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         let center = crate::sim::cell_rect::get_cellclass_fallback(Some(&terrain), 5, 5);
         assert_eq!(
             entities
-                .airborne_in_query_order(&center, 0, (10, 10))
+                .airborne_in_query_order(&center, 0, (10, 10), false)
                 .collect::<Vec<_>>(),
             vec![1],
             "the fixture source is in the centre air bucket"
@@ -862,6 +862,98 @@ fn bridge_layer_test_fixture() -> (
     let interner = test_interner();
 
     (entities, occupancy, terrain, rules, warhead, interner)
+}
+
+/// Phobos `DamageArea_DamageItemsFix1/2` (0x4896BF, 0x4899B3) replace the
+/// original's one list per blast with the ground list and then the bridge
+/// list of every cell. The radius still decides who is close enough.
+#[test]
+fn phobos_blasts_reach_both_sides_of_a_bridge() {
+    let (mut entities, occupancy, mut terrain, mut rules, mut warhead, mut interner) =
+        bridge_layer_test_fixture();
+    let deck = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
+    for (phobos, spread, impact_z, expected) in [
+        (false, 3.0, 0, vec![1]),
+        (false, 3.0, deck, vec![2]),
+        (true, 3.0, 0, vec![1, 2]),
+        (true, 3.0, deck, vec![1, 2]),
+        (true, 1.0, 0, vec![1]),
+        (true, 1.0, deck, vec![2]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        warhead.cell_spread_f64 = spread;
+        let result = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            &warhead,
+            &rules,
+            &mut interner,
+            "Americans",
+            native_lists(&occupancy, &mut terrain, Some(impact_z)),
+        );
+        assert_eq!(
+            hit_ids(&result.hits),
+            expected,
+            "phobos={phobos} spread={spread} z={impact_z}"
+        );
+    }
+}
+
+/// Phobos `MapClass_DamageArea_LowAirFix` (0x489710): a unit the aircraft
+/// tracker holds is not taken from a cell's list by a blast that has already
+/// asked the tracker (0x4893C3), found there or not. One on the ground is, and
+/// so is a tracked one when the blast is on the ground and asks no tracker.
+#[test]
+fn phobos_takes_a_low_flyer_from_one_list_only() {
+    let (_, _, mut terrain, mut rules, warhead, mut interner) = bridge_layer_test_fixture();
+    // Unit 1 is tracked and 2 stands on the ground, both in the cell's list.
+    // `queried` puts 1 into the tracker's bucket as well.
+    for (phobos, impact_z, queried, expected) in [
+        (false, 100, true, vec![1, 1, 2]),
+        (true, 100, true, vec![1, 2]),
+        (false, 100, false, vec![1, 2]),
+        (true, 100, false, vec![2]),
+        (false, 0, true, vec![1, 2]),
+        (true, 0, true, vec![1, 2]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut entities = EntityStore::new();
+        let mut occupancy = OccupancyGrid::new();
+        for id in [2, 1] {
+            let mut unit = GameEntity::test_default(id, "MTNK", "Soviet", 5, 5);
+            if id == 1 {
+                unit = unit.with_air_tracker_cell_for_test((5, 5));
+            }
+            entities.insert(unit);
+            let status = entities.status_mut_for_test(id).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
+            prepend_ground(&mut occupancy, 5, 5, id);
+        }
+        if queried {
+            let bucket = crate::sim::occupancy::air_spatial_bucket_index(5, 5, 10, 10);
+            entities.set_air_membership(1, Some(bucket), 1);
+        }
+        let result = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            &warhead,
+            &rules,
+            &mut interner,
+            "Americans",
+            native_lists(&occupancy, &mut terrain, Some(impact_z)),
+        );
+        assert_eq!(
+            hit_ids(&result.hits),
+            expected,
+            "phobos={phobos} z={impact_z} queried={queried}"
+        );
+    }
 }
 
 fn test_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
