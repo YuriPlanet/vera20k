@@ -798,6 +798,11 @@ impl Profile {
             let Some(warhead) = warhead_name.and_then(|name| rules.warhead(name)) else {
                 continue;
             };
+            // A disarm tool can target a bomb on a flier. Its nominal
+            // damage and AA projectile do not make it an anti-air gun.
+            if warhead.bomb_disarm {
+                continue;
+            }
             let (aa, ag) = match &spawns {
                 Some(spawns) => (spawns.aa, spawns.ag),
                 None => reach_of(weapon, rules),

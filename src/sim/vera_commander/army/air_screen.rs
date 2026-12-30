@@ -103,9 +103,22 @@ pub(super) fn relieve(
             (distance <= (p.air_range.min(64) + 10).pow(2)).then_some((distance, e, p))
         })
         .collect();
-    guns.sort_by_key(|&(d, e, p)| (d > p.air_range.min(64).pow(2), d, e.hp, e.id));
+    // Favor an ongoing suppression run over a marginally nearer gun.
+    // Spawned aircraft still contribute incoming fire, but pursuing them
+    // with the whole wing would leave the original defense untouched.
+    let mut focused = BTreeSet::new();
+    for (u, _) in &wing {
+        if let Some(id) = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id()) {
+            focused.insert(id);
+        }
+    }
+    guns.sort_by_key(|&(d, e, p)| {
+        (d > p.air_range.min(64).pow(2), !focused.contains(&e.id), d, e.hp, e.id)
+    });
     for &(d, e, gun) in &guns {
         if e.invulnerable
+            || sim.interner().object_type(e.type_id, rules)
+                .is_none_or(|ty| ty.spawned || ty.missile_spawn)
             || d > (gun.air_range.min(64) + 3).pow(2)
             || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
         {
@@ -120,7 +133,9 @@ pub(super) fn relieve(
             let Some(w) = strikes::selected_weapon(sim, rules, u, e) else {
                 continue;
             };
-            if w.never_use || w.damage <= 0 || w.range_leptons <= 0 || w.drain_weapon {
+            if w.never_use || w.damage <= 0 || w.range_leptons <= 0 || w.drain_weapon
+                || rules.weapon_projectile(w).is_some_and(|round| if gun.flies { !round.aa } else { !round.ag })
+            {
                 continue;
             }
             let range = (w.range_leptons / 256).clamp(1, 64);
@@ -135,7 +150,7 @@ pub(super) fn relieve(
                 continue;
             }
             let fire = if p.mobile_gunship() {
-                i64::from(p.walking_vs[gun.armor])
+                i64::from(if gun.flies {p.walking_vs_air[gun.armor]} else {p.walking_vs[gun.armor]})
             } else {
                 p.rate_vs(gun)
             };
@@ -192,6 +207,8 @@ fn reserve_fire_must_arrive_and_outweigh_overlapping_guns() {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     let profiles = Profiles::new(sim.interner(), rules);
+    let disarmer = profiles.get(sim.interner().get("ENGINEER").unwrap()).unwrap();
+    assert!(!disarmer.hits_air());
     for name in ["DISK", "JUMPJET", "SCHP", "ORCA", "BEAG", "ZEP"] {
         let id = sim.interner().get(name).unwrap();
         let p = profiles.get(id).unwrap();
