@@ -233,6 +233,9 @@ fn apply_box(
         }
         C::LockCursor => platform.choose_cursor_lock(on),
         C::VeraIcon => show_vera_icon(platform, config, settings, on),
+        // Privacy choices survive even if the game exits before the dialog closes.
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        C::DiscordPresence => persist_options_profile(config, settings),
         C::VSync => App::sync_present_mode(platform, &mut renderer.gpu, settings),
         // Live state only; no profile stores it, so each launch starts hidden.
         C::PerformanceStats => renderer.performance_overlay.set_visible(on),
