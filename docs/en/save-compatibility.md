@@ -14,11 +14,11 @@ contents of the destination slot can be recovered from
 `saves/backups/replaced/`.
 
 The saved-game list appends the save's recorded build version after the
-description (for example `(v0.5.3)`). New saves record the version of the build
-that wrote them in the snapshot header. Older saves without that field fall
-back to the release mapped to their layout, and this build's own layout shows
-this build's version. The label is display-only and is not saved in the
-description.
+description (for example `(v0.5.3)`). New saves and saves written by Convert
+record the version of the build that wrote them in the snapshot header. Older
+saves without that field fall back to the release mapped to their layout, and
+this build's own layout shows this build's version. The label is display-only
+and is not saved in the description.
 
 Loading requires the resources used by the save. Ordinary single-player loads
 use the save's retained processed rules; the recorded rules digest is
@@ -254,8 +254,9 @@ routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
 earlier layout converts with an empty routine map.
 
 Layout `0xF88A2CE0` adds the writing build's version (`build_version`) to the
-snapshot and its header. Earlier saves convert with an empty version, so their
-list rows use the layout fallback until the next ordinary save.
+snapshot and its header. Earlier saves migrate with an empty version field;
+the converter then records this build's version in the converted snapshot,
+while an untouched older file in the list falls back to its layout's release.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it

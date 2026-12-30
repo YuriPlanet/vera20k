@@ -203,6 +203,10 @@ fn named_conversion_keeps_bytes_after_the_snapshot() {
         let tail = b"state the runtime resets when a player loads";
         source.extend_from_slice(tail);
         let converted = migrate_named(source, "converted").unwrap();
+        let header = GameSnapshot::read_metadata(&converted).unwrap();
+        assert_eq!(header.layout, CURRENT);
+        assert_eq!(header.description, "converted");
+        assert_eq!(header.build_version, crate::util::version::GAME_VERSION);
         let (_, remainder) =
             save_codec::deserialize_with_remainder::<GameSnapshot>(&converted).unwrap();
         assert_eq!(remainder, tail);

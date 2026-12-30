@@ -475,6 +475,23 @@ struct LegacyGameSnapshotHeader {
     map_name: String,
 }
 
+/// The metadata prefix of version 1 saves written after the capability marker,
+/// before the build version field existed. Freezing this shape keeps those
+/// incompatible saves listable without reading body bytes as a newer header.
+#[derive(Serialize, Deserialize)]
+struct LegacyCompatibleGameSnapshotHeader {
+    product_magic: [u8; 8],
+    envelope_version: u32,
+    layout: u32,
+    description: String,
+    map_hash: u64,
+    rules_hash: u64,
+    tick: u64,
+    save_timestamp: u64,
+    map_name: String,
+    compatibility: RulesCompatibility,
+}
+
 /// Errors that can occur during snapshot deserialization.
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
@@ -1228,12 +1245,27 @@ impl GameSnapshot {
                     build_version: String::new(),
                 });
             }
+            SaveLayoutRoute::LegacyMetadataOnly {
+                pre_capability: false,
+            } => {
+                let header: LegacyCompatibleGameSnapshotHeader = save_codec::deserialize(bytes)?;
+                return Ok(GameSnapshotHeader {
+                    product_magic: header.product_magic,
+                    envelope_version: header.envelope_version,
+                    layout: header.layout,
+                    description: header.description,
+                    map_hash: header.map_hash,
+                    rules_hash: header.rules_hash,
+                    tick: header.tick,
+                    save_timestamp: header.save_timestamp,
+                    map_name: header.map_name,
+                    compatibility: header.compatibility,
+                    build_version: String::new(),
+                });
+            }
             SaveLayoutRoute::Current
             | SaveLayoutRoute::EarlyColumns(_)
-            | SaveLayoutRoute::LayoutMismatch { .. }
-            | SaveLayoutRoute::LegacyMetadataOnly {
-                pre_capability: false,
-            } => {}
+            | SaveLayoutRoute::LayoutMismatch { .. } => {}
         }
         Ok(Self::deserialize_header_for_layout(bytes, preamble.layout)?)
     }

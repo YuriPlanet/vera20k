@@ -222,6 +222,54 @@ fn an_older_header_without_a_stored_build_version_still_lists() {
     let header = GameSnapshot::read_metadata(bytes).expect("v0.5.3 header");
     assert_eq!(header.layout, 0x8FD1_415D);
     assert!(header.build_version.is_empty());
+    assert_eq!(
+        migration::save_version_label(&header, "0.5.5").as_deref(),
+        Some("v0.5.3")
+    );
+}
+
+#[test]
+fn a_v0_5_4_header_without_a_stored_build_version_lists_with_its_release() {
+    let bytes = crate::test_fixture::bytes("tools/save_compatibility/fixtures/BCC82534.sav");
+    let header = GameSnapshot::read_metadata(bytes).expect("v0.5.4 header");
+    assert_eq!(header.layout, 0xBCC8_2534);
+    assert!(header.build_version.is_empty());
+    assert_eq!(
+        migration::save_version_label(&header, "0.5.5").as_deref(),
+        Some("v0.5.4")
+    );
+}
+
+#[test]
+fn a_v1_header_with_capability_lists_without_reading_body_as_build_version() {
+    let old = LegacyCompatibleGameSnapshotHeader {
+        product_magic: SNAPSHOT_PRODUCT_MAGIC,
+        envelope_version: 1,
+        layout: 459,
+        description: "Legacy campaign".into(),
+        map_hash: 0x1122_3344,
+        rules_hash: 0x5566_7788,
+        tick: 42,
+        save_timestamp: 1234,
+        map_name: "LEGACY.MAP".into(),
+        compatibility: RulesCompatibility::default(),
+    };
+    let mut bytes = save_codec::serialize(&old).unwrap();
+    // First bytes of the version 1 body would be read as a String length and
+    // payload by the current header decoder.
+    bytes.extend_from_slice(&1u64.to_le_bytes());
+    bytes.push(b'x');
+    bytes.extend_from_slice(&[0; 16]);
+    let header = GameSnapshot::read_metadata(&bytes).expect("v1 capability header");
+    assert_eq!(header.layout, 459);
+    assert_eq!(header.description, "Legacy campaign");
+    assert_eq!(header.map_hash, 0x1122_3344);
+    assert_eq!(header.rules_hash, 0x5566_7788);
+    assert_eq!(header.tick, 42);
+    assert_eq!(header.save_timestamp, 1234);
+    assert_eq!(header.map_name, "LEGACY.MAP");
+    assert_eq!(header.compatibility, RulesCompatibility::default());
+    assert!(header.build_version.is_empty());
 }
 
 #[test]
@@ -940,11 +988,17 @@ fn envelope_prefix_structs_match_game_snapshot_layout_order() {
         let header_desc = save_codec::layout::describe::<GameSnapshotHeader>().unwrap();
         let preamble_desc = save_codec::layout::describe::<GameSnapshotPreamble>().unwrap();
         let legacy_desc = save_codec::layout::describe::<LegacyGameSnapshotHeader>().unwrap();
+        let legacy_compatible_desc =
+            save_codec::layout::describe::<LegacyCompatibleGameSnapshotHeader>().unwrap();
 
         let snapshot_fields = struct_fields(&snapshot_desc, "GameSnapshot");
         let header_fields = struct_fields(&header_desc, "GameSnapshotHeader");
         let preamble_fields = struct_fields(&preamble_desc, "GameSnapshotPreamble");
         let legacy_fields = struct_fields(&legacy_desc, "LegacyGameSnapshotHeader");
+        let legacy_compatible_fields = struct_fields(
+            &legacy_compatible_desc,
+            "LegacyCompatibleGameSnapshotHeader",
+        );
 
         assert_eq!(
             &header_fields[..preamble_fields.len()],
@@ -979,6 +1033,16 @@ fn envelope_prefix_structs_match_game_snapshot_layout_order() {
             normalized_legacy.as_slice(),
             &header_fields[..legacy_fields.len()],
             "LegacyGameSnapshotHeader field names and types must match GameSnapshotHeader prefix"
+        );
+        assert_eq!(
+            legacy_compatible_fields.len(),
+            header_fields.len() - 1,
+            "LegacyCompatibleGameSnapshotHeader must keep its frozen 10-field v1 prefix"
+        );
+        assert_eq!(
+            legacy_compatible_fields.as_slice(),
+            &header_fields[..legacy_compatible_fields.len()],
+            "LegacyCompatibleGameSnapshotHeader field names and types must match GameSnapshotHeader prefix"
         );
     });
 }

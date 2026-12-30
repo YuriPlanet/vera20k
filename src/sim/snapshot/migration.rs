@@ -65,6 +65,7 @@ const RELEASED_LAYOUT_VERSIONS: &[(u32, &str)] = &[
     (0xE752_322A, "v0.5.1"),
     (0xE6BC_4DF9, "v0.5.2"),
     (0x8FD1_415D, "v0.5.3"),
+    (0xBCC8_2534, "v0.5.4"),
 ];
 
 /// The release label shown beside a saved game. New saves carry their writer's
@@ -333,6 +334,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         save_codec::deserialize_with_remainder(&bytes)?;
     let header_len = bytes.len() - world.len();
     header.description = description.to_owned();
+    header.build_version = crate::util::version::GAME_VERSION.to_owned();
     if !keep_rules_hash {
         header.rules_hash = CONVERTED_RULES_HASH;
     }
