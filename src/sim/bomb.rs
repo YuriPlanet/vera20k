@@ -91,6 +91,7 @@ use crate::sim::combat::world_receiver::{
 use crate::sim::combat::{DeathEffects, UnderAttackEvent};
 use crate::sim::components::DriveCoord;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::game_entity::ares_cell_spread_technos;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -1211,8 +1212,19 @@ impl Simulation {
         };
         let event_meta = blast.planter.and_then(|planter| {
             carrier.and_then(|carrier| {
-                self.errand_effect_meta(rules, planter, carrier)
-                    .map(|meta| (planter, carrier, meta))
+                ErrandEffectMeta::capture(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.house_alliances,
+                    &self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    rules,
+                    planter,
+                    carrier,
+                )
+                .map(|meta| (planter, carrier, meta))
             })
         });
         let origin = blast.origin(&mut self.interner, warhead);
@@ -1276,9 +1288,21 @@ impl Simulation {
             });
             return None;
         };
-        let event_meta = blast
-            .planter
-            .and_then(|planter| self.errand_effect_meta(rules, planter, carrier).map(|meta| (planter, meta)));
+        let event_meta = blast.planter.and_then(|planter| {
+            ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                planter,
+                carrier,
+            )
+            .map(|meta| (planter, meta))
+        });
         let origin = blast.origin(&mut self.interner, warhead);
         let (mut effects, crit_active, _area_result) = apply_area_damage_in_run(
             self,

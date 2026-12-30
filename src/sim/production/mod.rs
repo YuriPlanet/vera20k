@@ -100,8 +100,10 @@ pub use self::production_queue::{
     dispatch_production_changes_for_tests, publish_production_changes_for_tests,
 };
 pub(crate) use self::production_refinery::{building_free_unit_site, try_spawn_building_free_unit};
-pub(crate) use self::production_repair::{RepairToggleSource, toggle_repair};
 pub use self::production_repair::{RepairControl, repair_remaining, repair_step_cost};
+pub(crate) use self::production_repair::{
+    RepairToggle, RepairToggleSource, RepairToggles, toggle_repair,
+};
 pub use self::production_repair::{
     buildings_wanting_repair, can_repair_building, player_repair_type_admits,
 };

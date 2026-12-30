@@ -108,6 +108,28 @@ fn two_standard_arena() -> Arena {
     scene
 }
 
+/// The engine's own estimate of a stock strike's hit on `building`.
+fn stock_strike_damage(
+    sim: &Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    building: u64,
+    damage: i32,
+    warhead: &str,
+) -> Option<i32> {
+    crate::sim::combat::stock_strike_damage_on_building(
+        sim.entities(),
+        sim.interner(),
+        sim.houses(),
+        sim.house_alliances(),
+        sim.session(),
+        sim.resolved_terrain(),
+        rules,
+        building,
+        damage,
+        warhead,
+    )
+}
+
 fn ext_policy_hash(sim: &Simulation) -> u64 {
     use std::hash::{DefaultHasher, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -4270,7 +4292,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
     let lightning = property_id("StrikeLightningDamage").expect("StrikeLightningDamage ABI");
     let dominator = property_id("StrikeDominatorDamage").expect("StrikeDominatorDamage ABI");
     let forecast = property_id("StrikeSaleForecast").expect("StrikeSaleForecast ABI");
-    let expected_lightning = crate::sim::combat::stock_strike_damage_on_building(
+    let expected_lightning = stock_strike_damage(
         &sim, &rules, own_center, rules.general.lightning_damage, &rules.general.lightning_warhead,
     )
     .expect("stock lightning receiver");
@@ -4324,7 +4346,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
     });
     // Own building at another warned centre gets its exact stock estimate;
     // the visible foreign building stays HIDDEN even with no warning on it.
-    let expected_own = crate::sim::combat::stock_strike_damage_on_building(
+    let expected_own = stock_strike_damage(
         &sim, &rules, own, rules.general.lightning_damage, &rules.general.lightning_warhead,
     )
     .expect("stock own receiver");
@@ -4342,7 +4364,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
     *sim.lightning_storm_mut_for_test() = Default::default();
     *sim.psychic_dominator_mut_for_test() = crate::sim::superweapon::psychic_dominator::PsychicDominatorState::for_test(
         1, (6, 6), Some(americans), Some(1));
-    let expected_dominator = crate::sim::combat::stock_strike_damage_on_building(
+    let expected_dominator = stock_strike_damage(
         &sim, &rules, own_center, rules.general.dominator_damage, &rules.general.dominator_warhead,
     )
     .expect("stock dominator receiver");
@@ -5985,6 +6007,20 @@ fn standard_is_campaign_and_visible_passive_structure_are_public_safe() {
     sim.session_mut_for_test().set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Campaign);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         assert_eq!(host.get(REF_GLOBAL << REF_KIND_SHIFT, campaign).unwrap(), (1, Status::Ok));
+    });
+    // A mission played cooperatively over a network is still a campaign's.
+    sim.session_mut_for_test().initialize_campaign_for_test(
+        0,
+        1,
+        crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+    );
+    sim.session_mut_for_test()
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(
+            host.get(REF_GLOBAL << REF_KIND_SHIFT, campaign).unwrap(),
+            (1, Status::Ok)
+        );
     });
     let mut legacy = arena(BotSeatPolicy::Compatibility);
     let legacy_own = legacy.own;

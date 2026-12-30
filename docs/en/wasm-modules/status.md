@@ -1633,8 +1633,8 @@ multi-slot fire-error `can_engage` answer, 0 for a valid public rejection;
 foreign/absent viewpoint Unsupported/HIDDEN, target unseen Gone/disguised
 HIDDEN; no hidden occupant/upgrade/inventory read; SDK
 `Find::objects().viewed_by_object(controller).can_control_neutral_by()`.
-`IsCampaign` (384, Global): 1 when the session game-mode discriminator is
-Campaign, 0 otherwise (public session fact; SDK `is_campaign()`). `WallAt`
+`IsCampaign` (384, Global): 1 when the match plays a campaign mission,
+cooperative ones included, 0 otherwise (public session fact; SDK `is_campaign()`). `WallAt`
 (385, Cell) and `WallOwnerAt` (386, Cell): currently visible cells only
 (fogged/unseen HIDDEN, never an overlay/wall-owner fog leak); WallAt = 1 when
 the overlay is a rules wall, 0 visible non-wall; WallOwnerAt = `house_ref(index)`

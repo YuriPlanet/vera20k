@@ -14,17 +14,20 @@ use std::hash::{Hash, Hasher};
 
 use vera20k_wasm_ext_abi::{ModuleState, PAGE_BYTES};
 
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{CommandEnvelope, CommandRefusal, CommandSender};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntityRuntime;
+use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::vision::FogState;
 use crate::sim::world::{FrameEffects, Simulation};
 
 pub use vera20k_sim_world::sim::ext_state::ext_state_state::ModuleSource;
@@ -69,6 +72,53 @@ pub(crate) struct ErrandEffectMeta {
     pub(crate) type_id: i32,
     pub(crate) cell: (u16, u16),
 }
+
+impl ErrandEffectMeta {
+    /// Capture the own actor facts and target observability for one real
+    /// errand effect event. Returns None unless the actor exists and the target
+    /// exists as itself/own or as a currently visible non-disguised object for
+    /// the actor owner: hidden/foreign target IDs are never published.
+    pub(crate) fn capture(
+        entities: &EntityStore,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        houses: &Houses,
+        alliances: &HouseAlliances,
+        fog: &FogState,
+        terrain: Option<&ResolvedTerrainGrid>,
+        rules: &RuleSet,
+        actor: u64,
+        target: u64,
+    ) -> Option<Self> {
+        let actor_entity = entities.get(actor)?;
+        let owner = actor_entity.owner();
+        let house_index = u32::try_from(houses.index_of(owner)?).ok()?;
+        let handle = interner.type_handle(actor_entity.type_ref(), rules)?;
+        let type_id = i32::try_from(handle.0).ok()?;
+        let (target_entity, target_status) = entities.get_with_status(target)?;
+        if target_entity.owner() != owner
+            && (!crate::sim::world::object_seen_by(
+                interner,
+                session,
+                houses,
+                fog.simulation_sight(owner),
+                alliances,
+                terrain,
+                rules,
+                target_entity,
+                target_status,
+            ) || target_entity.is_disguised_to(owner, Some(fog), Some(alliances), interner))
+        {
+            return None;
+        }
+        Some(Self {
+            house_index,
+            type_id,
+            cell: (target_entity.position.rx(), target_entity.position.ry()),
+        })
+    }
+}
+
 pub use event_types::{ModuleEvent, ModuleOffer};
 pub(crate) use event_types::{
     module_bridge_offers, raise_module_global_stock_event, raise_module_line_events,
@@ -1427,50 +1477,19 @@ impl Simulation {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn errand_effect_observable_for_test(&self, rules: &RuleSet, actor: u64, target: u64) -> bool {
-        self.errand_effect_meta(rules, actor, target).is_some()
-    }
-
-    /// Capture the own actor facts and target observability for one real
-    /// errand effect event. Returns None unless the actor exists and the target
-    /// exists as itself/own or as a currently visible non-disguised object for
-    /// the actor owner: hidden/foreign target IDs are never published.
-    pub(crate) fn errand_effect_meta(
-        &self,
-        rules: &RuleSet,
-        actor: u64,
-        target: u64,
-    ) -> Option<ErrandEffectMeta> {
-        let actor_entity = self.substrate.entities.get(actor)?;
-        let owner = actor_entity.owner();
-        let house_index = u32::try_from(self.houses.index_of(owner)?).ok()?;
-        let handle = self.interner.type_handle(actor_entity.type_ref(), rules)?;
-        let type_id = i32::try_from(handle.0).ok()?;
-        let (target_entity, target_status) = self.substrate.entities.get_with_status(target)?;
-        if target_entity.owner() != owner {
-            if !crate::sim::world::object_seen_by(
-                &self.interner,
-                &self.session,
-                &self.houses,
-                self.fog.simulation_sight(owner),
-                &self.house_alliances,
-                self.map.resolved_terrain.as_ref(),
-                rules,
-                target_entity,
-                target_status,
-            ) || target_entity.is_disguised_to(
-                owner,
-                Some(&self.fog),
-                Some(&self.house_alliances),
-                &self.interner,
-            ) {
-                return None;
-            }
-        }
-        Some(ErrandEffectMeta {
-            house_index,
-            type_id,
-            cell: (target_entity.position.rx(), target_entity.position.ry()),
-        })
+        ErrandEffectMeta::capture(
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &self.houses,
+            &self.house_alliances,
+            &self.fog,
+            self.map.resolved_terrain.as_ref(),
+            rules,
+            actor,
+            target,
+        )
+        .is_some()
     }
 
     /// Raise one own-seat F3 errand positive effect event from captured real
@@ -1595,17 +1614,16 @@ impl Simulation {
         if self.substrate.repair_toggles.is_empty() {
             return;
         }
-        let toggles = std::mem::take(&mut self.substrate.repair_toggles);
-        for (building, owner, type_ref, on, previous, source) in toggles {
+        for toggle in self.substrate.repair_toggles.take() {
             self.raise_repair_toggled_transition(
                 rules,
                 frame_effects,
-                building,
-                owner,
-                type_ref,
-                on,
-                previous,
-                source,
+                toggle.building,
+                toggle.owner,
+                toggle.type_ref,
+                toggle.on,
+                !toggle.on,
+                toggle.source as i64,
             );
         }
     }

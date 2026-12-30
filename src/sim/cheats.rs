@@ -1038,14 +1038,15 @@ impl Simulation {
         // The debug trainer stop is a real repair-byte switch too: record it
         // in the same queue and raise one exact event per transition.
         for (id, owner_at_switch, type_ref) in stopped_repairs {
-            self.substrate.repair_toggles.push((
-                id,
-                owner_at_switch,
-                type_ref,
-                false,
-                true,
-                crate::sim::production::RepairToggleSource::DebugTrainer as i64,
-            ));
+            self.substrate
+                .repair_toggles
+                .record(crate::sim::production::RepairToggle {
+                    building: id,
+                    owner: owner_at_switch,
+                    type_ref,
+                    on: false,
+                    source: crate::sim::production::RepairToggleSource::DebugTrainer,
+                });
         }
         self.drain_repair_toggles(rules, effects);
         if stopped || !repaired.is_empty() {

@@ -522,7 +522,12 @@ pub fn can_target_house(
 /// warning is legitimately observed. Extension shields/area hooks are not
 /// certified; returns `None` for unsupported/mod/unknown input.
 pub fn stock_strike_damage_on_building(
-    sim: &crate::sim::world::Simulation,
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &crate::sim::houses::Houses,
+    alliances: &HouseAlliances,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &crate::rules::ruleset::RuleSet,
     target: u64,
     damage: i32,
@@ -531,10 +536,10 @@ pub fn stock_strike_damage_on_building(
     if rules.ares() || rules.ares_form() || cfg!(feature = "phobos") || damage <= 0 {
         return None;
     }
-    let entity = sim.entities().get(target)?;
+    let entity = entities.get(target)?;
     if entity.category() != crate::map::entities::EntityCategory::Structure
-        || !sim.entities().is_alive(target)
-        || sim.entities().in_limbo(target)
+        || !entities.is_alive(target)
+        || entities.in_limbo(target)
     {
         return None;
     }
@@ -548,24 +553,24 @@ pub fn stock_strike_damage_on_building(
     // fired weapon, so their name is not in the live interner yet. Resolve
     // through a read-only copy that adds the name without changing sim state.
     let cloned;
-    let interner = if sim.interner().get(warhead).is_some() {
-        sim.interner()
+    let interner = if interner.get(warhead).is_some() {
+        interner
     } else {
-        cloned = sim.interner().clone_with_extra_for_read(warhead);
+        cloned = interner.clone_with_extra_for_read(warhead);
         &cloned
     };
     let id = interner.get(warhead)?;
     let event = EntityDamageEvent::area(target, damage, 0, RAD_NO_ATTACKER, None, id);
     let predicted = receiver_call::resolve_receive_damage(
         &event,
-        sim.entities(),
+        entities,
         rules,
         interner,
-        sim.houses(),
-        sim.house_alliances(),
-        sim.session().no_damage(),
-        sim.session().tick(),
-        sim.resolved_terrain(),
+        houses,
+        alliances,
+        session.no_damage(),
+        session.tick(),
+        terrain,
         None,
     )?;
     Some(if predicted.outcome.apply_object_damage {

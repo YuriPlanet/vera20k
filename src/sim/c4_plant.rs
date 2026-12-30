@@ -88,6 +88,7 @@ use crate::rules::terrain_rules::LandType;
 use crate::sim::combat::TargetKind;
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
@@ -239,7 +240,18 @@ impl Simulation {
             }
             let (flash, fuse) = (rules.c4_flash_frames(), rules.c4_delay_frames());
             self.substrate.flash_building(building, flash, frame);
-            let planted_meta = self.errand_effect_meta(rules, id, building);
+            let planted_meta = ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                id,
+                building,
+            );
             if let Some(target) = self.substrate.entities.get_mut(building) {
                 let note = target.note_names();
                 target

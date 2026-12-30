@@ -535,8 +535,8 @@ pub const PROPERTIES: &[&str] = &[
     // HIDDEN; target hidden Gone/disguised HIDDEN; no hidden occupant/upgrade/
     // inventory is read.
     "CanControlNeutralBy",
-    // IsCampaign (Global): 1 when the session game-mode discriminator is
-    // Campaign, 0 otherwise. Public session fact only.
+    // IsCampaign (Global): 1 when the match plays a campaign mission,
+    // cooperative ones included, 0 otherwise. Public session fact only.
     "IsCampaign",
     // WallAt (Cell): on a currently visible cell, 1 when the overlay stands a
     // wall (rules overlay flags wall), 0 when visible and not wall; fogged/

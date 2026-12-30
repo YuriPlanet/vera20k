@@ -944,6 +944,7 @@ pub(crate) use world_commands::techno_select;
 pub(crate) use world_hash::owned_object_counts;
 pub(crate) use world_orders::announce_building_capture;
 pub(crate) use world_orders::control_projection;
+pub use world_orders::engineer_entry_repairs_house;
 #[cfg(test)]
 pub(crate) use world_orders::entry_click_action;
 pub(crate) use world_orders::house_is_human_player;

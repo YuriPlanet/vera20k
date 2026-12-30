@@ -18,6 +18,7 @@ use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat;
 use crate::sim::control_authority::{CommandCapability, ControlScope};
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -2854,6 +2855,23 @@ fn techno_active_for(
             })
 }
 
+/// Native ordinary entry's repair-vs-capture relation predicate.
+/// No health, mission, visibility, warp, policy or route decision.
+pub fn engineer_entry_repairs_house(
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    actor_owner: InternedId,
+    building_owner: InternedId,
+    occupiable: bool,
+) -> bool {
+    alliances.is_allied(interner, actor_owner, building_owner)
+        || (occupiable
+            && houses
+                .get(&building_owner)
+                .is_some_and(|house| house.multiplay_passive()))
+}
+
 /// Ares `InfantryExt::GetEngineerEnterEnemyBuildingAction @ 10025220`:
 /// outside a campaign, and in skirmish only with MultiEngineer, a
 /// hostile building above `EngineerCaptureLevel` (Health over Strength in
@@ -3675,16 +3693,6 @@ impl Simulation {
         })
     }
 
-    /// Native ordinary entry's repair-vs-capture relation predicate.
-    /// No health, mission, visibility, warp, policy or route decision.
-    pub fn engineer_entry_repairs_house(
-        &self, actor_owner: InternedId, building_owner: InternedId, occupiable: bool,
-    ) -> bool {
-        self.house_alliances.is_allied(&self.interner, actor_owner, building_owner)
-            || (occupiable && self.houses.get(&building_owner)
-                .is_some_and(|house| house.multiplay_passive()))
-    }
-
     /// Ordinary Infantry PerCell2 building receiver (`0x00519B17..0x0051A06E`):
     /// an Engineer's capture, repair or bridge repair, or
     /// [`Self::infantry_per_cell_infiltrator_entry`]. The active object cursor
@@ -3760,7 +3768,14 @@ impl Simulation {
         };
         if !object.bridge_repair_hut {
             //519D6E's passive-occupation repair branch has no warp gate.
-            let repair = self.engineer_entry_repairs_house(owner, building_owner, object.can_be_occupied);
+            let repair = engineer_entry_repairs_house(
+                &self.interner,
+                &self.house_alliances,
+                &self.houses,
+                owner,
+                building_owner,
+                object.can_be_occupied,
+            );
             let full = building_hot.health().current() == object.strength;
             let refused_capture = building_hot.mission().current().known()
                 == Some(MissionType::Selling)
@@ -3899,7 +3914,18 @@ impl Simulation {
                         && building_hot.health().current() > 0
                         && building_hot.health().current() < object.strength)
                     .then(|| {
-                        let meta = self.errand_effect_meta(rules, engineer_id, building_id)?;
+                        let meta = ErrandEffectMeta::capture(
+                            &self.substrate.entities,
+                            &self.interner,
+                            &self.session,
+                            &self.houses,
+                            &self.house_alliances,
+                            &self.fog,
+                            self.map.resolved_terrain.as_ref(),
+                            rules,
+                            engineer_id,
+                            building_id,
+                        )?;
                         let target_type = i64::from(self.interner.type_handle(building_type_ref, rules)?.0);
                         let target_house = crate::sim::ext_state::house_ref(self.houses.index_of(building_owner)?);
                         Some((meta, target_type, target_house, object.strength))
@@ -4241,7 +4267,18 @@ impl Simulation {
             // The building's event 1 the plant left.
             self.apply_call_follow_ups(rules, frame_effects);
             if planted
-                && let Some(meta) = self.errand_effect_meta(rules, infantry_id, building_id)
+                && let Some(meta) = ErrandEffectMeta::capture(
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &self.house_alliances,
+                    &self.fog,
+                    self.map.resolved_terrain.as_ref(),
+                    rules,
+                    infantry_id,
+                    building_id,
+                )
             {
                 self.raise_errand_effect_event(
                     rules,
@@ -4372,9 +4409,21 @@ impl Simulation {
         if !pending.timer().expired(self.session.binary_frame() as i32) || health <= 0 {
             return;
         }
-        let c4_event = pending
-            .source_entity_id()
-            .and_then(|planter| self.errand_effect_meta(rules, planter, building_id).map(|meta| (planter, meta)));
+        let c4_event = pending.source_entity_id().and_then(|planter| {
+            ErrandEffectMeta::capture(
+                &self.substrate.entities,
+                &self.interner,
+                &self.session,
+                &self.houses,
+                &self.house_alliances,
+                &self.fog,
+                self.map.resolved_terrain.as_ref(),
+                rules,
+                planter,
+                building_id,
+            )
+            .map(|meta| (planter, meta))
+        });
 
         if bridge_hut {
             crate::sim::world::bridge_orchestrator::dispatch_bridge_collapse_from_hut_with_overlay_registry(

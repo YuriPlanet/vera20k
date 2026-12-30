@@ -19,6 +19,7 @@ use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
+use crate::sim::ext_modules::ErrandEffectMeta;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -2266,9 +2267,19 @@ fn emit_admitted_fire_with_launch(
         // ordinary launch/GetROF/rearm/last-fire work is never reached.
         // Original execution: tools/spatial_oracle/suicide_fire.json.
         let suicide_event = match snap.target {
-            TargetKind::Entity(target_id) => world
-                .errand_effect_meta(rules, snap.stable_id, target_id)
-                .map(|meta| (target_id, meta)),
+            TargetKind::Entity(target_id) => ErrandEffectMeta::capture(
+                &world.substrate.entities,
+                &world.interner,
+                &world.session,
+                &world.houses,
+                &world.house_alliances,
+                &world.fog,
+                world.map.resolved_terrain.as_ref(),
+                rules,
+                snap.stable_id,
+                target_id,
+            )
+            .map(|meta| (target_id, meta)),
             _ => None,
         };
         let c4 = world.interner.intern(&rules.bridge_warheads.c4_name);

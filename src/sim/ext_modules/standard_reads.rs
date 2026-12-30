@@ -660,13 +660,9 @@ impl<'a> StandardSeatView<'a> {
                 let producer = sim.find_factory(self.rules, self.house(), object, false, true, true);
                 (producer.map_or(0, |id| id as i64), Status::Ok)
             }
-            Ref::Global if name == "IsCampaign" => (
-                i64::from(matches!(
-                    sim.session().game_mode(),
-                    crate::sim::scenario_session::ScenarioGameMode::Campaign
-                )),
-                Status::Ok,
-            ),
+            Ref::Global if name == "IsCampaign" => {
+                (i64::from(sim.session().uses_campaign_world()), Status::Ok)
+            }
             Ref::Global if name == "HasGroundGrid" =>
                 (i64::from(sim.path_grid().is_some()), Status::Ok),
             Ref::Global if name == "MapWidth" =>
@@ -1575,7 +1571,12 @@ impl<'a> StandardSeatView<'a> {
             return (0, Status::Unsupported);
         }
         match crate::sim::combat::stock_strike_damage_on_building(
-            sim,
+            sim.entities(),
+            sim.interner(),
+            sim.houses(),
+            sim.house_alliances(),
+            sim.session(),
+            sim.resolved_terrain(),
             self.rules,
             id,
             damage,
@@ -3538,7 +3539,14 @@ impl<'a> StandardSeatView<'a> {
         }
         let Some(hot) = sim.entities().hot_of(target.stable_id()) else { return (0, Status::Ok); };
         let damaged = hot.health().current() > 0 && hot.health().current() < t.strength;
-        let repairs = sim.engineer_entry_repairs_house(a.owner(), target.owner(), t.can_be_occupied);
+        let repairs = crate::sim::world::engineer_entry_repairs_house(
+            sim.interner(),
+            sim.house_alliances(),
+            sim.houses(),
+            a.owner(),
+            target.owner(),
+            t.can_be_occupied,
+        );
         (i64::from(damaged && repairs), Status::Ok)
     }
 

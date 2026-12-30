@@ -100,6 +100,42 @@ pub(crate) enum RepairToggleSource {
     DebugTrainer = 5,
 }
 
+/// One building's repair byte changing, with the owner and type it had then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RepairToggle {
+    pub(crate) building: u64,
+    pub(crate) owner: InternedId,
+    pub(crate) type_ref: InternedId,
+    /// The byte's new value; it held the other one before.
+    pub(crate) on: bool,
+    pub(crate) source: RepairToggleSource,
+}
+
+/// VERA-only repair switches the low-level repair writers made, in order,
+/// each waiting to be raised as one `RepairToggled` module event. The world
+/// caller drains them right after the call that made them
+/// (`Simulation::drain_repair_toggles`); never saved, hashed or compared.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RepairToggles {
+    waiting: Vec<RepairToggle>,
+}
+
+impl RepairToggles {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Note a repair byte that has just changed.
+    pub(crate) fn record(&mut self, toggle: RepairToggle) {
+        self.waiting.push(toggle);
+    }
+
+    /// Take every waiting switch, oldest first.
+    pub(crate) fn take(&mut self) -> Vec<RepairToggle> {
+        std::mem::take(&mut self.waiting)
+    }
+}
+
 /// ToggleRepair's control argument. No caller passes any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairControl {
@@ -134,9 +170,13 @@ pub(crate) fn set_repairing(
     }
     let owner = entity.owner();
     let type_ref = entity.type_ref();
-    substrate
-        .repair_toggles
-        .push((id, owner, type_ref, on, previous, source as i64));
+    substrate.repair_toggles.record(RepairToggle {
+        building: id,
+        owner,
+        type_ref,
+        on,
+        source,
+    });
     true
 }
 /// `BuildingClass::ToggleRepair @ 0x00446FF0`. After the control changes the
@@ -195,9 +235,13 @@ pub(crate) fn toggle_repair(
     // Record every real 0<->1 switch with the owner/type at this write; the
     // command/world boundary drains it into one exact `RepairToggled` event.
     if on != previous {
-        substrate
-            .repair_toggles
-            .push((id, owner, type_id, on, previous, source as i64));
+        substrate.repair_toggles.record(RepairToggle {
+            building: id,
+            owner,
+            type_ref: type_id,
+            on,
+            source,
+        });
     }
     let sound = if on && at_strength {
         rules.general.scold_sound.as_deref()
