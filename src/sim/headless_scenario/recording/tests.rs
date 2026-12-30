@@ -469,52 +469,54 @@ fn recorded_small_match(count: u32) -> Recording {
 /// counts the same, and a jump takes the count back with the match.
 #[test]
 fn a_viewer_plays_and_jumps_to_the_same_result() {
-    use crate::sim::replay::ReplayPlayback;
+    crate::test_fixture::on_game_stack(|| {
+        use crate::sim::replay::ReplayPlayback;
 
-    let mut recording = recorded_small_match(4_000);
-    let changed = recording.frames[3_800].checksum.map(|sum| !sum);
-    recording.frames[3_800].checksum = changed;
-    recording.game_speed = 0;
-    let recording = Arc::new(recording);
+        let mut recording = recorded_small_match(4_000);
+        let changed = recording.frames[3_800].checksum.map(|sum| !sum);
+        recording.frames[3_800].checksum = changed;
+        recording.game_speed = 0;
+        let recording = Arc::new(recording);
 
-    let mut scenario = grounded_match();
-    let sim = &mut scenario.runtime.simulation;
-    let mut playback = RecordingPlayback::start(recording.clone(), sim);
-    while play_frame(&mut playback, &mut scenario) {}
-    let expected = playback.run().clone();
-    assert_eq!((expected.frames, expected.checksums), (4_000, 4_000));
-    assert_eq!(expected.first_difference.unwrap().frame, 3_800);
+        let mut scenario = grounded_match();
+        let sim = &mut scenario.runtime.simulation;
+        let mut playback = RecordingPlayback::start(recording.clone(), sim);
+        while play_frame(&mut playback, &mut scenario) {}
+        let expected = playback.run().clone();
+        assert_eq!((expected.frames, expected.checksums), (4_000, 4_000));
+        assert_eq!(expected.first_difference.unwrap().frame, 3_800);
 
-    let mut runtime = grounded_match().runtime;
-    let mut viewer = ReplayPlayback::for_recording(&mut runtime, recording);
-    viewer.enable_seeking(&mut runtime).unwrap();
-    assert_eq!((viewer.position(), viewer.duration_frames()), (0, 4_000));
-    assert_eq!(viewer.tick_hz(), 60);
-    let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
-        while viewer.can_advance() {
-            let output = viewer.advance(runtime, &mut FrameEffects::default());
-            assert!(output.unwrap().is_some());
-        }
-        assert!(viewer.is_finished() && viewer.failure().is_none());
-        let output = viewer.advance(runtime, &mut FrameEffects::default());
-        assert!(output.unwrap().is_none());
-        viewer.recording_run().cloned().unwrap()
-    };
-    assert_eq!(to_end(&mut viewer, &mut runtime), expected);
-    // Before the difference, from the stored minute, and from the start.
-    for target in [3_750, 100] {
-        viewer.request_seek(target).unwrap();
-        runtime = loop {
-            if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
-                break jumped;
+        let mut runtime = grounded_match().runtime;
+        let mut viewer = ReplayPlayback::for_recording(&mut runtime, recording);
+        viewer.enable_seeking(&mut runtime).unwrap();
+        assert_eq!((viewer.position(), viewer.duration_frames()), (0, 4_000));
+        assert_eq!(viewer.tick_hz(), 60);
+        let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
+            while viewer.can_advance() {
+                let output = viewer.advance(runtime, &mut FrameEffects::default());
+                assert!(output.unwrap().is_some());
             }
+            assert!(viewer.is_finished() && viewer.failure().is_none());
+            let output = viewer.advance(runtime, &mut FrameEffects::default());
+            assert!(output.unwrap().is_none());
+            viewer.recording_run().cloned().unwrap()
         };
-        let run = viewer.recording_run().unwrap();
-        assert_eq!((viewer.position(), run.frames), (target, target as u32));
-        assert_eq!(run.first_difference, None);
         assert_eq!(to_end(&mut viewer, &mut runtime), expected);
-    }
-    assert_eq!(viewer.cache_stats().unwrap().restores, 2);
+        // Before the difference, from the stored minute, and from the start.
+        for target in [3_750, 100] {
+            viewer.request_seek(target).unwrap();
+            runtime = loop {
+                if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
+                    break jumped;
+                }
+            };
+            let run = viewer.recording_run().unwrap();
+            assert_eq!((viewer.position(), run.frames), (target, target as u32));
+            assert_eq!(run.first_difference, None);
+            assert_eq!(to_end(&mut viewer, &mut runtime), expected);
+        }
+        assert_eq!(viewer.cache_stats().unwrap().restores, 2);
+    });
 }
 
 /// Two players with a tank each.
@@ -581,119 +583,125 @@ fn drive(house: i32, id: i32, x: i16, y: i16) -> RecordedEvent {
 /// A jump takes the units, their orders and what is known of both back with it.
 #[test]
 fn a_jump_keeps_units_and_their_orders() {
-    use crate::sim::replay::ReplayPlayback;
+    crate::test_fixture::on_game_stack(|| {
+        use crate::sim::replay::ReplayPlayback;
 
-    let start = tanks(&match_with_tanks().runtime);
-    let [(mine, _), (theirs, _)] = start[..] else {
-        panic!("two tanks: {start:?}")
-    };
-    let mut recording = recording();
-    recording.frames = frames_to(4_000, |_| ());
-    for (frame, order) in [
-        (20, drive(0, mine, 12, 5)),
-        (21, drive(1, theirs, 13, 6)),
-        // Not this player's to order, and known only from the objects seen.
-        (1_000, drive(0, theirs, 3, 3)),
-        (3_850, drive(0, mine, 4, 12)),
-        (3_860, drive(1, theirs, 15, 15)),
-    ] {
-        recording.frames[frame].events = vec![order];
-    }
-    let play = |recording: &Recording| {
-        let mut scenario = match_with_tanks();
-        let sim = &mut scenario.runtime.simulation;
-        let mut playback = RecordingPlayback::start(Arc::new(recording.clone()), sim);
-        let mut at_3_750 = Vec::new();
-        let mut sums = Vec::new();
-        while let Some(output) = playback
-            .advance(&mut scenario.runtime, &mut FrameEffects::default())
-            .unwrap()
-        {
-            sums.push(output.multiplayer_checksum.unwrap().checksum.unwrap().value as u16);
-            if sums.len() == 3_750 {
-                at_3_750 = tanks(&scenario.runtime);
+        let start = tanks(&match_with_tanks().runtime);
+        let [(mine, _), (theirs, _)] = start[..] else {
+            panic!("two tanks: {start:?}")
+        };
+        let mut recording = recording();
+        recording.frames = frames_to(4_000, |_| ());
+        for (frame, order) in [
+            (20, drive(0, mine, 12, 5)),
+            (21, drive(1, theirs, 13, 6)),
+            // Not this player's to order, and known only from the objects seen.
+            (1_000, drive(0, theirs, 3, 3)),
+            (3_850, drive(0, mine, 4, 12)),
+            (3_860, drive(1, theirs, 15, 15)),
+        ] {
+            recording.frames[frame].events = vec![order];
+        }
+        let play = |recording: &Recording| {
+            let mut scenario = match_with_tanks();
+            let sim = &mut scenario.runtime.simulation;
+            let mut playback = RecordingPlayback::start(Arc::new(recording.clone()), sim);
+            let mut at_3_750 = Vec::new();
+            let mut sums = Vec::new();
+            while let Some(output) = playback
+                .advance(&mut scenario.runtime, &mut FrameEffects::default())
+                .unwrap()
+            {
+                sums.push(output.multiplayer_checksum.unwrap().checksum.unwrap().value as u16);
+                if sums.len() == 3_750 {
+                    at_3_750 = tanks(&scenario.runtime);
+                }
             }
+            let run = playback.run().clone();
+            (run, sums, at_3_750, tanks(&scenario.runtime))
+        };
+        let (_, sums, ..) = play(&recording);
+        for (frame, sum) in recording.frames.iter_mut().zip(sums) {
+            frame.checksum = Some(sum);
         }
-        let run = playback.run().clone();
-        (run, sums, at_3_750, tanks(&scenario.runtime))
-    };
-    let (_, sums, ..) = play(&recording);
-    for (frame, sum) in recording.frames.iter_mut().zip(sums) {
-        frame.checksum = Some(sum);
-    }
-    let (expected, _, at_3_750, at_end) = play(&recording);
-    assert!(expected.checksums_agree());
-    assert_eq!((expected.object_orders, expected.foreign_objects), (5, 1));
-    assert!(at_3_750 != start && at_end != at_3_750, "{at_end:?}");
+        let (expected, _, at_3_750, at_end) = play(&recording);
+        assert!(expected.checksums_agree());
+        assert_eq!((expected.object_orders, expected.foreign_objects), (5, 1));
+        assert!(at_3_750 != start && at_end != at_3_750, "{at_end:?}");
 
-    let mut runtime = match_with_tanks().runtime;
-    let mut viewer = ReplayPlayback::for_recording(&mut runtime, Arc::new(recording));
-    viewer.enable_seeking(&mut runtime).unwrap();
-    let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
-        while viewer.can_advance() {
-            viewer
-                .advance(runtime, &mut FrameEffects::default())
-                .unwrap();
-        }
-        assert_eq!(viewer.recording_run(), Some(&expected));
-        assert_eq!(tanks(runtime), at_end);
-    };
-    to_end(&mut viewer, &mut runtime);
-    viewer.request_seek(3_750).unwrap();
-    runtime = loop {
-        if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
-            break jumped;
-        }
-    };
-    assert_eq!(viewer.position(), 3_750);
-    assert_eq!(viewer.recording_run().unwrap().object_orders, 3);
-    assert_eq!(tanks(&runtime), at_3_750);
-    to_end(&mut viewer, &mut runtime);
+        let mut runtime = match_with_tanks().runtime;
+        let mut viewer = ReplayPlayback::for_recording(&mut runtime, Arc::new(recording));
+        viewer.enable_seeking(&mut runtime).unwrap();
+        let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
+            while viewer.can_advance() {
+                viewer
+                    .advance(runtime, &mut FrameEffects::default())
+                    .unwrap();
+            }
+            assert_eq!(viewer.recording_run(), Some(&expected));
+            assert_eq!(tanks(runtime), at_end);
+        };
+        to_end(&mut viewer, &mut runtime);
+        viewer.request_seek(3_750).unwrap();
+        runtime = loop {
+            if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
+                break jumped;
+            }
+        };
+        assert_eq!(viewer.position(), 3_750);
+        assert_eq!(viewer.recording_run().unwrap().object_orders, 3);
+        assert_eq!(tanks(&runtime), at_3_750);
+        to_end(&mut viewer, &mut runtime);
+    });
 }
 
 /// What a stored minute keeps of a recording counts towards the limit too.
 #[test]
 fn a_stored_minute_counts_the_objects_seen() {
-    use crate::sim::replay::{REPLAY_VERSION, ReplayHeader, ReplayPlayback};
+    crate::test_fixture::on_game_stack(|| {
+        use crate::sim::replay::{REPLAY_VERSION, ReplayHeader, ReplayPlayback};
 
-    let mut runtime = grounded_match().runtime;
-    let mut stored = |objects: i32| {
-        let mut playback = RecordingPlayback::new(Arc::new(recording()));
-        for id in 1..=objects {
-            playback.objects.add(id, id as u64, None);
-        }
-        let bytes = playback.storage();
-        let header = ReplayHeader {
-            pixel_conversion_bounds: Default::default(),
-            version: REPLAY_VERSION,
-            tick_hz: 60,
-            seed: 77,
-            map_name: MAP_FILE.into(),
-            rules_hash: 0,
+        let mut runtime = grounded_match().runtime;
+        let mut stored = |objects: i32| {
+            let mut playback = RecordingPlayback::new(Arc::new(recording()));
+            for id in 1..=objects {
+                playback.objects.add(id, id as u64, None);
+            }
+            let bytes = playback.storage();
+            let header = ReplayHeader {
+                pixel_conversion_bounds: Default::default(),
+                version: REPLAY_VERSION,
+                tick_hz: 60,
+                seed: 77,
+                map_name: MAP_FILE.into(),
+                rules_hash: 0,
+            };
+            let mut viewer = ReplayPlayback::with_recording(header, playback, SIM_TICK_MS);
+            viewer.enable_seeking(&mut runtime).unwrap();
+            (bytes, viewer.cache_stats().unwrap().storage)
         };
-        let mut viewer = ReplayPlayback::with_recording(header, playback, SIM_TICK_MS);
-        viewer.enable_seeking(&mut runtime).unwrap();
-        (bytes, viewer.cache_stats().unwrap().storage)
-    };
-    let (none, without) = stored(0);
-    let (bytes, with) = stored(5_000);
-    assert_eq!(none, 0);
-    assert!(bytes > 5_000 * 16, "{bytes}");
-    assert_eq!(with - without, bytes);
+        let (none, without) = stored(0);
+        let (bytes, with) = stored(5_000);
+        assert_eq!(none, 0);
+        assert!(bytes > 5_000 * 16, "{bytes}");
+        assert_eq!(with - without, bytes);
+    });
 }
 
 /// The checksum depends on an order that no saved world has.
 #[test]
 fn a_jump_keeps_the_originals_order() {
-    let mut runtime = grounded_match().runtime;
-    let order = |runtime: &SimRuntime| format!("{:?}", runtime.simulation.original_order());
-    let before = order(&runtime);
-    runtime.advance_frame_for_tooling(&[], SIM_TICK_MS).unwrap();
-    let kept = order(&runtime);
-    assert_ne!(kept, before);
-    let point = runtime.simulation.replay_point().unwrap();
-    let jumped = grounded_match().runtime.restore_replay_point(&point);
-    assert_eq!(order(&jumped.unwrap()), kept);
+    crate::test_fixture::on_game_stack(|| {
+        let mut runtime = grounded_match().runtime;
+        let order = |runtime: &SimRuntime| format!("{:?}", runtime.simulation.original_order());
+        let before = order(&runtime);
+        runtime.advance_frame_for_tooling(&[], SIM_TICK_MS).unwrap();
+        let kept = order(&runtime);
+        assert_ne!(kept, before);
+        let point = runtime.simulation.replay_point().unwrap();
+        let jumped = grounded_match().runtime.restore_replay_point(&point);
+        assert_eq!(order(&jumped.unwrap()), kept);
+    });
 }
 
 /// A copied cursor still knows the objects seen before it was copied.
