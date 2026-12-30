@@ -83,7 +83,7 @@ pub struct MatchPresentationState {
     beacons: crate::app::match_runtime::beacons::BeaconManager,
     /// VERA’s local radar fields, controls and estimated contacts.
     radar_coverage: super::radar_coverage::RadarCoverage,
-    pub(super) fog_memory: super::fog_memory::BuildingMemory,
+    fog_memory: super::fog_memory::BuildingMemory,
     unit_panel: super::unit_panel::UnitPanel,
     /// Shared dialog/chrome controller (`in_game_chrome`, `ui_modules`, and
     /// scenario modal dialogs that share it).
@@ -268,6 +268,14 @@ impl MatchPresentationState {
 
     pub fn radar_coverage_mut(&mut self) -> &mut super::radar_coverage::RadarCoverage {
         &mut self.radar_coverage
+    }
+
+    pub(super) fn fog_memory(&self) -> &super::fog_memory::BuildingMemory {
+        &self.fog_memory
+    }
+
+    pub(super) fn fog_memory_mut(&mut self) -> &mut super::fog_memory::BuildingMemory {
+        &mut self.fog_memory
     }
 
     pub fn unit_panel(&self) -> &super::unit_panel::UnitPanel {

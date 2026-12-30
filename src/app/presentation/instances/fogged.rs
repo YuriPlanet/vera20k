@@ -118,7 +118,7 @@ pub(crate) fn build_fogged_instances(
             })
             .collect();
         let sight = sim.fog().client_sight(viewer);
-        for (id, site) in presentation.fog_memory.ghosts(viewer) {
+        for (id, site) in presentation.fog_memory().ghosts(viewer) {
             let (x, y) = site.cell;
             if !window.contains(x, y)
                 || !input

@@ -344,7 +344,7 @@ pub(super) fn build_world_instances(
         let enabled = !match_state.sandbox_full_visibility()
             && sim.session().uses_match_fog()
             && config.fog_conceals_objects(sim.session());
-        match_state.match_presentation.fog_memory.observe(
+        match_state.match_presentation.fog_memory_mut().observe(
             sim,
             &runtime.resources.rules,
             frame,
