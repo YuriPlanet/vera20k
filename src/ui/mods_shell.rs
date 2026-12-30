@@ -1,7 +1,7 @@
 //! VERA's Mods page, opened by the Mods button of Options; gamemd has none.
-//! A family page shaped like the movie list `0x129`: the mods in the `Mods`
-//! folder and the player's mixes after the original game, what the selected one says of itself, and
-//! Play, Mix Mods, Delete Mod, Get Mods, Add Mod, Open Mods Folder
+//! A family page shaped like the movie list `0x129`: the original game, the
+//! player's mixes and the mods in the `Mods` folder, what the selected one says
+//! of itself, and Play, Mix Mods, Delete, Get Mods, Add Mod, Open Mods Folder
 //! and Back (docs/en/modding.md). Only what a player needs stands here: making
 //! a mod starts in Add Mod's box (`app::shell_mod_import`).
 //!

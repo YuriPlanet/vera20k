@@ -366,7 +366,6 @@ pub fn handle_mods_mouse(
                     renderer,
                     shell_art,
                     main_menu,
-                    mods,
                     dialogs,
                     process_assets,
                     settings,
@@ -539,17 +538,11 @@ fn ask_delete_picked_mod(
         title: row.title().into_owned(),
         place,
     };
-    let (question, confirm) = match &removal.place {
-        Place::Mix(_) => ("VERA:MixDeleteConfirm", "VERA:MixDelete"),
-        _ => ("VERA:ModDeleteConfirm", "VERA:ModDelete"),
+    let question = match &removal.place {
+        Place::Mix(_) => "VERA:MixDeleteConfirm",
+        _ => "VERA:ModDeleteConfirm",
     };
-    let mut lines = vec![removal.named(), tr(question)];
-    if let Place::Folder(folder) = &removal.place {
-        let mixes = mods.mixes_with(folder);
-        if !mixes.is_empty() {
-            lines.push(tr_fill("VERA:ModDeleteMixes", &[("mixes", &mixes.join(", "))]));
-        }
-    }
+    let question = format!("{}\n\n{}", removal.named(), tr(question));
     ask_removal(
         platform,
         renderer,
@@ -560,13 +553,14 @@ fn ask_delete_picked_mod(
         process_assets,
         strings,
         options_profile,
-        lines.join("\n\n"),
-        tr(confirm),
+        question,
+        tr("VERA:ModDelete"),
         removal,
     );
 }
 
-/// Ask `question` before `removal`, with `confirm` on the button that agrees.
+/// Ask `question` before `removal`, with `confirm` on the button that agrees,
+/// and name the mixes a mod goes from.
 /// The desktop game does not take away a mod it is playing: it still reads
 /// that folder, and Windows would refuse.
 #[cfg(any(
@@ -585,7 +579,7 @@ pub(super) fn ask_removal(
     process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
-    question: String,
+    mut question: String,
     confirm: String,
     removal: Removal,
 ) {
@@ -608,6 +602,13 @@ pub(super) fn ask_removal(
             tr_fill("VERA:ModDeleteInUse", &[("mod", &removal.title)]),
         );
         return;
+    }
+    if let Place::Folder(folder) = &removal.place {
+        let mixes = mods.mixes_with(folder);
+        if !mixes.is_empty() {
+            question += "\n\n";
+            question += &tr_fill("VERA:ModDeleteMixes", &[("mixes", &mixes.join(", "))]);
+        }
     }
     open_mods_box(
         &platform.window,
@@ -1013,10 +1014,7 @@ pub fn open_name_dialog(
     use vera20k_gui::{Prop, Value};
     let text = match &dialog {
         // Its name as it is, picked whole so that typing replaces it.
-        NameDialog::Mix(folders) => {
-            let kept = mods.mix_title(folders);
-            kept.unwrap_or_else(|| mods.name_for(folders))
-        }
+        NameDialog::Mix(folders) => mods.mix_title(folders),
         #[cfg(target_os = "android")]
         NameDialog::New => String::new(),
         #[cfg(target_os = "android")]
@@ -1697,10 +1695,7 @@ pub(super) fn ask_play(
     let title = match order.as_slice() {
         [] => tr("VERA:ModRestartOriginal"),
         [folder] => tr_fill("VERA:ModRestartUse", &[("mod", &mods.title_of(folder))]),
-        many => {
-            let mix = mods.mix_title(many).unwrap_or_else(|| mods.name_for(many));
-            tr_fill("VERA:ModRestartMix", &[("mod", &mix)])
-        }
+        many => tr_fill("VERA:ModRestartMix", &[("mod", &mods.mix_title(many))]),
     };
     let (restart, cancel) = (tr("VERA:ModRestart"), tr("VERA:Cancel"));
     let purpose = ShellMessageBoxPurpose::ModRestart(order);

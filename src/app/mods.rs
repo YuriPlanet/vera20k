@@ -342,17 +342,23 @@ impl Mods {
         mix_name(self.page().unwrap_or_default(), folders)
     }
 
-    /// What the player calls the mix of `folders`, if they keep it.
-    pub fn mix_title(&self, folders: &[String]) -> Option<String> {
+    /// The name the player gave the mix of `folders`, if any.
+    pub fn given_name(&self, folders: &[String]) -> Option<&str> {
         let mix = self.mixes.iter().find(|mix| mix.plays(folders))?;
-        Some(if mix.name.is_empty() { self.name_for(folders) } else { mix.name.clone() })
+        Some(mix.name.as_str()).filter(|name| !name.is_empty())
+    }
+
+    /// What the mix of `folders` is called.
+    pub fn mix_title(&self, folders: &[String]) -> String {
+        self.given_name(folders).map_or_else(|| self.name_for(folders), str::to_owned)
     }
 
     /// The player's mixes that `folder` is in, by title.
     pub fn mixes_with(&self, folder: &str) -> Vec<String> {
-        let rows = self.page.iter().flatten();
-        rows.filter(|row| row.mix.iter().any(|mixed| mixed.eq_ignore_ascii_case(folder)))
-            .map(|row| row.title().into_owned())
+        let mixes = self.mixes.iter().map(|mix| &mix.folders);
+        mixes
+            .filter(|folders| folders.iter().any(|mixed| mixed.eq_ignore_ascii_case(folder)))
+            .map(|folders| self.mix_title(folders))
             .collect()
     }
 
@@ -450,7 +456,9 @@ impl Mods {
         self.page.as_mut()
     }
 
+    /// A page that opens or closes ends the naming on the one before.
     pub fn set_page(&mut self, page: Option<Vec<Listed>>) {
+        self.name_dialog = None;
         self.page = page;
     }
 
@@ -589,12 +597,6 @@ impl Mods {
             }
         }
         replaced(&self.kept).or_else(|| changed.then(|| self.kept.clone()))
-    }
-
-    /// Whether the player keeps a mix of mods, which playing a newly added
-    /// mod by itself would throw away.
-    pub fn keeps_a_mix(&self) -> bool {
-        self.kept.len() > 1
     }
 
     /// Whether Play has something to do for `row`: this version can play it,
@@ -1397,7 +1399,7 @@ pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> M
                         log::warn!("Mods {many:?} did not finish their last start; playing without them once");
                         mods.notice = Some(crate::i18n::tr_fill(
                             "VERA:ModSkipped",
-                            &[("mod", &many.join(" + "))],
+                            &[("mod", &mods.given_name(many).map_or_else(|| many.join(" + "), str::to_owned))],
                         ));
                         return mods;
                     }
@@ -2077,89 +2079,107 @@ mod tests {
         assert!(skipped.notice.is_some());
     }
 
+    fn row(folder: &str) -> Listed {
+        Listed::for_test(folder, "1.0")
+    }
+
+    fn order(folders: &[&str]) -> Vec<String> {
+        folders.iter().map(|folder| (*folder).to_owned()).collect()
+    }
+
+    fn mix(name: &str, folders: &[&str]) -> ModMix {
+        ModMix {
+            name: name.into(),
+            folders: order(folders),
+        }
+    }
+
     #[test]
-    fn draft_toggle_reorder_clear_and_row_ordering() {
-        let mk = |folder: &str, title: &str, needs: Option<&str>| Listed {
-            folder: Some(folder.into()),
-            name: None,
-            version: None,
-            title: title.into(),
-            author: None,
-            about: None,
-            terms: None,
-            needs: needs.map(str::to_owned),
-            full_conversion: false,
-        };
-        let installed = vec![
-            Listed {
-                folder: None,
-                name: None,
-                version: None,
-                title: String::new(),
-                author: None,
-                about: None,
-                terms: None,
-                needs: None,
-                full_conversion: false,
-            },
-            mk("Zulu", "Zulu Mod", None),
-            mk("Alpha", "Alpha Mod", None),
-            mk("Future", "Future Mod", Some("99.0.0")),
-        ];
+    fn mods_go_in_the_mix_in_the_order_they_are_added() {
+        let future = Listed { needs: Some("99.0.0".into()), ..row("Future") };
+        let installed = vec![Listed::original(), row("Zulu"), row("Alpha"), future];
         let mut mods = Mods {
-            kept: vec!["Alpha".into(), "Missing".into()],
-            order: vec!["Alpha".into()],
+            // What is played is no part of a new mix.
+            kept: order(&["Alpha", "Zulu"]),
             page: Some(installed.clone()),
             ..Mods::default()
         };
         mods.open_draft(&installed);
-        assert_eq!(mods.draft(), Some(&["Alpha".to_owned()][..]));
-        assert!(!mods.mix_waits(), "one mod is no mix");
-        assert!(mods.can_mix());
+        assert_eq!(mods.draft(), Some(&[][..]));
+        assert!(mods.can_mix() && !mods.mix_is_enough());
 
-        // Needs-newer mod refuses enable.
-        assert!(!mods.toggle("Future"));
-        assert_eq!(mods.position_of("Future"), None);
-
-        // Add Zulu, then Alpha again so it loads last.
+        assert!(!mods.toggle("Future"), "it needs a newer version");
+        assert!(mods.toggle("Alpha"));
+        assert!(!mods.mix_is_enough(), "one mod is no mix");
         assert!(mods.toggle("Zulu"));
-        assert_eq!(mods.position_of("Zulu"), Some(1));
-        assert!(mods.mix_waits());
+        assert_eq!(mods.position_of("zulu"), Some(1));
+        assert!(mods.mix_is_enough());
+        // Out and in again: it loads last.
         assert!(!mods.toggle("Alpha"));
         assert!(mods.toggle("Alpha"));
-        assert_eq!(mods.draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
+        assert_eq!(mods.draft(), Some(&order(&["Zulu", "Alpha"])[..]));
         let ordered = mix_rows(&installed, mods.draft().unwrap());
         let folders: Vec<Option<&str>> = ordered.iter().map(|r| r.folder.as_deref()).collect();
         assert_eq!(folders, [Some("Zulu"), Some("Alpha"), Some("Future")]);
 
-        // Back on the page, what the player left there is kept.
+        // Back on the page, what the player left there is kept, except for a
+        // mod that is gone.
         mods.open_draft(&installed);
-        assert_eq!(mods.draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
-
-        // Take Zulu out: one mod is left, which is no mix.
-        assert!(!mods.toggle("Zulu"));
-        assert_eq!(mods.draft(), Some(&["Alpha".to_owned()][..]));
-        assert!(!mods.mix_waits());
-
-        // A saved mix waits while this run plays something else.
-        mods.kept = vec!["Alpha".into(), "Zulu".into()];
-        mods.clear_draft();
-        mods.open_draft(&installed);
-        assert!(mods.mix_waits());
-        mods.order = mods.kept.clone();
-        assert!(!mods.mix_waits());
-        mods.kept.push("Gone".into());
-        assert!(!mods.mix_waits(), "a folder that is gone is no change");
+        assert_eq!(mods.draft(), Some(&order(&["Zulu", "Alpha"])[..]));
+        mods.open_draft(&installed[..2]);
+        assert_eq!(mods.draft(), Some(&order(&["Zulu"])[..]));
+        assert!(!mods.mix_is_enough());
     }
 
     #[test]
-    fn play_only_this_is_lit_for_what_is_not_played_alone() {
-        let row = |folder: Option<&str>| Listed {
-            folder: folder.map(str::to_owned),
-            ..Listed::for_test("Any", "1.0")
+    fn a_mix_is_a_row_between_the_original_game_and_the_mods() {
+        let future = Listed { needs: Some("99.0.0".into()), ..row("Future") };
+        let installed = vec![Listed::original(), row("Alpha"), row("Beta"), future];
+        let mods = Mods {
+            mixes: vec![
+                mix("Favourites", &["beta", "Alpha"]),
+                mix("", &["Alpha", "Beta", "Gone"]),
+                mix("", &["Alpha", "Future"]),
+            ],
+            ..Mods::default()
         };
-        let (original, alpha, beta) = (row(None), row(Some("Alpha")), row(Some("Beta")));
-        let order = |folders: &[&str]| folders.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>();
+        let rows = mods.rows(installed.clone());
+        let titles: Vec<_> = rows.iter().skip(1).map(|row| row.title().into_owned()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Favourites",
+                "Alpha + Beta (+1)",
+                "Alpha + Future",
+                "Alpha 1.0",
+                "Beta 1.0",
+                "Future 1.0"
+            ]
+        );
+        assert!(rows[0].is_original() && rows[1..].iter().all(|row| !row.is_original()));
+        assert_eq!(rows[1].order(), order(&["beta", "Alpha"]));
+        assert!(rows[1].about().unwrap().contains("Beta, Alpha"));
+        assert!(mods.can_switch_to(&rows[1]));
+        // A mix is only played whole.
+        assert_eq!(rows[2].missing.as_deref(), Some("Gone"));
+        assert!(!mods.can_switch_to(&rows[2]));
+        assert_eq!(rows[3].needs.as_deref(), Some("99.0.0"));
+        assert!(!mods.can_switch_to(&rows[3]));
+
+        let listing = Mods { page: Some(rows), ..mods };
+        assert_eq!(listing.mixes_with("BETA"), ["Favourites", "Alpha + Beta (+1)"]);
+        assert!(listing.mixes_with("Other").is_empty());
+        assert_eq!(listing.mix_title(&order(&["Beta", "Alpha"])), "Favourites");
+        assert_eq!(listing.given_name(&order(&["Alpha", "Future"])), None);
+        assert!(Mods::default().rows(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn play_is_lit_for_what_is_not_played_alone() {
+        let (original, alpha, beta) = (Listed::original(), row("Alpha"), row("Beta"));
+        let installed = [original.clone(), alpha.clone(), beta.clone()];
+        let both = mix_row(&mix("", &["Alpha", "Beta"]), &installed);
+        let turned = mix_row(&mix("", &["Beta", "Alpha"]), &installed);
         let playing = |run: &[&str], kept: &[&str]| Mods {
             order: order(run),
             kept: order(kept),
@@ -2167,16 +2187,102 @@ mod tests {
         };
         let stock = playing(&[], &[]);
         assert!(stock.in_use(&original) && !stock.can_switch_to(&original));
-        assert!(stock.can_switch_to(&alpha));
+        assert!(stock.can_switch_to(&alpha) && stock.can_switch_to(&both));
         let alone = playing(&["Alpha"], &["alpha"]);
-        assert!(!alone.can_switch_to(&alpha));
+        assert!(alone.in_use(&alpha) && !alone.can_switch_to(&alpha));
         assert!(alone.can_switch_to(&beta) && alone.can_switch_to(&original));
-        // One of a mix, and a mod whose start failed, are not played alone.
-        assert!(playing(&["Alpha", "Beta"], &["Alpha", "Beta"]).can_switch_to(&alpha));
+        // Its mods are played too, but not alone.
+        let mixed = playing(&["Alpha", "Beta"], &["Alpha", "Beta"]);
+        assert!(mixed.in_use(&both) && !mixed.can_switch_to(&both));
+        assert!(!mixed.in_use(&alpha) && mixed.can_switch_to(&alpha) && mixed.plays("alpha"));
+        assert!(!mixed.in_use(&turned) && mixed.can_switch_to(&turned));
+        // A start that failed plays something else than was asked for.
         assert!(playing(&[], &["Alpha"]).can_switch_to(&alpha));
         assert!(playing(&[], &["Alpha"]).can_switch_to(&original));
+        assert!(playing(&[], &["Alpha", "Beta"]).can_switch_to(&both));
         let too_new = Listed { needs: Some("99.0.0".into()), ..beta };
         assert!(!stock.can_switch_to(&too_new));
+    }
+
+    #[test]
+    fn mixes_are_kept_played_and_deleted_by_themselves() {
+        let root = tempfile::tempdir().unwrap();
+        let ini_path = root.path().join("VERA.INI");
+        let read = || {
+            crate::util::config::GameConfig::load_from(root.path(), &root.path().join("vera20k"))
+                .unwrap()
+                .paths
+        };
+        let text = || std::fs::read_to_string(&ini_path).unwrap();
+        // A mix saved before mixes were kept by themselves.
+        std::fs::write(
+            &ini_path,
+            "[Paths]\nGameDir=game\nMod=Alpha\n[MultiMod]\nFollowsMod=yes\n0=Alpha\n1=Beta\n",
+        )
+        .unwrap();
+        let paths = read();
+        let mut mods = begin(&paths, Some(&ModSwitch::NoMod), true);
+        assert_eq!(mods.mixes, [mix("", &["Alpha", "Beta"])]);
+
+        // It stays when one mod or the original game is played instead.
+        for played in [order(&["Beta"]), Vec::new()] {
+            mods.keep_order(&paths, &played).unwrap();
+            assert_eq!(read().mod_order(), played);
+            assert_eq!(read().mod_mixes(), [mix("", &["Alpha", "Beta"])]);
+        }
+
+        // A new one is saved, opened on once, and not yet played.
+        let turned = order(&["Beta", "Alpha"]);
+        mods.set_draft(turned.clone());
+        mods.keep_mix(&paths, "Snow; and\tice", turned.clone()).unwrap();
+        assert_eq!(mods.take_made(), Some(turned.clone()));
+        assert_eq!((mods.take_made(), mods.draft()), (None, None));
+        let two = [mix("", &["Alpha", "Beta"]), mix("Snow; andice", &["Beta", "Alpha"])];
+        assert_eq!(read().mod_mixes(), two);
+        assert!(read().mod_order().is_empty());
+
+        // The same mods in the same order are the same mix, by a new name.
+        mods.keep_mix(&paths, "Ice", order(&["beta", "alpha"])).unwrap();
+        assert_eq!(read().mod_mixes(), [two[0].clone(), mix("Ice", &["Beta", "Alpha"])]);
+
+        // Deleting the mix that is played next leaves the original game, and
+        // the other mix.
+        mods.keep_order(&paths, &turned).unwrap();
+        let left = mods.drop_mix(&turned);
+        assert!(left.is_empty());
+        mods.keep_order(&paths, &left).unwrap();
+        assert_eq!(read().mod_mixes(), &two[..1]);
+        assert!(read().mod_order().is_empty() && !text().contains("[MultiMod]"));
+        // Deleting another one leaves what is played.
+        mods.keep_order(&paths, &order(&["Beta"])).unwrap();
+        let left = mods.drop_mix(&order(&["Alpha", "Beta"]));
+        assert_eq!(left, ["Beta"]);
+        mods.keep_order(&paths, &left).unwrap();
+        assert!(!text().contains("ModMix"), "{}", text());
+        assert_eq!(read().mod_order(), ["Beta"]);
+    }
+
+    #[test]
+    fn a_mix_goes_on_without_a_deleted_mod_and_ends_with_one_left() {
+        let mut mods = Mods {
+            kept: order(&["Solo"]),
+            mixes: vec![
+                mix("Three", &["Alpha", "Beta", "Gamma"]),
+                mix("Two", &["Alpha", "Gamma"]),
+                mix("Pair", &["Beta", "Solo"]),
+            ],
+            ..Mods::default()
+        };
+        // A new name changes no more than that.
+        assert_eq!(mods.replace_folder("solo", Some("One")), Some(order(&["One"])));
+        assert_eq!(mods.mixes[2], mix("Pair", &["Beta", "One"]));
+        // What is played is saved again with the mixes it is no part of.
+        mods.kept = order(&["One"]);
+        assert_eq!(mods.replace_folder("Beta", None), Some(order(&["One"])));
+        assert_eq!(mods.mixes, [mix("Three", &["Alpha", "Gamma"])]);
+        assert_eq!(mods.replace_folder("Other", None), None);
+        assert_eq!(mods.replace_folder("Gamma", None), Some(order(&["One"])));
+        assert!(mods.mixes.is_empty());
     }
 
     #[test]

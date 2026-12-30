@@ -31,7 +31,7 @@ const CATALOG: Catalog = Catalog {
     max_bytes: 8 * 1024 * 1024,
 };
 
-/// What Delete Mod or Uninstall takes off this computer once the player agrees.
+/// What Delete or Uninstall takes off this computer once the player agrees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
     /// Its name and version, as the player is shown them.

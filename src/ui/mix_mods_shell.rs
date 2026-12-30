@@ -56,9 +56,9 @@ mod tests {
             compute_layout(800, 600),
             compute_wide_layout(1920, 1080).unwrap(),
         ] {
-            let [add, play, back] = [ADD, CREATE, BACK].map(|id| layout.rect_of(id).unwrap());
+            let [add, create, back] = [ADD, CREATE, BACK].map(|id| layout.rect_of(id).unwrap());
             assert_eq!(layout.page.button_rect(ADD), Some(add));
-            assert!(add.y + add.h <= play.y && play.y + play.h <= back.y);
+            assert!(add.y + add.h <= create.y && create.y + create.h <= back.y);
             let warning = layout.rect_of(mods_shell::WARNING_TEXT).unwrap();
             assert!(warning.x + warning.w <= add.x && warning.y + warning.h <= layout.prompt.y);
         }

@@ -117,6 +117,9 @@ pub fn handle_mix_mods_wheel(
     shell_layout: &ShellLayout,
     lines: f32,
 ) {
+    if mods.name_dialog().is_some() {
+        return;
+    }
     sync(gpu, mods, dialogs, shell_layout);
     wheel_list(dialogs, DIALOG, lines);
 }
@@ -148,6 +151,14 @@ pub fn handle_mix_mods_mouse(
         .cloned();
     let enabled = enabled(mods, picked.as_ref());
     let naming = name_dialog_parts(&renderer.gpu, shell_art);
+    // The name dialog keeps the page under it, and its own focus, from a press
+    // beside its buttons.
+    let (x, y) = input.cursor_px();
+    let on_it = |rect: crate::ui::shell::geom::RectPx| rect.contains(x, y);
+    if mods.name_dialog().is_some() && down == Some(true) && !on_it(naming.ok) && !on_it(naming.close)
+    {
+        return false;
+    }
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -204,4 +215,40 @@ fn resort(mods: &mut Mods, dialogs: &mut DialogController, folder: &str) {
     let count = rows.len();
     mods.set_page(Some(rows));
     update_list(dialogs, DIALOG, count, picked, true);
+}
+
+#[cfg(all(test, tests_app_frontend_pages))]
+mod tests {
+    use super::*;
+    use crate::app::mods::NameDialog;
+
+    #[test]
+    fn two_mods_make_a_mix_and_naming_it_takes_the_page() {
+        let row = |name: &str| Listed::for_test(name, "1.0");
+        let too_new = Listed {
+            needs: Some("99.0.0".into()),
+            ..row("Future")
+        };
+        let mut mods = Mods::default();
+        mods.set_page(Some(vec![row("Alpha"), row("Beta"), too_new.clone()]));
+        mods.set_draft(Vec::new());
+        let lit = |mods: &Mods, picked: Option<&Listed>| -> Vec<u16> {
+            let all = enabled(mods, picked).into_iter();
+            all.filter_map(|(id, on)| on.then_some(id)).collect()
+        };
+        assert_eq!(lit(&mods, None), [BACK]);
+        assert_eq!(lit(&mods, Some(&too_new)), [BACK]);
+        assert_eq!(lit(&mods, Some(&row("Alpha"))), [ADD, BACK]);
+        assert!(mods.toggle("Alpha"));
+        assert_eq!(lit(&mods, Some(&row("Beta"))), [ADD, BACK]);
+        assert!(mods.toggle("Beta"));
+        assert_eq!(lit(&mods, None), [CREATE, BACK]);
+
+        let folders = mods.draft().unwrap().to_vec();
+        mods.set_name_dialog(Some(NameDialog::Mix(folders)));
+        assert_eq!(lit(&mods, Some(&row("Alpha"))), [NAME_OK, NAME_CLOSE]);
+        // Another page has nothing to name.
+        mods.set_page(None);
+        assert!(mods.name_dialog().is_none());
+    }
 }

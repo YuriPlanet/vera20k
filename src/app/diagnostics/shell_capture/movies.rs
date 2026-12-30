@@ -70,7 +70,7 @@ pub(super) const RETAIL_CAMPAIGN_MAPS: [&str; 14] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ModsPress {
     Nothing,
-    /// A row the run does not play, then Play Only This.
+    /// A row the run does not play, then Play.
     Use,
     /// Mix Mods, then Add to Mix for two mods there.
     Mix,
@@ -78,9 +78,9 @@ pub(super) enum ModsPress {
     MixName,
     /// Then OK, which saves the mix.
     MixMade,
-    /// That row, then Delete Mod.
+    /// That row, then Delete.
     Delete,
-    /// A mod the run plays, then Delete Mod.
+    /// A mod the run plays, then Delete.
     DeleteInUse,
     /// As [`Self::Delete`], then the button that agrees, which deletes the mod.
     DeleteAgreed,

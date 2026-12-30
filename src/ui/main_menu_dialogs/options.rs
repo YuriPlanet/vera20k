@@ -1871,8 +1871,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Play Only This leaves the game
-    /// from there.
+    /// profile is written before it opens, since Play leaves the game from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
     Profiles,

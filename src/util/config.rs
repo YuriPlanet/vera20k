@@ -2094,4 +2094,44 @@ mod tests {
         assert_eq!(played(&own), ["D", "E"]);
         assert_eq!(played(&settle_mod_order(&own)), ["D", "E"]);
     }
+
+    #[test]
+    fn the_players_mixes_are_read_back_as_they_were_saved() {
+        let mixes = |ini: &[u8]| {
+            StartupIni::new(ini)
+                .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+                .unwrap()
+                .paths
+                .mod_mixes()
+                .to_vec()
+        };
+        let mix = |name: &str, folders: &[&str]| ModMix {
+            name: name.into(),
+            folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        };
+        // More than nine: they stay in the order they were made.
+        let mut made: Vec<ModMix> = (0..11).map(|n| mix("", &["A", &format!("B{n}")])).collect();
+        made[1].name = "Snow; and \"ice\" = 雪".into();
+        made[2].folders.push("Mod; With Semicolon".into());
+        let start = b"[Paths]\nMod=A\n[VERA]\nTooltips=yes\n";
+        let saved = write_mod_mixes(start, &made).unwrap();
+        assert_eq!(mixes(&saved), made);
+        assert_eq!(write_mod_mixes(&saved, &made).unwrap(), saved);
+        // Fewer leave none of the others behind, and nothing else is touched.
+        let fewer = write_mod_mixes(&saved, &made[..1]).unwrap();
+        assert_eq!(mixes(&fewer), made[..1]);
+        assert_eq!(write_mod_mixes(&fewer, &[]).unwrap(), start);
+
+        // The mix asked for is one of them, once.
+        let asked = write_mod_order(&fewer, &["X".into(), "Y".into()]);
+        assert_eq!(mixes(&asked), [made[0].clone(), mix("", &["X", "Y"])]);
+        let asked = write_mod_order(&fewer, &["a".into(), "b0".into()]);
+        assert_eq!(mixes(&asked), made[..1]);
+        assert!(mixes(b"[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n").is_empty());
+
+        // By hand: one mod is no mix, and other sections are none either.
+        let by_hand = "[ModMix7]\n1=B\n0=A\n[modmix2]\nName=First\n0=C\n1=D\n[ModMix3]\n0=A\n\
+                       [ModMix]\n0=A\n1=B\n[ModMixes]\n0=A\n1=B\n[ModMix9]\nName=Twice\n0=c\n1=d\n";
+        assert_eq!(mixes(by_hand.as_bytes()), [mix("First", &["C", "D"]), mix("", &["A", "B"])]);
+    }
 }
