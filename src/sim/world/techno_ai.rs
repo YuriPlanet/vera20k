@@ -1308,7 +1308,15 @@ impl Simulation {
         // Logic slot with that timer due; effect: the Scenario stream differs
         // from gamemd's by those draws, every other write lands on an object
         // freed at this frame's drain; rare; VERA peers stay in step.
+        // A recorded match runs the scan alone.
         if !status.is_object_alive() {
+            if entity.category().is_infantry()
+                && entity.passenger_role().in_open_transport()
+                && rules.removed_riders_still_scan()
+                && self.in_logic_vector(id)
+            {
+                passive_acquire_step(self, id, rules, ctx);
+            }
             return outcome;
         }
         // An infantry corpse is no dying object: it keeps IsAlive at Health 0

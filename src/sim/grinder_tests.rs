@@ -18,7 +18,7 @@ fn fixture_with(grinder_keys: &str, extra_rules: &str) -> (Simulation, RuleSet) 
     let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
         "[General]\nRefundPercent=50%\n\
          [Countries]\n0=Russians\n1=Americans\n\
-         [InfantryTypes]\n0=CIV\n1=ENG\n[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=GRINDER\n1=OTHER\n\
+         [InfantryTypes]\n0=CIV\n1=ENG\n2=YURI\n[VehicleTypes]\n0=TANK\n[BuildingTypes]\n0=GRINDER\n1=OTHER\n\
          [Animations]\n0=ACTIVE\n1=GRIND\n\
          [CIV]\nImage=GI\nStrength=100\nCost=100\nSoylent=75\nSpeed=4\n\
          VoiceDie=VoiceA,VoiceB\nDieSound=DieA,DieB\n\
@@ -996,6 +996,68 @@ fn grinding_weapon_respects_required_credits_and_rof() {
         (110, 0),
         "at LastFiredFrame + ROF the weapon fires again"
     );
+}
+
+/// A soldier in an open-topped tank that goes into the Grinder looks for a
+/// target once more in a recording, if his scan is due.
+#[test]
+fn a_recorded_rider_scans_once_more_after_his_tank_is_gone() {
+    for (recorded, open, due, scans) in [
+        (true, true, true, true),
+        (false, true, true, false),
+        (true, false, true, false),
+        (true, true, false, false),
+    ] {
+        let (mut sim, mut rules) = fixture_with(
+            "",
+            "[Rifle]\nDamage=10\nRange=5\nROF=10\nProjectile=Invisible\nWarhead=SA\n\
+             [Invisible]\nInviso=yes\n\
+             [SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [YURI]\nImage=GI\nStrength=100\nSpeed=4\nPrimary=Rifle\n\
+             Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
+        );
+        rules.object_mut_for_test("TANK").unwrap().open_topped = open;
+        rules.set_phobos_for_test(true);
+        rules.set_ares_for_test(true);
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let grinder = spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
+        let hull = spawn(&mut sim, &rules, "TANK", "Americans", 10, 10);
+        let rider = spawn(&mut sim, &rules, "YURI", "Americans", 11, 10);
+        assert!(crate::sim::passenger::board_passenger(
+            &mut sim,
+            &rules,
+            rider,
+            hull,
+            crate::sim::passenger::BoardingArm::InfantryTransport,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        ));
+        mission(&mut sim, rider, MissionType::Guard, MissionId::NONE);
+        sim.session.set_binary_frame_for_test(100);
+        let scan = |sim: &mut Simulation| {
+            let timer = sim.substrate.entities.passive_scan_mut_for_test(rider);
+            let delay = if due { 10 } else { 30 };
+            timer.unwrap().timer_mut_for_test().arm(90, delay);
+        };
+        scan(&mut sim);
+        grind(&mut sim, &rules, hull, grinder);
+        assert!(sim.object_is_pending_delete(rider));
+        let mut expected = sim.scenario_rng.clone();
+        if scans {
+            expected.next_range_u32_inclusive(0, 2);
+        }
+        let mut ctx = crate::sim::world::ObjectAiCtx::default();
+        sim.object_ai_visit_one(rider, Some(&rules), &mut ctx);
+        let what = format!("recorded {recorded}, open {open}, due {due}");
+        assert_eq!(sim.scenario_rng.state(), expected.state(), "{what}");
+        // The scan restarts its timer, so a second visit draws nothing.
+        sim.object_ai_visit_one(rider, Some(&rules), &mut ctx);
+        assert_eq!(sim.scenario_rng.state(), expected.state(), "{what}");
+    }
 }
 
 #[test]

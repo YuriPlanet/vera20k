@@ -759,4 +759,13 @@ impl RuleSet {
     pub fn removed_tanks_still_check_disguise(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether a soldier in an open-topped transport that was destroyed earlier
+    /// in the frame still looks for a target in his own turn, if his scan is
+    /// due. The original tests whether he is alive only after the scan
+    /// (`0x004DA539`, `0x006FA6AE..0x006FA735`). He is deleted at the end of the
+    /// frame, so only the random numbers show it.
+    pub fn removed_riders_still_scan(&self) -> bool {
+        self.recording.is_some()
+    }
 }
