@@ -902,14 +902,14 @@ fn exit_land(
         .get_mut(stable_id)
         .expect("held product remains live")
         .set_archive_target(archive);
-    let busy = sim
+    // Phobos hook `0x004444A0` treats a factory still being built as busy.
+    let mission = sim
         .substrate
         .entities
         .mission(producer_id)
-        .expect("the producer remains live")
-        .effective()
-        .known()
-        == Some(crate::sim::mission::MissionType::Unload);
+        .expect("the producer remains live");
+    let busy = mission.effective().known() == Some(crate::sim::mission::MissionType::Unload)
+        || rules.phobos() && mission.is_construction();
     if busy {
         //4444B3..44451F walks the selected producer's House+68 in order:
         //identical BuildingType, another receiver, effective Guard5 and

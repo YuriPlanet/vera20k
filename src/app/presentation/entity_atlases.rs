@@ -73,7 +73,15 @@ pub fn refresh_entity_atlases(
         return;
     };
     let Some(asset_manager) = process_assets.manager() else {
-        log::warn!("Atlas refresh skipped: no asset manager available");
+        static MISSING_MANAGER_WARN: crate::util::logging::RateLimited =
+            crate::util::logging::RateLimited::new(60_000);
+        if let Some(suppressed) =
+            MISSING_MANAGER_WARN.check(crate::util::observability::monotonic_millis())
+        {
+            log::warn!(
+                "Atlas refresh skipped: no asset manager available ({suppressed} similar report(s) suppressed)"
+            );
+        }
         return;
     };
     let (atlases, colors, map_view) = presentation.atlas_sync_parts_mut();

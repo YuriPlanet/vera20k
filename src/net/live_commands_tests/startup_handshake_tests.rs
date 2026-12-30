@@ -46,6 +46,25 @@ fn start_identity_differs_by_build_and_by_rules() {
     }
 }
 
+/// A match refused at the last moment has to leave through its connection.
+#[test]
+fn a_refused_start_keeps_its_connection() {
+    let rate = NonZeroU32::new(5).unwrap();
+    let wire = transport();
+    let agreement = fixture_agreement(&wire, 0, 73, rate);
+    let prepare = |local_house| {
+        let (agreement, mode) = (agreement.clone(), LiveCommandMode::Wol);
+        LiveCommandSession::prepare(agreement, &wire, local_house, 73, rate, mode, None)
+    };
+    assert!(matches!(
+        prepare(-1).map(drop),
+        Err(LiveCommandError::InvalidLocalHouse(-1))
+    ));
+    let begin = prepare(0).expect("the same connection starts a match");
+    let address = wire.primary_addr().unwrap();
+    assert_eq!(begin(wire).primary_addr().unwrap(), address);
+}
+
 /// A byte-preserving two-socket test relay. It only loses one current READY
 /// and replays three retired datagrams; all controls, checksums and ACKs come
 /// from the production transport and reliability owners.

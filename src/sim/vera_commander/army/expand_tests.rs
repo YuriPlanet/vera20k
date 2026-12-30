@@ -689,15 +689,34 @@ fn island_ore_needs_a_landing_craft_only_across_a_channel() {
                 cell.base_land_type = cell.land_type;
             }
         }
+        // A nearer field on the starting bank wins a land search. It
+        // must not hide the island from a transport looking for a route.
+        for y in 1..7 {
+            for x in 23..29 {
+                let cell = terrain.cell_mut_for_test(x, y).unwrap();
+                cell.land_type = LandType::Tiberium.as_index();
+                cell.base_land_type = cell.land_type;
+            }
+        }
         sim.install_resolved_terrain_for_new_map(terrain);
         assert!(sim.rebuild_dynamic_navigation(&rules));
         let profiles = Profiles::new(sim.interner(), &rules);
         let view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
         let mut state = CommanderState::default();
-        state.army.ore.push((44, 10));
+        state.army.ore.extend([(26, 4), (44, 10)]);
+        assert!(super::wants_early_expansion_mcv(
+            &sim, &view, &state.memory, &rules, &state.army, true, 1, false, false,
+        ));
         let site = island_ore::site(&sim, &rules, &view, &state.memory, &state.army);
         assert_eq!(site.is_some(), split == Split::Channel, "{split:?} {site:?}");
         let Some(goal) = site else { continue };
+        let landed = super::reach_at(&sim, MovementZone::Normal, goal);
+        let route = super::ground_route(&sim, &view, &profiles, landed);
+        assert!(matches!(route, super::OreRoute::Landed(_)));
+        assert_eq!(super::expansion_ore_site(
+            &sim, &view, &state.memory, &rules, &state.army, route, None,
+            super::house_yard_type(&sim, &rules, &view).unwrap(), Some((44, 10)),
+        ), Some(goal), "unloading must preserve a site with refinery room");
         let mcv = sim.spawn_object("SMCV", "Russians", 18, 28, 0, &rules).unwrap();
         let ship = sim.spawn_object("FERRY", "Russians", 20, 28, 0, &rules).unwrap();
         let mut view = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();

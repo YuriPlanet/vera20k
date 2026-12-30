@@ -15,10 +15,11 @@
 //! which also collapses a bridge repair hut's bridge).
 //!
 //! The arm draws once from the Scenario stream for the planter's `GetROF(1)`
-//! (`RandomRanged(3, 5)` for a retail Sapper, none for an empty slot). Its
-//! Scatter draws (`RandomRanged(0, 4)`) only when Scatter admits it. A Walk
-//! arrival runs the arm before the Walk lets its destination go
-//! (`0x0075BE3C`, then `0x0075BEF0..0x0075BF38`), so the Walk is still
+//! (`RandomRanged(3, 5)` for a retail Sapper, none for an empty slot or, with
+//! Phobos, for a burst that has not started). Its Scatter draws
+//! (`RandomRanged(0, 4)`) only when Scatter admits it. A Walk arrival runs
+//! the arm before the Walk lets its destination go (`0x0075BE3C`, then
+//! `0x0075BEF0..0x0075BF38`), so the Walk is still
 //! moving: the Scatter loses `forced` (`0x0051D172`) and refuses a planter
 //! that is not `Fraidycat=`. A second planter's null destination stops the
 //! Walk first, so its Scatter goes through. The arm writes the building's
@@ -572,8 +573,8 @@ impl Simulation {
     /// `0x0051A55E..0x0051A587`, `0x0051A61E..0x0051A647`): its slot-1
     /// weapon at its own burst index (`+0x3B8`). Outside FireAt that index is
     /// below the retail Sapper's `Burst=`, so GetROF takes its mid-burst arm
-    /// and draws `RandomRanged(3, 5)`; PTROOP's empty slot answers 1 without
-    /// a draw.
+    /// and draws `RandomRanged(3, 5)`; with Phobos an index of 0 answers 0
+    /// without a draw. PTROOP's empty slot answers 1 without a draw.
     ///
     /// GetROF's particle arms read the same actual links as FireAt.
     fn rearm_c4_planter(

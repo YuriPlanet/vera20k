@@ -248,6 +248,33 @@ fn stock_cloak_tick_facts(
     // the type seed and permanent crate grant share this capability owner.
     // Native also ORs raw +0x3D2 independently of vt+0x288: CloakStop can
     // suppress the moving Foot virtual without removing its retained ability.
+    //
+    // Phobos: a weapon with `DecloakToFire=no` keeps its firer in sight neither
+    // while it reloads (`0x006FCFE0`) nor while its target is in range
+    // (`0x006F7792`). Phobos asks the reload about the weapon last fired, here
+    // it is the one selected now.
+    let fires_cloaked = || {
+        use crate::sim::combat::combat_weapon;
+        rules.phobos()
+            && combat_weapon::select_weapon_against(
+                rules,
+                entity,
+                object,
+                &combat_weapon::attacker_facts(entity, entities.mission_at(slot), object),
+                entities.attack_target_of(id).as_ref(),
+                entities,
+                terrain_objects,
+                overlays,
+                session.binary_frame(),
+                interner,
+                terrain,
+                Some(alliances),
+            )
+            .and_then(|(index, _)| {
+                combat_weapon::get_weapon(entity, object, index, entities, rules, interner)
+            })
+            .is_some_and(|weapon| !weapon.decloak_to_fire)
+    };
     let can_auto_cloak = ares_admission && (active_cloak || cloaked_by_own_house)
         // 2. already fully cloaked.
         && cloak_state != 2
@@ -255,17 +282,18 @@ fn stock_cloak_tick_facts(
         // it rejects before the retained-target weapon/range query.
         // Ares CloakAllowed10043990 asks recloak before weapon rearm.
         && (!rules.ares() || entity.cloak().is_some_and(|cloak| cloak.recloak_delay().expired(current_frame)))
-        && entities
+        && (entities
             .rearm_timer(id)
             .is_none_or(|timer| timer.timer().expired(current_frame))
+            || fires_cloaked())
         // 4. `Target(+0x2B4) != 0 && CanFireAtTarget(vt+0x3AC)`.
         //    6FBEF4..6FBF01 calls the canonical selected-weapon/InRange owner
         //    (6F7780), not GetFireError. An ordinary Attack retains a distant
         //    target and must still permit cloak entry.
         //    Consumed original controls: tools/spatial_oracle/cloak_target_gate.
-        && !entities.attack_target_of(id).is_some_and(|target| {
+        && (!entities.attack_target_of(id).is_some_and(|target| {
             techno_can_fire_at_target(occupancy, entities, interner, terrain_objects, alliances, terrain, overlays, session.binary_frame(), id, target, rules, registry)
-        })
+        }) || fires_cloaked())
         // CanAutoCloak @006FBDC0 (6FBF0A..6FBF1C) exempts Buildings (WhatAmI
         // 6) from this progress gate; the three Foot categories use it.
         && (is_building || cloak_progress == 0)

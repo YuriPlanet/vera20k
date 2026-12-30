@@ -59,6 +59,21 @@ eigene Waffe und sein Ziel:
   Phobos-Reihenfolge mit dem Panzerungskehrwert und dem
   `ProneDamage`/`Damage.Deployed`-Faktor; jeder Ganzzahlschritt kürzt per `ftol`.
 
+## Distanz des Temporal-Strahls in offenen Transportfahrzeugen
+
+In einer Kampffestung misst der Strahl eines Chrono-Legionärs bei
+eingeschaltetem Phobos die Entfernung zum Ziel mit
+`ObjectClass::DistanceFrom` (`0x005F6440`). Das Original
+`TemporalClass::Update` (`0x0071A79D..0x0071A846`) nutzt die 3D-Distanz der
+beiden `GetCoords`-Punkte und lässt den Strahl jenseits von
+`OpenToppedWarpDistance=` Zellen los. Phobos
+`src/Misc/Hooks.BugFixes.cpp` (`DEFINE_HOOK(0x71A7BC,
+TemporalClass_Update_DistCheck, 0x6)`, Rückkehr nach `0x71A82C`) ersetzt
+diese Distanz durch `pThis->Owner->DistanceFrom(pTarget)`: Die Höhe zählt
+nicht, und bei einem Gebäudeziel wird die Fundamentgröße
+`(width + height) * 64` Leptons abgezogen, mindestens 0. Ohne Phobos bleibt
+die Originalprüfung; Chrono-Legionäre zu Fuß nehmen diesen Pfad nie.
+
 ## Psychedelic-Stapelung
 
 Phobos' `0x701D6B`-Hook ersetzt den Original-Schreibbefehl
@@ -93,6 +108,11 @@ Originalzweig, der bei gesetztem Aktiv-Flag zurückkehrt.
   Temporal-Schlüssel werden in `src/Ext/Rules/Body.cpp:591-592` gelesen, die
   Sprengkopfschlüssel in `src/Ext/WarheadType/Body.cpp:212-213` und
   `Damage.Deployed` in `src/Ext/WarheadType/Body.cpp:525`.
+- gamemd `TemporalClass::Update` `0x0071A79D..0x0071A846` prüft die
+  Warp-Distanz für offene Transportfahrzeuge über die 3D-`GetCoords`-Distanz.
+  Phobos `src/Misc/Hooks.BugFixes.cpp` (`DEFINE_HOOK(0x71A7BC,
+  TemporalClass_Update_DistCheck, 0x6)`, Rückkehr nach `0x71A82C`) ersetzt sie
+  durch `pThis->Owner->DistanceFrom(pTarget)` (`0x005F6440`).
 - gamemd Psychedelic-Zweig `0x00701D64..0x00701DBA`: `0x701D64` ruft
   `MapClass::GetTotalDamage` (`0x489180`), `0x701D69` speichert den Schaden,
   `0x701D6B` schreibt `BerzerkDurationLeft`, `0x701D71` prüft das Aktiv-Flag.
@@ -112,7 +132,9 @@ Originalzweig, der bei gesetztem Aktiv-Flag zurückkehrt.
 - `rules/ruleset/config_hash.rs`: Phobos-eigener Digest-Block für
   nicht-standardmäßige Temporal/Psychedelic-Einstellungen; Original- und
   Phobos-aus-Spiele behalten ihren alten Digest.
-- `sim/temporal.rs`: Phobos-Hilfsketten-Hook, Feuerkraft/Panzerung der
+- `sim/temporal.rs`: Phobos-Hilfsketten-Hook, unter `rules.phobos()` die
+  Distanz des Strahls in offenen Transportfahrzeugen (über
+  `sim/combat/attack_target.rs::object_distance_to`), Feuerkraft/Panzerung der
   Hilfsknoten sowie Verses/ProneDamage/Damage.Deployed; der Originalzweig bleibt
   unverändert. `sim/attach_effect/combat.rs` ergänzt das `realHit`-Flag,
   `sim/combat/receiver_call.rs` teilt `current_armor_multiplier`.

@@ -141,6 +141,9 @@ pub(super) struct SleepCheck {
     /// The object's low-bridge tube column value the turn must leave.
     expected_low_bridge_tube_state:
         Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    /// The object's kratos aircraft-attitude column value the turn must leave.
+    expected_kratos_aircraft_attitude:
+        Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The state hash's parts with the visit counted, if asked.
@@ -476,6 +479,10 @@ impl Simulation {
                 .substrate
                 .entities
                 .low_bridge_tube_state(id),
+            expected_kratos_aircraft_attitude: self
+                .substrate
+                .entities
+                .kratos_aircraft_attitude(id),
             expected_gattling,
             hash,
             scenario_rng: self.scenario_rng.state(),
@@ -536,6 +543,7 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        check.expected_kratos_aircraft_attitude.as_ref(),
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -548,6 +556,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -647,7 +656,7 @@ pub(super) fn extension_ai_acts(
     if entity.seldom.ares.bounty_display.has_pending() {
         return true;
     }
-    if rules.kratos() && object.kratos_freeze().frozen() {
+    if rules.kratos() && (object.kratos_freeze().frozen() || entity.kratos_ae_frozen()) {
         return true;
     }
     if rules.phobos()

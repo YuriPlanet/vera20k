@@ -124,6 +124,7 @@ pub mod app {
         target_os = "android"
     ))]
     pub mod shell_mod_import;
+    pub mod shell_mix_mods;
     pub mod shell_mods;
     pub mod shell_movies_credits;
     pub mod shell_play_profiles;

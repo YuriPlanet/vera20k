@@ -6,9 +6,10 @@ map's tiles, overlays, trees and voxel units from 2x art (upscaled by AI, for
 example), from 100% zoom up and sharpest at 200%, and the sidebar
 draws its cameos and frame from HD pictures. A pack can also lay the map's
 ground from seamless materials, zoomed out too
-([Ground materials](#ground-materials)). The pack is off by default.
-Without an active pack the game uses the original art, including the
-[automatic sidebar filtering](#hd-sidebar).
+([Ground materials](#ground-materials)). A pack's art shows as soon as its
+mod runs; [Options or Page Up](#options-and-the-hd-art-key) turns it off, and
+it stays off until you turn it on again. Without an active pack the game uses
+the original art, including the [automatic sidebar filtering](#hd-sidebar).
 
 It only touches the battlefield and the sidebar. Health bars, timers,
 messages, tooltips, menus and the cursor keep their original pictures.
@@ -30,6 +31,8 @@ Mods/
       pack/
         reference.pal
         <hash>.png ...
+        palettes/<name>/reference.pal
+        palettes/<name>/<hash>.png ...
         terrain/<hash>.png ...
         ground/plans_<name>.tsv ...
         objects/<hash>.png ...
@@ -51,8 +54,8 @@ process.
 
 HD art can be on only while the running mod brings a pack. Without one the
 Options list offers Off alone and its help says an HD art pack mod is needed,
-Page Up in a match says the same and changes nothing, and a saved `HdArt=yes`
-is kept but draws nothing until a pack runs.
+Page Up in a match says the same and changes nothing, and the saved choice
+waits for the next pack.
 
 The pre-match check of a mod's files leaves `hd_art` out (`app::mod_files`):
 players with and without a pack play together, and the pictures are not read
@@ -61,26 +64,31 @@ before a match. A pack only changes what one player sees.
 ## Options and the HD art key
 
 Options' **HD art** list (General page; Extensions on the launcher) is Off or
-On, applied to the next frame. In a match, **Page Up** (Keyboard Options,
-VERA category: HD art) flips the same setting at once and saves it; the zoom
-stays where it is. The mouse wheel's view distances go to 150% and 200%; a
-match starts at 100%, as without HD art, and the HD art shows there too.
-Zooming above 100% also sharpens voxel vehicles and their shadows without
-an HD art pack.
+On, applied to the next frame. It starts On. In a match, **Page Up** (Keyboard
+Options, VERA category: HD art) flips the same setting at once and saves it;
+the zoom stays where it is. The mouse wheel zooms in to 400%; a match starts at
+100%, as without HD art, and the HD art shows there too. Zooming above 100%
+also sharpens voxel vehicles and their shadows without an HD art pack.
 
 ## Settings
 
-`[VERA] HdArt=yes|no` in `VERA.INI` (the settings folder's profile), `no` by
-default.
+`[VERA] HdArtWithPack=yes|no` in `VERA.INI` (the settings folder's profile),
+`yes` by default, is one switch for every pack. It replaced `HdArt=`, which
+started off and which every options save wrote as `no`, chosen or not. The game
+no longer reads that key and removes it with the next save.
 
 ## Captures
 
-`VERA20K_HD_ART=0|1|debug` replaces the profile's switch for one process, so a
-tactical capture (which runs with a private settings folder) can take before
-and after pictures with one build. `debug` is on with the HD art tinted
-green, the HD voxels cyan and the HD terrain magenta.
-`VERA20K_HD_CAPTURE_ZOOM=<percent>` (25 to 400) holds the wheel zoom, since
-captures have no wheel gesture.
+Runs without a window (captures, the setup screens' map previews and replay
+videos) never read the player's settings. They keep the original art unless
+`VERA20K_HD_ART` asks for the pack's.
+
+`VERA20K_HD_ART=0|1|debug` replaces the switch for one process, so a tactical
+capture can take before and after pictures with one build. `debug` is on with
+the HD art tinted green, the HD voxels cyan and the HD terrain magenta.
+`VERA20K_HD_CAPTURE_ZOOM=<percent>` (50 to 400) holds the wheel zoom, since
+captures have no wheel gesture, and has the pack's pictures read before the
+frame that needs them is drawn.
 
 ## HD art
 
@@ -89,10 +97,10 @@ that carries the wheel zoom (docs/en/zoom-one-pass.md). While that camera
 is at 100% or zoomed in (`hd_art::HD_MIN_ZOOM`) with HD art on, the
 ordinary world blitters sample the HD art in place of the 1x art
 (`render::hd_art::bind_hd_twins`, once a frame): the same instances, the
-same light, Z, palette rows, house ramps and silhouettes, only the colour
-comes from the art. Each HD copy has a 2x and a
-1x level, so 100% reads the art averaged to 1x, a zoom between 100% and 200%
-blends the levels and 200% or more magnifies the 2x one. Zoomed out below
+same light, Z, palette rows and house ramps, with the colour from the art and
+outlines drawn smooth ([Outlines and shadows](#outlines-and-shadows)). 100%
+shows the 2x art averaged to 1x, a zoom between 100% and 200% averages what
+lies under each pixel and 200% or more magnifies it. Zoomed out below
 100%, the 1x art draws, but for a pack's
 [ground materials](#ground-materials) and [object pictures](#object-pictures).
 HD art shows wherever the 1x frame draws, also under
@@ -106,19 +114,66 @@ it. `VERA20K_HD_DUMP=<folder>` writes `<hash>.idx` (u16 width, u16 height,
 indices) for every such frame on screen the pack lacks; an offline
 upscaler turns those into pack files.
 
+A picture is right only for frames drawn in a palette like the one it was
+made in, `reference.pal` beside it. The pack folder's own is for the units'
+palettes (`UNITTEM.PAL`): buildings, infantry, building animations. The game
+draws most explosions, fire, smoke, debris and muzzle flashes in `ANIM.PAL`,
+projectiles without `AnimPalette=` in `PALETTE.PAL`, and waterfalls in the
+theater's `ISO*.PAL`. A pack holds each of those in a folder of its
+`palettes`, under any name, with that palette file as its `reference.pal`.
+A frame takes its picture from the folder whose palette is closest to the one
+it is drawn in, whatever its house colours, so each palette has one folder.
+It draws 1x when that folder has no picture of it, and when no palette is
+close (within a mean distance of 40 between the colours). `VERA20K_HD_DUMP`
+writes the frames a folder lacks to the folder of that name, and those of a
+palette the pack has no folder for to a new one, beside its `reference.pal`. In
+a palette whose entries 16 to 31 are not a ramp from bright to dark, as
+`ANIM.PAL`'s are not, they are colours like the others.
+
 Every indexed frame of the SHP sprite atlas takes part: buildings, their
 animations and bibs, infantry, and the effects (explosions, fire, smoke,
 debris, muzzle flashes, SHP projectiles and particles). A frame drawn while
 HD art draws is asked for (`hd_art::ShpHd`); desktop reader threads
-(`render::hd_loader`) open and decode its picture, and once it is back it
-goes on an HD page of the sprite atlas (at most four 2048x2048 pages, each
-with its 4096x4096 2x copy): the frame's 1x indices at its place, and the
-art stored against the pack's reference palette at each texel's 1x index,
-so the draw moves it to the frame's real palette row (theater colours by
-difference, house colour by brightness along the house ramp). The frame
-draws 1x until then, and from that page afterwards. Frames never move once
-placed; past the four pages they stay 1x. Single-frame captures read the
-pictures on screen at once.
+(`render::hd_loader`) open and decode its picture and put the frame together
+(`render::hd_outline`), and once it is back it goes on an HD page of the
+sprite atlas (at most five, 4096x4096 for 2048x2048 1x pixels): a palette
+index for each 2x texel, and the art stored against the pack's reference
+palette at that index, so the draw moves it to the frame's real palette row
+(theater colours by difference, house colour by brightness along the house
+ramp). Where house colour meets another, each texel takes the side its
+picture shows. The frame draws 1x until then, and from that page afterwards.
+Once the pages are full, frames that nothing has drawn for ten seconds give
+up their room (`render::hd_shelves`) and are read again when they are drawn
+again; a frame that finds no room draws 1x and tries again. A capture with
+`VERA20K_HD_CAPTURE_ZOOM` reads the pictures on screen at once.
+
+## Outlines and shadows
+
+A picture's alpha has only the 1x frame's steps, so the outline is made from
+the frame itself: the smoothest line that keeps the middle of every 1x pixel
+on its own side. A slope drawn in steps becomes a slope, a mast one pixel
+wide stays one, and any pack gains by it. Edges are soft, by how much of a
+pixel the frame covers.
+
+- What stores its depth (building bodies and bibs) is cut at half cover, for
+  the reason [Object pictures](#object-pictures) give. Its soft edge is one
+  more draw after the building's shadows, which stores no depth
+  (`draw_state::FX_EDGE`).
+- A shadow frame (a mask of index 1, the second half of a building's or an
+  animation's SHP) needs no picture: it goes on HD pages of its own (at most
+  five, a fifth of the others' size in memory) as its smooth mask. A shadow
+  darkens whole the pixels it covers half of and fades out past
+  them; that edge stores no depth either, and shows only where no whole shadow
+  lies (`terrain_depth.wgsl` `fs_depth_shadow_edge`). So do the shadows of trees
+  and other object pictures.
+- The shadows of voxel units are stencils, smoothed as they are drawn
+  (`sprite_voxel_shader.wgsl` `shadow_cover`): the 1x one, or above 100% zoom
+  the double-resolution one ([HD voxels](#hd-voxels)). Under a unit drawn as a
+  [voxel picture](#voxel-pictures), the whole stencil lies below the picture
+  instead of round a mask of the voxel body, whose outline is not the picture's.
+- Voxel pictures have soft edges as well.
+
+With HD art off, or zoomed out, none of this draws.
 
 ## HD voxels
 
@@ -128,6 +183,8 @@ of the original model. Vehicle shadows use the same spacing. The hull,
 turret and barrel mask the shadow at each sample so the shadow can reach
 the tracks without darkening them. Native lighting, team colours and
 depth still apply. At 100% and below the game uses the original image.
+With HD art on, the shadows' edges are also drawn smooth
+([Outlines and shadows](#outlines-and-shadows)).
 
 The unit atlas keeps the HD indices until the first close view. Both
 stable and animated images use GPU textures that grow by rows. Each HD
@@ -159,7 +216,7 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
 - 4 pixels per game pixel: both sides are multiples of 4, up to 1024. The
   middle of the picture is the point the voxel draws from (its model's
   origin): for a turret, its pivot, which the game places by `TurretOffset=`.
-  A pixel at least half covered is drawn.
+  A partly covered pixel is partly drawn.
 - A turret's barrel is drawn at its rest pitch, the type's `FireAngle=` (8
   unless set, one step of 11.25 degrees up). The voxel barrel starts level
   when the vehicle appears, and each heading keeps the pitch it was first
@@ -168,7 +225,8 @@ place of the voxel pictures. Off, or zoomed out below 100%, the voxels draw.
   more) the pixels that take the owner's colour by their brightness, and in
   green the ones light leaves alone, as a `Picture=` mask does
   (docs/en/picture-model-art.md).
-- No shadow: the game still draws the voxel's.
+- No shadow: the game still draws the voxel's, whole and smooth
+  ([Outlines and shadows](#outlines-and-shadows)).
 - The draw blends the 4x picture and a 2x copy of it, so the zooms just above
   100% stay sharp.
 
@@ -213,11 +271,11 @@ for, with the file name it looked for. Not in the browser build.
 `render::hd_terrain` does for the ground what the HD art does for
 buildings. With a pack, the tile atlas and the overlay atlas each make a
 copy of their page at twice the resolution in the same layout
-(`hd_terrain::RgbaTwin`) the first frame HD art draws: every picture
-doubled at first, then the pack's picture where it has one, with the 1x
-picture's coverage. While HD art draws, the tile and overlay draws read that
-copy in place of their page; cell lighting, shadows and Z stay the draw's
-own. A copy past the GPU's texture limit is left out, and its page stays 1x.
+(`hd_terrain::RgbaTwin`), begun the first frame HD art draws: the pack's
+picture where it has one, else the 1x picture doubled, with the 1x picture's
+coverage. The page draws 1x until every picture is on the copy. From then on,
+while HD art draws, the tile and overlay draws read the copy in place of their
+page; cell lighting, shadows and Z stay the draw's own. A copy past the GPU's texture limit is left out, and its page stays 1x.
 A ground tile keeps its 1x outline at every zoom: the copy gives only the
 colour, so tiles that meet at a corner leave no hole between them.
 
@@ -282,8 +340,9 @@ The world scale stays the same.
 
 A map loads only the materials its tiles name, on threads of their own, at
 about 22 MB of video memory each; the tiles' pictures draw until they are in.
-`VERA20K_HD_GROUND_TIME=<seconds>` holds the water still there; a capture holds
-it at 0 unless this is `run`. Not in the browser build.
+`VERA20K_HD_GROUND_TIME=<seconds>` holds the water still there; a capture with
+`VERA20K_HD_CAPTURE_ZOOM` holds it at 0 unless this is `run`. Not in the
+browser build.
 
 ## Object pictures
 

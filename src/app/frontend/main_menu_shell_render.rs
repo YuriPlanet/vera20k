@@ -249,10 +249,12 @@ fn version_labels<'a>(
         let left = layout.tooltip_line.x + layout.tooltip_line.w;
         let width = layout.right_panel.top.x - gap - left;
         if width > 0 {
-            let text = if mods.active_multi().len() > 1 {
+            let text = if let Some(name) = mods.given_name(mods.order()) {
+                crate::i18n::tr_fill("VERA:MainMenuMod", &[("mod", &name)])
+            } else if mods.order().len() > 1 {
                 crate::i18n::tr_fill(
                     "VERA:MainMenuMultiMod",
-                    &[("count", &mods.active_multi().len().to_string())],
+                    &[("count", &mods.order().len().to_string())],
                 )
             } else {
                 crate::i18n::tr_fill("VERA:MainMenuMod", &[("mod", &active.title)])
@@ -1142,12 +1144,13 @@ fn build_shell_message_box_overlay(
             target_os = "linux",
             target_os = "android"
         ))]
-        ShellMessageBoxPurpose::ModImport(_) | ShellMessageBoxPurpose::ModAddChoice(_) => {
-            atlas.ra2_dialog_background
-        }
+        ShellMessageBoxPurpose::ModImport(_)
+        | ShellMessageBoxPurpose::ModAddChoice(_)
+        | ShellMessageBoxPurpose::UseCopilot(_) => atlas.ra2_dialog_background,
         ShellMessageBoxPurpose::Notice
-        | ShellMessageBoxPurpose::ModRestart(_)
-        | ShellMessageBoxPurpose::MultiModRestart(_) => atlas.ra2_dialog_background,
+        | ShellMessageBoxPurpose::ModNotice
+        | ShellMessageBoxPurpose::ModDelete(_)
+        | ShellMessageBoxPurpose::ModRestart(_) => atlas.ra2_dialog_background,
         _ => None,
     }
     .or_else(|| atlas.mode_two_dialog_background(None));

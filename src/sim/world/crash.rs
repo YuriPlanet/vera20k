@@ -443,12 +443,17 @@ impl Simulation {
         }
         self.substrate.aircraft_tracker_remove(id);
         self.set_object_height(id, 0, rules, frame_effects);
+        // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon`
+        // (`0x70D6B4`): the same hook sits inside `Fire_Death_Weapon`
+        // (`0x70D690`), so the fly-crash path replaces its death weapon too.
+        let weapon_override = self.kratos_override_weapon(id, -1, true, rules);
         fire_death_weapon(
             &mut self.substrate,
             &mut self.interner,
             &self.map,
             id,
             rules,
+            weapon_override,
             overlay_registry.is_some(),
         );
         self.apply_call_follow_ups(rules, frame_effects);
@@ -523,12 +528,14 @@ impl Simulation {
         } else if crashable {
             self.set_object_height(id, 0, rules, frame_effects);
             if balloon_hover || rules.npatch_fixes() {
+                let weapon_override = self.kratos_override_weapon(id, -1, true, rules);
                 fire_death_weapon(
                     &mut self.substrate,
                     &mut self.interner,
                     &self.map,
                     id,
                     rules,
+                    weapon_override,
                     overlay_registry.is_some(),
                 );
                 self.apply_call_follow_ups(rules, frame_effects);
@@ -704,6 +711,8 @@ impl Simulation {
             }
         }
         if self.substrate.entities.contains(id) {
+            // Aircraft come through here too; no retail aircraft owns slaves.
+            self.free_slaves_before_fall_removal(id, id, rules, effects);
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(effects));
         }
         bridge_state_changed
@@ -721,6 +730,7 @@ fn fire_death_weapon(
     map: &WorldMap,
     id: u64,
     rules: &RuleSet,
+    weapon_override: Option<&crate::rules::weapon_type::WeaponType>,
     registry: bool,
 ) {
     if let Some(detonation) = crate::sim::combat::death_weapon_detonation(
@@ -729,7 +739,7 @@ fn fire_death_weapon(
         &map.resolved_terrain,
         id,
         rules,
-        None,
+        weapon_override,
     ) {
         substrate
             .call_follow_ups
@@ -914,11 +924,7 @@ pub(crate) fn aircraft_crash_smoke(
     // 0x415085) puffs the type's `Smoke.Anim` (null: no draw) under its
     // `Smoke.ChanceRed`/`Smoke.ChanceDead`.
     let (anim, threshold) = if rules.ares() {
-        let Some(smoke) = object
-            .techno_combat()
-            .damage()
-            .smoke(health.current() > 0)
-        else {
+        let Some(smoke) = object.techno_combat().damage().smoke(health.current() > 0) else {
             return;
         };
         smoke

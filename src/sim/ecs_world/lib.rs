@@ -94,6 +94,7 @@ pub mod sim {
     pub mod house_tracking_state;
     pub mod hunter_seeker_state;
     pub mod infantry_state;
+    pub mod kratos_attach_effect_state;
     pub mod limpet_state;
     pub mod locomotor_lift_state;
     pub mod map;

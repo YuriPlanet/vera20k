@@ -1188,6 +1188,11 @@ fn android_main(app: AndroidApp) {
     }
 
     let log_path = vera20k::entry::init_logging();
+    if vera20k::entry::startup_refused() {
+        eprintln!("VERA20k is already running");
+        finish_with_exit_code(REJECTED_EXIT_CODE);
+        exit_android_process();
+    }
     vera20k::entry::log_banner(log_path.as_deref());
     // Before anything reads a mod or a map.
     if let Some(bytes) = take_content_decoder()

@@ -22,6 +22,7 @@ use crate::app::shell_route::ShellRoute;
 use crate::net::udp::LanUdpTransport;
 use crate::ui::chat_translation::{ChatLanguage, ChatReply, only_repeats, without_note};
 use crate::ui::wol_account::{AccountRequest, AccountSuccess};
+use crate::util::match_exit;
 use crate::util::time::{Duration, Instant};
 use anyhow::Result;
 use serde_json::Value;
@@ -180,6 +181,11 @@ impl OnlineCleanup {
         self.retired.is_some()
     }
 
+    /// The seat of a closed visit whose match still awaits its `finish`.
+    pub fn seat(&self) -> Option<match_exit::Seat<'_>> {
+        self.retired.as_ref()?.service.seat()
+    }
+
     pub fn logout_acknowledged(&self) -> bool {
         self.logout_acknowledged
     }
@@ -218,6 +224,9 @@ impl OnlineCleanup {
                 Ok(response) => response,
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    if retired.service.match_id.is_some() {
+                        match_exit::signed_out();
+                    }
                     self.retired = None;
                     return None;
                 }
@@ -364,6 +373,8 @@ pub struct LiveService {
     /// announcing another match.
     given_up_start: Option<String>,
     player_id: String,
+    /// What the lobby knows this session by ([`http::session_id`]).
+    session_id: String,
     member_ids: BTreeMap<String, String>,
     pending: Option<PendingStart>,
     /// The started match this player is in, until its `finish` is
@@ -401,9 +412,19 @@ pub struct LiveService {
     finish_decided: Option<Instant>,
     /// docs/en/spawn.md: every opponent left before the local player did.
     finish_opponents_left: bool,
-    /// The lobby match's network report (`network_quality`), kept as its
-    /// transport returned, for its `finish`.
+    /// The match's network report (`network_quality`), kept as its transport
+    /// returned, for its `finish`.
     network_quality: Option<Value>,
+    /// Whether the match's service is VERA's lobby, as it is for a launcher's
+    /// match in one of its rooms too. The lobby takes that report and
+    /// `match_exit` and refuses `opponents_left`, which is for a launcher's
+    /// own game service (docs/en/spawn.md).
+    vera_lobby: bool,
+    /// How earlier matches ended here, for the lobby to hear after the one of
+    /// `telling_exit`.
+    untold_exits: VecDeque<match_exit::Exit>,
+    /// The `match_exit` that awaits the lobby's answer, and its match.
+    telling_exit: Option<(u64, String)>,
     /// Time to connect to the relay. A spawned match can override it with
     /// `[Relay] AdmissionTimeout`. Peer timing has its own deadline.
     relay_timeout: Duration,

@@ -438,20 +438,19 @@ pub(super) fn shot_launch(
     let delta = ProjectileCoord::new(aim.x - origin.x, aim.y - origin.y, aim.z - origin.z);
     let delta = match launch_scatter_is_flak {
         Some(flak) => {
-            let range =
-                substrate
-                    .entities
-                    .get_if_object_alive(snap.stable_id)
-                    .map_or(weapon.range_leptons, |firer| {
-                        combat_weapon::weapon_range(
-                            firer,
-                            obj,
-                            selected.index,
-                            &substrate.entities,
-                            rules,
-                            interner,
-                        )
-                    });
+            let range = substrate
+                .entities
+                .get_if_object_alive(snap.stable_id)
+                .map_or(weapon.range_leptons, |firer| {
+                    combat_weapon::weapon_range(
+                        firer,
+                        obj,
+                        selected.index,
+                        &substrate.entities,
+                        rules,
+                        interner,
+                    )
+                });
             let bounds = crate::sim::projectile::launch::fireat_scatter_bounds(
                 flak,
                 rules.combat_damage.ballistic_scatter,
@@ -1091,7 +1090,9 @@ pub(super) fn visit_snapshot(
     let (id, building_shot) = match *visit {
         FireVisit::Building { id, shot } => (id, Some(shot)),
         FireVisit::UnitTarget(id) | FireVisit::InfantryTarget(id) => (id, None),
-        FireVisit::Direct { .. } | FireVisit::AircraftStrike(_) => return None,
+        FireVisit::Direct { .. }
+        | FireVisit::CustomWeapon { .. }
+        | FireVisit::AircraftStrike(_) => return None,
     };
     let (slot, actor) = entities.get_in_hot_slot(id)?;
     let target = match building_shot {
@@ -1150,6 +1151,7 @@ pub(super) fn direct_shot<'r>(
             target,
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,

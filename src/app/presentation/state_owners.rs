@@ -1006,6 +1006,45 @@ impl SidebarPresentation {
         self.active_sidebar_tab = tab.normalize(self.sidebar_layout_spec.six_tabs);
     }
 
+    /// The tab a tab command switches to, or `None` when it has no entries.
+    /// With the experimental six tabs 3, 4 and 5 are Vehicles, Aircraft and
+    /// Naval. The layout's own mode decides, not the player's option: a layout
+    /// that keeps four tabs keeps their one unit tab, 3.
+    pub(crate) fn command_tab(&self, index: i32) -> Option<SidebarTab> {
+        let model = &self.sidebar_projection.model;
+        if !self.sidebar_layout_spec.six_tabs {
+            return model.selectable_tab(index);
+        }
+        let unit_tab = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return model.selectable_tab(index),
+        };
+        model.six_tab_has_entries(unit_tab).then_some(unit_tab)
+    }
+
+    /// The tab index the unit-tab key (R) selects. With the experimental six
+    /// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
+    /// Naval (5) after the current one, `back` (Shift) going the other way, or
+    /// the first enabled one from any other tab. Otherwise the unit tab, 3.
+    pub fn unit_tab_cycle_index(&self, back: bool) -> i32 {
+        const CYCLE: [i32; 3] = [3, 4, 5];
+        if !self.sidebar_layout_spec.six_tabs {
+            return 3;
+        }
+        let enabled = |index: &i32| self.command_tab(*index).is_some();
+        let current = self.active_sidebar_tab.tab_index() as i32;
+        let Some(at) = CYCLE.iter().position(|&index| index == current) else {
+            return CYCLE.into_iter().find(enabled).unwrap_or(3);
+        };
+        (1..CYCLE.len())
+            .map(|step| if back { CYCLE.len() - step } else { step })
+            .map(|step| CYCLE[(at + step) % CYCLE.len()])
+            .find(enabled)
+            .unwrap_or(current)
+    }
+
     pub(crate) fn layout_spec(&self) -> &SidebarChromeLayoutSpec {
         &self.sidebar_layout_spec
     }

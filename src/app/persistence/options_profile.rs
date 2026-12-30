@@ -443,10 +443,10 @@ pub struct RetailOptionsProfile {
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
     color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-    /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
-    /// wheel-zoomed world, off by default; the Options list and the HD art key
-    /// (Page Up) set it. Client presentation only: the frame reads it live,
-    /// and the simulation never sees it.
+    /// `[VERA] HdArtWithPack=`: HD art (`render::hd_switch`), the art of the
+    /// running mod's HD art pack over the world, on by default; the Options
+    /// list and the HD art key (Page Up) set it. Client presentation only: the
+    /// frame reads it live, and the simulation never sees it.
     hd_art_on: bool,
     // [VERA] Font, used only by client presentation.
     font: crate::ui::main_menu_dialogs::options::ClientFont,
@@ -576,10 +576,6 @@ pub struct RetailOptionsProfile {
     /// `[VERA] PlacementPreview=`: draw a translucent preview of the selected
     /// building when placing buildings. Client presentation only; default off.
     placement_preview: bool,
-    /// `[VERA] MultiModMode=`: combine multiple installed mods in a chosen load
-    /// order from the Mods screen without altering mod folders on disk, while
-    /// `experimental_master` holds. Default off.
-    multi_mod_mode: bool,
     /// `[VERA] UpgradeSymbols=`: symbols of a unit's upgrade crate levels
     /// under it and a pop-up when it gains one. Client presentation only.
     /// Default on.
@@ -711,7 +707,7 @@ impl Default for RetailOptionsProfile {
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
-            hd_art_on: false,
+            hd_art_on: true,
             font: Default::default(),
             chat_translation: Default::default(),
             language: None,
@@ -740,7 +736,6 @@ impl Default for RetailOptionsProfile {
             chat_box_top_left: ChatBoxTopLeft::default(),
             build_perimeter: true,
             placement_preview: false,
-            multi_mod_mode: false,
             upgrade_symbols: true,
             active_profile: String::new(),
             play_profiles_enabled: false,
@@ -761,7 +756,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1171,7 +1166,6 @@ impl RetailOptionsProfile {
             self.build_perimeter =
                 vera.read_int("BuildPerimeter", i32::from(self.build_perimeter)) == 1;
             self.placement_preview = vera.read_bool("PlacementPreview", self.placement_preview);
-            self.multi_mod_mode = vera.read_bool("MultiModMode", self.multi_mod_mode);
             self.upgrade_symbols = vera.read_bool("UpgradeSymbols", self.upgrade_symbols);
             let active_profile = vera.read_string("ActiveProfile", &self.active_profile, 64);
             self.set_active_profile_id(&active_profile);
@@ -1214,7 +1208,7 @@ impl RetailOptionsProfile {
                     vera.read_int("ColorVisionMode", self.color_vision.ini_value()),
                 );
             // Absent keeps the current value.
-            self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            self.hd_art_on = vera.read_bool(HD_ART_KEY, self.hd_art_on);
             if let Some(font) = vera.read_name("Font", 24) {
                 self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
             }
@@ -1535,10 +1529,6 @@ impl RetailOptionsProfile {
                     format_bool(self.placement_preview).to_string(),
                 ),
                 (
-                    "MultiModMode",
-                    format_bool(self.multi_mod_mode).to_string(),
-                ),
-                (
                     "UpgradeSymbols",
                     format_bool(self.upgrade_symbols).to_string(),
                 ),
@@ -1599,7 +1589,7 @@ impl RetailOptionsProfile {
                     format_bool(self.show_string_keys).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
-                ("HdArt", format_bool(self.hd_art_on).to_string()),
+                (HD_ART_KEY, format_bool(self.hd_art_on).to_string()),
                 ("Font", self.font.ini_value().to_owned()),
                 ("ActiveProfile", self.active_profile.clone()),
             ],
@@ -1609,7 +1599,8 @@ impl RetailOptionsProfile {
     /// Transform one raw profile snapshot without performing filesystem I/O.
     pub fn transform_settings(&self, input: &[u8]) -> Vec<u8> {
         let formatted = self.formatted_sections();
-        let output = apply_formatted_section(input, OPTIONS_SECTION, &formatted.options);
+        let output = crate::util::config::settle_mod_order(input);
+        let output = apply_formatted_section(&output, OPTIONS_SECTION, &formatted.options);
         let output = apply_formatted_section(&output, VIDEO_SECTION, &formatted.video);
         let output = apply_formatted_section(&output, AUDIO_SECTION, &formatted.audio);
         // DestNet is the native byte string returned by NewEdit/ReadString.
@@ -1640,6 +1631,7 @@ impl RetailOptionsProfile {
             &output,
             VERA_SECTION,
             &[
+                "HdArt",
                 "MenuLevel",
                 "RA2Look",
                 "SmoothLighting",
@@ -2227,16 +2219,6 @@ impl RetailOptionsProfile {
         self.experimental_master && self.placement_preview
     }
 
-    pub fn multi_mod_mode(&self) -> bool {
-        self.multi_mod_mode
-    }
-
-    /// Whether experimental Multi-Mod Mode is active while its master switch
-    /// and its own tick are both on.
-    pub fn effective_multi_mod_mode(&self) -> bool {
-        self.experimental_master && self.multi_mod_mode
-    }
-
     /// `[VERA] UpgradeSymbols=`: upgrade crate symbols under units.
     pub fn upgrade_symbols(&self) -> bool {
         self.upgrade_symbols
@@ -2397,7 +2379,6 @@ macro_rules! stored_box {
             C::BuildPerimeter => $($borrow)+ $profile.build_perimeter,
             C::ChatBox => $($borrow)+ $profile.chat_box,
             C::PlacementPreview => $($borrow)+ $profile.placement_preview,
-            C::MultiModMode => $($borrow)+ $profile.multi_mod_mode,
             C::AllowCheats => $($borrow)+ $profile.skirmish_cheats,
         })
     }};
@@ -2822,6 +2803,11 @@ fn upper_only_volume(value: f64) -> f32 {
 /// as `no` whether or not the player chose, so only its `yes` still counts.
 const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
 
+/// The HD art switch's key, `[VERA] HdArtWithPack=`. It replaced `HdArt=`,
+/// which started off and which every options save wrote as `no` whether or not
+/// the player chose, so nothing reads that one any more.
+const HD_ART_KEY: &str = "HdArtWithPack";
+
 /// The Lock Cursor box as the program that started the game sets it, over
 /// what the profile held, and saved from then on like the player's own choice
 /// (a launcher holding the pointer for its players): the page's
@@ -3242,13 +3228,13 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             let settings = format!("[VERA]\n{input}\n");
             assert!(!load_snapshot(&startup, settings.as_bytes()).retained_profile.cheat_rpc_default());
         }
-        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nMultiModMode=yes\nDistanceSound=no\n";
+        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nPlacementPreview=yes\nDistanceSound=no\n";
         let profile = load_snapshot(&startup, settings).retained_profile;
         assert!(profile.cheat_rpc_default());
         let saved = profile.transform_settings(b"");
         let loaded = load_snapshot(&startup, &saved).retained_profile;
         assert!(loaded.cheat_rpc_default());
-        assert!(loaded.multi_mod_mode());
+        assert!(loaded.placement_preview());
         assert!(!loaded.plays_distance_sound(None));
     }
 
@@ -3260,6 +3246,25 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(profile.group_credits_digits());
         let saved = profile.transform_settings(b"");
         assert!(load_snapshot(&startup, &saved).retained_profile.group_credits_digits());
+    }
+
+    /// The save that turns the experimental features off is the one that
+    /// must keep a mix from when they decided whether it was played.
+    #[test]
+    fn a_save_keeps_a_mix_of_the_old_experimental_option() {
+        let old = b"[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n\
+                    [MultiMod]\n0=A\n1=B\n";
+        let mut profile = load_snapshot(&RetailStartupOptions::default(), old).retained_profile;
+        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, false);
+        let ini = IniFile::from_bytes(&profile.transform_settings(old)).unwrap();
+        let value = |section: &str, key: &str| {
+            let section = ini.section(section).unwrap();
+            section.get_for_test(key).map(str::to_owned)
+        };
+        assert_eq!(value("Paths", "Mod").as_deref(), Some("A"));
+        assert_eq!(value("MultiMod", "1").as_deref(), Some("B"));
+        assert_eq!(value("VERA", "ExperimentalMaster").as_deref(), Some("no"));
+        assert_eq!(value("VERA", "MultiModMode"), None);
     }
 
     /// Window centring and sidebar filtering are automatic. Drop both
@@ -3785,25 +3790,29 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
     }
 
-    /// HD art starts off (the original picture) and `HdArt=` survives the
-    /// profile writer.
+    /// HD art starts on, so that a pack shows as soon as its mod runs, and a
+    /// player's Off survives the profile writer. Every save wrote `HdArt=no`,
+    /// chosen or not, so that key no longer counts and leaves the file.
     #[test]
-    fn hd_art_reads_and_round_trips() {
+    fn hd_art_starts_on_and_only_a_players_off_is_kept() {
         let startup = RetailStartupOptions::default();
-        assert!(!load_snapshot(&startup, b"").retained_profile.hd_art_on);
-        let input = b"[VERA]\nHdArt=yes\nUnowned=keep\n";
-        let profile = load_snapshot(&startup, input).retained_profile;
-        assert!(profile.hd_art_on);
-        let written = String::from_utf8(profile.transform_settings(input)).unwrap();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        let saved = |profile: &RetailOptionsProfile, over: &[u8]| {
+            String::from_utf8(profile.transform_settings(over)).unwrap()
+        };
+        assert!(load(b"").hd_art_on());
+        let old = b"[VERA]\nHdArt=no\nUnowned=keep\n";
+        let mut profile = load(old);
+        assert!(profile.hd_art_on());
+        let written = saved(&profile, old);
         assert!(written.contains("Unowned=keep"), "{written}");
-        assert!(written.contains("HdArt=yes"), "{written}");
-        assert!(
-            load_snapshot(&startup, written.as_bytes())
-                .retained_profile
-                .hd_art_on
-        );
-        let off = b"[VERA]\nHdArt=no\n";
-        assert!(!load_snapshot(&startup, off).retained_profile.hd_art_on);
+        assert!(written.contains("HdArtWithPack=yes"), "{written}");
+        assert!(!written.contains("HdArt="), "{written}");
+
+        profile.show_hd_art(false);
+        let written = saved(&profile, written.as_bytes());
+        assert!(written.contains("HdArtWithPack=no"), "{written}");
+        assert!(!load(written.as_bytes()).hd_art_on());
     }
 
     /// The three `CustomEndGame*=` switches start off and are independent:
@@ -4470,30 +4479,6 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             profile.tick_box(LauncherCheckboxId::PlacementPreview, on);
             let reloaded = read(&profile.transform_settings(b""));
             assert_eq!(reloaded.placement_preview(), on);
-        }
-    }
-
-    #[test]
-    fn multi_mod_mode_requires_experimental_master_and_round_trips() {
-        let startup = RetailStartupOptions::default();
-        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
-        let mut profile = RetailOptionsProfile::default();
-        assert!(!profile.multi_mod_mode());
-        assert!(!profile.effective_multi_mod_mode());
-        profile.tick_box(LauncherCheckboxId::MultiModMode, true);
-        assert!(profile.multi_mod_mode());
-        assert!(!profile.effective_multi_mod_mode());
-        profile.tick_box(LauncherCheckboxId::ExperimentalMaster, true);
-        assert!(profile.effective_multi_mod_mode());
-        profile.tick_box(LauncherCheckboxId::MultiModMode, false);
-        assert!(!profile.effective_multi_mod_mode());
-
-        assert!(!read(b"").multi_mod_mode());
-        for on in [false, true] {
-            let mut profile = read(b"");
-            profile.tick_box(LauncherCheckboxId::MultiModMode, on);
-            let reloaded = read(&profile.transform_settings(b""));
-            assert_eq!(reloaded.multi_mod_mode(), on);
         }
     }
 }

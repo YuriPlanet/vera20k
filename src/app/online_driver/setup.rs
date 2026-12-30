@@ -236,6 +236,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
         state.match_state.sim_runtime.rules(),
         &mut state.process_assets,
         &state.strings,
+        &mut state.platform.clipboard,
         action,
     );
     match outcome {
@@ -339,9 +340,25 @@ pub(crate) fn commit_start(state: &mut AppState, agreed_seed: u32) {
             target: "vera20k::app::shell_network_setup::actions",
             "Could not start the network match: {error:#}"
         );
+        crate::app::loading::pump::give_up_start(
+            state.renderer.gpu.device_lost().is_some(),
+            state.match_state.lan_service.as_mut(),
+            &state.match_state.session,
+            state.frontend.wol.as_mut(),
+            &error,
+        );
         if state.external_launch.is_external() {
             App::fail_external_launch(state, &crate::i18n::tr("VERA:StartRefusedSetup"));
-        } else if shell_network_setup::quick_match(state.frontend.network_setup_protocol.as_ref()) {
+            return;
+        }
+        // The lobby has this player in the match until its `finish`, which
+        // also says why: send it now, not when the player leaves online play.
+        crate::app::shell_wol::match_returned(
+            state.frontend.wol.as_mut(),
+            &state.external_launch,
+            &state.match_state.session,
+        );
+        if shell_network_setup::quick_match(state.frontend.network_setup_protocol.as_ref()) {
             super::wol::route(state, WolCall::StartAborted);
         } else {
             commit_back(state);

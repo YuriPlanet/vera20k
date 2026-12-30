@@ -56,6 +56,7 @@ mod emp_pulse;
 #[cfg(all(test, tests_sim_superweapon))]
 mod emp_pulse_tests;
 mod fire;
+pub(crate) use fire::launch_from_trigger;
 mod firewall;
 #[cfg(all(test, tests_sim_superweapon))]
 mod firewall_tests;
@@ -432,9 +433,42 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 #[serde(transparent)]
 pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
+    /// The House and type a map trigger is launching, for the length of that
+    /// launch (`fire::launch_from_trigger`).
+    #[serde(skip)]
+    trigger_launch: Option<(InternedId, InternedId)>,
 }
 
 impl SuperWeapons {
+    /// Whether the Launch of `owner`'s Super of `sw_type` runs for a map
+    /// trigger: Launch's second argument (`[ESP+8]`) is then 0 even for the
+    /// player's House, and its player tail does not run.
+    pub(super) fn trigger_launches(&self, owner: InternedId, sw_type: InternedId) -> bool {
+        self.trigger_launch == Some((owner, sw_type))
+    }
+
+    /// What Launch reports to the clients once it fired.
+    pub(super) fn launched_event(
+        &self,
+        owner: InternedId,
+        sw_type: InternedId,
+        world: crate::sim::anim_class::AnimWorldCoord,
+    ) -> SimSoundEvent {
+        if self.trigger_launches(owner, sw_type) {
+            SimSoundEvent::SuperWeaponLaunchedByTrigger {
+                owner,
+                sw_type,
+                world,
+            }
+        } else {
+            SimSoundEvent::SuperWeaponLaunched {
+                owner,
+                sw_type,
+                world,
+            }
+        }
+    }
+
     pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
@@ -704,6 +738,17 @@ impl SuperWeaponInstance {
     /// Charged (`SuperClass+0x6F`).
     pub fn is_ready(&self) -> bool {
         self.is_ready
+    }
+
+    /// Kratos `FireSuperManager::RealLaunch`: non-real launches force the
+    /// retained Super charged before the stock Launch consumes it.
+    pub(crate) fn force_charged_for_kratos(
+        &mut self,
+        sw: &crate::rules::superweapon_type::SuperWeaponType,
+        current_frame: u32,
+    ) {
+        self.is_active = true;
+        self.set_charged(sw, current_frame);
     }
 
     /// Held for low power or by the user ([`Self::suspend`]).
@@ -1565,6 +1610,13 @@ impl SuperWeaponInstance {
             timer.pause(frame);
         }
         self.store_charge_timer(timer);
+    }
+
+    /// Put back the recharge `before` had, each building's own included.
+    fn restore_recharge(&mut self, before: Self) {
+        self.store_charge_timer(before.charge_timer());
+        self.charge_owner = before.charge_owner;
+        self.building_charges = before.building_charges;
     }
 
     /// ClickFire6CB954/6CB9D9: human stop/start. The timer/state writes
@@ -3176,11 +3228,11 @@ fn finish_ares_launch(
     // Common Launch10032F15 records success before its activation EVA.
     // Emit once here, after Activate has finished all immediate payloads.
     let [x, y, z] = deck_coords(terrain, cell);
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
+    sounds.emit(super_weapons.launched_event(
         owner,
-        sw_type: typ,
-        world: crate::sim::components::DriveCoord { x, y, z }.into(),
-    });
+        typ,
+        crate::sim::components::DriveCoord { x, y, z }.into(),
+    ));
     // 10032FC3: the data type's EVA_Activated unless the Flags hold NoEVA.
     if !flags.has(F::NO_EVA) {
         sounds.emit(SimSoundEvent::AresSuperWeaponActivatedEva { sw_type: data });

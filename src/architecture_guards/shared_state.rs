@@ -325,10 +325,28 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          cell without querying or stamping the live one.",
     ),
     (
+        "util/crash/windows.rs",
+        2,
+        "never looks a cell up: the Windows crash helper only moves process/thread \
+         handles, minidump buffers and crash reports",
+    ),
+    (
+        "util/diagnostics/events.rs",
+        4,
+        "never looks a cell up: the system-event background thread and its \
+         subprocess pipe readers only read external command output",
+    ),
+    (
         "util/logging.rs",
-        1,
-        "never looks a cell up: the log-writer thread writes formatted lines and \
-         rolls the log file over",
+        17,
+        "never looks a cell up: the log-writer thread formats lines and rolls the \
+         log file over; other threads only enqueue records",
+    ),
+    (
+        "util/observability.rs",
+        9,
+        "never looks a cell up: the watchdog thread reads heartbeat atomics and \
+         writes stall diagnostics",
     ),
     (
         "util/content_crypt.rs",
@@ -499,8 +517,7 @@ fn top_level_offset(block: &str, needle: &str) -> Option<usize> {
 fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     const INPUT_DETACH: &str = "let _input = state.process_assets.shared_cell_dummy.detach();";
     const LASER_DETACH: &str = "let _laser = state.process_assets.shared_cell_dummy.detach();";
-    const UI_MOD_DETACH: &str =
-        "let _ui_modules = process_assets.shared_cell_dummy.detach();";
+    const UI_MOD_DETACH: &str = "let _ui_modules = process_assets.shared_cell_dummy.detach();";
 
     let input_files = production_files_in(&["app/input_driver.rs"]);
     let (_, raw_input) = input_files.first().expect("app/input_driver.rs");
@@ -561,8 +578,8 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     let key_body = extract_braced_block(&input_clean, key_open);
     let chat_pos = top_level_offset(key_body, "if chat_key_edge(state, &edge)")
         .expect("top-level chat_key_edge gate");
-    let key_detach = top_level_offset(key_body, INPUT_DETACH)
-        .expect("top-level detach in in_game_key_edge");
+    let key_detach =
+        top_level_offset(key_body, INPUT_DETACH).expect("top-level detach in in_game_key_edge");
     let hotkey_pos = key_body
         .find("handle_hotkey_pressed(")
         .expect("handle_hotkey_pressed dispatch");
@@ -580,7 +597,11 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
     let laser_arm = tick_clean
         .find("LifecycleOutput::LaserUpdate")
         .expect("LaserUpdate lifecycle arm");
-    let laser_open = laser_arm + tick_clean[laser_arm..].find("=> {").expect("laser arm body") + 3;
+    let laser_open = laser_arm
+        + tick_clean[laser_arm..]
+            .find("=> {")
+            .expect("laser arm body")
+        + 3;
     let laser_body = extract_braced_block(&tick_clean, laser_open);
     assert_eq!(
         first_block_stmt(laser_body),

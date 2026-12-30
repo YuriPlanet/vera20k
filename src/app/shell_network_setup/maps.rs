@@ -247,7 +247,7 @@ pub fn install_authored_preview(
     loaded: &LoadedMapIni,
 ) -> Result<()> {
     let bounds = authored_preview_bounds(loaded)?;
-    match crate::map::preview::decode_preview_image_from_ini(&loaded.ini) {
+    match crate::map::preview::decode_menu_preview(&loaded.ini) {
         Ok(Some(image)) => super::service::install_received_preview_image(protocol, image)?,
         Ok(None) => {}
         Err(error) => log::warn!("Received map preview did not decode: {error}"),
