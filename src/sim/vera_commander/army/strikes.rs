@@ -1399,7 +1399,7 @@ pub(super) fn reposition(
     }
     let Some(hull) = profiles
         .get(ship.type_id)
-        .filter(|p| p.speed > 0 && !p.hits_air() && (p.hits_ships || p.rate_vs_buildings()>0))
+        .filter(|p| p.speed > 0 && (p.hits_ships || p.rate_vs_buildings()>0 || p.hits_air()))
     else {
         return false;
     };
@@ -1413,36 +1413,8 @@ pub(super) fn reposition(
     if patrol_aircraft(sim,rules,view,profiles,state,orders,ship,hull) {
         return true;
     }
-    if hull.ground_range>=crate::sim::ai_tower_caps::SIEGE_RANGE {
-        // A bombardment hold must not silence the anti-ship weapon.
-        let attackers:Vec<_>=view.contacts().filter_map(|e|{
-            if e.kind!=Kind::Naval || e.invulnerable {return None;}
-            let gun=profiles.get(e.type_id)?;
-            let d=distance_sq(ship.cell,e.cell);
-            let directed=sim.entities().attack_target_of(e.id).and_then(|t|t.object_id())==Some(ship.id);
-            if !gun.hits_ships || gun.rate_vs(hull)<=0 || d>gun.ground_range.clamp(1,32).pow(2)
-                || !(directed || (counterbattery::specialist(gun) && d<=8*8))
-                || !counterbattery::same_sea(sim,ship.cell,e.cell) {return None;}
-            Some((e,gun,d))
-        }).collect();
-        if let Some(&(enemy,_,_))=attackers.iter().filter(|(e,gun,d)|
-            counterbattery::hunter(hull,gun)
-            && !crate::sim::commander_bridge::strike_sheltered(sim,rules,e.id)
-            && naval_weapon(sim,rules,ship,e).is_some_and(|(r,_)|*d<=r*r))
-            .min_by_key(|(e,_,d)|(*d,e.hp,e.id)){
-            if !clear_shot(sim,rules,view,profiles,state,orders,ship,enemy){
-                orders.attack(state,&[ship],enemy);
-            }
-            return true;
-        }
-        if !attackers.is_empty(){
-            let mut arcs=guns;
-            arcs.extend(attackers.iter().map(|(e,p,_)|(e.cell,p.ground_range.clamp(1,32)+3)));
-            if let Some(dest)=escape(ship.cell,&arcs,|at|counterbattery::same_sea(sim,ship.cell,at)){
-                orders.move_to_exact(state,ship,dest);
-                return true;
-            }
-        }
+    if sea_pressure(sim,rules,view,profiles,ship,hull,state,orders,guns) {
+        return true;
     }
     ship.mission == Some(MissionType::Attack)
         && sim
@@ -2263,4 +2235,332 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
             assert!(distance_sq(decode_cell_key(o.target),v.seen[0].cell)>16);
         }
     }
+}
+
+// A turning ship spends several decisions exposed. Compare that exposure
+// with the time needed to close to the selected weapon's real range.
+// This is a local break in contact, never an admission to a repair queue.
+fn break_contact(hp: i32, incoming: i64, delay: i32, helpless: bool, supported: bool) -> bool {
+    if incoming <= 0 {
+        return false;
+    }
+    let horizon = if supported { 75 } else { 105 };
+    helpless
+        || incoming.saturating_mul(i64::from(horizon + delay))
+            >= i64::from(hp.max(1)) * if supported { 800 } else { 600 }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn distinguish_closing_to_torpedo_range_from_losing_a_carrier() {
+    assert!(!break_contact(1159, 2200, 45, false, true));
+    assert!(break_contact(800, 2200, 0, true, true));
+    assert!(break_contact(600, 5400, 30, false, false));
+    assert!(!break_contact(600, 540, 0, false, false));
+}
+
+fn sea_pressure(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    ship: &Own,
+    hull: &Profile,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    mut arcs: Vec<FireArc>,
+) -> bool {
+    let mut incoming = 0i64;
+    let mut target = None;
+    let battery = escorts::battery(hull);
+    // Contact weapons commit at point-blank range. An evasive move
+    // here would cancel the attachment on every approach.
+    if sim
+        .entities()
+        .get(ship.id)
+        .is_some_and(|s| s.parasite().class().is_some())
+    {
+        return false;
+    }
+    if evading(state, ship, view.frame) {
+        return true;
+    }
+    let mut threats = vec![];
+    for e in view.contacts() {
+        let d = distance_sq(ship.cell, e.cell);
+        if e.kind != Kind::Naval || d > 36 * 36 || e.hp <= 0 {
+            continue;
+        }
+        let Some(gun) = profiles.get(e.type_id) else {
+            continue;
+        };
+        if !gun.hits_ships || gun.rate_vs(hull) <= 0 || !counterbattery::same_sea(sim, ship.cell, e.cell) {
+            continue;
+        }
+        let aimed = sim.entities().attack_target_of(e.id).and_then(|t| t.object_id()) == Some(ship.id);
+        let Some(w) = weapon_between(sim, rules, e.id, ship.id).filter(|w| !w.never_use) else {
+            continue;
+        };
+        let r = if w.spawner && w.range_leptons <= 0 {
+            crate::sim::commander_bridge::anti_sub_patrol_radius(
+                sim.entities(),
+                sim.interner(),
+                rules,
+                e.id,
+            )
+            .unwrap_or(gun.ground_range)
+        } else {
+            w.range_leptons / 256
+        }
+        .clamp(1, 32);
+        let outranged = battery && !counterbattery::hunter(hull, gun);
+        let buffer = if outranged { 3 } else { 1 };
+        if d > (r + buffer).pow(2) || (!aimed && !battery && d > r * r) {
+            continue;
+        }
+        if d <= (r + 1).pow(2) || aimed || outranged {
+            incoming = incoming.saturating_add(gun.rate_vs(hull));
+        }
+        threats.push((e, gun, r));
+        if e.invulnerable
+            || !counterbattery::hunter(hull, gun)
+            || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+        {
+            continue;
+        }
+        let Some((reach, _)) = naval_weapon(sim, rules, ship, e) else {
+            continue;
+        };
+        let gap = if d <= reach * reach {
+            0
+        } else {
+            (isqrt(d) + 1 - reach).max(1)
+        };
+        if gap > 4 {
+            continue;
+        }
+        let current = sim
+            .entities()
+            .attack_target_of(ship.id)
+            .and_then(|t| t.object_id())
+            == Some(e.id);
+        let key = (gap > 0, !current, !aimed, gap, e.hp, d, e.id);
+        if target.is_none_or(|(old, _, _)| key < old) {
+            target = Some((key, e, gap));
+        }
+    }
+    if incoming == 0 {
+        return false;
+    }
+    let supported = view.army().any(|u| {
+        u.kind == Kind::Naval
+            && !u.docked
+            && u.id != ship.id
+            && distance_sq(u.cell, ship.cell) <= 10 * 10
+            && !orders.held(u.id)
+            && u.mission != Some(MissionType::Enter)
+            && profiles.get(u.type_id).is_some_and(|p| {
+                u.hp > p.hp / 3
+                    && threats.iter().any(|(e, q, _)| {
+                        counterbattery::hunter(p, q)
+                            && distance_sq(u.cell, e.cell) <= 14 * 14
+                            && counterbattery::same_sea(sim, u.cell, e.cell)
+                    })
+            })
+    });
+    let delay = target.map_or(0, |(_, _, gap)| gap * 128 / hull.speed.max(1));
+    if break_contact(ship.hp, incoming, delay, battery && target.is_none(), supported) {
+        arcs.extend(threats.iter().map(|(e, _, r)| (e.cell, r + 4)));
+        if let Some(dest) = escape(ship.cell, &arcs, |at| {
+            counterbattery::same_sea(sim, ship.cell, at)
+        }) {
+            break_away(orders, state, ship, dest);
+            return true;
+        }
+    }
+    // A dual-role battery can already be in an enemy's range while it
+    // needs a few more cells to launch torpedoes. Do not order it back
+    // to sea between the attack orders from its wave.
+    if battery && let Some((_, enemy, gap)) = target {
+        let at = approach_cell(
+            ship.cell,
+            enemy.cell,
+            (isqrt(distance_sq(ship.cell, enemy.cell)) - gap).max(1),
+        );
+        if gap == 0
+            || (!shore_blocked(view, profiles, hull, ship.cell, at)
+                && counterbattery::same_sea(sim, ship.cell, at))
+        {
+            if !clear_shot(sim, rules, view, profiles, state, orders, ship, enemy) {
+                orders.attack(state, &[ship], enemy);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+// Fire can reach a ship before its escorts detect the submarine. React
+// to a live torpedo's bearing, without targeting or locating its owner.
+const BREAK_AWAY: u8 = 49;
+pub(super) fn evading(state: &ArmyState, ship: &Own, frame: u32) -> bool {
+    state.orders.get(&ship.id).is_some_and(|o| {
+        o.kind == BREAK_AWAY
+            && frame.saturating_sub(o.frame) < 180
+            && ship.mission == Some(MissionType::Move)
+            && distance_sq(ship.cell, decode_cell_key(o.target)) > 1
+    })
+}
+
+fn break_away(orders: &mut Orders<'_>, state: &mut ArmyState, ship: &Own, at: (u16, u16)) {
+    orders.issue(state, &[ship], BREAK_AWAY, cell_key(at), None, |entity_id| {
+        Command::Move {
+            entity_id,
+            target_rx: at.0,
+            target_ry: at.1,
+        }
+    });
+}
+
+// The muzzle of a launched torpedo is a historical search position. It
+// says nothing about the submarine's present position or targetability.
+fn launch_cell(x: i32, y: i32) -> Option<(u16, u16)> {
+    Some((
+        x.div_euclid(256).try_into().ok()?,
+        y.div_euclid(256).try_into().ok()?,
+    ))
+}
+
+pub(super) fn torpedoes(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    use crate::sim::projectile::ProjectileTarget;
+    let mut bearings = BTreeMap::<u64, Vec<FireArc>>::new();
+    let mut searches = BTreeSet::new();
+    for (&id, round) in sim.projectiles().iter() {
+        let ProjectileTarget::Entity(victim) = round.target() else {
+            continue;
+        };
+        let Some(ship) = view.unit(victim) else { continue };
+        if sim.projectiles().is_detonating(id) || !sim.in_logic_vector(id) {
+            continue;
+        }
+        let Some(w) = round
+            .payload()
+            .installed_weapon()
+            .and_then(|k| rules.weapon(sim.interner().resolve(k)))
+        else {
+            continue;
+        };
+        if w.damage <= 0 || !rules.weapon_projectile(w).is_some_and(|p| p.level) {
+            continue;
+        }
+        let owner = round
+            .firer_house()
+            .or(round.payload().source_house())
+            .or_else(|| sim.entities().get(round.source_id()).map(|e| e.owner()));
+        if owner.is_none_or(|o| !view.enemies.contains(&o)) {
+            continue;
+        }
+        let pos = round.launch_origin();
+        let Some(at) = launch_cell(pos.x, pos.y) else {
+            continue;
+        };
+        if reach_at(sim, MovementZone::Water, at).is_none() {
+            continue;
+        }
+        // A transport, a busy ship or even a dock can alert the screen.
+        // Leave an identified hostile to normal contact selection.
+        if view.contact(round.source_id()).is_none() {
+            searches.insert(at);
+        }
+        if ship.kind != Kind::Naval || ship.docked || orders.held(victim) {
+            continue;
+        }
+        let Some(hull) = profiles.get(ship.type_id) else {
+            continue;
+        };
+        if hull.hits_submerged {
+            continue;
+        }
+        let r = (w.range_leptons / 256).clamp(1, 32) + 5;
+        bearings.entry(victim).or_default().push((at, r));
+    }
+    let mut covered = Vec::new();
+    for at in searches {
+        if covered.iter().any(|&c| distance_sq(at, c) <= 3 * 3) {
+            continue;
+        }
+        // A search uses attack-move to water, never an attack on a
+        // hidden ID. Prefer a detector that can fire as it arrives.
+        let scout = view
+            .army()
+            .filter_map(|u| {
+                if u.kind != Kind::Naval
+                    || u.docked
+                    || orders.held(u.id)
+                    || bearings.contains_key(&u.id)
+                    || matches!(u.mission, Some(MissionType::Attack | MissionType::Enter))
+                    || evading(state, u, view.frame)
+                {
+                    return None;
+                }
+                let p = profiles.get(u.type_id)?;
+                let ty = sim.interner().object_type(u.type_id, rules)?;
+                let d = distance_sq(u.cell, at);
+                if p.speed <= 0
+                    || u.hp <= p.hp / 2
+                    || escorts::battery(p)
+                    || !(p.hits_submerged || ty.sensors)
+                    || d > 24 * 24
+                    || !counterbattery::same_sea(sim, u.cell, at)
+                    || shore_blocked(view, profiles, p, u.cell, at)
+                {
+                    return None;
+                }
+                Some(((!ty.sensors, !p.hits_submerged, d, u.id), u))
+            })
+            .min_by_key(|e| e.0);
+        if let Some((_, hunter)) = scout {
+            if distance_sq(hunter.cell, at) > 2 {
+                orders.attack_move(state, &[hunter], at);
+                orders.hold(hunter.id);
+            }
+            covered.push(at);
+        }
+    }
+    for (id, mut arcs) in bearings {
+        let Some(ship) = view.unit(id) else {
+            continue;
+        };
+        if evading(state, ship, view.frame) {
+            orders.hold(id);
+            continue;
+        }
+        let Some(hull) = profiles.get(ship.type_id) else {
+            continue;
+        };
+        arcs.extend(firing_arcs(view, profiles, hull, true));
+        let wet = |at| counterbattery::same_sea(sim, ship.cell, at);
+        // Prefer an exit toward friendly water when both sides are open.
+        let closer = |at| distance_sq(at, view.base_center) < distance_sq(ship.cell, view.base_center);
+        let retreat = escape(ship.cell, &arcs, |at| closer(at) && wet(at));
+        if let Some(at) = retreat.or_else(|| escape(ship.cell, &arcs, wet)) {
+            break_away(orders, state, ship, at);
+            orders.hold(id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_launch_report_is_a_water_search_not_a_target_lock() {
+    assert_eq!(launch_cell(12 * 256 + 64, 30 * 256 + 180), Some((12, 30)));
+    assert_eq!(launch_cell(-1, 30 * 256), None);
+    assert_eq!(launch_cell(i32::MAX, 1), None);
 }

@@ -1,7 +1,7 @@
 //! Keep the screen close to mobile batteries, including during approach.
 use super::*;
 
-fn battery(p: &Profile) -> bool {
+pub(super) fn battery(p: &Profile) -> bool {
     !p.flies
         && p.hits_land
         && !p.only_submerged
@@ -384,5 +384,107 @@ fn batteries_follow_weapon_profiles_on_land_and_water() {
             p.ground_range,
             p.rate_vs_buildings()
         );
+    }
+}
+
+// Keep a nearby surface hunter with a launcher that cannot fight ships.
+// Never recall a ship already firing or assigned to a formed wave.
+pub(super) fn screen(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    fleet: &[&Own],
+) {
+    for &ship in fleet {
+        let Some(hull) = profiles.get(ship.type_id) else {
+            continue;
+        };
+        if ship.docked || !battery(hull) || hull.hits_submerged || strikes::evading(state, ship, view.frame)
+        {
+            continue;
+        }
+        let threat = view
+            .contacts()
+            .filter(|e| {
+                e.kind == Kind::Naval
+                    && !e.invulnerable
+                    && distance_sq(e.cell, ship.cell) <= 24 * 24
+                    && profiles.get(e.type_id).is_some_and(|q| q.rate_vs(hull) > 0)
+                    && counterbattery::same_sea(sim, ship.cell, e.cell)
+                    && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+            })
+            .min_by_key(|e| (distance_sq(ship.cell, e.cell), e.id));
+        let goal = threat
+            .map(|e| e.cell)
+            .or_else(|| {
+                state
+                    .orders
+                    .get(&ship.id)
+                    .filter(|o| o.kind == MOVE || o.kind == ATTACK_MOVE)
+                    .map(|o| decode_cell_key(o.target))
+            })
+            .or_else(|| {
+                sim.entities()
+                    .attack_target_of(ship.id)
+                    .and_then(|o| view.contact(o.object_id()?))
+                    .map(|e| e.cell)
+            })
+            .or_else(|| state.naval_target.and_then(|id| view.contact(id)).map(|e| e.cell));
+        let Some(goal) = goal else { continue };
+        let mut candidates: Vec<_> = fleet
+            .iter()
+            .copied()
+            .filter(|u| {
+                !u.docked
+                    && !orders.held(u.id)
+                    && u.id != ship.id
+                    && distance_sq(ship.cell, u.cell) <= 20 * 20
+                    && !state.naval_waves.iter().any(|w| w.ships.contains(&u.id))
+                    && !matches!(u.mission, Some(MissionType::Enter | MissionType::Attack))
+                    && profiles.get(u.type_id).is_some_and(|p| {
+                        counterbattery::specialist(p)
+                            && p.hits_ships
+                            && p.speed > 0
+                            && u.hp > p.hp / 2
+                            && (p.hits_submerged || threat.is_some())
+                            && threat.is_none_or(|e| {
+                                profiles
+                                    .get(e.type_id)
+                                    .is_some_and(|q| counterbattery::hunter(p, q))
+                            })
+                    })
+                    && counterbattery::same_sea(sim, ship.cell, u.cell)
+            })
+            .collect();
+        candidates.sort_by_key(|u| (distance_sq(ship.cell, u.cell), u.id));
+        for u in candidates.into_iter().take(if threat.is_some() { 2 } else { 1 }) {
+            let p = profiles.get(u.type_id).unwrap();
+            if let Some(e) = threat
+                && distance_sq(ship.cell, e.cell) <= 14 * 14
+                && !strikes::shore_blocked(view, profiles, p, u.cell, e.cell)
+            {
+                if !strikes::clear_shot(sim, rules, view, profiles, state, orders, u, e) {
+                    orders.attack(state, &[u], e);
+                }
+                orders.hold(u.id);
+                continue;
+            }
+            let previous = state
+                .orders
+                .get(&u.id)
+                .filter(|o| o.kind == MOVE)
+                .map(|o| decode_cell_key(o.target));
+            match naval_station(sim, u.cell, ship.cell, goal, previous) {
+                Station::Move(at) if !strikes::shore_blocked(view, profiles, p, u.cell, at) => {
+                    orders.move_to_exact(state, u, at);
+                }
+                Station::Hold => {}
+                _ => continue,
+            }
+            orders.hold(u.id);
+        }
     }
 }

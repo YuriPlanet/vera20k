@@ -38,6 +38,173 @@ pub(super) fn arcs(view: &View, profiles: &Profiles, flier: &Profile) -> Vec<((u
         .collect()
 }
 
+// A wing can replace a wounded front rank before it has to break contact.
+// Only direct, sustained fire counts. A returning bomber, an aircraft
+// spawned by a ship and a deployed artillery weapon cannot cover the gap.
+fn sustained(p: &Profile, unlimited: bool) -> bool {
+    unlimited
+        && p.flies
+        && !p.airport_bound
+        && p.speed > 0
+        && p.hits_ground()
+        && (p.hits_air() || p.mobile_gunship() || p.drains_buildings)
+}
+
+fn can_press(count: usize, rate: i64, hp: i64, approach: i64, incoming: i64, enemy_hp: i32) -> bool {
+    if count < 3 || rate <= 0 || incoming <= 0 {
+        return false;
+    }
+    let fight = (i64::from(enemy_hp.max(1)) * 1000 + rate - 1) / rate;
+    // Keep enough strength to disengage even under overlapping fire.
+    incoming.saturating_mul(approach + fight + 30) < hp.saturating_mul(350)
+}
+
+pub(super) fn relieve(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+) {
+    let wing: Vec<_> = view
+        .army()
+        .filter_map(|u| {
+            if !u.airborne
+                || u.in_team
+                || u.docked
+                || u.deploy_transitioning
+                || orders.held(u.id)
+                || u.passengers != 0
+                || u.hp <= 0
+            {
+                return None;
+            }
+            let p = profiles.get(u.type_id)?;
+            let ty = sim.interner().object_type(u.type_id, rules)?;
+            sustained(p, ty.ammo <= 0 && !ty.spawned && !ty.missile_spawn).then_some((u, p))
+        })
+        .collect();
+    if wing.len() < 3 {
+        return;
+    }
+    let mut guns: Vec<_> = view
+        .contacts()
+        .filter_map(|e| {
+            let p = profiles.get(e.type_id)?;
+            if !p.hits_air() || p.air_range <= 0 || e.hp <= 0 {
+                return None;
+            }
+            let distance = wing
+                .iter()
+                .filter(|(_, f)| p.rate_vs(f) > 0)
+                .map(|(u, _)| distance_sq(e.cell, u.cell))
+                .min()?;
+            (distance <= (p.air_range.min(64) + 10).pow(2)).then_some((distance, e, p))
+        })
+        .collect();
+    guns.sort_by_key(|&(d, e, p)| (d > p.air_range.min(64).pow(2), d, e.hp, e.id));
+    for &(d, e, gun) in &guns {
+        if e.invulnerable
+            || d > (gun.air_range.min(64) + 3).pow(2)
+            || crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+        {
+            continue;
+        }
+        let mut wave = vec![];
+        let (mut hp, mut rate, mut delay) = (0i64, 0i64, 0i64);
+        for &(u, p) in &wing {
+            if orders.held(u.id) || u.hp <= p.hp * 2 / 5 || p.rate_vs(gun) <= 0 {
+                continue;
+            }
+            let Some(w) = strikes::selected_weapon(sim, rules, u, e) else {
+                continue;
+            };
+            if w.never_use || w.damage <= 0 || w.range_leptons <= 0 || w.drain_weapon {
+                continue;
+            }
+            let range = (w.range_leptons / 256).clamp(1, 64);
+            let distance = distance_sq(u.cell, e.cell);
+            if distance > (range + 6).pow(2)
+                || i64::from(distance) * 65536 < i64::from(w.minimum_range_leptons.max(0)).pow(2)
+            {
+                continue;
+            }
+            let travel = i64::from((isqrt(distance) + 1 - range).max(0) * 128 / p.speed.max(1));
+            if travel > 120 {
+                continue;
+            }
+            let fire = if p.mobile_gunship() {
+                i64::from(p.walking_vs[gun.armor])
+            } else {
+                p.rate_vs(gun)
+            };
+            if fire <= 0 {
+                continue;
+            }
+            let at = if distance <= range * range {
+                u.cell
+            } else {
+                strikes::approach_cell(u.cell, e.cell, range)
+            };
+            wave.push((u, p, at));
+            rate += fire;
+            hp += i64::from(u.hp);
+            delay = delay.max(travel);
+        }
+        if wave.len() < 3 {
+            continue;
+        }
+        let incoming = guns
+            .iter()
+            .map(|&(_, other, aa)| {
+                wave.iter()
+                    .filter(|(u, _, at)| {
+                        distance_to_way_sq(other.cell, u.cell, *at) <= (aa.air_range.min(64) + 1).pow(2)
+                    })
+                    .map(|(_, f, _)| aa.rate_vs(f))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .sum();
+        if !can_press(wave.len(), rate, hp, delay, incoming, e.hp) {
+            continue;
+        }
+        for (u, _, _) in wave {
+            orders.attack(state, &[u], e);
+            orders.hold(u.id);
+        }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn reserve_fire_must_arrive_and_outweigh_overlapping_guns() {
+    assert!(can_press(8, 8000, 1600, 45, 1600, 400));
+    assert!(!can_press(2, 2000, 400, 45, 1600, 400));
+    assert!(!can_press(8, 8000, 1600, 45, 6400, 400));
+    assert!(!can_press(8, 8000, 1600, 100, 3200, 400));
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let profiles = Profiles::new(sim.interner(), rules);
+    for name in ["DISK", "JUMPJET", "SCHP", "ORCA", "BEAG", "ZEP"] {
+        let id = sim.interner().get(name).unwrap();
+        let p = profiles.get(id).unwrap();
+        let ty = sim.interner().object_type(id, rules).unwrap();
+        assert_eq!(
+            sustained(p, ty.ammo <= 0),
+            matches!(name, "DISK" | "JUMPJET" | "SCHP"),
+            "{name}"
+        );
+        assert!(!sustained(p, false));
+    }
+}
+
 /// Evaluate escape before assigning interceptors. Holding a post on the
 /// edge of a moving screen otherwise lets retaliation drag a flier into it.
 pub(super) fn evade(
@@ -53,7 +220,7 @@ pub(super) fn evade(
             u.airborne
                 && !u.docked
                 && profiles.get(u.type_id).is_some_and(|p| {
-                    !p.airport_bound && (p.drains_buildings || (p.hits_air() && p.hits_ships))
+                    !p.airport_bound && (p.mobile_gunship() || p.drains_buildings || (p.hits_air() && p.hits_ships))
                 })
         })
         .collect();
@@ -77,7 +244,7 @@ pub(super) fn evade(
             continue;
         }
         let incoming: i64 = close.iter().map(|(_, gun)| gun.rate_vs(p)).sum();
-        let winning = close.iter().any(|&(e, gun)| {
+        let winning = unit.hp > p.hp*2/5 && close.iter().any(|&(e, gun)| {
             if e.invulnerable
                 || e.kind.building()
                 || p.rate_vs(gun) <= 0
@@ -89,6 +256,7 @@ pub(super) fn evade(
                 .iter()
                 .filter_map(|u| {
                     let attacker = profiles.get(u.type_id)?;
+                    if orders.held(u.id) || u.hp <= attacker.hp*2/5 {return None;}
                     (distance_sq(u.cell, e.cell) <= attacker.ground_range.pow(2))
                         .then(|| attacker.rate_vs(gun))
                 })
@@ -246,5 +414,67 @@ fn a_losing_flier_escapes_mobile_fire_before_accepting_an_intercept() {
             danger,
             "{name}"
         );
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn the_rear_rank_attacks_while_the_wounded_front_rank_leaves() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    for name in ["DISK", "JUMPJET", "SCHP"] {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let profiles = Profiles::new(sim.interner(), rules);
+        let ty = sim.interner().get(name).unwrap();
+        let p = profiles.get(ty).unwrap();
+        let gun = sim.spawn_object("HTK", "Americans", 48, 48, 0, rules).unwrap();
+        let mut own = Vec::new();
+        for i in 0..10 {
+            let (x, y) = if i == 0 {
+                (43, 48)
+            } else {
+                (40 - (i - 1) / 3, 47 + (i - 1) % 3)
+            };
+            let id = sim.spawn_object(name, "Russians", x, y, 0, rules).unwrap();
+            own.push(Own {
+                kind: Kind::Air,
+                type_id: ty,
+                airborne: true,
+                hp: if i == 0 { p.hp / 4 } else { p.hp },
+                ..engineer_at(id, (x, y))
+            });
+        }
+        let front = own[0].id;
+        let mut view = huts_view(120, own, vec![]);
+        view.owner = sim.interner().get("Russians").unwrap();
+        view.seen.push(Seen {
+            id: gun,
+            type_id: sim.interner().get("HTK").unwrap(),
+            kind: Kind::Vehicle,
+            owner: sim.interner().get("Americans").unwrap(),
+            hp: 180,
+            cell: (48, 48),
+            cargo: vec![],
+            invulnerable: false,
+            on_bridge: false,
+        });
+        let mut orders = Orders::new(view.owner, 120, 120);
+        let mut state = ArmyState::default();
+        relieve(&sim, rules, &view, &profiles, &mut state, &mut orders);
+        evade(&sim, &view, &profiles, &mut state, &mut orders);
+        let orders = orders.into_groups();
+        assert!(
+            orders
+                .iter()
+                .flatten()
+                .any(|o| matches!(o.payload,Command::Move {entity_id,..} if entity_id==front)),
+            "{name} front"
+        );
+        assert!(orders.iter().flatten().filter(|o|matches!(o.payload,Command::Attack{attacker_id,target_id} if attacker_id!=front && target_id==gun)).count()>=6,"{name} rear");
     }
 }

@@ -1456,6 +1456,7 @@ pub(crate) fn think_keeping(
         BTreeSet::new()
     };
     if tuning.next_gen {
+        air_screen::relieve(sim, rules, view, profiles, state, orders);
         air_screen::evade(sim, view, profiles, state, orders);
     }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
@@ -1514,6 +1515,9 @@ pub(crate) fn think_keeping(
     }
     // Land units on the ground, fliers that stay with the army, aircraft
     // that strike from airfields, ships, and transports.
+    if tuning.next_gen && !tuning.turtle {
+        strikes::torpedoes(sim, rules, view, profiles, state, orders);
+    }
     let shuttle = state.tech_ride.map(|r| r.carrier);
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
@@ -1531,6 +1535,7 @@ pub(crate) fn think_keeping(
             Kind::Infantry | Kind::Vehicle if shuttle != Some(unit.id) => walkers.push(unit),
             Kind::Air if airport_bound(profiles, unit) => strike.push(unit),
             Kind::Air => fliers.push(unit),
+            Kind::Naval if tuning.next_gen && strikes::evading(state, unit, view.frame) => orders.hold(unit.id),
             Kind::Naval => naval.push(unit),
             _ => {}
         }
@@ -1546,6 +1551,7 @@ pub(crate) fn think_keeping(
                 orders.hold(ship.id);
             }
         }
+        escorts::screen(sim, rules, view, profiles, state, orders, &naval);
         air_screen::cover(sim, rules, view, profiles, state, orders, &fliers);
         sonar::direct(sim, rules, view, profiles, state, orders, &mut naval);
         contacts::engage(sim, rules, view, profiles, state, orders, &naval);

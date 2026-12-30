@@ -120,7 +120,7 @@ impl<'a> Orders<'a> {
                 .is_some_and(|avoid| avoid.unit_attacking_passive_structure(unit.id))
     }
 
-    fn issue(
+    pub(super) fn issue(
         &mut self,
         state: &mut ArmyState,
         units: &[&Own],

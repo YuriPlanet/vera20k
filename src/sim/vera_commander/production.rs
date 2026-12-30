@@ -1738,6 +1738,103 @@ pub(crate) fn plan_with_roster(
                 break;
             }
         }
+        // A mixed sea can have vulnerable surface ships even when the
+        // first threat in the list is a long-range submarine. Count only
+        // targets this weapon can actually engage, in this yard's sea.
+        for &yard in &yards {
+            let here = |cell| same_sea(sim, yard, cell);
+            let defenders = || view.army().filter(|u| u.kind == Kind::Naval && here(u.cell));
+            let ranged = defenders()
+                .filter(|u| {
+                    !u.docked
+                        && profiles.get(u.type_id).is_some_and(|p| {
+                            specialist(p) && p.hits_ships && p.ground_range > 2 && u.hp > p.hp / 3
+                        })
+                })
+                .count();
+            if ranged < 2 {
+                continue;
+            }
+            let enemies: Vec<_> = view
+                .contacts()
+                .filter(|e| e.kind == Kind::Naval && !e.invulnerable && e.hp > 0 && here(e.cell))
+                .filter_map(|e| Some((e, profiles.get(e.type_id)?)))
+                .collect();
+            let launchers = enemies
+                .iter()
+                .filter(|(_, p)| p.underwater && p.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE)
+                .count();
+            let active = defenders()
+                .filter(|u| {
+                    sim.entities()
+                        .get(u.id)
+                        .is_some_and(|s| s.parasite().class().is_some())
+                })
+                .count();
+            if active >= contact_slots(ranged, enemies.len(), launchers) {
+                continue;
+            }
+            let grabber = |id| {
+                sim.interner().object_type(id, rules).is_some_and(|ty| {
+                    ty.primary()
+                        .and_then(|name| rules.weapon(name))
+                        .filter(|w| !w.never_use)
+                        .and_then(|w| rules.weapon_warhead(w))
+                        .is_some_and(|wh| wh.parasite)
+                })
+            };
+            let pending: usize = sim
+                .production()
+                .factories()
+                .holders_insertion_ordered()
+                .filter(|(_, f)| f.owner() == owner)
+                .map(|(_, f)| {
+                    usize::from(f.object().is_some_and(|o| grabber(o.type_id)))
+                        + f.queue().iter().filter(|o| grabber(o.type_id)).count()
+                })
+                .sum();
+            let choice = profiles
+                .production_candidates(UnitChoiceKind::NavalUnit)
+                .iter()
+                .filter_map(|&(_, id, _)| {
+                    let p = profiles.get(id)?;
+                    if !specialist(p) || !grabber(id) {
+                        return None;
+                    }
+                    let ty = sim.interner().object_type(id, rules)?;
+                    let cost = cost_of(sim.interner(), sim.houses(), owner, ty, rules);
+                    if cost > money.saturating_sub(situation.building_reserve) || !can_build_obj(ty) {
+                        return None;
+                    }
+                    let victims = enemies
+                        .iter()
+                        .filter(|(e, q)| {
+                            !q.organic
+                                && hunter(p, q)
+                                && !(q.underwater && q.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE)
+                                && !crate::sim::commander_bridge::strike_sheltered(sim, rules, e.id)
+                                && sim
+                                    .entities()
+                                    .get(e.id)
+                                    .is_some_and(|s| s.parasite().eater().is_none())
+                        })
+                        .count();
+                    if active + pending >= contact_slots(ranged, victims, launchers) {
+                        return None;
+                    }
+                    let index =
+                        rules.type_array_index(crate::rules::object_type::ObjectCategory::Vehicle, &ty.id)?;
+                    Some((std::cmp::Reverse(victims), cost, index))
+                })
+                .min();
+            if let Some((_, _, index)) = choice {
+                plan.naval.retain(|&id| id != index);
+                plan.naval.insert(0, index);
+                plan.lead[1] = 1;
+                plan.near[1] = 0;
+                break;
+            }
+        }
         // A normal ship order should not starve the first rescuer.
         // Active bombardment keeps priority until a ship is actually caught.
         if !yards.is_empty() && !land_raid(view, profiles) {
@@ -2069,4 +2166,20 @@ fn escort_demand_grows_with_both_the_raid_and_our_bombardment_fleet() {
 pub(super) fn ranged_counter(gun: &Profile, target: &Profile) -> bool {
     target.underwater && target.ground_range >= crate::sim::ai_tower_caps::SIEGE_RANGE
         && gun.hits_submerged && gun.ground_range > 2 && super::army::counterbattery::specialist(gun)
+}
+
+// A close specialist pins one hull at a time. Keep a ranged core even
+// with many possible victims, especially against submerged launchers.
+fn contact_slots(ranged: usize, victims: usize, launchers: usize) -> usize {
+    (ranged.saturating_sub(launchers.min(4)) / 2).min(victims).min(6)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn match_the_contact_screen_to_the_local_fleet() {
+    assert_eq!(contact_slots(6, 0, 5), 0);
+    assert_eq!(contact_slots(1, 5, 0), 0);
+    assert_eq!(contact_slots(2, 1, 0), 1);
+    assert_eq!(contact_slots(6, 5, 2), 2);
+    assert_eq!(contact_slots(20, 1, 0), 1);
 }
