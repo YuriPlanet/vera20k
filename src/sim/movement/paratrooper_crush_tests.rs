@@ -495,8 +495,9 @@ fn a_falling_soldier_stays_in_the_way_however_often_he_is_asked() {
         sim.scatter(man, None, flags, &rules, None, effects)
             .unwrap();
         assert_ne!(sim.scenario_rng.logical_state(), before, "asked {asked}");
+        let blocks_landing = sim.substrate.entities.flight_attitude(man).blocks_landing();
         let soldier = sim.substrate.entities.get(man).unwrap();
-        assert_eq!(super::motion_query::is_moving(soldier), Some(false));
+        assert_eq!(super::motion_query::is_moving(soldier, blocks_landing), Some(false));
         frame(&mut sim, &rules);
     }
     panic!("the soldier never lands");
