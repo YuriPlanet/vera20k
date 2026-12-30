@@ -2191,7 +2191,8 @@ impl Simulation {
                 self.receive_ext_module_message(owner, *source, data)
             }
             // The picks of a player still choosing in the loadout phase: the
-            // draft so far (0x39), and the ones they continue with (0x38).
+            // draft so far (0x39), and the ones they continue with (0x38). A
+            // draft that changes nothing says only that they still choose.
             Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
@@ -2204,6 +2205,10 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                if !continues && picks == base {
+                    self.session.dropship_loadouts_mut().still_choosing(owner);
+                    return Ok(());
+                }
                 self.change_dropship_slots(owner, base, picks, rules);
                 if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
                     self.session
