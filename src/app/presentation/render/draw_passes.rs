@@ -2002,6 +2002,9 @@ fn fogged_sources(
         .building_zshape()
         .map_or(batch.default_zshape_bind_group(), |z| &z.bind_group);
     let pages = runs.iter().filter_map(|run| match run.target {
+        ObjectTexture::UnitAtlasPage(page) => {
+            presentation.atlases().unit_atlas()?.pages().get(page)
+        }
         ObjectTexture::ShpPage(page) | ObjectTexture::SpriteAtlasEdit(page, _) => {
             presentation.atlases().sprite_atlas()?.pages().get(page)
         }
