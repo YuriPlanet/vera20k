@@ -134,7 +134,8 @@ pub(super) fn carried_shadow_pose(
         let mut neighbor = cell.coord;
         let axis = usize::from(cell.flags & BRIDGE_FLAG_DIRECTION_ZERO != 0);
         neighbor[axis] = neighbor[axis].wrapping_sub(1);
-        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0 {
+        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0
+        {
             // The span raises the landing point by four projected levels.
             shadow.anchor[1] -= 60.0;
         }

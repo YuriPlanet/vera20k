@@ -332,8 +332,7 @@ fn phobos_extra_shadow_only_art_key_keeps_simulation_config_hash() {
 #[test]
 fn phobos_anim_appearance_keys_stay_out_of_the_simulation_config_hash() {
     let hash = |art_extra: &str, audio: &str| {
-        let art_ini =
-            IniFile::from_str(&format!("[FIRE]\nStart=0\nRate=1\nEnd=10\n{art_extra}"));
+        let art_ini = IniFile::from_str(&format!("[FIRE]\nStart=0\nRate=1\nEnd=10\n{art_extra}"));
         let mut rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(
             &IniFile::from_str(&format!(
                 "[General]\nPhobos=yes\n\
@@ -412,4 +411,38 @@ fn phobos_anim_damage_and_attach_fields_enter_the_config_hash() {
     ] {
         assert_ne!(base, hash(art, ""), "{art}");
     }
+}
+
+#[test]
+fn kratos_attach_effect_standalone_fields_enter_the_config_hash() {
+    let hash = |warhead_extra: &str, object_extra: &str, weapon_extra: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nKratos=yes\n\
+             [VehicleTypes]\n0=TANK\n\
+             [TANK]\nStrength=300\nPrimary=GUN\n{object_extra}\
+             [WeaponTypes]\n0=GUN\n\
+             [GUN]\nDamage=10\nRange=5\nROF=20\nWarhead=HE\n{weapon_extra}\
+             [Warheads]\n0=HE\n\
+             [HE]\nVerses=100%\n{warhead_extra}"
+        ));
+        let mut rules = RuleSet::from_ini(&ini).unwrap();
+        rules.source_ini_hash = 0;
+        rules.simulation_config_hash()
+    };
+    let base = hash("", "", "");
+    assert_ne!(
+        base,
+        hash("IgnoreStandShareDamage=yes\n", "", ""),
+        "a warhead key that affects Stand damage sharing enters the digest"
+    );
+    assert_ne!(
+        base,
+        hash("", "StandTrainCabinLength=1024\n", ""),
+        "a type key that affects train Stand spacing enters the digest"
+    );
+    assert_ne!(
+        base,
+        hash("", "", "AttachFire.CheckRange=yes\n"),
+        "a weapon AttachFire key enters the digest"
+    );
 }

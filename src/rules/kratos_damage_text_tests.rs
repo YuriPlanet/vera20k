@@ -1,9 +1,7 @@
 //! Kratos DamageText rule reader tests (`Ext/TechnoType/DamageTextData.h`,
 //! `Ext/Common/PrintTextData.h`).
 
-use super::kratos_damage_text::{
-    KratosDamageTextGlobals, PrintTextData, ShpDrawStyle, is_loadable_shp,
-};
+use super::kratos_damage_text::{KratosDamageTextGlobals, ShpDrawStyle, is_loadable_shp};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 

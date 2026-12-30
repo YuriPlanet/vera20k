@@ -543,6 +543,10 @@ pub struct WarheadType {
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
     /// Read in every build; applied only while the Phobos switch is on.
     pub phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules,
+    /// Kratos `AttachEffectTypes`/`AttachEffectChances`/`AttachToSource`/
+    /// `GetEffectTypes`/`GetEffectChances`/`AttachFullAirspace` and the
+    /// warhead attachment flags (`WarheadTypeExt::TypeData`).
+    pub kratos_attach_effect: crate::rules::kratos_attach_effect::KratosAeWarhead,
     /// Kratos `DamageText.*` resolved against the global `[AudioVisual]`
     /// settings and this warhead's `InfDeath=` group.
     pub kratos_damage_text: crate::rules::kratos_damage_text::DamageTextData,
@@ -1129,6 +1133,12 @@ impl WarheadType {
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
             attach_effect: WarheadAttachEffectRules::from_section(section),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                crate::rules::kratos_attach_effect::KratosAeWarhead::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeWarhead::default(),
+                )
+            }),
             affects_ground: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("AffectsGround", true)
             }),

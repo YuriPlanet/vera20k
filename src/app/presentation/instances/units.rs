@@ -923,7 +923,8 @@ pub(crate) fn unit_visitor<'a>(
     let admission =
         super::helpers::tactical_admission(platform, renderer, screen, match_state, settings);
     let (corner, size) = admission.corner_and_size();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
+    let local_owner =
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner.as_deref().and_then(|o| sim.interner().get(o));
     let ignore_visibility = match_state.sandbox_full_visibility();
     let smooth_lighting = renderer.smooth_lightmap.is_enabled();
@@ -934,7 +935,8 @@ pub(crate) fn unit_visitor<'a>(
     // VERA-only: HD art's pictures of voxel units, when the pack has any.
     let hd_voxels = match_state
         .match_presentation
-        .atlases().sprite_atlas()
+        .atlases()
+        .sprite_atlas()
         .and_then(|sprites| sprites.hd_voxels());
     let terrain = sim.resolved_terrain();
     // The draw's own query of the live map: lighting and Hover's Is_Powered
@@ -1240,6 +1242,7 @@ pub(crate) fn unit_visitor<'a>(
                         + ion_lift
                         - drop
                 });
+
                 let [center_x, center_y] = match carried {
                     Some(carried) => carried_body_point(carried.point, entity),
                     None => [sx, sy],
@@ -1498,6 +1501,13 @@ pub(crate) fn unit_visitor<'a>(
                         sim,
                         sim.session().binary_frame(),
                     );
+                let body_light = crate::app::presentation::lighting::apply_paintball_light(
+                    entity,
+                    sim,
+                    &runtime.resources.rules,
+                    Some(match_state.match_presentation.effective_house_color_map()),
+                    body_light,
+                );
                 // OREGATH is drawn before the harvester's body and shadow,
                 // with hardcoded opaque Z-read-only flags so the harvester
                 // hull paints over overlapping gathering pixels.
@@ -2030,7 +2040,8 @@ pub(crate) fn unit_visitor<'a>(
                     if let Some(sample) = drawn.sample {
                         match_state
                             .match_presentation
-                            .effects().unit_motion()
+                            .effects()
+                            .unit_motion()
                             .drawn(entity.stable_id(), sample);
                     }
                     // Opt-in app measurement of an actually admitted draw-plan object.
@@ -2054,11 +2065,7 @@ pub(crate) fn unit_visitor<'a>(
                                 entity,
                                 sim,
                                 rules,
-                                || {
-                                    match_state
-                                        .match_presentation
-                                        .surface_palette()
-                                },
+                                || match_state.match_presentation.surface_palette(),
                                 surface_view,
                             );
                     }
@@ -2602,14 +2609,16 @@ fn ground_pose_with_angles(
     // used this transition to swap the whole hull onto a live VXL pose page,
     // and that swap made a Drive hull jump entering/leaving a ramp in play.
     // Leave Tunnel's dig tilt and rocking's tilt on the live pose path.
-    (tunnel_tilt.is_some() || crate::map::voxel_pose::voxel_tilt_applies(angles))
-    .then_some(crate::render::vxl_raster::GroundPose {
-        angles,
-        tunnel_tilt,
-        body_facing: crate::render::vxl_raster::voxel_facing_step_u16(entity.primary_facing) * 8,
-        slope_blend: slope_blend_for_render_state(slope),
-        turret_offset: [0; 3],
-    })
+    (tunnel_tilt.is_some() || crate::map::voxel_pose::voxel_tilt_applies(angles)).then_some(
+        crate::render::vxl_raster::GroundPose {
+            angles,
+            tunnel_tilt,
+            body_facing: crate::render::vxl_raster::voxel_facing_step_u16(entity.primary_facing)
+                * 8,
+            slope_blend: slope_blend_for_render_state(slope),
+            turret_offset: [0; 3],
+        },
+    )
 }
 
 /// The Rocket Draw_Matrix key bits of this rocket's pitch (`0x00663470`),
@@ -2743,7 +2752,8 @@ fn emit_pose_sprite(
 
 fn atlas_pool_bytes(presentation: &MatchPresentationState, key: &UnitSpriteKey) -> u32 {
     presentation
-        .atlases().unit_atlas()
+        .atlases()
+        .unit_atlas()
         .and_then(|atlas| atlas.pool_bytes(key))
         .unwrap_or(0)
 }
