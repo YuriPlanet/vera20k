@@ -573,6 +573,125 @@ pub(crate) fn invasion(sim: &Simulation, e: &Seen, p: &Profile) -> bool {
         && sim.entities().get(e.id).is_some_and(|u| u.passenger_role().passenger_count() > 0)
 }
 
+// A transport can be a live raider even if it did not qualify for
+// advance warning. Similarly, a launcher may only hurt land targets.
+fn defended_site<'a>(sim: &Simulation, view: &'a View, enemy: &Seen, gun: &Profile) -> Option<&'a Own> {
+    if enemy.invulnerable || enemy.hp <= 0 || (!gun.flies && enemy.kind != Kind::Naval) {
+        return None;
+    }
+    let victim = sim.entities().attack_target_of(enemy.id)?.object_id()?;
+    let site = view.unit(victim)?;
+    let reach = gun.ground_range.clamp(1, 64) + 4;
+    if site.invulnerable || distance_sq(site.cell, enemy.cell) > reach * reach {
+        return None;
+    }
+    // A coastal battery also covers troops on its shore. Launchers
+    // often target the garrison rather than the building behind it.
+    let shore = !gun.flies && !matches!(site.kind, Kind::Air | Kind::Naval)
+        && view.own.iter().any(|b| b.kind.building() && distance_sq(b.cell, site.cell) <= 20 * 20);
+    (site.kind.building() || shore).then_some(site)
+}
+
+fn approaching_post(sim: &Simulation, state: &ArmyState, u: &Own) -> Option<(u16, u16)> {
+    let order = state.orders.get(&u.id)?;
+    if order.kind != MOVE || u.mission != Some(MissionType::Move) {
+        return None;
+    }
+    let crate::sim::components::NavTargetRef::Cell { rx, ry } =
+        sim.entities().get(u.id)?.navigation.nav_com()? else { return None };
+    ((rx, ry) == decode_cell_key(order.target)).then_some((rx, ry))
+}
+
+/// Send a small local reserve to a reachable firing position. Keep the
+/// approach through subsequent decisions, including when a rally or a
+/// withdrawal from the launcher's map range would otherwise take over.
+pub(super) fn defend_sites(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
+    state: &mut ArmyState, orders: &mut Orders<'_>, assigned: &mut BTreeSet<u64>,
+    air: bool,
+) {
+    let mut raids: Vec<_> = view.contacts().filter_map(|e| {
+        let gun = profiles.get(e.type_id)?;
+        if gun.flies != air { return None; }
+        let victim = defended_site(sim, view, e, gun);
+        // A launcher can lose its target between salvos. Let guns already
+        // moving to a firing position finish, without drafting another wave.
+        let site = victim.or_else(|| {
+            if air || urgency(e, view, profiles) == 0 { return None; }
+            view.own.iter().filter(|u| u.kind.building() && !u.invulnerable)
+                .min_by_key(|u| (distance_sq(u.cell, e.cell), u.id))
+        })?;
+        let asset = profiles.get(site.type_id)?;
+        if gun.rate_vs(asset) <= 0 || sim.interner().object_type(e.type_id, rules)
+            .is_none_or(|ty| ty.spawned || ty.missile_spawn)
+            || (gun.underwater && sim.entities().get(e.id)?.cloak().is_some_and(|c| c.state() != 0))
+        { return None; }
+        Some((site, e, gun, asset.building_worth, victim.is_some()))
+    }).collect();
+    // A launcher can keep firing from outside the local guard radius.
+    // Give it first choice of the few guns that can reach the coast.
+    raids.sort_by_key(|&(site, e, gun, worth, active)| (
+        !active,
+        gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE,
+        std::cmp::Reverse(worth), site.hp, e.id,
+    ));
+    let mut posts = BTreeSet::new();
+    for (site, e, gun, _, active) in raids {
+        let mut reserves: Vec<_> = view.army().filter_map(|u| {
+            if !matches!(u.kind, Kind::Vehicle | Kind::Infantry)
+                || u.docked || u.deploy_transitioning || orders.held(u.id) || assigned.contains(&u.id)
+                || distance_sq(u.cell, site.cell) > 36 * 36 || state.wave.contains(&u.id)
+                || insertion::reserved(state, u.id) || state.tech_ride.is_some_and(|r| r.carrier == u.id)
+                || state.trips.iter().any(|r| r.transport == u.id)
+            { return None; }
+            let p = fighting_profile(profiles, u)?;
+            if p.flies || p.repairs() || (u.passengers > 0 && !p.gunner)
+                || (air && !p.hits_air()) || (!air && !p.hits_ships) { return None; }
+            let w = strikes::selected_weapon(sim, rules, u, e)?;
+            if w.never_use || w.damage <= 0 || w.range_leptons < 256
+                || rules.weapon_projectile(w).is_none_or(|r| if air { !r.aa } else { !r.ag })
+                || rules.weapon_warhead(w).is_none_or(|wh| wh.verses_f64[gun.armor] <= 0.0)
+            { return None; }
+            let range = (w.range_leptons / 256).min(24);
+            let d = distance_sq(u.cell, e.cell);
+            let near = |cell| distance_sq(cell, e.cell) <= range * range;
+            if !air && gun.ground_range < crate::sim::ai_tower_caps::SIEGE_RANGE
+                && d > (range + 14).pow(2) { return None; }
+            let attacking = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id()) == Some(e.id);
+            let going = approaching_post(sim, state, u).filter(|&at| near(at));
+            let escaped = !air && u.kind == Kind::Vehicle && d <= (range + 6).pow(2)
+                && evacuation::recent_escape(state.orders.get(&u.id), view.frame);
+            if !attacking && going.is_none() && !escaped
+                && (!active || !matches!(u.mission, None | Some(MissionType::Guard | MissionType::AreaGuard)))
+            { return None; }
+            let priority = (!attacking, going.is_none(), (isqrt(d) - range).max(0), u.id);
+            Some((priority, u, range, going, near(u.cell)))
+        }).collect();
+        reserves.sort_by_key(|r| r.0);
+        let mut sent = 0;
+        for (_, u, range, going, in_range) in reserves {
+            if in_range {
+                orders.attack(state, &[u], e);
+            } else if let Some(at) = going {
+                posts.insert(at);
+            } else if sent < 3 && !u.deployed && let Some(reach) = reach_of(sim, profiles, u)
+                && let Some(at) = strikes::firing_water(u.cell, e.cell, range, |at|
+                    !posts.contains(&at) && distance_sq(u.cell, at) <= 32 * 32
+                    && reaches(sim, reach, at, 0)
+                    && !orders.blocks_ground_cell(at, u.kind == Kind::Infantry)
+                    && sim.resolved_terrain().is_some_and(|m| m.cell(at.0, at.1)
+                        .is_some_and(|c| c.land_type != crate::rules::terrain_rules::LandType::Water.as_index())))
+            {
+                orders.move_to_exact(state, u, at);
+                posts.insert(at);
+            } else { continue; }
+            sent += 1;
+            orders.hold(u.id);
+            assigned.insert(u.id);
+        }
+    }
+}
+
 pub(super) fn coastal_support(
     sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles,
     state: &mut ArmyState, orders: &mut Orders<'_>, naval: &[&Own], ground: &[&Own],
@@ -630,6 +749,10 @@ pub(super) fn coastal_support(
             if d <= range * range {
                 orders.attack(state, &[u], e);
             } else if posts.len() < 3 && !u.deployed && !state.wave.contains(&u.id)
+                // Do not walk into a longer-ranged gun for an incidental shot.
+                && (p.underwater || p.ground_range < range
+                    || fighting_profile(profiles, u).is_some_and(|g| p.rate_vs(g) == 0)
+                    || defended_site(sim, view, e, p).is_some())
                 && d <= (range + 14).pow(2) && let Some(reach) = reach_of(sim, profiles, u)
                 && let Some(at) = strikes::firing_water(u.cell, e.cell, range, |at|
                     !posts.contains(&at) && distance_sq(u.cell, at) <= 14 * 14
@@ -678,4 +801,65 @@ fn shore_guns_can_engage_an_exposed_launcher_but_not_a_hidden_one() {
     assert_eq!(order(&sim, &Own { cell: (38,46), ..tank.clone() }).unwrap().0, MOVE);
     sim.entities_mut_for_test().install_cloak_state(sub, 1, true);
     assert_eq!(order(&sim, &tank), None);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn local_reserves_cover_a_site_under_air_or_naval_fire() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::combat::TargetKind;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    for (raider, guard, air, x) in [
+        ("SHAD", "HTK", true, 46),
+        ("SHAD", "HTNK", true, 46),
+        ("DRED", "SREF", false, 52),
+        ("DRED", "HTNK", false, 63),
+    ] {
+        let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        crate::sim::arena_fixture::flood(&mut sim, rules, 96,
+            (48..76).flat_map(|x| (25..70).map(move |y| (x,y))));
+        let id = sim.spawn_object(guard, "Russians", 24, 46, 0, rules).unwrap();
+        let enemy = sim.spawn_object(raider, "Americans", x, 46, 0, rules).unwrap();
+        let ps = Profiles::new(sim.interner(), rules);
+        let key = |name: &str| sim.interner().get(name).unwrap();
+        let unit = Own { type_id: key(guard), kind: Kind::Vehicle,
+            mission: Some(MissionType::AreaGuard), ..engineer_at(id, (24,46)) };
+        let site = Own { type_id: key("NAMISL"), kind: Kind::Building,
+            ..engineer_at(99999, (42,46)) };
+        let mut v = huts_view(1000, vec![unit, site], vec![]);
+        v.owner = key("Russians");
+        v.seen.push(Seen { id: enemy, type_id: key(raider),
+            kind: if air { Kind::Air } else { Kind::Naval },
+            owner: key("Americans"), hp: 180, cell: (x,46), cargo: vec![],
+            invulnerable: false, on_bridge: false });
+        let check = |sim: &Simulation, held| {
+            let mut state = ArmyState::default();
+            let mut orders = Orders::new(v.owner, 0, v.frame);
+            if held { orders.hold(id); }
+            defend_sites(sim, rules, &v, &ps, &mut state, &mut orders, &mut BTreeSet::new(), air);
+            state.orders.get(&id).map(|o| (o.kind, decode_cell_key(o.target)))
+        };
+        assert_eq!(check(&sim, false), None);
+        sim.entities_mut_for_test().attack_target_mut_for_test(enemy).unwrap()
+            .set_for_test(Some(TargetKind::Entity(99999)));
+        if air {
+            // The engine picks the ground gun until the helicopter lifts off.
+            assert_eq!(check(&sim, false), None);
+            sim.entities_mut_for_test().get_mut(enemy).unwrap().position.put_z(600);
+        }
+        assert_eq!(check(&sim, true), None);
+        let result = check(&sim, false);
+        if guard == "HTNK" {
+            assert_eq!(result, None);
+        } else {
+            let (kind, at) = result.unwrap_or_else(|| panic!("{guard} did not respond to {raider}"));
+            assert_eq!(kind, MOVE);
+            assert!(at.0 < 48);
+            assert!(distance_sq(at, (x,46)) <= ps.get(v.own[0].type_id).map(|p|
+                if air { p.air_range } else { p.ground_range }).unwrap().pow(2));
+        }
+    }
 }

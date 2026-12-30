@@ -10,6 +10,12 @@ mod fallout;
 use fallout::Field;
 
 const EVACUATE: u8 = 36;
+
+/// The emergency pass still has the last word if the impact is pending.
+pub(super) fn recent_escape(order: Option<&LastOrder>, frame: u32) -> bool {
+    order.is_some_and(|o| o.kind == EVACUATE && frame.saturating_sub(o.frame) <= 90)
+}
+
 /// Room for the largest foundations, measured from their own cell.
 const MOST_FOUNDATION: i32 = 12;
 type Cell = (u16, u16);
