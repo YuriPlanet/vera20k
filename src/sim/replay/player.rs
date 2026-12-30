@@ -1008,6 +1008,8 @@ pub struct ReplayVerification {
 #[derive(Clone)]
 pub struct ReplayNetworkBoundary {
     pub checksum: crate::sim::command_queue::FrameChecksumState,
+    /// Whether the match dispatched its commands on every frame. A LAN match
+    /// did on its send frames only, which its session's timing tells.
     pub every_frame_network: bool,
 }
 
@@ -1015,16 +1017,29 @@ impl crate::sim::world::NetworkCommandBoundary for ReplayNetworkBoundary {
     fn exchange_commands(
         &mut self,
         context: crate::sim::world::NetworkQueueContext,
-        _queues: &mut crate::sim::world::NetworkCommandQueues<'_>,
+        queues: &mut crate::sim::world::NetworkCommandQueues<'_>,
     ) -> std::result::Result<
         Option<crate::sim::world::NetworkQueuePass>,
         crate::sim::world::NetworkCommandError,
     > {
-        Ok(self.every_frame_network.then_some(if context.frame == 0 {
-            crate::sim::world::NetworkQueuePass::SkipDispatch
+        // The recorded commands name their own frames. But VERA AI and the
+        // modules give their orders with the dispatch, so playback leaves out
+        // the frames the match left out. The recorded TIMING events move them
+        // as they did then.
+        let send_rate = if self.every_frame_network {
+            1
+        } else if let Some(timing) = queues.timing() {
+            u32::from(timing.frame_send_rate().get())
         } else {
-            crate::sim::world::NetworkQueuePass::Dispatch
-        }))
+            return Ok(None);
+        };
+        Ok(Some(
+            if context.frame != 0 && context.frame.is_multiple_of(send_rate) {
+                crate::sim::world::NetworkQueuePass::Dispatch
+            } else {
+                crate::sim::world::NetworkQueuePass::SkipDispatch
+            },
+        ))
     }
 
     fn record_frame_checksum(&mut self, frame: u32, checksum: u32) {

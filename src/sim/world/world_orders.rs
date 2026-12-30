@@ -2419,6 +2419,11 @@ pub(super) fn assign_control_group(
     }
     let selected = selected.iter().copied().collect();
     let control = control_projection(session, houses);
+    // VERA network adaptation: the key's store is local to one client, so
+    // a network game keeps it in the local player's slot, off +214, without
+    // waking sleeping/steady/quiet entities or polluting touch logs on one peer.
+    // So does a House the computer plays: its teams leave out what +214 groups.
+    let lockstep = session.execution_topology().is_lockstep();
     let changes: Vec<_> = entities
         .iter_sorted()
         .filter_map(|(id, entity)| {
@@ -2426,14 +2431,14 @@ pub(super) fn assign_control_group(
             let next = crate::sim::world::Simulation::assigned_control_group(
                 &control, entity, current, group, &selected,
             );
-            (next != current).then_some((id, next))
+            let local = lockstep
+                || houses
+                    .get(&entity.owner())
+                    .is_some_and(|house| house.stand_in().is_some());
+            (next != current).then_some((id, next, local))
         })
         .collect();
-    // VERA network adaptation: the key's store is local to one client, so
-    // a network game keeps it in the local player's slot, off +214, without
-    // waking sleeping/steady/quiet entities or polluting touch logs on one peer.
-    let local = session.execution_topology().is_lockstep();
-    for (id, group) in changes {
+    for (id, group, local) in changes {
         if local {
             entities.assign_local_control_group_without_waking(id, group);
         } else {

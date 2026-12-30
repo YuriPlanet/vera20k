@@ -620,8 +620,9 @@ fn initialize_house_base_from_build_const(
         .expect("retained owner")
         .set_base_center(cell);
     // 0x0050C2F0: Trigger 30 requests Paranoid for the computer before
-    // re-reading the base plan, independently of [AI] Paranoid.
-    if session.rule_policy().permits_paranoid_reactions() && !houses[&owner].is_human() {
+    // re-reading the base plan, independently of [AI] Paranoid. VERA: not for
+    // a player's House the computer plays in their place.
+    if session.rule_policy().permits_paranoid_reactions() && !houses[&owner].is_player_seat() {
         computer_paranoid(
             playfield_bounds,
             playfield_size_height,

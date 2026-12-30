@@ -12,15 +12,17 @@ of your own you can hand your base over and take it back whenever you like.
 
 ## When a player leaves
 
-With **Computer Takeover** on, a player who leaves, surrenders or loses their
-connection for good leaves their base to the computer, as long as somebody on their
-team still plays. VERA AI plays it on, at a player's own prices, with everything that
-stands there: it finishes the base, builds an army and fights for the team. A line
-tells everyone, and the base shows as **Computer** from then on.
+With **Computer Takeover** on, a player who leaves or loses their connection for good
+leaves their base to the computer, as long as somebody on their team still plays. VERA
+AI plays it on with everything that stands there: it finishes and repairs the base,
+builds an army and fights for the team. It pays a player's own prices and goes without
+the extra ore it gets as an opponent. A line tells everyone, and the base shows as
+**Computer** from then on.
 
-Without a teammate who still plays, the base goes as it always did. The computer also
-lets go of a base once nobody of that team is in the match any more, not even
-watching.
+A player who gives up but stays to watch still loses their base, and without a teammate
+who still plays, a leaver's base goes as it always did. A base the computer has taken
+over fights on when the last of that team is beaten and watches. Once nobody of the
+team is in the match any more, not even watching, the computer lets go of it.
 
 It is off by default. The host of a LAN room ticks it on the second page of the room's
 Game Options; rooms don't save it, and every player needs a game that knows the
@@ -33,7 +35,8 @@ save and a replay keep the setting their match started with.
 In a skirmish, open the Diplomacy page (Tab). **Your base is played by** lists you, the
 three original computers and VERA AI. Pick one and close the page, and it plays your
 base on from there. The three original computers play as they do in a slot of their
-own, with their usual price and combat bonuses.
+own, with their usual price and combat bonuses. Once no factory is left they sell
+everything and attack with all they have, as they do there, so hand over a base with one.
 
 You look on meanwhile. You see what your base and units see and can still select them,
 but they take no orders from you, and they leave any path you planned for them. The game
@@ -56,10 +59,12 @@ The original game does the same for a player who leaves a modem game, and VERA f
 order: the House loses its person, gets the highest IQ and the name Computer, its
 unfinished builds are refunded, and it plans a base around its Construction Yard in which
 the buildings that stand count as built. Without a Construction Yard it plays on with what
-it has. Two things differ:
+it has. Three things differ:
 
 - each building fills one entry of the plan, where the original gives every entry of a
   type the same building and so never builds a second one;
+- the computer repairs the buildings it finds, where the original only repairs what it
+  builds or captures;
 - the other computers don't turn on the House's team.
 
 `GameOptions::computer_takeover` holds the match's setting. The desync hash adds it only

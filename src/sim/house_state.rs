@@ -306,6 +306,14 @@ impl HouseStrategyEmergencyState {
         false
     }
 
+    /// VERA: no emergency, hunt or delayed sale any more. What attacked the
+    /// base last stays known ([`HouseState::seat_stand_in`]).
+    const fn stand_down(&mut self) {
+        self.mode = 0;
+        self.all_to_hunt_bias = false;
+        self.ai_fire_sale_delay_timer = None;
+    }
+
     /// Phobos HouseExt `AIFireSaleDelayTimer`, None until first armed.
     pub(crate) const fn ai_fire_sale_delay_timer(&self) -> Option<CdTimer> {
         self.ai_fire_sale_delay_timer
@@ -1768,6 +1776,12 @@ impl HouseState {
         self.harvester_no_ore = false;
     }
 
+    /// The same computer in a slot of its own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forget_stand_in_for_test(&mut self) {
+        self.stand_in = None;
+    }
+
     /// Nothing planned, chosen or switched on: what a House starts with.
     fn reset_computer_choices(&mut self) {
         self.ai_activation = HouseAiActivationLatches::default();
@@ -1775,6 +1789,7 @@ impl HouseState {
         self.ai_unit_choices = Default::default();
         self.base_plan.rebuild([]);
         self.base_plan_center = (0, 0);
+        self.strategy_emergency.stand_down();
     }
 
     /// A person plays this House again, with nothing left of the computer

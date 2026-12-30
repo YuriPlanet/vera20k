@@ -1070,15 +1070,15 @@ fn multiplayer_decision(
     // IsHumanPlayer (+0x1EC) or PlayerControl (+0x1ED), so any non-observer
     // living passive human House (such as sim-bench harnesses) still counts.
     // Seated lobby observers enter MPlayer_Defeated on frame 1; pure AI-only
-    // observer matches are kept running by `only_ai_play` below. A player who
-    // looks on while the computer plays their House still counts.
+    // observer matches are kept running by `only_ai_play` below. VERA: a
+    // player's House the computer plays in their place still counts.
     let living_humans = houses
         .order()
         .iter()
         .filter(|owner| houses.get(owner).is_some_and(|house| !house.is_defeated()))
         .filter(|owner| {
             let house = &houses[owner];
-            house.is_controlled_by_human(session.rule_policy()) || house.player_present()
+            house.is_controlled_by_human(session.rule_policy()) || house.is_player_seat()
         })
         .count();
     let all_allied = alive.iter().all(|left| {
@@ -1102,7 +1102,7 @@ fn multiplayer_decision(
         && (all_allied || alive.len() == 1)
         && houses
             .values()
-            .any(|house| !house.is_defeated() && house.is_human());
+            .any(|house| !house.is_defeated() && house.is_player_seat());
     Some(
         outcome_viewpoints(session, houses)
             .into_iter()

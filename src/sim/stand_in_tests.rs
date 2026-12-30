@@ -24,10 +24,14 @@ fn rules() -> RuleSet {
          AlliedBaseDefenseCounts=3,3,3\nSovietBaseDefenseCounts=0,0,0\nThirdBaseDefenseCounts=0,0,0\n\
          [AI]\nBuildConst=CON\nBuildPower=POW\nBuildRefinery=REF\nBuildBarracks=BAR\nBuildWeapons=WEAP\n\
          BuildRadar=RAD\nBuildTech=TECH\nAlliedBaseDefenses=GUN\n\
+         [MultiplayerDialogSettings]\nAlliesAllowed=yes\n\
          [Countries]\n0=Americans\n[Sides]\nAllied=Americans\n[Americans]\nSide=Allied\n\
-         [VehicleTypes]\n0=HARV\n1=TANK\n[HARV]\nOwner=Americans\nStrength=1\n\
-         [TANK]\nOwner=Americans\nStrength=300\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\n\
+         [VehicleTypes]\n0=HARV\n1=TANK\n2=ARTY\n[HARV]\nOwner=Americans\nStrength=1\n\
+         [TANK]\nOwner=Americans\nStrength=300\nSpeed=6\nSight=5\nSpeedType=Track\nMovementZone=Normal\n\
          Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+         [ARTY]\nOwner=Americans\nStrength=300\nSight=5\nPrimary=SHOT\n\
+         [SHOT]\nDamage=1\nROF=1\nRange=6\nSpeed=100\nProjectile=SHELL\nWarhead=AP\n\
+         [SHELL]\nInviso=yes\nImage=none\n[AP]\nVerses=100%\n\
          [BuildingTypes]\n0=CON\n1=POW\n2=REF\n3=BAR\n4=WEAP\n5=RAD\n6=TECH\n7=GUN\n\
          [CON]\nOwner=Americans\nStrength=500\nConstructionYard=yes\nFactory=BuildingType\nAIBuildThis=yes\nTechLevel=1\n\
          [POW]\nOwner=Americans\nStrength=100\nCost=600\nAIBuildThis=yes\nTechLevel=1\n\
@@ -50,6 +54,9 @@ fn game(rules: &RuleSet, mode: ScenarioGameMode, seat: usize) -> (Simulation, [I
     sim.run_commanders_idle_for_test();
     sim.run_teams_without_scripts_for_test();
     sim.session.set_game_mode(mode);
+    if mode.is_network() {
+        sim.session.install_network_timing(10);
+    }
     crate::sim::arena_fixture::flat_ground(&mut sim, rules);
     sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     let country = sim.interner.intern("Americans");
@@ -100,6 +107,7 @@ fn frame(
             }
             let record = match order {
                 Command::ExitMatch => sim.encode_exit_record(*sender),
+                Command::Destruct => sim.encode_destruct_record(*sender),
                 Command::RemovePlayer { source } => {
                     sim.encode_remove_player_record(*sender, *source)
                 }
@@ -108,6 +116,9 @@ fn frame(
                     controller,
                 } => sim.encode_hand_over_record(*sender, *house_index, *controller),
                 Command::SynchronizedRecord { record } => Some(record.clone()),
+                Command::Move { .. } | Command::Attack { .. } => {
+                    sim.encode_megamission_record(*sender, order)
+                }
                 order => sim.encode_object_action_record(*sender, order),
             };
             CommandEnvelope::synchronized(record.expect("an order the game sends"), tick)
@@ -121,6 +132,11 @@ fn frame(
         &mut FrameEffects::default(),
     )
     .expect("frame")
+}
+
+fn health(sim: &Simulation, id: u64) -> i32 {
+    let (_, core) = sim.substrate.entities.get_with_core(id).unwrap();
+    core.health().current()
 }
 
 fn hand_over(house_index: i32, controller: HouseController) -> Command {
@@ -242,20 +258,163 @@ fn a_base_without_a_teammate_goes_when_its_player_leaves() {
     assert!(!sim.houses[&cat].is_defeated() && !sim.houses[&cat].is_to_die());
 }
 
-/// A beaten player who watches still holds their team's place; the bases of
-/// the players who left go once they leave as well.
+/// A beaten player who watches still holds their team's place, against
+/// players and computers alike; the bases of the players who left go once
+/// they leave as well.
 #[test]
 fn a_watching_teammate_keeps_the_base_in_the_match() {
     let rules = rules();
-    let (mut sim, [ann, bob, _]) = game(&rules, ScenarioGameMode::Lan, 2);
+    for against_computers in [false, true] {
+        let (mut sim, [ann, bob, cat]) = game(&rules, ScenarioGameMode::Lan, 1);
+        let enemy = sim.houses.get_mut(&cat).unwrap();
+        enemy.set_is_human_for_test(!against_computers);
+        frame(&mut sim, &rules, &[(ann, Command::ExitMatch)]);
+        frame(&mut sim, &rules, &[(bob, Command::Destruct)]);
+        for _ in 0..30 {
+            frame(&mut sim, &rules, &[]);
+        }
+        assert!(sim.houses[&bob].is_defeated(), "{against_computers}");
+        assert!(!sim.houses[&ann].is_to_die() && !sim.houses[&ann].is_defeated());
+        for house in [ann, bob, cat] {
+            let house = &sim.houses[&house];
+            assert!(!house.has_won() && !house.has_lost(), "the match goes on");
+        }
+        frame(&mut sim, &rules, &[(bob, Command::ExitMatch)]);
+        assert!(sim.houses[&ann].is_to_die() || sim.houses[&ann].is_defeated());
+    }
+}
+
+/// A unit of the taken-over base uncovers ground, and a shot at the base
+/// later in the same frame looks its shooter up on the same map.
+#[test]
+fn a_taken_over_bases_units_explore_while_it_is_shot_at() {
+    let rules = rules();
+    for seat in [1, 2] {
+        let (mut sim, [ann, _, cat]) = game(&rules, ScenarioGameMode::Lan, seat);
+        let scout = sim.spawn_object("TANK", "Ann", 14, 14, 0, &rules).unwrap();
+        let enemy = sim.spawn_object("ARTY", "Cat", 5, 13, 0, &rules).unwrap();
+        let plant = *sim.houses[&ann]
+            .base_projection()
+            .buildings()
+            .last()
+            .unwrap();
+        let explore = Command::Move {
+            entity_id: scout,
+            target_rx: 14,
+            target_ry: 28,
+        };
+        let shoot = Command::Attack {
+            attacker_id: enemy,
+            target_id: plant,
+        };
+        frame(&mut sim, &rules, &[(ann, explore), (cat, shoot)]);
+        frame(&mut sim, &rules, &[(ann, Command::ExitMatch)]);
+        let state = |sim: &Simulation| {
+            let map = sim.fog.by_owner().get(&ann).expect("Ann's map");
+            let explored = (0..32 * 32)
+                .filter(|cell| map.is_revealed(cell % 32, cell / 32))
+                .count();
+            (explored, health(sim, plant))
+        };
+        let before = state(&sim);
+        for _ in 0..60 {
+            frame(&mut sim, &rules, &[]);
+        }
+        let after = state(&sim);
+        assert!(after.0 > before.0, "it goes on exploring");
+        assert!(after.1 < before.1, "the enemy goes on shooting");
+    }
+}
+
+/// The computer repairs what it took over, as it does what it builds.
+#[test]
+fn the_computer_repairs_the_buildings_it_finds() {
+    let rules = rules();
+    let (mut sim, [ann, bob, _]) = game(&rules, ScenarioGameMode::Lan, 1);
+    let hit = [ann, bob].map(|house| {
+        *sim.houses[&house]
+            .base_projection()
+            .buildings()
+            .last()
+            .unwrap()
+    });
+    for building in hit {
+        let (_, health) = sim
+            .substrate
+            .entities
+            .get_mut_with_health(building)
+            .unwrap();
+        health.set_for_test(60);
+    }
     frame(&mut sim, &rules, &[(ann, Command::ExitMatch)]);
-    sim.houses.get_mut(&bob).unwrap().mark_defeated();
-    for _ in 0..5 {
+    for _ in 0..120 {
         frame(&mut sim, &rules, &[]);
     }
-    assert!(!sim.houses[&ann].is_to_die() && !sim.houses[&ann].is_defeated());
-    frame(&mut sim, &rules, &[(bob, Command::ExitMatch)]);
-    assert!(sim.houses[&ann].is_to_die() || sim.houses[&ann].is_defeated());
+    assert!(health(&sim, hit[0]) > 60, "the computer repairs");
+    assert_eq!(
+        health(&sim, hit[1]),
+        60,
+        "a player's buildings wait for their order"
+    );
+}
+
+/// VERA AI has an ore purifier's bonus for free as an opponent. The base it
+/// plays for a player earns what theirs did.
+#[test]
+fn a_taken_over_base_gets_no_free_ore() {
+    let rules = rules();
+    let (mut sim, [ann, ..]) = game(&rules, ScenarioGameMode::Skirmish, 0);
+    let purifiers = |sim: &Simulation| {
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            ann,
+        )
+    };
+    assert_eq!(purifiers(&sim), 0);
+    let vera = computer(AiDifficulty::Vera);
+    frame(&mut sim, &rules, &[(ann, hand_over(0, vera))]);
+    assert!(sim.houses[&ann].plays_commander());
+    assert_eq!(purifiers(&sim), 0);
+    // The same computer in a slot of its own.
+    let mut opponent = sim.clone();
+    let house = opponent.houses.get_mut(&ann).unwrap();
+    house.forget_stand_in_for_test();
+    assert_eq!(purifiers(&opponent), 1);
+}
+
+/// A map can tell a House to build its base, which sets the computers on the
+/// players if a computer plays it. Not if it plays there for a player.
+#[test]
+fn a_maps_build_order_leaves_the_teams_as_they_are() {
+    let rules = rules();
+    for stand_in in [true, false] {
+        let (mut sim, [ann, bob, cat]) = game(&rules, ScenarioGameMode::Skirmish, 0);
+        for computer in [bob, cat] {
+            let house = sim.houses.get_mut(&computer).unwrap();
+            house.set_is_human_for_test(false);
+        }
+        if stand_in {
+            let vera = computer(AiDifficulty::Vera);
+            frame(&mut sim, &rules, &[(ann, hand_over(0, vera))]);
+        }
+        let told = if stand_in { ann } else { cat };
+        let house = sim.houses.get_mut(&told).unwrap();
+        house.base_plan_mut().rebuild([]);
+        assert!(sim.trigger_auto_base_building(
+            told,
+            1,
+            &rules,
+            None,
+            &mut FrameEffects::default()
+        ));
+        assert!(!sim.houses[&told].base_plan().nodes().is_empty());
+        let sides_with = |other| sim.house_alliances.is_allied(&sim.interner, bob, other);
+        assert_eq!((sides_with(ann), sides_with(cat)), (stand_in, !stand_in));
+    }
 }
 
 /// The option is off by default, and off in a tournament game: everything
@@ -371,6 +530,14 @@ fn a_player_hands_their_base_over_and_takes_it_back() {
         }
         assert!(!sim.houses[&ann].has_lost() && !sim.houses[&ann].has_won());
     }
+    // The computer had thrown everything it had at one enemy.
+    let emergency = sim
+        .houses
+        .get_mut(&ann)
+        .unwrap()
+        .strategy_emergency_mut_for_test();
+    emergency.set_mode_for_test(3);
+    emergency.set_all_to_hunt_bias_for_test();
     let output = frame(
         &mut sim,
         &rules,
@@ -384,6 +551,8 @@ fn a_player_hands_their_base_over_and_takes_it_back() {
                 computer: false
             })
     );
+    let emergency = sim.houses[&ann].strategy_emergency();
+    assert_eq!((emergency.mode(), emergency.all_to_hunt_bias()), (0, false));
     let house = &sim.houses[&ann];
     assert!(house.is_human() && house.player_control() && house.stand_in().is_none());
     assert_eq!(house.stand_in_level(), None);
@@ -437,6 +606,38 @@ fn units_leave_the_paths_their_player_planned() {
     let vera = computer(AiDifficulty::Vera);
     frame(&mut sim, &rules, &[(ann, hand_over(0, vera))]);
     assert!(sim.planning_paths(ann).is_empty());
+}
+
+/// A player who looks on may still group units on the number keys. The
+/// computer's teams leave out what the shared group number holds, so theirs
+/// stays beside it.
+#[test]
+fn groups_made_while_looking_on_leave_the_computer_its_units() {
+    let rules = rules();
+    let (mut sim, [ann, ..]) = game(&rules, ScenarioGameMode::Skirmish, 0);
+    let tanks = [(15, 10), (17, 10)]
+        .map(|(x, y)| sim.spawn_object("TANK", "Ann", x, y, 0, &rules).unwrap());
+    let group = |group, tank: u64| Command::AssignControlGroup {
+        group,
+        entity_ids: vec![tank],
+    };
+    let numbers = |sim: &Simulation| {
+        tanks.map(|tank| {
+            let tank = sim.substrate.entities.get(tank).unwrap();
+            (tank.control_group(), tank.object_group())
+        })
+    };
+    frame(&mut sim, &rules, &[(ann, group(1, tanks[0]))]);
+    assert_eq!(numbers(&sim), [(1, 1), (-1, -1)]);
+    let vera = computer(AiDifficulty::Vera);
+    frame(&mut sim, &rules, &[(ann, hand_over(0, vera))]);
+    frame(&mut sim, &rules, &[(ann, group(2, tanks[1]))]);
+    assert_eq!(numbers(&sim), [(1, -1), (2, -1)]);
+    let back = hand_over(0, HouseController::Player);
+    frame(&mut sim, &rules, &[(ann, back)]);
+    assert_eq!(numbers(&sim), [(1, -1), (2, -1)]);
+    frame(&mut sim, &rules, &[(ann, group(3, tanks[1]))]);
+    assert_eq!(numbers(&sim), [(1, -1), (3, 3)]);
 }
 
 /// A replay goes from any point to any other: from after a take-over to

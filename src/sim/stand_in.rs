@@ -12,10 +12,12 @@
 //! its order: the House loses its person, gets the highest IQ and the name
 //! Computer, its unfinished builds are refunded, and it plans a base around
 //! its Construction Yard in which the buildings that stand count as built.
-//! Its walls stay. Two things differ. Each building fills one entry of the
+//! Its walls stay. Three things differ. Each building fills one entry of the
 //! plan, where gamemd gives every entry of a type the same building and so
-//! never builds a second one. And the other computers don't turn on the
-//! House's team, as they would on any new computer's enemies.
+//! never builds a second one. The computer repairs the buildings it finds, as
+//! it does its own, where gamemd leaves them to burn. And the other computers
+//! don't turn on the House's team, as they would on any new computer's
+//! enemies.
 //!
 //! [`HouseState::is_player_seat`]: crate::sim::house_state::HouseState::is_player_seat
 
@@ -31,7 +33,8 @@ pub use crate::skirmish_launch::AiDifficulty;
 
 /// The computer that plays a leaver's base on for their team: VERA AI, which
 /// plays by a player's own prices and rules, so the team neither gains nor
-/// loses by the change.
+/// loses by the change. The extra ore it gets as an opponent, it doesn't get
+/// here (`effective_purifier_count`).
 const LEAVERS_LEVEL: AiDifficulty = AiDifficulty::Vera;
 
 /// The player the computer stands in for, kept on their House.
@@ -309,6 +312,7 @@ impl Simulation {
         crate::sim::production::abandon_house_factories(self, rules, owner, effects);
         self.end_planned_paths(owner);
         self.free_player_groups(owner);
+        self.repair_standing_base(owner);
         if crate::sim::world::plan_standing_base(self, owner, rules) {
             self.adopt_standing_base(owner, rules);
             self.houses
@@ -386,6 +390,17 @@ impl Simulation {
             let entity = self.substrate.entities.get_mut(id).expect("listed entity");
             entity.assign_object_group(-1);
             entity.assign_local_control_group(group);
+        }
+    }
+
+    /// The computer repairs `owner`'s standing buildings from now on, as it
+    /// does those it puts up itself.
+    fn repair_standing_base(&mut self, owner: InternedId) {
+        let buildings = self.houses[&owner].base_projection().buildings().to_vec();
+        for id in buildings {
+            if let Some(building) = self.substrate.entities.get_mut(id) {
+                building.seldom.ai_sell_repair.make_repairable();
+            }
         }
     }
 
