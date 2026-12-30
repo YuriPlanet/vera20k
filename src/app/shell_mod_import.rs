@@ -1709,17 +1709,14 @@ mod tests {
         assert!(chosen.previewing(), "{:?}", chosen.error);
         assert_eq!(chosen.shell_box().answer(MAKE_OWN), None);
         // Install & Play would end a saved mix, so then there is only Install.
-        let installs = |box_: ShellBox| {
-            let labels = box_.buttons.iter().map(|button| button.label.clone());
-            labels
-                .filter(|label| {
-                    [tr("VERA:ModImportPlay"), tr("VERA:ModImportOnly")].contains(label)
-                })
-                .collect::<Vec<_>>()
+        let (play, only) = (tr("VERA:ModImportPlay"), tr("VERA:ModImportOnly"));
+        let installs = |shell_box: ShellBox| -> Vec<String> {
+            let captions = shell_box.buttons.into_iter().map(|button| button.caption);
+            captions.filter(|caption| *caption == play || *caption == only).collect()
         };
         assert_eq!(installs(chosen.shell_box()).len(), 2);
         chosen.keeps_a_mix = true;
-        assert_eq!(installs(chosen.shell_box()), [tr("VERA:ModImportOnly")]);
+        assert_eq!(installs(chosen.shell_box()), [only.clone()]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
