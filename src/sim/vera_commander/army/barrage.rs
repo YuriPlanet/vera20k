@@ -807,9 +807,6 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
     let radius = gun.ground_range.clamp(1, 3);
     let actual = sim.entities().attack_target_of(u.id).and_then(|t| t.object_id());
     let in_range = |at| distance_sq(u.cell, at) <= radius * radius;
-    let passing = view.contacts().filter(|e| !e.invulnerable && e.hp > 0 && in_range(e.cell)
-        && profiles.get(e.type_id).is_some_and(|p| !p.flies && p.rate_vs(gun)>0 && gun.rate_vs(p)>0))
-        .max_by_key(|e| (actual==Some(e.id), std::cmp::Reverse(distance_sq(u.cell, e.cell)), std::cmp::Reverse(e.id)));
     let weapon = sim.interner().object_type(u.type_id, rules).and_then(|ty|
         crate::sim::combat::combat_weapon::weapon_for_index(ty,sim.entities().get(u.id)?.veterancy.rank(),0)?.weapon(rules));
     let warhead = weapon.and_then(|w|rules.warhead(w.warhead.as_deref()?));
@@ -852,14 +849,39 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
         friendly==0 || friendly<=view.contacts().filter(|e|!e.invulnerable)
             .map(|e|impact(e.cell,e.type_id,e.hp)).sum::<i64>()
     };
-    let spent = state.orders.get(&u.id).is_some_and(|o|
-        matches!(o.kind, PASSING_SHOT | RESUMING_RUN) && o.target == goal.id);
-    if !spent && !in_range(goal.cell)
-        && let Some(e)=passing.filter(|e|e.id!=goal.id && safe(e.cell)) {
-        // An area shot cannot chase a moving vehicle away from the objective.
-        if sim.entities().attack_target_of(u.id) != Some(crate::sim::combat::TargetKind::Cell(e.cell.0, e.cell.1)) {
-            orders.fire_at_cell(state, &[u], e.cell);
-        }
+    // A vertical weapon will steer toward an out-of-range cell. Only
+    // take a shot under the flight path and never pursue a moving unit.
+    let overhead = |at: Cell| {
+        if !in_range(at) && distance_sq(at, u.cell) > (radius + 1).pow(2) { return false; }
+        let Some((entity, w)) = sim.entities().get(u.id).zip(weapon) else { return in_range(at) };
+        let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
+        let dx = i64::from(x) - (i64::from(at.0) * 256 + 128);
+        let dy = i64::from(y) - (i64::from(at.1) * 256 + 128);
+        dx * dx + dy * dy <= i64::from(w.range_leptons.clamp(0, 3 * 256)).pow(2)
+    };
+    let ready = sim.entities().rearm_timer(u.id).is_none_or(|timer|
+        timer.remaining(sim.session().binary_frame() as i32) == 0);
+    let candidates = || view.contacts().filter(|e| e.id != goal.id && !e.invulnerable && e.hp > 0
+        && overhead(e.cell) && profiles.get(e.type_id).is_some_and(|p|
+            !p.flies && gun.rate_vs(p) > 0 && (p.rate_vs(gun) > 0 || (!e.kind.building() && e.cell == u.cell))));
+    let last = state.orders.get(&u.id).filter(|o| o.target == goal.id);
+    let spent = last.is_some_and(|o| matches!(o.kind, PASSING_SHOT | RESUMING_RUN));
+    let cell_target = sim.entities().attack_target_of(u.id);
+    if ready && !in_range(goal.cell)
+        && last.is_some_and(|o| o.kind == PASSING_SHOT && view.frame.saturating_sub(o.frame) < 90)
+        && let Some(crate::sim::combat::TargetKind::Cell(x, y)) = cell_target
+        && candidates().any(|e| e.cell == (x, y)) && safe((x, y))
+    {
+        // Turning to fire can take longer than one commander decision.
+        return;
+    }
+    let passing = if !in_range(goal.cell) && (spent || ready) {
+        candidates().filter(|e| safe(e.cell)).max_by_key(|e| (
+            profiles.get(e.type_id).is_some_and(|p| p.rate_vs(gun) > 0),
+            std::cmp::Reverse(distance_sq(u.cell, e.cell)), std::cmp::Reverse(e.id)))
+    } else { None };
+    if !spent && ready && let Some(e) = passing {
+        orders.fire_at_cell(state, &[u], e.cell);
         state.orders.insert(u.id, LastOrder{kind:PASSING_SHOT, target:goal.id, frame:view.frame});
     } else if !in_range(goal.cell) && let Some(at) = turn {
         if at==u.cell {
@@ -868,7 +890,14 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
                 state.orders.remove(&u.id);
             }
         } else {
-            orders.move_to_exact(state, u, at);
+            let resuming = spent && passing.is_some();
+            if !resuming || sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                != Some(crate::sim::components::NavTargetRef::cell(at.0, at.1)) {
+                orders.move_to_exact(state, u, at);
+            }
+            if resuming {
+                state.orders.insert(u.id, LastOrder{kind:RESUMING_RUN, target:goal.id, frame:view.frame});
+            }
         }
     } else if in_range(goal.cell) && !safe(goal.cell) {
         if sim.entities().attack_target_of(u.id).is_some() || u.mission == Some(MissionType::Attack) {
@@ -898,7 +927,7 @@ fn run(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, dang
 
 #[cfg(all(test, tests_sim_commander))]
 #[test]
-fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
+fn a_passing_shot_keeps_the_building_and_never_chases_a_tank() {
     use super::tests::{engineer_at,huts_view};
     let Some(retail)=crate::rules::retail_ini_fixture::retail_battle_rules() else{return};
     let r=&retail.rules;
@@ -911,8 +940,8 @@ fn a_passing_shot_keeps_the_building_and_ignores_harmless_units() {
     let mut view=huts_view(1000,vec![u.clone()],vec![]);
     let goal=Seen{id:20,type_id:key("GACNST"),kind:Kind::Building,owner:key("Americans"),
         hp:1000,cell:(60,60),cargo:vec![],invulnerable:false,on_bridge:false};
-    for (name,shot) in [("MTNK",false),("FV",true)] {
-        view.seen=vec![Seen{id:21,kind:Kind::Vehicle,type_id:key(name),cell:u.cell,..goal.clone()}];
+    for (name,cell,shot) in [("MTNK",(40,41),false),("MTNK",u.cell,true),("FV",u.cell,true)] {
+        view.seen=vec![Seen{id:21,kind:Kind::Vehicle,type_id:key(name),cell,..goal.clone()}];
         let mut orders=Orders::new(view.owner,0,view.frame);
         let mut state=ArmyState::default();
         run(&sim,r,&view,&ps,None,&mut state,&mut orders,&u,&goal);

@@ -184,6 +184,36 @@ pub(super) fn choose<'a>(
     best.map(|(_, _, e)| e)
 }
 
+// Reprice both remaining paths against the same live fire. The search
+// estimates tile costs, while orders actually fly between the turns.
+fn lane_cost(from: Cell, turns: &[Cell], danger: Option<&Dangers>, fire: &[i64],
+             hp: i64, frames: i64) -> Option<i64> {
+    let mut last = from;
+    let mut cells = 0;
+    let mut loss = 0;
+    for &at in turns {
+        cells += i64::from(isqrt(distance_sq(last, at)));
+        if let Some(grid) = danger {
+            loss += grid.lost_along(fire, hp, frames, last, at)?;
+        }
+        last = at;
+    }
+    Some((20 + cells) * (1000 + 3 * loss.clamp(0, 5000)))
+}
+
+fn change_lane(old: i64, new: i64, reversing: bool) -> bool {
+    // A reversal wastes more flight time than a forward correction.
+    new * 100 < old * if reversing { 70 } else { 85 }
+}
+
+#[test]
+fn a_small_change_in_cover_does_not_reverse_a_bomber() {
+    assert!(!change_lane(100, 95, false));
+    assert!(change_lane(100, 80, false));
+    assert!(!change_lane(100, 80, true));
+    assert!(change_lane(100, 62, true));
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn navigate<'a>(
     sim: &Simulation,
@@ -227,7 +257,29 @@ pub(super) fn navigate<'a>(
             path = Some(safer);
         }
         // A missing route is not permission to fly straight across the map.
-        let turns = path.map(|w| w.turns).unwrap_or_else(|| vec![u.cell]);
+        let mut turns = path.map(|w| w.turns).unwrap_or_else(|| vec![u.cell]);
+        if let Some(old) = prior.filter(|r| r.building == goal.id && r.turns.last() == Some(&goal.cell)) {
+            let mut remaining = old.turns.as_slice();
+            while remaining.len() > 1 && distance_sq(u.cell, remaining[0]) <= 4 {
+                remaining = &remaining[1..];
+            }
+            let frames = 256 * i64::from(route::TILE) / i64::from(p.speed.max(1));
+            let cost = |lane: &[Cell]| lane_cost(u.cell, lane, danger, &fire, i64::from(u.hp.max(1)), frames);
+            let direction = |at: Cell| (i64::from(at.0) - i64::from(u.cell.0),
+                                        i64::from(at.1) - i64::from(u.cell.1));
+            let (x, y) = direction(remaining[0]);
+            if let Some(&next) = turns.first()
+                && let Some(before) = cost(remaining)
+                && let Some(after) = cost(&turns)
+            {
+                let (dx, dy) = direction(next);
+                if turns.last() != Some(&goal.cell)
+                    || !change_lane(before, after, x * dx + y * dy < 0)
+                {
+                    turns = remaining.to_vec();
+                }
+            }
+        }
         state.bomb_runs.insert(
             u.id,
             BombRun {
