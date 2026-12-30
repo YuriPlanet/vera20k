@@ -141,6 +141,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Chronosphäre: Teleport und Bewegung](phobos-chrono-teleport.md) (`ChronoSparkleDisplayDelay`, Funkenpositionen am Gebäude, Vor-/Nachverzögerungen, Warp-Animationslisten pro Typ und Teleport-Verzögerungsschlüssel)
 - [Eigene Ausrückzelle für Kasernen](phobos-barracks-exit-cell.md) (`BarracksExitCell` je Gebäudetyp ersetzt die originalen bevorzugten Zellversätze und setzt `ExitCoord` auf die gewählte Dockzelle)
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
+- [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
@@ -176,6 +177,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Trümmeranimationen und -grenzen für Sprengköpfe](phobos-warhead-debris-anims.md) (`DebrisAnims`, `Debris.Conventional`, `DebrisTypes.Limit` und `DebrisMinimums` pro Sprengkopf sowie global `Debris.Conventional`)
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
+- Ein Fahrzeug, das ein Magnetron anhebt, hört auf zu entladen und steht vom Moment des Anhebens bis zum ersten Frame seines Flugs nicht mehr auf seinem Feld und seiner Brücke (Hook `0x710352`). Dieser Frame setzt es wieder auf das Feld, bei einer Brücke unter sie, und beim Steigen verlässt es das Feld wie ohne Phobos
 - [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
 - [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
 - [Chrono-Legionäre in einer Kampffestung](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` reicht bis zum Rand eines Gebäudes statt bis zu seiner Mitte und lässt die Höhe außer Acht)

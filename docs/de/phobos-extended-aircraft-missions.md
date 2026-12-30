@@ -6,11 +6,12 @@ lang: de
 
 # Erweiterte Flugzeugmissionen
 
-Die `ExtendedAircraftMissions`-Familie von Phobos erlaubt Flugzeugen mit
-`AirportBound=yes` Wegpunktmissionen, Wasserziele und Missionen, die nach dem
-Verschwinden ihres Ziels weiterfliegen. Jeder Build liest diese Schlüssel; bei
-`[General] ExtendedAircraftMissions=no` (Standard) läuft der unveränderte
-Vanilla-Rumpf der Flugzeugmissionen.
+Mit Phobos und `ExtendedAircraftMissions=yes` können Flugzeuge mit
+`AirportBound=yes` Wegpunkte nutzen und weiterfliegen, wenn ihr Ziel
+verschwindet. Jede Version liest diese Einstellungen. Der Standardwert ist
+`no`. Bei aktivem Phobos können Flugzeuge
+mit `SpeedType=Winged` in beiden Fällen Wasserfelder und Felder mit Bäumen
+anfliegen.
 
 ```ini
 [General]                                      ; rulesmd.ini

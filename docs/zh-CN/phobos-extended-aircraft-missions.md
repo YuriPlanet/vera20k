@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 扩展的战机任务
 
-Phobos 的 `ExtendedAircraftMissions` 系列让 `AirportBound=yes` 的战机可以使用路径点、飞往水上目的地，并在目标消失后继续执行任务。所有构建都会读取这些键；`[General] ExtendedAircraftMissions=no`（默认）时，原版战机任务逐字节照常执行。
+启用 Phobos 并设置 `ExtendedAircraftMissions=yes` 后，`AirportBound=yes` 的战机可以使用路径点，并在目标消失后继续飞行。所有版本都会读取这些设置。此选项默认为 `no`。只要启用了 Phobos，无论此选项如何设置，`SpeedType=Winged` 的战机都能飞往水面或树木所在的单元格。
 
 ```ini
 [General]                                      ; rulesmd.ini

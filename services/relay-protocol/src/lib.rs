@@ -391,6 +391,10 @@ impl ClientSession {
         Ok(())
     }
 
+    pub fn is_federated(&self) -> bool {
+        self.federation.is_some()
+    }
+
     pub fn source(&self) -> u8 {
         self.ticket.source
     }

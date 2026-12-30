@@ -318,6 +318,8 @@ against `[AAGattling3]`'s 40).
   Magnetron's lift ends (`0x004AF94D`, `0x0054DADC`, `0x0069F05D`, `0x00719F17`). Only a
   deactivated unit has its locomotor off, and in retail data that is only the Robot Tank, which
   is Hover (an Ares game's EMP can deactivate others); Fix Original Gameplay Bugs leaves it.
+  With Phobos on, a unit that lands from a lift has its locomotor on when it is active and off
+  when it is deactivated or under EMP.
 - A hover unit a Magnetron lifts from a high bridge is said to become unselectable and
   undamageable. Phobos clears its bridge state when it is lifted (hook `0x710352`); VERA has not
   reproduced it, so it is left until it is.

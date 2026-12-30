@@ -561,6 +561,18 @@ mod tests {
                 // Stock faces as the contact, whose heading here is 0.
                 if phobos { 0x6000 } else { 0 },
             );
+
+            // With ROT=4 the carrier takes 16 frames for this quarter turn.
+            // Sample both halves while the aircraft still has a dock contact.
+            let spawner = sim.substrate.entities.body_facing_mut_for_test(3).unwrap();
+            assert!(spawner.set(0xA000, 10));
+            for (frame, heading) in [(14, 0x7000), (22, 0x9000)] {
+                assert_eq!(
+                    direction(&sim, &rules, frame),
+                    if phobos { heading } else { 0 },
+                    "carrier still turning at frame {frame}"
+                );
+            }
         }
     }
 

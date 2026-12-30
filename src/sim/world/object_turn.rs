@@ -39,7 +39,7 @@ use crate::sim::movement::complete_pending_order;
 use crate::sim::movement::foot_idle_scatter;
 use crate::sim::movement::foot_path_request_runs;
 use crate::sim::movement::infantry_action::infantry_crash_impact;
-use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::locomotor_owner::foot_ai_end_piggyback;
 use crate::sim::movement::path_batch::finish_batched_path_searches;
 use crate::sim::movement::process_mech_head;
 use crate::sim::movement::run_walk_boundary;
@@ -2511,7 +2511,7 @@ impl Simulation {
         if let Some(batch) = self.path_batch.as_mut() {
             use crate::sim::mission::{MissionId, MissionType};
             let now = self.session.binary_frame();
-            let moves = batch.formation_moves(
+            let mut moves = batch.formation_moves(
                 &self.substrate.entities,
                 &self.substrate.occupancy,
                 self.map.path_grid.as_deref(),
@@ -2519,11 +2519,29 @@ impl Simulation {
                 now,
                 rules,
             );
+            // Backing out comes last, over a correction for the same vehicle.
+            moves.extend(batch.back_out_moves(
+                &self.substrate.entities,
+                &self.substrate.occupancy,
+                self.map.path_grid.as_deref(),
+                self.map.zone_grid.as_ref(),
+                self.map.resolved_terrain.as_ref(),
+                &*self.team_script_vm,
+                &self.house_alliances,
+                &self.interner,
+                now,
+                rules,
+            ));
             for (id, target) in moves {
                 if self.set_unit_destination(id, target, rules, false, effects)
-                    && let Some((_, mission)) = self.substrate.entities.get_mut_with_mission(id)
-                    && mission.effective().known() == Some(MissionType::Guard)
+                    && let Some((unit, mission)) = self.substrate.entities.get_mut_with_mission(id)
+                    && let Some(idle @ (MissionType::Guard | MissionType::AreaGuard)) =
+                        mission.effective().known()
                 {
+                    // Or it would go back to guard the spot it waited at.
+                    if idle == MissionType::AreaGuard {
+                        unit.set_archive_target(None);
+                    }
                     mission.assign_transition(MissionId::from_known(MissionType::Move), now);
                 }
             }
@@ -3212,13 +3230,12 @@ impl Simulation {
             sim.apply_call_follow_ups(rules, &mut object_ctx.effects);
             // FootClass::AI 0x004DAE5F..0x004DAEC3: the active IPiggyback ends
             // when its Is_Ok_To_End allows.
-            try_end_piggyback(
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &sim.substrate.miners,
+            foot_ai_end_piggyback(
+                &mut sim.scenario_rng,
+                &mut sim.substrate,
                 &sim.interner,
                 &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
+                &sim.map.resolved_terrain,
                 sim.session.binary_frame(),
                 stable_id,
                 rules,
