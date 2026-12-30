@@ -594,6 +594,14 @@ impl ProjectileCollisionWorld<'_> {
             return true;
         }
         if projectile.collision().level {
+            // `0x00468D08` asks the cell the shot enters. Phobos
+            // `BulletClass_ShouldExplode_Obstacles` (hook `0x00468C86`) asks
+            // the cell the shot was in, so it bursts one step later.
+            let cell = if self.rules.phobos() {
+                self.previous_cell(projectile)
+            } else {
+                cell
+            };
             // Cell ctor47BC11 stores DWORD 0xFFFF; ordinary IsoMap loading
             // rejects/reconstructs the dummy, and Recalc skips it entirely.
             let tile = match &cell {
@@ -645,16 +653,9 @@ impl ProjectileCollisionWorld<'_> {
         ))
     }
 
-    fn cliff_wall(&self, projectile: &Projectile, candidate: ProjectileCoord) -> bool {
-        use crate::sim::combat::line_of_fire::{
-            CellObstructionProbe, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
-            cell_blocks_line_of_fire,
-        };
-        // Shared468BB0 resolves the three retained inputs before4CC360.
-        // Source/target use565730; previous and sampled queries use5657A0.
-        let source = self.cell(projectile.launch_origin());
-        let target = self.cell(projectile.launch_target());
-        let previous = if self.terrain.is_some() {
+    /// The cell `projectile` was in before this step.
+    fn previous_cell(&self, projectile: &Projectile) -> CellRef<'_> {
+        if self.terrain.is_some() {
             get_cellclass_fallback(
                 self.terrain,
                 i32::from(projectile.previous_cell().0),
@@ -668,7 +669,19 @@ impl ProjectileCollisionWorld<'_> {
             CellRef::Dummy {
                 cell: self.dummy.clone(),
             }
+        }
+    }
+
+    fn cliff_wall(&self, projectile: &Projectile, candidate: ProjectileCoord) -> bool {
+        use crate::sim::combat::line_of_fire::{
+            CellObstructionProbe, LineOfFireInputs, LineOfFireParties, LineOfFireShot,
+            cell_blocks_line_of_fire,
         };
+        // Shared468BB0 resolves the three retained inputs before4CC360.
+        // Source/target use565730; previous and sampled queries use5657A0.
+        let source = self.cell(projectile.launch_origin());
+        let target = self.cell(projectile.launch_target());
+        let previous = self.previous_cell(projectile);
         let los = LineOfFireInputs {
             overlay_grid: self.overlays,
             overlay_registry: Some(self.rules.overlay_registry()),
@@ -2188,6 +2201,60 @@ mod tests {
                 row["result_velocity_bits"],
                 "native reflection{index}: {row}"
             );
+        }
+    }
+
+    /// A `Level=` shot on its way from land to water and back: the original
+    /// asks the cell it is entering (`0x00468D08`), Phobos the cell it was in
+    /// (hook `0x00468C86`).
+    #[test]
+    fn a_level_shot_asks_the_cell_it_leaves_with_phobos() {
+        const WATER: (u16, u16) = (4, 2);
+        const LAND: (u16, u16) = (3, 2);
+        let mut sim = Simulation::new();
+        install_common_raw_terrain(&mut sim, 8, 8, 0, None);
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        terrain.set_projectile_water_set_base(500);
+        for x in 0..8 {
+            for y in 0..8 {
+                let water = (x, y) == WATER;
+                terrain.cell_mut_for_test(x, y).unwrap().final_tile_index =
+                    if water { 500 } else { 0 };
+            }
+        }
+        sim.projectiles.spawn(100, gsi_05_02_projectile(1, None));
+        let mut projectile = sim.projectiles.get(100).unwrap().clone();
+        for (level, phobos) in [(true, false), (true, true), (false, false), (false, true)] {
+            projectile.collision_mut_for_test().level = level;
+            let mut rules = crate::rules::ruleset::RuleSet::empty_for_test().clone();
+            rules.set_phobos_for_test(phobos);
+            for (from, to) in [(LAND, WATER), (WATER, LAND), (WATER, WATER), (LAND, LAND)] {
+                let candidate = ProjectileCoord::new(
+                    i32::from(to.0) * 256 + 128,
+                    i32::from(to.1) * 256 + 128,
+                    100,
+                );
+                projectile.set_position_for_test(candidate);
+                projectile.set_previous_cell_for_test((from.0 as i16, from.1 as i16));
+                let mut world = world(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                    &sim.interner,
+                    &sim.terrain_objects,
+                    &sim.house_alliances,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.map.shared_cell_dummy,
+                    sim.map.overlay_grid.as_ref(),
+                    &sim.ares_firestorm,
+                );
+                world.rules = &rules;
+                let asked = if phobos { from } else { to };
+                assert_eq!(
+                    world.shared(&projectile, candidate),
+                    level && asked != WATER,
+                    "Level {level} Phobos {phobos} {from:?} to {to:?}"
+                );
+            }
         }
     }
 }

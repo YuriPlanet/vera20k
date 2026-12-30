@@ -289,6 +289,8 @@ mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_trailer_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod shore_shot_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod squid_grapple_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod suicide_fire_tests;
