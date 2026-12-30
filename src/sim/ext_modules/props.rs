@@ -358,10 +358,7 @@ impl Reader<'_> {
             "UnderConstruction" => i64::from(
                 entity.category().is_structure() && entity.in_construction_bstate(),
             ),
-            // Legacy own-object boolean only: never return the hidden eater's
-            // raw handle (which may be a foreign parasite object). HasParasite
-            // exposes the same own bool; foreign objects stay HIDDEN.
-            "Parasite" => i64::from(entity.parasite().eater().is_some()),
+            "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {

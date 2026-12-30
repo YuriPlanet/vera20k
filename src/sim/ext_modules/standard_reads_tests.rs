@@ -10447,16 +10447,58 @@ fn round31_first_batch_contract_truthfulness_and_acl() {
     let own = scene.own;
     let visible = scene.visible_enemy;
     let hidden = scene.hidden_enemy;
-    // Parasite(185) is a boolean for own objects, never the raw hidden eater id.
+    // Parasite(185) names the unit attached to an own object. This seat gets
+    // the reference only for a unit it can see; HasParasite is the yes or no.
     {
         let prop = property_id("Parasite").expect("Parasite ABI");
-        let eater = 987_654_321u64;
-        scene.sim.entities_mut_for_test().get_mut(own).unwrap().parasite_mut().set_eater_for_test(Some(eater));
-        scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
-            assert_eq!(host.get(own as i64, prop).unwrap(), (1, Status::Ok));
-            assert_eq!(host.get(visible as i64, prop).unwrap(), HIDDEN);
-            assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone));
-        });
+        let attached = property_id("HasParasite").expect("HasParasite ABI");
+        for (eater, named) in [
+            (None, (0, Status::Ok)),
+            (Some(visible), (visible as i64, Status::Ok)),
+            (Some(hidden), HIDDEN),
+            // A reference to no object, as a stale one would be.
+            (Some(987_654_321), HIDDEN),
+        ] {
+            scene
+                .sim
+                .entities_mut_for_test()
+                .get_mut(own)
+                .unwrap()
+                .parasite_mut()
+                .set_eater_for_test(eater);
+            scene
+                .sim
+                .with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {
+                    assert_eq!(host.get(own as i64, prop).unwrap(), named, "{eater:?}");
+                    assert_eq!(
+                        host.get(own as i64, attached).unwrap(),
+                        (i64::from(eater.is_some()), Status::Ok),
+                        "{eater:?}",
+                    );
+                    assert_eq!(host.get(visible as i64, prop).unwrap(), HIDDEN);
+                    assert_eq!(host.get(hidden as i64, prop).unwrap(), (0, Status::Gone));
+                });
+        }
+        // Maps, mods and compatibility bots read the reference itself.
+        let mut open = arena(BotSeatPolicy::Compatibility);
+        let (victim, eater) = (open.own, open.hidden_enemy);
+        for (holder, named) in [(None, 0), (Some(eater), eater as i64)] {
+            open.sim
+                .entities_mut_for_test()
+                .get_mut(victim)
+                .unwrap()
+                .parasite_mut()
+                .set_eater_for_test(holder);
+            for source in [ModuleSource::Bot(0), ModuleSource::Map, ModuleSource::Mod] {
+                open.sim.with_module_host(&open.rules, source, |host| {
+                    assert_eq!(
+                        host.get(victim as i64, prop).unwrap(),
+                        (named, Status::Ok),
+                        "{source:?}"
+                    );
+                });
+            }
+        }
     }
     // House Name is a public string property (Type Name remains).
     scene.sim.with_module_host(&scene.rules, ModuleSource::Bot(0), |host| {

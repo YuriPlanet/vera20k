@@ -844,6 +844,16 @@ impl<'a> StandardSeatView<'a> {
             );
             return Ok((i64::from(visible), Status::Ok));
         }
+        if name == "Parasite" && own {
+            // The shared reader names the parasite. This seat gets that
+            // reference only for an object it can see; `HasParasite` says
+            // whether one is attached.
+            return Ok(match entity.parasite().eater() {
+                None => (0, Status::Ok),
+                Some(eater) if self.sees_object_id(eater) => (eater as i64, Status::Ok),
+                Some(_) => HIDDEN,
+            });
+        }
         if name == "VisiblePassiveStructure" {
             // Native visible_passive_structure: currently visible foreign
             // Structure with positive health, not limbo, owned by a
