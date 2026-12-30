@@ -124,6 +124,29 @@ pub fn change_mod_mixes(bytes: &[u8], change: Option<&MixChange>) -> std::io::Re
                 None => bytes = add_mix(&bytes, mix)?,
             }
         }
+        Some(MixChange::Edit { from, to }) => {
+            let source = saved
+                .iter()
+                .find(|(_, mix)| mix.plays(from))
+                .map(|(number, _)| *number);
+            let target = saved
+                .iter()
+                .find(|(_, mix)| mix.plays(&to.folders))
+                .map(|(number, _)| *number);
+            match (source, target) {
+                (Some(source), Some(target)) if source != target => {
+                    let name = ini_value(&to.name)?;
+                    bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);
+                    bytes = without(&bytes, source);
+                }
+                (Some(source), _) => bytes = write_mix(&bytes, source, to)?,
+                (None, Some(target)) => {
+                    let name = ini_value(&to.name)?;
+                    bytes = set_ini_values(&bytes, &section(target), &[("Name", &name)]);
+                }
+                (None, None) => bytes = add_mix(&bytes, to)?,
+            }
+        }
         Some(MixChange::Drop(folders)) => {
             for (number, _) in saved.iter().filter(|(_, mix)| mix.plays(folders)) {
                 bytes = without(&bytes, *number);

@@ -206,6 +206,9 @@ pub struct Mods {
     /// What is in the mix on Mix Mods, in load order, until the Mods page
     /// closes or the mix is made.
     draft: Option<Vec<String>>,
+    /// The saved mix the Mix Mods draft was opened from with Edit Mix, by its
+    /// mods in load order; saving rewrites that mix.
+    edit_origin: Option<Vec<String>>,
     /// The Mods page's rows while it, Mix Mods or Get Mods is open
     /// (`App::open_mods_page`): what `Mods` held when it opened. Its list
     /// holds the row picked.
@@ -278,10 +281,28 @@ impl Mods {
 
     pub fn clear_draft(&mut self) {
         self.draft = None;
+        self.edit_origin = None;
     }
 
     pub fn set_draft(&mut self, draft: Vec<String>) {
         self.draft = Some(draft);
+    }
+
+    /// Start Mix Mods on the saved mix of `folders`, which saving rewrites.
+    pub fn edit_mix(&mut self, folders: &[String]) {
+        self.edit_origin = Some(folders.to_vec());
+        self.draft = Some(folders.to_vec());
+    }
+
+    /// The saved mix's folders in load order that Mix Mods is editing, if any.
+    pub fn edit_origin(&self) -> Option<&[String]> {
+        self.draft.as_ref()?;
+        self.edit_origin.as_deref()
+    }
+
+    /// Whether Mix Mods is editing a saved mix rather than making a new one.
+    pub fn editing_mix(&self) -> bool {
+        self.edit_origin().is_some()
     }
 
     pub fn draft(&self) -> Option<&[String]> {
@@ -371,6 +392,22 @@ impl Mods {
         self.given_name(folders).map_or_else(|| self.name_for(folders), str::to_owned)
     }
 
+    /// The name to store for `folders` when the name dialog was left with or
+    /// given `typed`: the name on offer keeps a mix following its mods, and
+    /// an edited mix keeps its stored name (empty when it had none).
+    pub fn stored_mix_name(&self, typed: &str, folders: &[String]) -> String {
+        if let Some(origin) = self.edit_origin()
+            && typed == self.mix_title(origin)
+        {
+            return self.given_name(origin).unwrap_or_default().to_owned();
+        }
+        if typed == self.name_for(folders) {
+            String::new()
+        } else {
+            typed.to_owned()
+        }
+    }
+
     /// The player's mixes that `folder` is in, by title, for a question about
     /// it: those it has room for, and how many more there are.
     pub fn mixes_with(&self, folder: &str) -> Option<String> {
@@ -390,13 +427,43 @@ impl Mods {
     }
 
     /// Keep the mix of `folders` as `name`, or give the one there is that name.
-    /// The Mods page opens on it.
-    pub fn keep_mix(&mut self, paths: &PathsConfig, name: &str, folders: Vec<String>) -> std::io::Result<()> {
+    /// While editing a saved mix, rewrite that mix in place. The Mods page opens
+    /// on it.
+    pub fn keep_mix(
+        &mut self,
+        paths: &PathsConfig,
+        name: &str,
+        folders: Vec<String>,
+    ) -> std::io::Result<()> {
         let name = name.chars().filter(|c| !c.is_control()).collect();
-        let mix = ModMix { name, folders: folders.clone() };
-        self.save(paths, Some(MixChange::Keep(mix)), |order| order)?;
+        let origin = self.edit_origin.clone();
+        let change = match &origin {
+            Some(from) => MixChange::Edit {
+                from: from.clone(),
+                to: ModMix {
+                    name,
+                    folders: folders.clone(),
+                },
+            },
+            None => MixChange::Keep(ModMix {
+                name,
+                folders: folders.clone(),
+            }),
+        };
+        let next_folders = folders.clone();
+        self.save(paths, Some(change), |order| {
+            if origin
+                .as_deref()
+                .is_some_and(|from| same_order(&order, from))
+            {
+                next_folders
+            } else {
+                order
+            }
+        })?;
         self.made = Some(folders);
         self.draft = None;
+        self.edit_origin = None;
         Ok(())
     }
 
@@ -602,6 +669,9 @@ impl Mods {
     ) -> std::io::Result<()> {
         if let Some(draft) = &mut self.draft {
             *draft = replace_folder(draft, folder, to);
+        }
+        if let Some(origin) = &mut self.edit_origin {
+            *origin = replace_folder(origin, folder, to);
         }
         let holds = |order: &[String]| order.iter().any(|kept| kept.eq_ignore_ascii_case(folder));
         if !holds(&self.kept) && !self.mixes.iter().any(|mix| holds(&mix.folders)) {
@@ -2362,6 +2432,60 @@ mod tests {
         assert_eq!(read().mod_order(), ["New"]);
         assert!(read().mod_mixes().is_empty() && mods.mixes.is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn editing_a_saved_mix_rewrites_it_in_place() {
+        let (root, paths) = settings("edit-mix");
+        let read = || {
+            crate::util::config::GameConfig::load_from(&root, &root.join("vera20k"))
+                .unwrap()
+                .paths
+        };
+        let mut mods = begin(&paths, Some(&ModSwitch::NoMod), true);
+        mods.keep_mix(&paths, "Favourites", order(&["Alpha", "Beta", "Gamma"]))
+            .unwrap();
+        mods.keep_order(&paths, &order(&["Alpha", "Beta", "Gamma"]))
+            .unwrap();
+        mods.edit_mix(&order(&["Alpha", "Beta", "Gamma"]));
+        assert!(mods.editing_mix());
+        assert_eq!(
+            mods.edit_origin(),
+            Some(&order(&["Alpha", "Beta", "Gamma"])[..])
+        );
+        assert!(mods.move_in_mix("Beta", -1));
+        let folders = mods.draft().unwrap().to_vec();
+        // The name on offer is the saved mix's own and stays as it is.
+        let name = mods.stored_mix_name("Favourites", &folders);
+        assert_eq!(name, "Favourites");
+        mods.keep_mix(&paths, &name, folders).unwrap();
+        assert!(!mods.editing_mix() && mods.draft().is_none());
+        assert_eq!(
+            read().mod_mixes(),
+            [mix("Favourites", &["Beta", "Alpha", "Gamma"])]
+        );
+        // It was what the next start played, so that follows the edit too.
+        assert_eq!(read().mod_order(), ["Beta", "Alpha", "Gamma"]);
+        // Editing another mix leaves what the next start plays alone.
+        mods.keep_order(&paths, &order(&["Alpha"])).unwrap();
+        mods.edit_mix(&order(&["Beta", "Alpha", "Gamma"]));
+        assert!(mods.move_in_mix("Alpha", -1));
+        let folders = mods.draft().unwrap().to_vec();
+        let name = mods.stored_mix_name("Favourites", &folders);
+        mods.keep_mix(&paths, &name, folders).unwrap();
+        assert_eq!(
+            read().mod_mixes(),
+            [mix("Favourites", &["Alpha", "Beta", "Gamma"])]
+        );
+        assert_eq!(read().mod_order(), ["Alpha"]);
+        // An unnamed mix keeps following its mods after an edit.
+        mods.keep_mix(&paths, "", order(&["Alpha", "Beta"]))
+            .unwrap();
+        mods.edit_mix(&order(&["Alpha", "Beta"]));
+        assert_eq!(
+            mods.stored_mix_name("Alpha + Beta", &order(&["Beta", "Alpha"])),
+            ""
+        );
     }
 
     #[test]

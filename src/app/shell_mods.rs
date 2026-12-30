@@ -978,7 +978,10 @@ pub fn open_name_dialog(
     use vera20k_gui::{Prop, Value};
     let text = match &dialog {
         // Its name as it is, picked whole so that typing replaces it.
-        NameDialog::Mix(folders) => mods.mix_title(folders),
+        NameDialog::Mix(folders) => {
+            let folders = mods.edit_origin().unwrap_or(folders.as_slice());
+            mods.mix_title(folders)
+        }
         #[cfg(target_os = "android")]
         NameDialog::New => String::new(),
         #[cfg(target_os = "android")]
@@ -1365,10 +1368,11 @@ fn make_mix(
     name: &str,
     folders: Vec<String>,
 ) -> bool {
-    // A name left as it was offered goes on following the mods.
-    let name = if name == mods.name_for(&folders) { "" } else { name };
+    // A name left as it was offered goes on following the mods; an edited
+    // mix keeps its stored name when left as offered.
+    let name = mods.stored_mix_name(name, &folders);
     let made = match config.game_config() {
-        Some(config) => mods.keep_mix(&config.paths, name, folders),
+        Some(config) => mods.keep_mix(&config.paths, &name, folders),
         None => Err(std::io::Error::other("no config was read")),
     };
     let Err(error) = made else {
@@ -1886,7 +1890,7 @@ fn find_child(
 /// same page edits them. Otherwise the draft is left as it was.
 fn seed_mix_draft(mods: &mut Mods, mix: &[String]) {
     if !mix.is_empty() {
-        mods.set_draft(mix.to_vec());
+        mods.edit_mix(mix);
     }
 }
 
@@ -1931,9 +1935,12 @@ mod tests {
         let mut mods = Mods::default();
         let expected = ["Gamma".to_owned(), "Alpha".to_owned()];
         seed_mix_draft(&mut mods, &expected);
+        assert!(mods.editing_mix());
         assert_eq!(mods.draft(), Some(&expected[..]));
+        assert_eq!(mods.edit_origin(), Some(&expected[..]));
         // No mix selected leaves a draft the player left on the page alone.
         seed_mix_draft(&mut mods, &[]);
         assert_eq!(mods.draft(), Some(&expected[..]));
+        assert!(mods.editing_mix());
     }
 }

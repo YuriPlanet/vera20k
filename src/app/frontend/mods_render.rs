@@ -253,14 +253,14 @@ impl ModsPage<'_> {
     }
 
     /// What stands in an empty list, the lines about the selected row, and the
-    /// button whose caption changes with it.
+    /// buttons whose captions change with it.
     fn texts(
         self,
         selected: Option<usize>,
     ) -> (
         Option<String>,
         [Option<String>; 5],
-        Option<(u16, &'static str)>,
+        [Option<(u16, &'static str)>; 2],
     ) {
         let installed = self.mods.page().unwrap_or_default();
         if self.shown == Shown::Library {
@@ -275,34 +275,42 @@ impl ModsPage<'_> {
             return (
                 library.empty_hint(),
                 lines.unwrap_or_default(),
-                Some((get_mods_shell::DOWNLOAD, button)),
+                [Some((get_mods_shell::DOWNLOAD, button)), None],
             );
         }
         let row = selected.and_then(|row| installed.get(row));
         let lines = row.map(|row| detail_lines(row, self.state(row)));
         let mix = self.shown == Shown::Mix;
         let edit_mix = row.is_some_and(|row| !row.mix.is_empty());
-        let button = if mix {
-            Some((
-                mix_mods_shell::ADD,
-                add_button(self.position(row).is_some()).0,
-            ))
+        let labels = if mix {
+            let create = if self.mods.editing_mix() {
+                "VERA:MixSave"
+            } else {
+                "VERA:MixCreate"
+            };
+            [
+                Some((
+                    mix_mods_shell::ADD,
+                    add_button(self.position(row).is_some()).0,
+                )),
+                Some((mix_mods_shell::CREATE, create)),
+            ]
         } else if self.shown == Shown::Installed {
             let key = if edit_mix {
                 "VERA:MixEdit"
             } else {
                 "VERA:MixMods"
             };
-            Some((mods_shell::MIX, key))
+            [Some((mods_shell::MIX, key)), None]
         } else {
-            None
+            [None, None]
         };
         (
             (!mix)
                 .then(|| crate::app::mods::none_installed_hint(installed))
                 .flatten(),
             lines.unwrap_or_default(),
-            button,
+            labels,
         )
     }
 
@@ -358,7 +366,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
     let Some(root) = dialogs.root_in(page.spec().dialog) else {
         return;
     };
-    let (mut hint, mut lines, label) = page.texts(selected);
+    let (mut hint, mut lines, labels) = page.texts(selected);
     let mut warning = page.conflict_warning();
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
@@ -372,7 +380,11 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
             break;
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
-        if let Some((_, key)) = label.filter(|(button, _)| id == Some(*button)) {
+        let label = labels
+            .iter()
+            .flatten()
+            .find_map(|&(button, key)| (id == Some(button)).then_some(key));
+        if let Some(key) = label {
             // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
             // `Prop::Label` with the string key to flip it cleanly.
             crate::ui::shell::page::set_if_changed(
@@ -423,6 +435,14 @@ fn mods_status_key(
                 "VERA:MixEditHelp"
             } else {
                 "VERA:MixModsHelp"
+            };
+            return Some(key);
+        }
+        mix_mods_shell::CREATE => {
+            let key = if page.mods.editing_mix() {
+                "VERA:MixSaveHelp"
+            } else {
+                "VERA:MixCreateHelp"
             };
             return Some(key);
         }
@@ -684,15 +704,15 @@ mod tests {
         };
         assert_eq!(
             page.texts(Some(0)).2,
-            Some((mods_shell::MIX, "VERA:MixEdit"))
+            [Some((mods_shell::MIX, "VERA:MixEdit")), None]
         );
         assert_eq!(
             page.texts(Some(1)).2,
-            Some((mods_shell::MIX, "VERA:MixMods"))
+            [Some((mods_shell::MIX, "VERA:MixMods")), None]
         );
         assert_eq!(
             page.texts(None).2,
-            Some((mods_shell::MIX, "VERA:MixMods"))
+            [Some((mods_shell::MIX, "VERA:MixMods")), None]
         );
         let mix_page = ModsPage {
             mods: &mods,
@@ -700,7 +720,22 @@ mod tests {
         };
         assert_eq!(
             mix_page.texts(Some(1)).2,
-            Some((mix_mods_shell::ADD, "VERA:MixAdd"))
+            [
+                Some((mix_mods_shell::ADD, "VERA:MixAdd")),
+                Some((mix_mods_shell::CREATE, "VERA:MixCreate")),
+            ]
+        );
+        mods.edit_mix(&["Gamma".into(), "Alpha".into()]);
+        let editing = ModsPage {
+            mods: &mods,
+            shown: Shown::Mix,
+        };
+        assert_eq!(
+            editing.texts(Some(1)).2,
+            [
+                Some((mix_mods_shell::ADD, "VERA:MixRemove")),
+                Some((mix_mods_shell::CREATE, "VERA:MixSave")),
+            ]
         );
     }
 }
