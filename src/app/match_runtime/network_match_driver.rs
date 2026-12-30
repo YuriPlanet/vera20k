@@ -15,7 +15,9 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
-use crate::net::live_commands::{MatchSpeedChange, SpeedRefusal};
+use crate::net::live_commands::{LiveCommandSession, MatchSpeedChange, SpeedRefusal};
+use crate::sim::command::Command;
+use crate::sim::stand_in::PlayedBy;
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::RectPx;
 
@@ -345,8 +347,21 @@ pub(crate) fn post_connection_changes(
         network_match::house_player_name(&match_state.session, &match_state.sim_runtime, house)
             .map(|name| crate::i18n::tr_fill(key, &[("name", &name)]))
     };
+    // While the computer plays a base for its player, `post_hand_over` says
+    // when they are away and when they are back.
+    let with_computer = |house: i8| {
+        match_state.sim_runtime.runtime().is_some_and(|runtime| {
+            let sim = &runtime.simulation;
+            sim.session()
+                .network_source_house(house)
+                .and_then(|index| sim.houses().order().get(index))
+                .and_then(|owner| sim.houses().get(owner))
+                .is_some_and(|house| house.stand_in().is_some())
+        })
+    };
     let lines: Vec<String> = connections
         .into_iter()
+        .filter(|change| !with_computer(change.house))
         .filter_map(|change| {
             let key = if change.responding {
                 "VERA:PlayerResponding"
@@ -379,8 +394,38 @@ pub(crate) fn post_connection_changes(
     }
 }
 
-/// VERA: the computer plays `owner`'s base from now on, or its player does
-/// again ([`crate::sim::stand_in`]).
+/// VERA: in an online match with Computer Takeover this game says every few
+/// seconds that its player is here, busy or idle: the computer plays on for a
+/// player the match stops hearing ([`crate::sim::stand_in`]).
+pub(crate) fn say_player_is_here(match_state: &mut MatchState) {
+    let (Some(live), Some(runtime)) = (
+        match_state.live_network.as_ref(),
+        match_state.sim_runtime.runtime(),
+    ) else {
+        return;
+    };
+    let sim = &runtime.simulation;
+    let Some(house) = sim.signing_house() else {
+        return;
+    };
+    let frame = sim.session().binary_frame();
+    if !live.sign_due(frame, sim.sign_frames()) {
+        return;
+    }
+    let owner = sim.interner().resolve(house).to_owned();
+    let sign = Command::Presence {
+        here: true,
+        reached: frame,
+    };
+    if match_state.try_schedule_command(&owner, sign).is_some()
+        && let Some(live) = match_state.live_network.as_mut()
+    {
+        live.note_signed(frame);
+    }
+}
+
+/// VERA: `now` plays `owner`'s base from here on ([`crate::sim::stand_in`]).
+/// A game that only runs through what it missed says nothing about it.
 pub(crate) fn post_hand_over(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -393,16 +438,25 @@ pub(crate) fn post_hand_over(
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     owner: crate::sim::intern::InternedId,
-    computer: bool,
+    now: PlayedBy,
 ) {
+    if match_state
+        .live_network
+        .as_ref()
+        .is_some_and(LiveCommandSession::restoring_match)
+    {
+        return;
+    }
     let own = match_state
         .sim_runtime
         .runtime()
         .is_some_and(|runtime| runtime.simulation.session().current_house() == Some(owner));
-    let text = match (own, computer) {
-        (true, true) => crate::i18n::tr("VERA:ComputerPlaysYourBase"),
-        (true, false) => crate::i18n::tr("VERA:YouPlayYourBase"),
-        (false, true) => {
+    let text = match (own, now) {
+        (true, PlayedBy::Player) => crate::i18n::tr("VERA:YouPlayYourBase"),
+        (true, PlayedBy::Computer | PlayedBy::ComputerUntilBack) => {
+            crate::i18n::tr("VERA:ComputerPlaysYourBase")
+        }
+        (false, now) => {
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -416,10 +470,13 @@ pub(crate) fn post_hand_over(
             ) else {
                 return;
             };
-            crate::i18n::tr_fill("VERA:ComputerPlaysBase", &[("name", &name)])
+            let key = match now {
+                PlayedBy::Player => "VERA:PlayerIsBack",
+                PlayedBy::Computer => "VERA:ComputerPlaysBase",
+                PlayedBy::ComputerUntilBack => "VERA:ComputerPlaysUntilBack",
+            };
+            crate::i18n::tr_fill(key, &[("name", &name)])
         }
-        // Nobody takes back a base that isn't theirs yet.
-        (false, false) => return,
     };
     let mut ctx = match_state.message_ctx(
         platform,

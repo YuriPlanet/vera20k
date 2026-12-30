@@ -606,7 +606,8 @@ fn resolve_command_subject<'a>(
         | Command::ModuleMessage { .. }
         | Command::DropshipLoadout { .. }
         | Command::DropshipDraft { .. }
-        | Command::HandOver { .. } => CommandSubject::Primary(PrimaryHouse),
+        | Command::HandOver { .. }
+        | Command::Presence { .. } => CommandSubject::Primary(PrimaryHouse),
         Command::SellBuilding { entity_id }
         | Command::ToggleRepair { entity_id }
         | Command::SetBuildingOnLine { entity_id, .. }
@@ -737,7 +738,8 @@ fn resolve_native_command_subject(
         | SpecialPlaceRecord::OPCODE => CommandSubject::Primary(FullControl),
         crate::sim::command::VERA_DROPSHIP_LOADOUT_OPCODE
         | crate::sim::command::VERA_DROPSHIP_DRAFT_OPCODE
-        | crate::sim::command::VERA_HAND_OVER_OPCODE => CommandSubject::Primary(PrimaryHouse),
+        | crate::sim::command::VERA_HAND_OVER_OPCODE
+        | crate::sim::command::VERA_PRESENCE_OPCODE => CommandSubject::Primary(PrimaryHouse),
         // Only decoded receivers above may execute synchronized records.
         _ => CommandSubject::Refused,
     }

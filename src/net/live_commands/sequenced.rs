@@ -930,6 +930,9 @@ pub(super) struct SequencedSession {
     // among them, and the changes the app has yet to post.
     behind: u32,
     lag_changes: Vec<MatchLagChange>,
+    /// The frame at which this game last said that its player is here, in a
+    /// match that goes by such signs (`crate::sim::stand_in`).
+    signed: Option<u32>,
 }
 
 impl super::LiveCommandSession {
@@ -1071,7 +1074,22 @@ impl SequencedSession {
             connection_changes: Vec::new(),
             behind: 0,
             lag_changes: Vec::new(),
+            signed: None,
         }
+    }
+
+    /// See [`super::LiveCommandSession::sign_due`].
+    pub(super) fn sign_due(&self, frame: u32, every: u32) -> bool {
+        !self.restoring
+            && self.watch.is_none()
+            && !self.keep_running_for_exit
+            && self
+                .signed
+                .is_none_or(|last| frame.wrapping_sub(last) >= every)
+    }
+
+    pub(super) fn note_signed(&mut self, frame: u32) {
+        self.signed = Some(frame);
     }
 
     /// A watcher joins a match under way too, but sends nothing: it has no

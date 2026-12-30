@@ -1649,6 +1649,28 @@ impl Simulation {
         .encode()
     }
 
+    /// VERA extension: the event with which `command_owner`'s player is
+    /// `here`, or leaves for now, from a game that has `reached` this frame
+    /// ([`crate::sim::stand_in`]). `None` for a House this process does not
+    /// send for.
+    pub fn encode_presence_record(
+        &self,
+        command_owner: InternedId,
+        here: bool,
+        reached: u32,
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::PresenceRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            here,
+            reached,
+        }
+        .encode()
+    }
+
     /// Encode one draft preview event (0x39) with this player's sender.
     pub fn encode_dropship_draft_record(
         &self,
@@ -2138,6 +2160,14 @@ pub fn decode_native_command_record(
         return envelope(Command::HandOver {
             house_index: typed.house_index,
             controller: typed.controller,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_PRESENCE_OPCODE {
+        let typed = crate::sim::command::PresenceRecord::decode(record)?;
+        return envelope(Command::Presence {
+            here: typed.here,
+            reached: typed.reached,
         });
     }
 

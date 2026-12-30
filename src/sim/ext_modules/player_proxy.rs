@@ -99,6 +99,8 @@ fn record_hold(record: &CommandRecord) -> ManualHold<'static> {
         || c::PaidSuperRecord::decode(record).is_some() { return ManualHold::Domain(Domain::Abilities); }
     if let Some(order) = c::AresTrenchRedirectRecord::decode(record)
         && let c::MegaMissionTarget::Object { id } = order.source { return actor(id); }
+    // The game says by itself that its player is here (`sim::stand_in`).
+    if record.opcode() == c::VERA_PRESENCE_OPCODE { return ManualHold::Nothing; }
     // Planning mode's own events: connect (one or a batch), commit and delete.
     if matches!(record.opcode(), 0x2A..=0x2C | c::planning_batch::OPCODE) { return ManualHold::Domain(Domain::Forces); }
     ManualHold::Everything
@@ -113,7 +115,7 @@ fn manual_hold(command: &Command) -> ManualHold<'_> {
         C::Select { .. } | C::SelectGesture { .. } | C::AssignControlGroup { .. } | C::MoveFlash { .. }
         | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
         | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. }
-        | C::HandOver { .. } => ManualHold::Nothing,
+        | C::HandOver { .. } | C::Presence { .. } => ManualHold::Nothing,
         C::Move { entity_id, .. } | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
         | C::AttackMove { entity_id, .. } | C::Guard { entity_id, .. } | C::DeployMcv { entity_id }
         | C::UndeployBuilding { entity_id } | C::SellBuilding { entity_id } | C::ToggleRepair { entity_id }

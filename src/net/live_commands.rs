@@ -671,6 +671,22 @@ impl LiveCommandSession {
             .is_some_and(|session| session.restoring())
     }
 
+    /// VERA: whether this game should say again, at `frame`, that its player
+    /// is here ([`crate::sim::stand_in`]): once every so many frames, in a
+    /// match that plays on without a player who drops out. Not while it only
+    /// runs through what it missed, nor once its player leaves.
+    pub fn sign_due(&self, frame: u32, every: u32) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.sign_due(frame, every))
+    }
+
+    pub fn note_signed(&mut self, frame: u32) {
+        if let Some(session) = self.sequenced.as_mut() {
+            session.note_signed(frame);
+        }
+    }
+
     /// VERA: this game watches the match instead of playing in it
     /// (Networking.md, Watching). It follows the local House and sends
     /// nothing into the match.

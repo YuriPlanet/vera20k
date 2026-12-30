@@ -581,6 +581,10 @@ pub const VERA_SILO_SUPER_PAYLOAD_LEN: u8 = 12;
 pub const VERA_HAND_OVER_OPCODE: u8 = 0x3A;
 /// Layout: `house_index:i32, controller:u8` (5 bytes).
 pub const VERA_HAND_OVER_PAYLOAD_LEN: u8 = 5;
+/// VERA-only: whether the sending player is here ([`PresenceRecord`]).
+pub const VERA_PRESENCE_OPCODE: u8 = 0x3B;
+/// Layout: `here:u8, reached:u32` (5 bytes).
+pub const VERA_PRESENCE_PAYLOAD_LEN: u8 = 5;
 
 #[path = "planning_batch.rs"]
 pub mod planning_batch;
@@ -685,6 +689,7 @@ pub fn event_body_len(opcode: u8) -> Option<u8> {
             Some(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)
         }
         VERA_HAND_OVER_OPCODE => Some(VERA_HAND_OVER_PAYLOAD_LEN),
+        VERA_PRESENCE_OPCODE => Some(VERA_PRESENCE_PAYLOAD_LEN),
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
@@ -1187,6 +1192,52 @@ impl HandOverRecord {
                 Self::PLAYER => HouseController::Player,
                 level => HouseController::Computer { level },
             },
+        })
+    }
+}
+
+/// VERA-only: the sender's own game says that its player is here, or that
+/// they leave for now ([`Command::Presence`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresenceRecord {
+    pub house_id: i8,
+    pub frame: i32,
+    pub here: bool,
+    /// The match frame the sender's game had reached. The header's frame is
+    /// where the record joins the match, which a game that is still catching
+    /// up may be far behind.
+    pub reached: u32,
+}
+
+impl PresenceRecord {
+    /// `None` for a sender no event header can carry.
+    pub fn encode(self) -> Option<CommandRecord> {
+        let mut payload = [0; VERA_PRESENCE_PAYLOAD_LEN as usize];
+        payload[0] = u8::from(self.here);
+        payload[1..].copy_from_slice(&self.reached.to_le_bytes());
+        CommandRecord::encode(
+            VERA_PRESENCE_OPCODE,
+            i32::from(self.house_id),
+            self.frame,
+            &payload,
+        )
+        .ok()
+    }
+
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        if record.opcode() != VERA_PRESENCE_OPCODE || record.house_id() < 0 {
+            return None;
+        }
+        let here = match record.payload_field::<0, 1>() {
+            [0] => false,
+            [1] => true,
+            _ => return None,
+        };
+        Some(Self {
+            house_id: record.house_id(),
+            frame: record.frame_stamp(),
+            here,
+            reached: u32::from_le_bytes(record.payload_field::<1, 4>()),
         })
     }
 }
@@ -2298,6 +2349,11 @@ pub enum Command {
         house_index: i32,
         controller: HouseController,
     },
+    /// VERA extension: the issuing player is `here`, or leaves for now
+    /// (0x3B, `sim::stand_in`), and their game has `reached` this frame of
+    /// the match. It says so by itself every few seconds, for the computer
+    /// plays on for a player the others stop hearing.
+    Presence { here: bool, reached: u32 },
 }
 
 /// A local selection clears first, removes individual members, then
@@ -2404,7 +2460,8 @@ impl Command {
             | Self::ModuleMessage { .. }
             | Self::DropshipLoadout { .. }
             | Self::DropshipDraft { .. }
-            | Self::HandOver { .. } => [None, None],
+            | Self::HandOver { .. }
+            | Self::Presence { .. } => [None, None],
         };
         ids.into_iter().flatten()
     }
@@ -2470,7 +2527,8 @@ impl Command {
             | Self::ModuleMessage { .. }
             | Self::DropshipLoadout { .. }
             | Self::DropshipDraft { .. }
-            | Self::HandOver { .. } => true,
+            | Self::HandOver { .. }
+            | Self::Presence { .. } => true,
         }
     }
 

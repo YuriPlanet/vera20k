@@ -1110,6 +1110,7 @@ pub fn schedule_command_in_sim(
                 | Command::RemovePlayer { .. }
                 | Command::Ally { .. }
                 | Command::HandOver { .. }
+                | Command::Presence { .. }
                 | Command::DropshipLoadout { .. }
                 | Command::DropshipDraft { .. }
         )
@@ -1183,6 +1184,10 @@ pub fn schedule_command_in_sim(
             controller,
         } => {
             let record = sim.encode_hand_over_record(owner_id, house_index, controller)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::Presence { here, reached } => {
+            let record = sim.encode_presence_record(owner_id, here, reached)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::SellWallAtCell { x, y } => {

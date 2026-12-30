@@ -224,11 +224,14 @@ pub fn flag_house_to_die(houses: &mut Houses, binary_frame: u32, owner: Interned
 }
 
 /// `0x005E2BA0`: the human (`+0x1EC`), undefeated (`+0x1F5`) Houses other
-/// than `owner`.
+/// than `owner`. VERA: one the computer plays until its player is back is
+/// still theirs.
 pub(crate) fn other_undefeated_humans(houses: &Houses, owner: InternedId) -> usize {
     houses
         .iter()
-        .filter(|(id, house)| **id != owner && house.is_human() && !house.is_defeated())
+        .filter(|(id, house)| {
+            **id != owner && (house.is_human() || house.player_may_return()) && !house.is_defeated()
+        })
         .count()
 }
 

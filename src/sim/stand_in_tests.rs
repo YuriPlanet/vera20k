@@ -68,10 +68,10 @@ fn game(rules: &RuleSet, mode: ScenarioGameMode, seat: usize) -> (Simulation, [I
         house
     });
     sim.session.install_current_house(Some(houses[seat]));
-    sim.houses
-        .get_mut(&houses[seat])
-        .unwrap()
-        .assign_player_control(true);
+    for (index, house) in houses.iter().enumerate() {
+        let house = sim.houses.get_mut(house).unwrap();
+        house.assign_player_control(index == seat);
+    }
     let team = |ally: &str| [ally.to_ascii_uppercase()].into_iter().collect();
     sim.install_house_alliances(
         HouseAllianceAdmission::Admitted(HouseAllianceMap::from([
@@ -115,6 +115,9 @@ fn frame(
                     house_index,
                     controller,
                 } => sim.encode_hand_over_record(*sender, *house_index, *controller),
+                Command::Presence { here, reached } => {
+                    sim.encode_presence_record(*sender, *here, *reached)
+                }
                 Command::SynchronizedRecord { record } => Some(record.clone()),
                 Command::Move { .. } | Command::Attack { .. } => {
                     sim.encode_megamission_record(*sender, order)
@@ -191,7 +194,7 @@ fn the_computer_plays_a_leavers_base_on_for_their_teammate() {
                 .lifecycle_outputs
                 .contains(&LifecycleOutput::HouseHandedOver {
                     owner: ann,
-                    computer: true
+                    now: PlayedBy::Computer
                 }),
             "everyone is told"
         );
@@ -548,7 +551,7 @@ fn a_player_hands_their_base_over_and_takes_it_back() {
             .lifecycle_outputs
             .contains(&LifecycleOutput::HouseHandedOver {
                 owner: ann,
-                computer: false
+                now: PlayedBy::Player
             })
     );
     let emergency = sim.houses[&ann].strategy_emergency();
@@ -741,4 +744,430 @@ fn a_player_who_looks_on_gives_no_orders() {
     );
     frame(&mut sim, &rules, &[(ann, Command::ExitMatch)]);
     assert!(sim.quit_requested());
+}
+
+/// [`game`] online, at ten frames a second, where the players' games say that
+/// they are here.
+fn online(rules: &RuleSet, seat: usize) -> (Simulation, [InternedId; 3]) {
+    let (mut sim, houses) = game(rules, ScenarioGameMode::Lan, seat);
+    let every_frame = std::num::NonZeroU8::new(1).unwrap();
+    sim.session
+        .install_network_command_timing(0, every_frame, 0..3);
+    sim.session.configure_sequenced_clock(10);
+    assert_eq!(sim.sign_frames(), 30);
+    assert_eq!(sim.signing_house(), Some(houses[seat]));
+    (sim, houses)
+}
+
+/// What the game of a player who is up with the match says of them.
+fn here(sim: &Simulation) -> Command {
+    Command::Presence {
+        here: true,
+        reached: sim.session.binary_frame(),
+    }
+}
+
+fn leaving_for_now(sim: &Simulation) -> Command {
+    Command::Presence {
+        here: false,
+        reached: sim.session.binary_frame(),
+    }
+}
+
+/// Who took over which House in this frame.
+fn handed_over(output: &SimFrameOutput) -> Vec<(InternedId, PlayedBy)> {
+    output
+        .lifecycle_outputs
+        .iter()
+        .filter_map(|output| match output {
+            LifecycleOutput::HouseHandedOver { owner, now } => Some((*owner, *now)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Plays on for this many seconds, while the games of `present` give their
+/// signs, and lists what changed hands.
+fn play_on(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    seconds: u32,
+    present: &[InternedId],
+) -> Vec<(InternedId, PlayedBy)> {
+    let mut changes = Vec::new();
+    for tick in 0..seconds * 10 {
+        let orders: Vec<_> = present
+            .iter()
+            .filter(|_| tick % sim.sign_frames() == 0)
+            .map(|&player| (player, here(sim)))
+            .collect();
+        changes.extend(handed_over(&frame(sim, rules, &orders)));
+    }
+    changes
+}
+
+/// Half a minute without a sign, and the computer plays on for a player, with
+/// a teammate or without. A sign from a game that has caught up gives their
+/// base back; one that still shows them the past doesn't.
+#[test]
+fn the_computer_plays_until_a_player_who_dropped_out_is_back() {
+    let rules = rules();
+    for away in [0, 2] {
+        let (mut sim, houses) = online(&rules, 1);
+        let gone = houses[away];
+        let rest: Vec<_> = houses.into_iter().filter(|&house| house != gone).collect();
+        assert_eq!(play_on(&mut sim, &rules, 60, &houses), []);
+        assert_eq!(play_on(&mut sim, &rules, 26, &rest), []);
+        assert!(sim.houses[&gone].is_human());
+        assert_eq!(
+            play_on(&mut sim, &rules, 9, &rest),
+            [(gone, PlayedBy::ComputerUntilBack)]
+        );
+        let house = &sim.houses[&gone];
+        assert_eq!(house.stand_in_level(), Some(AiDifficulty::Vera));
+        assert!(!house.is_human() && house.is_player_seat());
+        assert!(house.player_present() && house.player_may_return() && !house.left_game());
+
+        // The match goes on, for as long as the relay keeps their place.
+        assert_eq!(play_on(&mut sim, &rules, 120, &rest), []);
+        for house in houses.map(|house| &sim.houses[&house]) {
+            assert!(!house.has_won() && !house.has_lost());
+            assert!(!house.is_defeated() && !house.is_to_die());
+        }
+
+        let behind = Command::Presence {
+            here: true,
+            reached: sim.session.binary_frame() - 40,
+        };
+        let output = frame(&mut sim, &rules, &[(gone, behind)]);
+        assert_eq!(handed_over(&output), []);
+        assert!(!sim.houses[&gone].is_human());
+        let back = here(&sim);
+        let output = frame(&mut sim, &rules, &[(gone, back)]);
+        assert_eq!(handed_over(&output), [(gone, PlayedBy::Player)]);
+        let house = &sim.houses[&gone];
+        assert!(house.is_human() && house.stand_in().is_none());
+        assert_eq!(house.ui_name(), &HouseUiName::handle(NAMES[away]));
+        assert_eq!(play_on(&mut sim, &rules, 60, &houses), []);
+    }
+}
+
+/// The time without a sign is what counts: someone whose game never came this
+/// far is gone too, and a slow PC's player stays, however far it is behind.
+#[test]
+fn a_player_who_never_came_is_gone_and_a_slow_one_is_here() {
+    let rules = rules();
+    let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+    assert_eq!(play_on(&mut sim, &rules, 60, &[]), [], "nobody says a word");
+    let mut changes = Vec::new();
+    for tick in 0..400 {
+        let mut orders = Vec::new();
+        if tick % 30 == 0 {
+            orders.push((bob, here(&sim)));
+        }
+        if tick % 60 == 0 {
+            let reached = sim.session.binary_frame() / 2;
+            orders.push((
+                cat,
+                Command::Presence {
+                    here: true,
+                    reached,
+                },
+            ));
+        }
+        changes.extend(handed_over(&frame(&mut sim, &rules, &orders)));
+    }
+    assert_eq!(changes, [(ann, PlayedBy::ComputerUntilBack)]);
+    assert!(sim.houses[&cat].is_human());
+}
+
+/// A player who quits can say so: the computer plays at once.
+#[test]
+fn a_player_leaves_for_now_and_comes_back() {
+    let rules = rules();
+    let (mut sim, houses) = online(&rules, 1);
+    let [ann, bob, cat] = houses;
+    assert_eq!(play_on(&mut sim, &rules, 6, &houses), []);
+    let leaves = leaving_for_now(&sim);
+    let output = frame(&mut sim, &rules, &[(cat, leaves.clone())]);
+    assert_eq!(handed_over(&output), [(cat, PlayedBy::ComputerUntilBack)]);
+    assert!(sim.houses[&cat].player_may_return() && !sim.houses[&cat].left_game());
+    assert!(!sim.quit_requested());
+    // Again, on the way back in: it is with the computer already.
+    let output = frame(&mut sim, &rules, &[(cat, leaves)]);
+    assert_eq!(handed_over(&output), []);
+    assert_eq!(play_on(&mut sim, &rules, 60, &[ann, bob]), []);
+    let back = here(&sim);
+    let output = frame(&mut sim, &rules, &[(cat, back)]);
+    assert_eq!(handed_over(&output), [(cat, PlayedBy::Player)]);
+
+    // On the player's own machine nothing ends: a game that comes back runs
+    // through this order of its own again.
+    let leaves = leaving_for_now(&sim);
+    frame(&mut sim, &rules, &[(bob, leaves)]);
+    assert!(!sim.quit_requested() && sim.houses[&bob].player_may_return());
+    assert!(sim.take_executed_exit_owner().is_none());
+}
+
+/// The relay takes a player who stayed away too long out of the match, under
+/// that player's own name. Their base stays with a teammate, and goes without.
+#[test]
+fn a_player_who_stays_away_loses_their_place() {
+    let rules = rules();
+    for (away, kept) in [(0, true), (2, false)] {
+        for quits in [false, true] {
+            let (mut sim, houses) = online(&rules, 1);
+            let gone = houses[away];
+            let rest: Vec<_> = houses.into_iter().filter(|&house| house != gone).collect();
+            frame(&mut sim, &rules, &[]);
+            let leaves = leaving_for_now(&sim);
+            frame(&mut sim, &rules, &[(gone, leaves)]);
+            // Someone on the way back in may still leave for good.
+            let order = if quits {
+                Command::ExitMatch
+            } else {
+                Command::RemovePlayer {
+                    source: away as i32,
+                }
+            };
+            let output = frame(&mut sim, &rules, &[(gone, order)]);
+            assert_eq!(handed_over(&output), [], "the computer has it already");
+            let house = &sim.houses[&gone];
+            assert!(house.left_game() && !house.player_present() && !house.player_may_return());
+            assert_eq!(!house.is_defeated() && !house.is_to_die(), kept);
+            let back = here(&sim);
+            frame(&mut sim, &rules, &[(gone, back)]);
+            assert_eq!(play_on(&mut sim, &rules, 3, &rest), []);
+            assert!(!sim.houses[&gone].is_human());
+            assert_eq!(!sim.houses[&gone].is_defeated(), kept);
+        }
+    }
+}
+
+/// A teammate who is away still holds the place of one who left, and loses it
+/// with their own.
+#[test]
+fn a_team_that_stays_away_goes_together() {
+    let rules = rules();
+    let (mut sim, houses) = online(&rules, 2);
+    let [ann, bob, cat] = houses;
+    frame(&mut sim, &rules, &[]);
+    let leaves = leaving_for_now(&sim);
+    frame(&mut sim, &rules, &[(ann, leaves)]);
+    frame(&mut sim, &rules, &[(bob, Command::ExitMatch)]);
+    for house in [ann, bob] {
+        assert!(!sim.houses[&house].is_to_die() && !sim.houses[&house].is_defeated());
+        assert!(!sim.houses[&house].is_human());
+    }
+    frame(
+        &mut sim,
+        &rules,
+        &[(ann, Command::RemovePlayer { source: 0 })],
+    );
+    for house in [ann, bob] {
+        assert!(sim.houses[&house].is_to_die() || sim.houses[&house].is_defeated());
+    }
+    assert!(!sim.houses[&cat].is_to_die() && !sim.houses[&cat].is_defeated());
+}
+
+/// Whoever was beaten and watches still notices that a player is gone, and
+/// the computer never plays for them.
+#[test]
+fn a_watching_player_keeps_the_match_going() {
+    let rules = rules();
+    let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+    frame(&mut sim, &rules, &[(bob, Command::Destruct)]);
+    assert_eq!(play_on(&mut sim, &rules, 6, &[ann, bob, cat]), []);
+    assert!(sim.houses[&bob].is_defeated());
+    assert_eq!(sim.signing_house(), Some(bob));
+    let mut changes = play_on(&mut sim, &rules, 40, &[bob]);
+    changes.sort_by_key(|(house, _)| sim.houses.index_of(*house));
+    assert_eq!(
+        changes,
+        [ann, cat].map(|house| (house, PlayedBy::ComputerUntilBack))
+    );
+    // One who watches can go quiet, or leave, without a base to look after.
+    assert_eq!(
+        play_on(&mut sim, &rules, 40, &[cat]),
+        [(cat, PlayedBy::Player)]
+    );
+    assert!(sim.houses[&bob].stand_in().is_none());
+}
+
+/// Two players share a base: either of them plays it on alone.
+#[test]
+fn a_shared_base_waits_for_nobody_while_one_of_them_plays() {
+    let rules = rules();
+    let (mut sim, [ann, bob, cat]) = game(&rules, ScenarioGameMode::Lan, 1);
+    sim.session
+        .install_shared_house_sources_for_test(vec![0, 0, 1, 2], Some(2));
+    let every_frame = std::num::NonZeroU8::new(1).unwrap();
+    sim.session
+        .install_network_command_timing(0, every_frame, 0..4);
+    sim.session.configure_sequenced_clock(10);
+    let from = |source: i8, order: Command| {
+        let Command::Presence { here, reached } = order else {
+            panic!("a sign");
+        };
+        let record = crate::sim::command::PresenceRecord {
+            house_id: source,
+            frame: reached as i32,
+            here,
+            reached,
+        };
+        let record = record.encode().unwrap();
+        (ann, Command::SynchronizedRecord { record })
+    };
+    let leaves = from(0, leaving_for_now(&sim));
+    assert_eq!(handed_over(&frame(&mut sim, &rules, &[leaves])), []);
+    for tick in 0..400 {
+        let mut orders = Vec::new();
+        if tick % 30 == 0 {
+            let sign = here(&sim);
+            orders = vec![from(1, sign.clone()), from(2, sign.clone()), from(3, sign)];
+        }
+        assert_eq!(handed_over(&frame(&mut sim, &rules, &orders)), []);
+    }
+    assert!(sim.houses[&ann].is_human());
+    // Then neither of them.
+    let mut changes = Vec::new();
+    for tick in 0..340 {
+        let mut orders = Vec::new();
+        if tick % 30 == 0 {
+            let sign = here(&sim);
+            orders = vec![from(2, sign.clone()), from(3, sign)];
+        }
+        changes.extend(handed_over(&frame(&mut sim, &rules, &orders)));
+    }
+    assert_eq!(changes, [(ann, PlayedBy::ComputerUntilBack)]);
+    let back = from(1, here(&sim));
+    assert_eq!(
+        handed_over(&frame(&mut sim, &rules, &[back])),
+        [(ann, PlayedBy::Player)]
+    );
+    for house in [bob, cat] {
+        assert!(sim.houses[&house].is_human());
+    }
+}
+
+/// What a player ordered before they dropped out reaches the match with their
+/// connection, long after the computer took over: it does nothing. Once they
+/// are back their orders count again.
+#[test]
+fn orders_sent_while_away_do_nothing() {
+    let rules = rules();
+    let (mut sim, [ann, ..]) = online(&rules, 0);
+    let tank = sim.spawn_object("TANK", "Ann", 14, 14, 0, &rules).unwrap();
+    let order = Command::Move {
+        entity_id: tank,
+        target_rx: 14,
+        target_ry: 28,
+    };
+    let stands = |sim: &Simulation| {
+        let tank = sim.substrate.entities.get(tank).unwrap();
+        (tank.position.rx(), tank.position.ry())
+    };
+    frame(&mut sim, &rules, &[]);
+    let leaves = leaving_for_now(&sim);
+    frame(&mut sim, &rules, &[(ann, leaves)]);
+    frame(&mut sim, &rules, &[(ann, order.clone())]);
+    play_on(&mut sim, &rules, 6, &[]);
+    assert_eq!(stands(&sim), (14, 14));
+    let back = here(&sim);
+    assert!(sim.can_issue_local_command(&back, &rules));
+    frame(&mut sim, &rules, &[(ann, back)]);
+    frame(&mut sim, &rules, &[(ann, order)]);
+    play_on(&mut sim, &rules, 6, &[]);
+    assert!(stands(&sim).1 > 14);
+}
+
+/// Nobody asks for signs without the option, and nothing follows from one.
+/// A match that goes by them, but where nobody gives any, stays as it is: a
+/// local network's, whose players wait for each other.
+#[test]
+fn a_match_without_signs_is_as_it_was() {
+    let rules = rules();
+    let (mut sim, houses) = online(&rules, 1);
+    let mut other = sim.clone();
+    for sim in [&mut sim, &mut other] {
+        sim.session.game_options_mut_for_test().computer_takeover = false;
+        assert_eq!(sim.signing_house(), None);
+    }
+    for tick in 0..400 {
+        let signs = if tick % 30 == 0 {
+            vec![(houses[1], here(&sim)), (houses[2], leaving_for_now(&sim))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(handed_over(&frame(&mut sim, &rules, &signs)), []);
+        frame(&mut other, &rules, &[]);
+        assert_eq!(sim.state_hash(), other.state_hash());
+    }
+    let (mut quiet, _) = online(&rules, 1);
+    assert_eq!(play_on(&mut quiet, &rules, 60, &[]), []);
+    assert!(
+        quiet
+            .houses
+            .values()
+            .all(|house| house.last_sign().is_none())
+    );
+}
+
+/// Every player's game sees the same, whoever drops out, comes back or quits.
+#[test]
+fn players_come_and_go_alike_in_every_game() {
+    let rules = rules();
+    let mut games: Vec<Simulation> = (0..3).map(|seat| online(&rules, seat).0).collect();
+    let [ann, bob, cat] = online(&rules, 0).1;
+    let mut changes = Vec::new();
+    for tick in 0..900 {
+        let now = here(&games[0]);
+        let mut orders = Vec::new();
+        if tick % 30 == 0 {
+            orders.push((bob, now.clone()));
+            // Ann drops out for a minute; Cat quits, comes back and is gone.
+            if !(90..690).contains(&tick) {
+                orders.push((ann, now.clone()));
+            }
+            if (0..150).contains(&tick) || (300..450).contains(&tick) {
+                orders.push((cat, now));
+            }
+        }
+        if tick == 155 {
+            orders.push((cat, leaving_for_now(&games[0])));
+        }
+        if tick == 880 {
+            orders.push((cat, Command::RemovePlayer { source: 2 }));
+        }
+        let told: Vec<_> = games
+            .iter_mut()
+            .map(|sim| handed_over(&frame(sim, &rules, &orders)))
+            .collect();
+        assert!(told.windows(2).all(|pair| pair[0] == pair[1]));
+        changes.extend(told[0].iter().map(|&change| (tick, change)));
+        let states: Vec<u64> = games.iter().map(|sim| sim.state_hash()).collect();
+        assert!(
+            states.windows(2).all(|pair| pair[0] == pair[1]),
+            "frame {tick}: {states:?}"
+        );
+        // Each machine controls its own player's base, and only that one.
+        for (seat, sim) in games.iter().enumerate() {
+            let own = [ann, bob, cat][seat];
+            for house in [ann, bob, cat] {
+                let controls = house == own && sim.houses[&house].is_human();
+                assert_eq!(sim.houses[&house].player_control(), controls);
+            }
+        }
+    }
+    let (away, back) = (PlayedBy::ComputerUntilBack, PlayedBy::Player);
+    assert_eq!(
+        changes,
+        [
+            (155, (cat, away)),
+            (300, (cat, back)),
+            (390, (ann, away)),
+            (690, (ann, back)),
+            (750, (cat, away)),
+        ]
+    );
 }

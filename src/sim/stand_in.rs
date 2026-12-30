@@ -8,6 +8,16 @@
 //! what the computer has no part in ([`HouseState::is_player_seat`]): the map
 //! they explored, their alliances and their place among the players.
 //!
+//! An online match plays on without a player who drops out, and lets them come
+//! back for a while. The match itself can't tell who that is: what a game sees
+//! of the others' connections is its own. So every player's game says now and
+//! then, in an order like any other, that its player is here
+//! ([`Command::Presence`]). Those orders reach every game at the same frame,
+//! and what follows from them is the same everywhere
+//! ([`Simulation::hear_player`]): the computer plays on for a player who gave
+//! no sign for [`SILENT_SECONDS`], and stops when they do again. Only one who
+//! left for good, or is taken out of the match, loses their place.
+//!
 //! gamemd does the same for a player who leaves a modem game, and this follows
 //! its order: the House loses its person, gets the highest IQ and the name
 //! Computer, its unfinished builds are refunded, and it plans a base around
@@ -36,6 +46,29 @@ pub use crate::skirmish_launch::AiDifficulty;
 /// loses by the change. The extra ore it gets as an opponent, it doesn't get
 /// here (`effective_purifier_count`).
 const LEAVERS_LEVEL: AiDifficulty = AiDifficulty::Vera;
+
+/// How often a player's game says that they are here, in seconds of play.
+const SIGN_SECONDS: u32 = 3;
+
+/// How long a match waits for a player's next sign before the computer plays
+/// on for them: well past a short loss of the connection, which the game makes
+/// up for by itself.
+const SILENT_SECONDS: u32 = 30;
+
+/// How close behind the match a returning game must be for its player to get
+/// their base back. Until then it still shows them the past.
+const CAUGHT_UP_SECONDS: u32 = 3;
+
+/// Who plays a House from now on ([`LifecycleOutput::HouseHandedOver`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayedBy {
+    /// Its player, again.
+    Player,
+    /// The computer: its player left, or handed it over.
+    Computer,
+    /// The computer, until its player is back.
+    ComputerUntilBack,
+}
 
 /// The player the computer stands in for, kept on their House.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,6 +106,10 @@ impl StandIn {
         self.player_left
     }
 
+    pub(crate) const fn mark_player_left(&mut self) {
+        self.player_left = true;
+    }
+
     pub(crate) fn into_player_name(self) -> HouseUiName {
         self.player_name
     }
@@ -93,7 +130,9 @@ impl HouseState {
 }
 
 /// What a player who looks on while the computer plays their House still
-/// decides: the game's speed and options, leaving, and playing it again.
+/// decides: the game's speed and options, leaving, and playing it again. An
+/// online match also takes a player who stayed away out of it under their own
+/// name.
 pub(crate) const fn player_still_sends(opcode: u8) -> bool {
     matches!(
         opcode,
@@ -101,7 +140,9 @@ pub(crate) const fn player_still_sends(opcode: u8) -> bool {
             | command::GAME_SPEED_OPCODE
             | command::EXIT_OPCODE
             | command::DESTRUCT_OPCODE
+            | command::REMOVE_PLAYER_OPCODE
             | command::VERA_HAND_OVER_OPCODE
+            | command::VERA_PRESENCE_OPCODE
     )
 }
 
@@ -114,7 +155,8 @@ pub(crate) fn player_still_gives(order: &Command) -> bool {
         | Command::LiveGameSpeed { .. }
         | Command::ExitMatch
         | Command::Destruct
-        | Command::HandOver { .. } => true,
+        | Command::HandOver { .. }
+        | Command::Presence { .. } => true,
         order => order.uses_frame_ingress(),
     }
 }
@@ -175,34 +217,148 @@ impl Simulation {
             }
         };
         if handed_over {
-            self.lifecycle_outputs
-                .emit(LifecycleOutput::HouseHandedOver {
-                    owner: house,
-                    computer: controller != HouseController::Player,
-                });
+            let now = match controller {
+                HouseController::Player => PlayedBy::Player,
+                HouseController::Computer { .. } => PlayedBy::Computer,
+            };
+            self.tell_who_plays(house, now);
         }
         handed_over
     }
 
+    fn tell_who_plays(&mut self, owner: InternedId, now: PlayedBy) {
+        self.lifecycle_outputs
+            .emit(LifecycleOutput::HouseHandedOver { owner, now });
+    }
+
     /// `owner`'s player left the match, or lost their connection for good:
     /// with VERA's Computer Takeover on, the computer plays their base on for
-    /// a teammate who still plays. False when the base should go instead.
+    /// a teammate who still plays, as it may have done while they were away.
+    /// False when the base should go instead.
     pub(crate) fn computer_takes_over_from_leaver(
         &mut self,
         owner: InternedId,
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        let Some(house) = self.houses.get_mut(&owner) else {
+            return false;
+        };
+        if house.stand_in().is_some() {
+            let waited_for = house.player_may_return();
+            house.mark_stand_in_player_left();
+            return !waited_for
+                || self.has_present_teammate(owner, |teammate| !teammate.is_defeated());
+        }
         let taken_over = self.computer_would_take_over(owner)
             && self.computer_takes_house(owner, LEAVERS_LEVEL, true, rules, effects);
         if taken_over {
-            self.lifecycle_outputs
-                .emit(LifecycleOutput::HouseHandedOver {
-                    owner,
-                    computer: true,
-                });
+            self.tell_who_plays(owner, PlayedBy::Computer);
         }
         taken_over
+    }
+
+    /// Whether this match goes by its players' signs: with VERA's Computer
+    /// Takeover on, once the battle has begun.
+    fn goes_by_signs(&self) -> bool {
+        self.session.computer_takeover() && !self.dropship_phase_active()
+    }
+
+    /// The House whose player this machine's game gives signs for, one every
+    /// [`Self::sign_frames`]; `None` where the match doesn't go by them. One
+    /// who was beaten and watches gives them too: that they still hear the
+    /// match is how it notices who doesn't.
+    pub fn signing_house(&self) -> Option<InternedId> {
+        if !self.goes_by_signs() || self.session.watcher() {
+            return None;
+        }
+        let house = self.session.current_house()?;
+        self.houses
+            .get(&house)
+            .is_some_and(HouseState::is_player_seat)
+            .then_some(house)
+    }
+
+    /// The match frames from one of a player's signs to the next.
+    pub fn sign_frames(&self) -> u32 {
+        SIGN_SECONDS * self.match_frames_per_second()
+    }
+
+    /// `owner`'s game says that its player is `here`, and that it has
+    /// `reached` this frame of the match, or that they leave for now. They
+    /// get their base back from the computer once their game has caught up,
+    /// or it goes to the computer at once. Whoever gave no sign for
+    /// [`SILENT_SECONDS`] loses theirs to it as well: a match is silent about
+    /// a player who is gone, so the signs of the others are when it looks.
+    /// False when the match doesn't go by signs.
+    pub(crate) fn hear_player(
+        &mut self,
+        owner: InternedId,
+        here: bool,
+        reached: u32,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        if !self.goes_by_signs()
+            || !self
+                .houses
+                .get(&owner)
+                .is_some_and(HouseState::is_player_seat)
+        {
+            return false;
+        }
+        let now = self.session.binary_frame();
+        let second = self.match_frames_per_second();
+        // The first sign of all starts the wait for everyone, also for a
+        // player whose game never came this far.
+        for house in self.houses.values_mut() {
+            if house.last_sign().is_none() && house.is_player_seat() {
+                house.note_sign(now);
+            }
+        }
+        if here {
+            let house = self.houses.get_mut(&owner).expect("checked House");
+            let caught_up = now.saturating_sub(reached) <= CAUGHT_UP_SECONDS * second;
+            let back = caught_up && house.player_may_return();
+            if back || house.is_human() {
+                house.note_sign(now);
+            }
+            if back && self.player_takes_house(owner, rules, effects) {
+                self.tell_who_plays(owner, PlayedBy::Player);
+            }
+        } else {
+            self.computer_plays_until_back(owner, rules, effects);
+        }
+        let silent: Vec<InternedId> = self
+            .houses
+            .in_order()
+            .filter(|house| {
+                house.is_human()
+                    && house
+                        .last_sign()
+                        .is_some_and(|heard| now.wrapping_sub(heard) > SILENT_SECONDS * second)
+            })
+            .map(HouseState::name)
+            .collect();
+        for house in silent {
+            self.computer_plays_until_back(house, rules, effects);
+        }
+        true
+    }
+
+    /// The computer plays `owner`'s base until its player is back. A beaten
+    /// player and an observer have none.
+    fn computer_plays_until_back(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !self.session.is_observer_house(owner)
+            && self.computer_takes_house(owner, LEAVERS_LEVEL, false, rules, effects)
+        {
+            self.tell_who_plays(owner, PlayedBy::ComputerUntilBack);
+        }
     }
 
     /// Whether the computer would play `owner`'s base on if its player left

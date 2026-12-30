@@ -4042,7 +4042,7 @@ fn finish_simulation_frame(
                         .gadgets_mut()
                         .reopen_command_bar_at_match_end(match_decided);
                 }
-                LifecycleOutput::HouseHandedOver { owner, computer } => {
+                LifecycleOutput::HouseHandedOver { owner, now } => {
                     state.match_state.sim_runtime.stop_copilot_of(owner);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.chrome.shell_route(),
@@ -4074,7 +4074,7 @@ fn finish_simulation_frame(
                         &mut sounds,
                         &state.settings,
                         owner,
-                        computer,
+                        now,
                     );
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
