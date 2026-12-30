@@ -33,6 +33,13 @@ fn worth_dodging(damage: i32, hp: i32) -> bool {
     damage > 0 && damage.saturating_mul(8) >= hp
 }
 
+/// Whether a dodge under way is finished whatever the time left. Shells are
+/// left out: a unit on the move ignores them, so one that still weighs a
+/// shell has already stopped and would have to start again.
+fn finishes_dodge(leaving: bool, profile: ImpactProfile) -> bool {
+    leaving && !matches!(profile, ImpactProfile::Shell { .. })
+}
+
 fn outside(cell: Cell, blasts: &[IncomingImpact<'_>]) -> bool {
     blasts
         .iter()
@@ -193,7 +200,7 @@ pub(crate) fn prepare<'a>(
                     {
                         return false;
                     }
-                    let going = leaving(u.id);
+                    let going = finishes_dodge(leaving(u.id), b.profile);
                     if !going && !profiles.get(u.type_id).is_some_and(|p|
                         time_to_dodge(b.profile, p.speed, b.radius, distance_sq(u.cell, b.cell).isqrt()))
                     {
@@ -572,11 +579,24 @@ fn an_attacker_ignores_scratches_but_a_dodge_once_begun_is_finished() {
     sim.set_logic_order_for_test(vec![tank, missiles[0]]);
     view.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Guard);
     assert!(dodges(&sim, &view, &fresh), "an idle tank has nothing to lose");
+    view.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Move);
+    assert!(dodges(&sim, &view, &fresh));
+    let wave = ArmyState { mode: Mode::Advance, wave: vec![tank], ..Default::default() };
+    assert!(!dodges(&sim, &view, &wave), "a scratch does not stop the wave on its way");
 
     // Fourteen cells in less than three frames: too late to start.
     speed(&mut sim, missiles[0], 2000.0);
     assert!(!dodges(&sim, &view, &fresh));
     assert!(dodges(&sim, &view, &begun(&view)));
+}
+
+#[test]
+fn a_tank_that_has_stopped_does_not_run_from_a_shell_it_cannot_escape() {
+    let shell = ImpactProfile::Shell { frames: 12, snap: 384 };
+    assert!(!finishes_dodge(true, shell));
+    assert!(finishes_dodge(true, ImpactProfile::Rocket { frames: 1 }));
+    assert!(finishes_dodge(true, ImpactProfile::Falling { frames: 1 }));
+    assert!(!finishes_dodge(false, ImpactProfile::Rocket { frames: 1 }));
 }
 
 #[test]
