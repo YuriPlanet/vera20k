@@ -1733,6 +1733,102 @@ fn destroy_anim_plays_its_animation_when_the_host_dies() {
     );
 }
 
+/// Clicking a unit draws its voice from the Main generator on that player's
+/// machine alone, so nothing that changes the match may be rolled on it.
+#[test]
+fn what_one_player_clicks_never_changes_a_kratos_roll() {
+    const EIGHT_HITS: &[i32] = &[10; 8];
+    const DEATH: &[i32] = &[1000];
+    // What is rolled, by which keys, whether the attacker carries the effect,
+    // and the damage of each hit on the target.
+    let rolls = [
+        (
+            "a dodge",
+            "DamageReaction.Mode=EVASION\nDamageReaction.Chance=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "damage control",
+            "DamageControl.Mode=EVASION\nDamageControl.Value=1.0\nDamageControl.Chance=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "revenge",
+            "Revenge.Chance=0.5\nRevenge.Realtime=yes\nRevenge.DamageSelfPercent=0.5\n",
+            false,
+            EIGHT_HITS,
+        ),
+        (
+            "a vampire's heal",
+            "Vampire.Percent=0.5\nVampire.Chance=0.5\n",
+            true,
+            EIGHT_HITS,
+        ),
+        (
+            "how many gifts",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=8\nGiftBox.Chances=0.5\n",
+            false,
+            DEATH,
+        ),
+        (
+            "which gifts",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT,BLOCKER\nGiftBox.Nums=8\nGiftBox.RandomType=yes\n",
+            false,
+            DEATH,
+        ),
+        (
+            "a gift's cell",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.RandomRange=3\n",
+            false,
+            DEATH,
+        ),
+        (
+            "a destroy animation",
+            "DestroyAnim.Types=BOOM,FLASH\nDestroyAnim.Random=yes\n",
+            false,
+            DEATH,
+        ),
+    ];
+    let outcome = |keys: &str, attacker_carries: bool, hits: &[i32], clicks: u32| {
+        let (mut sim, rules, firer, target) = scene("", &format!("[Luck]\nDuration=-1\n{keys}"));
+        // The hash tells names apart by the order they were first used in.
+        for name in ["BOOM", "FLASH"] {
+            sim.intern(name);
+        }
+        let carrier = if attacker_carries { firer } else { target };
+        sim.kratos_ae_attach_one(
+            carrier,
+            "Luck",
+            crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+            &rules,
+        );
+        sim.update_kratos_attach_effects(carrier, &rules, &mut FrameEffects::empty());
+        assert_eq!(ae_count(&sim, carrier), 1, "{keys}");
+        sim.entities_mut_for_test()
+            .health_mut(firer)
+            .unwrap()
+            .set(200);
+        for _ in 0..clicks {
+            sim.main_rng.next_u32();
+        }
+        for &damage in hits {
+            detonate_with_damage(&mut sim, &rules, firer, target, damage);
+        }
+        sim.state_hash()
+    };
+    let changed: Vec<&str> = rolls
+        .into_iter()
+        .filter(|&(_, keys, attacker_carries, hits)| {
+            let untouched = outcome(keys, attacker_carries, hits, 0);
+            (1..=8).any(|clicks| outcome(keys, attacker_carries, hits, clicks) != untouched)
+        })
+        .map(|(rolled, ..)| rolled)
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}");
+}
+
 #[test]
 fn attack_beacon_recruits_a_nearby_idle_unit_to_target_the_host() {
     let (mut sim, rules, _firer, target) = scene(
