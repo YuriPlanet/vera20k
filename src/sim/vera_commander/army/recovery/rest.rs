@@ -13,7 +13,9 @@ pub(in super::super) fn heals(sim: &Simulation, rules: &RuleSet, id: u64) -> boo
     let Some(ty) = sim.interner().object_type(e.type_ref(), rules) else {
         return false;
     };
-    if e.seldom.crate_multipliers.heal_amount(ty.strength) > 0 {
+    if sim.session().extra_upgrade_crates()
+        && e.seldom.crate_multipliers.heal_amount(ty.strength) > 0
+    {
         return true;
     }
     if veterancy::holds_self_heal(e, ty) {

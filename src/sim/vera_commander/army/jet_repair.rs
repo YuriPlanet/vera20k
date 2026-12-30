@@ -131,8 +131,19 @@ pub(super) fn route(
         // A recovering aircraft can reload and heal on its own pad.
         // Keep normal return and landing, without claiming a repair bay.
         if jet.hp < ty.strength && landed(jet, contact(pad.id))
-            && super::recovery::heals(sim, rules, jet.id)
+            && (super::recovery::heals(sim, rules, jet.id)
+                || facility(pad).is_some_and(|site| {
+                    // Reload can also send a paid repair tick. Only a
+                    // working pad with a zero bill replaces free healing.
+                    site.unit_reload && pad.mission == Some(MissionType::Repair)
+                        && crate::sim::radio::receive::vehicle_repair_estimate(
+                            rules, site, ty, jet.hp,
+                        ) == Some(0)
+                }))
         {
+            if let Some(o) = last.filter(is_service_trip) {
+                claimed.remove(&o.target);
+            }
             state.orders.remove(&jet.id);
             orders.protect_patient(jet.id);
             return false;
@@ -327,6 +338,51 @@ mod tests {
     use super::super::tests::{engineer_at, huts_view};
     use super::*;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+
+    #[test]
+    fn only_active_free_pad_repairs_or_live_healing_replace_a_bay_trip() {
+        let mut rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nPhobos=yes\nRepairStep=8\nRepairPercent=15%\n\
+             [BuildingTypes]\n0=PAD\n1=BAY\n[AircraftTypes]\n0=JET\n\
+             [PAD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\nUnits.UseRepairCost=no\n\
+             [BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+             [JET]\nAirportBound=yes\nStrength=150\nDock=PAD\nCost=1200\n",
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 17, 64);
+        sim.session_mut_for_test().set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let mut add = |name: &str, kind, x| {
+            let id = sim.spawn_object(name, "Russians", x, 20, 0, &rules).unwrap();
+            Own { kind, type_id: sim.interner().get(name).unwrap(), ..engineer_at(id, (x, 20)) }
+        };
+        let mut pad = add("PAD", Kind::Building, 20);
+        let bay = add("BAY", Kind::Building, 25);
+        let mut jet = add("JET", Kind::Air, 20);
+        jet.mission = Some(MissionType::Sleep);
+        jet.hp = 45;
+        let actor = sim.entity_mut_for_test(jet.id).unwrap();
+        actor.seldom.radio_contacts.insert(pad.id);
+        actor.seldom.crate_multipliers.bump(crate::sim::crates::UpgradeKind::Healing);
+        for (custom, working, extra, stay) in [
+            (true, true, false, true),
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, true, true, true),
+        ] {
+            rules.set_phobos_for_test(custom);
+            sim.session_mut_for_test().game_options_mut_for_test().extra_upgrade_crates = extra;
+            pad.mission = Some(if working { MissionType::Repair } else { MissionType::Guard });
+            let view = huts_view(90, vec![pad.clone(), bay.clone(), jet.clone()], vec![]);
+            let mut strike = vec![&jet];
+            let mut orders = Orders::new(view.owner, 90, 90);
+            let mut state = ArmyState::default();
+            route(&sim, &rules, &view, &mut state, &mut orders, &mut strike);
+            assert!(strike.is_empty());
+            assert_eq!(orders.into_groups().is_empty(), stay, "{custom} {working} {extra}");
+            assert!(state.repair_queue.is_empty());
+        }
+    }
 
     #[test]
     fn only_badly_damaged_jets_wait_for_busy_repairs() {
