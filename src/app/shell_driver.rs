@@ -3002,8 +3002,7 @@ impl App {
                 &state.settings,
                 down,
             ) {
-                let then = ShellExitThen::CloseMixMods;
-                Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
+                Self::close_mix_mods(state);
             }
             return;
         }
@@ -3056,6 +3055,12 @@ impl App {
             None => return,
         };
         Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, then);
+    }
+
+    /// Mix Mods slides out and the Mods page opens, on the mix just made.
+    pub(super) fn close_mix_mods(state: &mut AppState) {
+        let then = ShellExitThen::CloseMixMods;
+        Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
     }
 
     // --- Skirmish, Choose Map, and Random Map Entry drivers ---

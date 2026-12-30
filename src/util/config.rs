@@ -20,7 +20,7 @@ mod legacy;
 mod profile;
 pub use profile::{
     FILENAME, ini_value, needs_import, profile_for_game, profile_path, settle_mod_order,
-    write_mod_order,
+    write_mod_mixes, write_mod_order,
 };
 use profile::{StartupIni, read_optional};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -171,8 +171,27 @@ pub struct PathsConfig {
     /// The mods to play with in load order, at most 32: [`Self::mod_name`]'s,
     /// or the `[MultiMod]` list that starts with it.
     mod_order: Vec<String>,
+    /// The mixes the Mods page lists, from `[ModMix1]` and so on.
+    mod_mixes: Vec<ModMix>,
     saved_game_dir: bool,
     migration: Option<legacy::Migration>,
+}
+
+/// Two or more mods played together, which the player keeps under one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModMix {
+    /// The player's name for it. Empty: it is called after its mods.
+    pub name: String,
+    /// The mods' folders in load order.
+    pub folders: Vec<String>,
+}
+
+impl ModMix {
+    /// Whether it is the mix that plays `folders` in this order.
+    pub fn plays(&self, folders: &[String]) -> bool {
+        self.folders.len() == folders.len()
+            && self.folders.iter().zip(folders).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
 }
 
 impl PathsConfig {
@@ -227,6 +246,11 @@ impl PathsConfig {
     /// original game.
     pub fn mod_order(&self) -> &[String] {
         &self.mod_order
+    }
+
+    /// The player's mixes of mods, whichever this launch asks for.
+    pub fn mod_mixes(&self) -> &[ModMix] {
+        &self.mod_mixes
     }
 
     /// Play with `folder` alone, or the original game, whatever the settings

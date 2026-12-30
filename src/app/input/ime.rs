@@ -610,9 +610,8 @@ enum GuiScreen {
     LoadSavedGame,
     /// The in-game saved-game browser, likewise.
     InGameSavedGame,
-    /// The Mods page's name dialog (a new mod, Rename Mod), which focuses its
-    /// edit when it opens.
-    #[cfg(target_os = "android")]
+    /// The name dialog of Mix Mods, and of Android's Mods page (a new mod,
+    /// Rename Mod), which focuses its edit when it opens.
     ModName,
     /// The Play Profiles page's inline search / rename edit bar.
     PlayProfiles,
@@ -712,8 +711,9 @@ fn gui_screen(state: &AppState) -> Option<(GuiScreen, &vera20k_gui::Gui)> {
             crate::app::shell_wol::lobby::ime_gui(state.frontend.wol.as_ref())?,
         )),
         InputLayer::Screen(ScreenPage::Wol) => Some((GuiScreen::WolPages, shell.gui())),
-        #[cfg(target_os = "android")]
-        InputLayer::Screen(ScreenPage::Mods) if state.frontend.mods.name_dialog().is_some() => {
+        InputLayer::Screen(ScreenPage::Mods | ScreenPage::MixMods)
+            if state.frontend.mods.name_dialog().is_some() =>
+        {
             Some((GuiScreen::ModName, shell.gui()))
         }
         // The page's one edit box (search, or the rename draft) is always
@@ -1029,14 +1029,13 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         GuiScreen::LoadSavedGame | GuiScreen::InGameSavedGame => {
             crate::app::App::saved_game_input(state, SavedGameInput::Key { code, text })
         }
-        #[cfg(target_os = "android")]
         GuiScreen::ModName => {
             let on_mods_page = crate::app::input::precedence::route_page(
                 &state.frontend,
                 &state.saved_games,
                 &state.movies,
             ) == crate::app::input::precedence::ScreenPage::Mods;
-            crate::app::shell_mods::name_dialog_input(
+            let made = crate::app::shell_mods::name_dialog_input(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1051,6 +1050,9 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 code,
                 text,
             );
+            if made {
+                crate::app::App::close_mix_mods(state);
+            }
         }
         GuiScreen::PlayProfiles => {
             if let Some(action) = crate::app::shell_play_profiles::handle_play_profiles_key(

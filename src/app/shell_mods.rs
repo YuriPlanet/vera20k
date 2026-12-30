@@ -16,7 +16,7 @@ use crate::app::input::state::MatchInputState;
     target_os = "android"
 ))]
 use crate::app::mod_library::{Place, Removal};
-use crate::app::mods::Mods;
+use crate::app::mods::{Listed, Mods, NameDialog};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -65,11 +65,16 @@ pub fn open_mods_page(
     shell_layout: &ShellLayout,
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
-    mods.set_page(Some(installed_mods(game_config)));
+    let rows = mods.rows(installed_mods(game_config));
+    mods.set_page(Some(rows));
     super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::Mods, mods_shell::DIALOG);
     mods_sync(gpu, mods, dialogs, shell_layout);
     if let Some(folder) = mods.library_mut().take_added() {
         select_installed_mod(game_config, false, mods, dialogs, &folder);
+    }
+    if let Some(made) = mods.take_made() {
+        let row = mods.page().and_then(|rows| rows.iter().position(|row| row.mix == made));
+        update_mods_list(mods, dialogs, row, true);
     }
 }
 
@@ -89,7 +94,8 @@ pub fn refresh_mods_page(
     if !on_mods_page {
         return;
     }
-    replace_rows(mods, dialogs, mods_shell::DIALOG, installed_mods(game_config));
+    let rows = mods.rows(installed_mods(game_config));
+    replace_rows(mods, dialogs, mods_shell::DIALOG, rows);
 }
 
 /// `dialog`'s list shows `rows` now, with the same mod picked where it is
@@ -110,10 +116,10 @@ pub(super) fn replace_rows(
     }
     let picked = selected
         .and_then(|row| page.get(row))
-        .map(|row| row.folder.clone());
+        .map(Listed::order);
     // A deleted mod's row leaves the selection to what this run plays.
     let selected = picked
-        .and_then(|folder| rows.iter().position(|row| row.folder == folder))
+        .and_then(|order| rows.iter().position(|row| row.order() == order))
         .or(in_use);
     let count = rows.len();
     *page = rows;
@@ -271,7 +277,7 @@ pub fn handle_mods_mouse(
         (mods_shell::MIX, mods.can_mix()),
         (
             mods_shell::DELETE,
-            picked_row.is_some_and(|row| row.folder.is_some()),
+            picked_row.is_some_and(|row| !row.is_original()),
         ),
         #[cfg(target_os = "android")]
         (mods_shell::RENAME, picked),
@@ -313,7 +319,7 @@ pub fn handle_mods_mouse(
                 && id != mods_shell::NAME_OK
                 && id != mods_shell::NAME_CLOSE => {}
         Some(mods_shell::USE) => {
-            if let Some(only) = picked_row.map(crate::app::mods::Listed::only) {
+            if let Some(order) = picked_row.map(Listed::order) {
                 ask_play(
                     platform,
                     config,
@@ -325,7 +331,7 @@ pub fn handle_mods_mouse(
                     process_assets,
                     strings,
                     settings,
-                    only,
+                    order,
                 );
             }
         }
@@ -368,7 +374,7 @@ pub fn handle_mods_mouse(
             }
         }
         #[cfg(target_os = "android")]
-        Some(mods_shell::NAME_OK) => answer_name_dialog(
+        Some(mods_shell::NAME_OK) => _ = answer_name_dialog(
             platform,
             config,
             renderer,
@@ -384,7 +390,7 @@ pub fn handle_mods_mouse(
             true,
         ),
         #[cfg(target_os = "android")]
-        Some(mods_shell::NAME_CLOSE) => answer_name_dialog(
+        Some(mods_shell::NAME_CLOSE) => _ = answer_name_dialog(
             platform,
             config,
             renderer,
@@ -464,6 +470,7 @@ pub fn handle_mods_mouse(
     None
 }
 
+#[cfg(target_os = "android")]
 fn picked_folder(mods: &Mods, dialogs: &DialogController) -> Option<String> {
     let selected = mods_selected(dialogs)?;
     mods.page()?.get(selected)?.folder.clone()
@@ -520,14 +527,29 @@ fn ask_delete_picked_mod(
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
 ) {
-    let Some(folder) = picked_folder(mods, dialogs) else {
+    let picked = mods_selected(dialogs).and_then(|row| mods.page()?.get(row));
+    let Some(row) = picked.filter(|row| !row.is_original()) else {
         return;
     };
-    let removal = Removal {
-        title: mods.title_of(&folder),
-        place: Place::Folder(folder),
+    let place = match &row.folder {
+        Some(folder) => Place::Folder(folder.clone()),
+        None => Place::Mix(row.mix.clone()),
     };
-    let question = format!("{}\n\n{}", removal.named(), tr("VERA:ModDeleteConfirm"));
+    let removal = Removal {
+        title: row.title().into_owned(),
+        place,
+    };
+    let (question, confirm) = match &removal.place {
+        Place::Mix(_) => ("VERA:MixDeleteConfirm", "VERA:MixDelete"),
+        _ => ("VERA:ModDeleteConfirm", "VERA:ModDelete"),
+    };
+    let mut lines = vec![removal.named(), tr(question)];
+    if let Place::Folder(folder) = &removal.place {
+        let mixes = mods.mixes_with(folder);
+        if !mixes.is_empty() {
+            lines.push(tr_fill("VERA:ModDeleteMixes", &[("mixes", &mixes.join(", "))]));
+        }
+    }
     ask_removal(
         platform,
         renderer,
@@ -538,8 +560,8 @@ fn ask_delete_picked_mod(
         process_assets,
         strings,
         options_profile,
-        question,
-        tr("VERA:ModDelete"),
+        lines.join("\n\n"),
+        tr(confirm),
         removal,
     );
 }
@@ -567,8 +589,13 @@ pub(super) fn ask_removal(
     confirm: String,
     removal: Removal,
 ) {
-    let playing = matches!(&removal.place, Place::Folder(folder) if mods.plays(folder));
-    if playing && !cfg!(target_os = "android") {
+    let playing = match &removal.place {
+        Place::Folder(folder) => mods.plays(folder) && !cfg!(target_os = "android"),
+        // Its row says what this run plays.
+        Place::Mix(folders) => mods.plays_order(folders),
+        Place::File(_) => false,
+    };
+    if playing {
         mods_notice(
             &platform.window,
             renderer,
@@ -639,6 +666,8 @@ pub fn answer_removal(
             removed
         }
         Place::File(path) => std::fs::remove_file(path),
+        // Its mods stay where they are.
+        Place::Mix(_) => Ok(()),
     };
     let text = match &removed {
         Ok(()) => {
@@ -652,6 +681,7 @@ pub fn answer_removal(
     };
     let kept = match &removal.place {
         Place::Folder(folder) if removed.is_ok() => mods.replace_folder(folder, None),
+        Place::Mix(folders) => Some(mods.drop_mix(folders)),
         _ => None,
     };
     // First, so the pages are right also where VERA.INI cannot be written.
@@ -975,7 +1005,6 @@ pub fn make_new_mod(
     );
 }
 
-#[cfg(target_os = "android")]
 pub fn open_name_dialog(
     mods: &mut Mods,
     dialogs: &mut DialogController,
@@ -983,21 +1012,30 @@ pub fn open_name_dialog(
 ) {
     use vera20k_gui::{Prop, Value};
     let text = match &dialog {
-        crate::app::mods::NameDialog::New => String::new(),
-        crate::app::mods::NameDialog::Rename(folder) => folder.clone(),
+        // Its name as it is, picked whole so that typing replaces it.
+        NameDialog::Mix(folders) => {
+            let kept = mods.mix_title(folders);
+            kept.unwrap_or_else(|| mods.name_for(folders))
+        }
+        #[cfg(target_os = "android")]
+        NameDialog::New => String::new(),
+        #[cfg(target_os = "android")]
+        NameDialog::Rename(folder) => folder.clone(),
     };
+    let nodes = name_dialog_nodes(dialogs, dialog.page());
+    let whole = matches!(dialog, NameDialog::Mix(_));
     mods.set_name_dialog(Some(dialog));
-    let Some(nodes) = name_dialog_nodes(dialogs) else {
+    let Some(nodes) = nodes else {
         return;
     };
     let gui = dialogs.gui_mut();
     let _ = gui.set(nodes.edit, Prop::Visible, Value::Bool(true));
     let _ = gui.set(nodes.edit, Prop::Text, Value::Text(text));
     let _ = gui.set_focus(Some(nodes.edit));
+    let _ = gui.set(nodes.edit, Prop::AllSelected, Value::Bool(whole));
 }
 
-#[cfg(target_os = "android")]
-fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::NameDialogRects {
+pub fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::NameDialogRects {
     let template = ShellBox::message(" ".into(), " ".into(), " ".into(), String::new());
     let parts = crate::app::frontend::shell_layout::shell_box_parts(gpu, &template);
     let aspect = shell_art
@@ -1013,19 +1051,21 @@ fn name_dialog_parts(gpu: &GpuContext, shell_art: &ShellArt) -> mods_shell::Name
     )
 }
 
-#[cfg(target_os = "android")]
+/// Show or hide the name dialog's widgets of `page`, which has none on a page
+/// that names nothing.
 pub fn sync_name_dialog(
     gpu: &GpuContext,
     shell_art: &ShellArt,
     mods: &Mods,
     dialogs: &mut DialogController,
+    page: DialogResourceId,
 ) {
     use vera20k_gui::{Prop, Value};
-    let open = mods.name_dialog().is_some();
-    let parts = name_dialog_parts(gpu, shell_art);
-    let Some(nodes) = name_dialog_nodes(dialogs) else {
+    let Some(nodes) = name_dialog_nodes(dialogs, page) else {
         return;
     };
+    let open = mods.name_dialog().is_some_and(|dialog| dialog.page() == page);
+    let parts = name_dialog_parts(gpu, shell_art);
     let off_screen =
         crate::ui::shell::geom::RectPx::new(-4096, -4096, parts.ok.w.max(1), parts.ok.h.max(1));
     let gui = dialogs.gui_mut();
@@ -1079,7 +1119,8 @@ fn ask_add_or_append(
     );
 }
 
-#[cfg(target_os = "android")]
+/// A key while the name dialog is up; whether it made a mix.
+#[must_use]
 pub fn name_dialog_key(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1093,12 +1134,12 @@ pub fn name_dialog_key(
     settings: &RetailOptionsProfile,
     on_mods_page: bool,
     event: &winit::event::KeyEvent,
-) {
+) -> bool {
     if !event.state.is_pressed() {
-        return;
+        return false;
     }
     let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
-        return;
+        return false;
     };
     name_dialog_input(
         platform,
@@ -1114,10 +1155,11 @@ pub fn name_dialog_key(
         on_mods_page,
         Some(code),
         event.text.as_deref(),
-    );
+    )
 }
 
-#[cfg(target_os = "android")]
+/// [`name_dialog_key`], or `text` from an input method.
+#[must_use]
 pub fn name_dialog_input(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1132,7 +1174,7 @@ pub fn name_dialog_input(
     on_mods_page: bool,
     code: Option<winit::keyboard::KeyCode>,
     text: Option<&str>,
-) {
+) -> bool {
     use winit::keyboard::KeyCode;
     match code {
         Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
@@ -1174,9 +1216,12 @@ pub fn name_dialog_input(
         dialogs.on_input(input);
     }
     platform.window.request_redraw();
+    false
 }
 
-#[cfg(target_os = "android")]
+/// The name dialog is closed, with its name taken where `ok`; whether that made
+/// a mix, which the Mods page then opens on.
+#[must_use]
 pub fn answer_name_dialog(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1190,12 +1235,12 @@ pub fn answer_name_dialog(
     settings: &RetailOptionsProfile,
     on_mods_page: bool,
     ok: bool,
-) {
+) -> bool {
     use vera20k_gui::{Prop, Value};
     let Some(dialog) = mods.take_name_dialog() else {
-        return;
+        return false;
     };
-    let nodes = name_dialog_nodes(dialogs);
+    let nodes = name_dialog_nodes(dialogs, dialog.page());
     let text = nodes
         .and_then(|nodes| match dialogs.gui().get(nodes.edit, Prop::Text) {
             Ok(Some(Value::Text(text))) => Some(text.clone()),
@@ -1205,10 +1250,29 @@ pub fn answer_name_dialog(
     let _ = dialogs.gui_mut().set_focus(None);
     platform.window.request_redraw();
     if !ok {
-        return;
+        return false;
     }
+    #[cfg(not(target_os = "android"))]
+    let _ = on_mods_page;
     match dialog {
-        crate::app::mods::NameDialog::New => {
+        NameDialog::Mix(folders) => {
+            return make_mix(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                main_menu,
+                mods,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                text.trim(),
+                folders,
+            );
+        }
+        #[cfg(target_os = "android")]
+        NameDialog::New => {
             let typed = text.trim();
             let name = if typed.is_empty() {
                 tr("VERA:ModNewFolder")
@@ -1230,7 +1294,8 @@ pub fn answer_name_dialog(
                 &name,
             );
         }
-        crate::app::mods::NameDialog::Rename(from) => rename_mod(
+        #[cfg(target_os = "android")]
+        NameDialog::Rename(from) => rename_mod(
             platform,
             config,
             renderer,
@@ -1246,6 +1311,48 @@ pub fn answer_name_dialog(
             &text,
         ),
     }
+    #[cfg(target_os = "android")]
+    false
+}
+
+/// Keep the mix of `folders` as `name`; says so and returns `false` where
+/// VERA.INI could not be written.
+fn make_mix(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    main_menu: &mut MainMenuOwner,
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    options_profile: &RetailOptionsProfile,
+    name: &str,
+    folders: Vec<String>,
+) -> bool {
+    // A name left as it was offered goes on following the mods.
+    let name = if name == mods.name_for(&folders) { "" } else { name };
+    let made = match config.game_config() {
+        Some(config) => mods.keep_mix(&config.paths, name, folders),
+        None => Err(std::io::Error::other("no config was read")),
+    };
+    let Err(error) = made else {
+        return true;
+    };
+    say_not_saved(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        main_menu,
+        dialogs,
+        process_assets,
+        strings,
+        options_profile,
+        &error,
+    );
+    false
 }
 
 #[cfg(target_os = "android")]
@@ -1316,7 +1423,6 @@ fn rename_mod(
     select_installed_mod(config.game_config(), on_mods_page, mods, dialogs, name);
 }
 
-#[cfg(target_os = "android")]
 pub fn draw_name_dialog_over(
     platform: &mut PlatformState,
     renderer: &RendererState,
@@ -1407,19 +1513,40 @@ pub fn draw_name_dialog_over(
     );
     let mut text = Vec::new();
     let node = dialogs
-        .root_in(mods_shell::DIALOG)
+        .root_in(dialog.page())
         .and_then(|root| find_child(dialogs.gui(), root, mods_shell::NAME_EDIT));
     let edit_state = node
         .and_then(|node| dialogs.gui().edit_state(node))
         .unwrap_or_default();
-    let caret = node.is_some_and(|node| dialogs.caret_visible(node));
+    // The name offered is picked whole, which its fill shows.
+    let whole = node.is_some_and(|node| {
+        let whole = dialogs.gui().get(node, vera20k_gui::Prop::AllSelected);
+        matches!(whole, Ok(Some(vera20k_gui::Value::Bool(true))))
+    });
+    if let Some(white) = atlas.white_pixel.filter(|_| whole) {
+        let width = (font.text_width(&edit_state.painted_text()) as f32 * scale.factor()).round();
+        let fill = RectPx::new(
+            field.x + inset,
+            field.y + inset,
+            (width as i32).min(field.w - 2 * inset),
+            field.h - 2 * inset,
+        );
+        shell_paint::push_tinted_entry(
+            &mut sprites,
+            white,
+            fill,
+            [1.0, 0.0, 0.0],
+            0.00050,
+        );
+    }
+    let caret = !whole && node.is_some_and(|node| dialogs.caret_visible(node));
     crate::app::frontend::skirmish_shell_render::push_new_edit(
         &mut sprites,
         &mut text,
         atlas,
         font,
         &edit_state,
-        None,
+        platform.ime.open_composition(),
         field,
         caret,
         enabled,
@@ -1428,8 +1555,11 @@ pub fn draw_name_dialog_over(
         scale,
     );
     let hint = match dialog {
-        crate::app::mods::NameDialog::New => tr("VERA:ModNewNameHint"),
-        crate::app::mods::NameDialog::Rename(_) => tr("VERA:ModRenameHint"),
+        NameDialog::Mix(_) => tr("VERA:MixNameHint"),
+        #[cfg(target_os = "android")]
+        NameDialog::New => tr("VERA:ModNewNameHint"),
+        #[cfg(target_os = "android")]
+        NameDialog::Rename(_) => tr("VERA:ModRenameHint"),
     };
     text.push(line(
         &hint,
@@ -1438,7 +1568,12 @@ pub fn draw_name_dialog_over(
     ));
     let centred = ShellAlign::H_CENTER | ShellAlign::V_CENTER;
     text.push(line(&tr("TXT_OK"), parts.ok, centred));
-    text.push(line(&tr("VERA:Close"), parts.close, centred));
+    let close = match dialog {
+        NameDialog::Mix(_) => "VERA:Cancel",
+        #[cfg(target_os = "android")]
+        NameDialog::New | NameDialog::Rename(_) => "VERA:Close",
+    };
+    text.push(line(&tr(close), parts.close, centred));
     let draws = [TexturedDraw {
         texture: &atlas.texture,
         instances: sprites,
@@ -1562,10 +1697,10 @@ pub(super) fn ask_play(
     let title = match order.as_slice() {
         [] => tr("VERA:ModRestartOriginal"),
         [folder] => tr_fill("VERA:ModRestartUse", &[("mod", &mods.title_of(folder))]),
-        many => tr_fill(
-            "VERA:ModRestartMulti",
-            &[("count", &many.len().to_string())],
-        ),
+        many => {
+            let mix = mods.mix_title(many).unwrap_or_else(|| mods.name_for(many));
+            tr_fill("VERA:ModRestartMix", &[("mod", &mix)])
+        }
     };
     let (restart, cancel) = (tr("VERA:ModRestart"), tr("VERA:Cancel"));
     let purpose = ShellMessageBoxPurpose::ModRestart(order);
@@ -1606,7 +1741,35 @@ fn keep_order(
     let Err(error) = kept else {
         return true;
     };
-    log::warn!("Mods: the load order was not saved: {error}");
+    say_not_saved(
+        platform,
+        config,
+        renderer,
+        shell_art,
+        main_menu,
+        dialogs,
+        process_assets,
+        strings,
+        options_profile,
+        &error,
+    );
+    false
+}
+
+/// VERA.INI could not be written.
+fn say_not_saved(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    main_menu: &mut MainMenuOwner,
+    dialogs: &mut DialogController,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    options_profile: &RetailOptionsProfile,
+    error: &std::io::Error,
+) {
+    log::warn!("Mods: the choice was not saved: {error}");
     let file = config
         .game_config()
         .map(|config| crate::util::config::profile_path(config.paths.settings_dir()))
@@ -1624,7 +1787,6 @@ fn keep_order(
         options_profile,
         tr_fill("VERA:ModChoiceNotSaved", &[("file", &file)]),
     );
-    false
 }
 
 /// Apply the restart-for-mod confirmation. Returns `true` when the caller
@@ -1670,7 +1832,6 @@ pub fn answer_mod_restart(
     false
 }
 
-#[cfg(target_os = "android")]
 #[derive(Clone, Copy)]
 struct NameDialogNodes {
     edit: vera20k_gui::NodeId,
@@ -1678,10 +1839,12 @@ struct NameDialogNodes {
     close: vera20k_gui::NodeId,
 }
 
-#[cfg(target_os = "android")]
-fn name_dialog_nodes(controller: &DialogController) -> Option<NameDialogNodes> {
+fn name_dialog_nodes(
+    controller: &DialogController,
+    page: DialogResourceId,
+) -> Option<NameDialogNodes> {
     let gui = controller.gui();
-    let root = controller.root_in(mods_shell::DIALOG)?;
+    let root = controller.root_in(page)?;
     Some(NameDialogNodes {
         edit: find_child(gui, root, mods_shell::NAME_EDIT)?,
         ok: find_child(gui, root, mods_shell::NAME_OK)?,
@@ -1689,7 +1852,6 @@ fn name_dialog_nodes(controller: &DialogController) -> Option<NameDialogNodes> {
     })
 }
 
-#[cfg(target_os = "android")]
 fn find_child(
     gui: &vera20k_gui::Gui,
     root: vera20k_gui::NodeId,

@@ -1009,7 +1009,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1187,11 +1187,7 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
-            ScreenPage::MixMods => Self::leave_shell_dialog_then(
-                state,
-                ShellSlideKind::MixMods,
-                ShellExitThen::CloseMixMods,
-            ),
+            ScreenPage::MixMods => Self::close_mix_mods(state),
             ScreenPage::GetMods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::GetMods,

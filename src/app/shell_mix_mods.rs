@@ -1,6 +1,6 @@
 //! VERA's Mix Mods page (`ui::mix_mods_shell`), opened by Mix Mods on the Mods
 //! page: puts two or more installed mods together, in the order they are
-//! added, and restarts to play them.
+//! added, and names them as a mix, which the Mods page then lists.
 
 use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::MainMenuOwner;
@@ -8,18 +8,21 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::shell_layout::{ShellLayout, mix_mods_layout};
 use crate::app::input::state::MatchInputState;
-use crate::app::mods::{Listed, Mods, mix_rows};
+use crate::app::mods::{Listed, Mods, NameDialog, mix_rows};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_mods::{ask_play, replace_rows, sync_list, update_list, wheel_list};
+use crate::app::shell_mods::{
+    answer_name_dialog, name_dialog_parts, open_name_dialog, replace_rows, sync_list, update_list,
+    wheel_list,
+};
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
-use crate::ui::mix_mods_shell::{ADD, BACK, DIALOG, PLAY, nodes};
-use crate::ui::mods_shell::ModsLayout;
+use crate::ui::mix_mods_shell::{ADD, BACK, CREATE, DIALOG, nodes};
+use crate::ui::mods_shell::{ModsLayout, NAME_CLOSE, NAME_OK};
 use crate::ui::movies_credits_shell::family_list_selected;
 use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
@@ -31,8 +34,8 @@ fn installed(game_config: Option<&GameConfig>) -> Vec<Listed> {
         .unwrap_or_default()
 }
 
-/// Open the page on the saved order, or on the mix the player left when they
-/// went back to the Mods page.
+/// Open the page with nothing in the mix, or on the one the player left when
+/// they went back to the Mods page.
 pub fn open_mix_mods_page(
     game_config: Option<&GameConfig>,
     gpu: &GpuContext,
@@ -75,13 +78,21 @@ fn in_mix(mods: &Mods, row: &Listed) -> bool {
 }
 
 /// The buttons that have something to do for `picked`: Add to Mix for a mod
-/// this version can play while the mix has room, or to take it out, and Play
-/// Mix for two or more mods that this run does not play already.
-pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 2] {
+/// this version can play while the mix has room, or to take it out, and Create
+/// Mix for two or more mods. While the mix is being named only the name
+/// dialog's have.
+pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 5] {
+    let naming = mods.name_dialog().is_some();
     let add = picked.is_some_and(|row| {
         in_mix(mods, row) || (row.needs.is_none() && !mods.mix_is_full())
     });
-    [(ADD, add), (PLAY, mods.mix_waits())]
+    [
+        (ADD, add && !naming),
+        (CREATE, mods.mix_is_enough() && !naming),
+        (BACK, !naming),
+        (NAME_OK, naming),
+        (NAME_CLOSE, naming),
+    ]
 }
 
 /// The mods folder may have changed while the window was away.
@@ -110,7 +121,8 @@ pub fn handle_mix_mods_wheel(
     wheel_list(dialogs, DIALOG, lines);
 }
 
-/// Handle one pointer message on the page; whether it pressed Back.
+/// Handle one pointer message on the page; whether the page closes, with Back or
+/// with a mix made.
 #[must_use]
 pub fn handle_mix_mods_mouse(
     platform: &PlatformState,
@@ -135,6 +147,7 @@ pub fn handle_mix_mods_mouse(
         .and_then(|row| mods.page()?.get(row))
         .cloned();
     let enabled = enabled(mods, picked.as_ref());
+    let naming = name_dialog_parts(&renderer.gpu, shell_art);
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -143,7 +156,7 @@ pub fn handle_mix_mods_mouse(
         &mut sounds,
         DIALOG,
         nodes,
-        |id| layout.rect_of(id),
+        |id| naming.rect_of(id).or_else(|| layout.rect_of(id)),
         &enabled,
         down,
     );
@@ -155,9 +168,13 @@ pub fn handle_mix_mods_mouse(
                 resort(mods, dialogs, &folder);
             }
         }
-        Some(PLAY) => {
+        Some(CREATE) => {
             let mix = mods.draft().unwrap_or_default().to_vec();
-            ask_play(
+            open_name_dialog(mods, dialogs, NameDialog::Mix(mix));
+            platform.window.request_redraw();
+        }
+        Some(answer @ (NAME_OK | NAME_CLOSE)) => {
+            return answer_name_dialog(
                 platform,
                 config,
                 renderer,
@@ -168,7 +185,8 @@ pub fn handle_mix_mods_mouse(
                 process_assets,
                 strings,
                 settings,
-                mix,
+                false,
+                answer == NAME_OK,
             );
         }
         _ => {}
