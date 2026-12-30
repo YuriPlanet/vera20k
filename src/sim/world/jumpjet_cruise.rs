@@ -164,7 +164,18 @@ impl CruiseHost<'_> {
 
 impl JumpjetFlightHost for CruiseHost<'_> {
     fn speed_factor(&self) -> f64 {
-        self.owner().module_speed_factor()
+        let owner = self.owner();
+        let phobos = if self.rules.phobos() {
+            crate::sim::movement::phobos_speed_factor(
+                &self.sim.houses,
+                owner,
+                self.sim.object_type(owner.type_ref(), self.rules),
+                self.rules,
+            )
+        } else {
+            1.0
+        };
+        phobos * owner.module_speed_factor()
     }
     fn binary_frame(&self) -> u32 {
         self.frame
@@ -1893,3 +1904,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_speed_tests.rs"]
+mod phobos_speed_tests;
