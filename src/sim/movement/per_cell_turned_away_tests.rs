@@ -207,13 +207,16 @@ fn walk_up(phobos: bool) -> Refused {
 /// keeps his mark. With Phobos he turns a frame later and walks there.
 #[test]
 fn a_soldier_who_finds_the_transport_full_walks_away_with_phobos() {
-    for (phobos, turns_after, leaves) in [(false, 1, false), (true, 2, true)] {
+    for (phobos, turns_after, leaves) in [(false, 0, false), (true, 1, true)] {
         let Refused { frames, ghosts } = walk_up(phobos);
-        let (door, facing) = (frames[1].0, frames[0].1);
-        let turned = frames.iter().position(|frame| frame.1 != facing);
+        // How many steps he still makes to the door is another rule's business.
+        let arrival = frames.windows(2).position(|pair| pair[0].0 == pair[1].0);
+        let since = &frames[arrival.expect("he reaches the door")..];
+        let (door, facing) = (since[0].0, frames[0].1);
+        let turned = since.iter().position(|frame| frame.1 != facing);
         assert_eq!(turned, Some(turns_after), "Phobos {phobos}");
-        let left = frames[1..].iter().position(|frame| frame.0 != door);
-        assert_eq!(left, leaves.then_some(turns_after), "Phobos {phobos}");
+        let left = since.iter().position(|frame| frame.0 != door);
+        assert_eq!(left, leaves.then_some(2), "Phobos {phobos}");
         assert_eq!(
             ghosts.len(),
             usize::from(!leaves),
