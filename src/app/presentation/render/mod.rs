@@ -373,7 +373,15 @@ pub fn render_game<S>(
         .match_state
         .match_presentation
         .ensure_surface_palette(state.process_assets.manager());
+    let teammate_selected = state.settings.teammate_cursors()
+        && state
+            .match_state
+            .match_presentation
+            .teammate_cursors()
+            .selections(crate::app::match_runtime::frame_pacer::wall_clock_ms())
+            .any(|(_, ids)| !ids.is_empty());
     let surface_palette = (selected_building
+        || teammate_selected
         || !state
             .match_state
             .match_presentation
@@ -1996,6 +2004,14 @@ fn upload_to_gpu(
             rules,
             state.settings,
         );
+    let teammate_cursors =
+        crate::app::presentation::teammate_cursor_marks::instances(
+            &state.renderer.bit_font,
+            state.match_state.as_view(),
+            rules,
+            state.settings,
+            crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+        );
 
     // Ares DisplayCredits' labels draw when Ares plays, the answer under
     // which the sim pays a bounty (`sim::combat::record_kill`).
@@ -2160,6 +2176,10 @@ fn upload_to_gpu(
     pool.upload("beacon_label_fill", &beacon_label_fill);
     pool.upload("beacon_label_outline", &beacon_label_outline);
     pool.upload("beacon_label_text", &beacon_label_text);
+    pool.upload("teammate_cursor_arrows", &teammate_cursors.arrows);
+    pool.upload("teammate_cursor_fill", &teammate_cursors.fills);
+    pool.upload("teammate_cursor_border", &teammate_cursors.borders);
+    pool.upload("teammate_cursor_names", &teammate_cursors.names);
     pool.upload("drag", ui.drag.as_slice().as_flattened());
     pool.upload("ground_marks", &ui.ground_marks);
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);

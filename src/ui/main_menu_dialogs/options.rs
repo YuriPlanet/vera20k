@@ -1294,6 +1294,8 @@ pub enum LauncherCheckboxId {
     RightClickOrders,
     /// In Place Beacon mode a left click on the radar places the beacon there.
     MinimapBeacons,
+    /// The cursors of players sharing the local House show on the battlefield.
+    TeammateCursors,
     /// The pointer stays inside the game window.
     LockCursor,
     /// The window, taskbar and Dock show VERA's artwork instead of the red star.
@@ -1607,6 +1609,7 @@ pub const ROWS: &[Row] = {
             Slider(EvaNotificationCompensation),
             "EvaNotificationCompensation"
         ),
+        row!(Interface, Checkbox(TeammateCursors), "TeammateCursors"),
         row!(Audio, List(AudioOutput), "AudioOutput"),
         row!(
             Audio,
@@ -1932,6 +1935,7 @@ impl Default for LauncherOptionsValues {
             C::CommanderFeedback,
             C::BuildPerimeter,
             C::DistanceSound,
+            C::TeammateCursors,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]

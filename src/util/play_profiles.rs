@@ -1775,6 +1775,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         default: SettingDefault::Bool(false),
         skirmish_control: None,
     },
+    SettingSpec {
+        key: "TeammateCursors",
+        label_key: "VERA:TeammateCursors",
+        help_key: "VERA:TeammateCursorsHelp",
+        category: SettingCategory::HudAndWidgets,
+        scope: SettingScope::Local,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(true),
+        skirmish_control: None,
+    },
 ];
 
 /// Look up an allowlisted setting specification by key (case-insensitive).
