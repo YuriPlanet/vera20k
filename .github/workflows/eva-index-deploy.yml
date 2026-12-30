@@ -1,0 +1,95 @@
+name: EVA Index & Deploy
+
+# Builds EVACOD01 (code-index.bin + topology.json) and EVASEM01 (ONNX BGE-small
+# embeddings cached via actions/cache) on GitHub Actions CPU (0 Cloudflare
+# neurons) and deploys them atomically to the EVA Cloudflare Worker without any
+# external storage bastion.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target EVA Worker environment"
+        required: true
+        default: "testing"
+        type: choice
+        options:
+          - testing
+          - production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eva-index-deploy-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    if: github.repository == 'YuriPlanet/vera20k' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment || 'production' }}
+    steps:
+      - name: Checkout vera20k
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: vera20k
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout vera-eva runtime
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ vars.EVA_REPO || 'f1yn/vera-eva' }}
+          ref: main
+          path: vera-eva
+          token: ${{ secrets.EVA_REPO_READ_TOKEN || github.token }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vera-eva/package-lock.json
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install EVA dependencies and fastembed
+        run: |
+          npm --prefix vera-eva ci
+          python3 -m pip install --quiet fastembed
+
+      - name: Restore ONNX embedding & model caches
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            vera-eva/.cache/embeddings.jsonl
+            ~/.cache/huggingface
+            ~/.cache/fastembed
+          key: eva-onnx-${{ hashFiles('vera20k/docs/en/**', 'vera20k/README.md') }}
+          restore-keys: eva-onnx-
+
+      - name: Export EVACOD01 code index and build EVASEM01 ONNX semantic index
+        run: |
+          PYTHONPATH=vera20k python3 -m tools.code_index --root vera20k --no-cache export-eva --out vera-eva/assets/code
+          npm --prefix vera-eva run build:index -- --vera20k-root ../vera20k --out ./assets --embed-provider onnx
+
+      - name: Verify EVA tests and Free-tier asset limits
+        run: |
+          npm --prefix vera-eva run typecheck
+          npm --prefix vera-eva test
+          file_count=$(find vera-eva/assets -type f | wc -l)
+          echo "Total static asset files: $file_count"
+          [ "$file_count" -lt 2000 ]
+
+      - name: Deploy EVA Worker + assets to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TARGET_ENV: ${{ inputs.environment || 'production' }}
+        run: npx --prefix vera-eva wrangler deploy --config vera-eva/wrangler.jsonc --env "$TARGET_ENV"
