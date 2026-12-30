@@ -494,7 +494,7 @@ impl Simulation {
                 Ok(false)
             }
             (EntityCategory::Infantry, None) => {
-                self.infantry_scatter_null(id, flags, rules, registry, frame_effects)
+                self.infantry_scatter_null(id, flags, true, rules, registry, frame_effects)
             }
             (EntityCategory::Infantry, Some(source)) => {
                 self.infantry_scatter_from(
