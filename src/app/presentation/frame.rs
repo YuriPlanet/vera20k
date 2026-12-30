@@ -855,7 +855,11 @@ impl ObjectRecord {
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.options.high_terrain_lift,
-            at.rules.kratos(),
+            if at.rules.kratos() {
+                at.sim.entities().kratos_aircraft_pitch(entity.stable_id())
+            } else {
+                0.0
+            },
             at.sim.entities().voxel_recoil(entity.stable_id()),
             at.sim.entities().rocking_angles_native(entity.stable_id()),
         );

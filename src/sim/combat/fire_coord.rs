@@ -647,7 +647,7 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
-    kratos_enabled: bool,
+    aircraft_pitch: f32,
     rocking_angles: [f32; 2],
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
@@ -659,11 +659,6 @@ fn fly_locomotor_basis(
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
-    let aircraft_pitch = if kratos_enabled {
-        entity.kratos_aircraft_pitch()
-    } else {
-        0.0
-    };
     let pitching = entity
         .locomotor
         .as_ref()
@@ -776,6 +771,11 @@ fn fire_coordinate_base<'r>(
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
     let rocking_angles = entities.rocking_angles_native(snap.stable_id);
+    let aircraft_pitch = if rules.kratos() {
+        entities.kratos_aircraft_pitch(snap.stable_id)
+    } else {
+        0.0
+    };
     let locomotor_basis = source_entry.and_then(|(entity, status)| {
         use crate::rules::locomotor_type::LocomotorKind;
         let on_bridge = status.on_bridge();
@@ -788,7 +788,7 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
-                rules.kratos(),
+                aircraft_pitch,
                 rocking_angles,
             ));
         }
