@@ -316,8 +316,9 @@ fn a_failed_network_load_names_its_part() {
     assert_eq!(load(&[rules, art, ("mp01t4.map", b"no map")]), "load_map");
 }
 
-/// Nothing failed here when another player left or the lobby ended the start.
-/// A match without a lobby has nobody to tell.
+/// Nothing failed here when the lobby ended the start, which it knows. That
+/// another player gave it up is news to it. A match without a lobby has
+/// nobody to tell.
 #[test]
 fn only_a_match_that_failed_here_is_reported() {
     use LoadingFailurePolicy::*;
@@ -330,12 +331,16 @@ fn only_a_match_that_failed_here_is_reported() {
         heard(RetryNetworkShell, error(), true),
         Some("load_other".into())
     );
-    // The connection failed here, but its own line tells the player.
-    let lost = LoadPart::Network.failed(error());
-    assert_eq!(
-        heard(RetryNetworkShell, lost, false),
-        Some("load_network".into())
-    );
+    // These have a line of their own that tells the player.
+    for (part, word) in [
+        (LoadPart::Network, "load_network"),
+        (LoadPart::Players, "start_cancelled"),
+    ] {
+        assert_eq!(
+            heard(RetryNetworkShell, part.failed(error()), false),
+            Some(word.into())
+        );
+    }
     for policy in [
         ReportNativeFailure,
         RetryCampaignShell,
@@ -355,6 +360,131 @@ fn a_match_this_game_came_back_to_had_started() {
         serde_json::to_value(report).unwrap()["outcome"]["started"].clone()
     };
     assert_eq!((started(false), started(true)), (false.into(), true.into()));
+}
+
+/// A launcher takes a failed launch for a fault of this game. A start that
+/// another player ended is none: it ends as one that the relay calls off.
+#[test]
+fn a_start_another_player_ended_is_no_failed_launch() {
+    use crate::app::external_launch::{
+        ExternalLaunch, ExternalLaunchProgress, ExternalMatchResult,
+    };
+    let error = |part: LoadPart| part.failed(anyhow::anyhow!("anything"));
+    let launched = |part| {
+        let mut launch = ExternalLaunch::default();
+        launch.begin(ExternalLaunchProgress::default());
+        record_failed_load(&mut launch, &error(part), || "it did not load".into());
+        let report = crate::app::App::external_launch_report(Some(&launch), None, None, None);
+        (report.result, report.exit_code, report.reason)
+    };
+    assert_eq!(launched(LoadPart::Players), ("disconnected", 13, None));
+    assert_eq!(
+        launched(LoadPart::Sidebar),
+        ("failed", 1, Some("it did not load".into()))
+    );
+
+    // A match from the game's own menus tells only the lobby its result.
+    let mut own = ExternalLaunch::default();
+    record_failed_load(&mut own, &error(LoadPart::Sidebar), || unreachable!());
+    assert_eq!((own.result(), own.error()), (None, None));
+    record_failed_load(&mut own, &error(LoadPart::Players), || unreachable!());
+    assert_eq!(own.result(), Some(ExternalMatchResult::Disconnected));
+    assert_eq!(own.error(), None);
+}
+
+/// This game as a player of an online match that a local relay has let in.
+fn online_player() -> (MatchSession, Option<LanService>) {
+    use crate::app::match_runtime::session::NetworkReturnContext;
+    use crate::net::reliable::{LanConnectionConfig, LanConnections, RetryTiming};
+    use crate::net::udp::test_support::ServedRelay;
+    use crate::net::udp::{LanUdpTransport, UdpBindConfig, relay_peer_endpoint};
+
+    let mut session = MatchSession::default();
+    session.enter_network(NetworkReturnContext::Wol);
+    let launch = test_launch_session(LaunchCountry::America);
+    session
+        .accept_network_setup(launch, true, None, false)
+        .unwrap();
+    session
+        .bind_network_endpoint("Player", relay_peer_endpoint(0).unwrap())
+        .unwrap();
+
+    let bind = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+    let mut transport = LanUdpTransport::bind(
+        UdpBindConfig {
+            primary: bind,
+            alternate: bind,
+        },
+        LanConnections::new(
+            LanConnectionConfig::default(),
+            RetryTiming::LAN_GUEST_COMPLETED_GLOBAL,
+        ),
+    )
+    .unwrap();
+    let mut relay = ServedRelay::new();
+    relay.invite(&mut transport, 0);
+    let mut tick = 0;
+    while !transport.relay_ready() {
+        assert!(tick < 100, "the relay did not let the player in");
+        transport.service(tick);
+        relay.serve();
+        tick += 1;
+    }
+    let mut service = None;
+    crate::app::lan_service::install_online_transport(
+        &mut service,
+        None,
+        &mut session,
+        transport,
+        "Player",
+        "test".into(),
+    )
+    .unwrap();
+    (session, service)
+}
+
+/// An online match that this game cannot start or install
+/// ([`give_up_start`]) or load ([`give_up_load`]) leaves its relay, so nobody
+/// waits for it. A player who can still come back keeps the seat.
+#[test]
+fn a_match_that_fails_here_leaves_its_relay_unless_the_player_can_come_back() {
+    use crate::app::lan_service::{mark_online_restore, online_retirement_pending};
+    use LoadingFailurePolicy::*;
+
+    let error = || anyhow::anyhow!("anything");
+    let leaves = |returning: bool, fail: &dyn Fn(Option<&mut LanService>, &MatchSession)| {
+        let (session, mut service) = online_player();
+        if returning {
+            mark_online_restore(service.as_mut()).unwrap();
+        }
+        assert!(!online_retirement_pending(service.as_ref()));
+        fail(service.as_mut(), &session);
+        online_retirement_pending(service.as_ref())
+    };
+    for (gpu_lost, returning) in [(false, false), (true, false), (false, true)] {
+        let gone = !gpu_lost && !returning;
+        let start = leaves(returning, &|service, session| {
+            give_up_start(gpu_lost, service, session, None, &error());
+        });
+        assert_eq!(start, gone, "start: {gpu_lost} {returning}");
+        // A cancelled load, which shows no box of its own, leaves as well.
+        for notify in [true, false] {
+            let load = leaves(returning, &|service, session| {
+                let policy = RetryNetworkShell;
+                give_up_load(gpu_lost, service, session, None, policy, &error(), notify);
+            });
+            assert_eq!(load, gone, "load: {gpu_lost} {returning} {notify}");
+        }
+    }
+    for policy in [
+        ReportNativeFailure,
+        RetryCampaignShell,
+        InstallGenericFallback,
+    ] {
+        assert!(!leaves(false, &|service, session| {
+            give_up_load(false, service, session, None, policy, &error(), true);
+        }));
+    }
 }
 
 /// The lobby's tests read this file: it takes and names every one of these.

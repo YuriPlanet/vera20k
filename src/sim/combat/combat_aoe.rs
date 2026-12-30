@@ -735,6 +735,7 @@ impl AoECollector {
                         .terrain
                         .map(|terrain| (terrain.width(), terrain.height()))
                         .expect("checked terrain Apply_area_damage context"),
+                    rules.phobos(),
                 ) {
                     let terrain = layer_context
                         .terrain

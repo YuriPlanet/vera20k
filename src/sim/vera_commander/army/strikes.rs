@@ -425,7 +425,7 @@ fn strike_by_ways(
     let ready: Vec<&Own> = strike
         .iter()
         .copied()
-        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .filter(|unit| unit.ammo_full && !unit.airborne && !orders.held(unit.id))
         .collect();
     let below_quota = |count: usize| {
         if tuning.group_forces {
@@ -448,6 +448,21 @@ fn strike_by_ways(
         return;
     }
     let mut claimed = assignments(state, strike, tuning.next_gen);
+    // Match the actual flight to the one checked for lethal damage, friendly
+    // clearance and route safety. A different jet must not inherit its job.
+    let mut ready = ready;
+    for (target, pilot) in std::mem::take(&mut orders.spy_cover) {
+        if claimed.contains(&target) { continue; }
+        let Some(index) = ready.iter().position(|j| j.id == pilot) else {continue};
+        let Some(guard) = view.contact(target) else {continue};
+        let jet = ready.remove(index);
+        if tuning.air_lessons {
+            orders.strike(state, &[jet], guard);
+        } else {
+            orders.attack(state, &[jet], guard);
+        }
+        claimed.insert(target);
+    }
     let mut ready = ready.as_slice();
     for _ in 0..MAX_FLIGHTS {
         if ready.is_empty() {

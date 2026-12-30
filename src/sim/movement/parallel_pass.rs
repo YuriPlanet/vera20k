@@ -714,6 +714,10 @@ pub(crate) fn apply_post_move_batch(
 // ---------------------------------------------------------------------------
 
 fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+    // Its Foot AI ended before the movement.
+    if !candidate.admitted() {
+        return Decision::Ordered(MovePlan::NotAdmitted);
+    }
     let non_pure = |plan| {
         if in_file {
             MovePlan::Deferred

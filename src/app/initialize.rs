@@ -762,18 +762,32 @@ impl App {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let named_api = options_profile.graphics_api().backend();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let first_backends = crate::app::persistence::startup_backend::backends(
-            game_config
-                .as_ref()
-                .map(|config| config.paths.settings_dir()),
-            named_api,
-        );
+        let settings_dir = game_config
+            .as_ref()
+            .map(|config| config.paths.settings_dir());
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let first_backends = if map_picture {
+            // A map-picture child shares the settings folder with the game
+            // that may kill it: it reads the record but touches neither the
+            // start marker nor the record.
+            crate::app::persistence::startup_backend::backends_for_auxiliary_run(
+                settings_dir,
+                named_api,
+            )
+        } else {
+            crate::app::persistence::startup_backend::backends(settings_dir, named_api)
+        };
         // An API that has no adapter here or cannot start (the one VERA.INI
         // names, or the start record's DirectX 12 on a Windows without it)
         // gives way to the next the start record allows, the default set last.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let (gpu, backends) = {
             let mut backends = first_backends;
+            let on_adapter: fn(&wgpu::AdapterInfo) = if map_picture {
+                |_| {}
+            } else {
+                crate::app::persistence::startup_backend::starting
+            };
             loop {
                 let created = match &window {
                     Some(window) => GpuContext::new(
@@ -783,7 +797,7 @@ impl App {
                             .owned_display_handle(),
                         capture || hidden_spawn_window,
                         backends,
-                        crate::app::persistence::startup_backend::starting,
+                        on_adapter,
                     ),
                     #[cfg(not(all(
                         feature = "wasm",
@@ -802,8 +816,16 @@ impl App {
                     Ok(gpu) => break (gpu, backends),
                     Err(error) => error,
                 };
-                let Some(next) = crate::app::persistence::startup_backend::after_failure(backends)
-                else {
+                let next = if map_picture {
+                    crate::app::persistence::startup_backend::after_failure_for_auxiliary_run(
+                        backends,
+                        named_api,
+                        settings_dir,
+                    )
+                } else {
+                    crate::app::persistence::startup_backend::after_failure(backends)
+                };
+                let Some(next) = next else {
                     return Err(error);
                 };
                 log::warn!(

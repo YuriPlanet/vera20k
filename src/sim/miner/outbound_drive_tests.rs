@@ -749,6 +749,71 @@ fn check_far_return(oracle: &OutboundContractOracle) {
     );
 }
 
+/// Where a full War Miner far from its refinery is headed, and whether it has
+/// left its cell, after 96 frames with rock all around the refinery's queueing
+/// cell. That cell lies away from the refinery here, so that rock alone
+/// surrounds it.
+fn walled_queue_destination(phobos: bool) -> (Option<NavTargetRef>, bool, (u16, u16)) {
+    let mut oracle = outbound_contract_oracle();
+    oracle.rules.set_phobos_for_test(phobos);
+    let anchor = (10, 10);
+    let refinery_type = oracle.rules.object_mut_for_test("GAREFN").unwrap();
+    refinery_type.queueing_cell = [8, 1];
+    let refinery_type = oracle.rules.object("GAREFN").expect("GAREFN");
+    let queueing = refinery_type.queueing_cell;
+    let staging = (anchor.0 + queueing[0] as u16, anchor.1 + queueing[1] as u16);
+    let mut grid = PathGrid::new(GRID_SIZE, GRID_SIZE);
+    grid.block_building_movement_cells(
+        anchor.0,
+        anchor.1,
+        &refinery_type.foundation,
+        refinery_type.bib,
+    );
+    for (dx, dy) in crate::util::direction::DIRECTION_DELTAS {
+        let ring = (
+            staging.0.wrapping_add_signed(dx as i16),
+            staging.1.wrapping_add_signed(dy as i16),
+        );
+        grid.set_blocked(ring.0, ring.1, true);
+    }
+    let mut sim = production_sim(0x0073_ED66, &oracle);
+    install_world(&mut sim, &oracle, &grid, &[], true);
+    spawn_stock_refinery(&mut sim, &oracle, anchor);
+    let miner = spawn_stock_miner(&mut sim, &oracle, "HARV", MinerKind::War);
+    rock_where_grid_blocks(&mut sim, &grid);
+    rebuild_zone_grid(
+        sim.playfield_bounds(),
+        &mut sim.map.zone_grid,
+        &mut sim.map.path_grid,
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.bridge_state.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &grid,
+    );
+    arm_full_ore_return(&mut sim, miner, &oracle.rules);
+    let start = position_tuple(&sim, miner);
+    for _ in 0..96 {
+        advance(&mut sim, &oracle, &grid);
+    }
+    let left = position_tuple(&sim, miner) != start;
+    let miner = sim.substrate.entities.get(miner).unwrap();
+    (miner.navigation.nav_com(), left, staging)
+}
+
+#[test]
+fn phobos_sends_a_war_miner_to_a_waiting_cell_it_can_reach() {
+    let (nav_com, left, _) = walled_queue_destination(false);
+    assert_eq!((nav_com, left), (None, false), "no way to the cell");
+
+    let (nav_com, left, staging) = walled_queue_destination(true);
+    assert!(left);
+    let Some(NavTargetRef::Cell { rx, ry }) = nav_com else {
+        panic!("no waiting cell: {nav_com:?}");
+    };
+    let distance = rx.abs_diff(staging.0).max(ry.abs_diff(staging.1));
+    assert_eq!(distance, 2, "the first ring outside the rock: ({rx}, {ry})");
+}
+
 #[test]
 fn production_stock_harv_far_return_preserves_existing_navcom_owner() {
     let oracle = outbound_contract_oracle();

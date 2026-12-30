@@ -38,15 +38,20 @@ const MAX_SOURCE_PENDING: usize = 8;
 /// times as many. Games size their frame buffers from both, so raising either
 /// raises `OLDEST_ADMITTED` (tools/relay_compat.py).
 pub const MAX_FRAME_BATCHES: usize = 32;
-// A loading source that sends nothing this long times out. A multiplayer
-// room cannot start if the timeout leaves only one source.
+// The others wait this long for a loading source that sends nothing, and this
+// long after the room appeared for one that still answers. Then they start
+// without it and its place stays (`OrderingRoom::missing`). A multiplayer room
+// cannot start with only one source.
 const LOADING_SILENCE_MS: u64 = 60_000;
-// Even a loading source that still answers departs once the room is this old.
 const LOADING_LIMIT_MS: u64 = 180_000;
 /// A started source silent this long departs through the stream. A shorter
 /// outage keeps its place for the returning player's replay. The game ends its
 /// own match once it has heard nothing for this long (`SequencedError::Absent`).
 pub const ABSENT_MS: u64 = 600_000;
+// A source the others started without departs if it is still not ready this
+// long after they stopped waiting, however well it answers. One that comes back
+// at the end of its ten minutes has a loading limit's time left.
+const MISSING_LIMIT_MS: u64 = ABSENT_MS + LOADING_LIMIT_MS;
 /// VERA: once started, a source silent this long is named in the other
 /// players' STATUS until it is heard again (README "Silence").
 const SILENT_NOTICE_MS: u64 = 10_000;
@@ -703,7 +708,6 @@ pub(super) struct ClientOrdering {
     // own source are that one's, and they set the counter instead of being
     // receipts of what this process sent.
     pub(super) restoring: bool,
-    pub(super) leave: Option<(u64, Vec<u8>)>,
     // Path measurement carried across hop renewals (spec §4.7).
     pub(super) link: crate::link::ClientLink,
 }
@@ -718,7 +722,6 @@ impl ClientOrdering {
             next_batch: 1,
             accepted_through: 0,
             restoring: false,
-            leave: None,
             link: crate::link::ClientLink::new(certificate.tick_hz),
         }
     }
@@ -757,6 +760,7 @@ impl ClientSession {
             return Err(RelayError::Authentication);
         }
         self.ordering = previous.ordering.take();
+        self.leave = previous.leave.take();
         let previous_received = previous.hop_received();
         if let Some(ordering) = self.ordering.as_mut() {
             ordering.link.earlier_hops_received += previous_received;
@@ -927,26 +931,28 @@ impl ClientSession {
         self.encode(CONTROL, &payload, out)
     }
 
+    /// Needs only the hop's session: a player whose match cannot start leaves
+    /// before its first Ready.
     pub(super) fn leave_ordering(&mut self, out: &mut Vec<u8>) -> Result<(), RelayError> {
-        let Some(ordering) = self.ordering.as_ref() else {
-            return Err(RelayError::Unregistered);
-        };
-        if let Some((_, bytes)) = &ordering.leave {
+        if let Some((_, bytes)) = &self.leave {
             out.clone_from(bytes);
             return Ok(());
         }
         // Only this irreversible capability can be sent after readiness or
         // ticket expiry. Cache exact bytes for idempotent terminal retries.
         self.encode(CONTROL, &[LEAVE_REQUEST], out)?;
-        self.ordering
-            .as_mut()
-            .ok_or(RelayError::Unregistered)?
-            .leave = Some((self.sent, out.clone()));
+        self.leave = Some((self.sent, out.clone()));
         Ok(())
     }
 
     pub fn ordering_is_configured(&self) -> bool {
         self.ordering.is_some()
+    }
+
+    /// Whether the relay let this hop in, so that it has a place to leave.
+    /// It stays so while an answer is awaited (`is_ready` does not).
+    pub fn is_admitted(&self) -> bool {
+        self.session.is_some()
     }
 
     /// The last of this source's batches the relay has accepted, from its
@@ -960,12 +966,9 @@ impl ClientSession {
     }
 
     pub(super) fn accepts_ordering_leave_ack(&self, sequence: u64) -> bool {
-        self.ordering.as_ref().is_some_and(|ordering| {
-            ordering
-                .leave
-                .as_ref()
-                .is_some_and(|(sent, _)| *sent == sequence)
-        })
+        self.leave
+            .as_ref()
+            .is_some_and(|(sent, _)| *sent == sequence)
     }
 
     pub(super) fn receive_ordering(&mut self, payload: &[u8]) -> Result<OrderEvent, RelayError> {
@@ -1592,6 +1595,11 @@ struct Source {
     // Last packet from this source that passed authentication and its rate
     // limits, keepalives included, or the latest a federated relay reported.
     heard_ms: u64,
+    // The admission that packet came with, which a source has before its first
+    // Ready binds it to one.
+    heard_from: Option<([u8; 16], u64)>,
+    // When the others stopped waiting for it to load, if they did.
+    given_up_ms: Option<u64>,
 }
 
 /// How far a source runs behind the stream head, from its sampled checksums
@@ -1938,7 +1946,22 @@ impl OrderingRoom {
             && state.admits(principal)
         {
             state.heard_ms = now_ms;
+            state.heard_from = Some(principal);
         }
+    }
+
+    /// Sources the others start or play without: past a loading limit and not
+    /// ready yet. Such a player keeps the place a silent one has during play,
+    /// and a Ready brings them in at any time (README "Missing players").
+    /// None in a federated room, whose start waits for everyone.
+    fn missing(&self) -> u32 {
+        self.sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source.given_up_ms.is_some())
+            .fold(0, |mask, (index, _)| mask | 1 << index)
+            & self.active
+            & !self.ready
     }
 
     pub(super) fn memory(&self) -> usize {
@@ -2118,14 +2141,17 @@ impl OrderingRoom {
     /// pacing ([`Self::continuous_change`]). Pacing switched off or a
     /// federated change still scheduled keeps the rate. A `VO1C` member may
     /// read no rate marker, so under `VO1C` the rate also stays until every
-    /// active source has reported; under `VO2C` every member reads them. Each
-    /// change is a marker after the head's frame end; later frames are due at
-    /// the new rate from its append time.
+    /// active source has reported, but for one the others started without,
+    /// whose Ready must name their build; under `VO2C` every member reads
+    /// them. Each change is a marker after the head's frame end; later frames
+    /// are due at the new rate from its append time.
     fn adjust_pace(&mut self, now_ms: u64, start_ms: u64, federated: bool) {
         if self.certificate.pacing == CertificatePacing::Off
             || !self.pace.scheduled.is_empty()
             || (self.certificate.pacing == CertificatePacing::Legacy
-                && self.active_paces().any(|(_, report)| report.is_none()))
+                && self.active_paces().any(|(source, report)| {
+                    report.is_none() && self.sources[usize::from(source)].given_up_ms.is_none()
+                }))
         {
             return;
         }
@@ -2655,7 +2681,8 @@ impl OrderingRoom {
         if self.active & bit == 0 {
             return;
         }
-        if self.starts_at.is_none() {
+        // The others no longer wait for a missing source, which leaves alone.
+        if self.starts_at.is_none() && self.missing() & bit == 0 {
             if !self.federated() {
                 // An explicit Leave before the start cancels it for every
                 // source, including sources which never reached Ready. Keep an
@@ -2699,17 +2726,18 @@ impl OrderingRoom {
 
     /// A final Ready and a timer tick can arrive in either order. Recheck
     /// all seats here, including those that sent Ready before losing contact.
+    /// Missing sources neither hold the start back nor make it possible.
     fn start_when_ready(&mut self, now_ms: u64) {
         if self.federated() || self.starts_at.is_some() || self.active == 0 {
             return;
         }
+        let awaited = self.active & !self.missing();
         let mut connected = self.sources.iter().enumerate().filter(|(i, source)| {
-            self.active & (1 << i) != 0
-                && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
+            awaited & (1 << i) != 0 && now_ms.saturating_sub(source.heard_ms) < LOADING_SILENCE_MS
         });
         if self.certificate.sources_mask.count_ones() > 1 && connected.nth(1).is_none() {
             self.cancel_loading(now_ms, StartTimeout::Silence);
-        } else if self.ready == self.active {
+        } else if awaited & !self.ready == 0 {
             self.starts_at = Some(now_ms.saturating_add(START_DELAY_MS));
         }
     }
@@ -2719,12 +2747,13 @@ impl OrderingRoom {
         self.cancel(now_ms);
     }
 
-    /// A single relay can let the remaining players start together. With
-    /// only one left, close the attempt just like a Leave before the start.
+    /// A single relay can let the remaining players start together, and keeps
+    /// this one's place ([`Self::missing`]). With only one left, close the
+    /// attempt just like a Leave before the start.
     fn loading_timeout(&mut self, source: u8, silent: u64, now_ms: u64) {
         if self.federated() {
             self.cancel_requested = true;
-        } else if self.active.count_ones() <= 2 {
+        } else if (self.active & !self.missing()).count_ones() <= 2 {
             let reason = if silent >= LOADING_SILENCE_MS {
                 StartTimeout::Silence
             } else {
@@ -2732,22 +2761,32 @@ impl OrderingRoom {
             };
             self.cancel_loading(now_ms, reason);
         } else {
-            self.retire(source, true, now_ms);
+            let state = &mut self.sources[usize::from(source)];
+            state.given_up_ms = Some(now_ms);
+            // Its Ready must name the others' build, so it takes the pauses
+            // and speeds they do, and they need not wait for it to say so.
+            state.pause_supported = true;
+            state.speed_supported = true;
         }
     }
 
-    /// Drop an unready source past its loading limit or a silent player
-    /// during play. A federated startup cannot drop a source alone, so a
-    /// loading source past its limit asks the coordinator to cancel.
+    /// Stop waiting for an unready source past its loading limit, and drop a
+    /// player silent for too long, or a missing one still not ready long after
+    /// that. A federated startup cannot go on without a source, so a loading
+    /// source past its limit asks the coordinator to cancel.
     fn retire_absent(&mut self, now_ms: u64) {
         for source in 0..MAX_PEERS {
             let bit = 1 << source;
             if self.active & self.local & bit == 0 {
                 continue;
             }
-            let silent = now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms);
-            if self.starts_at.is_some() {
-                if silent >= ABSENT_MS {
+            let state = &self.sources[usize::from(source)];
+            let silent = now_ms.saturating_sub(state.heard_ms);
+            let given_up_ms = state.given_up_ms.filter(|_| self.ready & bit == 0);
+            if self.starts_at.is_some() || given_up_ms.is_some() {
+                if silent >= ABSENT_MS
+                    || given_up_ms.is_some_and(|at| now_ms.saturating_sub(at) >= MISSING_LIMIT_MS)
+                {
                     self.retire(source, true, now_ms);
                 }
             } else if self.ready & bit == 0
@@ -2811,7 +2850,9 @@ impl OrderingRoom {
 
     /// VERA: active sources not heard from for `SILENT_NOTICE_MS` since the
     /// start, of those whose silence this relay knows: its own, and those of
-    /// federated relays that report their players' (README "Silence").
+    /// federated relays that report their players' (README "Silence"). A
+    /// missing source is one until its Ready, however well it answers: the
+    /// others see its units stand idle.
     pub(super) fn silent_sources(
         &self,
         federation: Option<&federation::Federation>,
@@ -2821,11 +2862,14 @@ impl OrderingRoom {
             return 0;
         }
         let known = self.local | federation.map_or(0, |federation| federation.reporting_silence());
+        let missing = self.missing();
         (0..MAX_PEERS)
             .filter(|&source| {
-                self.present() & known & (1 << source) != 0
-                    && now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms)
-                        >= SILENT_NOTICE_MS
+                let bit = 1 << source;
+                self.present() & known & bit != 0
+                    && (missing & bit != 0
+                        || now_ms.saturating_sub(self.sources[usize::from(source)].heard_ms)
+                            >= SILENT_NOTICE_MS)
             })
             .fold(0, |mask, source| mask | 1 << source)
     }
@@ -3003,7 +3047,8 @@ impl OrderingRoom {
         {
             return;
         }
-        let active = self.active;
+        // A missing player has no world to compare, and never held up another.
+        let active = self.active & !self.missing();
         let reports = self.checksums.entry(frame).or_default();
         if reports.iter().any(|&(reporter, _)| reporter == source) {
             return;
@@ -3601,8 +3646,15 @@ impl RelayServer {
             else {
                 continue;
             };
-            let superseded = ordering.sources.iter().position(|source| {
-                source.principal.is_some_and(|(player, generation)| {
+            // No Ready bound a missing player, whose last packet names them.
+            let missing = ordering.missing();
+            let superseded = ordering.sources.iter().enumerate().position(|(i, source)| {
+                let known = if missing & (1 << i) == 0 {
+                    source.principal
+                } else {
+                    source.heard_from
+                };
+                known.is_some_and(|(player, generation)| {
                     player == ticket.player && generation < ticket.generation
                 })
             });
@@ -3933,6 +3985,7 @@ impl RelayServer {
                     if let Some(source) = ordering.sources.get_mut(usize::from(peer.ticket.source))
                     {
                         source.heard_ms = peer.link.last_heard_ms;
+                        source.heard_from = Some((peer.ticket.player, peer.ticket.generation));
                     }
                 }
                 ordering
@@ -3948,11 +4001,13 @@ impl RelayServer {
                 // VERA: a loading player's Ready disagrees on the signed match
                 // settings or the initial world. Cancel the start for
                 // everyone now, as its Leave could, instead of letting its
-                // keepalives hold the others until the loading limit drops it
+                // keepalives hold the others until the loading limit passes
                 // and they start without it. A ready source's agreement
-                // stands, so no federated start can be on its way.
+                // stands, so no federated start can be on its way, and nobody
+                // waits for a missing one.
                 let bit = 1 << message.ticket.source;
-                if ordering.starts_at.is_none() && ordering.active & !ordering.ready & bit != 0 {
+                let awaited = ordering.active & !ordering.ready & !ordering.missing();
+                if ordering.starts_at.is_none() && awaited & bit != 0 {
                     ordering.refuse_start(now_ms);
                 }
                 error(OrderError::AgreementMismatch, 0)

@@ -581,6 +581,44 @@ fn original_fire_error_rows() {
     );
 }
 
+/// T58 with a deck between firer and target: Phobos (hook at `0x006FCBE6`)
+/// skips it for a target in the air.
+#[test]
+fn a_bridge_does_not_shield_a_target_in_the_air_with_phobos() {
+    let corpus: Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/spatial_oracle/fire_error.json",
+    ))
+    .unwrap();
+    let row = corpus["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["name"] == "T58.firer_on_bridge_target_below.unit")
+        .unwrap();
+    let error = |phobos, in_air: bool| {
+        let mut input = resolve(&corpus["defaults"], &row["input"]);
+        input["verdicts"]["high_flying"] = Value::Bool(in_air);
+        input["projectile"]["aa"] = Value::Bool(true);
+        let mut facts = facts(&input, false);
+        facts.phobos = phobos;
+        let mut query = RowQuery {
+            input: &input,
+            weapons: input["weapons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|slot| weapon(slot, &input))
+                .collect(),
+            calls: Vec::new(),
+        };
+        get_fire_error(&facts, &mut query, true)
+    };
+    assert_eq!(error(false, false), FireError::Illegal);
+    assert_eq!(error(false, true), FireError::Illegal);
+    assert_eq!(error(true, false), FireError::Illegal);
+    assert_eq!(error(true, true), FireError::Ok);
+}
+
 /// `tools/spatial_oracle/aircraft_attack_release.json` runs the original's
 /// Ammo check (T47, `0x006FCA0D`) alone over signed counts. Each count, put
 /// in the otherwise passing `T47.twin.ammo_1.aircraft` row, answers the

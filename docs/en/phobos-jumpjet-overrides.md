@@ -61,6 +61,9 @@ JumpjetDeviation=                   ; integer leptons, inherits the target type
   is clamped to 208 by Jumpjet flight linking, including this override.
 - The override applies only when the installed locomotor is actually Jumpjet;
   other locomotor kinds ignore the Jumpjet keys.
+- A hover vehicle that a Magnetron sets down hovers if it is active at that
+  moment. A Robot Tank whose Robot Control Center was lost or restored during
+  the lift no longer keeps the state it had before.
 - While Phobos is off, the override is cleared and the target type's ordinary
   Jumpjet values apply.
 

@@ -53,6 +53,8 @@ RadHasInvoker=false                ; 布尔
 
 第二次起爆只有在中心、范围、绑定类型和发射者都一致时才会并入现有辐射区；否则即使中心相同也会成为独立辐射区。每个单元格按辐射区各保留一份整数贡献，因此同一格的同类型多个来源会相加，不同类型则分别结算伤害。这与原版不同：原版会把同一中心的每次起爆都并入一个辐射区，单元格总值再乘以一次全局 `RadLevelFactor`；依赖该行为的 mod 可能需要重新调整数值。每个辐射区的贡献会进入模拟状态哈希和存档。中心落在图外的起爆不会创建辐射区，也不会消耗辐射区 ID，与原生建站前的 `MapClass::IsWithinUsableArea` / `TryGetCellAt` 检查一致。
 
+并入时增加 `min(RadLevel, RadLevelMax - 辐射区剩余等级)`，因此对已衰减的辐射区再次起爆会将其补到上限。部署后的辐射工兵要等自己的辐射区消失才会再次开火，而不是像原版那样低于其武器 `RadLevel` 的三分之一就开火。同时启用 Ares 时，所在格只要还有剩余等级就不开火；只启用 Phobos 时，起始等级就低于这三分之一的辐射区不会拦住它。
+
 `RadColor` 经辐射区的光照进入战场，而启用 Phobos 开关后地形不再参与。原版 `RadSiteClass::Activate` 在 `Scenario+1258 == SNOW1`（`RadSite65B5EA..65B684`）时把红、蓝通道替换为有符号 -128，因此原版辐射区在雪地地图上颜色取自地形。Phobos 从不运行那段代码：它用 `RadSiteExt::CreateLight` 替换整个激活过程，只按绑定类型的 `RadColor` 着色——三个通道都算，`min((1000 * channel / 255) * RadTintFactor, 2000)`——`Ext/RadSite` 里没有任何地形判断。因此 `RadColor=255,0,255` 的类型在任何场景（包括雪地）都是紫色；未启用该开关的游戏保留原版替换。
 
 保留的规则注册表持有有序目录；类型的规范名称、所有会影响玩法的全局辐射参数、武器 `RadType=` 与 `RadLevel=` 以及绑定的武器 ID 进入模拟配置哈希，目录随保留的规则记录跨越存档边界。此前写入的存档保存的是原版按中心索引的辐射区，载入时会为它们分配身份；Phobos 启用后的存档则直接保存按身份索引的辐射区与每格贡献。两种形态都能载入同一个世界。
@@ -60,6 +62,8 @@ RadHasInvoker=false                ; 布尔
 `RadHasOwner` 与 `RadHasInvoker` 决定辐射区伤害的归属。`RadSiteExt::CreateInstance` 仅在绑定类型要求时，把起爆弹丸的阵营与发射者复制到辐射区；合并时保留现有辐射区的副本；每次 Foot 伤害调用都把二者传给 `ReceiveDamage`——阵营作为来源阵营（原生结盟与记功规则），发射者作为来源对象。未设这两个标志的类型不保留任何一方，其辐射对所有阵营都按中立处理。
 
 启用 Phobos 开关时，建筑通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 承受辐射，该分支紧随 `0x0043FB20` 处的运行状态边缘采样。它每帧对每座存活建筑、在其地基单元格上运行：把每个单元格的辐射区按绑定类型分组，将各类型的等级合计钳制到其 `RadLevelMax`，再通过该类型自己的弹头把 `RadLevelFactor` 施加到建筑。共享门槛是 `RadApplicationDelay.Building`；默认值 `0` 表示“跳过”，所以原版规则下建筑即使开关开启也免疫，mod 需设置延迟才会启用。免疫建筑、超时空移出与时间状态会跳过该分支，类型的弹头 Verses 仍决定伤害。`RadBuildingDamageMaxCount` 限制单次建筑 AI 结算中一个辐射区最多对建筑造成多少次已接受的伤害，所有地基单元格共享该计数；默认 `-1`（不限），每次结算重新计数。当前 Phobos 检查该计数器却从不递增；VERA 按文档意图执行该上限。
+
+单位被辐射直接伤害击杀时，会跳过该帧的移动。军犬等设有 `NotHuman=yes` 的步兵在播放死亡动画时仍可保持活动。如果致命伤害来自 `RadSiteWarhead.Detonate=yes` 的爆炸，即使它们在同一帧中先受过一次非致命的直接伤害，也仍会走这一步。
 
 `RadSiteWarhead.Detonate` 把辐射区的 Foot 伤害改为在目标处引爆弹头，而不是直接调用 `ReceiveDamage`，于是弹头自身的 `CellSpread`、Verses 与效果会作用于受害者周围。`RadSiteWarhead.Detonate.Full` 选择 `WarheadTypeExt::DetonateAt` 形式，会走到
 `BulletExt::Detonate`，执行普通的爆炸动画与闪光；其动画与一枚非 `Inviso` 的已发射

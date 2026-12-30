@@ -294,6 +294,8 @@ pub struct ClientSession {
     // Relay datagrams of this session with a wrong tag (spec §6.4 item 6).
     mac_failures: u64,
     ordering: Option<sequenced::ClientOrdering>,
+    // This hop's Leave, as its sequence and exact bytes, once it was sent.
+    leave: Option<(u64, Vec<u8>)>,
     // The lobby's relay roster of a federated match, sent with each CONFIRM.
     federation: Option<Vec<u8>>,
     hop: link::HopLink,
@@ -355,6 +357,7 @@ impl ClientSession {
             session: None,
             mac_failures: 0,
             ordering: None,
+            leave: None,
             federation: None,
             hop: link::HopLink::default(),
             clock_ms: 0,
@@ -386,6 +389,10 @@ impl ClientSession {
         }
         self.federation = Some(roster.to_vec());
         Ok(())
+    }
+
+    pub fn is_federated(&self) -> bool {
+        self.federation.is_some()
     }
 
     pub fn source(&self) -> u8 {

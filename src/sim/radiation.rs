@@ -989,11 +989,11 @@ impl RadiationState {
     /// `RadTypeClass* == weapon RadType`. A missing match is level zero, which
     /// lets the deploy fire.
     ///
-    /// The site's **full** retained level is what native reads there
-    /// (`RadSiteClass::GetRadLevel`), not the decaying `RadSite65B510` share
-    /// stock's Guard check uses. A site whose current share has already fallen
-    /// below `weaponRadLevel / 3` must keep the Guard deployed until the site
-    /// itself expires.
+    /// Both read what is left of the site: Phobos' `GetRadLevel` is the
+    /// original's `0x0065B510`, which stock's Guard check calls too. With
+    /// Phobos but without Ares, where the hook compares it with a stray
+    /// address, VERA reads the level the site started with instead, so the
+    /// soldier waits for his own field to end there as well.
     pub fn deployment_site_level(
         &self,
         center: (u16, u16),
@@ -1016,7 +1016,13 @@ impl RadiationState {
                         .as_ref()
                         .eq_ignore_ascii_case(bound.as_deref().unwrap_or(DEFAULT_RADIATION_TYPE))
             })
-            .map_or(0, |site| site.level)
+            .map_or(0, |site| {
+                if rules.ares() {
+                    Self::current_site_level(site)
+                } else {
+                    site.level
+                }
+            })
     }
 
     /// Every site centered at `cell`, in retained site-ID order. Fresh IDs
@@ -1336,9 +1342,11 @@ impl RadiationState {
                 ))
             };
             // Phobos `BulletExt::ApplyRadiationToCell` passes
-            // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`:
-            // a signed subtraction native does not clamp, so a site raised
-            // above a lowered `RadLevelMax` shrinks by the next merge.
+            // `min(radLevel, LevelMax - GetRadLevel())` to `RadSiteExt::Add`.
+            // `GetRadLevel` is 65B510, what is left of the site, so a faded
+            // field is refreshed up to the cap. The signed subtraction is not
+            // clamped: a site above a lowered `RadLevelMax` shrinks by the
+            // next merge.
             // Fix Original Gameplay Bugs caps a stock merge at `RadLevelMax`
             // (#7085): repeated same-cell detonations, such as a deployed
             // Desolator force-firing its own cell every ROF or trigger Nukes
@@ -1346,8 +1354,8 @@ impl RadiationState {
             // without bound. The cap counts what is left of the old site, so
             // a faded field is still refreshed to full strength.
             let added = if phobos {
-                det.rad_level
-                    .min(effective.level_max.wrapping_sub(site.level))
+                let left = Self::current_site_level(site);
+                det.rad_level.min(effective.level_max.wrapping_sub(left))
             } else if rules.general.fix_original_bugs {
                 det.rad_level
                     .min(effective.level_max.saturating_sub(current).max(0))

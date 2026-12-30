@@ -49,7 +49,8 @@ ReceiveDamage 的报复会打开骑乘攻击者的敞篷运输载具（1004AD10�
 - 停用的光标与点击动作（`Hooks.Deactivated.cpp`）：单元格 What_Action 在其唯一入口返回 0（`Simulation::cell_move_action`），ClickedAction 的拒绝逻辑会把停用对象从点击的接收者中移除（`Simulation::click_order_receivers`），GetDeactivatedAction 10044AD0 在该对象拥有光标时决定悬停光标（`capability_cursor_for_hover`）。点击路径不需要每个接收者的档位：松开时询问每个选中对象自己的 What_Action 并交给它的 ClickedAction（`0x4AE83A`、`0x4AE844`），其停用拒绝只放行 Detonate（0x37），而 GetDeactivatedAction 只对位于自身上方的单个选中对象回答 Detonate，这正是自点击生产者发送的情形。因此丢弃停用接收者是等效的。当光标所有者被停用时，它的回答决定整个松开，所以没有对象收到命令（`ares_head_hook_selection_click`），按住 Shift 也一样：类钩子在 Techno 的 ToggleSelect（0x700107）之前，它们的 Select 或 0 会在选择之前清除选择（BandBox_LeftUp 0x4ABE4A）。SelectBestObjectForAction 把被 EMP 的对象排为 1。
 - 治疗分支：单位的分支（1004E5A0、钩子 0x73FDBD）替换 `Simulation::unit_repair_action` 中的原版分支，步兵分支（1004E2E0、钩子 0x51E710）在 `Simulation::infantry_heal_action` 的盟友测试之后替换原版行。启用 Ares 时，只要所选武器的 Verses 够得到，两者都能治疗任何受损盟友（除非按住 ForceMove），并设置 InfantryHeal/UnitRepair；原版步兵只能治疗受损步兵（0x51E73C），位于 SetCursorFromAction 的 0x3C 行之下。点击会发送同样的 Attack（`healer_object_action`，它先询问步兵行再进入分支）。对非盟友阵营的物体（包括地形物体），治疗步兵回答 AttackSupport（0x51E797）：箭头；Foot 的 case 0x3B（0x4D74E0）会让它进入自身的区域守卫。对任何其他盟友则选择（0x51E78B），但运输载具会继续走后面的行，Alt 的 Move 与 Ctrl+Alt 的 GuardArea 仍然有效。对自身时走 0x51E748 的自分支 GuardArea，除非其类型设置 `NoSelfGuardArea=yes`（10049710；`Simulation::infantry_healer_guards_itself`），或者它是多个选中对象中的工程师——后者会先拒绝 Ctrl 的 Attack（0x51E6B4）。Foot 的 case 0x3B 根据武器 0 的伤害选择任务（0x4D7C93）：武器 0 不能治疗的治疗单位会进入自身 Guard（`attack_support_command`）。在地形物体上，分支的 AttackSupport 取代 Alt 的 Move 与 Ctrl+Alt 的 GuardArea，但不取代 Shift 的 ToggleSelect（`healer_supports_over_terrain`、`healer_terrain_key_order`）。战役中尾部保留 Move Foot 在受掩护盟友上方生成的掩护级（0x51E77F、`heal_arm_keys`）。只有模组才能触达这些，因为没有原版步兵能治疗。在每个构建中，分支都跟随游戏的 Ares 开关（`RuleSet::ares`），其光标也跟随 Ares 光标所有者（`app::input::ares_cursor`）。
 - Init_1 的任何武器槽的捕获管理器和寄生虫以及寄生虫槽钩子（0x629804、0x62A020、0x62A7B1）；炮手时间交换（0x74642C、0x74653C）；悬停部署到陆地（0x513EAA、0x514A21、0x514DFE）；Occupier+VehicleThief 过期（0x4D9A83）。
-- 原版业休眠：飞行运营商（0x414338、0x6B783B）。
+- 生成管理器放出的飞机保持母舰开火点的高度，再加生成管理器的 10 lepton（0x414338）。原版的鱼鹰和大黄蜂也适用；按原版 art 数据，两者都从 10 lepton 高处起飞。
+- 原版中休眠：飞行航母的召回单元格（0x6B783B）。
 - 演示和音频：损坏火花和烟雾粒子系统列表（0x6FAD49、0x702894）、移动声音（0x4DAA68、0x7101CF）。空袭声音（0x41D5AE、0x41D940）移植到`sim/airstrike.rs`。
 - Temporal hook 的 AttachEffect 动画隐藏。
 
@@ -94,7 +95,7 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 | 钩子 | 名称 | Ares.dll |状态 |
 |---|---|---|---|
 | `413FFA` | AircraftClass_Init_TurretROT | `10048AC0` | 移植：飞机二次面向 TurretROT |
-| `414338` | AircraftClass_Put_SpawnHigh | `10048C10` | 残留：生成的飞机保持其发射 Z（飞行航母） |
+| `414338` | AircraftClass_Put_SpawnHigh | `10048C10` | 移植：生成的飞机保持其发射 Z（`world/lifecycle/reveal.rs`） |
 | `415544` | AircraftClass_Mi_Unload_Blocked | `10048B30` | 移植：[ares-transports.md](ares-transports.md) |
 | `415CA6` | AircraftClass_Paradrop_Units | `10048BA0` | 移植：`sim::aircraft::drop_payload`（[ares-country-paradrop.md](ares-country-paradrop.md)） |
 | `415DF6` | AircraftClass_Paradrop_Carryall | `10048B80` | 移植：[ares-transports.md](ares-transports.md) |
