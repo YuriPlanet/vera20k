@@ -429,11 +429,7 @@ pub(super) fn launch(
     // This case plays no positional cue: the target cell's centre, with no
     // Map lookup (a lookup off the map would stamp the shared Dummy).
     let world = crate::sim::components::DriveCoord::cell(rx, ry, 0).into();
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world,
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, world));
     true
 }
 
@@ -1293,7 +1289,7 @@ fn create_cloud_bolt_on(
 ///    constructed at the strike coordinate with the row `(0, 1, 0x600, 0, 0)`.
 ///
 /// Returns whether the area damage changed a bridge.
-pub(super) fn ground_strike(
+pub(crate) fn ground_strike(
     sim: &mut Simulation,
     rules: &RuleSet,
     slot: usize,

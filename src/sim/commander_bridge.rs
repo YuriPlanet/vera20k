@@ -413,10 +413,23 @@ pub fn refinery_field_site(
     min_value: i64,
     field_centers: Option<&mut Vec<(u16, u16)>>,
 ) -> Option<i64> {
+    refinery_field_near(sim, rules, owner, building, min_value, field_centers, None)
+}
+
+/// Use the same search radius and legal placement checks as the reserved product.
+pub fn refinery_field_near(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    building: &ObjectType,
+    min_value: i64,
+    field_centers: Option<&mut Vec<(u16, u16)>>,
+    goal: Option<(u16, u16)>,
+) -> Option<i64> {
     crate::sim::ai_base_building::refinery_ore_site_and_value(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
-        None,
+        goal,
         &sim.substrate,
         &sim.interner,
         &sim.terrain_objects,
@@ -651,6 +664,34 @@ impl Simulation {
             &self.ext_modules,
         )
     }
+}
+
+/// Rank only products this lab could unlock at a factory we actually own.
+/// Let CanBuild check ownership, scenario bans, limits and prerequisites.
+pub fn lab_products<'a>(
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    owner: InternedId,
+    side: i32,
+) -> impl Iterator<Item = &'a ObjectType> {
+    let us = sim.houses().get(&owner);
+    let roster = PlayerBuildRoster::of(sim, rules, owner);
+    rules.type_array_ids(crate::rules::object_type::ObjectCategory::Infantry)
+        .iter()
+        .filter_map(|name| rules.object_in_category(crate::rules::object_type::ObjectCategory::Infantry, name))
+        .filter(move |unit| {
+            if !us.is_some_and(|h| h.lab_completes_tech(side, unit))
+                || roster.can_build(sim, rules, unit)
+            {
+                return false;
+            }
+            // All stolen prerequisites would be met. Keep the other gates.
+            let mut projected = (*unit).clone();
+            projected.requires_stolen_allied_tech = false;
+            projected.requires_stolen_soviet_tech = false;
+            projected.requires_stolen_third_tech = false;
+            roster.can_build(sim, rules, &projected)
+        })
 }
 
 /// Pre-collected factory roster for one house, reused across repeated
@@ -1766,5 +1807,54 @@ impl NuclearImpact<'_> {
                     sim.resolved_terrain(),
                 )?))
             })
+    }
+}
+
+/// Resolve a radiation pulse with the normal receiver, including its minimum
+/// damage and alliance checks. Planning must not intern names in the world.
+pub struct RadiationForecast<'a> {
+    sim: &'a Simulation,
+    rules: &'a RuleSet,
+    names: std::borrow::Cow<'a, StringInterner>,
+}
+
+impl<'a> RadiationForecast<'a> {
+    pub fn new(sim: &'a Simulation, rules: &'a RuleSet) -> Self {
+        Self {
+            sim,
+            rules,
+            names: crate::sim::combat::world_receiver::radiation_names(
+                sim.interner(),
+                sim.radiation(),
+                rules,
+            ),
+        }
+    }
+
+    pub fn hurts(&self, id: u64, cell: (u16, u16)) -> bool {
+        let sim = self.sim;
+        crate::sim::combat::world_receiver::radiation_hazard(
+            sim.radiation(),
+            self.rules,
+            &self.names,
+            sim.entities(),
+            sim.resolved_terrain(),
+            id,
+            cell,
+            |hit| {
+                crate::sim::combat::forecast_packet(
+                    hit,
+                    sim.entities(),
+                    self.rules,
+                    &self.names,
+                    sim.houses(),
+                    sim.house_alliances(),
+                    sim.session().no_damage(),
+                    sim.session().tick(),
+                    sim.resolved_terrain(),
+                )
+                .is_some_and(|d| d > 0)
+            },
+        )
     }
 }

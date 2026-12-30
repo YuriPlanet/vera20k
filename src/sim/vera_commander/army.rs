@@ -69,6 +69,7 @@ pub(crate) use bio_reactors::{fill_bio_reactors, on_the_way, train_for_power};
 mod liquidation;
 pub(super) mod strategy;
 mod objective;
+mod intercept;
 mod escorts;
 mod lift;
 mod orders;
@@ -2274,6 +2275,15 @@ pub(crate) fn think_keeping(
     let air_guard = post_air_guard(
         sim, view, memory, profiles, tuning, state, orders, &land, &defenders, log,
     );
+
+    // Assign spare responders only after base defense and allied relief.
+    if tuning.next_gen && state.mode != Mode::Retreat {
+        let spare: Vec<_> = walkers.iter().copied()
+            .filter(|u| !air_guard.contains(&u.id) && !defenders.iter().any(|d| d.id == u.id))
+            .collect();
+        let sent = intercept::local(sim, rules, view, profiles, state, orders, &spare);
+        defenders.extend(sent);
+    }
 
     // Reserve an empty collector before assigning new ferry trips. Existing
     // trips, island expansion and home defense always keep their units.

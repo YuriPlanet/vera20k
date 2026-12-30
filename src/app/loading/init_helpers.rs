@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::app::loading::part::{InPart, LoadPart};
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pal_file::Palette;
 use crate::map::houses::HouseColorMap;
@@ -659,7 +660,8 @@ pub(crate) fn finish_presentation_assets(
             rules.ares(),
         ),
         match_layout_ini.as_ref(),
-    )?;
+    )
+    .in_part(LoadPart::Sidebar)?;
     // `Game_LoadUI_LoadSideData` (0x1002F4A0) hands the local side's
     // `GraphicalText.Image=` / `.Palette=` to the overlay slot writer at
     // 0x1002ECC0 on every game load, freeing the previous match's surfaces

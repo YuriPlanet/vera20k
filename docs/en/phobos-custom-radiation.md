@@ -74,6 +74,11 @@ shared global gate. An unlisted `RadSiteWarhead` is allocated as Phobos'
 constructor-default warhead (`Damage=0`, no effects), so a typo never inherits
 the real `[Radiation]` warhead and the site still resolves a valid type handle.
 
+A direct radiation hit that kills a unit ends its movement for that frame.
+An attack dog or other `NotHuman=yes` infantry can stay active while its death
+animation plays. If a `RadSiteWarhead.Detonate=yes` blast kills it, it still
+takes that step, even if it survived a direct hit earlier in the same frame.
+
 A second detonation merges into an existing site only when its center, spread,
 bound type and invoker agree; otherwise it becomes an independent site even at
 the same center. Each cell keeps one integer contribution per site, so two
@@ -85,6 +90,12 @@ The per-site contributions enter the simulation state hash and the save.
 A detonation whose center falls outside the map creates no site and consumes no
 site id, matching `MapClass::IsWithinUsableArea` / `TryGetCellAt` before native
 site creation.
+
+A merge adds `min(RadLevel, RadLevelMax - what is left of the site)`, so a shot
+into a faded field refreshes it up to the cap. A deployed Desolator fires again
+once its field is gone, not below a third of the weapon's `RadLevel` as in the
+original. With Ares on as well, any level left at its cell holds it back; with
+Phobos alone, a field that started below that third does not.
 
 `RadColor` reaches the field through the site's light, and the theater has no
 say when the Phobos switch is on. Retail `RadSiteClass::Activate` substitutes

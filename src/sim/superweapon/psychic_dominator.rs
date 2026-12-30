@@ -271,11 +271,7 @@ pub(super) fn launch(
     );
     // `0x006CCDFF..0x006CCE28`: the cell's GetCoords (`0x00486840`), no deck.
     let ground = crate::sim::projectile::cell_ground_coord(resolved_terrain.as_ref(), rx, ry);
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world: ground.into(),
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, ground.into()));
     true
 }
 

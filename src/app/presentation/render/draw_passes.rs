@@ -1097,6 +1097,21 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    if let Some((buffer, count)) = pool.get("ice_charge_clocks")
+        && count > 0
+        && let Some(strip) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock())
+    {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            strip.texture(),
+            buffer,
+            count,
+        );
+    }
     // BeaconManager Draw 430AC0 (6D46B6) precedes BandBox. Its flags 600
     // bypass A and Z; each House row has its own Convert strip.
     if let Some(art) = match_state.match_presentation.atlases().beacon_art() {

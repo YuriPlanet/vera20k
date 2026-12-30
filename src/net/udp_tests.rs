@@ -386,6 +386,133 @@ fn a_relay_route_refuses_an_ordering_certificate_for_another_room() {
         .unwrap();
 }
 
+/// Two players' transports on one relay, admitted by the returned tick.
+fn players_on_a_relay() -> (test_support::ServedRelay, [LanUdpTransport; 2], u32) {
+    let mut relay = test_support::ServedRelay::new();
+    let mut players = [transport(), transport()];
+    for (source, player) in (0..).zip(&mut players) {
+        relay.invite(player, source);
+    }
+    let mut tick = 0;
+    while !players.iter().all(LanUdpTransport::relay_ready) {
+        assert!(tick < 100, "the relay did not let the players in");
+        for player in &mut players {
+            player.service(tick);
+        }
+        relay.serve();
+        tick += 1;
+    }
+    for player in &mut players {
+        player.service(tick);
+    }
+    relay.serve();
+    (relay, players, tick)
+}
+
+/// The other player hears it at once and every copy after it. The last comes
+/// with the Leave, after which the relay forwards nothing from this player.
+#[test]
+fn a_start_given_up_reaches_the_other_player_then_the_relay() {
+    let (mut relay, [mut leaver, mut other], start) = players_on_a_relay();
+    leaver.abandon_start(b"gone");
+    assert!(leaver.relay_retirement_pending() && !leaver.relay_ready());
+    // The last of these rounds is the first one with a Leave.
+    for copy in 0..=u32::from(RELAY_FAREWELL_COPIES) {
+        let tick = start + copy * RELAY_FAREWELL_TICKS;
+        leaver.service(tick);
+        relay.serve();
+        other.service(tick);
+        let heard = other.pop_global_received().expect("a copy each round");
+        assert_eq!(heard.payload, b"gone");
+        assert_eq!(heard.source, relay_peer_endpoint(0).unwrap());
+        assert!(other.pop_global_received().is_none());
+        assert!(leaver.relay_retirement_pending());
+    }
+    leaver.service(start + RELAY_LEAVE_TICKS + 1);
+    assert!(!leaver.relay_retirement_pending(), "the relay let it go");
+}
+
+/// A player who still loads hears of a failed start from this farewell alone,
+/// and the relay forwards none once it has the Leave. So any one copy must be
+/// enough, also the one that is sent together with the Leave.
+#[test]
+fn one_copy_of_a_farewell_is_enough() {
+    for kept in 0..=u32::from(RELAY_FAREWELL_COPIES) {
+        let (mut relay, [mut leaver, mut other], start) = players_on_a_relay();
+        leaver.abandon_start(b"gone");
+        let mut heard = Vec::new();
+        for copy in 0..=u32::from(RELAY_FAREWELL_COPIES) {
+            let tick = start + copy * RELAY_FAREWELL_TICKS;
+            leaver.service(tick);
+            if copy == kept {
+                relay.serve();
+            } else {
+                assert_ne!(relay.hear().len(), 0, "lost on the way");
+            }
+            other.service(tick);
+            heard.extend(other.pop_global_received().map(|message| message.payload));
+        }
+        assert_eq!(heard, [b"gone"], "only copy {kept} got through");
+    }
+}
+
+/// A player who loads gets a new key for the relay. While its first packet
+/// under that key is on its way, or lost, the relay still sends under the old
+/// one, and a farewell that comes then is heard as well.
+#[test]
+fn a_farewell_under_a_key_just_replaced_is_heard() {
+    let (mut relay, [mut leaver, mut other], mut tick) = players_on_a_relay();
+    let old = other.relay_hop_session();
+    relay.renew(&mut other, 1);
+    loop {
+        tick += 1;
+        other.service(tick);
+        if other.relay_hop_session() != old {
+            break;
+        }
+        assert!(tick < 200, "the relay did not take the new key");
+        relay.serve();
+    }
+    assert_ne!(relay.hear().len(), 0, "lost on the way");
+
+    leaver.abandon_start(b"gone");
+    leaver.service(tick);
+    relay.serve();
+    other.service(tick);
+    let heard = other.pop_global_received().expect("the farewell");
+    assert_eq!(heard.payload, b"gone");
+    assert_eq!(heard.source, relay_peer_endpoint(0).unwrap());
+}
+
+/// A relay that no longer answers must not hold up the next match for long.
+/// The game that closes meanwhile keeps to the departure under way.
+#[test]
+fn a_start_given_up_waits_five_seconds_for_the_relay() {
+    let (mut relay, [mut leaver, mut other], start) = players_on_a_relay();
+    leaver.abandon_start(b"gone");
+    leaver.retire_relay();
+    let mut rounds = Vec::new();
+    let mut tick = 0;
+    while leaver.relay_retirement_pending() {
+        leaver.service(start + tick);
+        let sent = relay.hear().len();
+        if sent != 0 {
+            rounds.push((tick, sent));
+        }
+        tick += 1;
+    }
+    let alone = (0..u32::from(RELAY_FAREWELL_COPIES)).map(|copy| (copy * RELAY_FAREWELL_TICKS, 1));
+    let leaves = (1..=u32::from(RELAY_FAREWELL_LEAVES)).map(|leave| (leave * RELAY_LEAVE_TICKS, 2));
+    assert_eq!(rounds, alone.chain(leaves).collect::<Vec<_>>());
+    assert_eq!((tick - 1) * 16, 5120, "milliseconds until it gives up");
+
+    // The place of a player who never reported ready is given up unsaid.
+    other.retire_relay();
+    assert!(!other.relay_retirement_pending());
+    other.service(start + tick);
+    assert!(relay.hear().is_empty());
+}
+
 #[test]
 fn raw_send_errors_preserve_owned_bytes_destination_and_fifo_order() {
     let mut queue = UdpSendQueue::default();

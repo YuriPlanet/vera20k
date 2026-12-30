@@ -61,7 +61,7 @@ Vanligt spel hashar hela tillståndet en gång var 15:e bildruta för sin diagno
 - [Filmundertexter](../en/movie-subtitles.md): den åtgärdade klippningen av CJK-tecken, alternativet `[VERA] MovieSubtitleOutline=` och offline-renderaren `subtitle-preview`.
 - [Färgseendefilter](../en/color-vision-config.md): klientalternativet `[VERA] ColorVisionMode=`, som daltoniserar hela vyn.
 - [Bredbildsbilder](../en/widescreen.md): en mods eller spelares egna bilder för menyerna `[VERA] WideMainMenu=`, resultatsidor och laddningsskärmar.
-- [HD-grafik](../en/hd-art.md): omkopplaren `[VERA] HdArt=`, AI-uppskalad grafik ovanpå slagfältet vid mushjulszoom och en HD-sidopanel (Page Up växlar den).
+- [HD-grafik](../en/hd-art.md): omkopplaren `[VERA] HdArtWithPack=`, AI-uppskalad grafik ovanpå slagfältet vid mushjulszoom och en HD-sidopanel (Page Up växlar den).
 - [Opus-ljud och -musik](../en/opus-audio.md): en fil `<name>.opus` spelas i stället för ett ljud, ett musikspår eller en hån.
 - [Skärmar vid spelets slut](../en/ini-end-game-screens.md): resultatkortet, dess tema och slutresultatskärmens egen grafik.
 - [Färjeorder](../en/ferry.md): tryck J och klicka på en avlämningsplats så kör ett transportfordon enheter dit och kommer tillbaka efter fler.

@@ -755,12 +755,14 @@ pub struct LanDirectConnectLayout {
     pub dialog: RectPx,
     pub address_label: RectPx,
     pub address: RectPx,
+    pub from_clipboard: RectPx,
+    pub use_transport: RectPx,
     pub ok: RectPx,
     pub cancel: RectPx,
 }
 
 vera20k_gui::scaled_rects!(LanDirectConnectLayout {
-    [scale] dialog, address_label, address, ok, cancel
+    [scale] dialog, address_label, address, from_clipboard, use_transport, ok, cancel
 });
 
 /// The Direct Connect box drawn and hit on the LAN lobby's shell mapping.
@@ -776,11 +778,15 @@ pub fn lan_direct_connect_layout(screen_w: i32, screen_h: i32) -> LanDirectConne
     let native = wol_create_game_layout(screen_w, screen_h, false);
     let label = modal_child(native.dialog, geom::child_window(34, 28, 234, 12));
     let field = modal_child(native.dialog, geom::child_window(34, 47, 234, 14));
+    let from_clipboard = modal_child(native.dialog, geom::child_window(34, 68, 83, 15));
+    let use_transport = modal_child(native.dialog, geom::child_window(138, 69, 130, 14));
     LanDirectConnectLayout {
         scale: geom::RETAIL_SCALE,
         dialog: native.dialog,
         address_label: label,
         address: new_edit_window(field),
+        from_clipboard,
+        use_transport,
         ok: native.ok,
         cancel: native.cancel,
     }
@@ -1226,5 +1232,24 @@ mod tests {
                 geom::ShellAlign::NATURAL_WRAP.0
             ))))
         );
+    }
+
+    #[test]
+    fn lan_direct_connect_from_clipboard_fits_without_overlap() {
+        let layout = lan_direct_connect_layout(800, 600);
+        let clip = layout.from_clipboard;
+        let overlaps = |a: RectPx, b: RectPx| {
+            a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+        };
+        assert!(!overlaps(clip, layout.address));
+        assert!(!overlaps(clip, layout.address_label));
+        assert!(!overlaps(clip, layout.ok));
+        assert!(!overlaps(clip, layout.cancel));
+        assert!(!overlaps(clip, layout.use_transport));
+        assert!(!overlaps(layout.use_transport, layout.ok));
+        assert!(!overlaps(layout.use_transport, layout.cancel));
+        assert!(clip.y >= layout.address.y + layout.address.h);
+        assert!(layout.use_transport.x >= clip.x + clip.w);
+        assert!(layout.use_transport.y + layout.use_transport.h <= layout.ok.y);
     }
 }

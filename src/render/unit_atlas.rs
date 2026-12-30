@@ -707,8 +707,8 @@ impl Resident {
                     );
                     return;
                 };
-                let page = self.page_slots.len();
-                log::info!("Unit atlas page {page} ({}x{})", size[0], size[1]);
+let page = self.page_slots.len();
+                log::debug!("Unit atlas page {page} ({}x{})", size[0], size[1]);
                 self.page_slots.push(PageSlot {
                     size,
                     shared_with: None,
@@ -1409,6 +1409,32 @@ impl UnitModel {
         })
     }
 
+    /// In the Nighthawk animation the first two sections are rotors.
+    /// Only anchor this layout when its fuselage really is stationary.
+    fn animation_anchor(&self, key: &UnitSpriteKey) -> Option<usize> {
+        const FUSELAGE: usize = 2;
+        if key.frame != 1 || key.layer != VxlLayer::Composite || self.type_id != "SHAD" {
+            return None;
+        }
+        let body = self.body.as_ref()?;
+        let hva = body.hva()?;
+        if body.identity() != ("SHAD", Some("SHAD"))
+            || body.vxl().limbs.len() != 3
+            || hva.frame_count != 2
+            || hva.section_count != 3
+            || !matches!(self.gun_parts(key.turret_index), (None, None))
+        {
+            return None;
+        }
+        for section in 0..hva.section_count {
+            let fixed = hva.get_transform(0, section)? == hva.get_transform(1, section)?;
+            if fixed != (section as usize == FUSELAGE) {
+                return None;
+            }
+        }
+        Some(FUSELAGE)
+    }
+
     /// Invalid mod indices have no gun parts. Native instead performs an
     /// unchecked array access (73B8D9..73B94F); no fallback to gun zero is
     /// claimed as parity. A valid model's hull remains drawable.
@@ -1468,6 +1494,7 @@ impl UnitModel {
         }
         let params = key.raster_params(None, true);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1499,6 +1526,7 @@ impl UnitModel {
         }
         let params = key.raster_params(slope_blend, use_buffer);
         let params = VxlRenderParams {
+            anchor_section: self.animation_anchor(key),
             light: self.light,
             ..params
         };
@@ -1799,6 +1827,7 @@ impl UnitModel {
         };
         let params = VxlRenderParams {
             frame: key.frame,
+            anchor_section: self.animation_anchor(key),
             facing: key.facing,
             slope_type: key.slope_type,
             body_tilt: Some(body_tilt),

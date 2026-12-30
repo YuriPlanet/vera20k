@@ -290,6 +290,25 @@ its map or rules differ), the game finishes that specific pending match. Its
 player sees the local reason, and the lobby tells the others the start was
 cancelled. An older game that refuses locally still leaves everyone waiting for
 the admission timeout. No packets or lobby changes are needed.
+Once the lobby has begun the match, a game that cannot start, load or install it ends
+the start for everybody within seconds. It tells the other games over the relay at once,
+several times, and leaves the relay a quarter of a second later
+(`LanUdpTransport::abandon_start`). They stop loading, or keep the message until they do
+load, go back to the lobby with "The match was canceled…" and report `start_cancelled`.
+A launched game that still loads has no lobby to go back to: it shows that line in a box,
+and tells the lobby and closes after the OK, or after 15 seconds without one. It waits
+with both because a room opens again once every player's game has finished. A player who
+has loaded and waits at the start reads why in the match's own box, which stays until the
+OK. With three or more players the start ends for all of them too: the others do not start
+one player short. If they have already begun without that player, whose slow PC still
+loads, a failed load ends only that player's own place. Everyone can start or join
+another match without signing in again, except a player whose relay admission failed
+after the lobby had begun the match (below). The next match waits until the last one is
+left, normally well under a second and at most
+five. A slow load that goes on is no failure and ends nothing. A game that lost its
+graphics device or was coming back to a running match keeps its place. The relay's limits
+below remain for a game that is closed or crashes while it loads, and for matches between
+older games.
 A start whose 60-second relay admission runs out tells a player whose `relay_ready` the
 lobby took that another player's game could not reach the game server, a player whose
 relay answered but whose `relay_ready` the lobby never took that the lobby is busy or not
@@ -412,10 +431,12 @@ lobby-certified relay clock
 and one immutable relay command stream. Every originally admitted client that
 finishes loading must agree to the initial world, its build, its rules
 (`agreement::local`) and what its simulation reads from its picture and model files
-(`RuleSet::file_inputs_hash`) before it starts. A player who
-never finishes loading leaves in the first frame once silent for 60 seconds, or 3
-minutes after the first client was ready; the native loading timeout leaves that
-departure to the relay. A match spread over several relays is cancelled instead.
+(`RuleSet::file_inputs_hash`) before it starts. Three or more
+players do not wait for one whose game is silent for 60 seconds while it loads, or
+still loads 3 minutes after the first client was ready: the others start without
+them. That player keeps their seat and units, as one does who drops out later, and
+can still join (relay README "Missing players"); the native loading timeout leaves
+both to the relay. A match spread over several relays is cancelled instead.
 At each relay, a loading player's Ready must agree with the first player's
 initial world and signed match settings, including pacing. Only certificate
 expiry may change on renewal. If these checks fail, or ready players on
@@ -438,9 +459,14 @@ loading within the relay's three-minute limit, the relay cancels the start.
 The single-source mode for watching AI is unaffected.
 Before the clock is scheduled, a player missing ordering status for three
 seconds retries the relay handshake. After a minute spent listening without
-status the game reports a connection failure. Status replies keep the wait
-open for a slow loader. Rejoining and playing keep their existing recovery
-windows.
+status the game reports a connection failure. In a match that keeps the
+player's seat (three or more players on one relay), time without any contact
+with the relay does not count: the loaded game shows Reconnecting and waits as
+it does during play, until the connection is back, the player quits or ten
+minutes have passed. It also enters such a match when the relay is out of reach
+as it finishes loading, which otherwise refuses the start. An older game gives
+up at either point. Status replies keep the wait open for a slow loader.
+Rejoining and playing keep their existing recovery windows.
 A relay keeps a startup closed for 24 hours after it was cancelled before any Ready
 reached that relay, or after the relay cleaned up its match, even once its room is
 gone: a player who arrives later gets the cancelled-start message (0.2.7 and 0.2.8,
@@ -570,7 +596,7 @@ in all. History packs encode each record relative to the previous one and decode
 alone. The receiving client rebuilds the same canonical records, so journal,
 replay and federation are unchanged.
 
-In a match played through one relay, any player
+In a match played through relays, any player
 can use the Pause key or Options' **Pause All Players** / **Resume All Players**
 button, or type `/pause` or `/resume` as a whole line in match chat. Such a line
 goes out as chat to its recipients like any other, so they read who asked; in a
@@ -588,9 +614,13 @@ running; accepted gameplay inputs wait for their assigned frames after resume.
 Opening Options alone remains local. After a resume nobody can pause again for
 30 seconds. Confirming Leave resumes as needed until the queued EXIT executes.
 Shared paused time is excluded from the score-screen duration.
-A direct LAN match and a match spread over several relays cannot pause.
+A match spread over several relays pauses the same way: its first relay decides
+for all, every relay stops after the same frame, and the match runs on once each
+has heard of the resume, a few tenths of a second after it was asked for. While
+relays are being updated, a match that still has an older one among several
+cannot pause. A direct LAN match cannot pause.
 
-In a match played through one relay, any player still in it can set the match's
+In a match played through relays, any player still in it can set the match's
 game speed for everyone from the Esc menu: the Game Speed slider on Game
 Controls, the page the menu opens on, runs from Slowest up to the speed the
 lobby set. In gamemd the same slider sends the GAMESPEED event for every change
@@ -607,8 +637,9 @@ refuses a change sooner than 10 seconds after that player's last, or while the
 match is paused, and their game says why in a line. The slowdown below still
 works under it: it slows the match below the speed set and raises it back to
 that speed, never faster. The slider shows only once the relay says every
-player's game takes speed changes, and stays hidden in a match spread over
-several relays, which never changes speed; a direct LAN match keeps native
+player's game takes speed changes. In a match spread over several relays the
+first one decides for all, and the slider stays hidden while an older relay is
+among them; a direct LAN match keeps native
 GAMESPEED, whose line now names a sender too. These matches have no
 Connection and Speed pair on the Game Options page (FF's): the relay reads
 neither. All players and watchers run one build ([build check](#build-check)),
@@ -715,7 +746,8 @@ in the message list while its state lasts; it comes and goes only once the
 state has held for a second, so a short dip adds no row. Once the relay has
 heard nothing from a player of a started match for 10 seconds, the other
 players read "<name> is not responding.", and "<name> is back." when it hears
-them again; watchers read neither. The relay
+them again; watchers read neither. The other players read the same of a player
+their match began without, until that player's game has loaded. The relay
 names silent players in each player's status (relay README "Silence"). A
 released game ignores the names. An older relay names nobody, so a game on it
 shows no such line; in a match spread over several relays, players homed on an
@@ -731,8 +763,8 @@ the match. A crash also silences a LAN match's sockets. A healthy game
 whose window is minimised or covered after relay admission continues its
 connection checks, loads its map and enters the match without a redraw.
 The game thread services that work and the crash/stall limits stay in effect.
-An older game can still fall silent in that window and be dropped before it
-starts.
+An older game can still fall silent in that window, and the others can start
+without it.
 The relay and the packets are unchanged. A released game keeps sending for a
 crashed or frozen game, so it is never named.
 The keepalive is a PING every two seconds, which the relay answers with READY.
@@ -753,22 +785,26 @@ relay. Like a native lost connection, a removal for silence
 destroys the player's House and shows "connection lost"; a player who quits still
 leaves through EXIT. While Reconnecting, the relay cannot sequence that EXIT, so
 a confirmed Abort Mission returns to the shell once the relay has been silent for
-three seconds; the client's relay Leave, or else that silence, removes the player. Silence that long, explicit Leave, joining another online
+three seconds; the client's relay Leave, or else that silence, removes the player. A
+relay that answers counts as unreachable too once the running match's stream has
+stood still for five seconds, or a resume has gone unanswered that long, as
+when another relay of the match is out of reach. Silence that long, explicit Leave, joining another online
 match on the same relay, or the match's final frame after 24 hours of play ends
 membership. The relay
 remains required for progress.
 
-A closed desktop game first sends the relay its Leave and the lobby its `finish`,
-waiting up to three seconds for them. A process that left a match without Leave (a
+A closed desktop game first sends the lobby its `finish` and, if its map had loaded,
+the relay its Leave, waiting up to three seconds for them. A process that left a match without Leave (a
 crash, a closed browser tab, or a closed game whose Leave did not arrive in time) can
-be replaced within that silence limit. The launcher receives a fresh `[Relay]`
-section with `ResumePings`, the timing vector every client started with, and
-`ResumeCursor`, the end of the lobby events that process already consumed. The new
-process skips the start barriers, loads the same world without reporting progress to
-the others, and reads the whole stream from sequence 1 as ordinary catch-up. It
-learns its batch counter from that stream, so it submits nothing until the world has
-caught up; local orders given until then are dropped, and effects and voices stay
-silent. It asks to pause or resume only once the relay's pause status has named the
+be replaced within that silence limit. In a match of three or more on one relay that
+includes a process that ended while it loaded, whether or not the others have begun.
+The launcher receives a fresh `[Relay]` section with `ResumePings`, the timing vector
+every client started with, and `ResumeCursor`, the end of the lobby events that process
+already consumed. The new process skips the start barriers, loads the same world
+without reporting progress to the others, and reads the whole stream from sequence 1 as
+ordinary catch-up. It learns its batch counter from that stream, so it submits nothing
+until the world has caught up; local orders given until then are dropped, and effects
+and voices stay silent. It asks to pause or resume only once the relay's pause status has named the
 last request the process it replaces sent, and numbers its own past it. The relay
 refuses a different world, build or rules as an agreement mismatch.
 Abort Mission during this replay leaves as it does while Reconnecting.
@@ -782,8 +818,10 @@ Signing out or signing into a new session cancels recovery on this computer.
 
 The launcher keeps one private recovery file in its local application data.
 It contains the current lobby session, roster, seed, map location, mod and
-room settings. The player process adds the agreed timing, holds a separate
-lock during play and updates the record's timestamp while connected. Recovery requires
+room settings. The player process adds the agreed timing before it loads the match,
+holds a separate lock from then on and updates the record's timestamp while
+connected during play. After a crash while loading, a reopened launcher counts its
+ten minutes from that timing. Recovery requires
 the same lobby and a fresh grant for the original match and seat. The
 launcher discards the file on expiry when it next checks, on dismissal or
 when the lobby refuses the session or match. A normal quit or a final
@@ -1626,8 +1664,8 @@ and continues from there without counting the stopped wall time. A connection
 watcher reconstructs the scenario services locally, without playing the clips
 or sending readiness, and follows the relay's sealed frontier. Frames already
 sealed before the pause remain available to watchers. If the relay cannot
-pause (for example, in a federated match or during its pause cooldown), the
-frontier can advance while the players are held.
+pause (for example, with an older relay among several or during its pause
+cooldown), the frontier can advance while the players are held.
 
 `MatchSession::NetworkPhase` owns the result vote and stage handoff. **Retry**
 reuses the current stage’s entry record. A route uses the carry-over captured
