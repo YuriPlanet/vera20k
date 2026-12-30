@@ -261,6 +261,11 @@ impl LocomotorProcess {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_admitted(&self) -> bool {
+        self.admitted
+    }
+
     fn admitted() -> Self {
         Self {
             admitted: true,
@@ -426,11 +431,31 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        // A quiet unit is not falling (`world::quiet_units`).
+        let falling = !self.quiet(stable_id)
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.is_falling_down());
+        if falling {
+            return Ok(LocomotorProcess::default());
+        }
+        self.process_active_locomotor_now(stable_id, rules, ctx)
+    }
+
+    /// The Process call itself, which `InfantryClass::Scatter` also makes
+    /// (`0x0051D478`) without FootClass::AI's falling test: a soldier on his
+    /// parachute then plans his step, though he takes none before he lands.
+    pub(crate) fn process_active_locomotor_now(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let overlay_registry = ctx.overlay_registry;
         use crate::rules::locomotor_type::LocomotorKind;
-        // A quiet unit is not falling (`world::quiet_units`).
-        let quiet = self.quiet(stable_id);
         let admitted =
             self.substrate
                 .entities
@@ -438,8 +463,7 @@ impl Simulation {
                 .and_then(|(entity, status)| {
                     let sinking = entity.sinking().is_active();
                     entity.locomotor.as_ref().and_then(|locomotor| {
-                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                            .then(|| locomotor.active_kind())
+                        (!sinking && !status.in_limbo()).then(|| locomotor.active_kind())
                     })
                 });
         let Some(kind) = admitted else {

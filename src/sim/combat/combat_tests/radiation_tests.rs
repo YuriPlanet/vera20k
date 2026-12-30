@@ -258,6 +258,9 @@ fn radiation_skips_only_objects_in_the_air() {
         let paratrooper = sim.substrate.entities.get_mut(id).unwrap();
         paratrooper.begin_parachute_fall(height);
         paratrooper.set_fall_rate_for_test(-3);
+        // Not the default Teleport, which would take a man radiation scatters
+        // to the ground at once.
+        paratrooper.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
     }
     sim.substrate.entities.get_mut(hover).unwrap().locomotor =
         Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
