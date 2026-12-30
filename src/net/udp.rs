@@ -230,8 +230,7 @@ pub const DEFAULT_ALTERNATE_PORT: u16 = 1236;
 pub const VIRTUAL_NET_PREFIX_A: u8 = 10;
 pub const VIRTUAL_NET_PREFIX_B: u8 = 200;
 
-/// Returns `true` when `addr` is an IPv4 endpoint in `10.200.0.0/16` routed
-/// through a pluggable Wasm network transport instead of OS UDP sockets.
+/// This IPv4 range belongs to the virtual route only while a bridge is attached.
 pub fn is_virtual_net_addr(addr: SocketAddr) -> bool {
     matches!(
         addr,
@@ -534,10 +533,12 @@ impl SocketSet {
         None
     }
 
+    fn virtual_route(&self, endpoint: SocketAddr) -> Option<&dyn VirtualTransportIo> {
+        self.virtual_bridge.as_deref().filter(|_| is_virtual_net_addr(endpoint))
+    }
+
     fn send_to(&self, bytes: &[u8], endpoint: SocketAddr) -> io::Result<usize> {
-        if is_virtual_net_addr(endpoint)
-            && let Some(bridge) = self.virtual_bridge.as_ref()
-        {
+        if let Some(bridge) = self.virtual_route(endpoint) {
             let SocketAddr::V4(v4) = endpoint else {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             };
@@ -558,7 +559,7 @@ impl SocketSet {
     }
 
     fn take_error_for(&self, endpoint: SocketAddr) -> io::Result<Option<io::Error>> {
-        if is_virtual_net_addr(endpoint) && self.virtual_bridge.is_some() {
+        if self.virtual_route(endpoint).is_some() {
             return Ok(None);
         }
         match self.socket_for(endpoint) {
@@ -1089,9 +1090,14 @@ impl LanUdpTransport {
             .map(|addr| addr.port())
     }
 
+    pub fn has_virtual_bridge(&self) -> bool {
+        self.lock().primary.virtual_bridge.is_some()
+    }
+
     /// Attach a pluggable Wasm `[NetTransport]` virtual bridge (`10.200.0.0/16`).
     pub fn attach_virtual_bridge(&mut self, bridge: Arc<dyn VirtualTransportIo>) {
         let mut io = self.lock();
+        io.retire_virtual_route();
         io.primary.virtual_bridge = Some(Arc::clone(&bridge));
         io.alternate.virtual_bridge = Some(bridge);
     }
@@ -1099,6 +1105,10 @@ impl LanUdpTransport {
     /// Detach any pluggable Wasm `[NetTransport]` virtual bridge.
     pub fn detach_virtual_bridge(&mut self) {
         let mut io = self.lock();
+        if io.primary.virtual_bridge.is_none() {
+            return;
+        }
+        io.retire_virtual_route();
         io.primary.virtual_bridge = None;
         io.alternate.virtual_bridge = None;
     }
@@ -1549,18 +1559,19 @@ impl LanUdpTransport {
         self.wake();
     }
 
-    /// The player leaves the match this game has loaded. The relay hears it
-    /// also from one it had no Ready from, as after a lost connection.
+    /// The player leaves the match this game has loaded, or loads again after
+    /// a crash. The relay hears it also from one it had no Ready from, as
+    /// after a lost connection.
     pub fn leave_relay(&mut self) {
         self.lock().leave_relay(None);
         self.wake();
     }
 
-    /// The match on this relay route cannot begin here. `farewell`, a global
-    /// message, goes to every other player at once: the relay tells nobody
-    /// who still loads that a player left. The Leave follows, also for a
-    /// player who never reported ready, whose place [`Self::retire_relay`]
-    /// gives up without a word.
+    /// The match on this relay route will not begin here: its start failed, or
+    /// the player closed the game. `farewell`, a global message, goes to every
+    /// other player at once: the relay tells nobody who still loads that a
+    /// player left. The Leave follows, also for a player who never reported
+    /// ready, whose place [`Self::retire_relay`] gives up without a word.
     pub fn abandon_start(&mut self, farewell: &[u8]) {
         self.lock().abandon_start(farewell);
         self.wake();
@@ -2229,6 +2240,22 @@ impl UdpIo {
         self.connections.retry_timing()
     }
 
+    /// Never deliver a queued LAN packet through a new network mod or
+    /// send a delayed mod retry out of a physical socket after leaving.
+    /// Called under the same lock that changes both sockets' routes.
+    fn retire_virtual_route(&mut self) {
+        self.global.retire_virtual_route();
+        for queue in [&mut self.primary_send, &mut self.alternate_send] {
+            queue.pending.retain(|packet| !is_virtual_net_addr(packet.endpoint));
+        }
+        let retired: Vec<_> = self.connections.peers()
+            .filter_map(|(id, endpoint)| is_virtual_net_addr(endpoint).then_some(id))
+            .collect();
+        for id in retired {
+            self.connections.remove_peer(id);
+        }
+    }
+
     /// Interface7B1D10 clears both raw send FIFOs. This does not reset the
     ///independent reliable/global owners or discard their pending messages.
     fn clear_pending_sends(&mut self) {
@@ -2848,6 +2875,12 @@ fn drain_socket(
                 }
             }
         } else {
+            // Replies to this subnet go to the module while it is active.
+            // Accept those peers only from the same route.
+            if ack_socket.virtual_route(source).is_some() {
+                report.malformed_datagrams += 1;
+                continue;
+            }
             let datagram = &bytes[..length];
             handle_lan_datagram(
                 datagram,
@@ -2886,6 +2919,10 @@ fn drain_virtual_bridge(
         };
         report.received_datagrams += 1;
         let source = SocketAddr::from((packet.peer, packet.src_port));
+        if !is_virtual_net_addr(source) {
+            report.malformed_datagrams += 1;
+            continue;
+        }
         handle_lan_datagram(
             &packet.payload,
             source,
@@ -3376,27 +3413,97 @@ mod close_tests {
         ))));
 
         let (out_tx, out_rx) = std::sync::mpsc::sync_channel(8);
-        let (_in_tx, in_rx) = std::sync::mpsc::sync_channel(8);
+        let (in_tx, in_rx) = std::sync::mpsc::sync_channel(8);
         let bridge = Arc::new(VirtualTransportBridge {
             outbound: out_tx,
             inbound: Mutex::new(in_rx),
         });
-        let (mut wire, _sink, _binds, _) = queued_departure();
+        let (mut wire, sink, _binds, _) = queued_departure();
+        wire.stop_io_pump();
         wire.attach_virtual_bridge(bridge);
         let peer = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 7), DEFAULT_LAN_PORT));
+        assert!(wire.lock().primary.virtual_route(peer).is_some());
+        assert!(wire.lock().primary.virtual_route(sink.local_addr().unwrap()).is_none());
         let sent = wire.lock().primary.send_to(b"ping", peer).unwrap();
         assert_eq!(sent, 4);
         let pkt = out_rx.try_recv().unwrap();
         assert_eq!(pkt.peer, Ipv4Addr::new(10, 200, 0, 7));
         assert_eq!(pkt.dst_port, DEFAULT_LAN_PORT);
         assert_eq!(pkt.payload, b"ping");
+        // An ordinary IPv4 address cannot arrive through the module.
+        let mut payload = Vec::new();
+        wire.global_mut().service(32, &mut |_, frame| {
+            payload.extend_from_slice(&udp_checksum(frame).to_le_bytes());
+            payload.extend_from_slice(frame);
+        });
+        assert!(!payload.is_empty());
+        for (peer, rejected) in [(Ipv4Addr::LOCALHOST, 1), (pkt.peer, 0)] {
+            in_tx.send(VirtualPacket {
+                peer,
+                src_port: DEFAULT_LAN_PORT,
+                dst_port: DEFAULT_LAN_PORT,
+                payload: payload.clone(),
+            }).unwrap();
+            assert_eq!(wire.service(32).malformed_datagrams, rejected);
+        }
+        assert_eq!(wire.global().queued_receive_count(), 1);
+        assert_eq!(wire.global().peek_received(0).unwrap().source, peer);
         wire.detach_virtual_bridge();
-        // Without a virtual bridge attached, 10.200.0.0/16 must fall through to OS UDP
-        // rather than failing with NetworkUnreachable.
-        let err = wire.lock().primary.send_to(b"os", peer);
-        assert!(
-            !matches!(&err, Err(e) if e.kind() == io::ErrorKind::NetworkUnreachable),
-            "detached 10.200.0.0/16 must not be rejected as virtual: {err:?}"
-        );
+        // Check the selected socket without sending a packet to a private LAN.
+        let io = wire.lock();
+        assert!(io.primary.virtual_route(peer).is_none());
+        assert!(io.primary.socket_for(peer).is_ok());
+    }
+
+    #[test]
+    fn switching_bridges_retires_only_traffic_that_would_change_routes() {
+        let (mut wire, sink, _, _) = queued_departure();
+        wire.stop_io_pump();
+        let plain = sink.local_addr().unwrap();
+        let virtual_peer = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 7), DEFAULT_LAN_PORT));
+        let (outbound, _out) = std::sync::mpsc::sync_channel(8);
+        let (_in, inbound) = std::sync::mpsc::sync_channel(8);
+        let bridge = Arc::new(VirtualTransportBridge {
+            outbound,
+            inbound: Mutex::new(inbound),
+        });
+        for attach in [true, false] {
+            let before = {
+                let mut io = wire.lock();
+                if attach {
+                    io.connections.add_peer(1, plain).unwrap();
+                    assert!(io.global.send(b"plain", GlobalDestination::direct(plain), Delivery::Reliable, 0));
+                }
+                io.connections.add_peer(2, virtual_peer).unwrap();
+                assert!(io.global.send(
+                    b"queued", GlobalDestination::direct(virtual_peer), Delivery::Reliable, 0,
+                ));
+                let queued = |endpoint| PendingDatagram {
+                    endpoint,
+                    bytes: [0; UDP_DATAGRAM_CAPACITY],
+                    length: 0,
+                    failed_attempts: 0,
+                };
+                if attach {
+                    io.primary_send.pending.push_back(queued(plain));
+                }
+                io.primary_send.pending.push_back(queued(virtual_peer));
+                io.alternate_send.pending.push_back(queued(virtual_peer));
+                io.global.next_send_sequence()
+            };
+            if attach {
+                wire.attach_virtual_bridge(bridge.clone());
+            } else {
+                wire.detach_virtual_bridge();
+            }
+            let io = wire.lock();
+            assert_eq!(io.global.next_send_sequence(), before);
+            // The pending broadcast and ordinary direct send both survive.
+            assert_eq!(io.global.queued_send_count(), 2);
+            assert_eq!(io.connections.peers().collect::<Vec<_>>(), vec![(1, plain)]);
+            assert_eq!(io.primary_send.pending.len(), 1);
+            assert_eq!(io.primary_send.pending[0].endpoint, plain);
+            assert!(io.alternate_send.pending.is_empty());
+        }
     }
 }

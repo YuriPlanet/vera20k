@@ -130,6 +130,7 @@ InfantryElectrocuted=         ; 仅 Find；未设置：ELECTRO，否则 AnimType
 | `513EAA` | HoverLocomotionClass_UpdateHover_DeployToLand | `10049670` | 残留：Hover DeployToLand 登陆 |
 | `514A21` | HoverLocomotionClass_ILocomotion_Process_DeployToLand | `10049550` | 残留：Hover DeployToLand 登陆 |
 | `514DFE` | HoverLocomotionClass_ILocomotion_MoveTo_DeployToLand | `10049510` | 残留：Hover DeployToLand 登陆 |
+| `516305` | HoverLocomotionClass_sub_515ED0 | — | 已移植：命令在这一轮处理里结束时，单位速度归零（`hover_speed_update`） |
 | `519675` | InfantryClass_UpdatePosition_BeforeInfantrySpecific | `10049820` | 早已移植 |
 | `5198AD` | InfantryClass_UpdatePosition_EnteredGrinder | `100498D0` | ported: `sim::reverse_engineering` (ares-reverse-engineering.md) |
 | `51CE9A` | InfantryClass_Idle | `10049740` | 早已移植 |

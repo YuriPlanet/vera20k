@@ -151,3 +151,63 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
         Some(MissionType::Patrol)
     );
 }
+
+/// Phobos `0x41915D`: an aircraft put to sleep on its pad while it holds its
+/// team's focus as Target is released once it has full Ammo, for the team to
+/// send out again. The original keeps it asleep, and so does Phobos with any
+/// other Target.
+#[test]
+fn an_airfield_releases_a_sleeping_aircraft_to_its_teams_focus_with_phobos() {
+    use crate::sim::team_script_vm::TeamTarget;
+    for (phobos, ares) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (focused, ammo) in [(true, 1), (true, 0), (false, 1)] {
+            let (mut sim, mut rules, plane) = scene();
+            rules.set_phobos_for_test(phobos);
+            rules.set_ares_form_for_test(ares);
+            crate::sim::team_script_vm::attach(&mut sim);
+            let field = sim
+                .spawn_object("GAAIRC", "Americans", 14, 10, 0, &rules)
+                .unwrap();
+            let victim = sim
+                .spawn_object("TANK", "Russians", 20, 10, 0, &rules)
+                .unwrap();
+            let owner = sim.entities().get(plane).unwrap().owner();
+            let script = sim.interner_mut_for_test().intern("PATROL-TEAM");
+            let teams = sim.team_script_vm_mut().vm_mut();
+            let team = teams.create_team(owner, script, vec![plane], 0);
+            let focus = if focused { victim } else { field };
+            teams
+                .team_mut_for_test(team)
+                .unwrap()
+                .set_focus_for_test(Some(TeamTarget::Object(focus)));
+            let effects = &mut FrameEffects::default();
+            sim.assign_aircraft_destination_for_test(plane, None, &rules, effects);
+            let target = Some(crate::sim::combat::TargetKind::Entity(victim));
+            sim.assign_target_represented(plane, target, &rules, effects)
+                .unwrap();
+            let entities = sim.entities_mut_for_test();
+            for (id, contact) in [(field, plane), (plane, field)] {
+                let contacts = &mut entities.get_mut(id).unwrap().seldom.radio_contacts;
+                contacts.set_slot(0, contact);
+            }
+            let rounds = entities.get_mut(plane).unwrap().ammo_mut().unwrap();
+            rounds.set_current_for_test(ammo);
+            sim.substrate_mut_for_test()
+                .mission_assign_exact(plane, MissionId::from_known(MissionType::Sleep), 0)
+                .unwrap();
+            crate::sim::test_hooks::airfield_reload_for_test(&mut sim, field, &rules);
+            let mission = sim.entities().mission(plane).unwrap().effective().known();
+            let released = phobos && focused && ammo == 1;
+            assert_eq!(
+                mission != Some(MissionType::Sleep),
+                released,
+                "Phobos={phobos} Ares={ares} focused={focused} ammo {ammo}: {mission:?}"
+            );
+            assert_eq!(
+                sim.entities().attack_target_of(plane),
+                target.filter(|_| !released),
+                "Enter_Idle_Mode drops the Target of a released aircraft"
+            );
+        }
+    }
+}

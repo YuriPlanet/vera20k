@@ -401,6 +401,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed emp.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed kratos aircraft attitude.
+                    None,
                 ),
             )
         })
@@ -2619,6 +2621,268 @@ fn low_bridge_tube_some_vs_none_distinction_and_gated_vs_raw() {
         DriveCoord::cell(5, 6, 0),
     )
     .is_none());
+}
+
+fn kratos_aircraft_attitude_for_test(
+    pitch: f32,
+    target: f32,
+    location: [i32; 3],
+    type_ref: u32,
+) -> crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude {
+    crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude::from_radians(
+        pitch, target, location, type_ref,
+    )
+}
+
+#[test]
+fn kratos_aircraft_attitude_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert!(store.kratos_aircraft_attitude(5).is_none());
+    assert!(store.kratos_aircraft_attitude(42).is_none());
+    assert_eq!(store.kratos_aircraft_pitch(1), 0.0);
+    assert_eq!(store.kratos_aircraft_pitch(42), 0.0);
+
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    assert_eq!(
+        store.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4))
+    );
+    assert_eq!(store.kratos_aircraft_pitch(1), -0.2);
+    assert!(store.kratos_aircraft_attitude(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_kratos_aircraft_attitude(
+        3,
+        kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7),
+    );
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.kratos_aircraft_attitude_at(slot),
+        Some(kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7))
+    );
+    assert_eq!(store.kratos_aircraft_pitch_at(slot), 0.1);
+    assert_eq!(
+        store
+            .kratos_aircraft_attitude_slot_at(slot)
+            .as_deref()
+            .map(|state| state.pitch_radians()),
+        Some(0.1)
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(
+        live.kratos_aircraft_attitude(),
+        Some(kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7))
+    );
+}
+
+#[test]
+fn repeated_kratos_attitude_updates_reuse_the_allocation() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    let first = kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4);
+    let second = kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7);
+    store.set_kratos_aircraft_attitude(1, first);
+    let slot = store.slot_of(1).unwrap();
+    let at = |store: &EntityStore| {
+        store
+            .kratos_aircraft_attitude_slot_at(slot)
+            .as_deref()
+            .unwrap() as *const _
+    };
+    let before = at(&store);
+    store.set_kratos_aircraft_attitude(1, second);
+    assert_eq!(
+        at(&store),
+        before,
+        "a pitched aircraft must not allocate every tick"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(1), Some(second));
+}
+
+#[test]
+fn kratos_aircraft_attitude_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_kratos_aircraft_attitude(
+        2,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    store.set_kratos_aircraft_attitude(
+        4,
+        kratos_aircraft_attitude_for_test(0.4, 0.5, [4, 5, 6], 7),
+    );
+    assert!(store.kratos_aircraft_attitude(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.kratos_aircraft_attitude(2).is_none(),
+        "replace resets kratos aircraft attitude to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.kratos_aircraft_attitude(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.kratos_aircraft_attitude(4).is_none());
+}
+
+#[test]
+fn kratos_aircraft_attitude_follows_live_rows_through_holes_and_compaction() {
+    let third = kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7);
+    let fifth = kratos_aircraft_attitude_for_test(-0.3, -0.4, [7, 8, 9], 9);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.set_kratos_aircraft_attitude(3, third);
+    store.set_kratos_aircraft_attitude(5, fifth);
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.kratos_aircraft_attitude(3),
+        Some(third),
+        "holes keep live rows aligned"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(5), Some(fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert_eq!(
+        store.kratos_aircraft_attitude(3),
+        Some(third),
+        "compaction moves the column with its row"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(5), Some(fifth));
+}
+
+#[test]
+fn kratos_aircraft_attitude_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    let mut clone = store.clone();
+    clone.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 8),
+    );
+    clone.set_kratos_aircraft_attitude(
+        2,
+        kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7),
+    );
+    assert_eq!(
+        store.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4))
+    );
+    assert_eq!(
+        clone.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 8))
+    );
+    assert!(store.kratos_aircraft_attitude(2).is_none());
+    assert!(clone.kratos_aircraft_attitude(2).is_some());
+}
+
+#[test]
+fn kratos_aircraft_attitude_round_trip_some_none_and_default_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // `Some` with level pitch and target is a real saved state,
+    // distinct from `None`; 3 stays `None`.
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(0.25, -0.5, [11, 22, 33], 4),
+    );
+    store.set_kratos_aircraft_attitude(
+        2,
+        crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude::default(),
+    );
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(
+            restored.kratos_aircraft_attitude(id),
+            store.kratos_aircraft_attitude(id)
+        );
+        // A kratos-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert_eq!(store.kratos_aircraft_pitch(1), 0.0);
+    assert!(store.kratos_aircraft_attitude_at(slot).is_none());
+    assert_eq!(store.kratos_aircraft_pitch_at(slot), 0.0);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Clearing an already-`None` row wakes anyway: both writers are
+    // ungated, like the old `get_mut` hand-out.
+    store.clear_kratos_aircraft_attitude(1);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "clear on unwritten row wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Installing `Some` wakes unconditionally.
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Clearing a `Some` row wakes exactly once.
+    store.clear_kratos_aircraft_attitude(1);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clearing a stored row wakes");
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+
+    // Absent ids are no-ops either way.
+    store.set_kratos_aircraft_attitude(
+        42,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    store.clear_kratos_aircraft_attitude(42);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
 }
 
 #[test]

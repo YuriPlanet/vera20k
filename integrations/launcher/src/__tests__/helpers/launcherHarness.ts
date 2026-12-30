@@ -340,7 +340,9 @@ export function resetLauncherState(app: LauncherTestApp): void {
   app.stopQuickMatchSearchTimer();
   app.cleanupQuickMatchObservers();
   app.state.qm.poolIndex = 0;
-  app.state.online.qm.inQueue = false;
+  Object.assign(app.state.online.qm, {
+    inQueue: false, paired: null, asked: false, cancelled: false, dropped: null, cancelling: null, stray: false,
+  });
   app.state.onlineMapSort = 'players';
   app.state.onlineMapCategory = 'choice';
   app.state.onlineMapPlayers = app.state.onlineMapSize = 'all';

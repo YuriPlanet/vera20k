@@ -135,6 +135,13 @@ an ist. Bei ausgeschaltetem Schalter gelten gamemd-Konstruktorwerte; ein
 geändertes `[JumpjetControls]` ändert nur den separat gelesenen
 `CruiseHeight`-Anzeigeschwellwert des Originals.
 
+Mit aktivem Phobos werden `Speed=` in diesem Abschnitt und `JumpjetSpeed=` am
+Typ mit den Tempoboni der Einheit multipliziert (`0x0054D138`): Kisten, der
+Typfaktor des Hauses, AttachEffect-Tempo und `VeteranSpeed=` bei einem
+beförderten Typ mit `FASTER`. Im Original ignoriert ein Jumpjet sie alle. Ein
+Fahrzeug, das ein Magnetron anhebt, fliegt mit einem Jumpjet-Antrieb und erhält
+ebenfalls seine eigenen Boni.
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` lässt eine stehende Einheit ohne Turm mit

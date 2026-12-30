@@ -19,7 +19,7 @@ pub(super) fn service() -> LanService {
     service
 }
 
-fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
+pub(super) fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
     let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/map_observation.command-bar.example.json",
     ))
@@ -559,9 +559,26 @@ fn virtual_net_guest_queries_missing_host_and_uses_unicast_loading_progress() {
     let mut full_session = session(false, host_vip);
     full_session.prepare_network_timing(2, || 0).unwrap();
     full_session.freeze_network_start(19, None).unwrap();
-    let packets = loading::progress_packets_for_test(&full_session, Some(scope), 50).unwrap();
-    assert_eq!(packets.len(), 1);
-    assert_eq!(packets[0].1, direct(host_vip));
+    let reports = |service: &LanService, percent| {
+        let packets = loading::progress_packets(
+            &full_session, Some(scope), percent, service.has_virtual_bridge(),
+        ).unwrap();
+        assert_eq!(packets.len(), 1);
+        packets[0].1
+    };
+    assert_eq!(reports(&guest, 50), direct(host_vip));
+    guest.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert_eq!(reports(&guest, 50), GlobalDestination::BROADCAST);
+    assert_eq!(reports(&guest, 100), direct(host_vip));
+}
+
+#[test]
+fn a_private_lan_subnet_is_ordinary_ipv4_without_a_network_mod() {
+    let lan = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 10), DEFAULT_LAN_PORT));
+    let private = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let service = service();
+    assert!(service.same_lan_route(lan, private));
+    assert!(service.same_lan_route(private, lan));
 }
 
 #[test]
@@ -570,12 +587,24 @@ fn same_lan_route_rejects_mixed_lan_and_virtual_ipv4() {
     let lan_b = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 20), DEFAULT_LAN_PORT));
     let vip_a = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
     let vip_b = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 2), DEFAULT_LAN_PORT));
-    assert!(lobby::same_lan_route(lan_a, lan_b));
-    assert!(lobby::same_lan_route(vip_a, vip_b));
-    assert!(!lobby::same_lan_route(lan_a, vip_a));
-    assert!(!lobby::same_lan_route(vip_b, lan_b));
+    let mut service = service();
+    let (outbound, _out) = std::sync::mpsc::sync_channel(1);
+    let (_in, inbound) = std::sync::mpsc::sync_channel(1);
+    service.transport.as_mut().unwrap().attach_virtual_bridge(std::sync::Arc::new(
+        crate::net::udp::VirtualTransportBridge {
+            outbound,
+            inbound: std::sync::Mutex::new(inbound),
+        },
+    ));
+    assert!(service.same_lan_route(lan_a, lan_b));
+    assert!(service.same_lan_route(vip_a, vip_b));
+    assert!(!service.same_lan_route(lan_a, vip_a));
+    assert!(!service.same_lan_route(vip_b, lan_b));
+    service.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert!(service.same_lan_route(lan_a, vip_a));
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 fn failed_transport_load_never_falls_back_to_local_lan_ip() {
     let mut service = service();
@@ -584,33 +613,29 @@ fn failed_transport_load_never_falls_back_to_local_lan_ip() {
         name: "OverlayNet".into(),
         address_prefix: Some("ov".into()),
     };
-    service.note_transport_load_error(decl, "corrupt module\x07\nline2".into());
-    assert!(service.has_net_transport());
-    assert_eq!(
-        service.lan_share_address(),
-        None,
-        "must never fall back to local LAN IP when a NetTransport is declared"
-    );
-    let status = service.transport_status_message().unwrap();
-    assert!(status.contains("OverlayNet error: corrupt module"));
+    let dir = tempfile::tempdir().unwrap();
+    service.register_network_mod(Some((decl, dir.path().join("private-path"))));
+    assert!(service.take_transport_notice().is_some());
+    let status = service.address_for_clipboard().unwrap_err();
+    assert!(status.contains("OverlayNet") && !status.contains("private-path"));
     assert!(!status.chars().any(char::is_control));
+    assert!(service.lan_share_address().is_none());
+    assert!(!service.has_virtual_bridge());
+    assert!(service.take_transport_notice().is_none());
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 #[ignore = "live two-peer LanService E2E over Mods/tailcat/net.wasm"]
 fn live_two_peer_lan_service_over_tailcat_e2e() {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    let wasm_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Mods/tailcat/net.wasm");
-    let Ok(wasm_bytes) = std::fs::read(&wasm_path) else {
-        eprintln!(
-            "skipping live Tailcat E2E test: {} not present",
-            wasm_path.display()
-        );
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Mods/tailcat");
+    if !dir.join("net.wasm").is_file() {
+        eprintln!("skipping live two-peer test, network mod missing");
         return;
-    };
+    }
     let decl = crate::assets::mod_definition::NetTransportDecl {
         module: "net.wasm".into(),
         name: "Tailcat".into(),
@@ -632,25 +657,19 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     // 1. Host starts Tailcat and publishes share address + ready notice.
     let mut host = open();
     host.start_io_pump().unwrap();
-    host.attach_net_transport(decl.clone(), wasm_bytes.clone())
-        .unwrap();
-    host.net_transport
-        .as_ref()
-        .unwrap()
-        .handle
-        .start_host(DEFAULT_LAN_PORT, crate::net::udp::DEFAULT_ALTERNATE_PORT)
-        .unwrap();
+    host.register_network_mod(Some((decl.clone(), dir.clone())));
+    // The physical sockets have ephemeral ports. The virtual guest joins
+    // the host on the standard port.
+    host.start_host_mod(DEFAULT_LAN_PORT).unwrap();
 
     let t0 = Instant::now();
     let share_addr = loop {
-        host.poll_transport_status();
         if let Some(addr) = host.lan_share_address() {
             break addr;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(60),
-            "host failed to publish share address; status={:?}",
-            host.transport_status_message()
+            "host failed to publish share address"
         );
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -658,7 +677,7 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
         .take_transport_notice()
         .expect("host must queue stream-safe Tailcat ready notice");
     assert!(
-        ready_notice.contains("Tailcat is ready") && !ready_notice.contains(&share_addr),
+        ready_notice.contains("Tailcat") && !ready_notice.contains(&share_addr),
         "ready notice must be stream-safe: {ready_notice:?}"
     );
     eprintln!(
@@ -670,7 +689,7 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     // 2. Client connects via Tailcat -> 10.200.0.1:1234.
     let mut client = open();
     client.start_io_pump().unwrap();
-    client.attach_net_transport(decl, wasm_bytes).unwrap();
+    client.register_network_mod(Some((decl, dir)));
     let connect_rx = client.connect_transport(share_addr).unwrap();
     let host_vip = connect_rx
         .recv_timeout(Duration::from_secs(30))
@@ -952,11 +971,11 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     client_session.prepare_network_timing(2, || 0).unwrap();
     client_session.freeze_network_start(19, None).unwrap();
     for &(pct, reliable) in &[(50, false), (100, true)] {
-        for (bytes, dst) in loading::progress_packets_for_test(&host_session, Some(scope), pct).unwrap() {
+        for (bytes, dst) in loading::progress_packets(&host_session, Some(scope), pct, host.has_virtual_bridge()).unwrap() {
             assert_eq!(dst, direct(client_endpoint));
             assert!(host.send(&bytes, dst, reliable));
         }
-        for (bytes, dst) in loading::progress_packets_for_test(&client_session, Some(scope), pct).unwrap() {
+        for (bytes, dst) in loading::progress_packets(&client_session, Some(scope), pct, client.has_virtual_bridge()).unwrap() {
             assert_eq!(dst, direct(host_endpoint));
             assert!(client.send(&bytes, dst, reliable));
         }

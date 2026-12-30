@@ -545,8 +545,12 @@ sidebar hangar is shown scaled. The hint line uses
   picks of a player who leaves or loses the connection are confirmed as they
   stand, at once. Quitting from the menu or losing the connection destroys the
   House when the battle starts, so nothing arrives for it. Online, a player who
-  drops out can still reconnect, and until the server removes them the time
-  limit applies.
+  drops out can still reconnect and keeps their place. Once every other player
+  is ready, the match waits 30 seconds from the last sign of such a player and
+  then accepts their picks so far. A player who is still choosing, however
+  slowly, has the whole time limit. One whose PC is still loading when the
+  others begin has given no sign yet: once the others are ready and the choosing has
+  gone on for 30 seconds, the battle starts without that player's picks.
 - Map triggers count from the battle's start, so a "3 seconds" dropship comes
   3 seconds into the battle.
 - Observer (spectator) Houses and live watchers never choose a loadout:

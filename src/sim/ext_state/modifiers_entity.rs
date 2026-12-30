@@ -55,8 +55,8 @@ impl GameEntity {
     }
 
     /// The module `SpeedMultiplier` alone, 1.0 without one: the factor Fly,
-    /// Jumpjet and Rocket movement apply to their type speed, which no
-    /// Phobos stage reaches (see the module documentation).
+    /// Jumpjet and Rocket movement apply to their type speed, where Phobos'
+    /// `0x4DB218` stage does not reach (see the module documentation).
     pub fn module_speed_factor(&self) -> f64 {
         self.with_module_modifiers(Stat::Speed, 1.0)
     }

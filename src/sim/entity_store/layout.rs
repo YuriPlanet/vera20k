@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.emp.reserve(additional);
+        self.kratos_aircraft_attitude.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -45,6 +46,8 @@ impl Columns {
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
+        kratos_aircraft_attitude:
+            Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -69,6 +72,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.emp, emp);
+        edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -109,6 +113,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             Sparse::EMPTY,
+            None,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -154,6 +159,9 @@ impl EntityStore {
         // Reset emp before any compaction can shift the hole, so a
         // deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.emp[slot], Sparse::EMPTY);
+        // Reset kratos aircraft attitude before any compaction can shift
+        // the hole, so a deferred hole never resurrects a stored attitude.
+        let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -185,6 +193,8 @@ impl EntityStore {
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.emp[dest] = std::mem::take(&mut cols.emp[src]);
+            cols.kratos_aircraft_attitude[dest] =
+                std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -200,6 +210,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.emp.truncate(kept);
+        cols.kratos_aircraft_attitude.truncate(kept);
     }
 }
 
@@ -226,6 +237,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.emp_sparse_at(slot),
+                    self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                 ),
             )?;
         }
@@ -239,8 +251,18 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling, emp) =
-                wire.into_parts();
+            let (
+                entity,
+                hot,
+                damage_fires,
+                voxel_recoil,
+                rocking,
+                berserk,
+                low_bridge_tube_state,
+                gattling,
+                emp,
+                kratos_aircraft_attitude,
+            ) = wire.into_parts();
             store.cols.put(
                 id,
                 entity,
@@ -252,6 +274,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 emp,
+                kratos_aircraft_attitude,
             );
         }
         Ok(store)

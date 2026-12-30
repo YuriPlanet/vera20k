@@ -26,6 +26,7 @@ pub use ws::build_events_ws_url;
 use crate::config::default_lobby_url;
 use crate::relay_probes::ProbeSchedule;
 use crate::vera_cli::RunningEngine;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,6 +59,13 @@ pub const ROOM_EX_INFO: &str = "25,0,0,0,0,";
 /// browsers (including custom tournament rooms) require `game_flags & 0x1800 == 0`.
 pub const GAME_QUICK_MATCH_FLAG: u32 = 0x800;
 const OFFICIAL_CATEGORIES_URL: &str = "https://vera20k.org/maps/categories.json";
+/// Seconds after which a command without an answer goes out again. With the last try's own 15
+/// seconds, the launcher gives up after 45. The page holds newer settings back for three seconds,
+/// so older ones do not go out again just before them.
+const RESEND_WAITS: [u64; 4] = [4, 6, 8, 12];
+/// As `RESEND_WAITS`, for the room of a Quick Match: a guest who plays from the game looks for it
+/// 30 times, 100 ms apart, and then queues again.
+const PAIRED_ROOM_RESEND_WAITS: [u64; 4] = [2, 8, 8, 12];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,7 +161,7 @@ pub struct SessionStatusEvent {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyEventsPayload {
     pub events: Vec<Value>,
@@ -248,11 +256,77 @@ struct ActiveSession {
     room_quick_coop: bool,
     #[serde(skip)]
     watch_started: HashMap<String, Value>,
+    #[serde(skip)]
+    requests: Requests,
+}
+
+/// The requests that are worth sending again, oldest first.
+#[derive(Debug, Clone, Default)]
+struct Requests(Vec<Request>);
+
+#[derive(Debug, Clone)]
+struct Request {
+    id: Uuid,
+    operation: String,
+    /// Where a `create` or `join` takes the player.
+    room: String,
+}
+
+/// The room that a request or an event is about.
+fn room_of(payload: &Value) -> Option<&str> {
+    let channel = &payload["channel"];
+    channel["name"].as_str().or(channel.as_str())
+}
+
+impl Requests {
+    /// Numbers a request, which outdates those of its kind.
+    fn add(&mut self, operation: &str, payload: &Value) -> Uuid {
+        let room = room_of(payload);
+        match operation {
+            "leave" => self.0.clear(),
+            "join" if room == Some(PUBLIC_CHANNEL_NAME) => self.0.clear(),
+            // The lobby may refuse the player that room, and then nothing has changed.
+            "create" | "join" => {}
+            _ => self.0.retain(|other| other.operation != operation),
+        }
+        let id = Uuid::new_v4();
+        self.0.push(Request {
+            id,
+            operation: operation.to_string(),
+            room: room.unwrap_or_default().to_string(),
+        });
+        id
+    }
+
+    /// A request brought the player to another room, so everything before it is outdated.
+    fn moved(&mut self, by: impl Fn(&Request) -> bool) {
+        if let Some(at) = self.0.iter().rposition(by) {
+            self.0.drain(..at);
+        }
+    }
+
+    fn remove(&mut self, id: Uuid) {
+        self.0.retain(|request| request.id != id);
+    }
+
+    /// Whether the request still counts. `None` while the lobby has yet to let the player into a
+    /// room that they have tried since.
+    fn counts(&self, id: Uuid) -> Option<bool> {
+        let Some(at) = self.0.iter().position(|request| request.id == id) else {
+            return Some(false);
+        };
+        let mut since = self.0[at + 1..].iter();
+        let moves = since.any(|other| matches!(other.operation.as_str(), "create" | "join"));
+        (!moves).then_some(true)
+    }
 }
 
 #[derive(Clone)]
 pub struct LobbyManager {
     http: reqwest::Client,
+    /// Opens a connection for each request: when the network has changed, those `http` keeps are
+    /// all dead.
+    fresh_http: reqwest::Client,
     session: Arc<Mutex<Option<ActiveSession>>>,
     stop_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
     /// When the session's relay probe passes are due (relay_probes.rs).
@@ -294,15 +368,19 @@ fn try_begin_watch_launch(
 
 impl Default for LobbyManager {
     fn default() -> Self {
-        let http = reqwest::Client::builder()
-            // Launchers up to 0.5.4 name themselves only when they sign in.
-            .user_agent(crate::updater::LAUNCHER_USER_AGENT)
-            .timeout(Duration::from_secs(15))
-            .connect_timeout(Duration::from_secs(8))
-            .build()
-            .expect("reqwest client");
+        let http = || {
+            reqwest::Client::builder()
+                // Launchers up to 0.5.4 name themselves only when they sign in.
+                .user_agent(crate::updater::LAUNCHER_USER_AGENT)
+                .timeout(Duration::from_secs(15))
+                .connect_timeout(Duration::from_secs(8))
+        };
         Self {
-            http,
+            http: http().build().expect("reqwest client"),
+            fresh_http: http()
+                .pool_max_idle_per_host(0)
+                .build()
+                .expect("reqwest client"),
             session: Arc::new(Mutex::new(None)),
             stop_tx: Arc::new(Mutex::new(None)),
             probes: Arc::new(std::sync::Mutex::new(ProbeSchedule::default())),
@@ -336,6 +414,8 @@ struct CommandError {
     message: String,
     /// The same command may work in a moment.
     temporary: bool,
+    /// No answer came, or none that judged the command (`unjudged`).
+    lost: bool,
 }
 
 impl CommandError {
@@ -343,13 +423,43 @@ impl CommandError {
         Self {
             message: message.into(),
             temporary: false,
+            lost: false,
         }
     }
+
+    fn lost(message: String) -> Self {
+        Self {
+            message,
+            temporary: true,
+            lost: true,
+        }
+    }
+}
+
+/// What the lobby said to a command, for the sign-in that sent it.
+struct Answer {
+    id: Uuid,
+    status: reqwest::StatusCode,
+    body: String,
+    token: String,
+    cursor: u64,
 }
 
 /// The lobby was busy or briefly unreachable, rather than refusing the request.
 fn temporary_status(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+/// The lobby had no room for the request or failed over it. When it gives another reason, or a time
+/// to wait, sending the request again at once would not help.
+fn unjudged(status: reqwest::StatusCode, body: &str) -> bool {
+    let error = &serde_json::from_str::<Value>(body).unwrap_or_default()["error"];
+    temporary_status(status)
+        && error["retry_after"].is_null()
+        && matches!(
+            error["code"].as_str(),
+            None | Some("busy" | "rate_limited" | "service_unavailable")
+        )
 }
 
 fn extract_api_error(status: reqwest::StatusCode, body: &str) -> String {
@@ -611,9 +721,111 @@ impl LobbyManager {
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
+        let needed = match operation {
+            // The others in the room wait for these.
+            "options" | "ready" | "start" => true,
+            // `2` only says that a download has begun, and the report after it waits for the answer.
+            "map_status" => payload["status"] != 2,
+            // A player whose room is gone would be in no channel.
+            "join" => payload["channel"] == PUBLIC_CHANNEL_NAME,
+            _ => false,
+        };
+        if needed {
+            return self.send_until_answered(app, operation, payload).await;
+        }
         self.try_command(app, operation, payload)
             .await
             .map_err(|e| e.message)
+    }
+
+    /// Sends a command again while no answer comes. A Quick Match starts by itself, so after a
+    /// lost request both players would only wait for each other. The lobby knows a repeated
+    /// request by its ID and acts on it once. No try is cut short for the next one, so a slow
+    /// answer still counts.
+    async fn send_until_answered(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        operation: &str,
+        payload: Value,
+    ) -> Result<LobbyEventsPayload, String> {
+        let id = self.new_request(operation, &payload).await?;
+        self.repeat_request(app, id, operation, payload).await
+    }
+
+    async fn repeat_request(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        id: Uuid,
+        operation: &str,
+        payload: Value,
+    ) -> Result<LobbyEventsPayload, String> {
+        let payload = &payload;
+        let mut tries = FuturesUnordered::new();
+        let mut http = &self.http;
+        let mut next = Some(tokio::time::Instant::now());
+        let mut waits = match operation {
+            "create" => PAIRED_ROOM_RESEND_WAITS,
+            _ => RESEND_WAITS,
+        }
+        .into_iter();
+        let mut failure = format!("Lobby command '{operation}' gave way to a newer one.");
+        let answer = loop {
+            tokio::select! {
+                Some(answer) = tries.next() => match answer {
+                    // Only a try still under way can be answered now.
+                    None => next = None,
+                    Some(Err(CommandError { message, lost: true, .. })) => failure = message,
+                    Some(answer) => break answer,
+                },
+                Some(()) = async { tokio::time::sleep_until(next?).await; Some(()) } => {
+                    tries.push(async move {
+                        if !self.still_counts(id).await {
+                            return None;
+                        }
+                        Some(self.request_once(http, id, operation, payload).await)
+                    });
+                    http = &self.fresh_http;
+                    next = waits.next().map(|wait| tokio::time::Instant::now() + Duration::from_secs(wait));
+                }
+                else => return Err(failure),
+            }
+        };
+        // A stopped try would keep its place in the line for the session, and the answer would
+        // wait behind it for ever.
+        drop(tries);
+        let answer = answer.map_err(|e| e.message)?;
+        self.handle_answer(app, operation, payload, answer)
+            .await
+            .map_err(|e| e.message)
+    }
+
+    async fn new_request(&self, operation: &str, payload: &Value) -> Result<Uuid, String> {
+        let mut session = self.session.lock().await;
+        session
+            .as_mut()
+            .map(|session| session.requests.add(operation, payload))
+            .ok_or_else(|| "Not signed in to VERA 20000 Online.".to_string())
+    }
+
+    /// Whether nothing newer has taken the request's place. If the player has tried another room
+    /// since, this waits for the lobby's word on it.
+    async fn still_counts(&self, id: Uuid) -> bool {
+        loop {
+            let session = self.session.lock().await;
+            let counts = session.as_ref().map(|session| session.requests.counts(id));
+            drop(session);
+            match counts.unwrap_or(Some(false)) {
+                Some(counts) => return counts,
+                None => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
+    /// The request has failed for good. A room that the player could not enter outdates nothing.
+    async fn drop_request(&self, id: Uuid) {
+        if let Some(session) = self.session.lock().await.as_mut() {
+            session.requests.remove(id);
+        }
     }
 
     /// One command, whose failure says whether sending it again could work.
@@ -623,6 +835,32 @@ impl LobbyManager {
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, CommandError> {
+        let id = match operation {
+            // A chat line takes no other's place, such as the request to the matchbot's.
+            "chat" => Uuid::new_v4(),
+            _ => {
+                let id = self.new_request(operation, &payload).await;
+                id.map_err(CommandError::lasting)?
+            }
+        };
+        let outcome = match self.request_once(&self.http, id, operation, &payload).await {
+            Ok(answer) => self.handle_answer(app, operation, &payload, answer).await,
+            Err(failure) => Err(failure),
+        };
+        if outcome.is_err() {
+            self.drop_request(id).await;
+        }
+        outcome
+    }
+
+    /// Sends a request once. Stopping halfway loses nothing.
+    async fn request_once(
+        &self,
+        http: &reqwest::Client,
+        id: Uuid,
+        operation: &str,
+        payload: &Value,
+    ) -> Result<Answer, CommandError> {
         let (base, token, cursor) = {
             let guard = self.session.lock().await;
             let sess = guard
@@ -630,31 +868,58 @@ impl LobbyManager {
                 .ok_or_else(|| CommandError::lasting("Not signed in to VERA 20000 Online."))?;
             (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
         };
+        let failed = |e: reqwest::Error| {
+            CommandError::lost(format!("Lobby command '{operation}' failed: {e}"))
+        };
 
-        let res = self
-            .http
+        let res = http
             .post(format!("{base}/v1/commands"))
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .json(&json!({
-                "request_id": Uuid::new_v4().to_string(),
+                "request_id": id.to_string(),
                 "after": cursor,
                 "operation": operation,
                 "payload": payload
             }))
             .send()
             .await
-            .map_err(|e| CommandError {
-                message: format!("Lobby command '{operation}' failed: {e}"),
-                temporary: true,
-            })?;
+            .map_err(failed)?;
 
-        let st = res.status();
-        let body = res.text().await;
+        let status = res.status();
+        let body = match res.text().await {
+            Err(e) if status.is_success() => return Err(failed(e)),
+            body => body.unwrap_or_default(),
+        };
+        if unjudged(status, &body) {
+            return Err(CommandError::lost(extract_api_error(status, &body)));
+        }
+        Ok(Answer {
+            id,
+            status,
+            body,
+            token,
+            cursor,
+        })
+    }
+
+    async fn handle_answer(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        operation: &str,
+        payload: &Value,
+        answer: Answer,
+    ) -> Result<LobbyEventsPayload, CommandError> {
+        let Answer {
+            id,
+            status: st,
+            body: txt,
+            token,
+            cursor,
+        } = answer;
         if !self.signed_in_with(&token).await {
             return Err(CommandError::lasting("Not signed in to VERA 20000 Online."));
         }
         if !st.is_success() {
-            let txt = body.unwrap_or_default();
             let message = extract_api_error(st, &txt);
             emit_lobby_status_alert(app, st, &txt, &message);
             // The room is not as this launcher believes, and a refusal brings
@@ -664,15 +929,11 @@ impl LobbyManager {
                 let _ = self.poll_events_once(app).await;
             }
             return Err(CommandError {
-                message,
                 temporary: temporary_status(st),
+                ..CommandError::lasting(message)
             });
         }
 
-        let txt = body.map_err(|e| CommandError {
-            message: format!("Lobby command '{operation}' failed: {e}"),
-            temporary: true,
-        })?;
         let parsed: Value = serde_json::from_str(&txt)
             .map_err(|e| CommandError::lasting(format!("Invalid command reply JSON: {e}")))?;
         let mut events = parsed
@@ -694,11 +955,14 @@ impl LobbyManager {
                 if new_cursor > sess.cursor {
                     sess.cursor = new_cursor;
                 }
+                if matches!(operation, "create" | "join") {
+                    sess.requests.moved(|request| request.id == id);
+                }
                 update_session_from_events(sess, &events);
             }
         }
 
-        let out = LobbyEventsPayload {
+        let mut out = LobbyEventsPayload {
             events,
             cursor: new_cursor,
         };
@@ -706,9 +970,26 @@ impl LobbyManager {
             let _ = app.emit("lobby-events", &out);
         }
         // A reply with other news can leave the command's own for the next
-        // answer. A host must not miss the match that its start opened.
-        if operation == "start" && out.events.iter().all(|ev| ev["kind"] != "game_started") {
-            let _ = self.poll_events_once(app).await;
+        // answer. A host must not miss the match that its start opened, and
+        // what a player chooses for a new room needs that room to be there, not
+        // only an earlier visit to it. Nothing waits for the Quick Match queue.
+        let room = room_of(payload);
+        let left_out = match operation {
+            "start" => out.events.iter().all(|ev| ev["kind"] != "game_started"),
+            "create" | "join" if room != Some(QUICK_MATCH_CHANNEL_NAME) => {
+                let opens = |ev: &&Value| matches!(ev["kind"].as_str(), Some("created" | "joined"));
+                let last = out.events.iter().rfind(opens);
+                !out.events.is_empty() && last.and_then(|ev| room_of(&ev["payload"])) != room
+            }
+            _ => false,
+        };
+        if left_out {
+            let news = self.poll_events_once(app).await;
+            // It fails only for a player who is signed out by now.
+            let news =
+                news.map_err(|_| CommandError::lasting("Not signed in to VERA 20000 Online."))?;
+            out.events.extend(news.events);
+            out.cursor = out.cursor.max(news.cursor);
         }
         Ok(out)
     }
@@ -845,10 +1126,7 @@ impl LobbyManager {
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .send()
             .await
-            .map_err(|e| CommandError {
-                message: format!("Failed to reach /v1/match/resume: {e}"),
-                temporary: true,
-            })?;
+            .map_err(|e| CommandError::lost(format!("Failed to reach /v1/match/resume: {e}")))?;
         let status = res.status();
         let body = res.text().await.unwrap_or_default();
         if !self.signed_in_with(&token).await {
@@ -856,8 +1134,8 @@ impl LobbyManager {
         }
         if !status.is_success() {
             return Err(CommandError {
-                message: extract_api_error(status, &body),
                 temporary: temporary_status(status),
+                ..CommandError::lasting(extract_api_error(status, &body))
             });
         }
         let parsed: Value = serde_json::from_str(&body).map_err(|e| {
