@@ -528,6 +528,11 @@ pub fn raider_room(
     if held >= 2 || pending >= 2 {
         return false;
     }
+    // Two cloning vats turn one order into three. The first is still worth
+    // it: without it the stolen technology would stay unused.
+    if held == 0 && pending == 0 {
+        return true;
+    }
     // Count expected copies before ordering. Ares may disable cloning or
     // substitute a different product, so only count matching sources.
     let ext = unit.ares_production();
@@ -1765,7 +1770,7 @@ pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &Ob
 #[derive(Clone, Copy)]
 pub enum ImpactProfile {
     Nuclear,
-    Rocket,
+    Rocket { frames: i32 },
     Falling { frames: i32 },
     Shell { frames: i32, snap: i32 },
 }
@@ -1823,6 +1828,9 @@ impl ImpactProfile {
 pub struct IncomingImpact<'r> {
     pub cell: (u16, u16),
     pub radius: i32,
+    /// A nuclear payload on its way down. Only this one leaves time to sell
+    /// a building: a sale outlasts the last moments of a rocket or a bomb,
+    /// and before those a base defense can still stop it.
     pub descending: bool,
     pub profile: ImpactProfile,
     warhead: &'r crate::rules::warhead_type::WarheadType,
@@ -1831,16 +1839,12 @@ pub struct IncomingImpact<'r> {
     house: Option<crate::sim::intern::InternedId>,
 }
 
-// Give the building a chance to survive interception or repairs. Only
-// combine rounds in the same short terminal window for an irreversible sale.
-const TERMINAL_FRAMES: i32 = 18;
-
 pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<IncomingImpact<'r>> {
     use crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON;
     use crate::sim::projectile::ProjectileTarget;
     let stock = rules.weapon(NUKE_PAYLOAD_WEAPON);
     let i = sim.interner();
-    let air = |x: i32, y: i32, profile, descending, warhead: &'r crate::rules::warhead_type::WarheadType,
+    let air = |x: i32, y: i32, profile, warhead: &'r crate::rules::warhead_type::WarheadType,
                damage: i32, source, house| {
         let spread = warhead.cell_spread_f64;
         if damage <= 0 || !spread.is_finite() || spread < 0.0 {
@@ -1850,7 +1854,7 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
             cell: (u16::try_from(x >> 8).ok()?, u16::try_from(y >> 8).ok()?),
             radius: spread.ceil().min(128.0) as i32,
             profile,
-            descending,
+            descending: false,
             warhead, damage, source, house,
         })
     };
@@ -1870,7 +1874,7 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
         };
         let to = flight.destination();
         let from = crate::sim::movement::ground_pose::position_world_coord(&e.position);
-        air(to.x, to.y, ImpactProfile::Rocket, flight.terminal_dive(from, TERMINAL_FRAMES),
+        air(to.x, to.y, ImpactProfile::Rocket { frames: flight.frames_to_impact(from) },
             wh, damage, e.stable_id(), Some(e.owner()))
     });
     sim.projectiles()
@@ -1890,14 +1894,12 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
             if !wh.nuke_maker && !installed.is_some_and(|id| nuke.is_some_and(|w| i.get(&w.id) == Some(id))) {
                 let profile = ImpactProfile::flight(rules, bullet)?;
                 let to = bullet.launch_target();
-                // A shell can collide with an obstacle. Never sell on that prediction.
-                let terminal = matches!(profile, ImpactProfile::Falling { frames } if frames <= TERMINAL_FRAMES);
                 let at = if matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Vertical { .. }) {
                     bullet.position()
                 } else {
                     to
                 };
-                return air(at.x, at.y, profile, terminal,
+                return air(at.x, at.y, profile,
                     wh, payload.area_damage(), bullet.source_id(),
                     sim.entities().get(bullet.source_id()).map(|e| e.owner()).or(bullet.firer_house()));
             }

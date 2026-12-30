@@ -238,8 +238,10 @@ pub(super) fn visible_object_under_point(
 /// Type10 accepts only the picked Building whose owner considers the current
 /// player allied (original4F9A50, called with the target House as ECX).
 /// The native launch body and non-pointer producers do not have this gate.
+/// Ares asks the player's own alliances instead, as its launch does.
 fn super_weapon_pointer_target_is_valid(
     sim: &crate::sim::world::Simulation,
+    ares: bool,
     viewer: InternedId,
     kind: crate::rules::superweapon_type::SuperWeaponKind,
     picked: Option<u64>,
@@ -250,11 +252,16 @@ fn super_weapon_pointer_target_is_valid(
     picked
         .and_then(|id| sim.entities().get(id))
         .is_some_and(|target| {
+            let (asker, asked) = if ares {
+                (viewer, target.owner())
+            } else {
+                (target.owner(), viewer)
+            };
             target.category().is_structure()
                 && crate::map::houses::is_allied_with(
                     sim.house_alliances().as_map(),
-                    sim.interner().resolve(target.owner()),
-                    sim.interner().resolve(viewer),
+                    sim.interner().resolve(asker),
+                    sim.interner().resolve(asked),
                 )
         })
 }
@@ -286,6 +293,7 @@ pub fn super_weapon_pointer_target_at_cursor_is_valid(
     let world = crate::app::input::camera::screen_point_to_world(input, input.cursor_x(), input.cursor_y());
     super_weapon_pointer_target_is_valid(
         &runtime.simulation,
+        runtime.resources.rules.ares(),
         viewer,
         sw.kind,
         visible_object_under_point(pick, rules, world.0, world.1),

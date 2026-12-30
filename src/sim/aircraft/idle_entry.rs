@@ -562,7 +562,8 @@ impl WorldIdle<'_> {
     fn circle_instead_of_crash(&mut self) -> bool {
         let id = self.id;
         let entity = self.entity();
-        let circles = !entity.airstrike_link().is_some()
+        let circles = self.rules.phobos()
+            && !entity.airstrike_link().is_some()
             && !entity.is_mission_only()
             && entity_object_type(&self.sim.interner, entity, self.rules).is_some_and(|object| {
                 object.extended_aircraft_unland_damage(

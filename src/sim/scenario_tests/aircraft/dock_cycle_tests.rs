@@ -457,14 +457,17 @@ fn parked_aircraft_stay_on_their_pads_with_phobos() {
 
 /// `ExtendedAircraftMissions.UnlandDamage=` 0 or more: an airborne aircraft
 /// whose airfield is gone circles instead of crashing (`0x4179F7`, `0x417B82`).
+/// With Phobos off the key has no effect.
 #[test]
 fn an_aircraft_without_a_dock_circles_only_with_unland_damage() {
-    for (extended, crashes) in [
-        ("", true),
-        ("ExtendedAircraftMissions.UnlandDamage=0\n", false),
+    for (phobos, extended, crashes) in [
+        (true, "", true),
+        (true, "ExtendedAircraftMissions.UnlandDamage=0\n", false),
+        (false, "ExtendedAircraftMissions.UnlandDamage=0\n", true),
     ] {
         let text = RULES.replace("[General]\n", &format!("[General]\n{extended}"));
-        let rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(&text)).expect("rules");
+        rules.set_phobos_for_test(phobos);
         let mut sim = Simulation::new();
         let owner = sim.test_parts_mut().interner.intern("Americans");
         sim.test_parts_mut()
@@ -495,7 +498,7 @@ fn an_aircraft_without_a_dock_circles_only_with_unland_damage() {
                         <= 0
                 })
         });
-        assert_eq!(gone, crashes, "{extended:?}");
+        assert_eq!(gone, crashes, "Phobos={phobos} {extended:?}");
         if !crashes {
             assert!(height(&sim, orca) > 0);
             assert_eq!(mission(&sim, orca), Some(MissionType::AreaGuard));

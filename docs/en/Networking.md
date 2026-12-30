@@ -1709,6 +1709,18 @@ matches the voted roster. A LAN successor uses the connected playing sources
 and must meet the target stage’s player limits. Departure during a LAN vote or
 an expired handoff aborts it. Watcher departure leaves the quorum alone.
 
+A start can also be called off before its mission begins: one game cannot load
+it, a player closes the game meanwhile, or one never reaches the match and the
+others do not begin without them. The host's room then comes back on that stage
+(`session::CampaignResume`), online and on the LAN, with its difficulty and
+carry-over. It waits for the host to start it: by itself it would try again and
+again with a PC that cannot load the stage. On the LAN a game whose load failed
+tells nobody, so the others wait until their own loading screens give up.
+
+Once a game's match has begun, its way back to the room names no campaign, so a
+mission that was left or lost stays over. A game whose load fails after the
+others began without it cannot know that they did, and keeps the stage.
+
 #### Missing players
 
 `session::CampaignQuorum` decides for holds and the result vote whom the games

@@ -251,6 +251,9 @@ struct ArmorCover {
 impl ArmorCover {
     fn new(threats: &[Threat], size: Tile) -> Self {
         let mut cells = vec![false; usize::from(size.0) * usize::from(size.1)];
+        if cells.is_empty() {
+            return Self { size, cells };
+        }
         for &(at, range, _, armor, _) in threats {
             if !armor {
                 continue;
@@ -442,7 +445,13 @@ pub(super) fn act(
             .filter(|&&(at, range, ..)| distance_sq(u.cell, at) <= 2 * (range + 26 * 26))
             .copied()
             .collect();
-        let danger = |cell| risk(&near, cell);
+        let danger = |cell| {
+            debug_assert!(
+                distance_sq(u.cell, cell) <= 26 * 26,
+                "a step beyond the listed guns"
+            );
+            risk(&near, cell)
+        };
         let here = danger(u.cell);
         let valid = |cell: Tile| {
             reach_at(sim, p.zone, cell).is_some()
