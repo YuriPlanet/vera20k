@@ -673,7 +673,7 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
     let scout = spawn("HTNK", "Americans", 20, 32);
     let base = spawn("GAPOWR", "Americans", 11, 31);
     let near = spawn("HTNK", "Russians", 29, 32);
-    let far = spawn("HTNK", "Russians", 31, 32);
+    let far = spawn("HTNK", "Russians", 33, 32);
     let building = spawn("GAPOWR", "Russians", 18, 41);
     let hidden = |sim: &Simulation, id| {
         translucent_fog_conceals_entity(sim, viewer, sim.entities().get(id).unwrap())
@@ -699,7 +699,8 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
         (2, 31),
         (29, 32),
         (30, 32),
-        (31, 32),
+        (32, 32),
+        (33, 32),
         (18, 41),
         (19, 41),
         (18, 42),
@@ -742,6 +743,8 @@ fn translucent_fog_extends_mobile_sight_on_known_ground_in_skirmish_lan_and_onli
         assert!(config.translucent_fog_enabled(sim.session()));
         sim.prepare_match_fog_view("Americans", &rules);
         assert!(sim.fog().is_cell_visible(viewer, 30, 32));
+        assert!(sim.fog().is_cell_visible(viewer, 32, 32));
+        assert!(!sim.fog().is_cell_visible(viewer, 33, 32));
         assert!(
             !sim.fog().is_cell_visible(viewer, 2, 31),
             "building sight stays at 8"

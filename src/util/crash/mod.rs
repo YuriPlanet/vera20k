@@ -273,7 +273,7 @@ fn read_regular_tail(path: &Path, max_bytes: u64) -> io::Result<(Vec<u8>, bool)>
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
         use std::io::{Read, Seek, SeekFrom};
-        let mut file = crate::util::file_system::regular_file(path)?;
+        let mut file = crate::util::file_system::anchored_regular_file(path)?;
         let len = file.metadata()?.len();
         let truncated = len > max_bytes;
         let start = len.saturating_sub(max_bytes);
@@ -311,7 +311,7 @@ fn read_regular_text(path: &Path, max_bytes: u64) -> io::Result<String> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     {
         use std::io::Read;
-        let file = crate::util::file_system::regular_file(path)?;
+        let file = crate::util::file_system::anchored_regular_file(path)?;
         let mut bytes = Vec::new();
         file.take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)?;

@@ -109,6 +109,11 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
     ]
 }
 
+/// What a mix's row is marked with.
+fn mix_kind(row: &Listed) -> String {
+    crate::i18n::tr_fill("VERA:MixOf", &[("count", &row.mix.len().to_string())])
+}
+
 /// Mix Mods' first button, for a mod that is in the mix or not.
 fn add_button(in_mix: bool) -> (&'static str, &'static str) {
     if in_mix {
@@ -176,10 +181,10 @@ impl ModsPage<'_> {
         }
     }
 
-    /// The buttons that are dark while they have nothing to do: Play Only This
-    /// for what is played already, Mix Mods without two mods, Delete for the
-    /// original game, Play Mix without a new mix, Download for a mod that
-    /// cannot be played.
+    /// The buttons that are dark while they have nothing to do: Play for what is
+    /// played already, Mix Mods without two mods, Delete for the original game,
+    /// Create Mix without two mods in the mix, Download for a mod that cannot be
+    /// played.
     fn enabled(self, dialogs: &DialogController, selected: Option<usize>) -> Vec<(u16, bool)> {
         let mods = self.mods;
         let row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
@@ -187,7 +192,7 @@ impl ModsPage<'_> {
             Shown::Installed => vec![
                 (mods_shell::USE, row.is_some_and(|row| mods.can_switch_to(row))),
                 (mods_shell::MIX, mods.can_mix()),
-                (mods_shell::DELETE, row.is_some_and(|row| row.folder.is_some())),
+                (mods_shell::DELETE, row.is_some_and(|row| !row.is_original())),
             ],
             Shown::Mix => crate::app::shell_mix_mods::enabled(mods, row).to_vec(),
             Shown::Library => {
@@ -208,12 +213,16 @@ impl ModsPage<'_> {
             let order = (position + 1).to_string();
             return Some(crate::i18n::tr_fill("VERA:MixNumber", &[("order", &order)]));
         }
+        if let Some(missing) = &row.missing {
+            return Some(crate::i18n::tr_fill("VERA:MixMissing", &[("mods", missing)]));
+        }
         if let Some(needs) = &row.needs {
             return Some(crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]));
         }
         let key = match self.shown {
             Shown::Mix => "VERA:MixOut",
             _ if self.mods.in_use(row) => "VERA:ModInUse",
+            _ if !row.mix.is_empty() => return Some(mix_kind(row)),
             _ => row.folder.is_some().then_some("VERA:GetModsInstalled")?,
         };
         Some(crate::i18n::tr(key))
@@ -306,7 +315,11 @@ impl ModsPage<'_> {
         let listed = installed.get(index)?;
         let title = listed.title().into_owned();
         if self.shown == Shown::Installed {
-            let mark = self.mods.in_use(listed).then(|| crate::i18n::tr("VERA:ModInUse"));
+            let mark = if self.mods.in_use(listed) {
+                Some(crate::i18n::tr("VERA:ModInUse"))
+            } else {
+                (!listed.mix.is_empty()).then(|| mix_kind(listed))
+            };
             return Some((title, mark));
         }
         let Some(position) = self.position(Some(listed)) else {
@@ -434,10 +447,9 @@ pub fn render_mods_page(
     let enabled = page.enabled(dialogs, selected);
     let rect_of = |id| layout.rect_of(id);
     let tree = page_tree(dialogs, dialog, page.nodes(), rect_of, &enabled);
-    // Android: the name dialog's widgets; the dialog itself is drawn after
-    // the page, in `shell_mods::draw_name_dialog_over`.
-    #[cfg(target_os = "android")]
-    crate::app::shell_mods::sync_name_dialog(&renderer.gpu, shell_art, mods, dialogs);
+    // The name dialog's widgets; the dialog itself is drawn after the page, in
+    // `shell_mods::draw_name_dialog_over`.
+    crate::app::shell_mods::sync_name_dialog(renderer, shell_art, mods, dialogs, dialog, scale);
     sync_texts(page, dialogs, selected);
     let status = mods_status_key(page, dialogs, selected);
     let panel = page_panel_state(
@@ -466,13 +478,10 @@ pub fn render_mods_page(
         &layout.page,
         WidePage::Options,
     );
-    // Android: the name dialog is painted over the finished page, so the
-    // page's pass must not draw the cursor under the dialog's art; the
-    // dialog's own pass draws it last.
-    #[cfg(target_os = "android")]
-    {
-        frame.cursor = mods.name_dialog().is_none();
-    }
+    // The name dialog is painted over the finished page, so the page's pass
+    // must not draw the cursor under the dialog's art; the dialog's own pass
+    // draws it last.
+    frame.cursor = mods.name_dialog().is_none();
     let controller = &*dialogs;
     let gui = controller.gui();
     if let Some(rows) = page.rows().filter(|_| !leaving)
@@ -609,9 +618,8 @@ pub fn render_mods_page(
         destination,
         frame,
     );
-    // Android: the name dialog goes over the finished page, as a message box
-    // would, so the page's own text cannot cover it.
-    #[cfg(target_os = "android")]
+    // The name dialog goes over the finished page, as a message box would, so
+    // the page's own text cannot cover it.
     crate::app::shell_mods::draw_name_dialog_over(
         platform,
         renderer,

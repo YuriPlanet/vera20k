@@ -88,17 +88,22 @@ const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
-/// The same after a press on a row the run does not play and on Play Only
-/// This: the restart question over the page.
+/// The same after a press on a row the run does not play and on Play:
+/// the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
 /// Mix Mods, opened from there, with two mods added.
 const CHECKPOINT_MIX_MODS: &str = "mix-mods";
-/// The same after a press on that row and on Delete Mod: the question.
+/// Then Create Mix: the box that asks for its name.
+const CHECKPOINT_MIX_MODS_NAME: &str = "mix-mods-name";
+/// Then OK there: the Mods page with the new mix picked. It saves the mix, so
+/// run it from a settings folder of its own.
+const CHECKPOINT_MIX_MODS_MADE: &str = "mix-mods-made";
+/// The same after a press on that row and on Delete: the question.
 const CHECKPOINT_MODS_DELETE_QUESTION: &str = "mods-delete-question";
 /// Then a press on the button that agrees, which deletes the mod: run it from
 /// a settings folder of its own.
 const CHECKPOINT_MODS_DELETED: &str = "mods-deleted";
-/// Delete Mod for a mod the run plays: what the desktop says instead. Needs a
+/// Delete for a mod the run plays: what the desktop says instead. Needs a
 /// run with a mod.
 const CHECKPOINT_MODS_DELETE_IN_USE: &str = "mods-delete-in-use";
 /// The same after a press on No mod's row and on Add Mod: its box, with
@@ -351,11 +356,13 @@ pub enum ShellCaptureCheckpoint {
     },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
-    /// The Mods page's restart question, after a row and Play Only This.
+    /// The Mods page's restart question, after a row and Play.
     ModsRestartQuestion,
-    /// Mix Mods with two mods added, and Play Mix lit.
+    /// Mix Mods with two mods added, the name asked for, and the mix made.
     MixMods,
-    /// Delete Mod's question, its refusal for a mod in use, and its notice.
+    MixModsName,
+    MixModsMade,
+    /// Delete's question, its refusal for a mod in use, and its notice.
     ModsDeleteQuestion,
     ModsDeleteInUse,
     ModsDeleted,
@@ -802,6 +809,8 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
             CHECKPOINT_MIX_MODS => Ok(Self::MixMods),
+            CHECKPOINT_MIX_MODS_NAME => Ok(Self::MixModsName),
+            CHECKPOINT_MIX_MODS_MADE => Ok(Self::MixModsMade),
             CHECKPOINT_MODS_DELETE_QUESTION => Ok(Self::ModsDeleteQuestion),
             CHECKPOINT_MODS_DELETE_IN_USE => Ok(Self::ModsDeleteInUse),
             CHECKPOINT_MODS_DELETED => Ok(Self::ModsDeleted),
@@ -1015,6 +1024,8 @@ impl ShellCaptureCheckpoint {
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
             Self::MixMods => CHECKPOINT_MIX_MODS,
+            Self::MixModsName => CHECKPOINT_MIX_MODS_NAME,
+            Self::MixModsMade => CHECKPOINT_MIX_MODS_MADE,
             Self::ModsDeleteQuestion => CHECKPOINT_MODS_DELETE_QUESTION,
             Self::ModsDeleteInUse => CHECKPOINT_MODS_DELETE_IN_USE,
             Self::ModsDeleted => CHECKPOINT_MODS_DELETED,
@@ -1294,6 +1305,12 @@ impl ShellCaptureCheckpoint {
             },
             Self::MixMods => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Mix,
+            },
+            Self::MixModsName => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixName,
+            },
+            Self::MixModsMade => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::MixMade,
             },
             Self::ModsDeleteQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Delete,

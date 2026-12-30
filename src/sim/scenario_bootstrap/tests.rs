@@ -465,7 +465,7 @@ fn network_vision_perspective(
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     sim.fog = crate::sim::vision::FogState::new(32, 32);
     // Keep both Sight=4 tanks inside the playable diamond, with room for
-    // their fifth cell of local sight and unseen terrain between them.
+    // their sixth cell of local sight and unseen terrain between them.
     let actors = [
         sim.spawn_object("MTNK", "Host", 10, 18, 0, &rules).unwrap(),
         sim.spawn_object("MTNK", "Guest", 22, 14, 0, &rules)
@@ -595,12 +595,12 @@ fn check_network_fog_perspectives(fog_of_war: bool) {
         if frame == 1 && fog_of_war {
             let host = left.simulation.interner.get("Host").unwrap();
             let guest = left.simulation.interner.get("Guest").unwrap();
-            assert!(left.simulation.fog.is_cell_visible(host, 15, 18));
-            assert!(!left.simulation.fog.is_cell_visible(host, 16, 18));
-            assert!(!right.simulation.fog.is_cell_visible(host, 15, 18));
-            assert!(right.simulation.fog.is_cell_visible(guest, 17, 14));
-            assert!(!right.simulation.fog.is_cell_visible(guest, 16, 14));
-            assert!(!left.simulation.fog.is_cell_visible(guest, 17, 14));
+            assert!(left.simulation.fog.is_cell_visible(host, 16, 18));
+            assert!(!left.simulation.fog.is_cell_visible(host, 17, 18));
+            assert!(!right.simulation.fog.is_cell_visible(host, 16, 18));
+            assert!(right.simulation.fog.is_cell_visible(guest, 16, 14));
+            assert!(!right.simulation.fog.is_cell_visible(guest, 15, 14));
+            assert!(!left.simulation.fog.is_cell_visible(guest, 16, 14));
         }
         let a = left
             .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())

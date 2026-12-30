@@ -70,13 +70,17 @@ pub(super) const RETAIL_CAMPAIGN_MAPS: [&str; 14] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ModsPress {
     Nothing,
-    /// A row the run does not play, then Play Only This.
+    /// A row the run does not play, then Play.
     Use,
     /// Mix Mods, then Add to Mix for two mods there.
     Mix,
-    /// That row, then Delete Mod.
+    /// Then Create Mix.
+    MixName,
+    /// Then OK, which saves the mix.
+    MixMade,
+    /// That row, then Delete.
     Delete,
-    /// A mod the run plays, then Delete Mod.
+    /// A mod the run plays, then Delete.
     DeleteInUse,
     /// As [`Self::Delete`], then the button that agrees, which deletes the mod.
     DeleteAgreed,
@@ -90,7 +94,12 @@ pub(super) enum ModsPress {
 impl ModsPress {
     /// Whether a box is over the page once it is pressed.
     fn opens_box(self) -> bool {
-        !matches!(self, Self::Nothing | Self::Mix)
+        !matches!(self, Self::Nothing) && !self.mixes()
+    }
+
+    /// Whether it goes to Mix Mods.
+    fn mixes(self) -> bool {
+        matches!(self, Self::Mix | Self::MixName | Self::MixMade)
     }
 }
 
@@ -265,6 +274,8 @@ enum Phase {
     Mods,
     GetMods,
     MixMods,
+    /// Until the Mods page is back with the new mix.
+    MixMade,
     /// Until the Get Mods page shows what the capture is of.
     GetModsShown,
     Keyboard,
@@ -433,7 +444,8 @@ impl MoviesCapture {
                     .take(geometry.visible_rows)
                     .position(|row| {
                         let in_use = press == ModsPress::DeleteInUse;
-                        row.folder.is_some() && mods.in_use(row) == in_use && row.needs.is_none()
+                        let playable = row.needs.is_none() && row.missing.is_none();
+                        !row.is_original() && playable && mods.in_use(row) == in_use
                     })
                     .map(|visible| geometry.row(visible))
                     .context("the Mods list shows no row to pick")?;
@@ -1780,10 +1792,7 @@ impl MoviesCapture {
                 }
             }
             (Phase::Mods, PresentedShell::Mods)
-                if self.target
-                    == MoviesTarget::Mods {
-                        press: ModsPress::Mix,
-                    } =>
+                if matches!(self.target, MoviesTarget::Mods { press } if press.mixes()) =>
             {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
                     get_mods::open(host, crate::ui::mods_shell::MIX)?;
@@ -1799,6 +1808,27 @@ impl MoviesCapture {
                     self.route
                         .push(json!({"dialog": crate::ui::mix_mods_shell::DIALOG.0,
                         "frame": frame, "action": "Add to Mix for two mods"}));
+                    let press = match self.target {
+                        MoviesTarget::Mods { press } => press,
+                        _ => ModsPress::Mix,
+                    };
+                    if press != ModsPress::Mix {
+                        get_mods::name_mix(host, press == ModsPress::MixMade)?;
+                        self.route
+                            .push(json!({"dialog": crate::ui::mix_mods_shell::DIALOG.0,
+                            "frame": frame, "action": "Create Mix"}));
+                    }
+                    if press == ModsPress::MixMade {
+                        self.phase = Phase::MixMade;
+                        return Ok(());
+                    }
+                    let owners = host.owners_mut();
+                    Self::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
+                }
+            }
+            (Phase::MixMade, _) => {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
                     let owners = host.owners_mut();
                     Self::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
                     self.phase = Phase::Settling(SETTLE_FRAMES);
@@ -2537,7 +2567,7 @@ impl MoviesCapture {
             }
             MoviesTarget::Mods { press } => {
                 let route = match press {
-                    ModsPress::Mix => ShellRoute::MixMods,
+                    ModsPress::Mix | ModsPress::MixName => ShellRoute::MixMods,
                     _ => ShellRoute::Mods,
                 };
                 frontend.chrome.shell_route() == route

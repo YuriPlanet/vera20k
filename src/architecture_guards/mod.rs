@@ -689,11 +689,12 @@ fn engine_platform_and_process_reads_have_pinned_files() {
 /// Engine reads of what differs per client: PlayerPtr (`current_house`), the
 /// observer Houses, IsHumanPlayer (`0x0050B6F0`, `is_human_player` and its
 /// `house_is_human_player` wrapper), Techno+0x41A and +0x41B
-/// (`owned_by_current_house`, `discovered_by_current_house`) and the local
-/// player's name and defeat. In a network game no decision every peer shares
-/// may depend on them; `shared_owned_by_current_house` and HasOccurred53 show
-/// the adaptation. Each read pinned here, by file and count, was reviewed: it
-/// feeds drawing, sound, EVA or input, runs in campaigns only, is
+/// (`owned_by_current_house`, `discovered_by_current_house`), the local
+/// player's name and defeat, and what that player has selected. In a network
+/// game no decision every peer shares may depend on them;
+/// `shared_owned_by_current_house` and HasOccurred53 show the adaptation.
+/// Each read pinned here, by file and count, was reviewed: it feeds drawing,
+/// sound, EVA, input or the selection itself, runs in campaigns only, is
 /// network-adapted, or is unreachable.
 #[test]
 fn engine_per_client_reads_have_pinned_callers() {
@@ -932,6 +933,67 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/world/sim_frame_upkeep.rs", 1),
                 ("sim/world/world_commands/selection.rs", 1),
                 ("sim/world/world_hash.rs", 1),
+            ],
+        ),
+        // What this player has selected. Every other machine has nothing
+        // selected for that player, so an order that depends on it is made
+        // where the player gives it (the key handlers in `app/input`), never
+        // while the simulation carries one out.
+        (
+            "is_selected",
+            &[
+                // Units a collapsing building throws out stay selected.
+                ("sim/ares_rubble.rs", 2),
+                // Mind-control lines, drawn only.
+                ("sim/capture_manager.rs", 2),
+                // Whether to select a parasite again when it comes out; the
+                // hash leaves that memo out.
+                ("sim/combat/parasite.rs", 1),
+                // Survivors of a selected unit are selected in its place.
+                ("sim/combat/receiver_death.rs", 1),
+                ("sim/combat/world_receiver/entity_phases.rs", 1),
+                // The column's own readers and its save record.
+                ("sim/entity_store/components.rs", 2),
+                ("sim/game_entity/wire.rs", 1),
+                // The idle comment (sound, on the unhashed Main RNG).
+                ("sim/infantry.rs", 1),
+                // A selected host's Kratos gifts are selected too.
+                ("sim/kratos_attach_effect.rs", 1),
+                // Losing power or an EMP doesn't deselect its victim.
+                ("sim/powered_unit.rs", 1),
+                // Planning mode: partners are selected together, routes drawn.
+                ("sim/world/follow_ups.rs", 1),
+                ("sim/world/planning.rs", 2),
+                // Deselects what the player's shroud covers.
+                ("sim/world/shroud_refresh.rs", 1),
+                ("sim/world/world_commands/selection.rs", 5),
+                // A unit stays selected when it deploys or packs up.
+                ("sim/world/world_spawn.rs", 2),
+            ],
+        ),
+        (
+            "selected_ids",
+            &[
+                // The offline trainer's promotion, and the debug event log.
+                ("sim/cheats.rs", 2),
+                ("sim/entity_store/components.rs", 1),
+                // A path search's own list of peers, not the player's.
+                ("sim/movement/path_markers.rs", 2),
+            ],
+        ),
+        (
+            "first_selected_id",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                ("sim/world/world_commands/selection.rs", 3),
+            ],
+        ),
+        (
+            "selected_or_on_mission_ids",
+            &[
+                ("sim/entity_store/components.rs", 1),
+                // Which planned routes to draw.
+                ("sim/world/planning.rs", 1),
             ],
         ),
         (

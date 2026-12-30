@@ -541,7 +541,7 @@ pub(crate) fn dispatch_launcher_parent_result(
                 );
             }
         }
-        // VERA's own. Written first: Play Only This leaves the game from the
+        // VERA's own. Written first: Play leaves the game from the
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile_mut(config, settings);
