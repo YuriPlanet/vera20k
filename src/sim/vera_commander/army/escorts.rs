@@ -433,7 +433,17 @@ pub(super) fn screen(
                     .map(|e| e.cell)
             })
             .or_else(|| state.naval_target.and_then(|id| view.contact(id)).map(|e| e.cell));
-        let Some(goal) = goal else { continue };
+        // A launcher can lose its engine target while its aircraft
+        // return or reload. Keep one nearby escort on station through
+        // that gap without pulling reinforcements away from the fleet.
+        let station_only = goal.is_none();
+        let Some(goal) = goal.or_else(|| {
+            use crate::sim::spawn_manager::SpawnSlotState;
+            sim.spawn_manager(ship.id)?.slots().iter().any(|s| matches!(s.state(),
+                SpawnSlotState::Attacking | SpawnSlotState::InFlight
+                    | SpawnSlotState::ComingHome | SpawnSlotState::Reloading
+            )).then_some(ship.cell)
+        }) else { continue };
         let mut candidates: Vec<_> = fleet
             .iter()
             .copied()
@@ -441,7 +451,7 @@ pub(super) fn screen(
                 !u.docked
                     && !orders.held(u.id)
                     && u.id != ship.id
-                    && distance_sq(ship.cell, u.cell) <= 20 * 20
+                    && distance_sq(ship.cell, u.cell) <= if station_only { 5 * 5 } else { 20 * 20 }
                     && !state.naval_waves.iter().any(|w| w.ships.contains(&u.id))
                     && !matches!(u.mission, Some(MissionType::Enter | MissionType::Attack))
                     && profiles.get(u.type_id).is_some_and(|p| {
@@ -486,5 +496,46 @@ pub(super) fn screen(
             }
             orders.hold(u.id);
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn only_a_close_escort_stays_while_the_wing_reloads() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+    use crate::sim::spawn_manager::SpawnSlotState;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {return};
+    let r = &retail.rules;
+    let mut sim = rival_arena_with_size(r, 7, 64);
+    sim.intern_rule_type_ids(r);
+    sim.resolve_type_handles(r);
+    flood(&mut sim, r, 64, (20..60).flat_map(|x| (20..56).map(move |y| (x, y))));
+    let id = sim.spawn_object("CARRIER", "Americans", 42, 40, 0, r).unwrap();
+    let mate = sim.spawn_object("DEST", "Americans", 45, 40, 0, r).unwrap();
+    let profiles = Profiles::new(sim.interner(), r);
+    let mut launcher = engineer_at(id, (42, 40));
+    launcher.type_id = sim.interner().get("CARRIER").unwrap();
+    launcher.kind = Kind::Naval;
+    launcher.hp = 800;
+    let mut escort = engineer_at(mate, (45, 40));
+    escort.type_id = sim.interner().get("DEST").unwrap();
+    escort.kind = Kind::Naval;
+    escort.hp = 600;
+    for (stage, x, held) in [
+        (SpawnSlotState::Reloading, 45, true),
+        (SpawnSlotState::ComingHome, 45, true),
+        (SpawnSlotState::Reloading, 54, false),
+        (SpawnSlotState::ReadyDocked, 45, false),
+    ] {
+        for slot in sim.spawn_manager_mut_for_test(id).unwrap().slots_mut_for_test() {
+            slot.set_state_for_test(stage);
+        }
+        escort.cell.0 = x;
+        let v = huts_view(300, vec![launcher.clone(), escort.clone()], vec![]);
+        let mut orders = Orders::new(v.owner, 300, 300);
+        screen(&sim, r, &v, &profiles, &mut ArmyState::default(), &mut orders, &[&launcher, &escort]);
+        assert_eq!(orders.held(mate), held, "{stage:?} {x}");
+        assert!(orders.groups().is_empty());
     }
 }
