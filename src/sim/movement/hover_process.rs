@@ -1260,6 +1260,17 @@ impl Simulation {
                 self.substrate.hover_set_speed(id, true);
                 self.hover_path_and_arrival(id, 0, rules, registry, effects)?;
                 self.hover_process_movement(id, true, rules, registry, out, effects)?;
+                //Ares (hook 516305, over this ProcessMovement call): a Foot
+                //whose order these two calls ended (close enough, no path, a
+                //friend in the way, arrived) drops the full speed 5162F6 just asked for.
+                //Its own ramp stays, so Hover_Move still restarts it (5143DE)
+                //once it faces a head it kept.
+                if rules.ares()
+                    && let Some(entity) = self.substrate.entities.get(id)
+                    && entity.navigation.nav_com().is_none()
+                {
+                    self.substrate.hover_set_speed(id, false);
+                }
             }
             return Ok(());
         };
@@ -2465,6 +2476,10 @@ enum Arrival {
 #[cfg(all(test, tests_sim_movement))]
 #[path = "hover_wall_slide_tests.rs"]
 mod wall_slide_tests;
+
+#[cfg(all(test, tests_sim_movement))]
+#[path = "hover_ares_stop_tests.rs"]
+mod ares_stop_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod tests {

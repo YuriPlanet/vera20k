@@ -501,7 +501,41 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                 .locomotor
                 .as_ref()
                 .and_then(|locomotor| locomotor.jumpjet_runtime())
-                .is_some_and(|jumpjet| matches!(jumpjet.phase(), 2 | 3))
+                .is_some_and(|jumpjet| {
+                    use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
+                        STATE_DESCEND, STATE_HOLD, STATE_TRANSLATE,
+                    };
+                    if matches!(jumpjet.phase(), STATE_HOLD | STATE_TRANSLATE) {
+                        return true;
+                    }
+                    if jumpjet.phase() != STATE_DESCEND
+                        || !entity.lift().swap_active()
+                        || entity.lift().source().is_some()
+                    {
+                        return false;
+                    }
+                    // A drop crossing a deck changes its bridge flag
+                    // after the cell update. The first descent step
+                    // puts it back on the deck.
+                    if status.on_bridge()
+                        && entity.crash.is_crashing()
+                        && entity.seldom.drop_credit.being_manipulated()
+                        && crate::sim::movement::air_movement::current_fly_height(
+                            entity, true, terrain,
+                        ) < 0
+                    {
+                        return true;
+                    }
+                    // A lift released before takeoff can finish its short
+                    // cruise below two levels. It changes to descent after
+                    // the cruise step. The next flight step lists it again.
+                    if !jumpjet.moving() || !entity.lift().may_end() {
+                        return false;
+                    }
+                    let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
+                    let goal = jumpjet.destination();
+                    at.x == goal.x && at.y == goal.y && at.z != goal.z
+                })
         {
             continue;
         }

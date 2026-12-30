@@ -371,7 +371,7 @@ pub fn admit_host_room(
         }
         ensure!(
             super::lobby::direct_target(endpoint) == Some(endpoint)
-                && super::lobby::same_lan_route(host.1, endpoint)
+                && service.same_lan_route(host.1, endpoint)
                 && endpoint != host.1
                 && endpoints.insert(endpoint, admission).is_none()
                 && names.insert(admission.name.to_ascii_lowercase())

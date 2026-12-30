@@ -122,6 +122,15 @@ impl<'a> LiveSlot<'a> {
     pub fn held_anims(&self) -> Vec<u64> {
         self.store.held_anims_at(self.slot)
     }
+
+    /// The object's raw Kratos aircraft attitude, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
+        self.store.kratos_aircraft_attitude_at(self.slot)
+    }
 }
 
 impl EntityStore {

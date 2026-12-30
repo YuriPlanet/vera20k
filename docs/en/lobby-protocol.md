@@ -340,6 +340,11 @@ Event kinds and payloads:
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
+Joining or creating a channel leaves the last one: `channel_left` and the `joined` or
+`created` after it arrive together, unless a full response leaves the second to the next.
+So a client takes a player who left a room back to the public lobby only once it has read
+all events it was sent and none of the player's joins or creates is unanswered.
+
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
 show it, in the player's local time, before each line of the chat lobby.
 
@@ -1262,7 +1267,8 @@ Quick Match to play them.`, at most once every 5 minutes from each network.
 The host's game then leaves and `create`s the two-player game `<host>'s_game` with
 `tournament:1` and the `ex_info` of a Create; the guest's stays in `Lob_40_0`, lists `kind=41`
 up to 30 times, 100 ms apart, for that name (without case) and joins it, which leaves
-`Lob_40_0`. For 2 minutes a room the paired host creates is that pairing's: only the paired
+`Lob_40_0`. The desktop launcher looks for up to 45 seconds.
+For 2 minutes a room the paired host creates is that pairing's: only the paired
 guest sees it listed or may join it (anyone else `room_full`), until the guest has joined.
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),

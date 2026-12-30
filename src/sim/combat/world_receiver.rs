@@ -1870,6 +1870,12 @@ fn commit_entity(
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
+        let foot_already_lost = rules.phobos()
+            && world
+                .substrate
+                .entities
+                .get(event.target_id)
+                .is_some_and(entity_phases::foot_already_lost);
         if health.entered_techno_death {
             let fatal_category = health.fatal_category;
             let c4_alarm_ran = {
@@ -1890,7 +1896,7 @@ fn commit_entity(
             if c4_alarm_ran {
                 world.apply_call_follow_ups(rules, run.effects());
             }
-            {
+            if !foot_already_lost {
                 let mut ctx = receiver_tail_stages::BunkerReleaseCtx {
                     object_placement_scope_depth: world.object_placement_scope_depth(),
                     substrate: &mut world.substrate,
@@ -1932,8 +1938,13 @@ fn commit_entity(
                 rules,
                 overlay_registry,
                 entry.building_contacts.as_deref(),
+                foot_already_lost,
             );
             under_attack_events.append(&mut nested.under_attack_events);
+            if foot_already_lost {
+                death.append(nested);
+                break 'receiver;
+            }
             let postlude_plan = {
                 let ctx = receiver_tail_stages::DeathPostludeCtx {
                     entities: &world.substrate.entities,
@@ -1957,6 +1968,9 @@ fn commit_entity(
                     .retain(|&dead_id| dead_id != event.target_id);
             }
             death.append(nested);
+        }
+        if foot_already_lost {
+            break 'receiver;
         }
         {
             let mut ctx = receiver_tail_stages::BuildingHitFeedbackCtx {

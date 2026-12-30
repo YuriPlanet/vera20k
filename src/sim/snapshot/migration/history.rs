@@ -1370,6 +1370,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xBCC8_2534],
         adds: &[Fields("PathBatch", &["trips", "standing"])],
     },
+    // No player in an older loadout phase has said that they still choose, so
+    // it waits for all of them until its countdown ends, as it did.
+    Writer {
+        layout: 0x9645_885F,
+        after: &[0x9AF0_7497],
+        adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

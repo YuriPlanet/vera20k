@@ -575,6 +575,70 @@ fn a_captured_center_counts_for_its_captor_only_at_its_next_edge() {
     assert!(tanks.iter().all(|&id| offline(&sim, id)));
 }
 
+/// Phobos closes a Building's owner change with `0x004549B0`: a captured
+/// center counts for a captor with power in the same call, and its offline
+/// ROBOs come back. gamemd waits for the center's next edge.
+#[test]
+fn a_captured_center_counts_for_its_captor_at_once_only_with_phobos_on() {
+    let Some(mut rules) = retail_rules() else {
+        return;
+    };
+    for (phobos, powered) in [(true, true), (true, false), (false, true)] {
+        let context = format!("Phobos {phobos}, captor with power {powered}");
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, grid) = arena(&rules);
+        let americans = sim.interner.get("Americans").unwrap();
+        let russians = sim.interner.get("Russians").unwrap();
+        spawn(&mut sim, &rules, "GAPOWR", "Americans", 3, 3);
+        let center = spawn(&mut sim, &rules, "GAROBO", "Americans", 8, 3);
+        let plant = spawn(&mut sim, &rules, "GAPOWR", "Russians", 3, 26);
+        let lost = spawn(&mut sim, &rules, "GAROBO", "Russians", 14, 26);
+        // It draws power, and keeps the captor in the game without the rest.
+        spawn(&mut sim, &rules, "GAPILE", "Russians", 24, 4);
+        let rival = spawn(&mut sim, &rules, "ROBO", "Russians", 22, 24);
+        let mut events = Vec::new();
+        assert!(
+            run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
+                has_powered_center(&sim.houses, americans)
+                    && has_powered_center(&sim.houses, russians)
+            }),
+            "{context}"
+        );
+        // The captor's own center goes, and its Robot Tank with it.
+        destroy(&mut sim, &rules, lost);
+        if !powered {
+            destroy(&mut sim, &rules, plant);
+        }
+        run_until(&mut sim, &rules, &grid, 60, &mut events, |_| false);
+        assert!(offline(&sim, rival), "{context}");
+
+        events.clear();
+        sim.change_owner_with_rules(center, russians, &rules, None, &mut FrameEffects::default());
+        events.extend(sim.sound_events.take_for_test());
+        let counted = phobos && powered;
+        assert!(!has_powered_center(&sim.houses, americans), "{context}");
+        assert_eq!(
+            has_powered_center(&sim.houses, russians),
+            counted,
+            "{context}"
+        );
+        assert_eq!(offline(&sim, rival), !counted, "{context}");
+        assert_eq!(
+            lines(&events, russians, EVA_ROBOT_TANKS_BACK_ONLINE),
+            usize::from(counted),
+            "{context}"
+        );
+        // It stays that way while nothing changes the captor's power.
+        run_until(&mut sim, &rules, &grid, 60, &mut events, |_| false);
+        assert_eq!(
+            has_powered_center(&sim.houses, russians),
+            counted,
+            "{context}"
+        );
+        assert_eq!(offline(&sim, rival), !counted, "{context}");
+    }
+}
+
 /// The Unit's cell arrival (`0x00739F21..0x00739F59`): a hovering ROBO
 /// whose house has no powered center goes offline at its first step, which
 /// Hover processes before it leaves its cell (`TryAdvancePathStep`'s

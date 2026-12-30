@@ -150,7 +150,7 @@ pub struct LanShellRuntime {
     /// VERA's Direct Connect box is up; its edit holds the target address.
     direct_connect: bool,
     /// Active `[NetTransport]` declaration for the current mod, if any.
-    transport_decl: Option<crate::assets::mod_definition::NetTransportDecl>,
+    transport_decl: Option<(crate::assets::mod_definition::NetTransportDecl, std::path::PathBuf)>,
     /// Whether the Direct Connect transport checkbox is currently checked.
     use_transport: bool,
     /// Off-thread OS name resolution for a confirmed Direct Connect address.
@@ -186,8 +186,35 @@ impl LanShellRuntime {
         self.direct_resolve.is_some()
     }
 
+    // On a network change the new sockets have no bridge. A pending
+    // virtual endpoint from the old worker must never become a LAN join.
+    fn forget_transport_join(&mut self) {
+        if !self.use_transport {
+            return;
+        }
+        if self.resolving() {
+            self.cancel_direct_resolve();
+        }
+        if self.pending_join.is_some() {
+            self.requests.retain(|request| !matches!(
+                request, LanServiceRequest::DirectJoin { .. } | LanServiceRequest::CancelJoin { .. }
+            ));
+            self.release_request();
+        }
+        self.use_transport = false;
+    }
+
+    fn paste_transport_choice(&mut self, text: &str) {
+        if let Some((decl, _)) = self.transport_decl.as_ref()
+            && let Some(prefix) = decl.address_prefix.as_deref()
+        {
+            self.use_transport = should_auto_select_transport(text, Some(prefix));
+        }
+    }
+
     /// Drop an in-flight resolution (Esc or timeout) and re-enable the lobby.
     fn cancel_direct_resolve(&mut self) {
+        self.use_transport = false;
         self.direct_resolve = None;
         self.direct_resolve_expires = None;
         self.lobby.set_enabled(true);
@@ -271,6 +298,7 @@ impl LanShellRuntime {
     }
 
     fn release_request(&mut self) {
+        self.use_transport = false;
         self.pending_join = None;
         self.lobby.selection_enabled = true;
         self.lobby.set_enabled(true);
@@ -459,6 +487,10 @@ pub fn open_lan_lobby(
     // every other player sees it.
     let name = multiplayer_shell_runtime.open_lan_name_box();
     let mut runtime = LanShellRuntime::new(&name);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        runtime.transport_decl = process_assets.net_transport_module();
+    }
     runtime
         .lobby
         .replace_players(vec![local_lobby_row(&local.name)]);
@@ -488,36 +520,6 @@ pub fn open_lan_lobby(
         strings,
         &mut sounds,
     );
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if let Some(service) = lan_service.as_mut() {
-        if let Some((decl, path)) = process_assets.net_transport_module() {
-            log::info!(
-                "NetTransport declared: '{}' ({})",
-                decl.name,
-                path.display()
-            );
-            if !service.has_net_transport() {
-                match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        if let Err(err) = service.attach_net_transport(decl.clone(), bytes) {
-                            log::warn!("NetTransport '{}' failed to load: {err}", decl.name);
-                            service.note_transport_load_error(decl, err);
-                        }
-                    }
-                    Err(err) => {
-                        let msg = format!("could not read {}: {err}", path.display());
-                        log::warn!("NetTransport '{}': {msg}", decl.name);
-                        service.note_transport_load_error(decl, msg);
-                    }
-                }
-            }
-            if let Some(runtime) = lan.as_mut() {
-                runtime.transport_decl = service.net_transport_decl().cloned();
-            }
-        } else {
-            log::debug!("No [NetTransport] declared on active mod");
-        }
-    }
     play_ui_sounds(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules()),
         process_assets.audio_catalog(),
@@ -566,12 +568,24 @@ pub fn open_lan_service(
     strings: &Strings,
     sounds: &mut UiSounds,
 ) {
+    if let Some(runtime) = targets.lan.as_deref_mut().and_then(Option::as_mut)
+        && !runtime.direct_connect
+    {
+        runtime.forget_transport_join();
+    }
     match crate::app::lan_service::open_service(
         lan_service,
         platform.network_build_version().to_owned(),
         platform.capture.running(),
     ) {
-        Ok(()) => {}
+        Ok(()) => {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if let Some(service) = lan_service.as_mut()
+                && let Some(runtime) = targets.lan.as_deref().and_then(Option::as_ref)
+            {
+                service.register_network_mod(runtime.transport_decl.clone());
+            }
+        }
         Err(crate::app::lan_service::LanOpenError::WaitingForOnlineDeparture) => {
             report_error(
                 renderer,
@@ -813,17 +827,16 @@ fn paste_direct_connect_address(
     };
     dialogs.set_text(MODAL, DIRECT_CONNECT_ADDRESS, &text);
     if let Some(runtime) = lan.as_mut()
-        && let Some(decl) = runtime.transport_decl.as_ref()
-        && should_auto_select_transport(&text, decl.address_prefix.as_deref())
+        && runtime.transport_decl.is_some()
     {
-        runtime.use_transport = true;
+        runtime.paste_transport_choice(&text);
         if let Some(root) = dialogs.root_in(MODAL) {
             page::set(
                 dialogs.gui_mut(),
                 root,
                 DIRECT_CONNECT_USE_TRANSPORT,
                 Prop::Checked,
-                Value::Bool(true),
+                Value::Bool(runtime.use_transport),
             );
         }
     }
@@ -1196,12 +1209,6 @@ pub fn dispatch(
             None
         }
         LanLobbyAction::Create { observe: _ } => {
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            if let Some(service) = lan_service.as_mut()
-                && let Err(err) = service.start_transport_host()
-            {
-                log::warn!("NetTransport host_start failed: {err}");
-            }
             let lan = targets.lan.as_deref_mut().expect("active BB slot");
             create(
                 renderer,
@@ -1267,7 +1274,8 @@ pub fn dispatch(
             let lan = targets.lan.as_deref_mut().expect("active BB slot");
             let runtime = lan.as_mut().expect("active BB");
             runtime.direct_connect = true;
-            let spec = direct_connect_spec(runtime.transport_decl.as_ref(), runtime.use_transport);
+            runtime.use_transport = false;
+            let spec = direct_connect_spec(runtime.transport_decl.as_ref().map(|(decl, _)| decl), false);
             push_box(
                 renderer,
                 screen,
@@ -1720,7 +1728,7 @@ pub fn close_direct_connect_box(
         screen,
         multiplayer_shell_runtime,
         lan,
-        &None,
+        &mut None,
         dialogs,
         shell_layout,
         session,
@@ -1735,7 +1743,7 @@ fn close_direct_connect_box_with_service(
     screen: &GameScreen,
     multiplayer_shell_runtime: &MultiplayerShellRuntime,
     lan: &mut Option<LanShellRuntime>,
-    lan_service: &Option<LanService>,
+    lan_service: &mut Option<LanService>,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
     session: &mut MatchSession,
@@ -1750,7 +1758,7 @@ fn close_direct_connect_box_with_service(
     } else {
         String::new()
     };
-    let use_transport = runtime.use_transport && runtime.transport_decl.is_some();
+    let use_transport = std::mem::take(&mut runtime.use_transport) && runtime.transport_decl.is_some();
     runtime.direct_connect = false;
     dialogs.pop();
     let observe = multiplayer_shell_runtime.lan_observer();
@@ -1771,8 +1779,8 @@ fn close_direct_connect_box_with_service(
     if use_transport {
         let trimmed = input.trim().to_owned();
         let Some(connect_rx) = lan_service
-            .as_ref()
-            .and_then(|s| s.connect_transport(trimmed).ok())
+            .as_mut()
+            .and_then(|s| s.connect_transport(trimmed))
         else {
             runtime.lobby.set_enabled(true);
             show_modal(
@@ -1797,6 +1805,9 @@ fn close_direct_connect_box_with_service(
             })
             .is_err()
         {
+            if let Some(service) = lan_service.as_mut() {
+                service.stop_network_mod();
+            }
             runtime.lobby.set_enabled(true);
             show_modal(
                 renderer,
@@ -1809,10 +1820,15 @@ fn close_direct_connect_box_with_service(
             );
             return;
         }
+        runtime.use_transport = true;
         runtime.direct_resolve = Some(rx);
         runtime.direct_resolve_expires = Some(Instant::now() + TRANSPORT_CONNECT_TIMEOUT);
         runtime.lobby.set_enabled(false);
         return;
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(service) = lan_service.as_mut() {
+        service.stop_network_mod();
     }
     let _ = (use_transport, lan_service);
     if std::thread::Builder::new()
@@ -1858,6 +1874,7 @@ fn apply_direct_target(
     match result {
         Ok(endpoint) => runtime.queue_direct_join(endpoint, observer),
         Err(key) => {
+            runtime.use_transport = false;
             runtime.lobby.set_enabled(true);
             show_modal(renderer, screen, observer, lan, dialogs, shell_layout, key);
         }
@@ -2514,6 +2531,10 @@ fn input_inner(
                 lan.as_mut()
                     .expect("active BB")
                     .cancel_direct_resolve();
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if let Some(service) = lan_service.as_mut() {
+                    service.stop_network_mod();
+                }
             }
             // The boxes take keys and typed text through their buttons/edits.
             Work::Press(code, text) if modal_or_creating(lan.as_ref()) => {
@@ -2649,13 +2670,6 @@ fn input_inner(
                     session,
                     confirmed,
                 );
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                if matches!(step, Some(LanLobbyStep::Create { .. }))
-                    && let Some(service) = lan_service.as_mut()
-                    && let Err(err) = service.start_transport_host()
-                {
-                    log::warn!("NetTransport host_start failed: {err}");
-                }
                 out.effects.extend(step.map(LanEffect::Step));
             }
             Work::CloseDirectConnect(confirmed) => close_direct_connect_box_with_service(
@@ -2675,15 +2689,21 @@ fn input_inner(
                     paste_direct_connect_address(cb, dialogs, lan);
                 }
             }
-            Work::DirectResolve(result) => apply_direct_target(
-                renderer,
-                &surface.screen,
-                multiplayer_shell_runtime.lan_observer(),
-                lan,
-                dialogs,
-                shell_layout,
-                result,
-            ),
+            Work::DirectResolve(result) => {
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if result.is_err() && let Some(service) = lan_service.as_mut() {
+                    service.stop_network_mod();
+                }
+                apply_direct_target(
+                    renderer,
+                    &surface.screen,
+                    multiplayer_shell_runtime.lan_observer(),
+                    lan,
+                    dialogs,
+                    shell_layout,
+                    result,
+                );
+            }
             Work::Acknowledge => acknowledge(lan, dialogs),
             Work::Games { row, double_click } => {
                 let observer = multiplayer_shell_runtime.lan_observer();
@@ -2899,6 +2919,41 @@ mod tests {
 mod direct_connect_tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+
+    #[test]
+    fn pasting_a_physical_address_replaces_a_previous_mod_choice() {
+        let mut runtime = LanShellRuntime::new("Guest");
+        let decl = crate::assets::mod_definition::NetTransportDecl {
+            module: "net.wasm".into(),
+            name: "Overlay".into(),
+            address_prefix: Some("ov".into()),
+        };
+        runtime.transport_decl = Some((decl, Default::default()));
+        runtime.paste_transport_choice("ovINVITE");
+        assert!(runtime.use_transport);
+        runtime.paste_transport_choice("192.168.1.42");
+        assert!(!runtime.use_transport);
+        runtime.transport_decl.as_mut().unwrap().0.address_prefix = None;
+        runtime.use_transport = true;
+        runtime.paste_transport_choice("custom");
+        assert!(runtime.use_transport);
+    }
+
+    #[test]
+    fn reopening_sockets_cancels_queued_and_resolving_mod_joins() {
+        let mut runtime = LanShellRuntime::new("Guest");
+        runtime.use_transport = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        runtime.direct_resolve = Some(rx);
+        runtime.forget_transport_join();
+        let peer = SocketAddr::from(([10, 200, 0, 1], 1234));
+        assert!(tx.send(Ok(peer)).is_err());
+        runtime.use_transport = true;
+        runtime.queue_direct_join(peer, false);
+        runtime.forget_transport_join();
+        assert!(runtime.pending_join.is_none() && runtime.lobby.enabled);
+        assert!(runtime.take_service_requests().iter().all(|r| matches!(r, LanServiceRequest::Refresh)));
+    }
 
     #[test]
     fn direct_connect_modal_blocks_the_touch_chat_enter_shortcut() {

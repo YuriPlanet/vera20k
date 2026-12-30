@@ -144,6 +144,12 @@ impl GameEntity {
             .as_ref()
             .is_some_and(|body| body.is_queued())
     }
+    /// Drop a queued body mode, so the current one plays on.
+    pub fn cancel_queued_building_body(&mut self) {
+        if let Some(body) = self.building.building_body.as_mut() {
+            body.cancel_queued();
+        }
+    }
     pub fn apply_queued_building_body(
         &mut self,
         stage: &mut StageClass,

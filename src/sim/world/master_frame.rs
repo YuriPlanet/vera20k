@@ -383,6 +383,9 @@ impl Simulation {
         let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.bind_deck_edge_rule(rules.phobos());
+        }
         self.apply_debug_tools(rules);
         self.apply_debug_tools_tick(rules);
         self.begin_dropship_phase();

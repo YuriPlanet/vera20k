@@ -114,7 +114,7 @@ Internet rooms require a WOL lobby advertising `campaign_rooms` and forwarding t
 
 A role can acquire tactical authority over other Houses. An author can add a read-only briefing and role overview to the in-game **Diplomacy** button. The **Role** column is for players. Connection-level watchers have no role and do not count against stage capacity. If the host has seated spectators in the regular lobby rows, clear those rows before starting the campaign. Use the lobby’s **Watch** action where it is available.
 
-An in-game cutscene can hold the match until the players reach the same point. At the result screen, **Retry** starts the stage from its entry record. **Other route** cycles through the available destinations. **Continue** votes for the displayed destination and carries the outgoing stage’s selected state. Every player in the result vote must choose the same action. Watchers can leave during the vote.
+An in-game cutscene can hold the match until the players reach the same point. Online, when a player loses the connection, the others wait about half a minute and then go on, and that player catches up once they are back. At the result screen, **Retry** starts the stage from its entry record. **Other route** cycles through the available destinations. **Continue** votes for the displayed destination and carries the outgoing stage’s selected state. Every player in the result vote must choose the same action; online, a player who has lost the connection is not waited for. Watchers can leave during the vote.
 
 ## Replay a played stage
 

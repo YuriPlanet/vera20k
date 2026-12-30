@@ -388,6 +388,37 @@ fn a_strafers_bomb_leaves_at_its_weapon_speed_toward_the_target() {
     );
 }
 
+/// A `ROT=0` bomb leaves at its aircraft's flying speed (`0x00415F4E`). With
+/// Phobos (`0x415F5C`) that includes the bonuses the aircraft flies with, here
+/// a speed crate's.
+#[test]
+fn a_level_bomb_leaves_at_the_paid_flying_speed_with_phobos() {
+    for (phobos, crate_factor, expected) in
+        [(false, 1.5, 20.0), (true, 1.0, 20.0), (true, 1.5, 30.0)]
+    {
+        let (mut sim, mut rules) = fixture(&serde_json::json!({
+            "burst": 1, "rot": 0, "inviso": false, "ammo": 1, "speed": 30
+        }));
+        rules.set_phobos_for_test(phobos);
+        let plane = sim.substrate.entities.get_mut(1).unwrap();
+        let locomotor = plane.locomotor.as_mut().unwrap();
+        // Speed=8 is 20 leptons a frame.
+        locomotor.set_current_fly_speed_for_test(crate::util::fixed_math::SimFixed::from_num(1));
+        assert!(plane.foot_speed.accept_speed_crate(
+            crate::util::native_x87::NativeF64Bits::from_bits(f64::to_bits(crate_factor))
+        ));
+        let [x, y, _] = first_bullet(&mut sim, &rules)
+            .velocity()
+            .native()
+            .map(|axis| f64::from_bits(axis.bits()));
+        let speed = x.hypot(y);
+        assert!(
+            (speed - expected).abs() < 0.5,
+            "Phobos={phobos} crate {crate_factor}: {speed} of {expected}"
+        );
+    }
+}
+
 /// `0x00415EEE..0x00415F05`: an aircraft carrying a passenger drops it
 /// (`Drop_Payload`) where it would fire, and its strike carries on as after
 /// a shot. VERA used to hold such an aircraft in state 4 with no shot.

@@ -23,6 +23,7 @@ use crate::util::voxel_pose::{
     crash_fly_locomotor_matrix as voxel_crash_locomotor_matrix, fly_aircraft_attitude_matrix,
     ground_locomotor_matrix, normal_fly_locomotor_matrix, voxel_body_facing, voxel_tilt_frame,
 };
+use crate::util::voxel_slope::SLOPE_ROWS;
 
 #[path = "vxl_native.rs"]
 mod native;
@@ -135,7 +136,7 @@ fn voxel_pitched_draw_rotation(
     pitch: i8,
 ) -> Mat4 {
     let slope = blend.map_or_else(
-        || compute_slope_rotation(if slope_type < 17 { slope_type } else { 0 }),
+        || compute_slope_rotation(slope_type),
         compute_slope_blend_rotation,
     );
     affine::matrix_product(
@@ -482,7 +483,7 @@ fn voxel_draw_rotation_for_state(slope_type: u8, blend: Option<VxlSlopeBlend>, s
             result
         });
     }
-    static ROTATIONS: std::sync::OnceLock<[[Mat4; 32]; 17]> = std::sync::OnceLock::new();
+    static ROTATIONS: std::sync::OnceLock<[[Mat4; 32]; SLOPE_ROWS]> = std::sync::OnceLock::new();
     let rotations = ROTATIONS.get_or_init(|| {
         std::array::from_fn(|slope| {
             std::array::from_fn(|facing| {
@@ -493,11 +494,9 @@ fn voxel_draw_rotation_for_state(slope_type: u8, blend: Option<VxlSlopeBlend>, s
             })
         })
     });
-    rotations[if slope_type < 17 {
-        usize::from(slope_type)
-    } else {
-        0
-    }][usize::from(step)]
+    rotations
+        .get(usize::from(slope_type))
+        .unwrap_or(&rotations[0])[usize::from(step)]
 }
 
 /// The double at `0x00B1D008`: model units per lepton
@@ -592,7 +591,7 @@ pub fn barrel_pivot_screen_offset(
         return (0.0, 0.0);
     }
     let slope = slope_blend.map_or_else(
-        || compute_slope_rotation(if slope_type < 17 { slope_type } else { 0 }),
+        || compute_slope_rotation(slope_type),
         compute_slope_blend_rotation,
     );
     let hull = affine::matrix_product(slope, voxel_body_facing(voxel_facing_step(body_facing)))

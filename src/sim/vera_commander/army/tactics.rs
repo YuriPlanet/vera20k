@@ -861,7 +861,7 @@ pub(super) enum Siege {
     Unscreened,
 }
 
-fn reaches_garrison(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
+pub(super) fn can_fire_now(sim: &Simulation, rules: &RuleSet, gun: u64, target: u64) -> bool {
     use crate::sim::combat::{
         self, TargetKind,
         line_of_fire::{CellBuildings, LineOfFireInputs},
@@ -943,7 +943,7 @@ pub(super) fn focus_siege_standoff(
                 }
                 let effective = profile.rate_vs(their) > 0;
                 let task = if occupied {
-                    if !effective || !reaches_garrison(sim, rules, unit.id, enemy.id) {
+                    if !effective || !can_fire_now(sim, rules, unit.id, enemy.id) {
                         // Outside maximum range the battery is still approaching.
                         blocked |= distance <= profile.siege_range.saturating_pow(2);
                         return None;

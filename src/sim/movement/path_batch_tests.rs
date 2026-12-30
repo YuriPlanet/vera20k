@@ -1315,6 +1315,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
     );
     let answer = |sim: &Simulation, id: u64, request| {
         let active_tube = sim.substrate.entities.active_tube(id);
+        let falling = sim.substrate.entities.is_falling_down(id);
         deferred_path_request(
             sim.path_batch.as_ref(),
             sim.map.resolved_terrain.as_ref(),
@@ -1322,6 +1323,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
             sim.substrate.entities.get(id).unwrap(),
             active_tube,
             None,
+            falling,
             request,
             false,
         )
@@ -1346,6 +1348,7 @@ fn a_deferral_answer_is_the_request_the_registration_pushes() {
         sim.substrate.entities.get(infantry).unwrap(),
         infantry_active_tube,
         sim.substrate.entities.slot_of(infantry),
+        sim.substrate.entities.is_falling_down(infantry),
         CODE2,
         true,
     );

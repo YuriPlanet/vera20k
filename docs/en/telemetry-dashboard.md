@@ -91,6 +91,13 @@ offline benchmark records statistics for its tick budget without
 determining a winner. Choose a fresh report directory for each run.
 Existing report files are never overwritten.
 
+For a watched skirmish, pass `--ticks 6000 --keep-vrep match.vrep` alongside
+the report options to save a seekable replay of that same run. Choose a new
+file. Timings include recording. Run `--verify-replay-seeks match.vrep`
+separately to check seeking and playback. For recording alone, pass
+`--ticks 6000 --record-skirmish-replay match.vrep --live-vrep` and optionally
+`--verify-recording`. Use the JSON format for checkpoints.
+
 The recorder observes the simulation without changing commands, timers or
 random draws. To compare two AI profiles, save this example as `experiment.json`
 beside the candidate's tuning file.

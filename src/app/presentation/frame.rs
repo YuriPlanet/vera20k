@@ -856,10 +856,25 @@ impl ObjectRecord {
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.options.high_terrain_lift,
-            at.rules.kratos(),
+            if at.rules.kratos() {
+                at.sim.entities().kratos_aircraft_pitch(entity.stable_id())
+            } else {
+                0.0
+            },
             at.sim.entities().voxel_recoil(entity.stable_id()),
             at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
+        if at.rules.phobos()
+            && entity.is_voxel()
+            && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                at.cells.as_ref(),
+                primary_facing,
+                at.binary_frame,
+            )
+        {
+            pose.stand_jumpjet(stance);
+        }
         let answers = Answers::of(
             entity,
             status,
@@ -900,7 +915,7 @@ impl ObjectRecord {
                 )
             });
         if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
-            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty, at.rules);
         }
         let mut seen = Seen::of(entity, at, object);
         let details =

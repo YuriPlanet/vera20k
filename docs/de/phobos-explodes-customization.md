@@ -56,6 +56,10 @@ stürzendes Flugzeug nutzt also `SplashList=` des Gefechtskopfs, und Splitter
 starten von dort. Das Original bewegt das Geschoss der Todeswaffe nie vom
 Kartenursprung weg und liest dort Gelände und Startpunkt der Splitter.
 
+Ein zerstörtes Gebäude mit `TargetCoordOffset=` (in den Originalregeln die drei
+Werften) explodiert an diesem Punkt, an dem auch Schüsse es treffen, statt in
+seiner Mitte. Schiffe dort nehmen den Schaden.
+
 ## Native Stellen
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` bei `0x702603`
@@ -72,6 +76,11 @@ Die Typwerte sind `TechnoTypeExt::Explodes_KillPassengers` und
 Werte sind `RulesExt::Explodes_KillPassengers` und
 `RulesExt::Explodes_DuringBuildup`, gelesen in `src/Ext/Rules/Body.cpp` und in
 `src/Ext/Rules/Body.h` mit true initialisiert.
+
+Mit aktivem Phobos wird eine bereits verlorene Einheit beim Fallen oder Sinken
+nicht noch einmal zerstört (`0x005F53AA`, `0x004D7431`). Im Original löst jeder
+weitere Treffer auf ein fallendes Wrack oder ein sinkendes Schiff den Tod erneut
+aus, mit Explosion, Trümmern, Klängen und Todeswaffe.
 
 ## Zuständigkeit in VERA20K
 

@@ -120,6 +120,10 @@ impl BuildingBody {
     pub const fn is_queued(&self) -> bool {
         self.queued != -1
     }
+    /// Drop a queued mode, so the current one plays on.
+    pub fn cancel_queued(&mut self) {
+        self.queued = -1;
+    }
     fn control(&self) -> [i32; 3] {
         if self.state == 0 {
             self.construction_control

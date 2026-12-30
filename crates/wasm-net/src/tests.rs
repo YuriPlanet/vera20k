@@ -205,6 +205,8 @@ fn synthetic_transport_publishes_share_address_and_echoes_datagrams() {
     assert_eq!(echoed.payload, b"hello-overlay");
 
     handle.stop();
+    assert_eq!(handle.share_address(), None);
+    assert_eq!(handle.status(), NetTransportStatus::Idle);
 }
 
 #[test]
@@ -245,26 +247,130 @@ fn loopback_tcp_connect_is_denied_with_eacces() {
 }
 
 #[test]
+fn leaving_the_lobby_does_not_wait_for_a_blocked_worker() {
+    // Model a worker still inside a system call. Release it only after
+    // the game thread has been free to move on from the lobby.
+    let (released, wait) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let (control_tx, controls) = mpsc::sync_channel(1);
+    let (outbound_tx, _outbound) = mpsc::sync_channel(1);
+    let (_inbound, inbound_rx) = mpsc::sync_channel(1);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&interrupted);
+    let worker = thread::spawn(move || {
+        let released_by_caller = wait.recv_timeout(Duration::from_secs(2)).is_ok();
+        let _ = finished.send(released_by_caller);
+    });
+    let handle = NetTransportHandle {
+        control_tx,
+        io: Arc::new(NetTransportIo {
+            outbound_tx: Mutex::new(outbound_tx),
+            inbound_rx: Mutex::new(inbound_rx),
+        }),
+        status: Arc::new(Mutex::new(NetTransportStatus::Bootstrapping)),
+        stop_flag: Arc::clone(&stopped),
+        interrupt: Arc::new(move || signal.store(true, Ordering::Release)),
+        worker: Some(worker),
+    };
+    drop(handle);
+    let _ = released.send(());
+    assert!(stopped.load(Ordering::Acquire));
+    assert!(interrupted.load(Ordering::Acquire));
+    assert!(matches!(controls.try_recv(), Ok(ControlCmd::Stop)));
+    assert!(
+        done.recv_timeout(Duration::from_secs(2)).unwrap(),
+        "the lobby waited for the worker"
+    );
+}
+
+#[test]
+fn a_transport_exit_retires_the_invitation() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+            (import "vera:net@1.0" "net_set_share_address" (func $publish (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "invite")
+            (func (export "vera_net_host_start") (param i32 i32) (result i32)
+                (drop (call $publish (i32.const 0) (i32.const 6)))
+                (call $exit (i32.const 0))
+                (i32.const 0))
+        )"#,
+    )
+    .unwrap();
+    let mut handle = NetTransportHandle::spawn(wasm, NetPolicy::default()).unwrap();
+    handle.start_host(1234, 1236).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !matches!(handle.status(), NetTransportStatus::Error(_)) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(handle.status(), NetTransportStatus::Error(_)));
+    assert_eq!(handle.share_address(), None);
+    handle.stop();
+}
+
+#[test]
+fn exiting_during_address_cleanup_invalidates_a_connect_reply() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+            (memory (export "memory") 1)
+            (func (export "vera_net_alloc") (param i32) (result i32) (i32.const 32))
+            (func (export "vera_net_connect") (param i32 i32) (result i32) (i32.const 0x0ac80001))
+            (func (export "vera_net_free") (param i32 i32) (call $exit (i32.const 0)))
+        )"#,
+    )
+    .unwrap();
+    let mut handle = NetTransportHandle::spawn(wasm, NetPolicy::default()).unwrap();
+    let reply = handle.connect("invite".into()).unwrap();
+    assert!(reply.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+    assert!(matches!(handle.status(), NetTransportStatus::Error(_)));
+    handle.stop();
+}
+
+#[test]
+fn the_memory_budget_covers_the_whole_module() {
+    let wasm = wat::parse_str(
+        r#"(module
+            (memory (export "memory") 1)
+            (memory 1)
+            (func (export "vera_net_poll") (param i64) (result i32) (i32.const 0))
+        )"#,
+    )
+    .unwrap();
+    let policy = NetPolicy {
+        max_linear_memory_bytes: 65536,
+        ..NetPolicy::default()
+    };
+    let mut handle = NetTransportHandle::spawn(wasm, policy).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !matches!(handle.status(), NetTransportStatus::Error(_)) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(handle.status(), NetTransportStatus::Error(_)));
+    handle.stop();
+}
+
+#[test]
+#[ignore = "requires a trusted local network mod and a live network connection"]
 fn loads_tailcat_wasip1_spike_when_present() {
     let spike = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../Mods/tailcat/src/build/net.wasm");
-    let Ok(bytes) = std::fs::read(&spike) else {
-        return;
-    };
+    let bytes = std::fs::read(spike).expect("missing test module");
     let mut handle = NetTransportHandle::spawn(bytes, NetPolicy::default())
-        .expect("tailcat net.wasm should validate and instantiate");
+        .expect("network module should validate");
     handle.start_host(1234, 1236).unwrap();
-    for _ in 0..100 {
-        if !matches!(handle.status(), NetTransportStatus::Idle) {
-            break;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        match handle.status() {
+            NetTransportStatus::Ready { share_address } if !share_address.is_empty() => break,
+            NetTransportStatus::Error(_) => panic!("transport failed to start"),
+            _ => {}
         }
+        assert!(Instant::now() < deadline, "transport never published an invitation");
         thread::sleep(Duration::from_millis(10));
     }
-    let st = handle.status();
-    assert!(
-        !matches!(st, NetTransportStatus::Error(ref e) if e.contains("instantiate failed")),
-        "unexpected instantiation failure: {st:?}"
-    );
     handle.stop();
 }
 
