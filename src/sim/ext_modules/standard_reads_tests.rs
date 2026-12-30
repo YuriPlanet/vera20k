@@ -11653,3 +11653,158 @@ Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
         }
     }
 }
+
+#[test]
+fn standard_seat_disguise_relation_is_worn_house_and_invalid_house_fails_closed() {
+    let mut scene = arena(BotSeatPolicy::StandardPlayer);
+    let hidden = scene.hidden_enemy;
+    let visible = scene.visible_enemy;
+    let own = scene.own;
+    let relation = property_id("Relation").expect("Relation");
+    let owner_prop = property_id("Owner").expect("Owner");
+    let visible_prop = property_id("Visible").expect("Visible");
+    let russian = scene.sim.interner().get("Russians").expect("Russians");
+    let american = scene.sim.interner().get("Americans").expect("Americans");
+    let russian_index = scene.sim.houses().index_of(russian).expect("Russian index");
+    let american_index = scene.sim.houses().index_of(american).expect("American index");
+    let mtnk = scene.sim.interner().get("MTNK").expect("MTNK");
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(view.get(visible as i64, relation).unwrap(), (2, Status::Ok));
+        assert_eq!(
+            view.get(visible as i64, owner_prop).unwrap(),
+            (house_ref(american_index), Status::Ok)
+        );
+        assert_eq!(view.get(hidden as i64, relation).unwrap(), (0, Status::Gone));
+    }
+    // Make the visible American tank wear the Russian (viewer's) house.
+    scene
+        .sim
+        .entities_mut_for_test()
+        .get_mut(visible)
+        .expect("visible enemy")
+        .existing_disguise_for_test()
+        .acquire(1, Some(mtnk), Some(russian));
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(
+            view.get(visible as i64, relation).unwrap(),
+            (0, Status::Ok),
+            "worn house is the viewer, not the real American owner"
+        );
+        assert_eq!(
+            view.get(visible as i64, owner_prop).unwrap(),
+            (house_ref(russian_index), Status::Ok)
+        );
+        assert_eq!(view.get(visible as i64, visible_prop).unwrap(), (1, Status::Ok));
+        let mut enemy_query = object_query();
+        enemy_query.clauses.push(Clause {
+            subject: ClauseSubject::Property(relation),
+            op: Op::Eq,
+            value: 2,
+        });
+        let (page, status) = view.find(&enemy_query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(
+            page.found.is_empty(),
+            "disguised object is not listed as an enemy"
+        );
+        let (entity, hot) = scene
+            .sim
+            .entities()
+            .get_with_status(visible)
+            .expect("visible enemy");
+        let real_owner = entity.owner();
+        assert_eq!(real_owner, american);
+        let registered = scene.sim.houses().order().len();
+        for house in [registered, usize::MAX] {
+            let broken = Sight::Disguised {
+                worn: Some(0),
+                house,
+            };
+            assert_eq!(broken.disguised_house(&scene.sim), None, "no house at {house}");
+            assert_eq!(
+                broken.normalized(&scene.sim),
+                Sight::Unseen,
+                "invalid disguise house {house} is unseen"
+            );
+            assert_eq!(view.sight_owner(entity, broken), None);
+            assert_ne!(
+                view.sight_owner(entity, broken),
+                Some(real_owner),
+                "invalid disguise house {house} must not fall back to the real owner"
+            );
+        }
+        let valid = view.sight(entity, hot);
+        assert!(matches!(valid, Sight::Disguised { .. }));
+        assert_eq!(view.sight_owner(entity, valid), Some(russian));
+        assert_eq!(view.sight_owner(entity, Sight::Unseen), None);
+    }
+    // Clearing the disguise restores the real owner; relation then tracks
+    // alliance graph and ownership changes.
+    assert!(scene.sim.clear_disguise(visible));
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(
+            view.get(visible as i64, owner_prop).unwrap(),
+            (house_ref(american_index), Status::Ok)
+        );
+        assert_eq!(view.get(visible as i64, relation).unwrap(), (2, Status::Ok));
+    }
+    scene
+        .sim
+        .house_alliances_mut_for_test()
+        .entry("RUSSIANS".into())
+        .or_default()
+        .insert("AMERICANS".into());
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(view.get(visible as i64, relation).unwrap(), (1, Status::Ok));
+    }
+    scene
+        .sim
+        .house_alliances_mut_for_test()
+        .get_mut("RUSSIANS")
+        .expect("Russians")
+        .remove("AMERICANS");
+    scene.sim.change_owner(visible, russian);
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(view.get(visible as i64, relation).unwrap(), (0, Status::Ok));
+        assert_eq!(
+            view.get(visible as i64, owner_prop).unwrap(),
+            (house_ref(russian_index), Status::Ok)
+        );
+    }
+    scene.sim.change_owner(visible, american);
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(view.get(visible as i64, relation).unwrap(), (2, Status::Ok));
+    }
+    // Own in-limbo keeps identity with native Visible=0 and is excluded
+    // from Visible=1 queries.
+    scene
+        .sim
+        .entities_mut_for_test()
+        .status_mut_for_test(own)
+        .expect("own status")
+        .lifecycle_mut_for_test()
+        .set_in_limbo_for_test(true);
+    {
+        let view = StandardSeatView::new(&scene.sim, &scene.rules, 0).expect("seat view");
+        assert_eq!(view.get(own as i64, visible_prop).unwrap(), (0, Status::Ok));
+        assert_eq!(view.get(own as i64, relation).unwrap(), (0, Status::Ok));
+        let mut visible_query = object_query();
+        visible_query.clauses.push(Clause {
+            subject: ClauseSubject::Property(visible_prop),
+            op: Op::Eq,
+            value: 1,
+        });
+        let (page, status) = view.find(&visible_query, 64).unwrap();
+        assert_eq!(status, Status::Ok);
+        assert!(
+            !page.found.iter().any(|&(_, reference)| reference == own as i64),
+            "own limbo object is Visible=0"
+        );
+    }
+}

@@ -46,6 +46,27 @@ enum Sight {
     AsItself,
     Disguised { worn: Option<u32>, house: usize },
 }
+
+impl Sight {
+    /// The house a disguise is reported as, if its index still names a
+    /// registered house. A broken disguise index is never the real owner.
+    fn disguised_house(self, sim: &Simulation) -> Option<InternedId> {
+        match self {
+            Sight::Disguised { house, .. } => sim.houses().order().get(house).copied(),
+            _ => None,
+        }
+    }
+
+    /// This sight with an invalid disguise house reduced to `Unseen`, so
+    /// every read and listing fails closed instead of falling back to the
+    /// real owner.
+    fn normalized(self, sim: &Simulation) -> Self {
+        match self {
+            Sight::Disguised { .. } if self.disguised_house(sim).is_none() => Sight::Unseen,
+            other => other,
+        }
+    }
+}
 /// Public incoming-shot projection row for one own target. Mirrors native
 /// `IncomingShot` fields after this seat's public projectile/source/impact gate.
 #[derive(Clone, Copy)]
@@ -316,7 +337,20 @@ impl<'a> StandardSeatView<'a> {
         // still bypass fog and disguise, but never the liveness gate; own
         // in-limbo objects stay readable (OnMap distinguishes them).
         status.is_object_alive()
-            && (self.house() == entity.owner() || self.sight(entity, status) != Sight::Unseen)
+            && (self.house() == entity.owner()
+                || self.sight(entity, status).normalized(self.sim) != Sight::Unseen)
+    }
+
+    /// The owner this seat's sight reports for `entity`: the real owner
+    /// undisguised, the registered worn house for a disguise, and `None`
+    /// for an unseen object or a disguise whose house index is invalid.
+    /// Never the real owner of a broken disguise.
+    fn sight_owner(&self, entity: &GameEntity, seen: Sight) -> Option<InternedId> {
+        match seen.normalized(self.sim) {
+            Sight::AsItself => Some(entity.owner()),
+            Sight::Disguised { .. } => seen.disguised_house(self.sim),
+            Sight::Unseen => None,
+        }
     }
 
     fn projectile_exists(&self, projectile: &Projectile) -> bool {
@@ -703,7 +737,8 @@ impl<'a> StandardSeatView<'a> {
             }
         } else {
             self.sight(entity, status)
-        };
+        }
+        .normalized(self.sim);
         if seen == Sight::Unseen {
             return Ok((0, Status::Gone));
         }
@@ -1247,16 +1282,8 @@ impl<'a> StandardSeatView<'a> {
         // For a disguised object that is the disguise's house, so the answer
         // cannot reveal the actual owner behind it.
         if name == "Relation" {
-            let owner = match seen {
-                Sight::AsItself => entity.owner(),
-                Sight::Disguised { house, .. } => self
-                    .sim
-                    .houses()
-                    .order()
-                    .get(house)
-                    .copied()
-                    .unwrap_or_else(|| entity.owner()),
-                Sight::Unseen => return Ok((0, Status::Gone)),
+            let Some(owner) = self.sight_owner(entity, seen) else {
+                return Ok((0, Status::Gone));
             };
             return Ok(self.reader().relation(owner, at));
         }
@@ -1271,12 +1298,11 @@ impl<'a> StandardSeatView<'a> {
         let reader = self.reader();
         if name == "NearbyEnemyCount" {
             let count = reader.nearby_enemy_count(entity, |other, other_status| {
-                match self.sight(other, other_status) {
+                let seen = self.sight(other, other_status).normalized(self.sim);
+                match seen {
                     Sight::Unseen => None,
                     Sight::AsItself => Some(other.owner()),
-                    Sight::Disguised { house, .. } => {
-                        self.sim.houses().order().get(house).copied()
-                    }
+                    Sight::Disguised { .. } => seen.disguised_house(self.sim),
                 }
             });
             return Ok((count, Status::Ok));
