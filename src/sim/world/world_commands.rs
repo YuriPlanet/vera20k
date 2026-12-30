@@ -2458,10 +2458,12 @@ impl Simulation {
                 // survives losing one of them. VERA's Computer Takeover: so
                 // does one whose teammate still plays, with the computer.
                 if !house_keeps_other_sender(&self.session, &self.houses, owner, source) {
-                    self.houses
-                        .get_mut(&owner)
-                        .expect("sender's House")
-                        .mark_left_game();
+                    if self.session.computer_takeover() {
+                        self.houses
+                            .get_mut(&owner)
+                            .expect("sender's House")
+                            .mark_left_game();
+                    }
                     if !self.computer_takes_over_from_leaver(owner, rules, frame_effects) {
                         flag_house_to_die(&mut self.houses, self.session.binary_frame(), owner);
                     }

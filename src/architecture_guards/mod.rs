@@ -733,6 +733,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // Cheat input reads the local player only in offline skirmish.
                 ("sim/skirmish_cheats.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 2),
+                // A base its player takes back answers to their keys on their
+                // machine alone: `player_control`, outside the shared hash.
+                ("sim/stand_in.rs", 1),
                 // Ares IsTimerVisible (10032E80): whether the local player
                 // sees a Super's timer line; only the timer drawing asks.
                 ("sim/superweapon/ares_presentation.rs", 1),
@@ -816,6 +819,10 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/score.rs", 1),
                 // The same offline command refuses a local observer.
                 ("sim/skirmish_cheats.rs", 1),
+                // An observer has no base to hand over and is nobody's
+                // teammate; each peer holds the same observer list from the
+                // room.
+                ("sim/stand_in.rs", 3),
                 // IsTimerVisible's observer case, as for `current_house`.
                 ("sim/superweapon/ares_presentation.rs", 1),
                 ("sim/superweapon/mod.rs", 1),
@@ -832,6 +839,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // eligible as network timing publisher after frame-1 defeat;
                 // every peer shares the same observer list from room launch.
                 ("sim/world/network_commands.rs", 1),
+                // An observer who leaves has no base to lose, by that same
+                // list.
+                ("sim/world/world_commands.rs", 1),
             ],
         ),
         (

@@ -204,12 +204,8 @@ fn the_page_lists_who_can_play_the_players_own_base() {
 
     for (row, level) in LEVELS.into_iter().enumerate() {
         let level = level.seat_code() as u8;
-        let record = sim
-            .encode_hand_over_record(player, 2, HouseController::Computer { level })
-            .unwrap();
-        let tick = sim.session().tick() + 1;
-        let order = crate::sim::command::CommandEnvelope::synchronized(record, tick);
-        sim.advance_tick(&[order], Some(&rules), None, None, 33);
+        let computer = HouseController::Computer { level };
+        assert!(sim.hand_house_over_for_test(player, computer, &rules));
         assert_eq!(played_by(&sim, None).unwrap().selected, row + 1);
         assert_eq!(played_by(&sim, Some(0)).unwrap().selected, 0);
     }

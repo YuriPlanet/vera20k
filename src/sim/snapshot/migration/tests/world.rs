@@ -487,7 +487,9 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH).
+        // three empty vectors (IsSecondary, base/elite Burst.FLH). Its one
+        // House has no computer in a player's place, and Computer Takeover is
+        // off.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -504,6 +506,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + NONE_OPTION.len()
+                + 1
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
@@ -1333,7 +1337,8 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
     // before the policy; the House's limbo counters and the MultipleFactory
     // slot counters follow in its tracking, then the plants its base
     // restricts, its two 32-byte stores, VERA's 16-byte AI building tail and
-    // its length byte, and the two Phobos force fields.
+    // its length byte, the two Phobos force fields, and the player a computer
+    // stands in for.
     let widths: Vec<(usize, usize)> = added
         .iter()
         .map(|&(offset, fill)| (offset, fill.len()))
@@ -1351,10 +1356,11 @@ fn retired_driver_saves_resume_with_ordinary_computer_control() {
         (_, 1),
         (_, 1),
         (_, 1),
+        (_, 1),
     ] = widths.as_slice()
     else {
         panic!(
-            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail and the two Phobos force fields: {widths:?}"
+            "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters, MultipleFactory slot counters, restricted plants, two stores, the AI building tail, the two Phobos force fields and its stand-in: {widths:?}"
         );
     };
     // The preceding byte was the external controller's ownership flag.

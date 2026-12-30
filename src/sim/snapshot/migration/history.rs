@@ -1377,6 +1377,18 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
     },
+    // VERA's Computer Takeover: whether a match has it, who a computer stands
+    // in for, and the order that hands a House over. An older save has it off,
+    // and nobody stands in.
+    Writer {
+        layout: 0xF34A_8C29,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("HouseState", &["stand_in"]),
+            Fields("GameOptions", &["computer_takeover"]),
+            Variant("Command", "HandOver"),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
