@@ -218,9 +218,6 @@ fn scene(input: &Value) -> Scene {
             .entities_mut_for_test()
             .get_mut_with_status_for_test(transport)
             .unwrap();
-        if input["dropped"] == true {
-            unit.begin_bomb_fall();
-        }
         // make_fixture supplies the transport's full Object+9C XYZ after
         // construction; the held constructor itself leaves Location zero.
         unit.position.put_location(DriveCoord {
@@ -242,6 +239,9 @@ fn scene(input: &Value) -> Scene {
         *sim.entities_mut_for_test()
             .body_facing_mut_for_test(transport)
             .unwrap() = body;
+    }
+    if input["dropped"] == true {
+        sim.entities_mut_for_test().begin_bomb_fall(transport);
     }
     let attacker = sim
         .spawn_object("APC", "Foreign", 28, 28, 0, &rules)

@@ -432,12 +432,8 @@ impl Simulation {
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         // A quiet unit is not falling (`world::quiet_units`).
-        let falling = !self.quiet(stable_id)
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.is_falling_down());
+        let falling =
+            !self.quiet(stable_id) && self.substrate.entities.is_falling_down(stable_id);
         if falling {
             return Ok(LocomotorProcess::default());
         }
@@ -1568,11 +1564,13 @@ fn foot_edge_sounds(
     // its type's VoiceFalling at its Location, before the sinking/crash
     // edges and looping-sound position update (PlayAt7509E0, ungated).
     // A quiet unit has no fall edge.
+    // Peek through the already-resolved slot: `observe_falling_edge_at_slot`
+    // wakes only when an edge is pending, then the voice facts read
+    // without a hand-out.
     if !quiet
-        && let Some((entity, status)) = substrate
-            .entities
-            .get_mut_if_with_status(stable_id, |entity, _| entity.falling_edge_pending())
-        && entity.observe_falling_edge()
+        && let Some((slot, _)) = substrate.entities.get_in_hot_slot(stable_id)
+        && substrate.entities.observe_falling_edge_at_slot(slot, stable_id)
+        && let Some(entity) = substrate.entities.get_slot(slot)
         && let Some(voice) = interner
             .object_type(entity.type_ref(), rules)
             .and_then(|object| object.voice_falling.as_deref())
@@ -1580,7 +1578,7 @@ fn foot_edge_sounds(
         let event = super::SimSoundEvent::voc_at_location(
             rules.sound_name(voice),
             entity,
-            status.on_bridge(),
+            substrate.entities.status_at(slot).on_bridge(),
             terrain,
         );
         sounds.emit(event);
@@ -2678,6 +2676,7 @@ fn visit_live_object(
                             entity,
                             sim.substrate.entities.mission_at(slot),
                             sim.substrate.miners.get(stable_id).is_some(),
+                            sim.substrate.entities.is_falling_down_at(slot),
                         )
                     });
             #[cfg(not(feature = "debug-tools"))]
@@ -2779,10 +2778,11 @@ fn visit_live_object(
     #[cfg(feature = "debug-tools")]
     {
         let has_miner = sim.substrate.miners.get(stable_id).is_some();
-        if let Some(before) = debug_before
-            && let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(stable_id)
-        {
-            before.record(entity, *mission, sim.session.binary_frame(), has_miner);
+        if let Some(before) = debug_before {
+            let falling = sim.substrate.entities.is_falling_down(stable_id);
+            if let Some((entity, mission)) = sim.substrate.entities.get_mut_with_mission(stable_id) {
+                before.record(entity, *mission, sim.session.binary_frame(), has_miner, falling);
+            }
         }
     }
     #[cfg(not(feature = "debug-tools"))]

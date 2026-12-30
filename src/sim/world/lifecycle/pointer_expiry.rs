@@ -68,12 +68,20 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parachute_animation: Option<u64>,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            parachute_animation,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -83,9 +91,15 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parachute_animation: Option<u64>,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        listener.held_anims().try_for_each(&mut name)?;
+        if let Some(anim) = parachute_animation {
+            name(anim)?;
+        }
+        listener
+            .held_anims_except_parachute()
+            .try_for_each(&mut name)?;
         for target in [
             attack_target.target(),
             listener.seldom.suspended_attack_target.target(),
@@ -193,10 +207,17 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parachute_animation: Option<u64>,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                parachute_animation,
+                |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
                 } else {
@@ -588,17 +609,10 @@ impl Simulation {
         effects: &mut FrameEffects<'_>,
     ) {
         // ObjectClass::PointerExpired5F5268 clears +88 regardless of control.
-        if self
-            .substrate
-            .entities
-            .get(listener_id)
-            .is_some_and(|listener| listener.parachute_animation() == Some(expired_id))
-        {
+        if self.substrate.entities.parachute_animation(listener_id) == Some(expired_id) {
             self.substrate
                 .entities
-                .get_mut(listener_id)
-                .unwrap()
-                .parachute_animation_expired(expired_id);
+                .parachute_animation_expired(listener_id, expired_id);
         }
         let Some((listener, listener_hot)) = self.substrate.entities.get_with_hot(listener_id) else {
             return;
@@ -1325,14 +1339,13 @@ pub(crate) fn notify_anim_pointer_expired(
     // (`AlphaShapeClass_CTOR_Anims`); it touches no other listener's state.
     alpha_shapes.anim_pointer_expired(expired_id);
     // VERA-only: each callback below clears only its own entity's fields
-    // that name the Anim (`GameEntity::held_anims`) and draws nothing, so
+    // that name the Anim (held Anims: the fall column's parachute
+    // identity plus the entity's other held Anims) and draws nothing, so
     // visiting just the entities the anim-holder index finds, ascending,
     // changes exactly what visiting every entity would.
     let holders = substrate.entities.take_anim_holders(expired_id);
     for owner in holders {
         if let Some(entity) = substrate.entities.get_mut(owner) {
-            // Techno's Anim callback710455 reaches Object5F6DA0.
-            entity.parachute_animation_expired(expired_id);
             entity.emp_anim_pointer_expired(expired_id);
             // Ares 10058770: only Ares code attaches an effect's Anim, so
             // only a holder of this one writes its Ares part.
@@ -1343,6 +1356,10 @@ pub(crate) fn notify_anim_pointer_expired(
                 entity.attached_effect_anim_expired(expired_id);
             }
         }
+        // Techno's Anim callback710455 reaches Object5F6DA0.
+        substrate
+            .entities
+            .parachute_animation_expired(owner, expired_id);
         substrate.parasite_anim_pointer_expired(owner, expired_id);
     }
     let acting = expiry_listeners.projectiles_reached_by(&mut *projectiles, expired_id);
@@ -1763,6 +1780,7 @@ impl Simulation {
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,
+                                self.substrate.entities.parachute_animation_at(slot),
                             );
                             true
                         })

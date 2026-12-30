@@ -60,18 +60,20 @@ mod tests {
             sim.interner = crate::sim::intern::test_interner();
             let mut entity = GameEntity::test_default(1, "E1", "Americans", 10, 10);
             let z = int(input, "z", 416);
-            entity.set_fall_rate_for_test(int(input, "rate", 0));
-            if input["parachuted"].as_i64() == Some(1) {
-                entity.begin_parachute_fall(z);
-                entity.set_attached_anim_flag(true);
-            } else {
+            if input["parachuted"].as_i64() != Some(1) {
                 entity.position.set_exact_z_leptons_for_test(Some(z));
-                entity.begin_bomb_fall();
-            }
-            if int(input, "falling", 1) == 0 {
-                entity.finish_fall();
             }
             sim.substrate.entities.insert(entity);
+            sim.substrate.entities.set_fall_rate_for_test(1, int(input, "rate", 0));
+            if input["parachuted"].as_i64() == Some(1) {
+                sim.substrate.entities.begin_parachute_fall(1, z);
+                sim.substrate.entities.set_attached_anim_flag(1, true);
+            } else {
+                sim.substrate.entities.begin_bomb_fall(1);
+            }
+            if int(input, "falling", 1) == 0 {
+                sim.substrate.entities.finish_fall(1);
+            }
             sim.substrate
                 .entities
                 .health_mut_for_test(1)
@@ -91,7 +93,7 @@ mod tests {
                 .get(1)
                 .expect("fall control retained");
             assert_eq!(
-                entity.fall_rate(),
+                sim.substrate.entities.fall_rate(1),
                 int(&row, "rate", 0),
                 "{}",
                 input["name"]
@@ -103,7 +105,7 @@ mod tests {
                 input["name"]
             );
             assert_eq!(
-                entity.is_falling_down(),
+                sim.substrate.entities.is_falling_down(1),
                 row["falling"].as_bool().unwrap(),
                 "{}",
                 input["name"]
@@ -121,19 +123,27 @@ mod tests {
         let mut sim = Simulation::new();
         let mut entity = GameEntity::test_default(1, "E1", "Americans", 10, 10);
         entity.position.set_exact_z_leptons_for_test(Some(416));
-        entity.set_fall_rate_for_test(int(&row["input"], "rate", 0));
         sim.substrate.entities.insert(entity);
+        sim.substrate
+            .entities
+            .set_fall_rate_for_test(1, int(&row["input"], "rate", 0));
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status.set_on_bridge_for_test(true);
         sim.drop_as_bomb(1, crate::sim::world::UninitContext::default());
         let (entity, status) = sim.substrate.entities.get_with_status(1).unwrap();
-        assert_eq!(entity.is_falling_down(), row["falling"].as_bool().unwrap());
-        assert_eq!(entity.was_dropped_as_bomb(), row["bomb"].as_bool().unwrap());
+        assert_eq!(
+            sim.substrate.entities.is_falling_down(1),
+            row["falling"].as_bool().unwrap()
+        );
+        assert_eq!(
+            sim.substrate.entities.was_dropped_as_bomb(1),
+            row["bomb"].as_bool().unwrap()
+        );
         assert_eq!(status.on_bridge(), row["bridge"].as_bool().unwrap());
         assert_eq!(entity.position.exact_z_leptons(), Some(int(row, "z", 0)));
-        assert_eq!(entity.fall_rate(), int(row, "rate", 0));
-        assert!(!entity.is_parachuted());
+        assert_eq!(sim.substrate.entities.fall_rate(1), int(row, "rate", 0));
+        assert!(!sim.substrate.entities.is_parachuted(1));
     }
 
     #[test]
@@ -153,16 +163,11 @@ mod tests {
             .entities
             .insert(GameEntity::test_default(id, "E1", "Americans", 10, 10));
         let plain = sim.state_hash();
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_fall_rate_for_test(-17);
+        sim.substrate.entities.set_fall_rate_for_test(id, -17);
         let rate_only = sim.state_hash();
         assert_ne!(plain, rate_only, "retained inactive rate affects the hash");
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.begin_bomb_fall();
-        entity.finish_fall();
+        sim.substrate.entities.begin_bomb_fall(id);
+        sim.substrate.entities.finish_fall(id);
         assert_ne!(
             rate_only,
             sim.state_hash(),
@@ -172,21 +177,15 @@ mod tests {
         let bytes = GameSnapshot::save(&sim, 0, 0, "retained object fall", 0);
         let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
         restored.restore_after_snapshot_load().unwrap();
-        let entity = restored.substrate.entities.get(id).unwrap();
-        assert!(!entity.is_falling_down());
-        assert!(!entity.is_parachuted());
-        assert!(entity.was_dropped_as_bomb());
-        assert_eq!(entity.fall_rate(), -17);
+        assert!(!restored.substrate.entities.is_falling_down(id));
+        assert!(!restored.substrate.entities.is_parachuted(id));
+        assert!(restored.substrate.entities.was_dropped_as_bomb(id));
+        assert_eq!(restored.substrate.entities.fall_rate(id), -17);
         assert_eq!(restored.state_hash(), sim.state_hash());
 
-        restored
-            .substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .begin_bomb_fall();
+        restored.substrate.entities.begin_bomb_fall(id);
         assert_eq!(
-            restored.substrate.entities.get(id).unwrap().fall_rate(),
+            restored.substrate.entities.fall_rate(id),
             -17,
             "a later DropAsBomb resumes the saved rate"
         );

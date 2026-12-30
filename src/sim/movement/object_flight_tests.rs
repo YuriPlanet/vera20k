@@ -131,9 +131,9 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
                 .flat_map(|y| (0..25).map(move |x| test_flat_cell(x, y)))
                 .collect(),
         ));
-        let mut paratrooper = GameEntity::test_default(1, "E1", "Americans", 10, 10);
-        paratrooper.set_attached_anim_flag(true);
+        let paratrooper = GameEntity::test_default(1, "E1", "Americans", 10, 10);
         sim.substrate.entities.insert(paratrooper);
+        sim.substrate.entities.set_attached_anim_flag(1, true);
         let status = sim.substrate.entities.status_mut_for_test(1).unwrap();
         status.lifecycle_mut_for_test().set_in_limbo_for_test(false);
         status
@@ -185,7 +185,7 @@ fn a_paratroopers_fall_moves_its_location_z_to_the_ground_or_deck() {
             assert!(frames < 100, "the fall must ground");
         }
         let (landed, landed_status) = entity(&sim);
-        assert!(!landed.is_falling_down());
+        assert!(!sim.substrate.entities.is_falling_down(1));
         assert_eq!(
             landed.position.exact_z_leptons(),
             Some(floor),
@@ -276,7 +276,7 @@ fn a_falling_paratrooper_is_marked_again_at_the_head_of_its_cell() {
         &mut crate::sim::world::FrameEffects::default(),
     ));
     assert_eq!(next(&sim, 1), Some(Entity(2)));
-    let (paratrooper, status) = sim.substrate.entities.get_with_status(1).unwrap();
+    let (_paratrooper, status) = sim.substrate.entities.get_with_status(1).unwrap();
     assert!(status.cell_marked());
-    assert!(paratrooper.is_falling_down());
+    assert!(sim.substrate.entities.is_falling_down(1));
 }

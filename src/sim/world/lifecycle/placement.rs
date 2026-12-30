@@ -621,6 +621,7 @@ fn begin_building_put(
     terrain: Option<&ResolvedTerrainGrid>,
     stable_id: u64,
 ) -> Option<BuildingPut> {
+    let falling = entities.is_falling_down(stable_id);
     let (entity, status) = entities.get_mut_with_status(stable_id)?;
     if status.cell_marked() {
         return None;
@@ -630,7 +631,7 @@ fn begin_building_put(
     let (width, height) = foundation.dimensions();
     Some(BuildingPut {
         cells: entity_occupancy_cells(entity),
-        layer: cell_list_layer_for_entity(entity, *status, terrain),
+        layer: cell_list_layer_for_entity(entity, *status, falling, terrain),
         insertion: CellListInsertion::from_category(entity.category()),
         hidden_profile: entity.seldom.type_facts.building_hidden_occupancy(),
         current_cell: (entity.position.rx(), entity.position.ry()),
@@ -823,7 +824,7 @@ fn base_reservation_writer(
         && status.is_object_alive()
         && !status.in_limbo()
         && status.cell_marked()
-        && cell_list_layer_for_entity(entity, status, terrain)
+        && cell_list_layer_for_entity(entity, status, entities.is_falling_down(stable_id), terrain)
             == Some(crate::sim::movement::locomotor::MovementLayer::Ground))
     .then(|| {
         (
@@ -864,7 +865,7 @@ pub(super) fn clear_building_base_reservation_and_repair(
     if !entity.category().is_structure()
         || !entity.unit_delivery_provides_base_space()
         || !status.cell_marked()
-        || cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref())
+        || cell_list_layer_for_entity(entity, status, substrate.entities.is_falling_down(stable_id), resolved_terrain.as_ref())
             != Some(crate::sim::movement::locomotor::MovementLayer::Ground)
     {
         return false;
@@ -980,6 +981,7 @@ pub(crate) fn unmark_entity_remove(
     stable_id: u64,
     context: UninitContext<'_>,
 ) -> bool {
+    let falling = substrate.entities.is_falling_down(stable_id);
     let Some((entity, status)) = substrate.entities.get_mut_with_status(stable_id) else {
         return false;
     };
@@ -1004,7 +1006,7 @@ pub(crate) fn unmark_entity_remove(
     }
     status.lifecycle_mut().replace_cell_marked(false);
     let cells = entity_occupancy_cells(entity);
-    let layer = cell_list_layer_for_entity(entity, *status, resolved_terrain.as_ref());
+    let layer = cell_list_layer_for_entity(entity, *status, falling, resolved_terrain.as_ref());
     let foundation = entity.seldom.type_facts.foundation().to_owned();
     let hidden_profile = entity.seldom.type_facts.building_hidden_occupancy();
     let current_cell = (entity.position.rx(), entity.position.ry());
@@ -1138,17 +1140,13 @@ pub(crate) fn drop_as_bomb(
     let cells = entity_occupancy_cells(entity);
     let sub_cell = entity.sub_cell();
     let insertion = CellListInsertion::from_category(entity.category());
-    let old_layer = cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref());
+    let old_layer = cell_list_layer_for_entity(entity, status, substrate.entities.is_falling_down(stable_id), resolved_terrain.as_ref());
     let world_z = crate::sim::movement::ground_pose::object_world_z_leptons(
         entity,
         status.on_bridge(),
         resolved_terrain.as_ref(),
     );
-    substrate
-        .entities
-        .get_mut(stable_id)
-        .unwrap()
-        .begin_bomb_fall();
+    substrate.entities.begin_bomb_fall(stable_id);
     let foot = substrate.entities.get(stable_id).is_some_and(|entity| {
         matches!(
             entity.category(),

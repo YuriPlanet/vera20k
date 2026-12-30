@@ -251,9 +251,7 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
     sim.test_parts_mut()
         .substrate
         .entities
-        .get_mut(falling)
-        .unwrap()
-        .set_falling_down_for_test(true);
+        .set_falling_for_test(falling, true);
 
     // A step Scatter started in the air is held at its head; the step of a man
     // whose bridge fell, at the deck's height, is not.
@@ -261,13 +259,16 @@ fn rebuilt_infantry_counts_handle_falling_jumpjet_and_teleport() {
         let man = sim
             .spawn_object("E1", "Americans", 5, y, 0, &rules)
             .unwrap();
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .set_falling_for_test(man, true);
         let man = sim
             .test_parts_mut()
             .substrate
             .entities
             .get_mut(man)
             .unwrap();
-        man.set_falling_down_for_test(true);
         man.locomotor
             .as_mut()
             .unwrap()

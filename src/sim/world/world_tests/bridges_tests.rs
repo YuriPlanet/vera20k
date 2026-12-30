@@ -281,7 +281,7 @@ fn test_destroyed_bridge_arms_fall_over_water_below() {
         "DropIn never harms — authored full health uses MTNK Strength300"
     );
     assert_eq!(e.position.z(), 4, "Location remains at deck height");
-    assert!(e.was_dropped_as_bomb() && e.is_falling_down());
+    assert!(sim.substrate.entities.was_dropped_as_bomb(1) && sim.substrate.entities.is_falling_down(1));
     assert!(!status.on_bridge());
     let loco = e.locomotor.as_ref().expect("locomotor");
     assert_eq!(

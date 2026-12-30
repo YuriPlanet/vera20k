@@ -144,7 +144,7 @@ fn unlimbo_z(
     let xy = crate::sim::movement::ground_pose::position_world_xy(&position);
     let in_tube = entities.active_tube(stable_id).is_some();
     let (entity, status) = entities.get_with_status(stable_id)?;
-    if entity.is_falling_down() {
+    if entities.is_falling_down(stable_id) {
         // Paradrop's Unlimbo coordinate is the drop coordinate, which
         // SetLocation then commits whole (`0x005F5A50`): the falling
         // object keeps the Z its drop gave it.

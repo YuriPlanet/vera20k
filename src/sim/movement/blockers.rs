@@ -147,6 +147,7 @@ impl MovementPassCache {
                         blocker_plane_source(
                             entity,
                             status,
+                            entities.is_falling_down(id),
                             resolved_terrain,
                             interner,
                             rules,
@@ -169,6 +170,7 @@ impl MovementPassCache {
                     if let Some(source) = blocker_plane_source(
                         entity,
                         status,
+                        entities.is_falling_down(entity.stable_id()),
                         resolved_terrain,
                         interner,
                         rules,
@@ -242,6 +244,7 @@ pub(in crate::sim) fn rebuild_counts(
         if let Some(source) = blocker_plane_source(
             entity,
             status,
+            entities.is_falling_down(entity.stable_id()),
             resolved_terrain,
             interner,
             rules,
@@ -313,6 +316,7 @@ fn blocker_plane_base(
 fn blocker_plane_source(
     entity: &GameEntity,
     status: HotStatus,
+    falling: bool,
     terrain: Option<&ResolvedTerrainGrid>,
     interner: &StringInterner,
     rules: &RuleSet,
@@ -328,7 +332,8 @@ fn blocker_plane_source(
         return None;
     }
     if entity.passenger_role().is_inside_transport()
-        || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, terrain).is_none()
+        || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, falling, terrain)
+            .is_none()
     {
         return None;
     }

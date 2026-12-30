@@ -367,7 +367,7 @@ pub(crate) fn foot_pick_up(
     let Some((cell, layer, raw_pick)) = substrate.entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
         let status = substrate.entities.status_at(slot);
         let layer =
-            crate::sim::occupancy::cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref())?;
+            crate::sim::occupancy::cell_list_layer_for_entity(entity, status, substrate.entities.is_falling_down_at(slot), resolved_terrain.as_ref())?;
         let cell = (entity.position.rx(), entity.position.ry());
         if resolved_terrain.as_ref().is_some_and(|terrain| {
             terrain
@@ -579,6 +579,7 @@ pub(crate) fn foot_place_down(
             let layer = crate::sim::occupancy::cell_list_layer_for_entity(
                 entity,
                 status,
+                substrate.entities.is_falling_down_at(slot),
                 resolved_terrain.as_ref(),
             )?;
             let cell = (entity.position.rx(), entity.position.ry());
@@ -663,7 +664,7 @@ pub(crate) fn foot_mark_cell(
 ) -> Option<((u16, u16), MovementLayer)> {
     let (entity, status) = entities.get_with_status(id)?;
     let layer =
-        crate::sim::occupancy::cell_list_layer_for_entity(entity, status, resolved_terrain)?;
+        crate::sim::occupancy::cell_list_layer_for_entity(entity, status, entities.is_falling_down(id), resolved_terrain)?;
     let cell = (entity.position.rx(), entity.position.ry());
     if resolved_terrain.is_some_and(|terrain| {
         terrain

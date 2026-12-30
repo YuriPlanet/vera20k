@@ -903,7 +903,7 @@ fn shared_foot_tail_is_pure(
     status: crate::sim::entity_store::HotStatus,
     quiet: bool,
 ) -> bool {
-    if (!quiet && entity.falling_edge_pending())
+    if (!quiet && view.world.entities.falling_edge_pending(entity.stable_id()))
         || entity.sinking().sound_edge_pending()
         || entity.crash.sound_edge_pending()
     {
@@ -1454,6 +1454,7 @@ fn compute_pure_infantry(
         crawls: obj.crawls,
         ra2: view.rules.ra2(),
         fear: next_fear,
+        falling: world.entities.is_falling_down_at(slot),
     };
     let plan = |current, request, force| {
         input.plan(
@@ -1587,7 +1588,7 @@ fn compute_pure_infantry(
 
     // `infantry_sequencer` (`infantry_action.rs:1021-1434`).
     let doing = leaf.doing();
-    if doing == DO_PARADROP && !entity.is_falling_down() {
+    if doing == DO_PARADROP && !world.entities.is_falling_down_at(slot) {
         return PostTurnPlan::Deferred;
     }
     let complete = sequence_complete(

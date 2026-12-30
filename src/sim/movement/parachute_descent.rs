@@ -79,12 +79,7 @@ use crate::sim::world::lifecycle::unmark_entity_remove;
 /// The caller positions the entity's XY. Reveal keeps this Z as the Unlimbo
 /// coordinate's.
 pub fn begin_parachute_descent(entities: &mut EntityStore, entity_id: u64, drop_z: i32) -> bool {
-    let Some(entity) = entities.get_mut(entity_id) else {
-        return false;
-    };
-
-    entity.begin_parachute_fall(drop_z);
-    true
+    entities.begin_parachute_fall(entity_id, drop_z)
 }
 
 /// Leptons the canopy is constructed above the falling object
@@ -106,12 +101,7 @@ impl crate::sim::world::Simulation {
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> Result<(bool, bool), crate::sim::world::FrameAdvanceError> {
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_none_or(|e| !e.is_falling_down())
-        {
+        if !self.substrate.entities.is_falling_down(id) {
             return Ok((false, false));
         }
         let old_layer = entity_display_layer(
@@ -153,15 +143,19 @@ impl crate::sim::world::Simulation {
             Self::wind_down_parachute_anim(&mut self.substrate, id);
             //5F3FA4..5F3FFA: PerCell can Limbo the object. The landing
             // frame updates and retains FallRate only after that callback.
-            if let Some((entity, status)) = self.substrate.entities.get_mut_with_status(id)
+            if let Some((entity, status)) = self.substrate.entities.get_with_status(id)
                 && !status.in_limbo()
             {
-                entity.advance_fall_rate(
+                let type_ref = entity.type_ref();
+                let object = self
+                    .interner
+                    .try_resolve(type_ref)
+                    .and_then(|_| self.interner.object_type(type_ref, rules));
+                self.substrate.entities.advance_fall_rate(
+                    id,
                     rules.general.parachute_max_fall_rate,
                     rules.general.no_parachute_max_fall_rate,
-                    self.interner
-                        .try_resolve(entity.type_ref())
-                        .and_then(|_| self.interner.object_type(entity.type_ref(), rules)),
+                    object,
                     rules.ares(),
                     rules.ares_form(),
                 );
@@ -189,20 +183,29 @@ impl crate::sim::world::Simulation {
         }
         // Phobos `Hooks.cpp` 1031-1032: the landing hook always reads and clears
         // `OnParachuted`, before the IsABomb test.
-        let on_parachuted = landed
-            && self
-                .substrate
-                .entities
-                .get_mut(id)
-                .is_some_and(|entity| entity.take_on_parachuted());
+        let on_parachuted = landed && self.substrate.entities.take_on_parachuted(id);
+        // Capture the fall facts by value through the slot the core
+        // read below will resolve again, so the filter needs no fall
+        // borrow of its own.
+        let fall_facts = self
+            .substrate
+            .entities
+            .get_in_hot_slot(id)
+            .map(|(slot, _)| {
+                (
+                    self.substrate.entities.is_falling_down_at(slot),
+                    self.substrate.entities.was_dropped_as_bomb_at(slot),
+                )
+            })
+            .unwrap_or((true, false));
         if let Some((health, type_ref, rx, ry, emp_remaining, is_infantry, is_unit, source)) = self
             .substrate
             .entities
             .get_with_core(id)
-            .filter(|(e, core)| {
+            .filter(|(_, core)| {
                 !core.status().in_limbo()
-                    && !e.is_falling_down()
-                    && e.was_dropped_as_bomb()
+                    && !fall_facts.0
+                    && fall_facts.1
                     && core.health().current() > 0
             })
             .map(|(e, core)| {
@@ -315,25 +318,31 @@ impl crate::sim::world::Simulation {
                 .core_of(id)
                 .is_some_and(|core| !core.status().in_limbo() && core.health().current() > 0);
             if custom && alive {
-                let (doing, layer) = self
-                    .substrate
-                    .entities
-                    .get_mut_with_status(id)
-                    .filter(|(_, status)| !status.in_limbo())
-                    .map(|(entity, _)| {
-                        entity.clear_dropped_as_bomb();
-                        let doing = if is_infantry {
-                            entity.mission_leaf.set_infantry_pending_deploy(0);
-                            entity
-                                .mission_leaf
-                                .as_infantry()
-                                .map_or(-1, |leaf| leaf.doing())
-                        } else {
-                            -1
-                        };
-                        (doing, entity.movement_layer_or_ground())
-                    })
-                    .unwrap_or((-1, crate::sim::movement::locomotor::MovementLayer::Ground));
+                let (doing, layer) = {
+                    let mut not_limbo = false;
+                    let result = self.substrate.entities.get_mut_with_status(id).map(
+                        |(entity, status)| {
+                            if status.in_limbo() {
+                                return (-1, crate::sim::movement::locomotor::MovementLayer::Ground);
+                            }
+                            not_limbo = true;
+                            let doing = if is_infantry {
+                                entity.mission_leaf.set_infantry_pending_deploy(0);
+                                entity
+                                    .mission_leaf
+                                    .as_infantry()
+                                    .map_or(-1, |leaf| leaf.doing())
+                            } else {
+                                -1
+                            };
+                            (doing, entity.movement_layer_or_ground())
+                        },
+                    );
+                    if not_limbo {
+                        self.substrate.entities.clear_dropped_as_bomb(id);
+                    }
+                    result.unwrap_or((-1, crate::sim::movement::locomotor::MovementLayer::Ground))
+                };
                 if is_infantry {
                     // Phobos `Hooks.cpp` 1101-1114: `ShouldDeploy=false`, then
                     // `PlayAnim(Swim)` in water unless already swimming, or
@@ -549,7 +558,7 @@ pub(crate) fn attach_parachute_anim(
         && owner.category().is_foot()
         && object.is_some_and(|object| object.techno_combat().roles().is_bomb())
     {
-        substrate.entities.get_mut(owner_id)?.mark_parachuted_bomb();
+        substrate.entities.mark_parachuted_bomb(owner_id);
     }
     let owner = substrate.entities.get(owner_id)?;
     let owner_house = owner.owner();
@@ -562,10 +571,7 @@ pub(crate) fn attach_parachute_anim(
         .and_then(|house| house.country())
         .map(|country| interner.resolve(country));
     let Some(canopy) = parachute_anim_name(rules, owner, object, side, country) else {
-        substrate
-            .entities
-            .get_mut(owner_id)?
-            .clear_parachute_animation();
+        substrate.entities.clear_parachute_animation(owner_id);
         return None;
     };
     let type_name = interner.intern(canopy);
@@ -642,10 +648,7 @@ pub(crate) fn attach_parachute_anim(
             Some(anim_id)
         }
         Err(error) => {
-            substrate
-                .entities
-                .get_mut(owner_id)?
-                .clear_parachute_animation();
+            substrate.entities.clear_parachute_animation(owner_id);
             // An art type that never bound draws nothing natively either.
             log::debug!("parachute anim did not construct: {error}");
             None
@@ -669,10 +672,7 @@ impl crate::sim::world::Simulation {
     pub(crate) fn wind_down_parachute_anim(substrate: &mut ObjectSubstrate, owner_id: u64) {
         // ObjectClass::AI5F3F93..5F3FA4 reads held +88, even after
         // SetOwnerObject detached the canopy or the type's INI changed.
-        if let Some(anim_id) = substrate
-            .entities
-            .get(owner_id)
-            .and_then(|owner| owner.parachute_animation())
+        if let Some(anim_id) = substrate.entities.parachute_animation(owner_id)
             && let Some(anim) = substrate.anims.get_mut(anim_id)
         {
             anim.end_loops();
@@ -839,10 +839,15 @@ pub(crate) fn advance_fall(
     rules: &crate::rules::ruleset::RuleSet,
     effects: &mut FrameEffects<'_>,
 ) -> bool {
-    let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
+    let Some((slot, entity)) = substrate.entities.get_in_hot_slot(stable_id) else {
         return false;
     };
-    let Some(rate) = entity.is_falling_down().then(|| entity.fall_rate()) else {
+    let status = substrate.entities.status_at(slot);
+    let Some(rate) = substrate
+        .entities
+        .is_falling_down_at(slot)
+        .then(|| substrate.entities.fall_rate_at(slot))
+    else {
         return false;
     };
     let z = crate::sim::movement::ground_pose::object_world_z_leptons(
@@ -899,19 +904,22 @@ pub(crate) fn advance_fall(
         );
     }
     let terrain = resolved_terrain.as_ref();
-    let Some((entity, status)) = substrate.entities.get_mut_with_status(stable_id) else {
+    let Some((entity, status)) = substrate.entities.get_with_status(stable_id) else {
         return false;
     };
     if crate::sim::movement::air_movement::current_fly_height(entity, status.on_bridge(), terrain)
         > 0
     {
         if !status.in_limbo() {
-            entity.advance_fall_rate(
+            let type_ref = entity.type_ref();
+            let object = interner
+                .try_resolve(type_ref)
+                .and_then(|_| interner.object_type(type_ref, rules));
+            substrate.entities.advance_fall_rate(
+                stable_id,
                 max_fall_rate,
                 rules.general.no_parachute_max_fall_rate,
-                interner
-                    .try_resolve(entity.type_ref())
-                    .and_then(|_| interner.object_type(entity.type_ref(), rules)),
+                object,
                 rules.ares(),
                 rules.ares_form(),
             );
@@ -946,10 +954,7 @@ pub(crate) fn advance_fall(
         rules,
         effects,
     );
-    let Some(entity) = substrate.entities.get_mut(stable_id) else {
-        return true;
-    };
-    entity.finish_fall();
+    substrate.entities.finish_fall(stable_id);
     true
 }
 
@@ -1063,7 +1068,7 @@ mod canopy_tests {
         )
         .unwrap();
         assert_eq!(
-            sim.entities().get(id).unwrap().parachute_animation(),
+            sim.entities().parachute_animation(id),
             Some(current)
         );
         Simulation::wind_down_parachute_anim(&mut sim.substrate, id);
@@ -1075,13 +1080,13 @@ mod canopy_tests {
         );
         sim.notify_anim_pointer_expired(first);
         assert_eq!(
-            sim.entities().get(id).unwrap().parachute_animation(),
+            sim.entities().parachute_animation(id),
             Some(current)
         );
         sim.notify_anim_pointer_expired(current);
-        assert_eq!(sim.entities().get(id).unwrap().parachute_animation(), None);
+        assert_eq!(sim.entities().parachute_animation(id), None);
         assert!(
-            sim.entities().get(id).unwrap().is_parachuted(),
+            sim.entities().is_parachuted(id),
             "the physical +84 flag is independent of the +88 reference"
         );
     }
@@ -1114,25 +1119,23 @@ mod canopy_tests {
             id,
         )
         .unwrap();
-        // Entity serde is the production snapshot payload. Keep this regression
-        // on the new retained field rather than synthetic envelope metadata.
-        let bytes = serde_json::to_vec(sim.entities().get(id).unwrap()).unwrap();
-        let hot = sim.entities().hot_of(id).unwrap();
+        // The store's serde is the production snapshot payload, and it
+        // carries the fall column the canopy identity lives in.
+        let bytes = crate::util::save_codec::serialize(&sim.substrate.entities).unwrap();
         let expected = sim.state_hash();
         sim.notify_anim_pointer_expired(canopy);
         assert_ne!(sim.state_hash(), expected);
-        let restored: GameEntity = serde_json::from_slice(&bytes).unwrap();
-        sim.substrate
-            .entities
-            .insert_with_hot_for_test(restored, hot);
+        let restored: crate::sim::entity_store::EntityStore =
+            crate::util::save_codec::deserialize(&bytes).unwrap();
+        sim.substrate.entities = restored;
         assert_eq!(sim.state_hash(), expected);
         assert_eq!(
-            sim.entities().get(id).unwrap().parachute_animation(),
+            sim.entities().parachute_animation(id),
             Some(canopy)
         );
         sim.notify_anim_pointer_expired(canopy);
         assert_eq!(
-            sim.entities().get(id).unwrap().parachute_animation(),
+            sim.entities().parachute_animation(id),
             None,
             "the anim-holder index notes a restored entity's held canopy"
         );

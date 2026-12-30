@@ -454,9 +454,8 @@ fn paratrooper(owner: &str) -> (Simulation, RuleSet, u64) {
     let landing = DriveCoord::cell(16, 16, 600);
     crate::sim::aircraft::drop_payload::spawn_parachuted(&mut sim, &rules, id, landing, 0, effects)
         .unwrap();
-    let man = sim.substrate.entities.get_mut(id).unwrap();
-    man.set_attached_anim_flag(true);
-    assert!(man.is_falling_down());
+    sim.substrate.entities.set_attached_anim_flag(id, true);
+    assert!(sim.substrate.entities.is_falling_down(id));
     (sim, rules, id)
 }
 
@@ -519,7 +518,7 @@ fn lands_walking(owner: &str, scatter: impl FnOnce(&mut Simulation, &RuleSet, u6
     let man = |sim: &Simulation| {
         let man = sim.substrate.entities.get(id).unwrap();
         let at = super::super::foot_coordinate::current_coordinate(man);
-        (man.is_falling_down(), (at.x, at.y))
+        (sim.substrate.entities.is_falling_down(id), (at.x, at.y))
     };
     let start = man(&sim).1;
     assert_eq!(held_cells(&sim), [(below, 1)]);

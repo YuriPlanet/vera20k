@@ -1000,6 +1000,7 @@ impl AoECollector {
                 || crate::sim::occupancy::cell_list_layer_for_entity(
                     entity,
                     status,
+                    entities.is_falling_down(entity.stable_id()),
                     context.terrain,
                 )
                 .is_none()

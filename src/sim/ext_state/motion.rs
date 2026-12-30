@@ -278,7 +278,10 @@ impl Simulation {
         };
         // Scatter runs a falling soldier's locomotor too. A module moves him
         // only once he has landed, and a push waits for that.
-        if !module_mover(entity, status) || entity.is_falling_down() || step_in_flight(entity) {
+        if !module_mover(entity, status)
+            || self.substrate.entities.is_falling_down(id)
+            || step_in_flight(entity)
+        {
             return Ok(None);
         }
         let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);

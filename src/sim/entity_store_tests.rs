@@ -399,6 +399,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed fall.
+                    &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
                 ),
@@ -693,10 +695,10 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     {
         let (entity, flashing) = store.get_mut_with_flashing(1).unwrap();
         entity.set_emp_remaining_for_test(42);
-        entity.begin_bomb_fall();
         entity.retain_behind_anim(777);
         flashing.start(5);
     }
+    store.begin_bomb_fall(1);
     {
         let (_, scan) = store.get_mut_with_passive_scan(3).unwrap();
         scan.arm_timer(30, 15);
@@ -709,7 +711,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert_eq!(store.flashing(3).unwrap().frames(), 11);
     assert_eq!(store.flashing(1).unwrap().frames(), 5);
     assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
-    assert!(store.get(1).unwrap().was_dropped_as_bomb());
+    assert!(store.was_dropped_as_bomb(1));
     assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
     assert_eq!(store.get(1).unwrap().position.rx(), 19);
     assert_eq!(store.produce_cash(1).unwrap().timer().start_frame(), 25);
@@ -730,7 +732,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert_eq!(loaded.hot_of(1), Some(expected_1));
     assert_eq!(loaded.hot_of(3), Some(expected_3));
     assert_eq!(loaded.get(1).unwrap().emp_remaining(), 42);
-    assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
+    assert!(loaded.was_dropped_as_bomb(1));
     assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
     assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
     assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
@@ -3100,6 +3102,156 @@ fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
     assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
     assert!(!store.idle_decay_gattling(42, &table, false));
     assert!(!store.contains(42));
+}
+
+#[test]
+fn fall_interleaved_present_absent_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(
+        *store.fall(1),
+        crate::sim::object_fall::ObjectFallState::default()
+    );
+    assert!(!store.fall_is_stored(1));
+    assert!(!store.fall_is_stored(42));
+
+    store.begin_bomb_fall(1);
+    assert!(store.fall_is_stored(1));
+    assert!(store.is_falling_down(1) && store.was_dropped_as_bomb(1));
+
+    store.insert(make_entity(3));
+    store.begin_parachute_fall(3, 600);
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.is_falling_down(3));
+    assert_eq!(store.get(3).unwrap().position.exact_z_leptons(), Some(600));
+    assert!(!store.is_falling_down(5));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.fall_at(slot), store.fall(3));
+    assert_eq!(store.fall_rate(3), 0);
+}
+
+#[test]
+fn fall_replace_resets_and_remove_deferred_compaction() {
+    let mut store = store_of([1, 2, 3, 4]);
+    store.begin_bomb_fall(2);
+    store.begin_bomb_fall(4);
+    store.insert(make_entity(2));
+    assert_eq!(
+        *store.fall(2),
+        crate::sim::object_fall::ObjectFallState::default()
+    );
+    assert!(!store.fall_is_stored(2));
+    assert!(store.was_dropped_as_bomb(4));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        *store.fall(4),
+        crate::sim::object_fall::ObjectFallState::default()
+    );
+    assert!(!store.fall_is_stored(4), "hole reset before compaction");
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    store.insert(make_entity(4));
+    assert!(!store.fall_is_stored(4));
+}
+
+#[test]
+fn fall_clone_is_independent() {
+    let mut store = store_of([1, 2]);
+    store.begin_bomb_fall(1);
+    let mut clone = store.clone();
+    clone.finish_fall(1);
+    assert!(store.is_falling_down(1));
+    assert!(!clone.is_falling_down(1));
+    assert!(clone.was_dropped_as_bomb(1), "finish clears only the falling byte");
+}
+
+#[test]
+fn fall_round_trip_without_attachments() {
+    let mut store = store_of([1, 2, 3]);
+    store.begin_bomb_fall(2);
+    store.set_fall_rate_for_test(2, -17);
+    store
+        .hold_parachute_animation(3, 4242)
+        .expect("holder stored");
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert!(restored.is_falling_down(2) && restored.was_dropped_as_bomb(2));
+    assert_eq!(restored.fall_rate(2), -17);
+    assert_eq!(restored.parachute_animation(3), Some(4242));
+    assert_eq!(
+        restored.fall(1),
+        &crate::sim::object_fall::ObjectFallState::default()
+    );
+    assert!(!restored.fall_is_stored(1));
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn fall_writers_wake_unconditionally_but_observe_falling_edge_peeks() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.finish_fall(1);
+    assert!(store.sleeps_until(1).is_none(), "guard-false finish_fall wakes");
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(!store.observe_falling_edge(1));
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs,
+        "peek-gated observe hands nothing out"
+    );
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    store.begin_bomb_fall(1);
+    assert!(store.sleeps_until(1).is_none(), "begin wakes");
+    store.sleep_until(1, 50, 0);
+    assert!(store.observe_falling_edge(1), "bomb fall start reports the edge");
+    assert!(store.sleeps_until(1).is_none(), "pending observe wakes");
+}
+
+#[test]
+fn fall_reads_never_wake_or_allocate() {
+    let mut store = store_of([1]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    let _ = (
+        store.fall(1),
+        store.is_falling_down(1),
+        store.fall_rate(1),
+        store.parachute_animation(1),
+        store.falling_edge_pending(1),
+        store.fall_is_stored(1),
+    );
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    assert!(!store.fall_is_stored(1));
+}
+
+#[test]
+fn hold_parachute_animation_registers_and_expiry_clears_only_matching() {
+    let mut store = store_of([1, 2]);
+    assert!(store.hold_parachute_animation(1, 77).is_some());
+    assert_eq!(store.parachute_animation(1), Some(77));
+    assert!(store.held_anims(1).contains(&77));
+    assert_eq!(store.take_anim_holders(77), vec![1]);
+    assert!(store.hold_parachute_animation(1, 78).is_some());
+    store.parachute_animation_expired(1, 77);
+    assert_eq!(
+        store.parachute_animation(1),
+        Some(78),
+        "stale expiry leaves the replacement"
+    );
+    store.parachute_animation_expired(1, 78);
+    assert_eq!(store.parachute_animation(1), None);
 }
 
 /// Phobos `0x412B40` reads each bucket of the square once, clamped to the

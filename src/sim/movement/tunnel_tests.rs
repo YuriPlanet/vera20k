@@ -109,6 +109,7 @@ fn long_trip_digs_travels_underground_and_surfaces() {
                 crate::sim::world::entity_layer(
                     entity,
                     status,
+                    false,
                     sim.map.resolved_terrain.as_ref(),
                     None
                 ),

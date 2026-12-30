@@ -1070,7 +1070,7 @@ impl Simulation {
         let frame = self.session.binary_frame();
         let unit_owner = unit.owner();
         let on_bridge = unit_status.on_bridge();
-        let dropped_as_bomb = unit.was_dropped_as_bomb();
+        let dropped_as_bomb = self.substrate.entities.was_dropped_as_bomb(unit_id);
         let (rx, ry, unit_z) = (unit.position.rx(), unit.position.ry(), unit.position.z());
         let (sub_x, sub_y) = (unit.position.sub_x(), unit.position.sub_y());
         let location = position_world_coord(&unit.position);

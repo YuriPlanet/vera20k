@@ -626,7 +626,7 @@ mod receiver {
                 status,
                 terrain,
                 Some((rules, interner)),
-            ) && entity.parachute_animation().is_none()
+            ) && entities.parachute_animation(target).is_none()
                 && !entity.crash.is_crashing()
                 && (!entity.category().is_foot()
                     || (!entity.lift().may_end() && !entity.lift().swap_active())))

@@ -273,15 +273,6 @@ impl GameEntity {
         self.is_useless()
     }
 
-    /// Put a fixture into a fall where it is, with a FallRate of 0.
-    pub fn set_falling_down_for_test(&mut self, falling: bool) {
-        self.fall_mut().set_falling_for_test(falling);
-    }
-
-    pub fn set_fall_rate_for_test(&mut self, rate: i32) {
-        self.fall_mut().set_rate_for_test(rate);
-    }
-
     pub fn set_tether_for_test(&mut self, partner: Option<u64>) {
         self.seldom.tether.set_for_test(partner);
     }

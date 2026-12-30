@@ -41,7 +41,7 @@ fn walk_arrived(
     let Some((actor, status)) = entities.get_with_status(id) else {
         return Ok(false);
     };
-    if !status.is_object_alive() || status.in_limbo() || actor.is_falling_down() {
+    if !status.is_object_alive() || status.in_limbo() || entities.is_falling_down(id) {
         return Ok(false);
     }
     let Some(loco) = actor.locomotor.as_ref().filter(|l| {

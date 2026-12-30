@@ -762,12 +762,15 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         terrain_cell.land_type = 2;
         terrain_cell.base_land_type = 2;
         run_until(&mut sim, &rules, &grid, 60, &mut events, |sim| {
-            let (tank, tank_core) = sim
+            let (_, tank_core) = sim
                 .substrate
                 .entities
                 .get_with_core(water_tank)
                 .expect("powered water hover remains alive");
-            assert!(!tank_core.status().is_offline() && !tank.was_dropped_as_bomb());
+            assert!(
+                !tank_core.status().is_offline()
+                    && !sim.substrate.entities.was_dropped_as_bomb(water_tank)
+            );
             assert!(tank_core.is_alive());
             false
         });
@@ -783,9 +786,7 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
         let mut saw_splash = false;
         assert!(
             run_until(&mut sim, &rules, &grid, 300, &mut events, |sim| {
-                if let Some(tank) = sim.substrate.entities.get(water_tank) {
-                    saw_bomb |= tank.was_dropped_as_bomb();
-                }
+                saw_bomb |= sim.substrate.entities.was_dropped_as_bomb(water_tank);
                 if let Some(splash) = splash {
                     saw_splash |= sim.substrate.anims.iter().any(|(_, anim)| {
                         sim.interner.resolve(anim.type_id()) == splash.as_str()
@@ -826,7 +827,10 @@ fn losing_robot_power_drops_water_hover_and_keeps_land_hover_alive() {
             .expect("land hover stays represented");
         let land_tank_status = land_tank_core.status();
         assert!(land_tank_status.is_offline() && land_tank_core.is_alive());
-        assert!(!land_tank.was_dropped_as_bomb() && !land_tank.is_falling_down());
+        assert!(
+            !sim.substrate.entities.was_dropped_as_bomb(land_tank.stable_id())
+                && !sim.substrate.entities.is_falling_down(land_tank.stable_id())
+        );
         assert_eq!(
             crate::sim::movement::air_movement::current_fly_height(
                 land_tank,

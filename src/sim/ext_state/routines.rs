@@ -857,7 +857,13 @@ fn weapon_reach_against(
     )?;
     let weapon = selected?.weapon;
     let target_layer = if target.category().is_foot() {
-        entity_layer(target, target_status, terrain, Some((rules, interner)))
+        entity_layer(
+            target,
+            target_status,
+            entities.is_falling_down(target_id),
+            terrain,
+            Some((rules, interner)),
+        )
     } else {
         DisplayLayer::GROUND
     };

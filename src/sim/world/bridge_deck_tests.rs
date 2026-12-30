@@ -238,7 +238,7 @@ fn structural_drop_in_owns_order_footprints_and_restore_without_teardown_side_ef
             object.position.exact_z_leptons(),
             Some(if id == building { 0 } else { 416 })
         );
-        assert!(object.was_dropped_as_bomb() && object.is_falling_down());
+        assert!(sim.substrate.entities.was_dropped_as_bomb(id) && sim.substrate.entities.is_falling_down(id));
     }
     assert_eq!(sim.substrate.next_air_tracker_order.current(), next_order);
     let (twin, twin_status) = sim.substrate.entities.get_with_status(unmarked).unwrap();

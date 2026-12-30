@@ -837,8 +837,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .substrate
             .entities
             .get_with_status(id)
-            .is_some_and(|(owner, status)| {
-                status.is_object_alive() && !status.in_limbo() && !owner.is_falling_down()
+            .is_some_and(|(_, status)| {
+                status.is_object_alive()
+                    && !status.in_limbo()
+                    && !self.sim.substrate.entities.is_falling_down(id)
             })
         {
             return false;

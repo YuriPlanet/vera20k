@@ -823,10 +823,10 @@ impl Simulation {
                     }
                     outcome.per_cell_ran = true;
                     let on_map = self.substrate.entities.get_with_status(id).is_some_and(
-                        |(entity, status)| {
+                        |(_, status)| {
                             status.is_object_alive()
                                 && !status.in_limbo()
-                                && !entity.is_falling_down()
+                                && !self.substrate.entities.is_falling_down(id)
                         },
                     );
                     if on_map {

@@ -141,6 +141,7 @@ impl ParallelMoveView<'_> {
             entity,
             active_tube,
             Some(slot),
+            self.entry.entities.is_falling_down_at(slot),
             request,
             installing,
         )
@@ -745,7 +746,10 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     let Some(loco) = entity.locomotor.as_ref() else {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     };
-    if entity.sinking().is_active() || (!quiet && entity.is_falling_down()) || status.in_limbo() {
+    if entity.sinking().is_active()
+        || (!quiet && view.entry.entities.is_falling_down_at(slot))
+        || status.in_limbo()
+    {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
     if view.entry.rules.ares() && entity.ares_drop_pod().is_some() {
@@ -842,8 +846,13 @@ fn can_pure_cross_cell(
             .passenger_role()
             .cargo()
             .is_some_and(|cargo| !cargo.passengers().is_empty())
-        && crate::sim::occupancy::cell_list_layer_for_entity(entity, status, view.entry.terrain)
-            .is_some()
+        && crate::sim::occupancy::cell_list_layer_for_entity(
+            entity,
+            status,
+            view.entry.entities.is_falling_down(id),
+            view.entry.terrain,
+        )
+        .is_some()
         && view.entry.terrain.is_some_and(|terrain| {
             terrain
                 .native_fixed_cell_index(old_cell.0 as i16, old_cell.1 as i16)
@@ -960,7 +969,7 @@ fn peek_unredirected_batched_route<'a>(
         || entity.seldom.tether.partner().is_some()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()
-        || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, view.entry.terrain)
+        || crate::sim::occupancy::cell_list_layer_for_entity(entity, status, view.entry.entities.is_falling_down_at(slot), view.entry.terrain)
             .is_none()
     {
         return None;
@@ -2797,6 +2806,7 @@ fn register_deferred(
             foot,
             entities.active_tube(id),
             Some(slot),
+            entities.is_falling_down(id),
             asked,
             false,
         ) == Some(request)),

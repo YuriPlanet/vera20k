@@ -1115,7 +1115,7 @@ mod tests {
             if blocked {
                 assert_eq!(cargo(&sim.substrate.entities, 1), vec![2]);
                 assert!(passenger_status.in_limbo());
-                assert!(!passenger.is_falling_down());
+                assert!(!sim.substrate.entities.is_falling_down(2));
             } else {
                 assert!(cargo(&sim.substrate.entities, 1).is_empty());
                 assert_eq!(
@@ -1172,11 +1172,7 @@ mod tests {
         let mut played_out = false;
         for _ in 0..60 {
             sim.advance_tick(&[], Some(&rules), None, None, 100);
-            let falling = sim
-                .substrate
-                .entities
-                .get(passenger_id)
-                .is_some_and(|passenger| passenger.is_falling_down());
+            let falling = sim.substrate.entities.is_falling_down(passenger_id);
             match canopy(&sim) {
                 Some((id, owner, loops)) => {
                     assert_eq!((id, owner), (canopy_id, Some(passenger_id)));
@@ -1314,7 +1310,7 @@ mod tests {
                 passenger.passenger_role().inside_transport_id(),
                 Some(aircraft_id)
             );
-            assert!(!passenger.is_falling_down());
+            assert!(!sim.substrate.entities.is_falling_down(passenger_id));
             assert!(passenger_status.is_object_alive() && passenger_status.in_limbo());
             assert!(!passenger_status.cell_marked() && !sim.in_logic_vector(passenger.stable_id()));
             assert_eq!(
@@ -1394,7 +1390,7 @@ mod tests {
         );
         assert!(cargo(&sim.substrate.entities, 1).is_empty());
         let (tank, tank_status) = sim.substrate.entities.get_with_status(2).unwrap();
-        assert!(tank.is_falling_down() && !tank_status.in_limbo());
+        assert!(sim.substrate.entities.is_falling_down(2) && !tank_status.in_limbo());
         assert_eq!(
             (tank.position.rx(), tank.position.ry()),
             (50, 20),

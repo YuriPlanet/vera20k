@@ -183,8 +183,8 @@ pub(super) fn rests(
         && entity.behind_anim().is_none()
         // ObjectClass::AI's fall block, the locomotor's admission and
         // FootClass::AI's fall edge.
-        && !entity.is_falling_down()
-        && !entity.falling_edge_pending()
+        && !entities.is_falling_down_at(slot)
+        && !entities.falling_edge_pending_at(slot)
         // The locomotor's owed destination setter and the NavCom stop.
         && !entity.navigation.destination_setter_owed()
         // The bomb, the managers and the cloak steps.

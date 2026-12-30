@@ -44,6 +44,7 @@ mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod gattling;
+mod fall;
 mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
@@ -188,6 +189,11 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// Object-level fall state, slot-aligned with `slots.ids()`. An absent
+    /// row reads as the default; `insert` stores `Sparse::EMPTY` and a load
+    /// transfers the wire's value by move. Only `entity_store::fall` lends
+    /// it out.
+    fall: Vec<Sparse<crate::sim::object_fall::ObjectFallState>>,
     /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
     /// `None` until a producer's first write materialises a `Box`;
     /// `Some` (even level pitch and target) is a real saved state,

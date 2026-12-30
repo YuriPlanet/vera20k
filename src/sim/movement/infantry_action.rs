@@ -634,8 +634,9 @@ fn can_leave_action(
     requested: i32,
     crawls: bool,
     ra2: bool,
+    falling: bool,
 ) -> bool {
-    !(current == DO_PARADROP && actor.is_falling_down()) && (requested != DO_DOWN || crawls || ra2)
+    !(current == DO_PARADROP && falling) && (requested != DO_DOWN || crawls || ra2)
 }
 
 fn resolved_action(
@@ -674,6 +675,7 @@ pub(crate) struct ActionInput<'a> {
     pub crawls: bool,
     pub ra2: bool,
     pub fear: u16,
+    pub falling: bool,
 }
 
 impl ActionInput<'_> {
@@ -689,7 +691,7 @@ impl ActionInput<'_> {
         }
         action_record(requested)?;
         if sequence_frames(self.sequences, requested) == 0
-            || !can_leave_action(self.actor, current, requested, self.crawls, self.ra2)
+            || !can_leave_action(self.actor, current, requested, self.crawls, self.ra2, self.falling)
         {
             return Some(None);
         }
@@ -738,6 +740,7 @@ pub(crate) fn forced_do_action_refused(
     crawls: bool,
     ra2: bool,
     fear: u16,
+    falling: bool,
     high_flying: impl FnOnce() -> bool,
     requested: i32,
 ) -> Option<bool> {
@@ -750,6 +753,7 @@ pub(crate) fn forced_do_action_refused(
         crawls,
         ra2,
         fear,
+        falling,
     }
     .choice(current, requested, true, high_flying)
     .map(|action| action.is_none())
@@ -846,7 +850,14 @@ pub(super) fn apply_infantry_do_action(
         .ok_or("Do_Action requires Infantry Doing")?
         .doing();
     let on_bridge = status.on_bridge();
-    if !can_leave_action(actor, current, requested, facts.crawls, rules.ra2()) {
+    if !can_leave_action(
+        actor,
+        current,
+        requested,
+        facts.crawls,
+        rules.ra2(),
+        substrate.entities.is_falling_down(id),
+    ) {
         return Ok(false);
     }
     let mut requested = if requested == DO_WALK
@@ -1331,8 +1342,8 @@ impl Simulation {
                 .mission_leaf
                 .as_infantry()
                 .is_some_and(|leaf| leaf.doing() == DO_PARADROP)
-                && !actor.is_falling_down()
-        }) {
+        }) && !self.substrate.entities.is_falling_down(id)
+        {
             let answer = self.infantry_do_action(id, DO_READY, true, rules);
             self.apply_call_follow_ups(rules, effects);
             if let Err(cause) = answer {

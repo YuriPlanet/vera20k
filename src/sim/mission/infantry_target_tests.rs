@@ -180,7 +180,6 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
             .as_mut()
             .unwrap()
             .set_is_prone_for_test(before["prone"].as_u64().unwrap() != 0);
-        actor.set_falling_down_for_test(input["falling"].as_u64().unwrap() != 0);
         let initial_target =
             target(before["target"].as_str().unwrap()).map(|target| match target {
                 TargetKind::Entity(id) => TargetKind::Entity(id),
@@ -207,6 +206,9 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
         sim.substrate
             .entities
             .insert_with_hot_for_test(actor, actor_hot);
+        sim.substrate
+            .entities
+            .set_falling_for_test(actor_id, input["falling"].as_u64().unwrap() != 0);
         sim.substrate
             .entities
             .status_mut_for_test(actor_id)

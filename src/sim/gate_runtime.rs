@@ -787,6 +787,9 @@ mod tests {
             let gattling = crate::util::sparse::Sparse::from_value(
                 *sim.substrate.entities.gattling(GATE),
             );
+            let fall = crate::util::sparse::Sparse::from_value(
+                sim.substrate.entities.fall(GATE).clone(),
+            );
             let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(
                 entity,
                 hot,
@@ -797,10 +800,11 @@ mod tests {
                 sim.substrate.entities.berserk(GATE),
                 None,
                 &gattling,
+                &fall,
                 None,
             );
             let bytes = crate::util::save_codec::serialize(&wire).unwrap();
-            let (restored, restored_hot, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
+            let (restored, restored_hot, _, _, _, _, _, _, _, _) = crate::util::save_codec::deserialize::<
                 crate::sim::game_entity::GameEntityWire,
             >(&bytes)
             .unwrap()

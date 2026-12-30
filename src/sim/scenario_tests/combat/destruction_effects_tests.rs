@@ -326,16 +326,21 @@ fn water_cell_sim(rules: &RuleSet, water: bool) -> Simulation {
 /// Puts `id` `height` leptons above cell (12, 12)'s two ground levels and,
 /// for a bomb, lands it from a DropAsBomb fall (the +8F byte persists).
 fn drop_at_height(sim: &mut Simulation, id: u64, bomb: bool, height: i32) {
-    let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
-    // Two ground levels exercise a raw world Z rather than a floor-Z
-    // substitute. Native GetHeight still sees the given height.
-    entity.position.set_exact_z_leptons_for_test(Some(
-        2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS + height,
-    ));
+    {
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
+        // Two ground levels exercise a raw world Z rather than a floor-Z
+        // substitute. Native GetHeight still sees the given height.
+        entity.position.set_exact_z_leptons_for_test(Some(
+            2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS + height,
+        ));
+    }
     if bomb {
-        entity.begin_bomb_fall();
-        entity.finish_fall();
-        assert!(entity.was_dropped_as_bomb(), "landing retains +8F");
+        sim.test_parts_mut().substrate.entities.begin_bomb_fall(id);
+        sim.test_parts_mut().substrate.entities.finish_fall(id);
+        assert!(
+            sim.test_parts().substrate.entities.was_dropped_as_bomb(id),
+            "landing retains +8F"
+        );
     }
 }
 

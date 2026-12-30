@@ -1521,9 +1521,11 @@ mod tests {
         let mut sim = Simulation::new();
         sim.map.resolved_terrain = Some(water_below_bridge_terrain(3));
         let id = spawn_deck_unit(&mut sim.substrate.entities);
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
-        entity.position.set_exact_z_leptons_for_test(Some(1000));
-        entity.set_falling_down_for_test(true);
+        {
+            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            entity.position.set_exact_z_leptons_for_test(Some(1000));
+        }
+        sim.substrate.entities.set_falling_for_test(id, true);
         sim.substrate.occupancy.add(
             5,
             5,
@@ -1556,7 +1558,7 @@ mod tests {
 
         let (e, e_status) = sim.substrate.entities.get_with_status(id).unwrap();
         assert!(!e_status.on_bridge());
-        assert!(e.is_falling_down());
+        assert!(sim.substrate.entities.is_falling_down(id));
         assert_eq!(e.position.exact_z_leptons(), Some(1000));
         let mut frames = 0;
         while !sim.advance_fall(

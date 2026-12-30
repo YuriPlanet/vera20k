@@ -13,7 +13,6 @@ use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::mission::{MissionCom, MissionLeafState, MissionType};
 use crate::sim::movement::fly_height::FlightAttitude;
 use crate::sim::movement::locomotor::LocomotorState;
-use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
@@ -481,9 +480,6 @@ pub struct Attachments {
     /// crash latch.
     #[serde(default)]
     sinking: SinkingState,
-    /// Object-level fall state, shared by Paradrop and DropAsBomb.
-    #[serde(default)]
-    fall: Sparse<ObjectFallState>,
     /// The Magnetron lift's latches and links, a [`LocomotorLift`] that
     /// `locomotor_lift` owns.
     #[serde(default)]
@@ -2360,80 +2356,6 @@ impl GameEntity {
         mission.known_current()
     }
 
-    /// ObjectClass `+0x8D` IsFallingDown. `ObjectClass::Paradrop`
-    /// (`0x005F5940`) raises it at `0x005F5965`, and `ObjectClass::AI`
-    /// clears it when the fall grounds (`0x005F3F86`).
-    pub fn is_falling_down(&self) -> bool {
-        self.fall().falling()
-    }
-
-    pub fn was_dropped_as_bomb(&self) -> bool {
-        self.fall().dropped_as_bomb()
-    }
-
-    /// Phobos `TechnoExt::OnParachuted`. The landing hook reads and clears it.
-    pub fn on_parachuted(&self) -> bool {
-        self.fall().on_parachuted()
-    }
-
-    pub fn mark_on_parachuted(&mut self) {
-        self.fall_mut().mark_on_parachuted();
-    }
-
-    pub fn take_on_parachuted(&mut self) -> bool {
-        self.on_parachuted() && self.fall_mut().take_on_parachuted()
-    }
-
-    pub fn clear_dropped_as_bomb(&mut self) {
-        if self.fall().dropped_as_bomb() {
-            self.fall_mut().clear_bomb();
-        }
-    }
-
-    pub fn fall_rate(&self) -> i32 {
-        self.fall().rate()
-    }
-
-    /// Object+84: the retained attached-Anim flag consumed by ObjectAI5F3FB2.
-    pub fn is_parachuted(&self) -> bool {
-        self.fall().parachuted()
-    }
-
-    pub fn set_attached_anim_flag(&mut self, attached: bool) {
-        if self.fall().parachuted() != attached {
-            self.fall_mut().set_attached_anim_flag(attached);
-        }
-    }
-
-    /// Object+88, the held canopy identity published by Paradrop5F5AF1.
-    /// Presentation reads this identity with the object's other frame facts.
-    pub fn parachute_animation(&self) -> Option<u64> {
-        self.fall().parachute_animation()
-    }
-
-    /// Paradrop5F5AF1 publishes the new canopy at Object+88, through
-    /// [`EntityStore::hold_parachute_animation`](crate::sim::entity_store::EntityStore::hold_parachute_animation).
-    pub fn hold_parachute_animation(
-        &mut self,
-        animation: u64,
-        _: crate::sim::entity_store::AnimHolderAuthority,
-    ) {
-        self.fall_mut().set_parachute_animation(Some(animation));
-    }
-
-    /// Paradrop without a constructed canopy leaves Object+88 empty.
-    pub fn clear_parachute_animation(&mut self) {
-        if self.fall().parachute_animation().is_some() {
-            self.fall_mut().set_parachute_animation(None);
-        }
-    }
-
-    pub fn parachute_animation_expired(&mut self, animation: u64) {
-        if self.fall().parachute_animation() == Some(animation) {
-            self.fall_mut().parachute_animation_expired(animation);
-        }
-    }
-
     /// Note that this entity may come to name another object in a field
     /// `Simulation::entity_expiry_holds` reads, and take the [`NameNote`]
     /// that field's writer requires.
@@ -2454,16 +2376,19 @@ impl GameEntity {
         std::mem::replace(&mut self.names_unread.0, false)
     }
 
-    /// The Anims held in the fields `Simulation::notify_anim_pointer_expired`
-    /// clears when an Anim expires: Object+88's parachute (the owner's
-    /// Detach710410 reaching5F6DA0), the Ares EMP sparkle, the Ares
-    /// attached-effect Anims (10058770) and its ParasiteClass's grapple Anim
-    /// (Anim4's holder announcement725A16..725A4C, PointerExpired
-    /// 62A484..62A490). A field one of those callbacks compares must be
-    /// named here and registered by [`EntityStore`](crate::sim::entity_store::EntityStore).
-    pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
+    /// The Anims held in the entity's own fields that
+    /// `Simulation::notify_anim_pointer_expired` clears when an Anim
+    /// expires: the Ares EMP sparkle, the Ares attached-effect Anims
+    /// (10058770) and its ParasiteClass's grapple Anim (Anim4's holder
+    /// announcement725A16..725A4C, PointerExpired 62A484..62A490). The
+    /// fall column's Object+88 parachute identity is held separately:
+    /// [`EntityStore::held_anims_at`](crate::sim::entity_store::EntityStore::held_anims_at)
+    /// joins it to this iterator, and
+    /// [`EntityStore::hold_parachute_animation`](crate::sim::entity_store::EntityStore::hold_parachute_animation)
+    /// writes it. A field one of those callbacks compares must be named
+    /// here and registered by the store.
+    pub fn held_anims_except_parachute(&self) -> impl Iterator<Item = u64> + '_ {
         [
-            self.parachute_animation(),
             self.emp_sparkle(),
             self.parasite()
                 .class()
@@ -2477,89 +2402,16 @@ impl GameEntity {
     /// Retail gamemd.exe TechnoClass::Detach710410, then
     /// ObjectClass::DetachParachute5F6DA0: owner+60 clears only matching
     /// retained Anim identities, before the child's owner reference clears.
-    pub fn attached_anim_expired(&mut self, animation: u64) {
+    /// The fall column's Object+88 clear is separate:
+    /// [`EntityStore::parachute_animation_expired`](crate::sim::entity_store::EntityStore::parachute_animation_expired),
+    /// called by the caller after this borrow drops.
+    pub fn attached_anim_expired_except_parachute(&mut self, animation: u64) {
         self.expire_behind_anim(animation);
         self.drain.expire_anim(animation);
         if let Some(control) = self.seldom.mind_control.stored_mut() {
             control.anim_pointer_expired(animation);
         }
         self.expire_deploy_anim(animation);
-        self.parachute_animation_expired(animation);
-    }
-
-    /// Paradrop5F5965 raises +8D. SetOwnerObject424C30 owns +84; Paradrop
-    /// preserves the rate retained from any preceding fall.
-    pub fn begin_parachute_fall(&mut self, z: i32) {
-        self.position.put_z(z);
-        self.fall_mut().begin_fall();
-    }
-
-    /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
-    pub fn begin_bomb_fall(&mut self) {
-        self.fall_mut().begin_bomb();
-    }
-
-    /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:770`) sets
-    /// `IsFallingDown` alone for an in-air non-jumpjet type change.
-    pub fn begin_free_fall(&mut self) {
-        self.fall_mut().begin_fall();
-    }
-
-    /// An `IsBomb` Foot's paradrop lands as a bomb (Ares 3.0 10047C60, hook
-    /// 0x5F5ADD).
-    pub fn mark_parachuted_bomb(&mut self) {
-        self.fall_mut().mark_bomb();
-    }
-
-    /// CanMakeStuffUp drops a high paradropped infantryman as a bomb with
-    /// FallRate 0 (Ares 3.0 100680F0, hook 0x55AFB3).
-    pub fn drop_parachute_as_bomb(&mut self) {
-        self.fall_mut().drop_parachute_as_bomb();
-    }
-
-    pub fn finish_fall(&mut self) {
-        if self.fall().falling() {
-            self.fall_mut().finish();
-        }
-    }
-
-    /// FootClass::AI's +8D/+8E edge; true as a DropAsBomb fall starts.
-    pub fn observe_falling_edge(&mut self) -> bool {
-        if !self.fall().falling_edge_pending() {
-            return false;
-        }
-        self.fall_mut().observe_falling_edge()
-    }
-
-    /// Whether [`Self::observe_falling_edge`] changes the edge byte.
-    pub fn falling_edge_pending(&self) -> bool {
-        self.fall().falling_edge_pending()
-    }
-
-    /// ObjectAI5F3FBC..3FFA updates even the grounding frame's rate. When
-    /// Ares plays (`ares`, [`RuleSet::ares`]) it steps a Techno by its type's
-    /// `FallRate.*` (10049BA0, hook 0x5F3FB2); any other object takes the
-    /// stock step or Ares' by `ares_form` ([`RuleSet::ares_form`]).
-    ///
-    /// [`RuleSet::ares`]: crate::rules::ruleset::RuleSet::ares
-    /// [`RuleSet::ares_form`]: crate::rules::ruleset::RuleSet::ares_form
-    pub fn advance_fall_rate(
-        &mut self,
-        parachute_cap: i32,
-        free_fall_cap: i32,
-        object: Option<&crate::rules::object_type::ObjectType>,
-        ares: bool,
-        ares_form: bool,
-    ) {
-        if ares && let Some(object) = object {
-            self.fall_mut().advance_techno_rate(
-                object.techno_combat().fall_rate(),
-                [parachute_cap, free_fall_cap],
-            );
-            return;
-        }
-        self.fall_mut()
-            .advance_rate(parachute_cap, free_fall_cap, ares_form);
     }
 
     /// Mark a live RadioClass-style contact with another entity.

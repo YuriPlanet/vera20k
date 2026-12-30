@@ -162,7 +162,7 @@ fn stationary_move(
         || in_tube
         || entity.is_tethered()
         || entity.pending_entry().is_some()
-        || entity.is_falling_down()
+        || entities.is_falling_down_at(slot)
         || entity.sinking().is_active()
         || entity.is_unit_follower()
         || entity.unit_follower().is_some()

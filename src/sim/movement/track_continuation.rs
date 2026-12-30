@@ -255,16 +255,17 @@ pub(super) fn crush_pursuit_coordinate(
     let victim_in_tube = target
         .object_id()
         .is_some_and(|id| entities.active_tube(id).is_some());
-    let Some((victim, victim_status)) = target
-        .object_id()
-        .and_then(|id| entities.get_with_status(id))
-    else {
+    let Some(victim_id) = target.object_id() else {
         return predicted;
     };
+    let Some((victim, victim_status)) = entities.get_with_status(victim_id) else {
+        return predicted;
+    };
+    let victim_falling = entities.is_falling_down(victim_id);
     if victim.category().is_infantry()
         && victim_status.is_active()
         && !victim_status.in_limbo()
-        && !victim.is_falling_down()
+        && !victim_falling
         && !victim_in_tube
         && victim_status.on_bridge() == mover_core.status().on_bridge()
         && victim.locomotor.as_ref().is_some_and(|loco| {

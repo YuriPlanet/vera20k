@@ -33,6 +33,7 @@ impl DebugObservation {
         entity: &crate::sim::game_entity::GameEntity,
         mission: crate::sim::mission::MissionCom,
         has_miner: bool,
+        falling: bool,
     ) -> Option<Self> {
         entity.seldom.debug_log.as_ref()?;
         Some(Self {
@@ -43,7 +44,7 @@ impl DebugObservation {
             blocked: entity.navigation.path_runtime().path_blocked(),
             destination: entity.navigation.nav_com(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
-            falling: entity.is_falling_down(),
+            falling,
             teleport: entity
                 .locomotor
                 .as_ref()
@@ -59,8 +60,9 @@ impl DebugObservation {
         mission: crate::sim::mission::MissionCom,
         tick: u32,
         has_miner: bool,
+        falling: bool,
     ) {
-        let Some(after) = Self::capture(entity, mission, has_miner) else {
+        let Some(after) = Self::capture(entity, mission, has_miner, falling) else {
             return;
         };
         if self.mission != after.mission {

@@ -228,6 +228,7 @@ impl ProjectileCollisionWorld<'_> {
                             ground_layer: super::display_registry::entity_layer(
                                 target,
                                 target_status,
+                                self.entities.is_falling_down(target.stable_id()),
                                 self.terrain,
                                 Some((self.rules, self.interner)),
                             ) == super::display_layers::DisplayLayer::GROUND,

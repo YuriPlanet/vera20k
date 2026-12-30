@@ -443,7 +443,7 @@ impl<'a> FireSubject<'a> {
             (
                 firer.emp_remaining(),
                 berserk,
-                firer.is_falling_down(),
+                self.entities.is_falling_down_at(firer_slot),
                 firer.sinking().is_active(),
                 firer.passenger_role().in_open_transport(),
                 match transport {
@@ -487,7 +487,9 @@ impl<'a> FireSubject<'a> {
             (
                 0,
                 berserk,
-                false,
+                // Fall lives in the store column, not Attachments, so a
+                // falling firer without attachments still reads here.
+                self.entities.is_falling_down_at(firer_slot),
                 false,
                 false,
                 Transporter::None,
@@ -1300,6 +1302,7 @@ impl FireQuery for WorldQuery<'_, '_> {
             crate::sim::world::entity_layer(
                 target,
                 self.target.status,
+                self.subject.entities.is_falling_down(target.stable_id()),
                 self.subject.terrain(),
                 Some((self.subject.rules, self.subject.interner)),
             )

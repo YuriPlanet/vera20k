@@ -17,7 +17,6 @@ impl Attachments {
         invulnerability: None,
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
-        fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
         temporal: Sparse::EMPTY,
     };
@@ -32,8 +31,8 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
-    /// fall) is guaranteed to hold its default value.
+    /// parasite, cloak, passenger role, lift, temporal, EMP)
+    /// is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
         self.attachments.is_some()
@@ -135,17 +134,6 @@ impl GameEntity {
     #[inline]
     pub fn sinking_mut(&mut self) -> &mut SinkingState {
         &mut self.attachments_mut().sinking
-    }
-
-    /// The object-level fall state.
-    #[inline]
-    pub(super) fn fall(&self) -> &ObjectFallState {
-        &self.attachments().fall
-    }
-
-    #[inline]
-    pub(super) fn fall_mut(&mut self) -> &mut ObjectFallState {
-        &mut self.attachments_mut().fall
     }
 
     /// The Magnetron lift's latches and links.

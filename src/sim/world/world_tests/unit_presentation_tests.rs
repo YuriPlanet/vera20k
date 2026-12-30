@@ -422,8 +422,7 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
     assert_eq!(sim.main_rng.state(), expected_main.state());
 
     // A fresh start after stop chooses again and therefore draws once again.
-    let entity = sim.substrate.entities.get_mut(1).unwrap();
-    entity.set_falling_down_for_test(true);
+    sim.substrate.entities.set_falling_for_test(1, true);
     let before = sim.substrate.entities.body_frame_counter(1).unwrap().get();
     Simulation::tick_after_motion(
         &sim.interner,
@@ -438,11 +437,7 @@ fn move_sound_start_consumes_exactly_one_main_draw() {
         None,
         &configured_rules,
     );
-    sim.substrate
-        .entities
-        .get_mut(1)
-        .unwrap()
-        .set_falling_down_for_test(false);
+    sim.substrate.entities.set_falling_for_test(1, false);
     expected_main.next_u32();
     trigger_move_sound_tail(&mut sim, &configured_rules);
     assert_eq!(sim.main_rng.state(), expected_main.state());

@@ -22,9 +22,10 @@ pub use vera20k_sim_world::sim::occupancy::*;
 pub(crate) fn cell_list_layer_for_entity(
     entity: &GameEntity,
     status: crate::sim::entity_store::HotStatus,
+    falling: bool,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<MovementLayer> {
-    (crate::sim::world::entity_layer(entity, status, terrain, None)
+    (crate::sim::world::entity_layer(entity, status, falling, terrain, None)
         == crate::sim::world::display_layers::DisplayLayer::GROUND)
         .then_some(if status.on_bridge() {
             MovementLayer::Bridge
@@ -44,7 +45,8 @@ pub trait OccupancyGridFixtures {
 impl OccupancyGridFixtures for OccupancyGrid {
     fn rebuild(entities: &crate::sim::entity_store::EntityStore) -> Self {
         Self::rebuild_with(entities, |entity, status| {
-            cell_list_layer_for_entity(entity, status, None)
+            let falling = entities.is_falling_down(entity.stable_id());
+            cell_list_layer_for_entity(entity, status, falling, None)
         })
     }
 }

@@ -206,10 +206,33 @@ fn a_falling_vehicle_draws_its_shadow_on_the_ground_below_its_body() {
     let terrain = crate::map::resolved_terrain::test_flat_ground_grid(32);
     let mut tank = hover_on_ramp(&terrain, "MTNK", 80);
     tank.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Drive));
-    assert!(!has_lifted_unit_shadow(&ObjectRecord::of_test(&tank)));
-    tank.set_falling_down_for_test(true);
-    assert!(has_lifted_unit_shadow(&ObjectRecord::of_test(&tank)));
-    let pose = committed_unit_shadow(&terrain, &tank).unwrap();
+    let mut sim = crate::sim::world::Simulation::new();
+    *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+    let needed = tank.type_ref().index().max(tank.owner().index()) as usize + 1;
+    let interner = sim.interner_mut_for_test();
+    while interner.len() < needed {
+        let filler = interner.len();
+        interner.intern(&format!("TEST-FILLER-{filler}"));
+    }
+    *sim.resolved_terrain_mut_for_test() = Some(terrain.clone());
+    sim.entities_mut_for_test().insert(tank.clone());
+    let record_of = |sim: &crate::sim::world::Simulation| {
+        crate::app::presentation::frame::PresentationFrame::of_test(
+            sim,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+        )
+        .object(tank.stable_id())
+        .cloned()
+        .expect("the inserted tank has a record")
+    };
+    assert!(!has_lifted_unit_shadow(&record_of(&sim)));
+    sim.entities_mut_for_test()
+        .set_falling_for_test(tank.stable_id(), true);
+    let record = record_of(&sim);
+    assert!(has_lifted_unit_shadow(&record));
+    let geometry =
+        VehicleGeometry::read(&record, EntityDrawBand::Air, 0, None, None, None, || true);
+    let pose = lifted_unit_shadow_pose(&record, &terrain, &geometry).unwrap();
     let (x, y) = crate::render::locomotor_visual::screen_position(
         &tank,
         crate::render::locomotor_visual::HighTerrainLift::Native,

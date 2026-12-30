@@ -101,6 +101,7 @@ pub(super) fn hash_entity(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    fall: &crate::sim::object_fall::ObjectFallState,
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
@@ -1180,24 +1181,25 @@ pub(super) fn hash_entity(
         }
         None => 0u8.hash(hasher),
     }
-    if let Some(anim) = entity.parachute_animation() {
+    if let Some(anim) = fall.parachute_animation() {
         b"parachute-animation-v1".hash(hasher);
         anim.hash(hasher);
     }
     // Preserve the idle hash while retaining every nonzero fall word.
-    // Landing retains the rate/+84/+8F for a later DropAsBomb.
-    if entity.is_falling_down()
-        || entity.fall_rate() != 0
-        || entity.is_parachuted()
-        || entity.was_dropped_as_bomb()
-        || entity.on_parachuted()
+    // Landing retains the rate/+84/+8F for a later DropAsBomb. Only the
+    // five derived facts fold; `was_falling` stays out, as before.
+    if fall.falling()
+        || fall.rate() != 0
+        || fall.parachuted()
+        || fall.dropped_as_bomb()
+        || fall.on_parachuted()
     {
         1u8.hash(hasher);
-        entity.is_falling_down().hash(hasher);
-        entity.fall_rate().hash(hasher);
-        entity.is_parachuted().hash(hasher);
-        entity.was_dropped_as_bomb().hash(hasher);
-        entity.on_parachuted().hash(hasher);
+        fall.falling().hash(hasher);
+        fall.rate().hash(hasher);
+        fall.parachuted().hash(hasher);
+        fall.dropped_as_bomb().hash(hasher);
+        fall.on_parachuted().hash(hasher);
     } else {
         0u8.hash(hasher);
     }

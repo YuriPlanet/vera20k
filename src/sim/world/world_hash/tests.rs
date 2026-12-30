@@ -30,6 +30,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                store.fall(id),
                 store.kratos_aircraft_attitude(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
@@ -1238,15 +1239,58 @@ mod mission_authority_hash_tests {
 
     #[test]
     fn falling_state_and_its_fall_rate_change_state_hash() {
-        let base = GameEntity::test_default(1, "MTNK", "Americans", 5, 5);
-        let mut falling = base.clone();
-        falling.set_falling_down_for_test(true);
-        let mut faster = falling.clone();
-        faster.set_fall_rate_for_test(-2);
+        let hash_with_fall = |falling: bool, rate: i32| {
+            let mut sim = Simulation::new();
+            sim.substrate
+                .entities
+                .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+            sim.substrate.entities.set_falling_for_test(1, falling);
+            sim.substrate.entities.set_fall_rate_for_test(1, rate);
+            sim.state_hash()
+        };
+        let base = hash_with_fall(false, 0);
+        let falling_hash = hash_with_fall(true, 0);
+        assert_ne!(base, falling_hash, "IsFallingDown");
+        assert_ne!(falling_hash, hash_with_fall(true, -2), "fall rate");
 
-        let falling_hash = hash_entity(falling);
-        assert_ne!(hash_entity(base), falling_hash, "IsFallingDown");
-        assert_ne!(falling_hash, hash_entity(faster), "fall rate");
+        // Landing retains +84 (attached-Anim flag) and +8F (bomb byte):
+        // each alone changes the hash even when not falling.
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        let landed = sim.state_hash();
+        sim.substrate.entities.set_attached_anim_flag(1, true);
+        assert_ne!(sim.state_hash(), landed, "+84 attached-Anim flag");
+        sim.substrate.entities.set_attached_anim_flag(1, false);
+        assert_eq!(sim.state_hash(), landed, "+84 cleared restores the hash");
+        sim.substrate.entities.begin_bomb_fall(1);
+        sim.substrate.entities.finish_fall(1);
+        assert_ne!(sim.state_hash(), landed, "+8F retained after landing");
+
+        // `was_falling` alone folds nothing: an observed edge that has
+        // since grounded differs only in the edge byte from a plain
+        // begin/finish, and must hash the same.
+        let mut observed = Simulation::new();
+        observed
+            .substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        observed.substrate.entities.begin_bomb_fall(1);
+        assert!(observed.substrate.entities.observe_falling_edge(1));
+        observed.substrate.entities.finish_fall(1);
+        let mut plain = Simulation::new();
+        plain
+            .substrate
+            .entities
+            .insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 5));
+        plain.substrate.entities.begin_bomb_fall(1);
+        plain.substrate.entities.finish_fall(1);
+        assert_eq!(
+            observed.state_hash(),
+            plain.state_hash(),
+            "was_falling alone is not hashed"
+        );
     }
 }
 

@@ -252,7 +252,7 @@ fn a_bridge_drop_plays_voice_falling_once_through_foot_ai() {
         assert_eq!(sim.sound_events.iter().filter(|event| matches!(
             event, super::SimSoundEvent::VocAt { sound_id, .. } if sound_id.name_in(&rules) == "FallingVoice"
         )).count(), expected);
-        assert!(sim.substrate.entities.get(tank).unwrap().is_falling_down());
+        assert!(sim.substrate.entities.is_falling_down(tank));
     }
 }
 
@@ -368,7 +368,10 @@ fn run_drop_case(
         &mut FrameEffects::default(),
     );
     let (transport, transport_core) = sim.substrate.entities.get_with_core(carrier).unwrap();
-    assert!(transport.is_falling_down() && transport.was_dropped_as_bomb());
+    assert!(
+        sim.substrate.entities.is_falling_down(carrier)
+            && sim.substrate.entities.was_dropped_as_bomb(carrier)
+    );
     assert!(!transport_core.status().on_bridge());
     assert_eq!(
         transport_core.health().current(),
@@ -386,11 +389,7 @@ fn run_drop_case(
         Some(MovementLayer::Ground)
     );
     if on_parachuted {
-        sim.substrate
-            .entities
-            .get_mut(carrier)
-            .unwrap()
-            .mark_on_parachuted();
+        sim.substrate.entities.mark_on_parachuted(carrier);
     }
 
     let mut saw_descent = false;
@@ -416,23 +415,23 @@ fn run_drop_case(
         };
         let z = ground_pose::position_world_coord(&entity.position).z;
         saw_descent |= before_z.is_some_and(|old| z < old);
-        if !entity.is_falling_down()
+        if !sim.substrate.entities.is_falling_down(carrier)
             && let Some(expected) = expected_health
         {
             assert!(saw_descent, "normal ObjectAI advances the bridge fall");
             assert_eq!(core.health().current(), expected);
             assert!(
-                !entity.was_dropped_as_bomb(),
+                !sim.substrate.entities.was_dropped_as_bomb(carrier),
                 "a surviving landing clears IsABomb"
             );
             assert!(
-                !entity.on_parachuted(),
+                !sim.substrate.entities.on_parachuted(carrier),
                 "the landing hook consumes OnParachuted"
             );
             assert!(sim.substrate.entities.in_limbo(passenger));
             return;
         }
-        assert!(entity.is_falling_down());
+        assert!(sim.substrate.entities.is_falling_down(carrier));
         assert_eq!(core.health().current(), 37, "damage waits for grounding");
         assert!(sim.substrate.entities.in_limbo(passenger));
     }
@@ -549,7 +548,8 @@ fn vanished_structural_deck_per_cell_arms_the_same_object_fall() {
     let (entity, core) = sim.substrate.entities.get_with_core(id).unwrap();
     let status = core.status();
     assert!(
-        entity.is_falling_down() && entity.was_dropped_as_bomb(),
+        sim.substrate.entities.is_falling_down(id)
+            && sim.substrate.entities.was_dropped_as_bomb(id),
         "percell state: on_bridge={} marked={} z={:?} layer={:?}",
         status.on_bridge(),
         status.cell_marked(),
@@ -597,13 +597,7 @@ fn a_transport_shot_mid_fall_kills_its_passenger_without_the_landing_force_flags
         None,
         &mut FrameEffects::default(),
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(carrier)
-            .unwrap()
-            .is_falling_down()
-    );
+    assert!(sim.substrate.entities.is_falling_down(carrier));
     clear_lifecycle_test_events_for_test(&mut sim.lifecycle_test_events);
     // Fixture SA has full Verses: this is a normal hit, unlike the zero-
     // Verses FORCEDC4 landing control. The byte itself selects KillPassengers.
@@ -701,9 +695,7 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
     let canopy = sim
         .substrate
         .entities
-        .get(infantry)
-        .unwrap()
-        .parachute_animation()
+        .parachute_animation(infantry)
         .expect("retail canopy is bound");
     for _ in 0..512 {
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
@@ -711,25 +703,18 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
             sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33)
                 .frame_committed
         );
-        if !sim
-            .substrate
-            .entities
-            .get(infantry)
-            .unwrap()
-            .is_falling_down()
-            && sim.anim(canopy).is_none()
+        if !sim.substrate.entities.is_falling_down(infantry) && sim.anim(canopy).is_none()
         {
             break;
         }
     }
-    let entity = sim.substrate.entities.get(infantry).unwrap();
-    assert!(!entity.is_falling_down(), "paratrooper landed");
+    assert!(!sim.substrate.entities.is_falling_down(infantry), "paratrooper landed");
     assert!(sim.anim(canopy).is_none(), "canopy finished naturally");
     assert!(
-        !entity.is_parachuted(),
+        !sim.substrate.entities.is_parachuted(infantry),
         "last attached Anim released Object+84"
     );
-    let landing_rate = entity.fall_rate();
+    let landing_rate = sim.substrate.entities.fall_rate(infantry);
 
     put_on_deck(&mut sim, &rules, infantry, false);
     remove_deck(&mut sim);
@@ -743,10 +728,9 @@ fn attached_animation_retirement_releases_a_landed_paratrooper() {
     );
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
-    let entity = sim.substrate.entities.get(infantry).unwrap();
-    assert!(entity.is_falling_down());
+    assert!(sim.substrate.entities.is_falling_down(infantry));
     assert!(
-        entity.fall_rate() < landing_rate,
+        sim.substrate.entities.fall_rate(infantry) < landing_rate,
         "bridge fall is no longer canopy-capped"
     );
 }
@@ -775,10 +759,10 @@ fn in_air_type_conversion_starts_a_phobos_free_fall() {
         id: "TESTCAR".to_owned(),
     };
     assert!(sim.convert_techno_type(transport, &target, &rules, &mut FrameEffects::default()));
-    let (entity, status) = sim.substrate.entities.get_with_status(transport).unwrap();
-    assert!(entity.is_falling_down(), "Foot/Body.cpp:770");
+    let (_, status) = sim.substrate.entities.get_with_status(transport).unwrap();
+    assert!(sim.substrate.entities.is_falling_down(transport), "Foot/Body.cpp:770");
     assert!(
-        entity.on_parachuted(),
+        sim.substrate.entities.on_parachuted(transport),
         "Foot/Body.cpp:783-784 suppresses the custom landing hit"
     );
     assert!(!status.on_bridge(), "landing cell has no deck");
@@ -819,9 +803,8 @@ fn in_air_type_conversion_tests_the_destination_locomotor() {
             id: to.to_owned(),
         };
         assert!(sim.convert_techno_type(unit, &target, &rules, &mut FrameEffects::default()));
-        let entity = sim.substrate.entities.get(unit).unwrap();
-        assert_eq!(entity.is_falling_down(), falls, "{from} -> {to}");
-        assert_eq!(entity.on_parachuted(), falls, "{from} -> {to}");
+        assert_eq!(sim.substrate.entities.is_falling_down(unit), falls, "{from} -> {to}");
+        assert_eq!(sim.substrate.entities.on_parachuted(unit), falls, "{from} -> {to}");
     }
 }
 
@@ -886,19 +869,18 @@ fn in_air_type_conversion_to_an_impassable_cell_arms_a_bomb() {
         "the zero-speed cell is impassable"
     );
     assert!(sim.convert_techno_type(transport, &target, &rules, &mut FrameEffects::default()));
-    let entity = sim.substrate.entities.get(transport).unwrap();
     assert!(
-        entity.is_falling_down(),
+        sim.substrate.entities.is_falling_down(transport),
         "landing fall started; bomb={} parachuted={}",
-        entity.was_dropped_as_bomb(),
-        entity.on_parachuted()
+        sim.substrate.entities.was_dropped_as_bomb(transport),
+        sim.substrate.entities.on_parachuted(transport)
     );
     assert!(
-        entity.was_dropped_as_bomb(),
+        sim.substrate.entities.was_dropped_as_bomb(transport),
         "Foot/Body.cpp:774-779 grants the crash death"
     );
     assert!(
-        !entity.on_parachuted(),
+        !sim.substrate.entities.on_parachuted(transport),
         "a blocked landing is a bomb, not a parachuted fall"
     );
 }
@@ -938,9 +920,11 @@ fn in_air_type_conversion_over_a_bridges_outer_lane_arms_a_bomb() {
             id: "TESTCAR".to_owned(),
         };
         assert!(sim.convert_techno_type(transport, &target, &rules, &mut FrameEffects::default()));
-        let entity = sim.substrate.entities.get(transport).unwrap();
-        assert!(entity.is_falling_down(), "{flags:#x} {refuses}");
-        let fall = (entity.was_dropped_as_bomb(), entity.on_parachuted());
+        assert!(sim.substrate.entities.is_falling_down(transport), "{flags:#x} {refuses}");
+        let fall = (
+            sim.substrate.entities.was_dropped_as_bomb(transport),
+            sim.substrate.entities.on_parachuted(transport),
+        );
         assert_eq!(fall, (crashes, !crashes), "{flags:#x} {refuses}");
         // A frame binds the rule from the Phobos switch again.
         if !refuses {
@@ -952,7 +936,7 @@ fn in_air_type_conversion_over_a_bridges_outer_lane_arms_a_bomb() {
         }
         let landed = sim.substrate.entities.get(transport);
         assert_eq!(landed.is_none(), crashes, "{flags:#x}");
-        assert!(landed.is_none_or(|entity| !entity.is_falling_down()));
+        assert!(landed.is_none_or(|_| !sim.substrate.entities.is_falling_down(transport)));
     }
 }
 
@@ -1014,13 +998,7 @@ fn surviving_infantry_landing_clears_should_deploy() {
         None,
         &mut FrameEffects::default(),
     );
-    assert!(
-        sim.substrate
-            .entities
-            .get(infantry)
-            .unwrap()
-            .is_falling_down()
-    );
+    assert!(sim.substrate.entities.is_falling_down(infantry));
     for _ in 0..100 {
         let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
         assert!(
@@ -1028,10 +1006,10 @@ fn surviving_infantry_landing_clears_should_deploy() {
                 .frame_committed
         );
         let (entity, core) = sim.substrate.entities.get_with_core(infantry).unwrap();
-        if !entity.is_falling_down() {
+        if !sim.substrate.entities.is_falling_down(infantry) {
             assert_eq!(core.health().current(), 30);
-            assert!(!entity.was_dropped_as_bomb());
-            assert!(!entity.on_parachuted());
+            assert!(!sim.substrate.entities.was_dropped_as_bomb(infantry));
+            assert!(!sim.substrate.entities.on_parachuted(infantry));
             assert_eq!(
                 entity.mission_leaf.as_infantry().unwrap().pending_deploy(),
                 0,

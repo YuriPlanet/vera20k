@@ -823,6 +823,7 @@ pub(super) fn defer_path_search_in(
         id,
         active_tube,
         actor.map(|(_, actor)| actor),
+        entities.is_falling_down(id),
         request,
     ) else {
         return false;
@@ -999,11 +1000,12 @@ impl PathBatch {
         id: u64,
         active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
         actor: Option<&GameEntity>,
+        falling: bool,
         request: WaitingRequest,
     ) -> Option<WaitingRequest> {
-        if actor.is_some_and(|actor| {
-            actor.is_falling_down() || heads_for_own_cell(actor, active_tube, request, terrain)
-        }) {
+        if falling
+            || actor.is_some_and(|actor| heads_for_own_cell(actor, active_tube, request, terrain))
+        {
             return None;
         }
         Some(self.continuation(slot, id, request))
@@ -1019,6 +1021,7 @@ pub(super) fn deferred_path_request(
     entity: &GameEntity,
     active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     slot: Option<EntitySlot>,
+    falling: bool,
     request: WaitingRequest,
     installing: bool,
 ) -> Option<WaitingRequest> {
@@ -1029,7 +1032,7 @@ pub(super) fn deferred_path_request(
     if !installing && batch.ready.get(&id).is_some_and(|answer| !answer.claimed) {
         return None;
     }
-    batch.pending_request(terrain, slot, id, active_tube, Some(entity), request)
+    batch.pending_request(terrain, slot, id, active_tube, Some(entity), falling, request)
 }
 
 /// Only the actor can claim its answer. Publish the exact request
