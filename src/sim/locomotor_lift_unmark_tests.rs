@@ -227,9 +227,9 @@ fn releasing_a_lift_before_the_first_step_uses_the_current_bridge_height() {
                 &mut FrameEffects::default(),
             );
             let entities = &scene.sim.substrate.entities;
-            assert_eq!(entities.get(scene.lifter).unwrap().lift().target(), None);
+            assert_eq!(entities.lift(scene.lifter).target(), None);
             let miner = entities.get(scene.miner).unwrap();
-            assert_eq!(miner.lift().source(), None);
+            assert_eq!(entities.lift(scene.miner).source(), None);
             let dropped = deck && phobos;
             assert_eq!(miner.crash.is_crashing(), dropped, "{label}");
             assert_eq!(miner.seldom.drop_credit.being_manipulated(), dropped, "{label}");

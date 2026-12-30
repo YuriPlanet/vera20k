@@ -241,7 +241,7 @@ pub(crate) fn foot_ai_end_piggyback(
     let Some(entity) = substrate.entities.get(id) else {
         return false;
     };
-    if !piggyback_end_admitted(entity) {
+    if !piggyback_end_admitted(entity, substrate.entities.lift(id)) {
         return false;
     }
     let jumpjet = entity

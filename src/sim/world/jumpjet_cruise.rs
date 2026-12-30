@@ -1267,7 +1267,7 @@ pub(in crate::sim::world) fn cruise_process(
         // same step. In that case descent has yet to run there.
         && !host.crash_latched
         && let Some((unit, hot)) = host.sim.substrate.entities.get_with_hot(stable_id)
-        && unit.lift().swap_active()
+        && host.sim.substrate.entities.lift(stable_id).swap_active()
         && hot.status().is_live_on_map(hot.is_alive())
         && hot.status().cell_marked()
         && !unit.passenger_role().is_inside_transport()
