@@ -71,6 +71,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 
 /// The native shot a `Fire` decision is about.
+#[derive(Clone, Copy)]
 pub(super) struct NativeShot<'a> {
     pub(super) shooter: u64,
     pub(super) target: TargetKind,

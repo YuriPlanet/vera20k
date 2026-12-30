@@ -48,19 +48,176 @@ fn available(v: &View, p: &Profiles, s: &ArmyState, u: &Own, spy: bool) -> bool 
             .is_some_and(|hunt| hunt.units.contains(&u.id))
         && s.scout != Some(u.id)
         && !reserved(s, u.id)
-        && p.get(u.type_id).is_some_and(|ty| {
-            ty.passengers > 0
-                && !ty.no_manual_enter
-                && !ty.naval
-                && ty.speed > 0
-                && if ty.flies {
-                    spy && !ty.airport_bound && u.kind == Kind::Transport
-                } else {
-                    (u.kind == Kind::Vehicle
-                        || (u.kind == Kind::Transport && !tech_rides::crosses(ty)))
-                        && (!spy || ty.gunner || ty.passengers == 1)
+        && p.get(u.type_id).is_some_and(|ty| carrier(ty, u.kind, spy))
+}
+
+fn carrier(ty: &Profile, kind: Kind, spy: bool) -> bool {
+    ty.passengers > 0
+        && !ty.no_manual_enter
+        && !ty.naval
+        && ty.speed > 0
+        && if ty.flies {
+            spy && !ty.airport_bound && kind == Kind::Transport
+        } else {
+            (kind == Kind::Vehicle || (kind == Kind::Transport && !tech_rides::crosses(ty)))
+                && (!spy || ty.gunner || ty.passengers == 1)
+        }
+}
+
+// Only request a new ride if both halves of the trip can be built.
+// Reuse the launch survey. In particular, an island alone never warrants a lift.
+pub(crate) fn request_carrier(
+    sim: &Simulation,
+    rules: &RuleSet,
+    v: &View,
+    p: &Profiles,
+    s: &ArmyState,
+    roster: &crate::sim::commander_bridge::PlayerBuildRoster<'_>,
+    spy: bool,
+) -> Option<InternedId> {
+    use crate::sim::ai_unit_choice::UnitChoiceKind;
+    use crate::sim::commander_bridge::owns_or_ordered;
+    let zones = sim.zone_grid()?;
+    let house = sim.houses().get(&v.owner)?;
+    let money = crate::sim::credit_income::available_money(sim.houses(), v.owner);
+    let foot = infantry_reach_near(sim, v.base_center)?;
+    // The ordinary infantry order picks the first legal type. A cheaper
+    // alternative cannot make an incompatible carrier a useful purchase.
+    let (rider, fare) = p
+        .production_candidates(UnitChoiceKind::Infantry)
+        .iter()
+        .find_map(|&(_, id, idx)| {
+            let ty = p.profile_at(idx);
+            let eligible = if spy {
+                ty.spy
+            } else {
+                ty.kind == Kind::Engineer
+            };
+            if !eligible {
+                return None;
+            }
+            let object = sim.interner().object_type(id, rules)?;
+            (!super::super::national::skip(rules, object, ty)
+                && roster.can_build(sim, rules, object))
+            .then(|| (id, sim.cost_of(v.owner, object, rules)))
+        })?;
+    let mut best = None;
+    for &(_, id, idx) in p.production_candidates(UnitChoiceKind::Unit) {
+        let ty = p.profile_at(idx);
+        if !carrier(ty, ty.kind, spy) || ty.open_topped {
+            continue;
+        }
+        let Some(obj) = sim.interner().object_type(id, rules) else {
+            continue;
+        };
+        if super::super::national::skip(rules, obj, ty)
+            || !tech_rides::accepts(sim, rules, id, rider)
+        {
+            continue;
+        }
+        let price = sim.cost_of(v.owner, obj, rules);
+        let owned = owns_or_ordered(house, sim.production(), obj, id);
+        if !owned
+            && (money.saturating_sub(price) < fare.max(1000) || !roster.can_build(sim, rules, obj))
+        {
+            continue;
+        }
+        let reach = if ty.flies {
+            None
+        } else {
+            let Some(at) = zone_cell(sim, ty.zone, v.base_center) else {
+                continue;
+            };
+            let Some(reach) = reach_at(sim, ty.zone, at) else {
+                continue;
+            };
+            Some(reach)
+        };
+        for e in &v.seen {
+            if !v.enemies.contains(&e.owner)
+                || !e.kind.building()
+                || e.invulnerable
+                || s.insertions.iter().any(|r| r.target == e.id)
+            {
+                continue;
+            }
+            let distant = distance_sq(e.cell, v.base_center) > 15 * 15;
+            if spy {
+                let Some(target) = sim.interner().object_type(e.type_id, rules) else {
+                    continue;
+                };
+                if !p.get(e.type_id).is_some_and(|t| t.spyable)
+                    || !(rules.ares_form() && target.infiltration_rules().custom)
+                        && rewards::score(
+                            sim,
+                            rules,
+                            v.owner,
+                            e.owner,
+                            target,
+                            s.mode == Mode::Advance,
+                            0,
+                        )
+                        .is_none()
+                    || v.contacts().any(|d| {
+                        p.get(d.type_id).is_some_and(|t| t.detect_disguise)
+                            && distance_sq(d.cell, e.cell) <= 81
+                    })
+                {
+                    continue;
                 }
+                let walk = reaches(sim, foot, e.cell, 4);
+                if walk && (!distant || !screened(v, p, v.base_center, e.cell))
+                    || !walk && !ty.flies
+                {
+                    continue;
+                }
+            } else if !distant || !prize(sim, rules, p, e) {
+                continue;
+            }
+            if drop_site(zones, v, p, v.base_center, e, reach).is_none() {
+                continue;
+            }
+            // Rank the route before the price. A car at home cannot
+            // cover a channel or displace a safe flight past a screen.
+            let rank = (spy && !ty.flies, !owned, price);
+            if best.is_none_or(|(old, _)| rank < old) {
+                best = Some((rank, (!owned).then_some(id)));
+            }
+            break;
+        }
+    }
+    best.and_then(|(_, id)| id)
+}
+
+fn screened(v: &View, p: &Profiles, from: Cell, to: Cell) -> bool {
+    v.contacts().any(|e| {
+        p.get(e.type_id).is_some_and(|t| {
+            (t.detect_disguise || e.kind == Kind::Vehicle && t.ground_range > 0)
+                && distance_to_way_sq(e.cell, from, to) <= 36
         })
+    })
+}
+
+fn turn_away(from: Cell, target: Cell, mut open: impl FnMut(Cell, Cell) -> bool) -> Option<Cell> {
+    // The strict unload pass checks the rear cell and the next one.
+    // After one step the rear is the cell we just vacated.
+    let mut best = None;
+    for dx in -1i16..=1 {
+        for dy in -1i16..=1 {
+            let cell = |x, y| Some((from.0.checked_add_signed(x)?, from.1.checked_add_signed(y)?));
+            let (Some(turn), Some(exit)) = (cell(dx, dy), cell(-dx, -dy)) else {
+                continue;
+            };
+            let d = distance_sq(exit, target);
+            if d < distance_sq(from, target) && open(turn, exit) {
+                let key = (d, distance_sq(turn, target), turn);
+                if best.is_none_or(|old| key < old) {
+                    best = Some(key);
+                }
+            }
+        }
+    }
+    best.map(|(_, _, turn)| turn)
 }
 
 pub(crate) fn opportunity(
@@ -160,15 +317,30 @@ fn approach(
     air: bool,
 ) -> Option<Cell> {
     let zones = zones?;
-    let foot = zones.map_for(MovementZone::Infantry)?;
-    let door = zone_cell_near(foot, e.cell)?;
-    let infantry = foot.zone_at(door.0, door.1, MovementLayer::Ground);
     let driver = if air {
         None
     } else {
-        let reach = reach_in_grid(zones, p, u)?;
-        Some((zones.map_for(reach.zone())?, reach.component()))
+        Some(reach_in_grid(zones, p, u)?)
     };
+    drop_site(zones, v, p, u.cell, e, driver)
+}
+
+fn drop_site(
+    zones: &ZoneGrid,
+    v: &View,
+    p: &Profiles,
+    from: Cell,
+    e: &Seen,
+    reach: Option<Reach>,
+) -> Option<Cell> {
+    let foot = zones.map_for(MovementZone::Infantry)?;
+    let door = zone_cell_near(foot, e.cell)?;
+    let infantry = foot.zone_at(door.0, door.1, MovementLayer::Ground);
+    let driver = match reach {
+        Some(r) => Some((zones.map_for(r.zone())?, r.component())),
+        None => None,
+    };
+    let air = driver.is_none();
     let mut best = None;
     for radius in if air { 10..=18 } else { 2..=5 } {
         for (dx, dy) in [
@@ -202,7 +374,7 @@ fn approach(
                 && v.contacts().any(|enemy| {
                     p.get(enemy.type_id).is_some_and(|g| {
                         (g.hits_air()
-                            && distance_to_way_sq(enemy.cell, u.cell, at)
+                            && distance_to_way_sq(enemy.cell, from, at)
                                 <= (g.air_range.clamp(1, 64) + 3).pow(2))
                             || (g.ground_range > 0
                                 && distance_sq(enemy.cell, at)
@@ -214,7 +386,7 @@ fn approach(
             {
                 continue;
             }
-            let key = (distance_sq(e.cell, at), distance_sq(u.cell, at), at);
+            let key = (distance_sq(e.cell, at), distance_sq(from, at), at);
             if best.is_none_or(|old| key < old) {
                 best = Some(key);
             }
@@ -335,6 +507,17 @@ pub(super) fn manage_raids(
             // A valuable building across the water must not hide a reachable
             // target on the carrier's own shore.
             let found = targets.into_iter().find_map(|e| {
+                if spy {
+                    let prefer_air = !unit_reaches(sim, p, rider, e.cell, 4)
+                        || screened(v, p, rider.cell, e.cell);
+                    carriers.sort_by_key(|u| {
+                        (
+                            p.get(u.type_id).is_none_or(|t| t.flies != prefer_air),
+                            distance_sq(rider.cell, u.cell),
+                            u.id,
+                        )
+                    });
+                }
                 carriers
                     .iter()
                     .copied()
@@ -509,8 +692,15 @@ pub(super) fn manage_raids(
             } else if distance_sq(u.cell, at) <= 1 {
                 // The unload routine prefers the rear. Take a short step away
                 // from the building so the passenger exits toward its door.
-                let turn = toward(u.cell, e.cell, -1);
-                if !air && turn != u.cell && unit_reaches(sim, p, u, turn, 0) {
+                if !air
+                    && let Some(turn) = turn_away(u.cell, e.cell, |turn, exit| {
+                        unit_reaches(sim, p, u, turn, 0)
+                            && !o.blocks_ground_cell(turn, false)
+                            && !o.blocks_ground_cell(exit, false)
+                            && reach_at(sim, MovementZone::Infantry, u.cell)
+                                .is_some_and(|r| reaches(sim, r, exit, 0))
+                    })
+                {
                     r.turning = Some(turn);
                     o.move_to_exact(s, u, turn);
                 } else {
@@ -554,6 +744,18 @@ pub(super) fn manage_raids(
             o.hold(raid.passenger);
         }
     }
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn turn_places_the_second_unload_cell_towards_the_target() {
+    assert_eq!(turn_away((10, 10), (13, 14), |_, _| true), Some((9, 9)));
+    assert_eq!(
+        turn_away((10, 10), (13, 14), |_, exit| exit != (11, 11)),
+        Some((10, 9))
+    );
+    assert_eq!(turn_away((10, 10), (13, 14), |_, _| false), None);
+    assert_eq!(turn_away((0, 0), (4, 5), |_, _| true), None);
 }
 
 #[cfg(all(test, tests_sim_commander))]
@@ -1215,6 +1417,17 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
                 .is_some_and(|cargo| cargo.passengers().contains(&eng));
     };
     assert!(boarded && unload && !sim.entities().in_limbo(eng));
+    let cell = |id| {
+        let pos = &sim.entities().get(id).unwrap().position;
+        (pos.rx(), pos.ry())
+    };
+    assert!(
+        distance_sq(cell(eng), cell(plant)) < distance_sq(cell(car), cell(plant)),
+        "engineer {:?}, carrier {:?}, plant {:?}",
+        cell(eng),
+        cell(car),
+        cell(plant)
+    );
     assert!(state.insertions[0].captor.is_some());
 
     // A house transfer also marks the structure captured. It must not
@@ -1277,7 +1490,10 @@ fn raid_sale_requires_a_new_engineer_capture_and_a_legal_sale() {
     let (mut sim, mut state) = enter(sim, state);
     assert!(state.pending_sales.contains_key(&plant));
     let mut short = sim.clone();
-    short.session_mut_for_test().game_options_mut_for_test().short_game = true;
+    short
+        .session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = true;
     let mut keep = state.clone();
     assert!(step(&short, &mut keep, frame + 240).is_empty());
     assert!(keep.pending_sales.contains_key(&plant) && !keep.strategy.expecting_refund);

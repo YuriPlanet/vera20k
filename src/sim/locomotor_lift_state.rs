@@ -164,6 +164,11 @@ impl LocomotorLift {
         self.target = None;
     }
 
+    /// The lift counts for nothing more; the borrowed locomotor stays.
+    pub fn clear_swap(&mut self) {
+        self.swap_active = false;
+    }
+
     /// `+0x6AD`: a Magnetron lifted this object.
     pub const fn swap_active(self) -> bool {
         self.swap_active

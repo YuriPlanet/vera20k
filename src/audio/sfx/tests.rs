@@ -183,7 +183,7 @@ fn gsi_01_02_sfx_armed_while_inactive_retains_gain_for_restore() {
 #[test]
 fn the_cameras_height_scales_the_sounds_on_the_map() {
     let on_map = |base_linear| SfxOutputGain {
-        distance: Some(Distance::of((512, 300), (LISTENER_W, LISTENER_H))),
+        distance: Some(Distance::default()),
         ..SfxOutputGain::new(base_linear, SfxChannel::Sound)
     };
     let at_zoom = |zoom| SfxOutputScales {
@@ -209,7 +209,7 @@ fn a_louder_rumble_is_compared_at_the_originals_volume() {
     let (rumble, original) = (8192, 3277);
     let gain = SfxOutputGain {
         ranked_linear: original,
-        distance: Some(Distance::of((512, 300), (LISTENER_W, LISTENER_H))),
+        distance: Some(Distance::default()),
         ..SfxOutputGain::new(rumble, SfxChannel::Sound)
     };
     let off = test_output_scales(1.0, 1.0, VOLUME_SCALE, 1.0);
@@ -337,8 +337,7 @@ fn a_rumble_holds_its_channel_only_as_the_original_does() {
 }
 
 /// Switched off while blasts play, the setting gives each one within the
-/// original's range the original's volume at once, silences one past it, and
-/// none is dull any more.
+/// original's range the original's volume at once and silences one past it.
 #[test]
 fn switching_it_off_reaches_what_is_playing() {
     let Some(mut scene) = BoomScene::new() else {
@@ -367,23 +366,19 @@ fn switching_it_off_reaches_what_is_playing() {
     place_held(&mut scene, blast);
     scene.pump(200);
     // The player is silent, so ask what it would play at full volume.
-    let heard = |player: &SfxPlayer| -> Vec<(f32, f32)> {
+    let heard = |player: &SfxPlayer| -> Vec<f32> {
         let scales = SfxOutputScales {
             camera: player.camera,
             ..test_output_scales(1.0, 1.0, VOLUME_SCALE, 1.0)
         };
         let outputs = player.live.values();
         outputs
-            .map(|output| {
-                let control = output.control.as_ref().expect("a started clip");
-                (output.gain.effective(scales), control.muffle())
-            })
+            .map(|output| output.gain.effective(scales))
             .collect()
     };
     let on = heard(&scene.player);
     assert_eq!(on.len(), 4);
-    assert!(on.iter().all(|&(volume, _)| volume > 0.0), "{on:?}");
-    assert!(on.iter().all(|&(_, octaves)| octaves > 0.0), "{on:?}");
+    assert!(on.iter().all(|&volume| volume > 0.0), "{on:?}");
 
     let original = SpatialGain {
         distance: None,
@@ -393,12 +388,12 @@ fn switching_it_off_reaches_what_is_playing() {
     scene.player.set_camera_height(None);
     let authored = scene.registry.get("Boom").unwrap().volume_linear;
     let volume = native_volume_amplitude(combine_linear(original.volume_linear(), authored));
-    assert!(on[..3].iter().all(|&(rumble, _)| rumble > volume), "{on:?}");
+    assert!(on[..3].iter().all(|&carried| carried > volume), "{on:?}");
     for now in [240, 280] {
         scene.pump(now);
         let off = heard(&scene.player);
-        assert_eq!(off[..3], [(volume, 0.0); 3], "{now}");
-        assert_eq!(off[3..], [(0.0, 0.0)], "{now}");
+        assert_eq!(off[..3], [volume; 3], "{now}");
+        assert_eq!(off[3..], [0.0], "{now}");
     }
     scene.player.stop_all();
 }

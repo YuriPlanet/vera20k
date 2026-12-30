@@ -275,6 +275,11 @@ fn lan_transfer_failure_message(
     mods: &crate::app::mods::Mods,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<String> {
+    if let Some(notice) = error.chain().find_map(|cause| {
+        cause.downcast_ref::<crate::app::shell_network_setup::LanAgreementMismatchNotice>()
+    }) {
+        return Some(notice.0.clone());
+    }
     if error
         .chain()
         .any(|cause| cause.is::<crate::rules::room_inis::GameplayIniRootsMismatch>())

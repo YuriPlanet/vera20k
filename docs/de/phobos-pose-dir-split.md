@@ -56,9 +56,9 @@ Quelle: `src/Ext/Rules/Body.h`, `src/Ext/Rules/Body.cpp`, `src/Ext/Aircraft/Body
 
 ## Restpunkte
 
-VERA20K deckt weiterhin die `SpawnOwner`-Ausrichtung eines Spawnee nicht ab.
-`LandingDir`, `AircraftDockingDir*` sowie die Kontakt- und Dockzweige gehören
-zur Funktion für benutzerdefinierte Landungsausrichtungen im Flight-Update;
+Die `SpawnOwner`-Ausrichtung eines Spawnee, `LandingDir`,
+`AircraftDockingDir*` sowie die Kontakt- und Dockzweige gehören zur Funktion
+für benutzerdefinierte Landungsausrichtungen im Flight-Update;
 diese Funktion ergänzt ihren `PoseDir.Field`-Fallback.
 
 Fabrikausgänge und GrandOpening lesen `LandingDir` des Flugzeugs nicht: Eine

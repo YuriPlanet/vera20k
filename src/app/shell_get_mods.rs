@@ -17,8 +17,16 @@ use crate::app::renderer_state::RendererState;
 use crate::app::shell_mods::{installed_mods, sync_list, update_list, wheel_list};
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
+use crate::app::mod_library::Standing;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+use crate::i18n::{tr, tr_fill};
 use crate::render::gpu::GpuContext;
 use crate::ui::get_mods_shell::{BACK, DIALOG, DOWNLOAD, nodes};
 use crate::ui::mods_shell::ModsLayout;
@@ -52,11 +60,17 @@ pub fn picked<'a>(mods: &'a Mods, dialogs: &DialogController) -> Option<&'a Libr
         .get(family_list_selected(dialogs, DIALOG)?)
 }
 
-/// Whether Download has something to do for the mod picked.
-pub fn can_download(mods: &Mods, dialogs: &DialogController) -> bool {
+/// How the mod picked stands on this computer.
+fn standing(mods: &Mods, dialogs: &DialogController) -> Option<Standing> {
     let installed = mods.page().unwrap_or_default();
-    picked(mods, dialogs)
-        .is_some_and(|offered| mods.library().standing(offered, installed).can_download())
+    Some(mods.library().standing(picked(mods, dialogs)?, installed))
+}
+
+/// Whether Download, or Uninstall in its place, has something to do for the
+/// mod picked.
+pub fn can_act(mods: &Mods, dialogs: &DialogController) -> bool {
+    standing(mods, dialogs)
+        .is_some_and(|standing| standing.can_download() || standing == Standing::Installed)
 }
 
 fn first_row(mods: &Mods) -> Option<usize> {
@@ -137,7 +151,7 @@ pub fn handle_get_mods_mouse(
     down: Option<bool>,
 ) -> bool {
     let layout = sync(&renderer.gpu, mods, dialogs, shell_layout);
-    let enabled = [(DOWNLOAD, can_download(mods, dialogs))];
+    let enabled = [(DOWNLOAD, can_act(mods, dialogs))];
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -160,6 +174,39 @@ pub fn handle_get_mods_mouse(
     if pressed == Some(DOWNLOAD)
         && let Some(offered) = picked(mods, dialogs).cloned()
     {
+        if standing(mods, dialogs) == Some(Standing::Installed) {
+            let installed = mods.page().unwrap_or_default();
+            let removal = config.game_config().and_then(|config| {
+                let settings = config.paths.settings_dir();
+                mods.library().installed_as(&offered, installed, settings)
+            });
+            if let Some((removal, newer)) = removal {
+                let named = removal.named();
+                let question = if newer {
+                    tr_fill(
+                        "VERA:ModUninstallNewer",
+                        &[("mod", &named), ("version", &offered.version)],
+                    )
+                } else {
+                    tr_fill("VERA:ModUninstallConfirm", &[("mod", &named)])
+                };
+                super::shell_mods::ask_removal(
+                    platform,
+                    renderer,
+                    shell_art,
+                    main_menu,
+                    mods,
+                    dialogs,
+                    process_assets,
+                    strings,
+                    settings,
+                    question,
+                    tr("VERA:ModUninstall"),
+                    removal,
+                );
+            }
+            return false;
+        }
         super::shell_mod_import::download_mod(
             platform,
             config,

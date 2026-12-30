@@ -256,6 +256,30 @@ impl LiveCommandSession {
         mode: LiveCommandMode,
         clock: Option<OrderingCertificate>,
     ) -> Result<Self, LiveCommandError> {
+        let begin = Self::prepare(
+            agreement,
+            &transport,
+            local_house,
+            initial_seed,
+            frame_send_rate,
+            mode,
+            clock,
+        )?;
+        Ok(begin(transport))
+    }
+
+    /// Everything that can refuse a start, while its owner still holds the
+    /// `transport` and can leave the match with it. The answer begins the
+    /// session [`Self::new`] makes, once it has the transport.
+    pub fn prepare(
+        agreement: StartupAgreement,
+        transport: &LanUdpTransport,
+        local_house: i8,
+        initial_seed: u32,
+        frame_send_rate: NonZeroU32,
+        mode: LiveCommandMode,
+        clock: Option<OrderingCertificate>,
+    ) -> Result<impl FnOnce(LanUdpTransport) -> Self + use<>, LiveCommandError> {
         // Only a LAN room has the players accept a module.
         if let Some(policy) = agreement.automation() {
             if clock.is_some() || mode != LiveCommandMode::Lan
@@ -300,7 +324,7 @@ impl LiveCommandSession {
         };
         let sequenced = clock
             .map(|clock| {
-                sequenced::SequencedSession::new(&agreement, &transport, local_house, &clock)
+                sequenced::SequencedSession::new(&agreement, transport, local_house, &clock)
             })
             .transpose()?;
         let startup = startup::StartupHandshake::new(
@@ -310,9 +334,10 @@ impl LiveCommandSession {
             initial_seed,
             frame_send_rate,
         )?;
-        Ok(Self {
+        let exchange = CommandExchange::new(houses)?;
+        Ok(move |transport| Self {
             transport,
-            exchange: CommandExchange::new(houses)?,
+            exchange,
             startup,
             local_house,
             initial_seed,
@@ -375,9 +400,25 @@ impl LiveCommandSession {
     ///lobby after gameplay. No second transport is constructed during return.
     pub fn into_transport(mut self) -> LanUdpTransport {
         if self.uses_sequenced_lockstep() {
-            self.transport.retire_relay();
+            self.transport.leave_relay();
         }
         self.transport
+    }
+
+    /// The player closes the game that has loaded and waits for the start. The
+    /// relay calls it off for those who wait too, but tells nobody who is still
+    /// on the loading screen: `farewell`, a global message, does
+    /// ([`LanUdpTransport::abandon_start`]). Once the match runs, and for a
+    /// player on the way back to it, this does nothing: the relay's word alone
+    /// ends such a player's part.
+    pub fn abandon_start(&mut self, farewell: &[u8]) {
+        if self.uses_sequenced_lockstep()
+            && self.startup_pending()
+            && !self.restoring_match()
+            && !self.is_watching()
+        {
+            self.transport.abandon_start(farewell);
+        }
     }
 
     pub fn uses_sequenced_lockstep(&self) -> bool {
@@ -579,8 +620,27 @@ impl LiveCommandSession {
             .is_some_and(|session| session.request_speed(frames_per_second))
     }
 
+    /// VERA: a bit for each participant of a relay match whom the others
+    /// wait for no longer where the games themselves wait: a player who left,
+    /// or whom the relay has not heard from for half a minute. A direct LAN
+    /// match has no relay to say so.
+    pub fn absent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.absent_sources())
+    }
+
+    /// VERA: a bit for each participant the relay lost touch with at some
+    /// time in this match, back since or not.
+    pub fn ever_silent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.ever_silent_sources())
+    }
+
     /// Authored presentation is a deliberate local hold on every player.
-    /// Only the host controls the shared relay clock for this boundary.
+    /// Whoever leads there stops the shared relay clock for it. Should they
+    /// not, having dropped out, another player does.
     pub fn set_narrative_hold(&mut self, hold: Option<NarrativeHold>) {
         if let Some(session) = &mut self.sequenced {
             session.set_narrative_hold(hold);

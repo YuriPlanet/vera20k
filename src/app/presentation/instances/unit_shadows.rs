@@ -8,6 +8,7 @@ use super::{
     push_unit_sprite, voxel_shadow_z_gradient,
 };
 use crate::map::lighting;
+use crate::map::voxel_slope::ramp_row;
 use crate::render::draw_state::FX_SHADOW;
 use crate::render::unit_atlas::UnitShadowPart;
 use crate::render::voxel_image_cache::VoxelImageCache;
@@ -133,7 +134,8 @@ pub(super) fn carried_shadow_pose(
         let mut neighbor = cell.coord;
         let axis = usize::from(cell.flags & BRIDGE_FLAG_DIRECTION_ZERO != 0);
         neighbor[axis] = neighbor[axis].wrapping_sub(1);
-        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0 {
+        if foot_depth::depth_cell(terrain, None, None, neighbor).flags & BRIDGE_FLAG_STRUCTURAL != 0
+        {
             // The span raises the landing point by four projected levels.
             shadow.anchor[1] -= 60.0;
         }
@@ -590,12 +592,15 @@ pub(super) fn admitted_lifted_shadow(
     if !has_lifted_unit_shadow(entity) || !unit_shadow_admitted(entity, no_shadow, band) {
         return None;
     }
-    lifted_shadow_at(
+    let mut shadow = lifted_shadow_at(
         entity,
         scene.runtime.view().resolved_terrain()?,
         geometry,
         flat_level,
-    )
+    )?;
+    let phobos = scene.rules.is_some_and(|rules| rules.phobos());
+    shadow.slope = ramp_row(shadow.slope, phobos);
+    Some(shadow)
 }
 
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
@@ -768,7 +773,10 @@ pub(super) fn model_shadow_draw(
         let pose = if entity.on_carryall {
             cargo_shadow?
         } else {
-            lifted_unit_shadow_pose(entity, scene.runtime.view().resolved_terrain()?, geometry)?
+            let terrain = scene.runtime.view().resolved_terrain()?;
+            let mut pose = lifted_unit_shadow_pose(entity, terrain, geometry)?;
+            pose.slope = ramp_row(pose.slope, rules.phobos());
+            pose
         };
         return Some(ModelShadowDraw {
             anchor: pose.anchor,

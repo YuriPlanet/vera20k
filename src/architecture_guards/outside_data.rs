@@ -584,7 +584,7 @@ const PANIC_PINS: &[(&str, &str, usize, &str)] = &[
     (
         "relay-protocol/sequenced.rs",
         "index",
-        26,
+        28,
         "source indexes into the MAX_PEERS-sized tables are below MAX_PEERS (`Ticket::parse`, the ordering decoder and federated checksum receiver refuse larger sources, and fresh pace reports enumerate that same table), a certificate is MAC-checked over the length `parse` and `is_ordering_certificate_len` admitted, rate steps index the paced-rate table below its length, and `CONTINUOUS_FLOOR` reads the constant table's slowest rate in a const",
     ),
     (

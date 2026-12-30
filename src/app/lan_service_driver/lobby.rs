@@ -157,6 +157,10 @@ fn lobby_request(
             );
         }
         LanServiceRequest::Join { game_id, observe } => {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if let Some(service) = match_state.lan_service.as_mut() {
+                service.stop_network_mod();
+            }
             let peer = match_state
                 .lan_service
                 .as_ref()
@@ -180,6 +184,8 @@ fn lobby_request(
                     now,
                 )?;
             } else {
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                service.stop_network_mod();
                 let session_mode = match_state.session_mode();
                 let route = frontend.chrome.shell_route();
                 let screen = frontend.chrome.screen().clone();

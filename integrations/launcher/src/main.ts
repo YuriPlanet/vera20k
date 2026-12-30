@@ -4,7 +4,6 @@ import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
-  cancelQuickMatchQueue,
   configureDiscordRpc,
   detectInstall,
   fetchLobbyStats,
@@ -12,7 +11,6 @@ import {
   getDiscordRpcStatus,
   getEngineStatus,
   isTauriRuntime,
-  joinLobbyRoom,
   loadConfig,
   onDeepLink,
   onEngineExited,
@@ -374,7 +372,7 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
   stopQuickMatchSearchTimer();
   state.online.qm.inQueue = false;
   if (notifyServer && wasQueued && isLiveOnline() && state.online.connected) {
-    void cancelQuickMatchQueue().catch(() => {});
+    onlineCtrl.cancelQuickMatch();
   }
 }
 
@@ -445,19 +443,16 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
       authModals.openOnlineAuthModal('signin');
       return;
     }
-    if (!action.password) {
-      const targetLower = action.roomName.toLowerCase();
-      const lockedMatch = getDisplayLobbies().find(
-        (r) => r.name.toLowerCase() === targetLower && r.locked
-      );
-      if (lockedMatch) {
-        authModals.openJoinPasswordModal(lockedMatch.name);
-        return;
-      }
+    const targetLower = action.roomName.toLowerCase();
+    // Joining the room again would bring it back without its settings.
+    if (onlineCtrl.staysIn(action.roomName)) {
+      leaveQuickMatchQueueIfActive(true);
+      openActiveRoom();
+      return;
     }
-    try {
-      const ev = await joinLobbyRoom(action.roomName, action.password || '');
-      onlineCtrl.applyLobbyEvents(ev);
+    const joined = () => {
+      // The page of a search begun since stays open, and the room may have closed.
+      if (state.qm.searching || !hasActiveRoom()) return;
       openActiveRoom();
       showToast(
         L(
@@ -469,9 +464,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
         ),
         'success'
       );
-    } catch (err) {
-      showToast(String(err), 'warning');
-    }
+    };
+    const locked = !action.password && getDisplayLobbies().find(
+      (r) => r.name.toLowerCase() === targetLower && r.locked
+    );
+    if (locked) authModals.openJoinPasswordModal(locked.name, joined);
+    else await onlineCtrl.joinRoom(action.roomName, action.password || '', joined);
     return;
   }
 
@@ -588,6 +586,7 @@ const onlineCtrl = createOnlineController({
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
   openCreateRoomModal: (opts) => mapModals.openCreateRoomModal(opts),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   getInstalledEngineVersionString: () => updatesCtrl.getInstalledEngineVersionString(),
   refreshUpdates: (silent) => updatesCtrl.refreshUpdates(silent),
   ensureQuickMatchProbeReady: () => engineCtrl.ensureQuickMatchProbeReady(),
@@ -605,9 +604,15 @@ const roomActions = createRoomActions({
   renderAll: () => renderAll(),
   openActiveRoom,
   openOnlineAuthModal: (tab?: OnlineAuthTab) => authModals.openOnlineAuthModal(tab),
-  openJoinPasswordModal: (roomName) => authModals.openJoinPasswordModal(roomName),
+  openJoinPasswordModal: (roomName, joined) => authModals.openJoinPasswordModal(roomName, joined),
   openWatchLaunchModal: (id) => authModals.openWatchLaunchModal(id),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
+  newPicks: () => onlineCtrl.newPicks(),
+  outdatePicks: (heard) => onlineCtrl.outdatePicks(heard),
+  staysIn: (name) => onlineCtrl.staysIn(name),
+  failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
   isQuickMatchQueued,
@@ -620,6 +625,7 @@ const roomActions = createRoomActions({
 const authModals = createAuthAndPlayerModals({
   renderAll: () => renderAll(),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
   clearLocalOnlineSessionState: () => onlineCtrl.clearLocalOnlineSessionState(),
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   performSignIn: (req) => onlineCtrl.performSignIn(req),
@@ -637,9 +643,8 @@ const mapModals = createMapModals({
   setTopSection,
   hostRoomWithMap,
   syncAchievementsNow: (opts) => engineCtrl.syncAchievementsNow(opts),
-  applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   enterRoom: (r, asSpec) => roomActions.enterRoom(r, asSpec),
-  leaveQuickMatchQueueIfActive,
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab, prefill, inlineMsg, initialDeleteMode) =>
     authModals.openOnlineAuthModal(tab, prefill, inlineMsg, initialDeleteMode),

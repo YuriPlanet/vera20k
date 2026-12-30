@@ -31,7 +31,7 @@ pub(super) const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/loading/pump.rs", 11),
     ("app/loading/transitions.rs", 2),
     ("app/match_hold.rs", 1),
-    ("app/match_runtime/narrative_driver.rs", 3),
+    ("app/match_runtime/narrative_driver.rs", 2),
     ("app/match_runtime/network_match_driver.rs", 1),
     ("app/match_runtime/restore.rs", 1),
     ("app/match_runtime/sim_tick_driver.rs", 15),

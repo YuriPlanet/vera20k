@@ -17,6 +17,10 @@
 //! (`0x006CD2B7..0x006CD2DC`) clears the selected Super and drops the queued
 //! `EVA_ForceShieldReady` line; the app does both from the launch event.
 //!
+//! With Ares on the walk is the one of its Protect handler (`super::protect`):
+//! each building with a cell in a circle of `ForceShieldRadius=` cells, whose
+//! owner the launching house counts as an ally, that is not being warped away.
+//!
 //! Evidence: `tools/superweapon_oracle.py` sections `force_shield_launch` and
 //! `super_fade` (Unicorn on gamemd.exe), replayed in `force_shield_tests.rs`.
 //!
@@ -180,30 +184,57 @@ pub(crate) fn launch(
             .start_blackout(frame, general.force_shield_blackout_duration);
     }
 
-    // BuildingClass::Array holds the buildings in construction order.
     let terrain = resolved_terrain.as_ref();
-    let ground = crate::sim::projectile::cell_ground_coord(terrain, target_rx, target_ry);
-    let centre = [ground.x, ground.y, ground.z];
-    let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = substrate
-        .entities
-        .values_with_status()
-        .filter(|(building, _)| building.category().is_structure())
-        .map(|(building, status)| {
-            let allied = alliances.is_allied(&*interner, building.owner(), owner);
-            let coords = crate::sim::movement::ground_pose::object_get_coords(
-                building,
-                status.on_bridge(),
-                terrain,
-            );
-            (
-                building.stable_id(),
-                (allied, [coords.x, coords.y, coords.z]),
-            )
+    let shielded = if rules.ares() {
+        super::protect::area_technos(
+            &substrate.occupancy,
+            &substrate.entities,
+            terrain_objects,
+            terrain,
+            (general.force_shield_radius as f32, -1),
+            (target_rx, target_ry),
+        )
+        .into_iter()
+        .filter(|&id| {
+            substrate
+                .entities
+                .get_with_status(id)
+                .is_some_and(|(object, status)| {
+                    object.category().is_structure()
+                        && !object.chrono_warp_latch()
+                        && !status.is_warped_out()
+                        && alliances.is_allied(&*interner, owner, object.owner())
+                })
         })
-        .unzip();
-    let shielded = walk(centre, general.force_shield_radius, &buildings);
-    for &index in &shielded {
-        if let Some(building) = substrate.entities.get_mut(ids[index]) {
+        .collect()
+    } else {
+        // BuildingClass::Array holds the buildings in construction order.
+        let ground = crate::sim::projectile::cell_ground_coord(terrain, target_rx, target_ry);
+        let centre = [ground.x, ground.y, ground.z];
+        let (ids, buildings): (Vec<u64>, Vec<(bool, [i32; 3])>) = substrate
+            .entities
+            .values_with_status()
+            .filter(|(building, _)| building.category().is_structure())
+            .map(|(building, status)| {
+                let allied = alliances.is_allied(&*interner, building.owner(), owner);
+                let coords = crate::sim::movement::ground_pose::object_get_coords(
+                    building,
+                    status.on_bridge(),
+                    terrain,
+                );
+                (
+                    building.stable_id(),
+                    (allied, [coords.x, coords.y, coords.z]),
+                )
+            })
+            .unzip();
+        walk(centre, general.force_shield_radius, &buildings)
+            .into_iter()
+            .map(|index| ids[index])
+            .collect::<Vec<_>>()
+    };
+    for &id in &shielded {
+        if let Some(building) = substrate.entities.get_mut(id) {
             let object = interner.object_type(building.type_ref(), rules);
             techno_iron_curtain(
                 building,

@@ -396,6 +396,36 @@ fn a_reliable_batch_is_delivered_once_every_recipient_acks_its_own_sequence() {
     }
 }
 
+/// Pings are measured in steps of 16 ms, and a highest ping of one step leaves
+/// an online match with a retry time and a limit of zero.
+#[test]
+fn a_receipt_that_is_waited_for_counts_between_players_close_to_each_other() {
+    let peer = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), 1234));
+    let agreed = super::super::lockstep::wol_start_timing(1, [16, 16], true)
+        .set_timing
+        .unwrap();
+    let agreed = RetryTiming {
+        retry_delta: agreed.retry_delta as u32,
+        max_retries: agreed.max_retries as u32,
+        timeout: agreed.timeout as u32,
+    };
+    for (timing, counts) in [(agreed, false), (agreed.for_receipts(), true)] {
+        let mut sender = channel(8, 8);
+        sender.require_authenticated_acknowledgments();
+        sender.set_timing(timing);
+        let batch = sender.send_reliable_batch(b"go on", &[peer]).unwrap();
+        for now in 1000..1002 {
+            sender.service(now, &mut |_, _| {});
+            sender.discard_failed_sends();
+        }
+        let receipt = sender.frame(2, 0, &[]);
+        let taken = sender.receive(peer, 0, &receipt, &mut |_, _| {});
+        assert_eq!(taken.is_ok(), counts);
+        sender.service(1002, &mut |_, _| {});
+        assert_eq!(sender.batch_delivered(batch), counts);
+    }
+}
+
 #[test]
 fn explicit_consume_cancellation_and_reset_preserve_owner_boundaries() {
     let data = corpus();
@@ -434,4 +464,29 @@ fn explicit_consume_cancellation_and_reset_preserve_owner_boundaries() {
         .receive(b, 0, &received[0], &mut |_, _| {})
         .unwrap();
     assert_eq!(receiver.pop_received().unwrap().payload, b"first");
+}
+
+#[test]
+fn switching_routes_forgets_only_the_remapped_subnets_inbox_and_duplicates() {
+    let mut global = channel(8, 8);
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
+    let remapped = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 5), 1234));
+    let frame = global.frame(Delivery::Reliable.wire_kind(), 7, b"probe");
+    for source in [local, remapped] {
+        assert_eq!(
+            global.receive(source, 0, &frame, &mut |_, _| {}).unwrap(),
+            GlobalReceiveOutcome::Queued
+        );
+    }
+    global.retire_virtual_route();
+    assert_eq!(global.queued_receive_count(), 1);
+    assert_eq!(global.peek_received(0).unwrap().source, local);
+    assert_eq!(
+        global.receive(local, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::DuplicateAcknowledged
+    );
+    assert_eq!(
+        global.receive(remapped, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::Queued
+    );
 }

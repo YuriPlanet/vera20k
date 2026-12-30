@@ -405,13 +405,17 @@ options:
 | `NumPlayers` | 2 to 120; a map for more than 30 plays offline |
 | `Seed` | 0 to 65535; required |
 | `MapType` | 0 archipelago, 1 continent, 2 team continent, 3 inland, 4 mountainous |
-| `Theater` | 0 temperate, 1 snow |
+| `Theater` | 0 temperate, 1 snow, 2 urban, 3 desert |
 | `VeraFair` | `yes` for Fair Starts |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | optional, as the dialog's sliders |
+| `VeraUrban`, `UrbanPresence` | `yes` and 0 to 100 for Urban Presence (the Buildings slider) |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | optional, 0 to 100, as the Neutral tab's sliders |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | optional, as the [Extras](random-map-extras.md) choices; omitted or 0 is off or Original |
 
-Out-of-range numbers are clamped as the dialog clamps them. Another theater, Urban Presence
-(`VeraUrban`) and the [Extras](random-map-extras.md) are refused for now, and so is a map that
-cannot place every player. Generation uses the same default mode and its rules as the probe.
+Out-of-range numbers are clamped as the dialog clamps them. A theater outside 0 to 3 and a map
+that cannot place every player are refused. Every option and Extra the Generate Map dialog offers
+is accepted with the dialog's meaning; Ares's Urban Areas box is not read, as the options come
+from the code without Ares. Generation uses the same default mode and its rules as the probe.
 If that mode disallows random maps, generation reports the mode id and refuses the request.
 
 It writes the map to `--output`, replacing that file only once the new one is complete: a
@@ -514,6 +518,11 @@ left out, as before, and cannot go with `ResumeCursor`, which a returning game r
 (`finish` sets `back_to_room: true`, and a locally failed fresh start aborts the pending match via
 `finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
 It cannot go with a watch ticket.
+
+If another player ends the match while this game loads it, the game tells its player so in a box. It
+sends `finish` and exits after the OK, or after 15 seconds without one, with the result
+`disconnected`. A game that has loaded and waits for the others says so in the match's own box and
+waits for the OK.
 
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID

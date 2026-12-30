@@ -25,3 +25,19 @@ pub(crate) use vera20k_sim_world::sim::rocking::rocking_state::{
 };
 
 pub use vera20k_sim_world::sim::rocking::rocking_state::RockingState;
+
+/// Whether Phobos stops the crash spin (`0x0070B649`, in the crash branch of
+/// 70B570): a crashing Jumpjet without `TiltCrashJumpjet=` keeps the angles it
+/// has. The original turns them and leaves the check to its Draw_Matrix.
+pub(crate) fn phobos_stops_crash_spin(
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+) -> bool {
+    entity.crash.is_crashing()
+        && !entity.sinking().is_active()
+        && !object.tilt_crash_jumpjet
+        && entity
+            .locomotor
+            .as_ref()
+            .is_some_and(|locomotor| locomotor.jumpjet_runtime().is_some())
+}

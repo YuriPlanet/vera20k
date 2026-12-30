@@ -411,19 +411,46 @@ impl ShellMessageBox {
             self.purpose,
             ShellMessageBoxPurpose::ShellMenu(_)
                 | ShellMessageBoxPurpose::ModRestart(_)
-                | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
-            || self.is_android_mods_box()
+            || self.is_copilot_offer()
+            || self.is_mods_box()
     }
 
-    fn is_android_mods_box(&self) -> bool {
-        #[cfg(target_os = "android")]
+    fn is_copilot_offer(&self) -> bool {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        return matches!(self.purpose, ShellMessageBoxPurpose::UseCopilot(_));
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        return false;
+    }
+
+    fn is_mods_box(&self) -> bool {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
         return matches!(
             self.purpose,
             ShellMessageBoxPurpose::ModNotice | ShellMessageBoxPurpose::ModDelete(_)
         );
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
         false
     }
 
@@ -496,8 +523,7 @@ pub enum ShellMessageBoxPurpose {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     UpdateCheck,
     Notice,
-    ModRestart(Option<String>),
-    MultiModRestart(Vec<String>),
+    ModRestart(Vec<String>),
     #[cfg(any(
         windows,
         target_os = "macos",
@@ -512,12 +538,30 @@ pub enum ShellMessageBoxPurpose {
         target_os = "android"
     ))]
     ModAddChoice(String),
+    /// Asks whether to use the co-pilot file Get Mods just installed.
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    UseCopilot(String),
     #[cfg(target_os = "android")]
     ModExportChoice(String),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     ModMade(std::path::PathBuf),
-    #[cfg(target_os = "android")]
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
     ModNotice,
-    #[cfg(target_os = "android")]
-    ModDelete(String),
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    ModDelete(crate::app::mod_library::Removal),
 }

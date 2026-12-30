@@ -14,6 +14,10 @@ export interface LiveHudSnapshotInput {
   qmElapsedSec: number;
 }
 
+/** The launcher's native part fails a Quick Match step with this when the player has gone somewhere
+ * else since. There is then nothing to report, and the new place is not to be left. */
+export const QUICK_MATCH_GAVE_WAY = 'gave_way';
+
 export type LiveHudModel =
   | { visible: false }
   | {

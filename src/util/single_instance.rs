@@ -126,13 +126,13 @@ unsafe extern "system" {
 /// take it.
 #[derive(Debug)]
 pub struct LogLock {
-    #[cfg(any(unix, windows))]
+    #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
     file: std::fs::File,
 }
 
 impl Drop for LogLock {
     fn drop(&mut self) {
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "horizon")))]
         {
             use std::os::fd::AsRawFd;
             // SAFETY: the descriptor belongs to `self.file` and is open here.
@@ -151,7 +151,7 @@ impl Drop for LogLock {
                 let _ = UnlockFileEx(handle, 0, u32::MAX, u32::MAX, &mut overlapped);
             }
         }
-        #[cfg(not(any(unix, windows)))]
+        #[cfg(not(any(all(unix, not(target_os = "horizon")), windows)))]
         {
             let _ = self;
         }
@@ -162,7 +162,7 @@ impl Drop for LogLock {
 ///
 /// Returns an `io::ErrorKind::WouldBlock` error when another copy holds the
 /// lock. This is a non-blocking lock: startup never waits for the other copy.
-#[cfg(any(unix, windows))]
+#[cfg(any(all(unix, not(target_os = "horizon")), windows))]
 pub fn acquire_log_lock(log_dir: &std::path::Path) -> std::io::Result<LogLock> {
     use std::fs::OpenOptions;
     let path = log_dir.join("ra2.lock");
@@ -172,7 +172,7 @@ pub fn acquire_log_lock(log_dir: &std::path::Path) -> std::io::Result<LogLock> {
         .create(true)
         .truncate(false)
         .open(&path)?;
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "horizon")))]
     {
         use std::os::fd::AsRawFd;
         // SAFETY: `file` owns the descriptor for the duration of the call.
@@ -224,8 +224,8 @@ pub fn acquire_log_lock(log_dir: &std::path::Path) -> std::io::Result<LogLock> {
     Ok(LogLock { file })
 }
 
-/// Non-desktop platforms (the browser preview) have no process file lock.
-#[cfg(not(any(unix, windows)))]
+/// Non-desktop platforms (browser preview and Nintendo Switch) have no process file lock.
+#[cfg(not(any(all(unix, not(target_os = "horizon")), windows)))]
 pub fn acquire_log_lock(_log_dir: &std::path::Path) -> std::io::Result<LogLock> {
     Ok(LogLock {})
 }

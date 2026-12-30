@@ -445,5 +445,8 @@ fn a_chopper_miss_after_a_smaller_render_draws_over_stale_depth() {
     assert!(0 < kept && kept < all, "{kept} of {all} pixels");
     let repeated = draw(&mut pose_cache, &mut images, &second);
     assert!(!repeated.bit_blit);
-    assert_eq!((repeated.entry, repeated.source), (stale.entry, stale.source));
+    assert_eq!(
+        (repeated.entry, repeated.source),
+        (stale.entry, stale.source)
+    );
 }

@@ -1861,6 +1861,15 @@ impl ObjectType {
             resolved_debris: Default::default(),
             weapon_offsets: Default::default(),
             kratos_freeze: crate::rules::kratos_freeze::FreezeRules::read(section),
+            kratos_attach_effect: crate::rules::kratos_switch::kratos_read(|| {
+                let assign = crate::rules::kratos_attach_effect::KratosAeAssign::read(
+                    section,
+                    &crate::rules::kratos_attach_effect::KratosAeAssign::default(),
+                );
+                crate::rules::kratos_attach_effect::KratosAeAssign::read_groups(
+                    section, &assign,
+                )
+            }),
             weapon_count: 0,
             multi_weapon: false,
             multi_weapon_select_count: 2,
