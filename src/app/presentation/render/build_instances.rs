@@ -1775,20 +1775,24 @@ pub(super) fn build_ui_instances(
         wall_ms,
     );
     target_line.extend(ferry_lines::build_paths(match_state.as_view(), view, wall_ms));
+    let line_sim = match_state
+        .sim_runtime
+        .presentation()
+        .map(|rt| &rt.simulation);
     let action_lines = crate::app::presentation::target_lines::build_target_line_strokes(
         Some(match_state.match_presentation.effects().unit_motion()),
         match_state.match_presentation.effects().target_lines(),
         match_state.input.planning().active(),
-        match_state
-            .sim_runtime
-            .presentation()
-            .map(|rt| &rt.simulation),
+        line_sim,
         cached_frame.as_deref(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         match_state.match_presentation.surface_palette(),
         match_state.match_presentation.house_color_map(),
         wall_ms,
         view,
+        line_sim.and_then(|sim| {
+            instances::MatchEffectSight::new(sim, match_state.sandbox_full_visibility())
+        }),
         if interleave_enabled {
             Some(&mut after_entity)
         } else {

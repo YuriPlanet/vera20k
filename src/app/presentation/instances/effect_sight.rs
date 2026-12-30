@@ -4,6 +4,7 @@
 use crate::app::presentation::frame::{ObjectRecord, PresentationFrame};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::anim_class::AnimWorldCoord;
+use crate::sim::components::DriveCoord;
 use crate::sim::projectile::ProjectileCoord;
 use crate::sim::vision::ObjectSight;
 use crate::sim::world::Simulation;
@@ -38,6 +39,10 @@ impl<'a> MatchEffectSight<'a> {
     // A complete beam gives away its firing position even when only the
     // impact is in sight. The impact's own animation can still draw.
     pub(crate) fn shows_beam(self, from: ProjectileCoord, to: ProjectileCoord) -> bool {
+        self.shows(from.x, from.y) && self.shows(to.x, to.y)
+    }
+
+    pub(crate) fn shows_link(self, from: DriveCoord, to: DriveCoord) -> bool {
         self.shows(from.x, from.y) && self.shows(to.x, to.y)
     }
 
@@ -148,6 +153,10 @@ mod tests {
             assert!(!sight.shows_particle(&frame, None, far.x, far.y));
             assert!(!sight.shows_beam(near, far));
             assert!(!sight.shows_beam(far, near));
+            let source = DriveCoord::cell(24, 24, 0);
+            let target = DriveCoord::cell(32, 32, 0);
+            assert!(!sight.shows_link(source, target));
+            assert!(!sight.shows_link(target, source));
             assert!(!sight.shows(far.x, far.y));
             assert!(!sight.shows_attachment(
                 None,
@@ -161,6 +170,7 @@ mod tests {
                 .mark_visible_for_owner(viewer, 32, 32);
             let sight = MatchEffectSight::new(&sim, false).unwrap();
             assert!(sight.shows_beam(near, far));
+            assert!(sight.shows_link(source, target));
             assert!(sight.shows_particle(&frame, None, far.x, far.y));
         }
     }

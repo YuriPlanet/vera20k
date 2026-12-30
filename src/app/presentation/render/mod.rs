@@ -996,7 +996,7 @@ pub fn render_game<S>(
         airstrike_shades.step(&ui.tactical_line_calls, &main, phobos);
         line_trails.composite(
             |id| Some(sim?.projectiles().get(id)?.position()),
-            |owner, coord| {
+            |owner, [newer, older]| {
                 if !conceal_objects || sandbox {
                     return true;
                 }
@@ -1007,17 +1007,20 @@ pub fn render_game<S>(
                     owner.and_then(|id| sim.projectiles().get(id)),
                     trail_frame.as_deref(),
                 ) {
-                    return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
-                        sim,
-                        frame,
-                        bullet,
-                        [coord.x, coord.y, coord.z],
-                        local_owner.as_deref(),
-                        viewer,
-                        crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
-                    );
+                    let visible = |coord: crate::sim::projectile::ProjectileCoord| {
+                        !crate::app::presentation::instances::translucent_fog_conceals_bullet(
+                            sim,
+                            frame,
+                            bullet,
+                            [coord.x, coord.y, coord.z],
+                            local_owner.as_deref(),
+                            viewer,
+                            crate::app::presentation::instances::effective_fog_of_war(sim, viewer),
+                        )
+                    };
+                    return visible(newer) && (match_sight.is_none() || visible(older));
                 }
-                !effect_hidden(coord.x, coord.y)
+                beam_visible(older, newer)
             },
         );
         radiation_beams.composite(frame_rate, viewport, &main, |birth| {
@@ -1044,6 +1047,7 @@ pub fn render_game<S>(
         clock_ms as u32,
         airstrike_shades,
         viewport,
+        |from, to| match_sight.is_none_or(|sight| sight.shows_link(from, to)),
     );
     let segments = line_trails.shown();
     let beam_draws = radiation_beams.shown(viewport.camera);
