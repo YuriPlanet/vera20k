@@ -107,7 +107,7 @@ Lege die Serie unter `campaigns/<Serie>/` im Spielordner oder im aktiven Mod ab.
 
 1. Erstelle einen LAN-Raum. Die Modusliste enthält installierte Kampagnen und eigene Serien. Wähle eine installierte Kampagne und Karte direkt aus. Dafür musst du weder Karten entpacken noch eine `campaign.ini` erstellen.
 2. Wähle Mission und Schwierigkeitsgrad. Bei **Gemeinsame Fraktion** steuern alle die Fraktion aus `[Basic] Player`. Mehrere Spieler können sich eine Rolle samt Fraktion und Berechtigungen teilen. Ein `+` kennzeichnet belegte Rollen. Der Raum vergibt zuerst freie Rollen und weist weitere Spieler der ersten Rolle zu. Prüfe die Verteilung vor dem Start.
-3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start.
+3. Starte, wenn der Raum bereit ist. Eine fehlende Rolle, abweichende Dateien oder eine Spielerzahl außerhalb der Missionsgrenzen verhindern den Start. Wird ein Start abgebrochen, bevor die Mission beginnt, etwa weil ein PC sie nicht laden konnte, kehrt der Raum mit derselben Mission, demselben Schwierigkeitsgrad und dem übernommenen Zustand zurück. Der Host kann sie dann erneut starten.
 
 Interneträume brauchen eine WOL-Lobby, die `campaign_rooms` bewirbt und die Kampagnenoptionen bei der Aufnahme, beim Start und an Zuschauer weitergibt. Verwende LAN, wenn die Internetlobby meldet, dass Kampagnenräume nicht verfügbar sind. [Netzwerk-Referenz](../en/Networking.md#multiplayer-campaign-rooms)
 

@@ -107,7 +107,7 @@ Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her
 
 1. Bir LAN odası açın. Mod listesinde kurulu harekâtlar ve özel seriler bulunur. Haritayı arşivden çıkarmadan ve `campaign.ini` oluşturmadan kurulu harekâtı ve haritayı doğrudan seçebilirsiniz.
 2. Görevi ve zorluk seviyesini seçin. **Ortak taraf** seçiliyken herkes `[Basic] Player` ile belirtilen tarafı yönetir. Aynı rolü birden fazla oyuncuya vererek tarafı ve yetkileri paylaşmalarını sağlayabilirsiniz. `+` işareti alınmış rolleri gösterir. Önce boş roller dağıtılır, sonra ek oyunculara ilk rol verilir. Başlamadan önce dağılımı kontrol edin.
-3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller.
+3. Oda hazır olduğunda başlatın. Eksik rol, uyuşmayan dosyalar veya görev sınırları dışındaki oyuncu sayısı maçın başlamasını engeller. Başlatma, görev başlamadan iptal olursa, örneğin bir bilgisayar görevi yükleyemezse, oda aynı görev, aynı zorluk seviyesi ve aktarılan durumla geri gelir. Sunucu görevi yeniden başlatabilir.
 
 İnternet odaları, `campaign_rooms` duyuran ve harekât seçeneklerini kabulde, başlangıçta ve izleyicilere ileten bir WOL lobisi gerektirir. İnternet lobisi harekât odalarının kullanılamadığını bildirirse LAN kullanın. [Ağ başvurusu](../en/Networking.md#multiplayer-campaign-rooms)
 

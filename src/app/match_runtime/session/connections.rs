@@ -319,15 +319,31 @@ impl MatchSession {
         }
     }
 
+    /// The frozen match has run, so the players who leave it now have played
+    /// it: their room does not come back on its campaign mission.
+    pub fn note_match_begun(&mut self) {
+        if let Some(NetworkPhase::Frozen { begun, .. }) =
+            self.network.as_mut().map(|network| &mut network.phase)
+        {
+            *begun = true;
+        }
+    }
+
     /// Match exit or failed loading returns to the active service lobby while
     /// retaining its connection/return context. A later setup is a new admission.
+    /// A campaign mission whose start was called off stays chosen for the room.
     pub fn return_to_network_lobby(&mut self) -> Option<NetworkReturnContext> {
         let network = self.network.as_mut()?;
-        let room_return = network.phase.room_return_mut().map(std::mem::take);
-        network.phase = NetworkPhase::Lobby {
-            room_return: room_return.unwrap_or_default(),
-        };
-        network.campaign_room = None;
+        let called_off = matches!(network.phase, NetworkPhase::Frozen { begun: false, .. });
+        let mut room_return = network
+            .phase
+            .room_return_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        if let Some(room) = network.campaign_room.take().filter(|_| called_off) {
+            room_return.retry_campaign(room);
+        }
+        network.phase = NetworkPhase::Lobby { room_return };
         network.endpoints.clear();
         network.send_requests.clear();
         network.loading_reports.clear();
