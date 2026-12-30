@@ -301,7 +301,7 @@ pub(super) fn respond(
         choices.sort_unstable_by_key(|c| c.0);
         if let Some((_, enemy)) = choices.into_iter().find(|(_, e)|
             contacts::in_range(sim, rules, ship, e)
-                || flotilla::approach(sim, rules, view, profiles, ship, gun, e).is_some())
+                || flotilla::naval_firing_position(sim, rules, view, profiles, ship, gun, e).is_some())
         {
             assigned.insert(ship.id, (enemy.id, current == Some(enemy.id)));
         }
@@ -313,7 +313,7 @@ pub(super) fn respond(
                 || (overflow.contains(&s.id) && can_reach(s, e, p, danger)
                     && (contacts::in_range(sim, rules, s, e)
                         || profiles.get(s.type_id).is_some_and(|gun|
-                            flotilla::approach(sim, rules, view, profiles, s, gun, e).is_some())))
+                            flotilla::naval_firing_position(sim, rules, view, profiles, s, gun, e).is_some())))
         }).collect();
         ships.sort_by_key(|s| (
             distance_sq(s.cell, e.cell) > 24 * 24,

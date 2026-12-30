@@ -8,7 +8,7 @@ use crate::sim::commander_state::NavalWave;
 /// A ship can fire from open water without entering the shore guns
 /// guarding its target. Never use a bombardment weapon's range for a
 /// torpedo shot or the engine's unlimited aircraft launch range.
-pub(super) fn approach(
+pub(super) fn naval_firing_position(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,
@@ -201,7 +201,7 @@ fn sail(
         }
         let gun = profiles.get(s.type_id).unwrap();
         if !orders.held(s.id) && wave.stations.is_empty() {
-            let Some(at) = approach(sim, rules, view, profiles, s, gun, target) else {
+            let Some(at) = naval_firing_position(sim, rules, view, profiles, s, gun, target) else {
                 continue;
             };
             if at != target.cell && !contacts::in_range(sim, rules, s, target) {
@@ -516,7 +516,7 @@ pub(super) fn assemble(
                         .zip(profiles.get(e.type_id))
                         .is_some_and(|(gun, target)| {
                             counterbattery::hunter(gun, target)
-                                && approach(sim, rules, view, profiles, s, gun, e).is_some()
+                                && naval_firing_position(sim, rules, view, profiles, s, gun, e).is_some()
                         })
                 };
                 if let Some(e) = opposition
@@ -557,7 +557,7 @@ pub(super) fn assemble(
                         // committing a lone hunter after its target shifts.
                         for s in wave {
                             let gun = profiles.get(s.type_id).unwrap();
-                            let Some(at) = approach(sim, rules, view, profiles, s, gun, e) else {
+                            let Some(at) = naval_firing_position(sim, rules, view, profiles, s, gun, e) else {
                                 continue;
                             };
                             if at == e.cell || contacts::in_range(sim, rules, s, e) {
