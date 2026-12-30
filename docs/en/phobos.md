@@ -77,6 +77,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Custom water wakes](phobos-custom-wake.md)
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
 - [Ground units scattering under air attack](phobos-firing-force-scatter.md)
+- Infantry in a building weigh their targets by `OccupyWeaponRange=` alone, not by the range of their gun, so they prefer a nearer target (hook `0x70CF6F`). How far they can fire stays the same
 - [Firing animation updates](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser Z adjust](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Shipyard aim: shots and attack lines at a building go to the point its `TargetCoordOffset=` names (the three Shipyards in the retail rules) instead of its centre

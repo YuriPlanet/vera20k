@@ -70,6 +70,7 @@ lang: zh-CN
 - [自定义水面尾迹](phobos-custom-wake.md)
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
+- 建筑内的步兵选目标时，只按 `OccupyWeaponRange=` 而不是枪的射程来评分，因此优先打更近的目标（钩子 `0x70CF6F`）；能打多远不变
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心

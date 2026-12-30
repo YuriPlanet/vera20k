@@ -84,6 +84,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Platzierung von Signalen](phobos-beacon-placement.md)
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
+- Infanterie in einem Gebäude bewertet ihre Ziele allein nach `OccupyWeaponRange=` und nicht nach der Reichweite ihrer Waffe; nähere Ziele werden dadurch bevorzugt (Hook `0x70CF6F`). Wie weit sie feuern kann, bleibt gleich
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
