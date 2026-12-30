@@ -1120,7 +1120,7 @@ impl crate::sim::world::Simulation {
             .filter(|&house| {
                 self.houses
                     .get(&house)
-                    .is_some_and(|state| state.is_human() && !state.is_defeated())
+                    .is_some_and(|state| state.is_player_seat() && !state.is_defeated())
                     && !self.session.is_observer_house(house)
                     && loadouts.opens_at_start(house)
             })

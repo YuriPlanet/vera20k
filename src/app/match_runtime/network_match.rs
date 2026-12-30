@@ -111,7 +111,9 @@ pub struct ConnectionDestroyed {
 
 /// `Network__DestroyConnection 0x005DA750` for participant `source_index`.
 /// Returns early, with no line, when the House is not human (`0x005DA78F`);
-/// a participant already disconnected has no connection record, so its
+/// the House of a player who just left still is, though the computer may
+/// already play it ([`crate::sim::stand_in`]).
+/// A participant already disconnected has no connection record, so its
 /// caller never reaches here twice. The line itself is posted by
 /// `network_match_driver::post_connection_line` once the simulation is installed.
 pub fn destroy_connection(
@@ -127,7 +129,7 @@ pub fn destroy_connection(
     if !sim
         .houses()
         .get(&owner)
-        .is_some_and(|house| house.is_human())
+        .is_some_and(|house| house.is_player_seat())
     {
         return None;
     }

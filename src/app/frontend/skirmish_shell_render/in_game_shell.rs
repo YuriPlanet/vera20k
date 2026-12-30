@@ -146,6 +146,9 @@ pub struct InGamePaint<'a> {
     pub art: Vec<SpriteInstance>,
     pub controls: Vec<SpriteInstance>,
     pub texts: Vec<crate::render::shell_text::ShellTextDraw>,
+    /// An open drop-down list, over all of these. Its page takes it out and
+    /// hands it to [`render_shell_frame`].
+    pub overlay: ShellFrameOverlay,
 }
 
 impl<'a> InGamePaint<'a> {
@@ -199,6 +202,7 @@ impl<'a> InGamePaint<'a> {
             ),
             controls: Vec::new(),
             texts: Vec::new(),
+            overlay: ShellFrameOverlay::default(),
         }
     }
 
@@ -308,6 +312,8 @@ impl<'a> InGamePaint<'a> {
         }
         // The type-2 buttons' art under the rest, onto this shell's lanes.
         paint.drain_lane(Material::Side, &mut self.art);
+        paint.drain_lane(Material::Popup, &mut self.overlay.controls);
+        self.overlay.texts.append(&mut paint.popup_texts);
         self.controls = paint.take_lane(Material::Controls);
         self.texts = std::mem::take(&mut paint.texts);
     }

@@ -1101,6 +1101,7 @@ pub fn schedule_command_in_sim(
                 | Command::Destruct
                 | Command::RemovePlayer { .. }
                 | Command::Ally { .. }
+                | Command::HandOver { .. }
                 | Command::DropshipLoadout { .. }
                 | Command::DropshipDraft { .. }
         )
@@ -1167,6 +1168,13 @@ pub fn schedule_command_in_sim(
         }
         Command::Ally { house_index } => {
             let record = sim.encode_ally_record(owner_id, house_index)?;
+            CommandEnvelope::synchronized(record, execute_tick)
+        }
+        Command::HandOver {
+            house_index,
+            controller,
+        } => {
+            let record = sim.encode_hand_over_record(owner_id, house_index, controller)?;
             CommandEnvelope::synchronized(record, execute_tick)
         }
         Command::SellWallAtCell { x, y } => {

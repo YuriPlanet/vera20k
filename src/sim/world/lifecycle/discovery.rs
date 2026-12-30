@@ -84,21 +84,24 @@ pub(crate) fn discover_building_owner_after_unlimbo(
 
 /// Each native network process compares one PlayerPtr. VERA represents
 /// every admitted human's map, so use the same immutable human House order
-/// for its compact discovery history. Human identity is fixed before map
-/// objects are constructed; ownership changes never reclassify this order.
+/// for its compact discovery history. A player's House is fixed before map
+/// objects are constructed; ownership changes never reclassify this order,
+/// nor does the computer playing one ([`crate::sim::stand_in`]).
 fn network_discovery_view_bit(
     session: &ScenarioSession,
     houses: &Houses,
     viewer: InternedId,
 ) -> Option<u32> {
     if !session.execution_topology().is_lockstep()
-        || !houses.get(&viewer).is_some_and(|house| house.is_human())
+        || !houses
+            .get(&viewer)
+            .is_some_and(|house| house.is_player_seat())
     {
         return None;
     }
     let ordinal = houses
         .in_order()
-        .filter(|house| house.is_human())
+        .filter(|house| house.is_player_seat())
         .position(|house| house.name() == viewer)?;
     Some(
         1_u32

@@ -1093,6 +1093,11 @@ pub struct HouseState {
     /// The resolved boolean of the mode above; mode 2 stores its draw.
     #[serde(default)]
     force_only_target_house_enemy: bool,
+    /// VERA: the computer plays this House in its player's place
+    /// ([`crate::sim::stand_in`]). Appended after the older save fields, which
+    /// load without one.
+    #[serde(default)]
+    stand_in: Option<crate::sim::stand_in::StandIn>,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1725,6 +1730,74 @@ impl HouseState {
         self.player_control
     }
 
+    /// VERA: the computer standing in for this House's player, while one does
+    /// ([`crate::sim::stand_in`]).
+    pub const fn stand_in(&self) -> Option<&crate::sim::stand_in::StandIn> {
+        self.stand_in.as_ref()
+    }
+
+    /// Whether this is a player's House: one a person plays, or one the
+    /// computer plays in their place ([`crate::sim::stand_in`]). Its explored
+    /// map, its side in the computers' alliances and its place among the
+    /// players stay a player's either way. Orders, production and every AI
+    /// rule ask [`Self::is_human`], which only the first answers.
+    pub const fn is_player_seat(&self) -> bool {
+        self.is_human || self.stand_in.is_some()
+    }
+
+    /// Whether the person this House belongs to is still in the match: they
+    /// play it, watch after it was beaten, or handed it to the computer.
+    pub const fn player_present(&self) -> bool {
+        match &self.stand_in {
+            Some(stand_in) => !stand_in.player_left(),
+            None => self.is_human && !self.left_game,
+        }
+    }
+
+    /// The computer plays this House from now on: no person controls it, and
+    /// what they built and chose stays. [`Self::seat_player`] undoes it.
+    pub(crate) fn seat_stand_in(&mut self, player_left: bool) {
+        self.stand_in = Some(crate::sim::stand_in::StandIn::new(
+            std::mem::replace(&mut self.ui_name, HouseUiName::Computer),
+            self.difficulty,
+            player_left,
+        ));
+        self.is_human = false;
+        self.player_control = false;
+        self.reset_computer_choices();
+        self.harvester_no_ore = false;
+    }
+
+    /// Nothing planned, chosen or switched on: what a House starts with.
+    fn reset_computer_choices(&mut self) {
+        self.ai_activation = HouseAiActivationLatches::default();
+        self.ai_production = Default::default();
+        self.ai_unit_choices = Default::default();
+        self.base_plan.rebuild([]);
+        self.base_plan_center = (0, 0);
+    }
+
+    /// A person plays this House again, with nothing left of the computer
+    /// that stood in: no commander, building plan, choices or activation.
+    /// Returns the difficulty its player had, whose row the caller restores.
+    /// `played_here` is whether that person plays on this machine: the one
+    /// House in a network game whose keys and messages are this player's.
+    pub(crate) fn seat_player(&mut self, played_here: bool) -> Option<HouseDifficulty> {
+        let stand_in = self.stand_in.take()?;
+        let difficulty = stand_in.difficulty();
+        self.ui_name = stand_in.into_player_name();
+        self.is_human = true;
+        self.player_control = played_here;
+        self.left_game = false;
+        self.ai_profile = crate::rules::vera_ai::AiProfile::Original;
+        self.vera_commander = None;
+        self.recorded_commander = None;
+        self.legacy_crate_entry = false;
+        self.current_iq = 0;
+        self.reset_computer_choices();
+        Some(difficulty)
+    }
+
     pub const fn difficulty(&self) -> HouseDifficulty {
         self.difficulty
     }
@@ -2339,10 +2412,19 @@ impl HouseState {
         }) {
             return Err("House native name exceeds its terminated20-byte storage");
         }
-        if let HouseUiName::Handle(name) = &self.ui_name
-            && name.encode_utf16().count() > HouseUiName::CAPACITY_UTF16
-        {
-            return Err("House UI name exceeds its terminated 20-character storage");
+        let stand_in_name = self
+            .stand_in
+            .as_ref()
+            .map(|stand_in| stand_in.player_name());
+        for name in std::iter::once(&self.ui_name).chain(stand_in_name) {
+            if let HouseUiName::Handle(name) = name
+                && name.encode_utf16().count() > HouseUiName::CAPACITY_UTF16
+            {
+                return Err("House UI name exceeds its terminated 20-character storage");
+            }
+        }
+        if self.stand_in.is_some() && self.is_human {
+            return Err("House has both a player and a computer standing in for one");
         }
         Ok(())
     }
@@ -3778,6 +3860,7 @@ impl HouseState {
             spatial_threat: Default::default(),
             spatial_threat_generation: 0,
             super_weapon_targets: HouseSuperWeaponTargets::default(),
+            stand_in: None,
         }
     }
 }

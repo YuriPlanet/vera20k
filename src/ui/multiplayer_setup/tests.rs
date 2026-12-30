@@ -1462,6 +1462,21 @@ fn dropships_checkbox_shows_help_and_only_the_host_can_toggle_it() {
     );
 }
 
+/// The online lobby refuses options it does not know.
+#[test]
+fn computer_takeover_is_for_local_rooms_only() {
+    let control = COMPUTER_TAKEOVER;
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(
+        &[SetupFlavor::Lan],
+        control,
+        "VERA:ComputerTakeoverHelp",
+    );
+    let mut view = vera_room_view();
+    view.dialog = dialog(true, SetupFlavor::Wol, true);
+    assert!(!view.enabled(control));
+    assert!(!on_game_options_page(&view, RoomBox::MoreOptions, control));
+}
+
 /// No two boxes of the room's Game Options share a control or a place.
 #[test]
 fn room_checkboxes_have_their_own_ids_and_places() {
@@ -1475,11 +1490,20 @@ fn room_checkboxes_have_their_own_ids_and_places() {
 }
 
 fn room_checkbox_shows_help_and_only_the_host_can_toggle_it(control: u16, help: &str) {
+    let rooms = [SetupFlavor::Lan, SetupFlavor::Wol];
+    room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(&rooms, control, help);
+}
+
+fn room_checkbox_shows_help_and_only_the_host_can_toggle_it_in(
+    rooms: &[SetupFlavor],
+    control: u16,
+    help: &str,
+) {
     let index = ROOM_CHECKBOXES
         .iter()
         .position(|&id| id == control)
         .unwrap();
-    for flavor in [SetupFlavor::Lan, SetupFlavor::Wol] {
+    for &flavor in rooms {
         let mut view = vera_room_view();
         let page = RoomBox::MoreOptions;
         let toggle = |view: &SetupView, on| action(view, page, PageEvent::Toggled(control, on));

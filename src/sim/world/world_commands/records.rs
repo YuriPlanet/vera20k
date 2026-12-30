@@ -1627,6 +1627,28 @@ impl Simulation {
         .encode()
     }
 
+    /// VERA extension: the event that hands the House at registration index
+    /// `house_index` to `controller` ([`crate::sim::stand_in`]), from
+    /// `command_owner`'s sender. `None` for a House this process does not
+    /// send for.
+    pub fn encode_hand_over_record(
+        &self,
+        command_owner: InternedId,
+        house_index: i32,
+        controller: crate::sim::command::HouseController,
+    ) -> Option<CommandRecord> {
+        if !self.houses.contains_key(&command_owner) {
+            return None;
+        }
+        crate::sim::command::HandOverRecord {
+            house_id: command_sender(&self.session, &self.houses, command_owner)?,
+            frame: self.session.binary_frame() as i32,
+            house_index,
+            controller,
+        }
+        .encode()
+    }
+
     /// Encode one draft preview event (0x39) with this player's sender.
     pub fn encode_dropship_draft_record(
         &self,
@@ -2108,6 +2130,14 @@ pub fn decode_native_command_record(
         return envelope(Command::DropshipDraft {
             picks: typed.picks,
             base: typed.base,
+        });
+    }
+
+    if record.opcode() == crate::sim::command::VERA_HAND_OVER_OPCODE {
+        let typed = crate::sim::command::HandOverRecord::decode(record)?;
+        return envelope(Command::HandOver {
+            house_index: typed.house_index,
+            controller: typed.controller,
         });
     }
 

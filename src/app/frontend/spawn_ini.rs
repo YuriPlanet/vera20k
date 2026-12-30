@@ -1076,6 +1076,7 @@ fn skirmish(
             .into(),
         ),
         extra_upgrade_crates: boolean(settings, "ExtraUpgradeCrates", false)?,
+        computer_takeover: boolean(settings, "ComputerTakeover", false)?,
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,

@@ -112,7 +112,8 @@ fn manual_hold(command: &Command) -> ManualHold<'_> {
         // Selection, menus, chat-like and session events command nothing.
         C::Select { .. } | C::SelectGesture { .. } | C::AssignControlGroup { .. } | C::MoveFlash { .. }
         | C::SetGameSpeed { .. } | C::LiveGameSpeed { .. } | C::SetLatencyFudge { .. } | C::OpenOptions
-        | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. } => ManualHold::Nothing,
+        | C::Cheer | C::ModuleMessage { .. } | C::Ally { .. } | C::RemovePlayer { .. }
+        | C::HandOver { .. } => ManualHold::Nothing,
         C::Move { entity_id, .. } | C::MoveToObject { entity_id, .. } | C::Stop { entity_id }
         | C::AttackMove { entity_id, .. } | C::Guard { entity_id, .. } | C::DeployMcv { entity_id }
         | C::UndeployBuilding { entity_id } | C::SellBuilding { entity_id } | C::ToggleRepair { entity_id }

@@ -1158,6 +1158,16 @@ impl ScenarioSession {
         self.rule_policy.uses_room_options() && self.game_options.extra_upgrade_crates
     }
 
+    /// VERA's Computer Takeover ([`GameOptions::computer_takeover`]), played
+    /// only between people, where the match plays its room's options, and never
+    /// in a tournament game, whose result names who left.
+    pub fn computer_takeover(&self) -> bool {
+        self.rule_policy.uses_room_options()
+            && self.game_options.computer_takeover
+            && self.execution_topology().is_lockstep()
+            && !self.wol_tournament_game()
+    }
+
     pub const fn lighting(&self) -> &ScenarioLightingState {
         &self.lighting
     }
@@ -1747,7 +1757,7 @@ impl ScenarioSession {
     fn control_grant_source_house(&self, houses: &Houses, source: i8) -> Option<usize> {
         let index = self.network_source_house(source)?;
         let house = houses.order().get(index)?;
-        (houses.get(house)?.is_human() && !self.observers.contains(house)).then_some(index)
+        (houses.get(house)?.is_player_seat() && !self.observers.contains(house)).then_some(index)
     }
 
     pub(crate) fn control_scope_for_source(
@@ -2535,6 +2545,9 @@ impl ScenarioSession {
         }
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
+        }
+        if opts.computer_takeover {
+            b"computer-takeover-v1".hash(hasher);
         }
     }
 

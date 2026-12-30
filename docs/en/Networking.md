@@ -1395,6 +1395,12 @@ the Building Production Queue, says so and sends its options again
 (`lobby_refused_newest_option`). A rollback of the game plays every room without it; a
 rollback of the lobby refuses it again, which the host's game handles the same way.
 
+[Computer Takeover](computer-takeover.md) is a match option too, on the second page
+of a LAN room's Game Options and sent as `body.room.options.computer_takeover`. The
+online lobby doesn't know it, so online rooms neither show nor send it. The takeover
+itself is no message: every player's game runs the leaver's departure on the same frame
+and hands the base over in it.
+
 A room's host can give players their own starting credits with the `/hc` chat
 command, for a handicap or a bid for a side or a start: `/hc 9050/10950` gives the
 players one amount each in seat order, `/hc -950` or `/hc +950` moves that much from

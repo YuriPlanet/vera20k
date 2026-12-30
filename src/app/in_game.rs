@@ -705,6 +705,9 @@ impl App {
         // the command bar's nodes) stays.
         match_state.match_presentation.dialog_ui_mut().close_all();
         match_state.menus.reset_diplomacy_page();
+        if let Some(row) = match_state.menus.take_base_pick() {
+            crate::app::input::diplomacy::hand_base_over(&mut match_state.sim_runtime, row);
+        }
         match_state.menus.set_sound_dialog(None);
         if will_be_open {
             // Deactivate683EB0/4AEAD0 tears down drag/capture on the way into
@@ -882,7 +885,8 @@ impl App {
                 next,
             ),
             ModalOutcome::LeaveMatch { destruct } => {
-                if destruct && !match_state.is_watching() {
+                // VERA's Computer Takeover: the base stays for the computer.
+                if destruct && !match_state.is_watching() && !Self::computer_plays_on(match_state) {
                     Self::queue_local_destruct(match_state);
                 }
                 Self::exit_match_to_shell(
@@ -955,6 +959,19 @@ impl App {
                 );
             }
         }
+    }
+
+    /// Whether the computer plays the local base on once its player leaves
+    /// ([`crate::sim::stand_in`]), so leaving must not blow it up.
+    fn computer_plays_on(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
+        match_state.sim_runtime.runtime().is_some_and(|runtime| {
+            let sim = &runtime.simulation;
+            sim.control_projection()
+                .local_command_house()
+                .is_some_and(|house| {
+                    sim.computer_would_take_over(house) && !sim.local_house_has_teammate()
+                })
+        })
     }
 
     /// Queue EVENT_DESTRUCT (type 8) for the local House: B6 results 3 and 4

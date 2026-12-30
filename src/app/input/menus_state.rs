@@ -46,6 +46,10 @@ pub struct MatchMenusState {
     sound_dialog: Option<SoundState>,
     /// Active page for VERA's paged diplomacy rows.
     diplomacy_page: RowPage,
+    /// The row the player picked on the Diplomacy page for who plays their
+    /// own base. An offline match stands still while the page is open, so the
+    /// order waits until it closes.
+    base_pick: Option<usize>,
     /// Mission briefing text shown in the Restate Mission dialog, resolved once at open.
     restate_text: String,
     saved_game_browser: Option<SavedSeedBrowserState<PathBuf>>,
@@ -66,6 +70,7 @@ impl Default for MatchMenusState {
             abort_secondary: AbortSecondary::default(),
             sound_dialog: None,
             diplomacy_page: RowPage::default(),
+            base_pick: None,
             restate_text: String::new(),
             saved_game_browser: None,
         }
@@ -142,6 +147,18 @@ impl MatchMenusState {
 
     pub fn set_internet_pause(&mut self, controls: InternetPauseControls) {
         self.internet_pause = controls;
+    }
+
+    pub fn base_pick(&self) -> Option<usize> {
+        self.base_pick
+    }
+
+    pub fn set_base_pick(&mut self, row: usize) {
+        self.base_pick = Some(row);
+    }
+
+    pub fn take_base_pick(&mut self) -> Option<usize> {
+        self.base_pick.take()
     }
 
     pub fn options_page(&self) -> Option<&InGameOptionsPage> {

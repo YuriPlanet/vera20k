@@ -670,6 +670,7 @@ pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
 pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
+pub(crate) use house_base::plan_standing_base;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
 pub use house_defeat::civilian_side_house;

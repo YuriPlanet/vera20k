@@ -577,6 +577,10 @@ pub const MODULE_MESSAGE_BYTES: usize = crate::sim::MAX_MESSAGE_BYTES;
 pub const VERA_SILO_SUPER_OPCODE: u8 = 0x35;
 /// Layout: `type_index:i32, building_id:i32, cell:i16x2` (12 bytes).
 pub const VERA_SILO_SUPER_PAYLOAD_LEN: u8 = 12;
+/// VERA-only: who plays a House from now on ([`HandOverRecord`]).
+pub const VERA_HAND_OVER_OPCODE: u8 = 0x3A;
+/// Layout: `house_index:i32, controller:u8` (5 bytes).
+pub const VERA_HAND_OVER_PAYLOAD_LEN: u8 = 5;
 
 #[path = "planning_batch.rs"]
 pub mod planning_batch;
@@ -680,6 +684,7 @@ pub fn event_body_len(opcode: u8) -> Option<u8> {
         VERA_DROPSHIP_LOADOUT_OPCODE | VERA_DROPSHIP_DRAFT_OPCODE => {
             Some(VERA_DROPSHIP_LOADOUT_PAYLOAD_LEN)
         }
+        VERA_HAND_OVER_OPCODE => Some(VERA_HAND_OVER_PAYLOAD_LEN),
         // Ares 3.0 1006A130: TrenchRedirectClick (0x60) carries 10 bytes. Only
         // a game Ares plays in raises one (`context_order`'s trench Enter).
         ARES_TRENCH_REDIRECT_OPCODE => Some(ARES_TRENCH_REDIRECT_PAYLOAD_LEN),
@@ -1123,6 +1128,65 @@ impl DropshipLoadoutRecord {
             frame: record.frame_stamp(),
             picks,
             base,
+        })
+    }
+}
+
+/// Who plays a House after [`Command::HandOver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HouseController {
+    /// The player who gives the order.
+    Player,
+    /// The computer, at a computer slot's level: the code a launch's seats
+    /// carry (`skirmish_launch::AiDifficulty::seat_code`).
+    Computer { level: u8 },
+}
+
+/// VERA-only: `house_index`'s House is played by `controller` from now on
+/// ([`Command::HandOver`]). It names the House rather than taking the
+/// sender's, so the same event can seat a player at a House they do not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandOverRecord {
+    pub house_id: i8,
+    pub frame: i32,
+    pub house_index: i32,
+    pub controller: HouseController,
+}
+
+impl HandOverRecord {
+    /// The controller byte of a House its player takes back.
+    const PLAYER: u8 = u8::MAX;
+
+    /// `None` for a sender no event header can carry, or a level that is no
+    /// computer's.
+    pub fn encode(self) -> Option<CommandRecord> {
+        let controller = match self.controller {
+            HouseController::Player => Self::PLAYER,
+            HouseController::Computer { level } => (level != Self::PLAYER).then_some(level)?,
+        };
+        let [a, b, c, d] = self.house_index.to_le_bytes();
+        CommandRecord::encode(
+            VERA_HAND_OVER_OPCODE,
+            i32::from(self.house_id),
+            self.frame,
+            &[a, b, c, d, controller],
+        )
+        .ok()
+    }
+
+    pub fn decode(record: &CommandRecord) -> Option<Self> {
+        if record.opcode() != VERA_HAND_OVER_OPCODE || record.house_id() < 0 {
+            return None;
+        }
+        let [controller] = record.payload_field::<4, 1>();
+        Some(Self {
+            house_id: record.house_id(),
+            frame: record.frame_stamp(),
+            house_index: i32::from_le_bytes(record.payload_field::<0, 4>()),
+            controller: match controller {
+                Self::PLAYER => HouseController::Player,
+                level => HouseController::Computer { level },
+            },
         })
     }
 }
@@ -2227,6 +2291,13 @@ pub enum Command {
     /// The issuing House's picks while it still chooses (0x39), shown to
     /// observers, watchers and replays, and accepted when the time runs out.
     DropshipDraft { picks: Vec<u8>, base: Vec<u8> },
+    /// VERA extension: the House at registration index `house_index` is
+    /// played by `controller` from now on (0x3A, `sim::stand_in`): the
+    /// computer in its player's place, or that player again.
+    HandOver {
+        house_index: i32,
+        controller: HouseController,
+    },
 }
 
 /// A local selection clears first, removes individual members, then
@@ -2332,7 +2403,8 @@ impl Command {
             | Self::AssignControlGroup { .. }
             | Self::ModuleMessage { .. }
             | Self::DropshipLoadout { .. }
-            | Self::DropshipDraft { .. } => [None, None],
+            | Self::DropshipDraft { .. }
+            | Self::HandOver { .. } => [None, None],
         };
         ids.into_iter().flatten()
     }
@@ -2397,7 +2469,8 @@ impl Command {
             | Self::SynchronizedRecord { .. }
             | Self::ModuleMessage { .. }
             | Self::DropshipLoadout { .. }
-            | Self::DropshipDraft { .. } => true,
+            | Self::DropshipDraft { .. }
+            | Self::HandOver { .. } => true,
         }
     }
 

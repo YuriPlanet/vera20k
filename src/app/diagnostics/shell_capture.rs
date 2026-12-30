@@ -236,6 +236,7 @@ const CHECKPOINT_SKIRMISH_DEFEAT_SCORE: &str = "skirmish-defeat-score";
 const CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE: &str = "skirmish-defeat-continue";
 const CHECKPOINT_SKIRMISH_DEFEAT_REPLAY: &str = "skirmish-defeat-replay";
 const CHECKPOINT_SKIRMISH_DIPLOMACY: &str = "skirmish-diplomacy";
+const CHECKPOINT_SKIRMISH_DIPLOMACY_LIST: &str = "skirmish-diplomacy-list";
 /// Skirmish dialogs reached through the running game's keys and buttons.
 const SKIRMISH_IN_GAME_MENU_CHECKPOINTS: [(&str, skirmish::InGameMenuTarget); 10] = [
     ("skirmish-pause-menu", skirmish::InGameMenuTarget::Menu),
@@ -485,6 +486,8 @@ pub enum ShellCaptureCheckpoint {
     SkirmishDefeatContinue,
     SkirmishDefeatReplay,
     SkirmishDiplomacy,
+    /// The same, with its list of who plays the player's own base open.
+    SkirmishDiplomacyList,
     /// An in-game menu dialog over a running skirmish
     /// ([`SKIRMISH_IN_GAME_MENU_CHECKPOINTS`]).
     SkirmishInGameMenu(skirmish::InGameMenuTarget),
@@ -760,6 +763,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE => Ok(Self::SkirmishDefeatContinue),
             CHECKPOINT_SKIRMISH_DEFEAT_REPLAY => Ok(Self::SkirmishDefeatReplay),
             CHECKPOINT_SKIRMISH_DIPLOMACY => Ok(Self::SkirmishDiplomacy),
+            CHECKPOINT_SKIRMISH_DIPLOMACY_LIST => Ok(Self::SkirmishDiplomacyList),
             CHECKPOINT_SCORE_0X108_STEADY => Ok(Self::Score0x108Steady),
             CHECKPOINT_CAMPAIGN_SCORE_0X103_STEADY => Ok(Self::CampaignScore0x103Steady),
             CHECKPOINT_CAMPAIGN_END_0XBC7_STEADY => Ok(Self::CampaignEnd0xBC7Steady),
@@ -1227,6 +1231,7 @@ impl ShellCaptureCheckpoint {
             Self::SkirmishDefeatContinue => CHECKPOINT_SKIRMISH_DEFEAT_CONTINUE,
             Self::SkirmishDefeatReplay => CHECKPOINT_SKIRMISH_DEFEAT_REPLAY,
             Self::SkirmishDiplomacy => CHECKPOINT_SKIRMISH_DIPLOMACY,
+            Self::SkirmishDiplomacyList => CHECKPOINT_SKIRMISH_DIPLOMACY_LIST,
             Self::SkirmishInGameMenu(target) => SKIRMISH_IN_GAME_MENU_CHECKPOINTS
                 .into_iter()
                 .find(|(_, listed)| *listed == target)
@@ -1916,6 +1921,7 @@ where
             | ShellCaptureCheckpoint::CampaignScore0x103Steady
             | ShellCaptureCheckpoint::CampaignEnd0xBC7Steady
             | ShellCaptureCheckpoint::SkirmishDiplomacy
+            | ShellCaptureCheckpoint::SkirmishDiplomacyList
             | ShellCaptureCheckpoint::SkirmishInGameMenu(_)
             | ShellCaptureCheckpoint::SkirmishLoadingFirstFrame
     )
@@ -2717,6 +2723,9 @@ impl ShellCaptureSession {
             ShellCaptureCheckpoint::SkirmishDiplomacy => Some(skirmish::SkirmishCapture::loading(
                 skirmish::LoadingTarget::Diplomacy,
             )),
+            ShellCaptureCheckpoint::SkirmishDiplomacyList => Some(
+                skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::DiplomacyList),
+            ),
             ShellCaptureCheckpoint::SkirmishInGameMenu(target) => Some(
                 skirmish::SkirmishCapture::loading(skirmish::LoadingTarget::InGameMenu(target)),
             ),

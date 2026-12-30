@@ -81,6 +81,8 @@ pub(crate) fn apply_lan_receive_effects(
 
 /// DestroyConnection's line (`0x005DA7A9..0x005DA83E`): the template with the
 /// House's UI name, in its HouseType's `Color=` scheme (`[[House+0x34]+0xC0]`).
+/// VERA: the computer may already play the House, which then shows as its own,
+/// so the line names the player.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn post_connection_line(
     platform: &PlatformState,
@@ -105,25 +107,25 @@ pub(crate) fn post_connection_line(
         shell_rules,
         settings,
     );
-    match destroyed.player {
-        Some(player) => crate::app::input::messages::post_player_house_line(
-            &mut ctx,
+    let Some(player) = destroyed.player.or_else(|| {
+        crate::app::match_protocol::house_ui::player_ui_name(
+            ctx.sim_runtime,
+            ctx.rules,
             strings,
-            sounds,
-            destroyed.key,
             destroyed.owner,
-            &player,
-            color,
-        ),
-        None => crate::app::input::messages::post_house_line(
-            &mut ctx,
-            strings,
-            sounds,
-            destroyed.key,
-            destroyed.owner,
-            color,
-        ),
-    }
+        )
+    }) else {
+        return;
+    };
+    crate::app::input::messages::post_player_house_line(
+        &mut ctx,
+        strings,
+        sounds,
+        destroyed.key,
+        destroyed.owner,
+        &player,
+        color,
+    );
 }
 
 /// The executed EXIT events of remote senders this frame: each runs
@@ -375,6 +377,60 @@ pub(crate) fn post_connection_changes(
         );
         crate::app::input::messages::post_relay_notice(&mut ctx, sounds, &text);
     }
+}
+
+/// VERA: the computer plays `owner`'s base from now on, or its player does
+/// again ([`crate::sim::stand_in`]).
+pub(crate) fn post_hand_over(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    owner: crate::sim::intern::InternedId,
+    computer: bool,
+) {
+    let own = match_state
+        .sim_runtime
+        .runtime()
+        .is_some_and(|runtime| runtime.simulation.session().current_house() == Some(owner));
+    let text = match (own, computer) {
+        (true, true) => crate::i18n::tr("VERA:ComputerPlaysYourBase"),
+        (true, false) => crate::i18n::tr("VERA:YouPlayYourBase"),
+        (false, true) => {
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let Some(name) = crate::app::match_protocol::house_ui::player_ui_name(
+                &match_state.sim_runtime,
+                rules,
+                strings,
+                owner,
+            ) else {
+                return;
+            };
+            crate::i18n::tr_fill("VERA:ComputerPlaysBase", &[("name", &name)])
+        }
+        // Nobody takes back a base that isn't theirs yet.
+        (false, false) => return,
+    };
+    let mut ctx = match_state.message_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    crate::app::input::messages::post_relay_notice(&mut ctx, sounds, &text);
 }
 
 /// VERA: once this game reaches a pause that found it catching up, it tells

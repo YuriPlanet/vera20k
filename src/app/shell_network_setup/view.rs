@@ -1324,6 +1324,7 @@ pub fn view(
             options.host_rules.fix_original_bugs,
             options.host_rules.unit_rebalance,
             options.host_rules.dropship_loadout,
+            options.computer_takeover,
         ],
         row_icons,
         headers,
