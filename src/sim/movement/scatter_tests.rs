@@ -25,6 +25,70 @@ fn mission_fixture(mission: MissionType) -> crate::sim::mission::MissionCom {
     com
 }
 
+/// The cells a tank in the middle lane of a four-lane high bridge may be told to
+/// scatter to, over the frames that pick among them. The lane at y 12 is the
+/// side units cannot drive onto.
+fn deck_scatter_cells(phobos: bool) -> std::collections::BTreeSet<(u16, u16)> {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n[VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=400\nArmor=heavy\nSpeed=7\nROT=5\nMovementZone=Normal\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    let tank = sim
+        .spawn_object("MTNK", "Americans", 16, 11, 0, &rules)
+        .unwrap();
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y) in (4..28).flat_map(|x| (9..=12).map(move |y| (x, y))) {
+        let cell = terrain.cell_mut_for_test(x, y).unwrap();
+        cell.bridge_facts.raw_flags = if y == 12 { 0x100 } else { 0x300 };
+        cell.has_bridge_deck = true;
+        cell.bridge_walkable = true;
+        cell.bridge_transition = y != 12;
+        cell.bridge_deck_level = 4;
+    }
+    sim.set_input_delay_ticks(0);
+    let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+    let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    sim.substrate
+        .entities
+        .status_mut_for_test(tank)
+        .unwrap()
+        .set_on_bridge_for_test(true);
+    sim.substrate.raw_cell_occupation.mark_deck(16, 11, 0x20);
+    (0..64)
+        .filter_map(|frame| {
+            scatter_nearby_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.interner,
+                &sim.terrain_objects,
+                sim.map.zone_grid.as_ref(),
+                sim.map.path_grid.as_deref(),
+                sim.map.resolved_terrain.as_ref(),
+                sim.map.overlay_grid.as_ref(),
+                frame,
+                tank,
+                &rules,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_unit_on_a_high_bridge_scatters_to_a_lane_it_can_drive_onto_with_phobos() {
+    let original = deck_scatter_cells(false);
+    assert!(original.iter().any(|cell| cell.1 == 12), "{original:?}");
+    let phobos = deck_scatter_cells(true);
+    assert!(!phobos.is_empty());
+    assert!(phobos.iter().all(|cell| cell.1 != 12), "{phobos:?}");
+}
+
 /// The Unit receiver's refusals before its coordinate, with both flags set so
 /// neither the mission's `Scatter=` nor a NavCom decides (the corpus leaves
 /// them to the flags). A refusal draws no RNG and writes nothing.

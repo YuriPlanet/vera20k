@@ -110,6 +110,8 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Placement preview](phobos-placement-preview.md) (building artwork and grid translucency while placing)
 - [Custom insignia](phobos-custom-insignia.md) (`[InsigniaTypes]`, per-type shapes and frames, turret/passenger variants and draw offsets)
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
+- Blasts around bridges: area damage and the rocking it causes reach units on and under a high bridge alike, within the blast radius. The original only reaches the side the shot exploded on
+- Blasts and low flyers: a unit that is taking off or landing is hurt once by a blast above the ground. The original can hurt it twice, as an aircraft and as a unit in its cell
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Per-type drop pods](phobos-drop-pod.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)

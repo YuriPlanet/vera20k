@@ -211,3 +211,87 @@ fn a_lift_does_not_lose_a_frozen_wreck_from_its_cell() {
         }
     }
 }
+
+/// The bridge flag still changes how high an immediate release counts.
+#[test]
+fn releasing_a_lift_before_the_first_step_uses_the_current_bridge_height() {
+    for phobos in [false, true] {
+        for deck in [false, true] {
+            let mut scene = Scene::new(lift_rules(phobos, ""), deck);
+            let label = format!("Phobos {phobos}, deck {deck}");
+            scene.sim.release_locomotor(
+                scene.lifter,
+                true,
+                &scene.rules,
+                None,
+                &mut FrameEffects::default(),
+            );
+            let entities = &scene.sim.substrate.entities;
+            assert_eq!(entities.get(scene.lifter).unwrap().lift().target(), None);
+            let miner = entities.get(scene.miner).unwrap();
+            assert_eq!(miner.lift().source(), None);
+            let dropped = deck && phobos;
+            assert_eq!(miner.crash.is_crashing(), dropped, "{label}");
+            assert_eq!(miner.seldom.drop_credit.being_manipulated(), dropped, "{label}");
+            if dropped {
+                scene.frame();
+                // The crash has already applied the fall for this step
+                // when the unit learns it is landing on a bridge.
+                assert!(scene.state().3);
+                assert_eq!(scene.listed(), None);
+                scene.frame();
+                assert_eq!(scene.listed(), Some(MovementLayer::Bridge));
+            }
+            assert!((0..360).any(|_| {
+                scene.frame();
+                !scene.state().0
+            }), "{label}");
+            let (miner, status) = scene.sim.substrate.entities.get_with_status(scene.miner).unwrap();
+            assert!(!miner.crash.is_crashing(), "{label}");
+            assert!(status.cell_marked(), "{label}");
+            // A release without a fall can land on nearby open ground.
+            if dropped {
+                assert!(status.on_bridge());
+            }
+            assert_eq!(
+                scene.sim.substrate.occupancy.listed_layer(
+                    miner.position.rx(),
+                    miner.position.ry(),
+                    scene.miner,
+                ),
+                Some(place(status.on_bridge())),
+                "{label}",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_drop_can_cross_the_deck_during_descent() {
+    use crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_DESCEND;
+
+    let mut scene = Scene::new(lift_rules(true, ""), true);
+    scene.sim.release_locomotor(
+        scene.lifter,
+        true,
+        &scene.rules,
+        None,
+        &mut FrameEffects::default(),
+    );
+    // Set the incoming phase only. The live update must handle the fall,
+    // return to descent and put the miner on the deck on its next step.
+    let miner = scene.sim.substrate.entities.get_mut(scene.miner).unwrap();
+    assert!(miner.crash.is_crashing());
+    let jet = miner.locomotor.as_mut().unwrap().jumpjet_runtime_mut().unwrap();
+    *jet = jet.clone().with_phase_for_test(STATE_DESCEND);
+    scene.frame();
+    let miner = scene.sim.substrate.entities.get(scene.miner).unwrap();
+    assert_eq!(
+        miner.locomotor.as_ref().unwrap().jumpjet_runtime().unwrap().phase(),
+        STATE_DESCEND
+    );
+    assert!(scene.state().3);
+    assert_eq!(scene.listed(), None);
+    scene.frame();
+    assert_eq!(scene.listed(), Some(MovementLayer::Bridge));
+}

@@ -351,6 +351,11 @@ pub struct SidebarChromeAtlas {
     /// Synthesized 6-tab `side1.shp` (`SidebarPart::Middle`) with the upper
     /// 4-division tab rim healed and re-divided into 6 divisions.
     six_tabs_middle: Option<SidebarChromeEntry>,
+    /// Patched `repair.shp` and `sell.shp` frames when their bottom edge
+    /// overlaps an upper tab rim that `six_tabs_middle` realigned (empty when
+    /// untouched, so unaffected factions incur zero atlas cost).
+    six_tabs_repair: Vec<Option<SidebarChromeEntry>>,
+    six_tabs_sell: Vec<Option<SidebarChromeEntry>>,
     pub extra_entries: Vec<SidebarChromeExtraEntry>,
     /// GCLOCK2.SHP progress clock overlay — all frames packed into a grid texture.
     /// Each entry maps a frame index to UV coordinates in gclock_texture.
@@ -397,6 +402,18 @@ impl SidebarChromeAtlas {
     /// matches the 6-tab divider boundaries instead of the stock 4-tab notches.
     pub fn six_tabs_middle(&self) -> Option<SidebarChromeEntry> {
         self.six_tabs_middle
+    }
+
+    /// Patched `repair.shp` frame aligned with [`Self::six_tabs_middle`] when
+    /// `repair.shp` overlaps a realigned upper tab rim.
+    pub fn six_tabs_repair(&self, frame: usize) -> Option<SidebarChromeEntry> {
+        self.six_tabs_repair.get(frame).copied().flatten()
+    }
+
+    /// Patched `sell.shp` frame aligned with [`Self::six_tabs_middle`] when
+    /// `sell.shp` overlaps a realigned upper tab rim.
+    pub fn six_tabs_sell(&self, frame: usize) -> Option<SidebarChromeEntry> {
+        self.six_tabs_sell.get(frame).copied().flatten()
     }
 
     pub fn source_identity(&self) -> &SidebarChromeAtlasIdentity {
@@ -447,6 +464,9 @@ pub struct SidebarChromeSet {
     /// (by `SidebarTheme as usize`): the layout of the side that draws it,
     /// `None` for the built-in pictures.
     layouts: [Option<MatchLayout>; 3],
+    /// Whether each stock theme uses the GDI position table (honouring Phobos
+    /// `Sidebar.GDIPositions=` when compiled in, matching `sidebar_render`).
+    gdi_positions: [bool; 3],
 }
 
 impl SidebarChromeSet {
@@ -521,7 +541,7 @@ impl SidebarChromeSet {
             let (archive, yuri) = stock_theme_source(theme);
             let layout = self.layouts[theme as usize]
                 .as_ref()
-                .unwrap_or(MatchLayout::original(true));
+                .unwrap_or(MatchLayout::original(self.gdi_positions[theme as usize]));
             match build_theme_atlas(
                 gpu,
                 batch,
@@ -756,14 +776,27 @@ pub fn build_sidebar_chrome_set(
     layout_file: Option<&crate::rules::ini_parser::IniFile>,
 ) -> Result<Option<SidebarChromeSet>, crate::assets::error::AssetError> {
     let layout_file = layout_file.map(crate::ui::match_layout::MatchLayoutFile::from_ini);
-    // The layout of side `side`, over the position table its theme uses.
+    // Whether `side` uses the GDI position table, matching `sidebar_render::gdi_positions`.
+    let gdi_positions_of = |side: i32, theme: SidebarTheme| -> bool {
+        #[cfg(feature = "phobos")]
+        {
+            let _ = theme;
+            rules.side_gdi_positions(side)
+        }
+        #[cfg(not(feature = "phobos"))]
+        {
+            let _ = side;
+            theme == SidebarTheme::Allied
+        }
+    };
+    // The layout of side `side`, over the position table it actually uses.
     let layout_of = |side: i32, theme: SidebarTheme| -> Option<MatchLayout> {
         let name = u8::try_from(side)
             .ok()
             .and_then(|side| rules.side_name(crate::rules::ruleset::SideIdx(side)));
         layout_file
             .as_ref()?
-            .for_side(name, theme == SidebarTheme::Allied)
+            .for_side(name, gdi_positions_of(side, theme))
             .cloned()
     };
     if let Some((mix_index, yuri_names)) = ares_sidebar_config(rules, side_index) {
@@ -784,6 +817,7 @@ pub fn build_sidebar_chrome_set(
             &base
         };
         let theme = sidebar_theme_for_side(side_index, true);
+        let gdi_pos = gdi_positions_of(side_index, theme);
         let layout = layout_of(side_index, theme);
         let atlas = build_theme_atlas(
             gpu,
@@ -793,7 +827,9 @@ pub fn build_sidebar_chrome_set(
             primary,
             SidebarArtNames::for_yuri(yuri_names),
             true,
-            layout.as_ref().unwrap_or(MatchLayout::original(true)),
+            layout
+                .as_ref()
+                .unwrap_or(MatchLayout::original(gdi_pos)),
         )
         .ok_or_else(|| crate::assets::error::AssetError::AssetNotFound {
             name: format!("required sidebar shapes or palettes for side {side_index} in {primary}"),
@@ -803,18 +839,20 @@ pub fn build_sidebar_chrome_set(
             missing: Vec::new(),
             ares: true,
             layouts: Default::default(),
+            gdi_positions: [true, false, false],
         }));
     }
+    let stock_themes = [
+        SidebarTheme::Allied,
+        SidebarTheme::Soviet,
+        SidebarTheme::Yuri,
+    ];
     let mut set = SidebarChromeSet {
         atlases: Vec::new(),
         missing: Vec::new(),
         ares: false,
-        layouts: [
-            SidebarTheme::Allied,
-            SidebarTheme::Soviet,
-            SidebarTheme::Yuri,
-        ]
-        .map(|theme| layout_of(stock_theme_side(theme), theme)),
+        layouts: stock_themes.map(|theme| layout_of(stock_theme_side(theme), theme)),
+        gdi_positions: stock_themes.map(|theme| gdi_positions_of(stock_theme_side(theme), theme)),
     };
     set.ensure_side(local_side, gpu, batch, asset_manager);
     Ok((!set.atlases.is_empty()).then_some(set))
@@ -1238,43 +1276,73 @@ fn build_theme_atlas(
         }
     };
 
-    // Synthesize 6-tab single-row buttons and matching 6-division `side1` top
-    // rim from the faction's real tab00..03 and side1 frames.
-    let (six_tabs_rendered, six_tabs_middle_rendered) = {
-        let tab_frames = |part: SidebarPart| -> &[Option<RenderedChromeEntry>] {
+    // Synthesize 6-tab single-row buttons, matching 6-division `side1` top
+    // rim, and (when `repair.shp`/`sell.shp` overlap the realigned roof)
+    // matching Repair/Sell button frames from the active `MatchLayout`.
+    let (
+        six_tabs_rendered,
+        six_tabs_middle_rendered,
+        six_tabs_repair_rendered,
+        six_tabs_sell_rendered,
+    ) = {
+        let part_frames = |part: SidebarPart| -> &[Option<RenderedChromeEntry>] {
             rendered_pieces
                 .iter()
                 .find(|(p, k, _)| *p == part && *k == ArtKey::Art)
                 .map_or(&[], |(_, _, frames)| frames.as_slice())
         };
-        let b0 = tab_frames(SidebarPart::Buildings);
-        let pitch = b0
-            .first()
-            .and_then(Option::as_ref)
-            .map_or(32, |entry| if entry.width <= 29 { 29 } else { entry.width });
-        let tab_x = if pitch <= 29 { 26 } else { 20 };
-        let tab_y = 39;
-        let side1 = rendered_pieces
-            .iter()
-            .find(|(p, k, _)| *p == SidebarPart::Middle && *k == ArtKey::Art)
-            .and_then(|(_, _, frames)| frames.first().and_then(Option::as_ref));
-        let tabs = six_tabs::synthesize(
-            theme,
-            pitch,
-            [
-                b0,
-                tab_frames(SidebarPart::Defenses),
-                tab_frames(SidebarPart::Infantry),
-                tab_frames(SidebarPart::Vehicles),
-            ],
-            side1.map(|entry| (entry, tab_x, tab_y)),
-        );
-        let middle = side1.and_then(|side1| {
-            let tabs = tabs.as_ref()?;
-            let blanks = std::array::from_fn(|i| &tabs[i][2]);
-            six_tabs::synthesize_middle_for_six_tabs(side1, tab_x, tab_y, pitch, blanks)
-        });
-        (tabs, middle)
+        let b0 = part_frames(SidebarPart::Buildings);
+        if let Some(bay_geom) = six_tab_bay_geometry_full(layout, theme) {
+            let (tab_x, tab_y, pitch) = (bay_geom.tab_x, bay_geom.tab_y, bay_geom.pitch);
+            let side1 = part_frames(SidebarPart::Middle)
+                .first()
+                .and_then(Option::as_ref);
+            let tabs = six_tabs::synthesize(
+                theme,
+                pitch,
+                [
+                    b0,
+                    part_frames(SidebarPart::Defenses),
+                    part_frames(SidebarPart::Infantry),
+                    part_frames(SidebarPart::Vehicles),
+                ],
+                side1.map(|entry| (entry, tab_x, tab_y)),
+            );
+            let middle = side1.and_then(|side1| {
+                let tabs = tabs.as_ref()?;
+                let blanks = std::array::from_fn(|i| &tabs[i][2]);
+                six_tabs::synthesize_middle_for_six_tabs(side1, tab_x, tab_y, pitch, blanks)
+            });
+            let patch_frames = |frames: &[Option<RenderedChromeEntry>],
+                                origin: Option<(u32, u32)>|
+             -> Vec<Option<RenderedChromeEntry>> {
+                let (Some(origin), Some(raw_s1), Some(six_s1)) = (origin, side1, middle.as_ref())
+                else {
+                    return Vec::new();
+                };
+                let patched: Vec<Option<RenderedChromeEntry>> = frames
+                    .iter()
+                    .map(|entry| {
+                        entry.as_ref().and_then(|frame| {
+                            six_tabs::patch_button_for_six_tabs(
+                                frame, origin.0, origin.1, raw_s1, six_s1, tab_y,
+                            )
+                        })
+                    })
+                    .collect();
+                if patched.iter().any(Option::is_some) {
+                    patched
+                } else {
+                    Vec::new()
+                }
+            };
+            let repair_patched =
+                patch_frames(part_frames(SidebarPart::Repair), bay_geom.repair_origin);
+            let sell_patched = patch_frames(part_frames(SidebarPart::Sell), bay_geom.sell_origin);
+            (tabs, middle, repair_patched, sell_patched)
+        } else {
+            (None, None, Vec::new(), Vec::new())
+        }
     };
 
     let accent = art_accent(
@@ -1313,6 +1381,8 @@ fn build_theme_atlas(
     if let Some(middle) = &six_tabs_middle_rendered {
         all_entries.push(middle);
     }
+    all_entries.extend(six_tabs_repair_rendered.iter().flatten());
+    all_entries.extend(six_tabs_sell_rendered.iter().flatten());
     all_entries.extend(extra_rendered.iter().map(|extra| &extra.rendered));
 
     let max_dim = gpu.device().limits().max_texture_dimension_2d.max(1);
@@ -1340,6 +1410,14 @@ fn build_theme_atlas(
         None => [[None; 5]; 6],
     };
     let six_tabs_middle = six_tabs_middle_rendered.as_ref().map(&mut pack);
+    let six_tabs_repair: Vec<Option<SidebarChromeEntry>> = six_tabs_repair_rendered
+        .iter()
+        .map(|entry| entry.as_ref().map(&mut pack))
+        .collect();
+    let six_tabs_sell: Vec<Option<SidebarChromeEntry>> = six_tabs_sell_rendered
+        .iter()
+        .map(|entry| entry.as_ref().map(&mut pack))
+        .collect();
     let mut extra_entries = Vec::with_capacity(extra_rendered.len());
     for extra in &extra_rendered {
         extra_entries.push(SidebarChromeExtraEntry {
@@ -1374,6 +1452,8 @@ fn build_theme_atlas(
         )
         .chain(six_tabs.iter().flatten().flatten())
         .chain(six_tabs_middle.iter())
+        .chain(six_tabs_repair.iter().flatten())
+        .chain(six_tabs_sell.iter().flatten())
         .map(|entry| {
             [
                 (entry.uv_origin[0] * atlas_width as f32).round() as u32,
@@ -1406,6 +1486,8 @@ fn build_theme_atlas(
         pieces,
         six_tabs,
         six_tabs_middle,
+        six_tabs_repair,
+        six_tabs_sell,
         extra_entries,
         gclock_texture,
         gclock_frames,
@@ -1414,6 +1496,50 @@ fn build_theme_atlas(
         smooth: None,
         accent,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SixTabBayGeometry {
+    tab_x: u32,
+    tab_y: u32,
+    pitch: u32,
+    repair_origin: Option<(u32, u32)>,
+    sell_origin: Option<(u32, u32)>,
+}
+
+/// Resolve `(tab_x, tab_y, pitch)` and non-negative `(repair_origin, sell_origin)`
+/// inside `side1.shp` directly from `layout` using the shared
+/// [`crate::ui::sidebar::SidebarChromeLayoutSpec::six_tab_bay_origin_and_pitch`]
+/// rules so synthesized 6-tab buttons, `six_tabs_middle`, live drawing, hit
+/// rects, and pause/modal backgrounds stay aligned across stock and custom
+/// `veraui.ini` layouts. Returns `None` when the tab bay is not a supported
+/// single horizontal row or has a negative combined `Tabs + Buildings` origin.
+fn six_tab_bay_geometry_full(
+    layout: &MatchLayout,
+    theme: SidebarTheme,
+) -> Option<SixTabBayGeometry> {
+    let mut spec = crate::ui::sidebar::SidebarChromeLayoutSpec::for_theme(theme);
+    layout.apply_to_sidebar(&mut spec);
+    let (tab_x, tab_y, pitch) = spec.six_tab_bay_origin_and_pitch()?;
+    let non_negative_origin = |pt: [f32; 2]| -> Option<(u32, u32)> {
+        if !pt[0].is_finite() || !pt[1].is_finite() || pt[0] < 0.0 || pt[1] < 0.0 {
+            return None;
+        }
+        Some((pt[0].round() as u32, pt[1].round() as u32))
+    };
+    Some(SixTabBayGeometry {
+        tab_x,
+        tab_y,
+        pitch,
+        repair_origin: non_negative_origin(spec.place(SidebarPart::Repair)),
+        sell_origin: non_negative_origin(spec.place(SidebarPart::Sell)),
+    })
+}
+
+#[cfg(test)]
+fn six_tab_bay_geometry(layout: &MatchLayout, theme: SidebarTheme) -> Option<(u32, u32, u32)> {
+    let geom = six_tab_bay_geometry_full(layout, theme)?;
+    Some((geom.tab_x, geom.tab_y, geom.pitch))
 }
 
 /// The main hue of RGBA `pictures`: the mean colour of the three 30° hue

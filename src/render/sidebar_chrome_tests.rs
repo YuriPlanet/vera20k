@@ -561,6 +561,7 @@ fn every_game_reads_beacon_files_from_its_sides_mix_group() {
                 missing: Vec::new(),
                 ares: config.is_some(),
                 layouts: Default::default(),
+                gdi_positions: [true, false, false],
             };
             for name in FILES {
                 assert_eq!(
@@ -688,4 +689,219 @@ fn art_accent_takes_the_pictures_main_hue() {
     assert_eq!(super::art_accent([grey.as_slice()]), None);
     let transparent = vec![0u8; 4 * 100];
     assert_eq!(super::art_accent([transparent.as_slice()]), None);
+}
+
+#[test]
+fn six_tab_bay_geometry_tracks_stock_phobos_and_custom_layouts() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::ui::match_layout::{MatchLayout, MatchLayoutFile};
+    use crate::ui::sidebar::{SidebarChromeLayoutSpec, SidebarPart};
+
+    // Stock GDI (Allied) and Nod (Soviet/Yuri) position tables, including
+    // Repair/Sell button origins for upper-rim overlap patching.
+    let gdi = super::six_tab_bay_geometry_full(MatchLayout::original(true), SidebarTheme::Allied)
+        .expect("horizontal GDI tabs");
+    assert_eq!((gdi.tab_x, gdi.tab_y, gdi.pitch), (26, 39, 29));
+    assert_eq!(
+        (gdi.repair_origin, gdi.sell_origin),
+        (Some((20, 8)), Some((84, 8)))
+    );
+
+    let nod = super::six_tab_bay_geometry_full(MatchLayout::original(false), SidebarTheme::Soviet)
+        .expect("horizontal Nod tabs");
+    assert_eq!((nod.tab_x, nod.tab_y, nod.pitch), (20, 39, 32));
+    assert_eq!(
+        (nod.repair_origin, nod.sell_origin),
+        (Some((33, 7)), Some((85, 7)))
+    );
+
+    // Cross-table position combinations must stay aligned with
+    // `SidebarChromeLayoutSpec::for_theme_and_positions(...).six_tab_rects`
+    // regardless of tab SHP width.
+    for (theme, gdi_positions, tab_size) in [
+        (SidebarTheme::Allied, false, [32.0, 28.0]),
+        (SidebarTheme::Allied, true, [32.0, 28.0]),
+        (SidebarTheme::Soviet, true, [28.0, 27.0]),
+        (SidebarTheme::Soviet, false, [28.0, 27.0]),
+        (SidebarTheme::Yuri, true, [29.0, 28.0]),
+    ] {
+        let layout = MatchLayout::original(gdi_positions);
+        let geom = super::six_tab_bay_geometry_full(layout, theme)
+            .expect("horizontal cross-table tabs");
+        let spec = SidebarChromeLayoutSpec::for_theme_and_positions(theme, gdi_positions);
+        let rects = spec.six_tab_rects(spec.place(SidebarPart::Tabs), Some(tab_size));
+        assert_eq!(rects[0].x.round() as u32, geom.tab_x);
+        assert_eq!(rects[0].y.round() as u32, geom.tab_y);
+        let expected_bay_w = geom.pitch * 3 + tab_size[0] as u32;
+        let actual_bay_w: u32 = rects.iter().map(|r| r.w.round() as u32).sum();
+        assert_eq!(actual_bay_w, expected_bay_w);
+    }
+
+    // Custom horizontal `veraui.ini` tab bay coordinates (all four tabs on one
+    // horizontal row with uniform pitch) are honoured verbatim and match `six_tab_rects`.
+    let ini = IniFile::from_str(
+        "[Layouts]\nDefault=Custom\n\
+         [Custom.Tabs]\nX=12\nY=44\n\
+         [Custom.Buildings]\nX=2\nY=1\n\
+         [Custom.Defenses]\nX=32\nY=1\n\
+         [Custom.Infantry]\nX=62\nY=1\n\
+         [Custom.Vehicles]\nX=92\nY=1\n",
+    );
+    let layouts = MatchLayoutFile::from_ini(&ini);
+    let custom = layouts.for_side(None, false).expect("custom layout");
+    assert_eq!(
+        super::six_tab_bay_geometry(custom, SidebarTheme::Soviet),
+        Some((14, 45, 30)),
+    );
+    let mut custom_spec = SidebarChromeLayoutSpec::for_theme(SidebarTheme::Soviet);
+    custom.apply_to_sidebar(&mut custom_spec);
+    let custom_rects = custom_spec.six_tab_rects(
+        custom_spec.place(SidebarPart::Tabs),
+        Some([30.0, 26.0]),
+    );
+    assert_eq!(custom_rects[0].x.round() as u32, 14);
+    assert_eq!(custom_rects[0].y.round() as u32, 45);
+
+    // Non-horizontal layouts (vertical, 2x2 grid, off-row 3rd/4th tab,
+    // overlapping, reversed) disable 6-tab synthesis consistently with `has_horizontal_tabs`.
+    for (name, body) in [
+        (
+            "vertical",
+            "[Custom.Tabs]\nX=12\nY=44\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=0\nY=30\n\
+             [Custom.Infantry]\nX=0\nY=60\n\
+             [Custom.Vehicles]\nX=0\nY=90\n",
+        ),
+        (
+            "grid_2x2",
+            "[Custom.Tabs]\nX=20\nY=39\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=0\nY=28\n\
+             [Custom.Vehicles]\nX=32\nY=28\n",
+        ),
+        (
+            "third_off_row",
+            "[Custom.Tabs]\nX=20\nY=39\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=64\nY=3\n\
+             [Custom.Vehicles]\nX=96\nY=0\n",
+        ),
+        (
+            "overlapping_reversed",
+            "[Custom.Tabs]\nX=20\nY=39\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=16\nY=0\n\
+             [Custom.Vehicles]\nX=64\nY=0\n",
+        ),
+    ] {
+        let ini_str = format!("[Layouts]\nDefault=Custom\n{body}");
+        let bad_ini = IniFile::from_str(&ini_str);
+        let bad_layouts = MatchLayoutFile::from_ini(&bad_ini);
+        let bad_layout = bad_layouts.for_side(None, false).expect(name);
+        let mut spec = SidebarChromeLayoutSpec::for_theme(SidebarTheme::Soviet);
+        bad_layout.apply_to_sidebar(&mut spec);
+        assert!(
+            !spec.has_horizontal_tabs(),
+            "{name}: spec.has_horizontal_tabs() must reject layout"
+        );
+        assert_eq!(
+            super::six_tab_bay_geometry_full(bad_layout, SidebarTheme::Soviet),
+            None,
+            "{name}: six_tab_bay_geometry_full must return None"
+        );
+    }
+
+    // Negative combined Tabs+Buildings coordinates fall back safely (never clamped to 0),
+    // while cancelling negative offsets and zero origin stay aligned.
+    for (name, body, expected) in [
+        (
+            "neg_tabs_x",
+            "[Custom.Tabs]\nX=-4\nY=39\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=64\nY=0\n\
+             [Custom.Vehicles]\nX=96\nY=0\n",
+            None,
+        ),
+        (
+            "neg_tabs_y",
+            "[Custom.Tabs]\nX=20\nY=-2\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=64\nY=0\n\
+             [Custom.Vehicles]\nX=96\nY=0\n",
+            None,
+        ),
+        (
+            "zero_origin",
+            "[Custom.Tabs]\nX=0\nY=0\n\
+             [Custom.Buildings]\nX=0\nY=0\n\
+             [Custom.Defenses]\nX=32\nY=0\n\
+             [Custom.Infantry]\nX=64\nY=0\n\
+             [Custom.Vehicles]\nX=96\nY=0\n",
+            Some((0u32, 0u32, 32u32)),
+        ),
+        (
+            "cancelling_neg_tabs_x",
+            "[Custom.Tabs]\nX=-4\nY=39\n\
+             [Custom.Buildings]\nX=4\nY=0\n\
+             [Custom.Defenses]\nX=36\nY=0\n\
+             [Custom.Infantry]\nX=68\nY=0\n\
+             [Custom.Vehicles]\nX=100\nY=0\n",
+            Some((0, 39, 32)),
+        ),
+        (
+            "cancelling_neg_bldg_x",
+            "[Custom.Tabs]\nX=20\nY=39\n\
+             [Custom.Buildings]\nX=-4\nY=0\n\
+             [Custom.Defenses]\nX=28\nY=0\n\
+             [Custom.Infantry]\nX=60\nY=0\n\
+             [Custom.Vehicles]\nX=92\nY=0\n",
+            Some((16, 39, 32)),
+        ),
+    ] {
+        let ini_str = format!("[Layouts]\nDefault=Custom\n{body}");
+        let test_ini = IniFile::from_str(&ini_str);
+        let test_layouts = MatchLayoutFile::from_ini(&test_ini);
+        let test_layout = test_layouts.for_side(None, false).expect(name);
+        let mut spec = SidebarChromeLayoutSpec::for_theme(SidebarTheme::Soviet);
+        test_layout.apply_to_sidebar(&mut spec);
+        assert_eq!(
+            spec.has_horizontal_tabs(),
+            expected.is_some(),
+            "{name}: spec.has_horizontal_tabs() mismatch"
+        );
+        assert_eq!(
+            super::six_tab_bay_geometry(test_layout, SidebarTheme::Soviet),
+            expected,
+            "{name}: six_tab_bay_geometry mismatch"
+        );
+        if let Some((ex, ey, _)) = expected {
+            let rects = spec.six_tab_rects(spec.place(SidebarPart::Tabs), Some([32.0, 28.0]));
+            assert_eq!(rects[0].x.round() as u32, ex, "{name}: rect x mismatch");
+            assert_eq!(rects[0].y.round() as u32, ey, "{name}: rect y mismatch");
+        }
+    }
+
+    // Negative Repair or Sell coordinates skip local roof-seam patching for that
+    // button (None instead of clamping to 0) without disabling valid 6-tab geometry.
+    let neg_btn_ini = IniFile::from_str(
+        "[Layouts]\nDefault=Custom\n\
+         [Custom.Repair]\nX=-4\nY=7\n\
+         [Custom.Sell]\nX=85\nY=-3\n",
+    );
+    let neg_btn_layouts = MatchLayoutFile::from_ini(&neg_btn_ini);
+    let neg_btn_layout = neg_btn_layouts.for_side(None, false).expect("neg btn");
+    let neg_btn_geom = super::six_tab_bay_geometry_full(neg_btn_layout, SidebarTheme::Soviet)
+        .expect("valid horizontal tabs remain enabled when only Repair/Sell is negative");
+    assert_eq!(
+        (neg_btn_geom.tab_x, neg_btn_geom.tab_y, neg_btn_geom.pitch),
+        (20, 39, 32)
+    );
+    assert_eq!(neg_btn_geom.repair_origin, None);
+    assert_eq!(neg_btn_geom.sell_origin, None);
 }

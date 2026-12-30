@@ -219,7 +219,9 @@ pub(crate) fn try_end_piggyback(
         )
 }
 
-/// Foot AI's END (`0x004DAEC3`), the one that ends a landed Jumpjet lift.
+/// A landing can end in the ordinary movement update or earlier when a
+/// Change House trigger sends the unit idle. Whichever gets there first
+/// restores the unit's own locomotor and its power exactly once.
 /// Phobos (hook `0x0054DADC`) then powers the locomotor a Jumpjet hands back
 /// as its owner now is: on, or off for a Deactivated one or one under EMP.
 /// gamemd leaves the power it had when it was suspended, because an edge
@@ -235,13 +237,18 @@ pub(crate) fn foot_ai_end_piggyback(
     binary_frame: u32,
     id: u64,
     rules: &RuleSet,
-) {
-    let jumpjet = substrate
-        .entities
-        .get(id)
-        .and_then(|entity| entity.locomotor.as_ref())
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    if !piggyback_end_admitted(entity) {
+        return false;
+    }
+    let jumpjet = entity
+        .locomotor
+        .as_ref()
         .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
-    let restored = try_end_piggyback(
+    let restored = end_admitted_piggyback(
         &substrate.occupancy,
         &mut substrate.entities,
         &substrate.miners,
@@ -253,7 +260,7 @@ pub(crate) fn foot_ai_end_piggyback(
         rules,
     );
     if !(restored && jumpjet && rules.phobos()) {
-        return;
+        return restored;
     }
     let entities = &mut substrate.entities;
     if entities.is_offline(id) || entities.is_under_emp(id) {
@@ -271,6 +278,7 @@ pub(crate) fn foot_ai_end_piggyback(
     {
         locomotor.power_on();
     }
+    restored
 }
 
 /// END of the active piggyback ([`end_piggyback`]) for a caller that has

@@ -95,6 +95,7 @@ import {
 } from '../state/store';
 import { formatTimeFromEpoch, showToast } from '../ui/dom';
 import {
+  CHANNEL_KEYED,
   badgeNameFromIndex,
   clearLiveRoomState,
   countryIndexToLabel,
@@ -115,7 +116,7 @@ import {
   speedLabelToCode,
 } from '../ui/rosterAndLobbyFormat';
 import type { OnlineAuthTab } from '../views/modals/authAndPlayerModals';
-import { closeModal, openModal } from '../views/modals/modalHost';
+import { closeModal, isModalOpen, openModal } from '../views/modals/modalHost';
 
 export interface LiveTickDirtyFlags {
   roomLiveDirty?: boolean;
@@ -134,6 +135,7 @@ export interface OnlineControllerDeps {
   openAccountModal: (initialTab?: SettingsTab) => void;
   openOnlineAuthModal: (initialTab?: OnlineAuthTab) => void;
   openCreateRoomModal: (opts?: { preselectedMap?: HostMapDraft | null }) => void;
+  openJoinPasswordModal: (roomName: string, joined?: () => void) => void;
   getInstalledEngineVersionString: () => string | null;
   refreshUpdates: (silent?: boolean) => Promise<unknown>;
   ensureQuickMatchProbeReady: () => Promise<void>;
@@ -158,6 +160,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     openAccountModal,
     openOnlineAuthModal,
     openCreateRoomModal,
+    openJoinPasswordModal,
     getInstalledEngineVersionString,
     refreshUpdates,
     ensureQuickMatchProbeReady,
@@ -1615,10 +1618,53 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     returnToLobby(match);
   }
 
+  /** The player's moves to a room that the lobby has not answered yet, and the last one of all. */
+  const moves = new Set<{ to: string }>();
+  let lastMove = { to: '' };
+
+  /** Moves the player to the room that `ask` joins or creates. */
+  async function moveTo(name: string, ask: () => Promise<LobbyEventsPayload>): Promise<void> {
+    const move = { to: name };
+    lastMove = move;
+    moves.add(move);
+    try {
+      const answer = await ask();
+      applyLobbyEvents(answer);
+      moves.delete(move);
+      // The new room can have closed already. One that is not in the answer comes with the next.
+      if (answer.events.some(({ kind }) => kind === 'joined' || kind === 'created')) returnToLobby();
+    } catch (err) {
+      moves.delete(move);
+      returnFromFailedMove(err);
+      throw err;
+    }
+  }
+
+  /** Joins a room once, however often the player asks: a second answer would bring the room back
+   * without its settings. `joined` runs once the player is in. */
+  async function joinRoom(name: string, key = '', joined?: () => void): Promise<void> {
+    if (moves.has(lastMove) && lastMove.to === name) return;
+    try {
+      await moveTo(name, () => joinLobbyRoom(name, key));
+      if (lastMove.to === name) joined?.();
+    } catch (err) {
+      // An invite can come before the room list that shows the lock, or with an old password.
+      const asks = String(err).includes('room_password') && lastMove.to === name && !isModalOpen();
+      if (asks) openJoinPasswordModal(name, joined);
+      if (key || !asks) showToast(String(err), 'warning');
+    }
+  }
+
+  /** The room the player was in can have closed meanwhile. A match that is still on keeps them there. */
+  function returnFromFailedMove(err: unknown): void {
+    if (!state.online.resumableMatch || !String(err).includes('match_active')) returnToLobby();
+  }
+
+  /** The player may have moved on to another room or search already, or be on their way. */
+  const movedOn = () =>
+    moves.size > 0 || state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
+
   function returnToLobby(match: ResumableMatchInfo | null = null): void {
-    // The player may have moved on to another room or search already.
-    const movedOn = () =>
-      state.online.room.inRoom || state.online.botTakeoverPending || state.qm.searching || state.online.qm.inQueue;
     if (!state.online.connected || movedOn()) return;
     const returning = { rejected: false };
     returningToLobby = returning;
@@ -2034,21 +2080,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     );
     renderAll();
 
-    try {
-      if (isHost) {
-        if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
-          await ensureQuickMatchProbeReady();
-        }
-        state.online.room.seed = qmData.seed;
-        state.online.room.seedFromHostOptions = false;
-        state.online.room.autoReady = true;
-        state.online.room.startSuppressedAutoReady = false;
-        const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
-        applyLobbyEvents(ev);
-      } else {
-        const ev = await joinPairedQuickMatch(roomName);
-        applyLobbyEvents(ev);
+    const createRoom = async () => {
+      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+        await ensureQuickMatchProbeReady();
       }
+      state.online.room.seed = qmData.seed;
+      state.online.room.seedFromHostOptions = false;
+      state.online.room.autoReady = true;
+      state.online.room.startSuppressedAutoReady = false;
+      return createLobbyRoom(roomName, 2, '', true, 1, true);
+    };
+    try {
+      await moveTo(roomName, isHost ? createRoom : () => joinPairedQuickMatch(roomName));
     } catch (err) {
       state.online.room.isQuickMatch = false;
       state.online.room.tournament = null;
@@ -2071,6 +2114,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     let roomLiveDirty = false;
     let checkQuickMatch = false;
     let leftQuickMatch = false;
+    let leftRoom = false;
+    let roomClosed = false;
     let qmLiveDirty = false;
     let ladderRatingsDirty = false;
     let chatDirty = false;
@@ -2143,6 +2188,8 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           rm.inRoom = true;
           rm.channelName = chName;
           rm.channelId = String(ch?.id || chName);
+          state.queuedRunningIds.delete(rm.channelId);
+          state.queuedRunningIds.delete(chName);
           rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
           if (ch && ch.game_flags !== undefined) {
             rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
@@ -2561,13 +2608,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             'warning'
           );
         } else if (wasInRoom) {
-          showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+          roomClosed = true;
         }
-        if (wasInRoom && state.online.connected) {
-          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
-            .then((r) => applyLobbyEvents(r))
-            .catch(() => {});
-        }
+        if (wasInRoom) leftRoom = true;
         structuralDirty = true;
       } else if (ev.kind === 'watch_kicked') {
         const banned = Boolean(p.banned);
@@ -3163,8 +3206,11 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     if (pendingHostPublish !== 'none' && state.online.room.inRoom && state.online.room.isHost) {
       void publishHostOptions(pendingHostPublish === 'upload');
     }
-    // Later events can have put the player in another room.
-    if (leftQuickMatch) returnToLobby();
+    // Later events can have put the player in another room: joining one leaves the last.
+    if ((leftQuickMatch || leftRoom) && !movedOn()) {
+      if (roomClosed) showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+      returnToLobby();
+    }
     if (roomLiveDirty || structuralDirty) notices.observe();
     if (checkQuickMatch) maybeAutoStartQuickMatch();
     if (namesToFetch.length) requestLadderForNames(namesToFetch);
@@ -3390,12 +3436,19 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ? ch.name
             : null;
         if (matchedKey) {
+          const locked = Boolean(ch.flags & CHANNEL_KEYED);
+          // Its password can wait for the next list, a dialog the player has open cannot.
+          if (locked && isModalOpen()) continue;
           state.queuedRunningIds.delete(matchedKey);
           triggerLobbyCue(
             'matchFound',
             L('Queued Room Reopened!', '排队房间已开放！', 'Warteschlangen-Raum wieder offen!', 'ห้องที่ต่อคิวเปิดอีกครั้งแล้ว!', 'Phòng chờ đã mở lại!'),
-            L(`Auto-joining ${ch.name}`, `正在自动加入：${ch.name}`, `Trete ${ch.name} automatisch bei`, `กำลังเข้าร่วมอัตโนมัติ: ${ch.name}`, `Đang tự động vào ${ch.name}`)
+            locked ? ch.name : L(`Auto-joining ${ch.name}`, `正在自动加入：${ch.name}`, `Trete ${ch.name} automatisch bei`, `กำลังเข้าร่วมอัตโนมัติ: ${ch.name}`, `Đang tự động vào ${ch.name}`)
           );
+          if (locked) {
+            openJoinPasswordModal(ch.name);
+            break;
+          }
           showToast(
             L(
               `Queued room reopened — joining ${ch.name}…`,
@@ -3406,9 +3459,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             ),
             'success'
           );
-          void joinLobbyRoom(ch.name, '')
-            .then((ev) => applyLobbyEvents(ev))
-            .catch((e) => showToast(String(e), 'warning'));
+          void joinRoom(ch.name);
           break;
         }
       }
@@ -3778,6 +3829,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     retryMapUpload,
     abandonUnstartedMatch,
     leaveQuickMatchRoom,
+    moveTo,
+    joinRoom,
+    returnFromFailedMove,
     toggleGuestReady,
     hydrateActiveRoomFromHostOptions,
     resolveRoomRandomPicksBeforeStart,
