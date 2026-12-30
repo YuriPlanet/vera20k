@@ -59,8 +59,7 @@ pub fn queue_stop_for_selected(
         );
         return;
     }
-    let orders = key_order_count(bus, &selected_ids);
-    if !bus.has_selection_capacity(sounds, orders) {
+    if !has_key_order_capacity(bus, sounds, &selected_ids) {
         return;
     }
     // VERA ferry & guard zone: Stop also ends active local routes/assignments.
@@ -78,17 +77,33 @@ pub fn queue_stop_for_selected(
     }
 }
 
+/// Whether everything Stop or Guard sends for `selected` still fits the order
+/// queue. If not, the player is told and nothing is sent.
+fn has_key_order_capacity(
+    bus: &mut CommandBus<'_>,
+    sounds: &mut UiSounds,
+    selected: &[u64],
+) -> bool {
+    let runtime = bus.sim_runtime.runtime();
+    let orders = runtime
+        .zip(bus.rules())
+        .map_or(selected.len(), |(runtime, rules)| {
+            key_order_count(&runtime.simulation, rules, selected)
+        });
+    bus.has_selection_capacity(sounds, orders)
+}
+
 /// How many orders Stop or Guard sends for `selected`: one each, and one for
 /// every companion ordered with it (`Simulation::stands_ordered_with`).
-fn key_order_count(bus: &CommandBus<'_>, selected: &[u64]) -> usize {
-    let sim = bus.sim_runtime.runtime().map(|rt| &rt.simulation);
-    let companions = sim.zip(bus.rules()).map_or(0, |(sim, rules)| {
-        selected
-            .iter()
-            .map(|&id| sim.stands_ordered_with(id, selected, rules).len())
-            .sum()
-    });
-    selected.len() + companions
+pub(super) fn key_order_count(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    selected: &[u64],
+) -> usize {
+    selected
+        .iter()
+        .map(|&id| 1 + sim.stands_ordered_with(id, selected, rules).len())
+        .sum()
 }
 
 /// Whether the Stop walk issues to this object: one it may control (vt+0xA0)
@@ -188,8 +203,7 @@ pub fn queue_guard_for_selected(
         input.selection_order(),
         input.selection_order_pending(),
     );
-    let orders = key_order_count(bus, &selected);
-    if !bus.has_selection_capacity(sounds, orders) {
+    if !has_key_order_capacity(bus, sounds, &selected) {
         return;
     }
     // VERA guard zone: pressing Guard cancels any active zone assignment on

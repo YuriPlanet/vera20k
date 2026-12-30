@@ -1,6 +1,7 @@
 //! What the Stop and Guard keys send for a unit with a companion (a Kratos
 //! Stand).
 
+use super::unit_orders::key_order_count;
 use super::{queue_area_guard_orders, queue_stop_orders};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
@@ -63,8 +64,9 @@ fn stop_and_guard_send_a_companion_one_order_of_its_own() {
         entity_id,
         target: own_cell(&sim, entity_id),
     });
-    // Selected or not, it gets exactly one.
+    // Selected or not, it gets exactly one, and the order limit counts it.
     for selected in [vec![unit], vec![unit, companion]] {
+        assert_eq!(key_order_count(&sim, &rules, &selected), 2, "{selected:?}");
         queue_stop_orders(&mut sim, &rules, selected.clone());
         assert_eq!(sent(&mut sim), stops, "{selected:?}");
         queue_area_guard_orders(&mut sim, &rules, &selected, false);
