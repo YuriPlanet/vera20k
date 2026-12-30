@@ -577,10 +577,11 @@ fn advance_ordinary_mover(
         return;
     }
     // Firestorm 2.0 Walk `Internal_Process` `0x0066DC8A..0x0066DCAA` (gamemd
-    // 0x75BF85..0x75BFA6): with the head still 17 leptons or more away, an
-    // immobilized owner clears the moving byte and Foot's scold latch and
-    // returns without stepping, keeping its path. Only Firestorm's web term
-    // is ported; the EMP term stays the residual in `walk_step`.
+    // 0x75BF85..0x75BFA6): with the head still too far to count as reached
+    // (17 leptons, or this frame's step with Phobos), an immobilized owner
+    // clears the moving byte and Foot's scold latch and returns without
+    // stepping, keeping its path. Only Firestorm's web term is ported; the
+    // EMP term stays the residual in `walk_step`.
     if entity.is_webbed(native_frame as i32)
         && entity.locomotor.as_ref().is_some_and(|loco| {
             loco.active_kind() == crate::rules::locomotor_type::LocomotorKind::Walk

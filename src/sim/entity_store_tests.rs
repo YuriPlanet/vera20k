@@ -2691,6 +2691,30 @@ fn kratos_aircraft_attitude_interleaved_some_and_none_and_middle_insert() {
 }
 
 #[test]
+fn repeated_kratos_attitude_updates_reuse_the_allocation() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    let first = kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4);
+    let second = kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7);
+    store.set_kratos_aircraft_attitude(1, first);
+    let slot = store.slot_of(1).unwrap();
+    let at = |store: &EntityStore| {
+        store
+            .kratos_aircraft_attitude_slot_at(slot)
+            .as_deref()
+            .unwrap() as *const _
+    };
+    let before = at(&store);
+    store.set_kratos_aircraft_attitude(1, second);
+    assert_eq!(
+        at(&store),
+        before,
+        "a pitched aircraft must not allocate every tick"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(1), Some(second));
+}
+
+#[test]
 fn kratos_aircraft_attitude_replace_resets_and_remove_deferred_compaction() {
     let mut store = EntityStore::new();
     for id in [1, 2, 3, 4] {
