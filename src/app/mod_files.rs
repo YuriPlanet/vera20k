@@ -42,11 +42,12 @@ const FILES_DEPTH: usize = 6;
 /// (docs/en/interface-layout.md); `veraprofile.json`, which ships optional
 /// Play Profile defaults (docs/en/play-profiles.md); and the list, which only
 /// says what the others are.
-const UNCOMPARED: [&str; 4] = [
+const UNCOMPARED: [&str; 5] = [
     "MOD.INI",
     crate::ui::match_layout::FILE_NAME,
     "VERAPROFILE.JSON",
     "MOD-FILES.TXT",
+    "NET.WASM",
 ];
 /// The folder in a mod's folder itself that holds an HD art pack, by
 /// [`name_key`]: neither compared nor listed (`collect_files`).

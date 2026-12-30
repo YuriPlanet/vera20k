@@ -482,6 +482,22 @@ struct SpyGains {
     building_veterancy: bool,
 }
 
+impl SpyGains {
+    fn gain_lab(&mut self, planning_side: i32) {
+        match planning_side {
+            0 => self.allied_tech = true,
+            1 => self.soviet_tech = true,
+            _ => self.third_tech = true,
+        }
+    }
+
+    fn meets(self, obj: &crate::rules::object_type::ObjectType) -> bool {
+        (!obj.requires_stolen_allied_tech || self.allied_tech)
+            && (!obj.requires_stolen_soviet_tech || self.soviet_tech)
+            && (!obj.requires_stolen_third_tech || self.third_tech)
+    }
+}
+
 // The five native bytes fold as a derive would; the Ares bytes only once
 // one is set, so a house in a game without Ares folds what it always did.
 impl std::hash::Hash for SpyGains {
@@ -2831,30 +2847,33 @@ impl HouseState {
     /// accepted infiltration then requests House+1FC, even if already gained.
     /// Native execution: tools/spy_infiltration_oracle.md.
     pub(crate) fn steal_tech(&mut self, planning_side: i32) {
-        match planning_side {
-            0 => self.spy_gains.allied_tech = true,
-            1 => self.spy_gains.soviet_tech = true,
-            _ => self.spy_gains.third_tech = true,
-        }
+        self.spy_gains.gain_lab(planning_side);
         self.request_tech_recheck();
     }
 
     /// The planning side of a lab determines which technology it grants.
     pub fn has_lab_technology(&self, side: i32) -> bool {
-        match side {
-            0 => self.spy_gains.allied_tech,
-            1 => self.spy_gains.soviet_tech,
-            _ => self.spy_gains.third_tech,
-        }
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        projected == self.spy_gains
     }
 
     /// `HouseClass::CanBuild`'s `RequiresStolen*Tech=` gates
     /// (`0x004F7976..0x004F79E2`): whether this house has stolen what
     /// `obj` requires.
     pub(crate) fn has_stolen_tech_for(&self, obj: &crate::rules::object_type::ObjectType) -> bool {
-        (!obj.requires_stolen_allied_tech || self.spy_gains.allied_tech)
-            && (!obj.requires_stolen_soviet_tech || self.spy_gains.soviet_tech)
-            && (!obj.requires_stolen_third_tech || self.spy_gains.third_tech)
+        self.spy_gains.meets(obj)
+    }
+
+    /// Project only the lab reward. No house state or tech notifications change.
+    pub(crate) fn lab_completes_tech(
+        &self,
+        side: i32,
+        product: &crate::rules::object_type::ObjectType,
+    ) -> bool {
+        let mut projected = self.spy_gains;
+        projected.gain_lab(side);
+        !self.spy_gains.meets(product) && projected.meets(product)
     }
 
     /// Infiltrate's factory arm on a `Factory=InfantryType` building

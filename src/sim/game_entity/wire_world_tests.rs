@@ -19,12 +19,13 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             None,
             &Sparse::EMPTY,
             crate::sim::world::sinking_state::SinkingState::AFLOAT,
+            None,
         ))
         .unwrap()
     };
     let bytes = encode(entity);
     let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-    let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+    let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
     assert_eq!(encode(&loaded), bytes);
     (bytes, loaded)
 }
@@ -124,6 +125,12 @@ fn ordinary_ground_units_keep_attachments_none_through_movement_and_combat() {
             assert!(
                 entities.rocking(entity.stable_id()).is_none(),
                 "{label}: rocking none"
+            );
+            assert!(
+                entities
+                    .kratos_aircraft_attitude(entity.stable_id())
+                    .is_none(),
+                "{label}: kratos attitude none"
             );
         };
 

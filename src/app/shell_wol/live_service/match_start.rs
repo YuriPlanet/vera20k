@@ -54,11 +54,7 @@ pub fn build_relay_transport(
             max_peers: crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT - 1,
             ..Default::default()
         },
-        RetryTiming {
-            retry_delta: 15,
-            max_retries: u32::MAX,
-            timeout: 600,
-        },
+        RetryTiming::RELAY,
     );
     let any = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
     let mut transport = LanUdpTransport::bind(

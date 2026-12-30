@@ -64,6 +64,21 @@ own `ReloadRate` for ammo reloading while the periodic arm drives repair at
 `Units.RepairRate` (and a negative rate disables repair while leaving ammo
 reloading intact).
 
+## Parked aircraft
+
+Phobos `BuildingClass_Mission_Guard_UnitReload` (hook `0x44985B`) lets an
+airfield on Guard serve every aircraft in radio contact that is on the ground.
+The original's scan takes only a contact on its Enter mission within 64
+leptons, and its reload query asks only the first contact, about ammo and
+target. An aircraft damaged on its pad with full ammo therefore stayed
+damaged. VERA does this in
+`sim/world/techno_ai/building_missions.rs::mission_guard`.
+
+The airfield's Repair puts an aircraft that holds a target to sleep. Phobos
+`AircraftClass_ReceiveCommand_QueryPreparedness` (hook `0x41915D`) lets it
+release one that sleeps with its team's focus as target once the ammo is full
+(`sim/docking/airfield_reload.rs`).
+
 ## Paid tick
 
 `0x6F4D1A` (`TechnoClass_ReceiveCommand_Repair`) skips the effects of an

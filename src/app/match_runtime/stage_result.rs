@@ -193,16 +193,18 @@ pub fn receive(
     signal: Signal,
     receipt: Option<GlobalMessage>,
 ) {
-    let from_host = crate::app::lan_service::campaign_host_source(lan_service, session)
-        == Some(source);
+    let Some(quorum) = crate::app::lan_service::campaign_quorum(lan_service, live_network, session)
+    else {
+        return;
+    };
     let relay_retry_delta = relay_retry_delta(
         session.network_return_context(),
         live_network,
         signal,
     );
     session.receive_campaign_stage_signal(
+        &quorum,
         source,
-        from_host,
         signal,
         receipt,
         super::frame_pacer::wall_clock_ms(),
@@ -235,9 +237,17 @@ fn poll(
     if session.campaign_result().is_none() {
         return StageStep::Stay;
     }
+    let Some(quorum) = crate::app::lan_service::campaign_quorum(
+        lan_service.as_deref(),
+        live_network.as_ref(),
+        session,
+    ) else {
+        return StageStep::Stay;
+    };
     if let Some(live) = live_network.as_ref() {
         session.confirm_campaign_stage_delivery(|batch| live.global().batch_delivered(batch));
     }
+    session.update_campaign_vote(&quorum, now_ms);
     let Some(result) = session.campaign_result() else {
         return StageStep::Stay;
     };
@@ -269,44 +279,22 @@ fn poll(
             };
         }
     }
-    let Some(local) = super::network_match::local_source(session) else {
-        return StageStep::Stay;
-    };
-    let Some(signal) = session
+    let Some((recipients, signal)) = session
         .campaign_result()
-        .and_then(|result| result.outgoing(session.host(), local, now_ms))
+        .and_then(|result| result.outgoing(&quorum, now_ms))
     else {
         return StageStep::Stay;
     };
-    let peers = recipients(lan_service.as_deref(), session, local);
-    if !session.host() && peers.is_empty() {
-        return StageStep::Stay;
-    }
     if let Some(CampaignControlSend::Queued(batch)) = crate::app::lan_service::send_campaign_control(
         lan_service,
         live_network.as_mut(),
         session,
-        &peers,
+        &recipients,
         signal,
     ) {
-        session.confirm_campaign_stage_send(signal, now_ms, batch);
+        session.confirm_campaign_stage_send(&recipients, signal, now_ms, batch);
     }
     StageStep::Stay
-}
-
-fn recipients(lan_service: Option<&LanService>, session: &MatchSession, local: usize) -> Vec<usize> {
-    if session.host() {
-        session
-            .network_connected_source_indices()
-            .iter()
-            .copied()
-            .filter(|&source| source != local)
-            .collect()
-    } else {
-        crate::app::lan_service::campaign_host_source(lan_service, session)
-            .into_iter()
-            .collect()
-    }
 }
 
 fn send_abort(
@@ -314,16 +302,24 @@ fn send_abort(
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
 ) {
-    if let Some(local) = super::network_match::local_source(session) {
-        let peers = recipients(lan_service.as_deref(), session, local);
-        let _ = crate::app::lan_service::send_campaign_control(
-            lan_service,
-            live_network,
-            session,
-            &peers,
-            Signal::StageAbort,
-        );
-    }
+    let Some(quorum) = crate::app::lan_service::campaign_quorum(
+        lan_service.as_deref(),
+        live_network.as_deref(),
+        session,
+    ) else {
+        return;
+    };
+    let recipients = session.campaign_result().map_or_else(
+        || quorum.told_of_leaving(),
+        |result| result.told_of_leaving(&quorum),
+    );
+    let _ = crate::app::lan_service::send_campaign_control(
+        lan_service,
+        live_network,
+        session,
+        &recipients,
+        Signal::StageAbort,
+    );
 }
 
 /// Hand the room over to the stage everyone agreed on.

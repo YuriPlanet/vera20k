@@ -169,7 +169,8 @@ pub(crate) fn add_unit_sensors_at_current(
 /// a Magnetron-lifted ship). An airborne Jumpjet unit has its circle
 /// here: VERA moves it in flight
 /// ([`refresh_airborne_sensor_at_cell_change`]), where gamemd leaves
-/// it behind.
+/// it behind. With Phobos on, both remove the circle where it was last
+/// added (hooks `0x004DB36C`, `0x004DBEE7`, recorded at `0x004DE839`).
 pub(crate) fn remove_unit_sensors_at_current(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -183,6 +184,11 @@ pub(crate) fn remove_unit_sensors_at_current(
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
+    let cell = if rules.phobos() {
+        unit_sensor_deposit_cell(entities, fog, id)
+    } else {
+        None
+    };
     remove_unit_sensors_at(
         occupancy,
         entities,
@@ -193,7 +199,7 @@ pub(crate) fn remove_unit_sensors_at_current(
         lifecycle_outputs,
         houses,
         id,
-        None,
+        cell,
         rules,
         registry,
     );
@@ -993,8 +999,9 @@ pub(crate) fn refresh_airborne_sensor_at_cell_change(
 /// has its circle where VERA recorded it, which
 /// [`refresh_airborne_sensor_at_cell_change`] moves in flight: VERA
 /// removes it there and leaves one already in the current cell alone, so
-/// it is not credited twice. What the two walks leave is left for the
-/// world caller, which applies it when this call returns.
+/// it is not credited twice. With Phobos on, every Foot does the same (hook
+/// `0x004D8606`). What the two walks leave is left for the world caller,
+/// which applies it when this call returns.
 pub(crate) fn refresh_unit_sensor_at_per_cell(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -1014,7 +1021,7 @@ pub(crate) fn refresh_unit_sensor_at_per_cell(
     if unit_sensor_parameters(&*entities, interner, stable_id, rules).is_none() {
         return;
     }
-    let old = if is_jumpjet_unit(entity) {
+    let old = if rules.phobos() || is_jumpjet_unit(entity) {
         let current = (entity.position.rx() as i16, entity.position.ry() as i16);
         match unit_sensor_deposit_cell(&*entities, &*fog, stable_id) {
             Some(old) if old != current => old,
@@ -1165,6 +1172,130 @@ mod tests {
         // (30,40) lies in the circles around x 23 and 26, not around +55C's 20.
         let index = 40 * usize::from(sim.fog.width()) + 30;
         assert_eq!(sim.fog.sensors_by_house()[&soviet][index], 2);
+    }
+
+    /// Cells of `house` still counted by a sensor.
+    fn sensed(sim: &Simulation, house: InternedId) -> usize {
+        sim.fog.sensors_by_house().get(&house).map_or(0, |counts| {
+            counts.iter().filter(|&&count| count > 0).count()
+        })
+    }
+
+    /// A detector is ordered away, and leaves the map or changes owner while
+    /// it is between two cells. gamemd takes the circle back around the cell
+    /// its centre has just entered, so the far edge of the old circle stays.
+    /// Phobos takes it back where it was added.
+    #[test]
+    fn a_detector_lost_between_cells_leaves_sensors_only_without_phobos() {
+        for phobos in [false, true] {
+            for captured in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(
+                    "[VehicleTypes]\n0=DEST\n\
+                     [DEST]\nStrength=600\nSpeed=6\nSpeedType=Track\nSensorsSight=8\n\
+                     Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                     [Clear]\nTrack=100%\nBuildable=yes\n",
+                ))
+                .unwrap();
+                rules.set_phobos_for_test(phobos);
+                let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+                sim.fog.set_width_for_test(32);
+                sim.fog.set_height_for_test(32);
+                let id = sim
+                    .spawn_object("DEST", "Americans", 12, 12, 0, &rules)
+                    .unwrap();
+                let owner = sim.interner.intern("Americans");
+                let captor = sim.interner.intern("Russians");
+                let circle = sensed(&sim, owner);
+                assert!(circle > 0);
+                sim.apply_megamission_command(
+                    id,
+                    crate::sim::mission::MissionType::Move,
+                    None,
+                    Some(crate::sim::combat::TargetKind::Cell(18, 12)),
+                    crate::sim::command::MegaMissionTarget::Null,
+                    &rules,
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
+                let between = |sim: &Simulation| {
+                    let unit = sim.substrate.entities.get(id).unwrap();
+                    let cell = (unit.position.rx(), unit.position.ry());
+                    sim.fog.unit_sensor_center(id) != Some(cell)
+                };
+                for _ in 0..200 {
+                    if between(&sim) {
+                        break;
+                    }
+                    sim.advance_tick(&[], Some(&rules), None, None, 67);
+                }
+                assert!(between(&sim), "the unit is between two cells");
+                if captured {
+                    sim.change_owner_with_rules(
+                        id,
+                        captor,
+                        &rules,
+                        None,
+                        &mut crate::sim::world::FrameEffects::default(),
+                    );
+                } else {
+                    sim.uninit_with_rules(id, &rules);
+                }
+                let left = sensed(&sim, owner);
+                assert_eq!(
+                    left == 0,
+                    phobos,
+                    "Phobos {phobos}, captured {captured}: {left}"
+                );
+                assert_eq!(sensed(&sim, captor), if captured { circle } else { 0 });
+            }
+        }
+    }
+
+    /// PerCell(2) with Phobos on: `0x004D8606` takes the circle back where it
+    /// was added, not at +55C, and leaves one already in this cell alone.
+    #[test]
+    fn per_cell_moves_the_recorded_circle_with_phobos_on() {
+        for phobos in [false, true] {
+            let mut rules = rules();
+            rules.set_phobos_for_test(phobos);
+            let mut sim = sim_with_map_authority();
+            let ship = sim
+                .spawn_object_at_height("DEST", "Americans", 20, 40, 0, 0, &rules)
+                .unwrap();
+            let owner = sim.substrate.entities.get(ship).unwrap().owner();
+            let circle = sensed(&sim, owner);
+            let per_cell = |sim: &mut Simulation| {
+                refresh_unit_sensor_at_per_cell(
+                    &sim.substrate.occupancy,
+                    &mut sim.substrate.entities,
+                    &mut sim.substrate.call_follow_ups,
+                    &sim.interner,
+                    &sim.session,
+                    &mut sim.fog,
+                    &mut sim.lifecycle_outputs,
+                    &sim.houses,
+                    ship,
+                    &rules,
+                    None,
+                );
+                sim.apply_call_follow_ups_for_test(&rules);
+            };
+            // +55C names another cell than the one the circle sits at.
+            let entity = sim.substrate.entities.get_mut(ship).unwrap();
+            entity.navigation.neighbor_state_mut().record_cell((40, 40));
+            entity.position.set_rx_for_test(23);
+            per_cell(&mut sim);
+            assert_eq!(sim.fog.has_sensor_for_house(owner, 13, 40), !phobos);
+            assert!(sim.fog.has_sensor_for_house(owner, 30, 40));
+            assert_eq!(sensed(&sim, owner) == circle, phobos);
+
+            let index = 40 * usize::from(sim.fog.width()) + 30;
+            let count = sim.fog.sensors_by_house()[&owner][index];
+            let entity = sim.substrate.entities.get_mut(ship).unwrap();
+            entity.navigation.neighbor_state_mut().record_cell((40, 40));
+            per_cell(&mut sim);
+            let expected = if phobos { count } else { count + 1 };
+            assert_eq!(sim.fog.sensors_by_house()[&owner][index], expected);
+        }
     }
 
     /// `RemoveSensorsAt @ 0x004DE940` takes the null cell (0,0) for the

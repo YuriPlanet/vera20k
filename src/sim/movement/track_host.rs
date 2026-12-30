@@ -26,7 +26,7 @@ use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::cell_contact::uncloak_contacts_at_cell;
 use crate::sim::movement::foot_approach::object_crushable_by_unit;
 use crate::sim::movement::foot_coordinate::foot_navigation_coordinate;
-use crate::sim::movement::locomotor_owner::try_end_piggyback;
+use crate::sim::movement::locomotor_owner::foot_ai_end_piggyback;
 use crate::sim::movement::nav_list::handle_navigation_list;
 use crate::sim::movement::track_fresh::scatter_blocked_track_list;
 use crate::sim::movement::tube_movement::track_tube_head;
@@ -1614,13 +1614,12 @@ impl Simulation {
         // Foot4D831A..8376 asks the active IPiggyback, whatever its class,
         // and ends it before NavQueue when its Is_Ok_To_End allows.
         // Unit saves the base return but still executes its own receiver tail.
-        let ended = try_end_piggyback(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
+        let ended = foot_ai_end_piggyback(
+            &mut self.scenario_rng,
+            &mut self.substrate,
             &self.interner,
             &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            &self.map.resolved_terrain,
             self.session.binary_frame(),
             id,
             rules,
@@ -1744,8 +1743,9 @@ impl Simulation {
         {
             return saved_base_return;
         }
-        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds.
-        if entity.lift().target().is_some() {
+        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds. Phobos
+        // jumps over it: its target alone decides.
+        if entity.lift().target().is_some() && !rules.releases_lift_with_target() {
             self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }
         // 0x007389C4..0x00738A27: a Unit on Move (vt+0x184) with no NavCom,

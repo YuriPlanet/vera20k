@@ -31,6 +31,20 @@ pub(super) fn remember_selected_unit(
     }
 }
 
+/// Phobos `FootClass_ReceiveDamage_DyingFix` (`0x004D7431`): the hit found the
+/// unit sinking, or crashing outside a Magnetron's hold. Techno's own part of
+/// the receiver has run, but the unit was lost before, so nothing after it
+/// runs a second time.
+pub(super) fn foot_already_lost(entities: &EntityStore, target_id: u64) -> bool {
+    !entities
+        .category_of(target_id)
+        .is_some_and(|category| category.is_structure())
+        && (entities.sinking_is_active(target_id)
+            || entities
+                .get(target_id)
+                .is_some_and(|entity| entity.crash.is_crashing() && !entity.lift().swap_active()))
+}
+
 /// Record the attacker's house on the house whose building was hit, -1 for an
 /// attacker without one.
 pub(super) fn note_building_attacker(

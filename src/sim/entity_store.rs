@@ -48,6 +48,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod kratos_aircraft_attitude;
 mod layout;
 mod low_bridge_tube;
 mod mut_views;
@@ -192,6 +193,14 @@ struct Columns {
     /// A dense value column: `AFLOAT` is a real value. `insert` installs
     /// `AFLOAT` and a load transfers the wire's value by move.
     sinking: Vec<crate::sim::world::sinking_state::SinkingState>,
+    /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even level pitch and target) is a real saved state,
+    /// distinct from `None`. `insert` installs `None` and a load
+    /// transfers the wire's value by move.
+    kratos_aircraft_attitude: Vec<
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+    >,
 }
 
 /// Only the entity store decides which mutations affect each reader.

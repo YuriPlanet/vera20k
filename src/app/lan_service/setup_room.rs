@@ -84,22 +84,26 @@ pub fn announce(
                 broadcast,
                 false,
             );
-            // The IPv4 broadcast cannot fetch details for IPv6 players.
-            // Ask only for missing guests in the host's admitted roster.
+            // The IPv4 broadcast cannot fetch details for IPv6 or virtual
+            // `[NetTransport]` (`10.200.0.0/16`) players. Unicast-query every
+            // missing admitted peer (including the admitted host) directly.
+            let bridged = lan_service.as_deref().is_some_and(LanService::has_virtual_bridge);
+            let non_broadcast = |endpoint: SocketAddr| {
+                endpoint.is_ipv6() || (bridged && crate::net::udp::is_virtual_net_addr(endpoint))
+            };
             if lease_active
                 && !session.host()
                 && let Some(service) = lan_service.as_deref_mut()
                 && service
                     .admitted_host()
-                    .is_some_and(|(_, host)| host.is_ipv6())
+                    .is_some_and(|(_, host)| non_broadcast(host))
                 && let Some(launch) = session.network_setup()
-                && service.peer_admissions.len() > launch.humans.len()
             {
                 let missing: Vec<_> = service
                     .peer_admissions
                     .iter()
                     .filter_map(|(&endpoint, peer)| {
-                        (endpoint.is_ipv6()
+                        (non_broadcast(endpoint)
                             && !peer.name.eq_ignore_ascii_case(&launch.local_player().name)
                             && session.network_endpoint_source(endpoint).is_none())
                         .then_some(endpoint)

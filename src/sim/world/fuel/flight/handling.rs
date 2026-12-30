@@ -16,8 +16,8 @@ use crate::sim::projectile::{ProjectileCoord, ProjectileVelocity, projectile_gra
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::fly_process::paid_fly_speed;
 use crate::util::direction_tables::facing16_between;
-use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 use crate::util::native_trig::facing_step_world_xy;
 
 const CELL: i32 = 256;
@@ -284,17 +284,14 @@ fn flight_bomb_run(
     if panel(vars, keys, plane, ty, rules)?.loaded != FlightLoad::Bomb {
         return None;
     }
-    let (Some(controls), Some(fly)) = (
+    let (Some(controls), Some(_)) = (
         Controls::bind(vars),
         plane.locomotor.as_ref().and_then(|l| l.fly_runtime()),
     ) else {
         return Some(BombRun::Overhead);
     };
     let speed = plane
-        .module_scaled_speed(air_movement::current_fly_speed(
-            ra2_speed_to_leptons_per_frame(ty.speed),
-            fly.current_speed(),
-        ))
+        .module_scaled_speed(paid_fly_speed(houses, plane, Some(ty), rules))
         .clamp(0, 255);
     let heading = core.body_facing().current(session.binary_frame());
     let here = position_world_xy(&plane.position);
@@ -375,7 +372,7 @@ impl Simulation {
     }
 
     /// Draw-only angles in model space, sampled from the live controls.
-    pub fn flight_tilt(&self, id: u64, ty: &ObjectType) -> Option<[f32; 2]> {
+    pub fn flight_tilt(&self, id: u64, ty: &ObjectType, rules: &RuleSet) -> Option<[f32; 2]> {
         let vars = self.ext_modules.vars();
         let plane = self.substrate.entities.get(id)?;
         flight_keys(
@@ -387,15 +384,12 @@ impl Simulation {
             &*self.team_script_vm,
         )?;
         let motion = Controls::bind(vars)?.read(vars, Holder::Object(id));
-        let fly = plane.locomotor.as_ref()?.fly_runtime()?;
+        plane.locomotor.as_ref()?.fly_runtime()?;
         if motion.side == 0 && !motion.diving && motion.bank == 0 && motion.turn == 0 {
             return None;
         }
         let speed = plane
-            .module_scaled_speed(air_movement::current_fly_speed(
-                ra2_speed_to_leptons_per_frame(ty.speed),
-                fly.current_speed(),
-            ))
+            .module_scaled_speed(paid_fly_speed(&self.houses, plane, Some(ty), rules))
             .max(1) as f32;
         let pitch = libm::atanf(-(motion.climb as f32) / speed);
         let roll = libm::atanf(motion.bank as f32 / 1000.0);
@@ -446,10 +440,7 @@ pub(crate) fn flight_controls(
         return None;
     };
     let speed = plane
-        .module_scaled_speed(air_movement::current_fly_speed(
-            ra2_speed_to_leptons_per_frame(ty.speed),
-            fly.current_speed(),
-        ))
+        .module_scaled_speed(paid_fly_speed(houses, plane, Some(ty), rules))
         .clamp(0, 255);
     let here = position_world_xy(&plane.position);
     let body = core.body_facing();
@@ -534,6 +525,7 @@ pub(crate) fn flight_controls(
 mod tests {
     use super::*;
     use crate::sim::movement::fly_height::{FlyRuntime, HeightInput};
+    use crate::util::fixed_math::ra2_speed_to_leptons_per_frame;
 
     #[test]
     fn bomb_release_accounts_for_elevation_gravity_and_direction() {

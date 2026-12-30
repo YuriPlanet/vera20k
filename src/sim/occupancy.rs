@@ -81,8 +81,8 @@ pub struct RawCellOccupation {
     /// VERA (Fix Original Gameplay Bugs, Phobos's `CellExt::InfantryCount`):
     /// the ground plane's infantry Marks less its infantry Clears, which only
     /// a grid that resets on it reads
-    /// ([`RawCellOccupationGrid::follow_owner_reset_rule`]). Never saved,
-    /// compared, printed or hashed: a load rebuilds it from the infantry
+    /// ([`RawCellOccupationGrid::follow_owner_reset_rule`]). Only a replay keeps this count.
+    /// A player load rebuilds it from the infantry
     /// standing on the map ([`RawCellOccupationGrid::rebuild_infantry_counts`]).
     #[serde(skip)]
     ground_infantry_count: i32,
@@ -451,6 +451,27 @@ impl RawCellOccupationGrid {
                 cell.ground_infantry_count = cell.ground_infantry_count.wrapping_add(1);
             }
         }
+    }
+
+    /// The mark/clear balance can differ from today's standing infantry.
+    /// Keep the dummy first, then one count per cell in canonical key order.
+    pub fn replay_infantry_counts(&self) -> Option<Vec<i32>> {
+        self.counts_infantry.then(|| {
+            std::iter::once(self.dummy.ground_infantry_count)
+                .chain(self.cells.values().map(|cell| cell.ground_infantry_count))
+                .collect()
+        })
+    }
+
+    pub fn resume_infantry_counts(&mut self, counts: &[i32]) -> bool {
+        if counts.len() != 1 + self.entry_count() {
+            return false;
+        }
+        self.dummy.ground_infantry_count = counts[0];
+        for (cell, &count) in self.cells.values_mut().zip(&counts[1..]) {
+            cell.ground_infantry_count = count;
+        }
+        true
     }
 
     /// Cells whose ground infantry count differs from `marks`, the Marks

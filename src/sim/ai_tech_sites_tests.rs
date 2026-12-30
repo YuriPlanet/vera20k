@@ -1747,9 +1747,8 @@ fn a_second_barracks_and_a_tower_can_cover_a_remote_derrick() {
     sim.spawn_object("PUMP", "Russians", 61, 31, 0, &rules)
         .unwrap();
     assert!(tech_site(&sim, &rules, owner, barracks).is_none());
-    for name in ["AA", "PROTECTED"] {
-        assert!(tech_site(&sim, &rules, owner, rules.object(name).unwrap()).is_none());
-    }
+    assert!(tech_site(&sim, &rules, owner, rules.object("AA").unwrap()).is_none());
+    assert!(tech_site(&sim, &rules, owner, rules.object("PROTECTED").unwrap()).unwrap().0 < 41);
     assert!(super::tech_site(&sim.open_site_test(&rules, owner, tower).unwrap(), false).is_none());
     let front = tech_site(&sim, &rules, owner, tower).unwrap();
     assert!((52..=56).contains(&front.0), "{front:?}");
@@ -1833,7 +1832,7 @@ fn cover_a_forward_airport_only_after_guarding_home() {
     sim.spawn_object("PILL", "Russians", 34, 31, 0, &rules).unwrap();
     let protected = rules.object("PROTECTED").unwrap();
     assert!(protected.is_base_defense && protected.super_weapon.is_some());
-    assert!(tech_site(&sim, &rules, owner, protected).is_none());
+    assert!(tech_site(&sim, &rules, owner, protected).unwrap().0 < 41);
     let site = tech_site(&sim, &rules, owner, tower).unwrap();
     assert!(site.0 > 49 && site.0 <= 54);
     sim.spawn_object("PILL", "Russians", site.0 as u16, site.1 as u16, 0, &rules).unwrap();
@@ -1936,7 +1935,7 @@ fn a_forward_yard_faces_a_recent_land_raider_with_a_matching_tower() {
         ),
         Some(site)
     );
-    assert!(tech_site(&sim, &rules, owner, rules.object("PROTECTED").unwrap()).is_none());
+    assert!(tech_site(&sim, &rules, owner, rules.object("PROTECTED").unwrap()).unwrap().0 < 41);
     let guard = sim
         .spawn_object("PILL", "Russians", site.0 as u16, site.1 as u16, 0, &rules)
         .unwrap();
@@ -2220,4 +2219,45 @@ fn missile_cover_places_a_legal_tower_on_the_incoming_side_only() {
         .unwrap()
         .set_building_online_for_test(false);
     assert!(site(&sim).is_some());
+}
+
+#[test]
+fn a_remote_rear_provider_can_win_for_a_lab_or_explosive_generator() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    sim.spawn_object("POWR", "Russians", 7, 31, 0, &rules).unwrap();
+    for name in ["LAB", "REACTOR", "VAULT"] {
+        let ty = rules.object(name).unwrap();
+        let site = tech_site(&sim, &rules, owner, ty).unwrap();
+        assert!(site.0 < 11, "{name} on the exposed side at {site:?}");
+    }
+}
+
+#[test]
+fn superweapons_use_the_rear_even_with_a_defense_flag() {
+    let rules = tech_rules();
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    sim.spawn_object("POWR", "Russians", 7, 31, 0, &rules).unwrap();
+    for name in ["SILO","PROTECTED"] {
+        let weapon = rules.object(name).unwrap();
+        assert!(weapon.super_weapon.is_some());
+        let at = tech_site(&sim,&rules,owner,weapon).unwrap();
+        assert!(at.0<11,"{name} at {at:?}");
+    }
+}
+
+#[test]
+fn an_oversized_build_radius_only_searches_the_map() {
+    let rules = tech_rules_with_extra(false, "[LAB]\nAdjacent=2147483647\n");
+    let (mut sim, owner) = tech_arena(&rules, AiProfile::Adaptive, 10_000);
+    remember_enemy_base(&mut sim, owner, (58, 31));
+    let lab = rules.object("LAB").unwrap();
+    assert_eq!(lab.adjacent, i32::MAX);
+    let site = tech_site(&sim, &rules, owner, lab).expect("a legal site");
+    assert_eq!(
+        admits(&sim, &rules, owner, lab, (i32::from(site.0), i32::from(site.1))),
+        Some(site)
+    );
 }

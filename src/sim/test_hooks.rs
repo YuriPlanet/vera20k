@@ -31,6 +31,12 @@ pub fn dispatch_mission_for_test(
     crate::sim::aircraft::dispatch_mission(sim, id, rules, ctx)
 }
 
+/// [`crate::sim::docking::airfield_reload::mission_reload`].
+pub fn airfield_reload_for_test(sim: &mut Simulation, airfield: u64, rules: &RuleSet) -> i32 {
+    let mut effects = crate::sim::world::FrameEffects::default();
+    crate::sim::docking::airfield_reload::mission_reload(sim, rules, airfield, &mut effects)
+}
+
 /// [`crate::sim::combat::combat_weapon::firing_occupant_id`].
 pub fn firing_occupant_id_for_test(entity: &GameEntity, obj: &ObjectType) -> Option<u64> {
     crate::sim::combat::combat_weapon::firing_occupant_id(entity, obj)

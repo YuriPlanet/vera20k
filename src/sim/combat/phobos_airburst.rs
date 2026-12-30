@@ -1015,6 +1015,7 @@ pub(super) fn cell_spread_technos(
                 &cell_ref,
                 spread_cells as i32,
                 (session.map_width(), session.map_height()),
+                true,
             )
             .collect(),
         _ => Vec::new(),

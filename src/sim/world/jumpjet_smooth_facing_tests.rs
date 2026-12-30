@@ -14,8 +14,8 @@ use crate::sim::world::sim_construction::resolve_type_handles;
 
 /// The largest change of the body facing between two frames, in 1/256 turns,
 /// while a GI boards a landed Nighthawk, it flies west, unloads and flies
-/// back. `None` without retail rules.
-fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
+/// back, for each of the four. `None` without retail rules.
+fn largest_turns_in_a_frame(patch: &str) -> Option<[i32; 4]> {
     let retail = crate::rules::retail_ini_fixture::retail_battle_rules_for_map_with_patch(
         "Hills.mmx",
         &IniFile::from_str(patch),
@@ -63,10 +63,11 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
                 .and_then(|locomotor| locomotor.jumpjet_runtime())
                 .is_some_and(|runtime| runtime.phase() == STATE_GROUND)
     };
-    let mut largest = 0;
+    let mut turns = Vec::new();
     // Queue `order`, then run frames until `done` holds after at least one.
     let mut run = |sim: &mut Simulation, order: Command, done: &dyn Fn(&Simulation) -> bool| {
         sim.queue_command(CommandEnvelope::new(owner, sim.session().tick(), order));
+        let mut largest = 0;
         for frame in 0..800 {
             let before = facing(sim);
             let due = take_due_commands(&sim.session, &mut sim.pending_commands);
@@ -75,6 +76,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
             let turned = i32::from(facing(sim).wrapping_sub(before) as i16).abs() / 256;
             largest = largest.max(turned);
             if frame > 20 && done(sim) {
+                turns.push(largest);
                 return;
             }
         }
@@ -110,7 +112,7 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
         },
     );
     run(&mut sim, move_to(20, 18), &landed);
-    Some(largest)
+    Some(turns.try_into().expect("four steps"))
 }
 
 /// The original snaps the body in one frame: to the locomotor's link-time
@@ -120,11 +122,28 @@ fn largest_turn_in_a_frame(patch: &str) -> Option<i32> {
 #[test]
 fn smooth_facing_turns_where_the_original_snaps() {
     let (Some(original), Some(smooth)) = (
-        largest_turn_in_a_frame(""),
-        largest_turn_in_a_frame("[JumpjetControls]\nSmoothFacing=yes\n"),
+        largest_turns_in_a_frame("[General]\nPhobos=no\n"),
+        largest_turns_in_a_frame("[General]\nPhobos=no\n[JumpjetControls]\nSmoothFacing=yes\n"),
     ) else {
         return;
     };
+    let largest = |turns: [i32; 4]| turns.into_iter().max().unwrap();
+    let (original, smooth) = (largest(original), largest(smooth));
     assert!(original >= 32, "the original snaps: {original}");
     assert!(smooth <= 8, "SmoothFacing turns gradually: {smooth}");
+}
+
+/// With Phobos on, the Unload turn is gradual, and the next take-off keeps
+/// the heading the Nighthawk unloaded at.
+#[test]
+fn a_nighthawk_turns_to_unload_gradually_with_phobos() {
+    for (phobos, gradual) in [("no", false), ("yes", true)] {
+        let Some([_, _, unload, takeoff]) =
+            largest_turns_in_a_frame(&format!("[General]\nPhobos={phobos}\n"))
+        else {
+            return;
+        };
+        assert_eq!(unload <= 8, gradual, "Phobos={phobos}: unload {unload}");
+        assert_eq!(takeoff <= 8, gradual, "Phobos={phobos}: take-off {takeoff}");
+    }
 }

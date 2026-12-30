@@ -31,7 +31,7 @@ const STRIKE_NEAR: i32 = 10;
 /// The frames an airfield aircraft is counted to take to cross a tile of
 /// the danger grid (4 cells at the 4.5 frames a cell Harriers and Black
 /// Eagles were measured to fly home at), and to stay over its target.
-const JET_TILE_FRAMES: i64 = 18;
+pub(super) const JET_TILE_FRAMES: i64 = 18;
 const DWELL_FRAMES: i64 = 90;
 /// The most targets one plan finds ways to, ranked first by likely kills, then by gain.
 const PLAN_TARGETS: usize = 10;
@@ -84,6 +84,7 @@ pub(super) fn plan<'a>(
     let mut options = Vec::new();
     for object in &view.seen {
         if claimed.contains(&object.id)
+            || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
             || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, object.id))
         {
             continue;
@@ -405,7 +406,8 @@ pub(super) fn fly(
         // Use the usual cancellation path so a split flight keeps its own
         // assignment instead of inheriting another flight's active target.
         let recall = tuning.next_gen && unit.ammo_full && seen.is_some()
-            && target.is_some_and(|id| crate::sim::commander_bridge::strike_sheltered(sim, rules, id));
+            && target.is_some_and(|id| crate::sim::commander_bridge::strike_sheltered(sim, rules, id)
+                || view.contact(id).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)));
         let redirect = recall && matches!(now, FlightLeg::Out | FlightLeg::Attacking);
         if recall {
             if target == state.strike_target {
@@ -458,6 +460,9 @@ pub(super) fn fly(
                     if let Some(order) = assignment {
                         state.orders.insert(unit.id, order);
                     }
+                }
+                if recall {
+                    orders.hold(unit.id);
                 }
             }
         }
