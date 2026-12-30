@@ -347,12 +347,12 @@ fn finisher(
             let d = i64::from(dist) * 256 * 256;
             if shot.sonic
                 || shot.raw <= threshold
-                || shot.damage <= 0
                 || d < i64::from(shot.min_range.max(0)).pow(2)
                 || (shot.range >= 0 && d > i64::from(shot.range).pow(2))
             {
                 return None;
             }
+            let damage = shot.ground_damage(sim, rules, a.id, u.id)?;
             let danger = shot.spread_sq;
             if view
                 .own
@@ -366,13 +366,78 @@ fn finisher(
                 return None;
             }
             Some((
-                shot.damage < u.hp,
+                damage < u.hp,
                 shot.spread_sq,
-                std::cmp::Reverse(shot.damage),
+                std::cmp::Reverse(damage),
                 dist,
                 a.id,
             ))
         })
         .min()
         .map(|x| x.4)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_finisher_needs_a_hit_at_the_live_gattling_stage() {
+    use super::super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::commander_bridge::fixtures::put_world_xy;
+
+    // The second ground weapon has enough spread to reach an off-centre host.
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[VehicleTypes]\n0=GUNNER\n1=HOST\n\
+         [GUNNER]\nStrength=300\nSpeed=6\nTurret=yes\nIsGattling=yes\n\
+         TurretCount=1\nWeaponCount=4\nWeaponStages=2\nStage1=100\nStage2=200\n\
+         Weapon1=Point\nWeapon2=Point\nWeapon3=Splash\nWeapon4=Splash\n\
+         [HOST]\nStrength=100\nSpeed=5\nArmor=none\n\
+         [Point]\nDamage=40\nRange=5\nROF=20\nWarhead=Direct\nProjectile=Round\n\
+         [Splash]\nDamage=60\nRange=5\nROF=20\nWarhead=Area\nProjectile=Round\n\
+         [Round]\nAG=yes\n\
+         [Warheads]\n0=Direct\n1=Area\n\
+         [Direct]\nCellSpread=0\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Area]\nCellSpread=0.5\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let gun = sim
+        .spawn_object("GUNNER", "Russians", 12, 16, 0, &rules)
+        .unwrap();
+    let host = sim
+        .spawn_object("HOST", "Russians", 16, 16, 0, &rules)
+        .unwrap();
+    let view = huts_view(
+        0,
+        vec![engineer_at(gun, (12, 16)), engineer_at(host, (16, 16))],
+        vec![],
+    );
+    let pick = |sim: &Simulation, threshold| {
+        finisher(
+            sim,
+            &rules,
+            &view,
+            &BTreeSet::new(),
+            view.unit(host).unwrap(),
+            0,
+            threshold,
+        )
+    };
+    let place = |sim: &mut Simulation, x| {
+        put_world_xy(
+            sim.entities_mut_for_test().get_mut(host).unwrap(),
+            [16 * 256 + x, 16 * 256 + 128],
+        );
+    };
+    place(&mut sim, 128);
+    assert_eq!(pick(&sim, 5), Some(gun));
+    place(&mut sim, 64);
+    assert_eq!(pick(&sim, 5), None);
+    sim.entities_mut_for_test()
+        .gattling_mut(gun)
+        .unwrap()
+        .set_stage(1);
+    assert_eq!(pick(&sim, 50), Some(gun));
+    assert_eq!(pick(&sim, 60), None);
 }

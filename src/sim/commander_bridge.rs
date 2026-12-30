@@ -1824,7 +1824,6 @@ pub fn can_pay_for_repair(
 pub struct FriendlyShot<'a> {
     pub sonic: bool,
     pub raw: i32,
-    pub damage: i32,
     pub spread_sq: i32,
     warhead: &'a crate::rules::warhead_type::WarheadType,
     pub min_range: i32,
@@ -1881,7 +1880,17 @@ pub fn friendly_shot<'a>(
     let Some(ty) = sim.interner().object_type(actor.type_ref(), rules) else {
         return None;
     };
-    let facts = combat_weapon::attacker_facts(actor, entities.mission(id).unwrap_or_default(), ty);
+    let stage = if ty.is_gattling {
+        entities.gattling(id).stage()
+    } else {
+        0
+    };
+    let facts = combat_weapon::attacker_facts_with_gattling_stage(
+        actor,
+        entities.mission(id).unwrap_or_default(),
+        ty,
+        stage,
+    );
     let Some((_, Some(selected))) = combat_weapon::select_weapon_against(
         rules,
         actor,
@@ -1914,7 +1923,6 @@ pub fn friendly_shot<'a>(
     .then(|| FriendlyShot {
         sonic: wh.sonic,
         raw: w.damage,
-        damage: (f64::from(w.damage) * wh.verses_f64[armor]).round() as i32,
         warhead: wh,
         spread_sq: { let radius=wh.cell_spread_f64.max(0.0); (radius*radius).floor() as i32 },
         min_range: w.minimum_range_leptons,
