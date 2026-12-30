@@ -98,8 +98,9 @@ fn random_range(rng: &mut SimRng, range: [i32; 2], fallback: i32) -> i32 {
         if high == low {
             return low;
         }
-        let span = (high - low + 1) as u32;
-        return low + (rng.next_u32() % span) as i32;
+        let span = (i64::from(high) - i64::from(low) + 1) as u64;
+        let value = i64::from(low) + (u64::from(rng.next_u32()) % span) as i64;
+        return value as i32;
     }
     fallback.max(0)
 }
@@ -589,7 +590,11 @@ pub(crate) fn attach_one(
         instance.hold = effect.hold_duration;
         instance.remaining = effect.duration;
         let initial = random_range(rng, effect.initial_random_delay, effect.initial_delay);
-        instance.initial_delay = if initial > 0 { initial + 1 } else { 0 };
+        instance.initial_delay = if initial > 0 {
+            initial.saturating_add(1)
+        } else {
+            0
+        };
         let insert_at =
             kratos_train_stand_insert_index(&state.instances, types, &effect.residual.stand);
         if let Some(index) = insert_at {

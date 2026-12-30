@@ -313,6 +313,8 @@ mod kratos_ai_attack_friendlies_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_aircraft_attitude_tests;
 #[cfg(all(test, tests_rules_a_n))]
+mod kratos_attach_effect_tests;
+#[cfg(all(test, tests_rules_a_n))]
 mod kratos_base_normal_tests;
 #[cfg(all(test, tests_rules_a_n))]
 mod kratos_building_range_tests;

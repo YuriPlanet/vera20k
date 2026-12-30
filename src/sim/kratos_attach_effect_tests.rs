@@ -166,6 +166,70 @@ fn kratos_firepower_multiplier_reaches_the_current_firepower_fold() {
 }
 
 #[test]
+fn extreme_initial_random_delay_ranges_do_not_overflow() {
+    let context = crate::sim::kratos_attach_effect::KratosAeAttachContext::default();
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Buff]\nDuration=-1\nInitialRandomDelay=0,2147483647\nStatus.FirepowerMultiplier=2\n",
+    );
+    let attached = sim.kratos_ae_attach_one(target, "Buff", context, &rules);
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .len(),
+        1
+    );
+
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Peak]\nDuration=-1\nInitialRandomDelay=2147483647,2147483647\nStatus.FirepowerMultiplier=2\n",
+    );
+    let attached = sim.kratos_ae_attach_one(target, "Peak", context, &rules);
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances[0]
+            .initial_delay,
+        i32::MAX
+    );
+
+    let (mut sim, rules, _firer, target) = scene(
+        "",
+        "[Wide]\nDuration=-1\nInitialRandomDelay=-2147483648,2147483647\nStatus.FirepowerMultiplier=2\n",
+    );
+    let attached = sim.kratos_ae_attach_one(target, "Wide", context, &rules);
+    assert!(matches!(
+        attached,
+        crate::sim::kratos_attach_effect::KratosAeAttachResult::Attached
+            | crate::sim::kratos_attach_effect::KratosAeAttachResult::Merged
+    ));
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .kratos_attach_effects()
+            .instances
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn active_kratos_ae_state_survives_snapshot_round_trip() {
     use crate::sim::combat::TargetKind;
     use crate::sim::kratos_attach_effect::{

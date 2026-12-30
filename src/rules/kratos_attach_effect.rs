@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::rules::ares_switch::kratos_reads;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::ini_value::parse_ares_int;
 
 const LIST_CAP: usize = 0x800;
 const NAME_CAP: usize = 0x100;
@@ -378,7 +379,7 @@ fn read_dir16(raw: &str) -> Option<i32> {
     if raw.is_empty() {
         return None;
     }
-    if let Ok(value) = raw.parse::<i32>() {
+    if let Some(value) = parse_ares_int(raw) {
         return Some(if value > 15 { value % 16 } else { value });
     }
     Some(match raw.to_ascii_uppercase().as_str() {
@@ -794,7 +795,7 @@ impl KratosAeDestroySelf {
         if let Some(raw) = section.read_name("DestroySelf", NAME_CAP) {
             let raw = raw.trim();
             if !raw.is_empty() {
-                if let Ok(value) = raw.parse::<i32>() {
+                if let Some(value) = parse_ares_int(raw) {
                     delay = value;
                 } else if matches!(
                     raw.chars().next().map(|c| c.to_ascii_uppercase()),
@@ -1007,13 +1008,7 @@ impl KratosAeOverrideWeaponSlot {
             &format!("{title}Index"),
             NAME_CAP,
             self.index,
-            |prior, raw| {
-                if let Ok(value) = raw.trim().parse::<i32>() {
-                    value
-                } else {
-                    prior
-                }
-            },
+            |prior, raw| parse_ares_int(raw.trim()).unwrap_or(prior),
         );
         let chance = section
             .read_double(&format!("{title}Chance"), self.chance)
@@ -1159,7 +1154,7 @@ fn read_special_number(
     if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
         return;
     }
-    if let Ok(value) = raw.parse::<i32>() {
+    if let Some(value) = parse_ares_int(raw) {
         *num = f64::from(value);
         *kind = KratosAeNumberType::Number;
         return;
@@ -1217,7 +1212,7 @@ fn read_int_pair(section: &IniSection, key: &str, current: [i32; 2]) -> [i32; 2]
     let mut out = [0, 0];
     let mut any = false;
     for (index, part) in raw.split(',').take(2).enumerate() {
-        if let Ok(value) = part.trim().parse::<i32>() {
+        if let Some(value) = parse_ares_int(part.trim()) {
             out[index] = value;
             any = true;
         }
@@ -1413,7 +1408,7 @@ fn read_range_if_present(section: &IniSection, key: &str) -> Option<[i32; 2]> {
     let mut out = [0, 0];
     let mut any = false;
     for (index, part) in raw.split(',').take(2).enumerate() {
-        if let Ok(value) = part.trim().parse::<i32>() {
+        if let Some(value) = parse_ares_int(part.trim()) {
             out[index] = value;
             any = true;
         }
@@ -5183,7 +5178,10 @@ impl KratosAeType {
             vector_enabled: section.read_bool("Vector.Enable", false)
                 || section.keys().any(|key| {
                     key.len() > 7
-                        && key[..7].eq_ignore_ascii_case("Vector.")
+                        && key
+                            .as_bytes()
+                            .get(..7)
+                            .is_some_and(|head| head.eq_ignore_ascii_case(b"Vector."))
                         && !key.eq_ignore_ascii_case("Vector.Enable")
                 }),
         };
@@ -5903,20 +5901,26 @@ fn looks_like_kratos_ae(section: &IniSection) -> bool {
     section.physical_keys().any(|key| {
         EXACT.iter().any(|name| name.eq_ignore_ascii_case(key))
             || PREFIXES.iter().any(|prefix| {
-                key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix)
+                key.as_bytes()
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
             })
     })
 }
 
 fn references_ae_names(section: &IniSection) -> bool {
+    const KEY: &[u8] = b"AttachEffectTypes";
     section.physical_keys().any(|key| {
         key.eq_ignore_ascii_case("AttachEffectTypes")
             || key.eq_ignore_ascii_case("GetEffectTypes")
-            || (key.len() > "AttachEffectTypes".len()
-                && key[.."AttachEffectTypes".len()].eq_ignore_ascii_case("AttachEffectTypes")
-                && key["AttachEffectTypes".len()..]
-                    .chars()
-                    .all(|c| c.is_ascii_digit()))
+            || (key.len() > KEY.len()
+                && key
+                    .as_bytes()
+                    .get(..KEY.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(KEY))
+                && key.as_bytes()[KEY.len()..]
+                    .iter()
+                    .all(|byte| byte.is_ascii_digit()))
     })
 }
 
