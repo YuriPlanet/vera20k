@@ -590,7 +590,7 @@ pub(super) struct CheatPanelData {
     last_row_click: Option<(usize, Instant)>,
     last_title_click: Option<Instant>,
     pub(super) catalog: Vec<SpawnCatalogEntry>,
-    catalog_rules_hash: Option<u64>,
+    catalog_generation: Option<u64>,
     pub(super) filtered_indices: Vec<usize>,
     pub(super) snapshot: CheatPanelSnapshot,
     pub(super) status_message: String,
@@ -722,17 +722,17 @@ impl CheatPanelState {
         );
     }
 
-    pub fn needs_catalog(&self, rules_hash: u64) -> bool {
-        self.data.needs_catalog(rules_hash)
+    pub fn needs_catalog(&self, generation: u64) -> bool {
+        self.data.needs_catalog(generation)
     }
 
     pub fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
-        rules_hash: u64,
+        generation: u64,
     ) {
-        self.data.install_catalog(catalog, super_catalog, rules_hash);
+        self.data.install_catalog(catalog, super_catalog, generation);
     }
 
     #[cfg(test)]
@@ -836,7 +836,7 @@ impl CheatPanelData {
             last_row_click: None,
             last_title_click: None,
             catalog: Vec::new(),
-            catalog_rules_hash: None,
+            catalog_generation: None,
             filtered_indices: Vec::new(),
             snapshot: CheatPanelSnapshot::default(),
             status_message: String::new(),
@@ -927,7 +927,7 @@ impl CheatPanelData {
         self.last_row_click = None;
         self.last_title_click = None;
         self.catalog.clear();
-        self.catalog_rules_hash = None;
+        self.catalog_generation = None;
         self.filtered_indices.clear();
         self.selected_spawn_id = None;
         self.pending_actions.clear();
@@ -1067,19 +1067,19 @@ impl CheatPanelData {
         }
     }
 
-    fn needs_catalog(&self, rules_hash: u64) -> bool {
-        self.catalog_rules_hash != Some(rules_hash)
+    fn needs_catalog(&self, generation: u64) -> bool {
+        self.catalog_generation != Some(generation)
     }
 
     fn install_catalog(
         &mut self,
         catalog: Vec<SpawnCatalogEntry>,
         super_catalog: Vec<SuperweaponCatalogEntry>,
-        rules_hash: u64,
+        generation: u64,
     ) {
         self.catalog = catalog;
         self.super_catalog = super_catalog;
-        self.catalog_rules_hash = Some(rules_hash);
+        self.catalog_generation = Some(generation);
         self.rebuild_filtered_spawn();
         self.rebuild_filtered_super();
         self.touch();

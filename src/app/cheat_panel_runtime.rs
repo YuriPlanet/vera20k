@@ -501,17 +501,19 @@ pub fn service(
         strings,
         current_owner,
     );
-    let rules_hash = rt.resources.rules.simulation_config_hash();
-    if panel.needs_catalog(rules_hash) {
+    // The rules are immutable for the installed scenario. Its generation
+    // changes on replacement, without rescanning the rules on every redraw.
+    let generation = sim_runtime.scenario_generation();
+    if panel.needs_catalog(generation) {
         let catalog =
             crate::app::cheat_panel::build_spawn_catalog(&rt.resources.rules, strings.table());
         let super_catalog = crate::app::cheat_panel::build_superweapon_catalog(
             &rt.resources.rules,
             strings.table(),
         );
-        panel.install_catalog(catalog, super_catalog, rules_hash);
+        panel.install_catalog(catalog, super_catalog, generation);
     }
-    let superweapons = if panel.active_tab() == CheatTab::Superweapons {
+    let superweapons = if panel.is_open() && panel.active_tab() == CheatTab::Superweapons {
         current_owner
             .map(|owner| build_superweapon_statuses(&rt.simulation, &rt.resources.rules, owner))
             .unwrap_or_default()

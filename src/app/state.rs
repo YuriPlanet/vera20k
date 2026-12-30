@@ -175,7 +175,7 @@ pub(crate) fn focus_freeze_active(
 ) -> bool {
     focus_freeze_from_flags(
         platform.focus.pauses_on_focus_loss(),
-        platform.focus.window_active() || match_state.cheat_panel().dashboard_focused(),
+        platform.focus.application_active(),
         Some(match_state.session_mode()),
     )
 }

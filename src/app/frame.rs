@@ -798,7 +798,8 @@ impl App {
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
-            let streamer_paused = state.match_state.paused();
+            let streamer_paused = state.match_state.paused()
+                || crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
             let console_strip = crate::app::presentation::sidebar_build::command_bar::console_strip(
                 &state.platform,
                 &state.renderer,

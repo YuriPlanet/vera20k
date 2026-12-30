@@ -184,13 +184,12 @@ fn dashboard_focus_and_pause_do_not_drop_the_feed_or_leak_held_clicks() {
     let pause = Layout::new(size).button(Button::Pause);
     panel.dashboard_opened();
     assert!(panel.needs_gift_editor());
-    panel.dashboard_focus(true);
     panel.dashboard_pointer(size, pause.x + 4., pause.y + 4.);
     panel.dashboard_click(true);
-    panel.dashboard_focus(false);
+    panel.dashboard_blur();
     panel.dashboard_click(false);
     assert!(!panel.data.streamer.paused);
-    assert!(panel.data.streamer.running() && !panel.dashboard_focused());
+    assert!(panel.data.streamer.running());
     panel.dashboard_closed();
     assert!(!panel.needs_gift_editor());
     assert!(panel.data.streamer.running());
@@ -365,4 +364,34 @@ fn fresh_gift_after_stall_is_admitted_before_stale_backlog_can_fill_the_queue() 
     assert_eq!(fresh.count, 10);
     assert_eq!(s.dropped as usize, LIMIT + 1);
     assert!(s.pending.is_empty());
+}
+
+#[test]
+fn game_pause_redraws_an_empty_queue_without_a_new_feed_event() {
+    let now = Instant::now();
+    let mut stream = example();
+    let feed = stream.feed.clone().unwrap();
+    {
+        let mut inbox = feed.lock().unwrap();
+        inbox.connected = true;
+        inbox.gifts.extend([rose(now), rose(now)]);
+    }
+    assert!(stream.poll(now, false).1.is_some());
+    assert_eq!(stream.queued_units(), 5);
+    let (changed, next) = stream.poll(now, true);
+    assert!(changed && next.is_none());
+    assert_eq!(stream.queued_units(), 0);
+    assert!(!stream.poll(now, true).0);
+    assert!(stream.poll(now + GAP, false).1.is_none());
+}
+
+#[test]
+fn catalog_reused_only_for_the_current_scenario() {
+    let mut panel = CheatPanelState::new();
+    assert!(panel.needs_catalog(7));
+    panel.install_catalog(Vec::new(), Vec::new(), 7);
+    assert!(!panel.needs_catalog(7));
+    assert!(panel.needs_catalog(8));
+    panel.reset_for_new_match();
+    assert!(panel.needs_catalog(7));
 }

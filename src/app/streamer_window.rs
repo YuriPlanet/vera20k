@@ -9,7 +9,8 @@ use crate::app::cheat_panel::{
 };
 use crate::app::renderer_state::RendererState;
 use crate::i18n::tr;
-use crate::render::gpu::ModalSurface;
+use crate::render::color_vision::{ColorVisionPass, Mat3};
+use crate::render::gpu::{GpuContext, ModalSurface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -22,6 +23,9 @@ pub(crate) struct Dashboard {
     depth: wgpu::TextureView,
     size: (u32, u32),
     view: CheatPanelView,
+    // The filter caches a size-specific target. Keep the game's cache intact.
+    correction: Option<ColorVisionPass>,
+    last_matrix: Option<Mat3>,
     revision: Option<u64>,
     cursor: (f32, f32),
     modifiers: ModifiersState,
@@ -71,9 +75,19 @@ impl Dashboard {
         }
         let size = dimensions(&window);
         let gpu = &state.renderer.gpu;
-        let Some(surface) = gpu.create_modal_surface(window.clone(), size.0, size.1, true)? else {
-            anyhow::bail!("no compatible secondary surface");
-        };
+        let (surface, correction) =
+            match gpu.create_modal_surface(window.clone(), size.0, size.1, true)? {
+                Some(surface) => (surface, Some(ColorVisionPass::new())),
+                None => {
+                    // A render-only swapchain still supports all dashboard controls.
+                    let Some(surface) =
+                        gpu.create_modal_surface(window.clone(), size.0, size.1, false)?
+                    else {
+                        anyhow::bail!("no compatible secondary surface");
+                    };
+                    (surface, None)
+                }
+            };
         let depth = gpu.create_depth_texture_of((size.0.max(1), size.1.max(1)));
         window.set_visible(true);
         Ok(Self {
@@ -82,6 +96,8 @@ impl Dashboard {
             depth,
             size,
             view: CheatPanelView::new(),
+            correction,
+            last_matrix: None,
             revision: None,
             cursor: (-1., -1.),
             modifiers: ModifiersState::empty(),
@@ -89,8 +105,26 @@ impl Dashboard {
         })
     }
 
-    fn draw(&mut self, panel: &CheatPanelState, renderer: &RendererState) -> anyhow::Result<()> {
-        if self.occluded || self.revision == Some(panel.revision()) {
+    fn encode_color_vision(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        matrix: Option<Mat3>,
+    ) {
+        if let (Some(pass), Some(matrix)) = (&self.correction, matrix) {
+            pass.encode(gpu.device(), gpu.queue(), encoder, target, matrix);
+        }
+    }
+
+    fn draw(
+        &mut self,
+        panel: &CheatPanelState,
+        renderer: &RendererState,
+        matrix: Option<Mat3>,
+    ) -> anyhow::Result<()> {
+        if self.occluded || (self.revision == Some(panel.revision()) && self.last_matrix == matrix)
+        {
             return Ok(());
         }
         let size = dimensions(&self.window);
@@ -119,7 +153,8 @@ impl Dashboard {
             "Viewer Gifts",
             &draws,
         );
-        gpu.encode_color_vision(&mut encoder, &frame.texture);
+        self.encode_color_vision(gpu, &mut encoder, &frame.texture, matrix);
+        self.last_matrix = matrix;
         gpu.hand_off_frame(encoder, frame);
         self.revision = Some(panel.revision());
         Ok(())
@@ -138,9 +173,12 @@ impl Dashboard {
 }
 
 fn focus(state: &mut AppState, active: bool) {
-    state.match_state.cheat_panel_mut().dashboard_focus(active);
+    state.platform.focus.set_dashboard_active(active);
+    if !active {
+        state.match_state.cheat_panel_mut().dashboard_blur();
+    }
     // Input and pointer confinement still follow only the battlefield.
-    crate::audio::speaker_gate::set_window_active(active || state.platform.focus.window_active());
+    crate::audio::speaker_gate::set_window_active(state.platform.focus.application_active());
     state.audio.apply_score_output_gate();
     state.audio.apply_sfx_output_gate();
     state.platform.window.request_redraw();
@@ -179,7 +217,11 @@ pub(crate) fn drive(state: &mut AppState, event_loop: &ActiveEventLoop) {
         }
     }
     if let Some(dashboard) = &mut state.streamer_window
-        && let Err(err) = dashboard.draw(state.match_state.cheat_panel(), &state.renderer)
+        && let Err(err) = dashboard.draw(
+            state.match_state.cheat_panel(),
+            &state.renderer,
+            state.settings.color_vision_matrix(),
+        )
     {
         log::warn!("Could not draw Viewer Gifts: {err:#}");
         close(state);

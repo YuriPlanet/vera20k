@@ -430,7 +430,9 @@ impl Streamer {
         let mut changed = self.connected != connected || dropped > 0 || !gifts.is_empty();
         self.connected = connected;
         if muted {
+            changed |= !self.pending.is_empty();
             self.pending.clear();
+            self.next_spawn = None;
             return (changed, None);
         }
         while self

@@ -7,7 +7,6 @@ use winit::keyboard::{Key, NamedKey};
 pub(in crate::app::cheat_panel) struct Input {
     pub request_open: bool,
     pub open: bool,
-    pub focused: bool,
     pub field: Option<Field>,
     pub hovered: Option<Target>,
     pub pressed: Option<Target>,
@@ -34,18 +33,11 @@ impl CheatPanelState {
         self.data.touch();
     }
 
-    pub fn dashboard_focused(&self) -> bool {
-        self.data.streamer.dashboard.focused
-    }
-
-    pub fn dashboard_focus(&mut self, focused: bool) {
+    pub fn dashboard_blur(&mut self) {
         let input = &mut self.data.streamer.dashboard;
-        input.focused = focused;
-        if !focused {
-            input.pressed = None;
-            input.hovered = None;
-            self.data.streamer.confirm_delete = false;
-        }
+        input.pressed = None;
+        input.hovered = None;
+        self.data.streamer.confirm_delete = false;
         self.data.touch();
     }
 
