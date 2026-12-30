@@ -253,23 +253,23 @@ impl<'a> StandardSeatView<'a> {
         }
     }
 
+    /// Whether the seat's house sees objects at this cell, as a player in its
+    /// seat would: current sight with Fog of War on, explored ground with it
+    /// off.
+    ///
+    /// Never `FogState::is_cell_visible` here: it adds the longer sight this
+    /// machine draws for its own player, so the answer would differ between
+    /// the machines of a network game.
     fn cell_in_sight(&self, x: u16, y: u16) -> bool {
-        // Current vision only: remembered/revealed-only cells are not in
-        // sight even when fog-of-war is disabled. Several callers previously
-        // used shows_objects_at alone, which also admitted revealed history.
-        let fog = self.sim.fog();
-        if fog.width() == 0 || fog.height() == 0 {
-            return false;
-        }
-        if !fog.is_cell_visible(self.house(), x, y) {
-            return false;
-        }
-        fog.simulation_sight(self.house()).shows_objects_at(
-            x,
-            y,
-            self.sim.effective_fog_of_war(Some(self.house())),
-            self.sim.resolved_terrain(),
-        )
+        self.sim
+            .fog()
+            .simulation_sight(self.house())
+            .shows_objects_at(
+                x,
+                y,
+                self.sim.effective_fog_of_war(Some(self.house())),
+                self.sim.resolved_terrain(),
+            )
     }
 
     fn cell_listed(&self, x: u16, y: u16) -> bool {
@@ -545,14 +545,11 @@ impl<'a> StandardSeatView<'a> {
                             i64::from(house.preferred_super_weapon_target_kind()),
                             Status::Ok,
                         ),
-                        "SuperDefenseCell" => {
-                            let ((x, y), _) = house.super_weapon_defense();
-                            (cell_ref(x, y), Status::Ok)
-                        }
-                        "SuperDefenseFrame" => {
-                            let (_, frame) = house.super_weapon_defense();
-                            (i64::from(frame), Status::Ok)
-                        }
+                        // Reserved provisional IDs 474/475. This alert tells
+                        // a computer house, at the launch, that a superweapon
+                        // is aimed near its base. A player hears of a launch,
+                        // not of its target, so a bot does not learn it here.
+                        "SuperDefenseCell" | "SuperDefenseFrame" => (0, Status::Unsupported),
                         "HouseHasWon" => (i64::from(house.has_won()), Status::Ok),
                         "HouseHasLost" => (i64::from(house.has_lost()), Status::Ok),
                         "HouseOutcome" => {
@@ -2139,7 +2136,6 @@ impl<'a> StandardSeatView<'a> {
         let Some(bounds) = reader.playfield_bounds else {
             return (0, Status::Unsupported);
         };
-        let house = self.house();
         let fog = reader.fog;
         if fog.width() == 0 || fog.height() == 0 {
             return (0, Status::Unsupported);
@@ -2160,11 +2156,7 @@ impl<'a> StandardSeatView<'a> {
                 // unseen footprint, not a safe zero.
                 return HIDDEN;
             }
-            let visible = fog.is_cell_visible(house, cx, cy)
-                && fog
-                    .simulation_sight(house)
-                    .shows_objects_at(cx, cy, true, Some(terrain));
-            if !visible {
+            if !self.cell_in_sight(cx, cy) {
                 return HIDDEN;
             }
             let inside = crate::sim::cell_rect::cell_is_in_playfield_height_aware(
@@ -2179,36 +2171,15 @@ impl<'a> StandardSeatView<'a> {
         }
         // Native can_place_building_at returns true immediately for PlaceAnywhere
         // before reading terrain/occupancy. This safe fact still requires the
-        // candidate and every foundation cell to be on-map/currently visible and
+        // candidate and every foundation cell to be on-map, in sight and
         // authority present (above), then returns 1 without reading occupancy; a
         // hidden/foreign footprint can never return 1 through PlaceAnywhere. Off-map
         // footprint cells conservatively answer 0 (native early return would say true).
         if yard.place_anywhere {
             return (1, Status::Ok);
         }
-        use crate::sim::movement::locomotor::MovementLayer;
-        use crate::sim::occupancy::CellObjectMember;
-        for &(cx, cy) in &cells {
-            for member in crate::sim::world::cell_objects(
-                reader.occupancy,
-                reader.terrain_objects,
-                (cx, cy),
-                MovementLayer::Ground,
-            ) {
-                let CellObjectMember::Entity(id) = member else {
-                    continue;
-                };
-                if id == maker_id {
-                    continue;
-                }
-                let Some((entity, status)) = reader.entities.get_with_status(id) else {
-                    return (0, Status::Unsupported);
-                };
-                if !reader.placement_occupant_known(entity, status, house) {
-                    return (0, Status::Unsupported);
-                }
-            }
-        }
+        // Whatever stands on the footprint blocks, seen or not: a different
+        // answer for a cloaked or disguised unit would give it away.
         let lifted = crate::sim::build_site::LiftedUnit::of(self.sim, maker_id);
         let native_cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
         let speed_type = crate::sim::build_site::building_speed_type(yard);
@@ -5016,19 +4987,19 @@ impl<'a> StandardSeatView<'a> {
         }
         if name == "Placeable" || name == "KnownPlaceable" {
             // Safe placement preview: a foreign viewpoint never switches the
-            // seat house, and the shared cell reader enforces visible-footprint
-            // and own/visible-known occupancy before any placement verdict.
+            // seat house, and the gate requires the whole footprint in sight.
+            // Maps, mods and older bots read `Placeable` for the whole map.
             if at.house.is_some_and(|house| house != self.index) {
                 return Ok(HIDDEN);
             }
-            return reader.read_in(reference, prop, at);
+            return Ok(reader.placeable_gate(x, y, at, true));
         }
         if name == "CellVisible" {
-            // Current seat-house live line-of-sight visibility only
-            // (FogState::is_cell_visible), distinct from the remembered
-            // `Revealed` exploration flag. No other seat's fog and no hidden
-            // unit/object state is consulted. Off-map NotFound; a fog buffer
-            // with no allocated extent (no fog) is Unsupported.
+            // Current seat-house live line-of-sight visibility only (the
+            // simulation's sight, the same on every machine), distinct from
+            // the remembered `Revealed` exploration flag. No other seat's fog
+            // and no hidden unit/object state is consulted. Off-map NotFound;
+            // a fog buffer with no allocated extent (no fog) is Unsupported.
             let fog = self.sim.fog();
             if fog.width() == 0 || fog.height() == 0 {
                 return Ok((0, Status::Unsupported));
@@ -5041,17 +5012,22 @@ impl<'a> StandardSeatView<'a> {
             {
                 return Ok((0, Status::NotFound));
             }
-            let visible = fog.is_cell_visible(self.house(), x, y);
+            let visible = fog.simulation_sight(self.house()).shows_objects_at(
+                x,
+                y,
+                true,
+                self.sim.resolved_terrain(),
+            );
             return Ok((i64::from(visible), Status::Ok));
         }
         if name == "GroundWalkable" {
             // Native corridor ground observation composition:
-            // current visible cell + in-playfield + PathGrid::is_walkable
-            // (native Observation::is_ground_walkable). Fogged/unseen or
-            // remembered-only cells are HIDDEN so hidden terrain/structure
-            // state cannot leak; absent terrain or ground grid is Unknown
-            // (Unsupported). This is the canonical PathGrid projection, not a
-            // per-SpeedType Passable row and not an occupancy scan.
+            // cell in sight + in-playfield + PathGrid::is_walkable
+            // (native Observation::is_ground_walkable). Cells out of sight
+            // are HIDDEN so hidden terrain/structure state cannot leak;
+            // absent terrain or ground grid is Unknown (Unsupported). This is
+            // the canonical PathGrid projection, not a per-SpeedType Passable
+            // row and not an occupancy scan.
             let Some(terrain) = self.sim.resolved_terrain() else {
                 return Ok((0, Status::Unsupported));
             };
@@ -5062,7 +5038,7 @@ impl<'a> StandardSeatView<'a> {
             if fog.width() == 0 || fog.height() == 0 {
                 return Ok((0, Status::Unsupported));
             }
-            if !fog.is_cell_visible(self.house(), x, y) {
+            if !self.cell_in_sight(x, y) {
                 return Ok(HIDDEN);
             }
             let Some(grid) = self.sim.path_grid() else {

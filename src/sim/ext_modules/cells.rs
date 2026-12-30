@@ -7,7 +7,8 @@
 //! | `Revealed` | the viewpoint house's revealed map (`FogState::is_cell_revealed`) |
 //! | `Waypoint` | the lowest waypoint the map sets on the cell (`ScenarioSession::waypoint_at`, an index of the Scenario waypoint table), -1 for none |
 //! | `Cell` | the cell's own reference; read through a waypoint reference, the waypoint's cell |
-//! | `Placeable` / `KnownPlaceable` | conservative visible-footprint placement preview shared by legacy 97 and append-only 416: fogged/remembered-only footprint HIDDEN; missing authority/hidden occupancy Unsupported; fully visible footprint uses GroundWalkable/in-playfield, own/visible-allied build-area providers and native per-cell clear checks over own/visible-known occupants; 0 for a non-building type; only in `find` with a building type, else `Unsupported` |
+//! | `Placeable` | `production::is_within_build_area` (Display4A8EB0's proximity) and `build_site::can_place_building_at` (BuildingTypeClass::CanPlaceAt `0x00464AC0`) for the viewpoint house and the query's TechnoType at this cell as the foundation's top left; 0 for a type that is not a building. Only in `find` with a type, else `Unsupported`. A StandardPlayer bot gets `KnownPlaceable`'s answer instead |
+//! | `KnownPlaceable` | the same question for a StandardPlayer bot, over ground its house has in sight (`placeable_gate`): a footprint that is not wholly in sight is HIDDEN; missing terrain, path-grid, overlay or playfield data is `Unsupported`; the ground must be walkable and in the playfield, near its own or a visible allied building, and clear. Anything standing there blocks, seen or not |
 //! | `Difficulty` | the trigger difficulty (`Simulation::trigger_difficulty`), the index the `TriggerDef.difficulty` mask uses |
 //! | `MissionTimer`, `MissionTimerRunning` | the scenario countdown (TAction 23..27): frames left, also while stopped, and whether it runs |
 //! | `AmbientLight` | the scenario lighting's current ambient level |
@@ -148,7 +149,8 @@ impl Reader<'_> {
                 }
                 Err(status) => return (0, status),
             },
-            "Placeable" | "KnownPlaceable" => return self.placeable_gate(x, y, view, true),
+            "Placeable" => return self.placeable(x, y, view),
+            "KnownPlaceable" => return self.placeable_gate(x, y, view, true),
             "BridgeDeck" => bridge_deck(cell, overlay().and_then(|o| o.overlay_id)),
             "Obstructed" => {
                 let building = self
@@ -185,10 +187,68 @@ impl Reader<'_> {
         (value, Status::Ok)
     }
 
-    /// Whether a foreign/non-own entity at a placement cell is a known
-    /// (own or currently visible non-disguised) occupant for `house`. Hidden,
-    /// disguised or unseen objects are unknown and must not influence 0/1.
-    pub(super) fn placement_occupant_known(
+    /// `Placeable`: whether the viewpoint house may place the query's type
+    /// with its foundation's top left at (`x`, `y`) (module docs).
+    fn placeable(&self, x: u16, y: u16, view: View) -> (i64, Status) {
+        let Some(id) = view.placing else {
+            return (0, Status::Unsupported);
+        };
+        let house = match self.viewpoint(view) {
+            Ok(house) => house,
+            Err(status) => return (0, status),
+        };
+        let Some(object) = i32::try_from(id)
+            .ok()
+            .and_then(|id| techno_type(self.rules, id))
+        else {
+            return (0, Status::NotFound);
+        };
+        if object.category != ObjectCategory::Building {
+            return (0, Status::Ok);
+        }
+        let Some(owner) = self.interner.try_resolve(house) else {
+            return (0, Status::Gone);
+        };
+        let placeable = crate::sim::production::is_within_build_area(
+            self.occupancy,
+            self.entities,
+            self.interner,
+            self.session,
+            self.debug_tools,
+            self.alliances,
+            self.houses,
+            self.rules,
+            owner,
+            object,
+            x,
+            y,
+        ) && crate::sim::build_site::can_place_building_at(
+            self.playfield_bounds,
+            self.object_placement_scope_depth,
+            self.occupancy,
+            self.raw_occupation,
+            self.entities,
+            self.interner,
+            self.terrain_objects,
+            self.session,
+            self.debug_tools,
+            self.houses,
+            self.resolved_terrain,
+            self.overlay_grid,
+            self.rules,
+            self.overlay_registry,
+            object,
+            (x as i16, y as i16),
+            Some(house),
+            None,
+            None,
+        );
+        (i64::from(placeable), Status::Ok)
+    }
+
+    /// Whether `house` knows the building at a build-area cell: its own, or
+    /// one it sees undisguised. An unknown ally lends no build area.
+    fn placement_occupant_known(
         &self,
         entity: &crate::sim::game_entity::GameEntity,
         status: crate::sim::entity_store::HotStatus,
@@ -210,8 +270,7 @@ impl Reader<'_> {
         ) {
             return false;
         }
-        // Any active disguise hides the occupant's true identity; treat it
-        // as uncertain rather than using it as a known blocker.
+        // A disguise hides whose object this is.
         !entity.is_disguised_to(
             house,
             Some(self.fog),
@@ -301,16 +360,16 @@ impl Reader<'_> {
         false
     }
 
-    /// `Placeable` / `KnownPlaceable`: whether the viewpoint house may place
-    /// the query type with its foundation top-left at (`x`, `y`). This is the
-    /// conservative visible-footprint preview used by both old 97 (strictly
-    /// fog-gated now) and append-only `KnownPlaceable` (416): every foundation
-    /// cell must be on-map and currently visible for the viewpoint house before
-    /// any occupancy read (fogged/remembered-only HIDDEN); missing terrain,
-    /// path-grid, overlay or playfield authority and hidden/disguised occupancy
-    /// are Unknown (Unsupported); only own/currently visible non-disguised
-    /// blockers can make a visible cell answer 0. It never returns hidden IDs
-    /// and never reads full-world occupancy behind fog.
+    /// `KnownPlaceable`, and `Placeable` for a StandardPlayer bot: whether
+    /// the viewpoint house may place the query type with its foundation
+    /// top-left at (`x`, `y`), over ground it has in sight. A footprint that
+    /// is not wholly in sight is HIDDEN before anything on it is read;
+    /// missing terrain, path-grid, overlay or playfield data is Unsupported.
+    ///
+    /// On ground in sight anything standing there blocks, as for a player
+    /// placing the building. A unit the house cannot see or that wears a
+    /// disguise must answer like any other: a different answer would tell the
+    /// bot that such a unit is there.
     pub(super) fn placeable_gate(
         &self,
         x: u16,
@@ -357,11 +416,15 @@ impl Reader<'_> {
                 // off-map safe cell.
                 return HIDDEN;
             }
-            let visible = fog.is_cell_visible(house, cx, cy)
-                && fog
-                    .simulation_sight(house)
-                    .shows_objects_at(cx, cy, true, Some(terrain));
-            if !visible {
+            // Never `is_cell_visible` here: it adds the longer sight this
+            // machine draws for its own player, so the answer would differ
+            // between the machines of a network game.
+            let current_only =
+                crate::sim::world::effective_fog_of_war(self.session, self.houses, Some(house));
+            if !fog
+                .simulation_sight(house)
+                .shows_objects_at(cx, cy, current_only, Some(terrain))
+            {
                 return HIDDEN;
             }
             cells.push((cx, cy));
@@ -394,28 +457,6 @@ impl Reader<'_> {
         if (x, y) == (0, 0) {
             return (0, Status::Ok);
         }
-        use crate::sim::movement::locomotor::MovementLayer;
-        use crate::sim::occupancy::CellObjectMember;
-        for &(cx, cy) in &cells {
-            for member in crate::sim::world::cell_objects(
-                self.occupancy,
-                self.terrain_objects,
-                (cx, cy),
-                MovementLayer::Ground,
-            ) {
-                match member {
-                    CellObjectMember::Entity(id) => {
-                        let Some((entity, status)) = self.entities.get_with_status(id) else {
-                            return (0, Status::Unsupported);
-                        };
-                        if !self.placement_occupant_known(entity, status, house) {
-                            return (0, Status::Unsupported);
-                        }
-                    }
-                    CellObjectMember::Terrain(_) => {}
-                }
-            }
-        }
         let clear = crate::sim::build_site::preview_known_building_footprint(
             self.playfield_bounds, self.object_placement_scope_depth,
             self.occupancy, self.raw_occupation, self.entities, self.interner,
@@ -428,10 +469,10 @@ impl Reader<'_> {
 
     /// Safe `ClearForDeploy`: native deploy origin from the queried unit cell and
     /// building foundation (foundation wider/taller than 2 shifts NW one cell),
-    /// then the same visible-footprint clear-to-build gate without build-area.
-    /// Fogged/remembered cells HIDDEN, missing authority/hidden occupant
-    /// Unsupported, off-map deploy origin 0. Conservative preview only; full
-    /// native MCV deploy admission remains HOOK.
+    /// then the same clear-to-build gate over ground in sight, without
+    /// build-area. Cells out of sight HIDDEN, missing authority Unsupported,
+    /// off-map deploy origin 0. Conservative preview only; full native MCV
+    /// deploy admission remains HOOK.
     pub(super) fn clear_for_deploy_gate(&self, x: u16, y: u16, view: View) -> (i64, Status) {
         let Some(id) = view.placing else {
             return (0, Status::Unsupported);

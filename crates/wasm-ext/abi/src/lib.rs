@@ -639,16 +639,17 @@ pub const PROPERTIES: &[&str] = &[
     "SuperActorObservable",
     // Remaining safe GAP_ABI facts (append only):
     // CellVisible (Cell, current seat house): 1 when the seat's own house
-    // currently sees this cell in line of sight (FogState::is_cell_visible),
-    // 0 when explored-but-not-currently-visible or unseen. Off-map NotFound;
-    // no fog Unsupported. Current live sight only, never Revealed memory,
-    // another seat's fog, or hidden unit state.
+    // currently sees this cell in line of sight (the simulation's sight, the
+    // same on every machine), 0 when explored-but-not-currently-visible or
+    // unseen. Off-map NotFound; no fog Unsupported. Current live sight only,
+    // never Revealed memory, another seat's fog, or hidden unit state.
     "CellVisible",
-    // GroundWalkable (Cell, current seat house): visible-cell-only ground
-    // walkability projection. Current seat must see the cell (fogged/unseen
-    // HIDDEN); requires resolved terrain, playfield membership and the current
+    // GroundWalkable (Cell, current seat house): ground walkability of a cell
+    // in sight (else HIDDEN). In sight is what a player in the seat would see:
+    // current sight with Fog of War on, explored ground with it off. Requires
+    // resolved terrain, playfield membership and the current
     // canonical PathGrid::is_walkable (native Observation::is_ground_walkable).
-    // 1/0 for a visible in-playfield cell; off-map NotFound; no terrain or
+    // 1/0 for an in-playfield cell in sight; off-map NotFound; no terrain or
     // ground grid Unsupported. Never exposes remembered/hidden terrain or
     // hidden structures; PathGrid includes static structure blocking.
     "GroundWalkable",
@@ -748,16 +749,15 @@ pub const PROPERTIES: &[&str] = &[
     // firer HIDDEN, no viewpoint Unsupported; no hidden target ID returned.
     "CanFireAtBy",
     // KnownPlaceable (416, Cells query with a building TechnoType and an own-seat
-    // viewpoint): conservative visible-footprint placement preview; 1 only
-    // when every foundation cell is on-map and currently visible (same
-    // live-fog gate as CellVisible, plus simulation sight), GroundWalkable/
-    // in-playfield, own/visible-allied build area, and safe native per-cell
-    // clear checks over own or currently visible non-disguised occupants; 0
-    // for certifiable visible blockers/non-walkable/outside area; fogged or
-    // remembered-only footprint answers HIDDEN, while missing terrain/path/
-    // overlay/playfield authority, hidden/disguised occupancy or uncertainty
-    // answers Unsupported (Unknown). Never returns hidden IDs or hidden-blocker
-    // false; old Hosts lack the property (Unsupported).
+    // viewpoint): placement preview over ground in sight (as GroundWalkable):
+    // 1 only when every foundation cell is on-map, in sight, GroundWalkable/
+    // in-playfield and clear by the native per-cell check, in own/visible-allied
+    // build area; 0 when blocked, non-walkable or outside that area. Whatever
+    // stands on the site blocks, so a cloaked or disguised unit answers like
+    // any other. A footprint out of sight answers HIDDEN; missing terrain/path/
+    // overlay/playfield authority answers Unsupported (Unknown). Never returns
+    // IDs; old Hosts lack the property (Unsupported). A StandardPlayer seat's
+    // `Placeable` (97) answers the same; other modules keep its whole-map answer.
     "KnownPlaceable",
     // GAP_ABI safe subset 417..421 (append only; standard-only):
     // BuildingPerimeterRows (417, Cell property, own building viewpoint): 1 when
@@ -768,13 +768,13 @@ pub const PROPERTIES: &[&str] = &[
     // ClearForDeploy (418, Cell property, building type from query type_ref):
     // conservative visible-footprint clear-to-build preview at the native deploy
     // origin derived from the queried unit cell and foundation (w>2||h>2 shifts
-    // NW by one); fogged/revealed-only HIDDEN, missing authority/hidden occupant
-    // Unsupported; no build-area requirement; not full deploy admission.
+    // NW by one); out of sight HIDDEN, missing authority Unsupported; no
+    // build-area requirement; not full deploy admission.
     "ClearForDeploy",
     // WallSiteAdmits (419, Cell property, building/wall type from query type_ref):
     // conservative visible-footprint clear-to-build preview with no build-area
-    // requirement; 1/0 for visible known cells, fogged/revealed-only HIDDEN,
-    // missing authority/hidden occupant Unsupported.
+    // requirement; 1/0 for a footprint in sight, else HIDDEN; missing
+    // authority Unsupported.
     "WallSiteAdmits",
     // OccupiableBuildings (420, Object property, own buildings only): 1 when the
     // own live non-limbo structure has CanBeOccupied=yes and positive room
@@ -783,8 +783,8 @@ pub const PROPERTIES: &[&str] = &[
     "OccupiableBuildings",
     // PlacementAdmits (421, Cell property, building type from query type_ref):
     // conservative visible-footprint placement preview including own/visible
-    // allied build-area and safe per-cell clear-to-build; fogged/revealed-only
-    // HIDDEN, missing authority/hidden occupant Unsupported; not full hidden
+    // allied build-area and safe per-cell clear-to-build; out of sight
+    // HIDDEN, missing authority Unsupported; not full hidden
     // world admission.
     "PlacementAdmits",
     // Incoming shot public observations (422..429, Object properties, own target
@@ -866,10 +866,12 @@ pub const PROPERTIES: &[&str] = &[
     "EngineerRepairsBuildingBy",
     // Provisional Fast Track candidates 470..488 (appended only; NOT stable
     // ABI, upstream review may renumber/rename): StandardPlayer own facts.
-    // 470..475 own-house super-weapon target/alert bookkeeping:
-    //   SuperNukeTarget / SuperEmpTarget / SuperPreferredTarget /
-    //   SuperDefenseCell = cell ref; SuperPreferredKind / SuperDefenseFrame =
-    //   signed i32. Foreign house HIDDEN.
+    // 470..473 own-house super-weapon target bookkeeping:
+    //   SuperNukeTarget / SuperEmpTarget / SuperPreferredTarget = cell ref;
+    //   SuperPreferredKind = signed i32. Foreign house HIDDEN.
+    // 474/475 SuperDefenseCell / SuperDefenseFrame are reserved: they would
+    //   tell a bot that a launched superweapon is aimed near its base, which
+    //   no player is told. Reads return Unsupported.
     "SuperNukeTarget", "SuperEmpTarget", "SuperPreferredTarget",
     "SuperPreferredKind", "SuperDefenseCell", "SuperDefenseFrame",
     // 476..481 own SuperWeapon instance state: SuperSuspended / SuperOneTime /
@@ -938,7 +940,7 @@ pub fn standard_only_property(name: &str) -> bool {
         | "EngineerTargetFlags" | "ConditionRedBits" | "EngineerCaptureLevelBits"
         | "EngineerRepairsBuildingBy"
         | "SuperNukeTarget" | "SuperEmpTarget" | "SuperPreferredTarget"
-        | "SuperPreferredKind" | "SuperDefenseCell" | "SuperDefenseFrame"
+        | "SuperPreferredKind"
         | "SuperSuspended" | "SuperChargeDrainState" | "SuperOneTime" | "SuperCanLose"
         | "SuperChargeOwner" | "SuperBuildingChargeCount"
         | "HouseHasWon" | "HouseHasLost" | "HouseOutcome" | "HouseOutcomeTimerLeft"

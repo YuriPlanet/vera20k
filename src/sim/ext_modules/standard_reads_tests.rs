@@ -5236,8 +5236,7 @@ fn standard_visible_bridge_needs_repair_positive_after_real_collapse() {
     sim.session_mut_for_test().set_current_house_for_test(Some(americans));
     *sim.fog_mut_for_test() = FogState::new(33, 33);
     sim.fog_mut_for_test().reveal_all_for_owner(americans);
-    // Revealed map history does not grant current sight; the own hut cell
-    // must also be currently visible for the Visible* property gate.
+    // The own hut is in sight with Fog of War on or off.
     sim.fog_mut_for_test().mark_visible_for_owner(americans, 12, 14);
     {
         use crate::map::resolved_terrain::zone_class;
@@ -6854,6 +6853,7 @@ fn standard_ground_walkable_is_visible_in_playfield_and_current_grid_only() {
     ))
     .expect("ground walkable rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x20_002);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
     let mut grid = crate::sim::pathfinding::PathGrid::from_resolved_terrain(
         sim.resolved_terrain().expect("arena terrain"),
     );
@@ -6896,7 +6896,7 @@ fn standard_ground_walkable_is_visible_in_playfield_and_current_grid_only() {
         assert_eq!(host.get(cell_ref(8, 8), visible_prop).unwrap(), (1, Status::Ok));
         // Fogged/unseen cell is HIDDEN.
         assert_eq!(host.get(cell_ref(20, 20), ground_prop).unwrap(), HIDDEN);
-        // Explored/remembered but not currently visible is HIDDEN too.
+        // With Fog of War on, explored ground out of sight is HIDDEN too.
         assert_eq!(host.get(cell_ref(14, 14), revealed_prop).unwrap(), (1, Status::Ok));
         assert_eq!(host.get(cell_ref(14, 14), ground_prop).unwrap(), HIDDEN);
         // Off-map cell is NotFound.
@@ -7844,6 +7844,7 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
     let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art)
         .expect("placement preview rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x25_001);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
     let (width, height, mut grid) = {
         let terrain = sim.resolved_terrain().expect("arena terrain");
         (
@@ -8050,6 +8051,120 @@ fn standard_known_placeable_and_old_placeable_are_fog_and_occupancy_safe() {
     });
 }
 
+/// With Fog of War on, each machine gives the house it draws for a longer
+/// sight over explored ground (`prepare_match_fog_view`). The other machines
+/// of the match do not have it, so a module that read it would act
+/// differently on each and put the match out of sync.
+#[test]
+fn module_sight_is_the_same_on_every_machine_and_follows_fog_of_war() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::vision::SightAdmission;
+
+    let drive = "Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n";
+    let rules_ini = clear_ground_ini(&format!(
+        "[Countries]\n0=Russians\n1=Americans\n\
+         [VehicleTypes]\n0=MTNK\n[BuildingTypes]\n0=YARD\n1=GAPOWR\n\
+         [MTNK]\nOwner=Russians,Americans\nStrength=300\nSpeed=4\n{drive}\
+         [YARD]\nOwner=Russians,Americans\nStrength=1000\nFoundation=2x2\nConstructionYard=yes\nBaseNormal=yes\n\
+         [GAPOWR]\nOwner=Russians,Americans\nStrength=750\nFoundation=2x2\nAdjacent=20\n",
+    ));
+    let art = IniFile::from_str("[YARD]\nFoundation=2x2\n[GAPOWR]\nFoundation=2x2\n");
+    let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art)
+        .expect("module sight rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x25_002);
+    sim.session_mut_for_test().set_game_mode(ScenarioGameMode::Lan);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
+    let (overlays, grid) = {
+        let terrain = sim.resolved_terrain().expect("arena terrain");
+        (
+            crate::sim::overlay_grid::OverlayGrid::new(terrain.width(), terrain.height()),
+            crate::sim::pathfinding::PathGrid::from_resolved_terrain(terrain),
+        )
+    };
+    *sim.overlay_grid_mut_for_test() = Some(overlays);
+    *sim.path_grid_mut_for_test() = Some(std::sync::Arc::new(grid));
+    let _yard = sim.spawn_object("YARD", "Russians", 10, 10, 0, &rules).expect("own yard");
+    let scout = sim.spawn_object("MTNK", "Russians", 13, 14, 0, &rules).expect("own scout");
+    sim.resolve_type_handles(&rules);
+    let russians = sim.interner().get("Russians").expect("Russians");
+    // The site is explored, but the house does not see it now.
+    *sim.fog_mut_for_test() = FogState::new(32, 32);
+    for (x, y) in [(16, 10), (17, 10), (16, 11), (17, 11)] {
+        sim.fog_mut_for_test().mark_visible_for_owner(russians, x, y);
+    }
+    sim.fog_mut_for_test()
+        .by_owner_mut_for_test()
+        .get_mut(&russians)
+        .expect("Russian fog plane")
+        .clear_all_visible();
+    sim.fog_mut_for_test().retain_sight_admission(
+        scout,
+        russians,
+        SightAdmission {
+            latched: true,
+            owner: russians,
+            origin: (13, 14, 0),
+            radius: 8,
+            cells: vec![(13, 14)],
+        },
+        false,
+    );
+    assert!(sim.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
+        0, 0, BotSeatPolicy::StandardPlayer));
+    let pid = |name: &str| property_id(name).unwrap_or_else(|| panic!("{name} ABI"));
+    let gapowr = type_ref(NAME_TECHNO_TYPE, rules.type_handle("GAPOWR").expect("GAPOWR").0);
+    let site = cell_ref(16, 10);
+    let query = |name: &str, value: i64, viewpoint: i64| Query {
+        scope: SCOPE_CELLS,
+        area: Area::Rect { cell: site, width: 1, height: 1 },
+        type_ref: gapowr,
+        owner: 0,
+        viewpoint,
+        after: 0,
+        clauses: vec![Clause {
+            subject: ClauseSubject::Property(pid(name)),
+            op: Op::Eq,
+            value,
+        }],
+        max_scan: 64,
+    };
+    let previews = ["Placeable", "KnownPlaceable", "PlacementAdmits", "WallSiteAdmits", "ClearForDeploy"];
+    for drawn_here in [false, true] {
+        if drawn_here {
+            sim.prepare_match_fog_view("Russians", &rules);
+        }
+        assert_eq!(sim.fog().is_cell_visible(russians, 16, 10), drawn_here);
+        sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+            assert_eq!(host.get(site, pid("CellVisible")).unwrap(), (0, Status::Ok));
+            assert_eq!(host.get(site, pid("GroundWalkable")).unwrap(), HIDDEN);
+            for name in previews {
+                for value in [1, 0] {
+                    let (page, status) = host.find(&query(name, value, 0), 4).unwrap();
+                    assert_eq!(status, Status::Ok);
+                    assert!(page.found.is_empty(), "{name} = {value}, drawn here: {drawn_here}");
+                }
+            }
+        });
+        // A map asks for the whole map, whatever the house sees.
+        sim.with_module_host(&rules, ModuleSource::Map, |host| {
+            let (page, status) = host.find(&query("Placeable", 1, house_ref(0)), 4).unwrap();
+            assert_eq!(status, Status::Ok);
+            assert_eq!(page.found.len(), 1, "drawn here: {drawn_here}");
+        });
+    }
+    // Without Fog of War a player sees explored ground, and so does a bot.
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = false;
+    sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
+        assert_eq!(host.get(site, pid("CellVisible")).unwrap(), (0, Status::Ok));
+        assert_eq!(host.get(site, pid("GroundWalkable")).unwrap(), (1, Status::Ok));
+        for name in previews {
+            let (page, status) = host.find(&query(name, 1, 0), 4).unwrap();
+            assert_eq!(status, Status::Ok);
+            assert_eq!(page.found.len(), 1, "{name} without Fog of War");
+        }
+    });
+}
+
 #[test]
 fn standard_gap_abi_building_perimeter_rows_is_own_visible_ring_only() {
     let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&clear_ground_ini(
@@ -8060,6 +8175,7 @@ fn standard_gap_abi_building_perimeter_rows_is_own_visible_ring_only() {
     ), &IniFile::from_str("[GAPILE]\nFoundation=2x2\n[GAPOWR]\nFoundation=2x2\n"))
     .expect("perimeter rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x20_417);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
     let (width, height, mut grid) = {
         let terrain = sim.resolved_terrain().expect("arena terrain");
         (
@@ -8283,6 +8399,7 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
     let rules = crate::rules::ruleset::RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art)
         .expect("preview rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x20_418);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
     let (width, height, mut grid) = {
         let terrain = sim.resolved_terrain().expect("arena terrain");
         (
@@ -8418,8 +8535,8 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
         }
     });
     *sim.path_grid_mut_for_test() = saved_grid;
-    // Cloaked enemy inside an otherwise visible footprint: occupancy is
-    // hidden, so every preview is Unknown and omitted from Eq1/Eq0.
+    // A cloaked enemy on an otherwise clear site blocks it as any unit does:
+    // an answer of its own would tell the bot that the unit is there.
     let cloaked = sim.spawn_object("MTNK", "Americans", 13, 10, 0, &rules)
         .expect("cloaked occupant");
     {
@@ -8432,10 +8549,10 @@ fn standard_gap_abi_clear_wall_placement_previews_are_visible_footprint_safe() {
     sim.resolve_type_handles(&rules);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for prop in [clear_prop, wall_prop, place_prop] {
-            for value in [1, 0] {
+            for (value, expected) in [(1, vec![]), (0, vec![a_cell])] {
                 let (page, status) = host.find(&query(prop, value, rect(a_cell), 0), 16).unwrap();
                 assert_eq!(status, Status::Ok);
-                assert!(refs(page).is_empty());
+                assert_eq!(refs(page), expected);
             }
         }
     });
@@ -9501,6 +9618,7 @@ fn standard_eligible_factory_cells_follow_native_per_product_factories() {
     ))
     .expect("eligible factory rules");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x23_430);
+    sim.session_mut_for_test().game_options_mut_for_test().fog_of_war = true;
     let a = sim.spawn_object("PLANT", "Russians", 6, 6, 0, &rules).expect("plant a");
     let b = sim.spawn_object("PLANT", "Russians", 10, 6, 0, &rules).expect("plant b");
     let c = sim.spawn_object("PLANT", "Russians", 14, 6, 0, &rules).expect("plant c revealed-only");
@@ -9896,7 +10014,7 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
         }
     });
     *sim.path_grid_mut_for_test() = saved_grid;
-    // A cloaked enemy occupant on a visible footprint cell is Unknown (Unsupported).
+    // A cloaked enemy on the footprint keeps the answer a known 0.
     let cloaked = sim.spawn_object("TANK", "Americans", 9, 9, 0, &rules)
         .expect("cloaked enemy occupant");
     {
@@ -9909,10 +10027,10 @@ fn standard_deploy_admits_cell_facts_are_own_visible_maker_only() {
     sim.resolve_type_handles(&rules);
     sim.with_module_host(&rules, ModuleSource::Bot(0), |host| {
         for prop in [admits_prop, site_prop] {
-            for value in [1, 0] {
+            for (value, expected) in [(1, vec![]), (0, vec![mcv_cell])] {
                 let (page, status) = host.find(&query(prop, value, mcv_cell, yard_ref, mcv as i64), 16).unwrap();
                 assert_eq!(status, Status::Ok);
-                assert!(refs(page).is_empty());
+                assert_eq!(refs(page), expected);
             }
         }
     });
@@ -10036,11 +10154,12 @@ fn standard_deploy_admits_native_origin_and_place_anywhere_acl() {
             assert_eq!(status, Status::Ok);
             assert!(refs(page).is_empty());
         }
-        // Disguised enemy occupant in a visible footprint is Unknown (Unsupported).
-        for value in [1, 0] {
+        // A disguised enemy, here the only occupant, blocks as any unit does:
+        // an answer of its own would give the disguise away.
+        for (value, expected) in [(1, vec![]), (0, vec![cell_ref(4, 4)])] {
             let (page, status) = host.find(&query(value, cell_ref(4, 4), yard2_ref, mcv2_disguise as i64), 16).unwrap();
             assert_eq!(status, Status::Ok);
-            assert!(refs(page).is_empty());
+            assert_eq!(refs(page), expected);
         }
         // Origin (0,0) for a 2x2 foundation is native can_place false -> 0.
         let (page, status) = host.find(&query(1, cell_ref(0, 0), yard2_ref, mcv2_zero as i64), 16).unwrap();
@@ -10974,8 +11093,10 @@ fn standard_own_superweapon_and_house_outcome_props_are_own_only() {
     ];
     let house_target = [
         "SuperNukeTarget", "SuperEmpTarget", "SuperPreferredTarget",
-        "SuperPreferredKind", "SuperDefenseCell", "SuperDefenseFrame",
+        "SuperPreferredKind",
     ];
+    // Reserved: a player is not told where a launched superweapon is aimed.
+    let reserved = ["SuperDefenseCell", "SuperDefenseFrame"];
     let outcome_props = [
         "HouseHasWon", "HouseHasLost", "HouseOutcome", "HouseOutcomeTimerLeft",
         "HouseLeftGame", "HouseToDie", "HouseCiviliansEvacuated",
@@ -10991,8 +11112,10 @@ fn standard_own_superweapon_and_house_outcome_props_are_own_only() {
         assert_eq!(host.get(own_house, pid("SuperEmpTarget")).unwrap(), (cell_ref(5, 6), Status::Ok));
         assert_eq!(host.get(own_house, pid("SuperPreferredTarget")).unwrap(), (cell_ref(7, 8), Status::Ok));
         assert_eq!(host.get(own_house, pid("SuperPreferredKind")).unwrap(), (2, Status::Ok));
-        assert_eq!(host.get(own_house, pid("SuperDefenseCell")).unwrap(), (cell_ref(9, 10), Status::Ok));
-        assert_eq!(host.get(own_house, pid("SuperDefenseFrame")).unwrap(), (1234, Status::Ok));
+        for name in reserved {
+            assert!(!host.has_kind(vera20k_wasm_ext::TABLE_PROPERTY, pid(name)), "{name} reserved");
+            assert_eq!(host.get(own_house, pid(name)).unwrap(), (0, Status::Unsupported), "{name} reserved");
+        }
         assert_eq!(host.get(own_house, pid("HouseHasWon")).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(own_house, pid("HouseHasLost")).unwrap(), (0, Status::Ok));
         assert_eq!(host.get(own_house, pid("HouseOutcome")).unwrap(), (0, Status::Ok));

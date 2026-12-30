@@ -1434,6 +1434,12 @@ executed.
 
 ### StandardPlayer observation properties (AP022 W02)
 
+Below, a cell in sight is one that a player in the seat would see objects on. With
+Fog of War on, that is current sight, and a revealed-only cell is HIDDEN. With it off,
+explored ground is in sight too. `CellVisible` (403) always means current sight. Every
+machine of a network game gets the same answers: no read uses the longer sight that a
+machine draws for its own player.
+
 One hundred twenty append-only properties (IDs 318..437) follow `ServiceLinkClear`:
 `ActiveWeapon` (318, live selected weapon index; StandardPlayer own object
 only, seen foreign/disguised objects answer HIDDEN),
@@ -1727,15 +1733,16 @@ visible fields only; SDK `super_actor_observable()` and
 `own_primary_factory_available()`, `own_primary_selectable_available()`,
 `own_primary_same_group_available()`, `super_actor_observable_available()`.
 Safe current-cell facts for F4/W06/W10: `CellVisible` (403, Cell: 1 when
-the seat's own house currently sees the cell in line of sight via
-`FogState::is_cell_visible`, 0 when explored-but-not-currently-visible or
+the seat's own house currently sees the cell in line of sight, by the
+simulation's sight (`FogState::simulation_sight`, never `is_cell_visible`, which
+adds what one machine draws), 0 when explored-but-not-currently-visible or
 unseen; off-map NotFound; no allocated fog Unsupported; never `Revealed` memory,
 another seat's fog or hidden unit state; SDK `Cell::cell_visible()` /
 `standard_player::cell_visible()` / `cell_visible_available()`; cells Find
 clause Eq1 returns currently visible cells; cells Find with an owner selector
-stays Unsupported), and `GroundWalkable` (404, Cell: visible-cell-only ground
-projection mirroring native corridor ground observation — requires current
-cell in sight (fogged/unseen/explored-only HIDDEN), resolved terrain (absent
+stays Unsupported), and `GroundWalkable` (404, Cell: ground projection of a cell
+in sight, mirroring native corridor ground observation — requires the
+cell in sight (else HIDDEN), resolved terrain (absent
 Unsupported), playfield membership and current canonical
 `PathGrid::is_walkable` (native `Observation::is_ground_walkable`); 1/0 for a
 visible in-playfield cell; off-map NotFound; missing ground grid Unsupported;
@@ -1877,17 +1884,18 @@ overlays, tiberium, height and map authority) and cannot be safely
 replicated from `CellVisible`(403) + `GroundWalkable`(404) + `Revealed` +
 buildable rules + own occupancy; a safe subset could only return positive
 when fully verified and Unknown otherwise, never an admission verdict.
-AUTH hidden-side-channel fix: legacy `Placeable`(97) and append-only
-`KnownPlaceable`(416) now share the safe cell-reader predicate. Any target or
-foundation cell that is fogged, unseen or revealed-only for the seat house
-returns HIDDEN before any occupancy read; missing terrain/path-grid/overlay/
-playfield authority, no building placing type, stale occupancy membership or a
-hidden/disguised occupant returns Unsupported (Unknown); on a fully visible
-footprint only GroundWalkable/in-playfield, own or currently visible
-non-disguised allied build-area providers and own/visible non-disguised
-blockers can produce 0/1. Full-world occupancy is never used to distinguish a
-hidden blocker behind fog. `Placeable`(97) is therefore no longer an OWN_CELL
-full-occupancy oracle for fogged cells; `KnownPlaceable`(416) is the explicit
+AUTH hidden-side-channel fix: for a StandardPlayer seat, legacy `Placeable`(97)
+and append-only `KnownPlaceable`(416) share the safe cell-reader predicate. Any
+foundation cell out of the seat house's sight returns HIDDEN before any
+occupancy read; missing terrain/path-grid/overlay/playfield authority or no
+building placing type returns Unsupported (Unknown). On a footprint in sight,
+GroundWalkable/in-playfield, own or visible non-disguised allied build-area
+providers and whatever stands on the site produce 0/1. A cloaked or disguised
+unit blocks like any other, as it does for a player placing the building: an
+answer of its own would give it away. `Placeable`(97) is therefore no longer an
+OWN_CELL full-occupancy oracle for fogged cells of a StandardPlayer seat; maps,
+mods and Compatibility bots keep its whole-map answer, which does not depend on
+sight. `KnownPlaceable`(416) is the explicit
 append-only safe query (Cells `find` with a building TechnoType and
 `seen_by(me)`; SDK prop constant `Prop::KnownPlaceable`,
 `Find::cells().of_type(TypeRef(ty)).seen_by(me).known_placeable()` and
@@ -1901,7 +1909,7 @@ without them answer Unsupported/Unknown; total properties now 438 = 0..437):
 (418, Cell with query building type), `WallSiteAdmits` (419, Cell with query
 placing type), `OccupiableBuildings` (420, Object, own structures) and
 `PlacementAdmits` (421, Cell with query building type). All five use only legal
-own/current facts and never read hidden/disguised occupancy or foreign state.
+own/current facts and never name a hidden or disguised object or read foreign state.
 `BuildingPerimeterRows`: own live, non-limbo, healthy structure viewpoint only
 (no/foreign/non-structure viewpoint Unsupported or HIDDEN); the candidate cell
 must be on-map, currently visible for the seat and in-playfield ground-walkable
@@ -1913,15 +1921,15 @@ grid/playfield authority or unknown type Unsupported, own dead/limbo structure
 `ClearForDeploy`: derives the native deploy origin from the queried unit cell and
 foundation (`w>2 || h>2` shifts NW one cell with wrapping) and applies the same
 safe visible-footprint clear-to-build subset without a build-area requirement:
-all foundation cells currently visible (fogged/revealed-only HIDDEN), terrain/
-path-grid/overlay/playfield authority required (missing Unsupported), visible
-blockers/non-walkable cells 0, hidden/disguised occupant Unsupported, off-map
+all foundation cells in sight (else HIDDEN), terrain/
+path-grid/overlay/playfield authority required (missing Unsupported), blocked/
+non-walkable cells 0, off-map
 origin/NotFound mapped to safe 0. `WallSiteAdmits` and `PlacementAdmits` share
 the same visible-footprint clear-to-build subset; `WallSiteAdmits` does not
 require build area while `PlacementAdmits` additionally requires own/currently
 visible non-disguised allied build-area providers (same safe subset as 416
-KnownPlaceable). Both answer 0 for visible blocker/non-walkable/outside-area cells;
-fogged/revealed-only HIDDEN; missing authority or hidden/disguised occupant
+KnownPlaceable). Both answer 0 for blocked/non-walkable/outside-area cells;
+out of sight HIDDEN; missing authority
 Unsupported. Type must be a Building category (`view.placing`); direct
 get without query type is Unsupported; non-Building types answer 0 and full
 wall-overlay placement stays HOOK. All four cell readers reject a foreign house
@@ -1940,7 +1948,7 @@ SDK: prop constants 417..421, availability `building_perimeter_rows_available`,
 / `.placement_admits()`, `Find::objects().occupiable_buildings()`; direct reader
 `standard_player::occupiable_buildings(object)`. Host tests source (NOT_RUN) in
 `standard_reads_tests.rs` cover visible ring/room, fogged/revealed-only HIDDEN,
-foreign viewpoint/hidden occupant Unknown, old Host Compatibility Unsupported,
+foreign viewpoint Unknown, hidden occupant 0, old Host Compatibility Unsupported,
 missing authority, native 3x3 deploy-origin shift and wrapped off-map 0. Round24
 adds safe cell projections for `deploy_admits_at`/`deploy_site_admits` as 433/434
 (own live DeploysInto maker + matching yard type; visible-footprint safe subset,
@@ -2066,23 +2074,22 @@ or non-deployable/mismatched maker/yard answer Unsupported (invalid type
 NotFound). Native low-level `deploy_site_admits_at` accepts an arbitrary yard
 argument; this safe fact deliberately restricts to the actual `DeploysInto`
 type. `DeployAdmitsAt`: queried cell is the prospective unit cell, must be
-on-map/currently visible (fogged/revealed-only HIDDEN; off-map NotFound); the
+on-map and in sight (else HIDDEN; off-map NotFound); the
 native deploy origin (`w>2 || h>2` shifts NW one cell with wrapping; 2x2 keeps
 the unit cell) is used; `origin==(0,0)` (non-PlaceAnywhere) answers 0; terrain/
 path-grid/overlay-grid/playfield/fog authority missing answers Unsupported;
-every foundation cell must be currently visible (off-map foundation answers 0)
+every foundation cell must be in sight (off-map foundation answers 0)
 and in-playfield (else 0); after visibility/authority the PlaceAnywhere early
 native admission answers 1 without reading occupancy (hidden footprint still
-HIDDEN; off-map footprint conservative 0); occupancy Ground members in
-foundation cells: maker skipped as lifted, any
-other occupant that is not own or currently visible non-disguised answers
-Unsupported (hidden/disguised occupant never read as a blocker), known visible
-blockers proceed; then native `is_clear_to_build` runs per foundation cell with
+HIDDEN; off-map footprint conservative 0); the maker is lifted and whatever
+else stands in the foundation cells blocks, seen or not (a cloaked or disguised
+unit must not answer differently); native `is_clear_to_build` runs per
+foundation cell with
 registry None, house None, canonical cells, yard type and
 `LiftedUnit::of(maker)`, aggregating ToTile admitted / otherwise !refused
 exactly like `can_place_building_at`. No build-area requirement. Result 1/0 for
-own live matching maker; visible blockers/non-buildable cells 0; missing
-authority/hidden occupant/non-deployable/mismatched maker/yard Unsupported.
+own live matching maker; blocked/non-buildable cells 0; missing
+authority/non-deployable/mismatched maker/yard Unsupported.
 `DeploySiteAdmits`: cell-membership projection of native `deploy_site_admits`
 (which has no cell argument): after the same terms/candidate visibility checks,
 answers 1 only at the own maker's current cell when that site admits, and 0 for
@@ -2098,7 +2105,7 @@ get type/viewpoint parameters; use those Find queries. Host test source
 clean 3x3 YARD admission 1, DeploySiteAdmits membership 0 at another visible
 cell, fogged candidate HIDDEN, non-deployable own TANK / non-building yard /
 foreign viewpoint Unsupported, visible enemy blocker 0, path-grid missing
-Unsupported, cloaked hidden occupant Unsupported and Compatibility missing
+Unsupported, cloaked hidden occupant 0 and Compatibility missing
 attributes. Residual HOOK: `deploy_clearable_blockers` list/multi-unit lift,
 full world occupancy behind fog, hidden/disguised occupant resolution, arbitrary
 yard-type native low-level query, and full MCV deploy/self-deploy command

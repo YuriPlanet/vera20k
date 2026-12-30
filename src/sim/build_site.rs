@@ -276,8 +276,8 @@ pub fn can_place_building_at(
 }
 
 /// Native read-only building footprint admission for a canonical terrain
-/// grid. Callers must first enforce their viewer's visibility/occupancy
-/// knowledge gate; this function does not grant any visibility.
+/// grid. Callers must first check that their viewer has the footprint in
+/// sight; this function does not grant any visibility.
 /// Unlike the internal placement check this does not accept lifted objects
 /// or a noncanonical cell lookup. The ToTile any/all rule remains native.
 #[allow(clippy::too_many_arguments)]

@@ -1976,13 +1976,12 @@ const READABLE: &[&str] = &[
     "Passable.Float",
     "Passable.Amphibious",
     "Passable.FloatBeach",
-    // Provisional Fast Track 470..488 (candidate; upstream may renumber).
+    // Provisional Fast Track 470..488 (candidate; upstream may renumber),
+    // without the reserved 474 and 475.
     "SuperNukeTarget",
     "SuperEmpTarget",
     "SuperPreferredTarget",
     "SuperPreferredKind",
-    "SuperDefenseCell",
-    "SuperDefenseFrame",
     "SuperSuspended",
     "SuperChargeDrainState",
     "SuperOneTime",
