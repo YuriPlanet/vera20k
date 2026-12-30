@@ -209,17 +209,32 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
-/// A capture with a recurring payment can support nearby construction.
+/// Non-cash benefits that remain active while the site is ours.
+pub fn support_benefit(ty: &ObjectType, rules: &RuleSet) -> bool {
+    use crate::rules::superweapon_type::SuperWeaponKind;
+    ty.infantry_gain_self_heal > 0
+        || ty.units_gain_self_heal > 0
+        || ty.hospital
+        || ty.unit_repair
+        || ty.super_weapon.iter()
+            .chain(&ty.super_weapon2)
+            .chain(ty.additional_super_weapons())
+            .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
+                matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
+            }))
+}
+
+/// A capture with a continuing benefit can support nearby construction.
 /// Use the same site and distance checks for the yard and the army.
-pub fn income_site(ty: &ObjectType) -> bool {
+pub fn income_site(ty: &ObjectType, rules: &RuleSet) -> bool {
     ty.category == crate::rules::object_type::ObjectCategory::Building
         && ty.needs_engineer
         && ty.base_normal
         && !ty.wall
         && !ty.gate
         && !ty.naval
-        && ty.produce_cash_amount > 0
-        && ty.produce_cash_delay > 0
+        && ((ty.produce_cash_amount > 0 && ty.produce_cash_delay > 0)
+            || (ty.capturable && support_benefit(ty, rules)))
 }
 
 pub struct IncomePosts {
@@ -260,7 +275,7 @@ impl IncomePosts {
                     crate::rules::object_type::ObjectCategory::Building,
                     rules,
                 )?;
-                income_site(ty).then_some((e.position.rx(), e.position.ry()))
+                income_site(ty, rules).then_some((e.position.rx(), e.position.ry()))
             })
             .collect();
         if sites.is_empty() {

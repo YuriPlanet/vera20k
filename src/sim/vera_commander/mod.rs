@@ -2278,8 +2278,6 @@ fn think_with_cache(
             || !econ_ready
             || factories.barracks < 1
             || factories.war_factories < 1
-            || money < 4000
-            || own_army_value < 4000
             || situation.income_inactive
             || situation.incoming_siege
             || situation.save_for_mcv
@@ -2302,6 +2300,7 @@ fn think_with_cache(
             state,
             factories.barracks,
             money,
+            i64::from(own_army_value),
         )
     };
     let gap_generator = || {
