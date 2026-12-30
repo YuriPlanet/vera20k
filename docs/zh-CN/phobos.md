@@ -116,6 +116,7 @@ lang: zh-CN
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
 - [任务结束移动判定](phobos-ready-to-next-mission-moving-check.md)（`ReadyToNextMission.MovingCheck` 允许移动中的单位接下一个任务）
+- [停止命令](phobos-stop-order.md)（停止会结束攻击移动、区域警戒和部署武器的发射，飞机与 Jumpjet 不再迟疑）
 - [建筑连发、路径点与克隆电力](phobos-building-firing-waypoints.md)（`IsAnimDelayedBurst`、`BuildingWaypoints` 与 `Cloning.Powered`）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）

@@ -1549,13 +1549,23 @@ impl RuleSet {
     /// Whether Stop leaves an aircraft its pad: an aircraft on Sleep, Guard
     /// or Enter whose dock is its first radio contact keeps that contact. One
     /// still coming down onto the pad on Enter loses it anyway, as the stop
-    /// move sends the pad `OVER_OUT`, and asks again and lands as natively.
+    /// move sends the pad `OVER_OUT`, and asks again and lands as natively;
+    /// under [`Self::phobos_stop`] a spent one keeps it.
     /// Active when Phobos plays, or under [`Self::fixes_original_bugs`].
     /// Natively Stop breaks every radio contact, so a landed aircraft loses
     /// its pad while staying on it and another aircraft can land on top of it.
     #[inline]
     pub fn stop_keeps_aircraft_pad(&self) -> bool {
         self.phobos || self.fixes_original_bugs()
+    }
+
+    /// Whether Stop ends an attack-move and a guarded post, sends an
+    /// aircraft home at once and halts a Jumpjet ahead of itself, as Phobos
+    /// has it (hook `0x4C75DA`). Its pad fix is
+    /// [`Self::stop_keeps_aircraft_pad`].
+    #[inline]
+    pub fn phobos_stop(&self) -> bool {
+        self.phobos
     }
 
     /// Whether a built Psychic Sensor stamps its detection circles and its

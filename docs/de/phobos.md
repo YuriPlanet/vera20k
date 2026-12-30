@@ -122,6 +122,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [DestroyAnim-Auswahl](phobos-destroy-anim-random.md) (`DestroyAnim.Random` wählt die Todesanimation eines zerstörten Fahrzeugs nach Richtung oder mit einem Scenario-Zug)
 - [Reparaturschrittkosten](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` teilt die Kosten eines Reparaturschritts auf die gebrochene `Strength / RepairStep`-Zahl)
 - [Prüfung vor der nächsten Mission](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lässt eine bewegte Einheit ihre nächste Mission annehmen)
+- [Stopp-Befehl](phobos-stop-order.md) (Stopp beendet Angriffsbewegung, Gebietswache und das Feuer einer Entfaltungswaffe; Flugzeuge und Jumpjets zögern nicht mehr)
 - [Gebäude-Salven, Wegpunkte und Klonstrom](phobos-building-firing-waypoints.md) (`IsAnimDelayedBurst`, `BuildingWaypoints` und `Cloning.Powered`)
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md) (Gebäude in die Warteschlange stellen und nach der Platzierung mit dem nächsten beginnen)
