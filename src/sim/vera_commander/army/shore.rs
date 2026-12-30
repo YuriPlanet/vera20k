@@ -198,6 +198,13 @@ fn an_engineer_ifv_services_a_carrier_without_a_yard() {
     assert_eq!(held, BTreeSet::from([80, medic]));
     assert!(finish.groups().is_empty());
     assert!(state.repair_queue.is_empty());
+    sim.entities_mut_for_test().attack_target_mut_for_test(medic).unwrap().set_for_test(None);
+    state.orders.insert(medic, LastOrder { kind: ATTACK, target: 80, frame: 105 });
+    view.frame = 135;
+    let mut resume = Orders::new(view.owner, 135, 135);
+    let held = super::recovery::pull_back(&sim, rules, &view, &profiles, &mut state, &mut resume);
+    assert_eq!(held, BTreeSet::from([80, medic]));
+    assert!(!resume.groups().is_empty());
     view.own.iter_mut().find(|u| u.id == 80).unwrap().hp = 800;
     let mut done = Orders::new(view.owner, 120, 120);
     assert!(
@@ -233,6 +240,15 @@ fn a_free_shore_pair_precedes_a_reachable_paid_yard_and_scales_with_damage() {
         assert_eq!(provider,expected);
         if expected==dock {v.own.push(mechanic.clone());}
     }
+    let mut stale=ArmyState::default();
+    stale.naval_target=Some(555);
+    stale.orders.insert(80, LastOrder {kind:ENTER, target:dock, frame:1});
+    v.frame=1800;
+    v.own.sort_by_key(|u|u.id);
+    let mut retry=Orders::new(v.owner,1800,1800);
+    super::recovery::pull_back(&sim,rules,&v,&profiles,&mut stale,&mut retry);
+    assert_eq!(stale.repair_queue.get(&80).map(|q|q.0),Some(81));
+    v.own.sort_by_key(|u|if u.id==80 {0} else if u.id==dock {1} else {2});
     let tuning=BrainTuning{next_gen:true,fill_carriers:true,..Default::default()};
     for id in 82..86 {v.own.push(Own{id,..ship.clone()});}
     assert_eq!(repair_need(&v,&profiles,&tuning,&ArmyState::default()).unwrap().more,2);

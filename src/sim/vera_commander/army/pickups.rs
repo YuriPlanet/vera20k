@@ -64,6 +64,13 @@ fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
     home.is_some_and(|r| reaches(sim, r, cell, 0))
 }
 
+// Unladen amphibious vehicles can reach island and water crates on
+// their own. The destination still has to admit their actual speed type.
+fn amphibious_runner(p: &Profile) -> bool {
+    p.kind == Kind::Vehicle && p.speed > 0 && !p.flies && !p.repairs()
+        && super::super::production::crosses_water(p)
+}
+
 pub(crate) fn wants_boat(
     sim: &Simulation,
     rules: &RuleSet,
@@ -76,15 +83,12 @@ pub(crate) fn wants_boat(
         return false;
     }
     let available = |u: &Own| {
-        u.kind == Kind::Transport
-            && !u.in_team
+        !u.in_team && !u.docked && !state.wave.contains(&u.id)
+            && !state.repair_queue.contains_key(&u.id)
             && profiles.get(u.type_id).is_some_and(|p| {
-                matches!(
-                    p.zone,
-                    MovementZone::Amphibious
-                        | MovementZone::AmphibiousCrusher
-                        | MovementZone::AmphibiousDestroyer
-                )
+                (u.kind == Kind::Transport && super::super::production::crosses_water(p))
+                    || (amphibious_runner(p) && u.hp > p.hp / 2
+                        && matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard)))
             })
     };
     cells.into_iter().any(|cell| {
@@ -239,13 +243,17 @@ pub(super) fn dispatch_collectors<'a>(
             if (post || miner) && d>16 {
                 continue;
             }
-            let dedicated = p.teleport_move || p.gunner || p.parasite
+            let dedicated = amphibious_runner(p) || p.teleport_move || p.gunner || p.parasite
                 || (u.kind==Kind::Infantry && p.detect_disguise && p.hits_ground)
                 || u.kind==Kind::Transport;
+            if state.mode==Mode::Retreat && (d>4 || !matches!(u.mission,
+                Some(MissionType::Guard|MissionType::AreaGuard|MissionType::Stop))) {continue;}
             if local_only && !nearby && !continuing && !dedicated {
                 continue;
             }
-            let routine = state
+            let routine = (d <= 2 && !state.orders.get(&u.id).is_some_and(|o|
+                matches!(o.kind, ENTER | WITHDRAW | ATTACK | INTERCEPT)))
+                || state
                 .orders
                 .get(&u.id)
                 .is_none_or(|last| last.kind == ATTACK_MOVE || (last.kind==MOVE && d<=16));
@@ -274,7 +282,9 @@ pub(super) fn dispatch_collectors<'a>(
             if !nearby && !water && home && u.kind == Kind::Transport {
                 continue;
             }
-            let preferred = if water && view.frame >= 5400 {
+            let preferred = if amphibious_runner(p) {
+                true
+            } else if water && view.frame >= 5400 {
                 u.kind == Kind::Naval
             } else if water || !home {
                 u.kind == Kind::Transport
@@ -316,18 +326,30 @@ pub(super) fn dispatch_collectors<'a>(
         {
             continue;
         }
-        if view.contacts().any(|e| {
+        let Some(own)=profiles.get(u.type_id) else {continue;};
+        let margin=if local_distance<=4 {1} else {3};
+        let safe=|a,b| !view.contacts().any(|e| {
             profiles.get(e.type_id).is_some_and(|p| {
-                let radius = p.ground_range.clamp(0, 100) + 4;
-                profiles.get(u.type_id).is_some_and(|own| p.rate_vs(own) > 0)
-                    && (if profiles.get(u.type_id).is_some_and(|q| q.teleport_move) {
-                    distance_sq(e.cell, cell).min(distance_sq(e.cell, u.cell))
-                } else { distance_to_way_sq(e.cell, u.cell, cell) }) <= radius * radius
+                let radius=p.ground_range.clamp(0,100)+margin;
+                p.rate_vs(own)>0 && (if own.teleport_move {
+                    distance_sq(e.cell,b).min(distance_sq(e.cell,a))
+                } else {distance_to_way_sq(e.cell,a,b)}) <= radius*radius
             })
-        }) {
-            *refused.entry(cell).or_default() += 1;
-            continue;
-        }
+        });
+        let waypoint=if safe(u.cell,cell) {None} else {
+            let far=local_distance==i32::MAX && !own.teleport_move
+                && (u.kind==Kind::Transport || amphibious_runner(own));
+            let via=if far && safe(cell,cell) && safe(u.cell,u.cell) {
+                flank(u.cell,cell,|at| can_step(sim,profiles,u.type_id,at)
+                    && reach_of(sim,profiles,u).is_some_and(|r| reaches(sim,r,at,0))
+                    && !orders.blocks_ground_cell(at,false) && safe(u.cell,at) && safe(at,cell))
+            } else {None};
+            if via.is_none() {
+                *refused.entry(cell).or_default() += 1;
+                continue;
+            }
+            via
+        };
         if u.kind == Kind::Harvester && u.mission == Some(MissionType::Harvest) {
             // A resumed Harvest means the previous detour was interrupted.
             state.orders.remove(&u.id);
@@ -339,7 +361,7 @@ pub(super) fn dispatch_collectors<'a>(
         let underway = u.mission == Some(MissionType::Move) && state.orders.get(&u.id)
             .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell))
             && sim.entities().get(u.id).is_some_and(|e| e.navigation.nav_com().is_some());
-        if !(adjacent && underway) {
+        if !(underway && (adjacent || waypoint.is_some())) {
             let retry = state.orders.get(&u.id)
                 .is_some_and(|o| o.kind == MOVE && o.target == cell_key(cell));
             // Teleporters visit only their destination, never intermediate cells.
@@ -357,7 +379,7 @@ pub(super) fn dispatch_collectors<'a>(
             } else {
                 None
             };
-            let dest = exit.unwrap_or(cell);
+            let dest = exit.or(waypoint).unwrap_or(cell);
             orders.move_to_exact(state, u, dest);
             if let Some(o) = state.orders.get_mut(&u.id)
                 && o.kind == MOVE && o.target == cell_key(dest)
@@ -420,4 +442,101 @@ fn adjacent_crate_crossing_respects_map_edges_and_blocked_exits() {
     assert_eq!(crossing((10,9),(10,10), |c| c != (10,11)), Some((9,11)));
     assert_eq!(crossing((10,9),(10,10), |c| c.1 <= 10), Some((9,10)));
     assert_eq!(crossing((9,9),(10,10), |c| c.0 + c.1 <= 20), Some((9,11)));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_collector_needs_its_own_water_crossing_capability() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
+        return;
+    };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 64);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        64,
+        (24..40).flat_map(|x| (0..64).map(move |y| (x, y))),
+    );
+    let ps = Profiles::new(sim.interner(), rules);
+    let get = |s: &str| ps.get(sim.interner().get(s).unwrap()).unwrap();
+    assert!(amphibious_runner(get("ROBO")));
+    use super::tests::{engineer_at, huts_view};
+    let unit = Own {
+        kind: Kind::Vehicle,
+        type_id: sim.interner().get("ROBO").unwrap(),
+        hp: 180,
+        mission: Some(MissionType::Guard),
+        ..engineer_at(555, (22, 30))
+    };
+    let mut view = huts_view(100, vec![unit.clone()], vec![]);
+    view.base_center = (18, 30);
+    for at in [(32, 30), (44, 30)] {
+        let mut orders = Orders::new(view.owner, 100, 100);
+        let sent = dispatch_collectors(
+            &sim,
+            &view,
+            &ps,
+            &mut ArmyState::default(),
+            &mut orders,
+            [&unit].into_iter(),
+            &[at],
+            true,
+        );
+        assert_eq!(sent, [555], "missing crossing to {at:?}");
+    }
+    let mut other = get("MTNK").clone();
+    assert!(!amphibious_runner(&other));
+    other.zone = get("ROBO").zone;
+    assert!(amphibious_runner(&other));
+    other.speed = 0;
+    assert!(!amphibious_runner(&other));
+}
+
+// Move around a guarded approach to an otherwise open crate. Check
+// both legs and require progress so a detour cannot circle the same gun.
+fn flank(from: Cell, goal: Cell, valid: impl Fn(Cell) -> bool) -> Option<Cell> {
+    let dx = i32::from(goal.0) - i32::from(from.0);
+    let dy = i32::from(goal.1) - i32::from(from.1);
+    let span = dx.abs().max(dy.abs());
+    if span < 8 {
+        return None;
+    }
+    let mut best = None;
+    for step in [1, 2, 3] {
+        for offset in [6, -6, 12, -12, 20, -20] {
+            let x = i32::from(from.0) + step * dx / 4 + dy * offset / span;
+            let y = i32::from(from.1) + step * dy / 4 - dx * offset / span;
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                continue;
+            };
+            let at = (x, y);
+            let remaining = distance_sq(at, goal);
+            if remaining >= distance_sq(from, goal) {
+                continue;
+            }
+            let key = (isqrt(distance_sq(from, at)) + isqrt(remaining), at);
+            if best.is_none_or(|old| key < old) && valid(at) {
+                best = Some(key);
+            }
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn collectors_detour_around_fire_but_never_into_a_guarded_crate() {
+    let a = (20, 20);
+    let b = (50, 20);
+    let pick = |gun| {
+        flank(a, b, |via| {
+            distance_to_way_sq(gun, a, via) > 64 && distance_to_way_sq(gun, via, b) > 64
+        })
+    };
+    assert!(pick((35, 20)).is_some());
+    assert!(pick(b).is_none());
+    assert!(flank(a, (21, 20), |_| true).is_none());
 }
