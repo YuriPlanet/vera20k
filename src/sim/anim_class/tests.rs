@@ -37,6 +37,8 @@ mod owner_attachment;
 mod phobos_crater_sound;
 #[path = "phobos_fire_tests.rs"]
 mod phobos_fire;
+#[path = "unplaced_tests.rs"]
+mod unplaced;
 
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`

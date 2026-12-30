@@ -11,7 +11,7 @@ use super::{
 };
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
-use crate::rules::art_data::AnimTypeRuntimeConfig;
+use crate::rules::art_data::{AnimLayer, AnimTypeRuntimeConfig};
 use crate::rules::overlay_types::TiberiumImageError;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::AnimFollowUp;
@@ -1889,6 +1889,17 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
             z: start.z,
         };
     }
+    // `0x005F4EC0` returns at once for the zero coordinate, before it sets the
+    // location or enters Display and Logic. The constructor's own height
+    // (`0x00422259..0x00422281`) stays. Only a meteor starts elsewhere. An
+    // animation given an owner here is left to the attach that follows.
+    let unplaced = rules.leaves_anims_at_zero_unplaced()
+        && !config.is_meteor
+        && descriptor.owner.is_none()
+        && (world_coord.x, world_coord.y, world_coord.z) == (0, 0, 0);
+    if unplaced && matches!(config.layer, AnimLayer::Other(3) | AnimLayer::Top) {
+        registered.world_coord.z = rules.general.flight_level;
+    }
     let initial_world_coord = registered.world_coord;
     // Native registry insertion precedes Reveal, and Reveal precedes the
     // delay-zero constructor-time Start call. A producer's attach then
@@ -1911,18 +1922,20 @@ pub(crate) fn spawn_anim_at_world_with_constructor_houses(
         )
         .is_some()
     });
-    reveal_anim(
-        substrate,
-        &*interner,
-        terrain_objects,
-        lifecycle_test_events,
-        projectiles,
-        resolved_terrain.as_ref(),
-        alpha_shapes,
-        stable_id,
-        rules,
-        !attaches || start_reaches_display,
-    );
+    if !unplaced {
+        reveal_anim(
+            substrate,
+            &*interner,
+            terrain_objects,
+            lifecycle_test_events,
+            projectiles,
+            resolved_terrain.as_ref(),
+            alpha_shapes,
+            stable_id,
+            rules,
+            !attaches || start_reaches_display,
+        );
+    }
     //42264D..4226BF reveals DropZone before the constructor-time Start;
     // the world reveals it after the turn ([`AnimFollowUp`]).
     if interner.is_drop_zone_anim(config_handle, rules) {

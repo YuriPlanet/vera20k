@@ -418,6 +418,14 @@ impl RuleSet {
         self.recording.is_some()
     }
 
+    /// Whether an animation built at the zero coordinate, such as the explosion
+    /// of a unit that dies inside its factory, stays off the map and out of the
+    /// turn order for good, as in the original (`0x005F4EEF`). VERA plays it in
+    /// the corner of the map, where nobody sees it, and it ends.
+    pub fn leaves_anims_at_zero_unplaced(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Whether a harvester called away while it unloads leaves the refinery's
     /// unload animation running, once it has broken contact with the refinery.
     /// The original ends the animation of the building west of the harvester

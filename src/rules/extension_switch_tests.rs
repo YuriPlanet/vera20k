@@ -945,6 +945,35 @@ fn only_a_match_without_a_recording_hurts_low_flyers_once() {
     }
 }
 
+/// Rules of recordings that both clients have, and which extension each needs.
+#[test]
+fn both_clients_recordings_have_these_rules() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    type Rule = fn(&RuleSet) -> bool;
+    let of_the_original: &[Rule] = &[RuleSet::leaves_anims_at_zero_unplaced];
+    let of_ares: &[Rule] = &[];
+    let of_phobos: &[Rule] = &[];
+    for (ares, phobos) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut rules = rules_with_phobos("", PhobosSetting::Off);
+        rules.set_ares_for_test(ares);
+        rules.set_phobos_for_test(phobos);
+        for client in [None, Some(CncnetClient::V9_5_3), Some(CncnetClient::V9_5_4)] {
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            for (list, needs) in [
+                (of_the_original, true),
+                (of_ares, ares),
+                (of_phobos, phobos),
+            ] {
+                for (index, rule) in list.iter().enumerate() {
+                    let expected = client.is_some() && needs;
+                    assert_eq!(rule(&rules), expected, "{index} {client:?} {ares} {phobos}");
+                }
+            }
+        }
+    }
+}
+
 /// Of the wall rules only the 9.5.4 client's are in a recording: its Phobos
 /// has neither `AdjacentWallDamage=` nor the wall hooks.
 #[test]
