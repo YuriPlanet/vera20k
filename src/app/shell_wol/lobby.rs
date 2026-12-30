@@ -1578,8 +1578,8 @@ fn room_not_returned(
 /// VERA: the lobby gave back the room this player stayed in, owner first.
 /// Its owner opens the host's setup again from the settings it started
 /// with (Dropships too, if they hosted the match with it), or on the
-/// campaign's next stage after BC6's Continue; the others enter it as after
-/// a join.
+/// campaign's next stage after BC6's Continue, or on the campaign mission the
+/// players voted for or could not start; the others enter it as after a join.
 fn room_reopened(
     owners: &mut WolShellOwners<'_>,
     rt: &mut WolRuntime<'_>,
@@ -1626,7 +1626,7 @@ fn room_reopened(
         return;
     };
     let route = owners.chrome.shell_route();
-    if let Err(error) = setup::campaign_room::resume_after_wol_result(
+    if let Err(error) = setup::campaign_room::resume_in_wol_room(
         rt.config.game_config(),
         rt.renderer,
         rt.shell_art,

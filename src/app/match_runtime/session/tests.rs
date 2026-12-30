@@ -525,7 +525,10 @@ fn a_room_back_after_a_match_keeps_its_hosts_dropships() {
             session.prepare_network_timing(2, || 0).unwrap();
             session.freeze_network_start(73, None).unwrap();
             session.set_network_room_return(match context {
-                LanLobby => NetworkRoomReturn::LanHost { dropships },
+                LanLobby => NetworkRoomReturn::LanHost {
+                    dropships,
+                    campaign: None,
+                },
                 Wol => NetworkRoomReturn::Wol {
                     dropships,
                     cooperative: None,
