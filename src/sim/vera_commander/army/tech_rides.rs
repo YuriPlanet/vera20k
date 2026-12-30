@@ -25,6 +25,21 @@ fn safe(view: &View, cell: Cell) -> bool {
     })
 }
 
+// Check the landing and the walk to the door separately. Passing
+// outside an escort's real arc should not recall a loaded carrier.
+fn approach_open(view: &View, profiles: &Profiles, drop: Cell, door: Cell, flies: bool) -> bool {
+    !view.contacts().any(|e| {
+        let Some(p) = profiles.get(e.type_id) else { return false };
+        let within = |distance: i32, range: i32| {
+            range > 0 && distance <= (range.min(64) + 1).pow(2)
+        };
+        (flies && p.hits_air() && within(distance_sq(e.cell, drop), p.air_range))
+            || (p.hits_land && p.hits_ground()
+                && within(distance_to_way_sq(e.cell, drop, door), p.ground_range))
+            || (!e.cargo.is_empty() && distance_to_way_sq(e.cell, drop, door) <= 49)
+    })
+}
+
 fn priority(sim: &Simulation, rules: &RuleSet, owner: InternedId, id: u64) -> Option<u8> {
     let site = sim.interner().object_type_in_category(
         sim.entities().get(id)?.type_ref(),
@@ -272,7 +287,7 @@ fn landing_near(
                 .own
                 .iter()
                 .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
-            && safe(view, c)
+            && approach_open(view, profiles, c, goal, flying)
     };
     preferred
         .into_iter()
@@ -370,7 +385,7 @@ pub(super) fn return_passenger(
             (goal, side),
             previous.or_else(|| local.then_some(car.cell)),
             waiting.map(|_| car.cell),
-            |c| orders.blocks_ground_cell(c,false),
+            |c| !safe(view, c) || orders.blocks_ground_cell(c,false),
         )
     });
     // The base center often lies inside the construction yard. A cancelled
@@ -503,7 +518,7 @@ fn plan(
             let rank = priority(sim, rules, view.owner, id);
             if (walk && dist < 35 * 35)
                 || (!walk && rank.is_none())
-                || !safe(view, c)
+                || !approach_open(view, profiles, c, c, false)
                 || hut_given_up(state, id, view.frame)
                 || state.hut_trips.values().any(|t| t.hut == id)
                 || local_engineer(sim, view, state, id, c)
@@ -612,9 +627,21 @@ pub(super) fn manage_tech_ride(
         .iter()
         .find(|t| t.0 == ride.target)
         .map(|t| t.1)
-        .filter(|&c| !ride.returning && age < 1800 && safe(view, c));
+        .filter(|&c| !ride.returning && age < 1800 && approach_open(view, profiles, c, c, false));
     if loaded {
-        let dest = goal.and_then(|c| landing(sim, view, profiles, car, c));
+        let dest = goal.and_then(|c| {
+            if car.mission == Some(MissionType::Unload)
+                && distance_sq(car.cell, c) <= 10 * 10
+                && reach_at(sim, MovementZone::Infantry, car.cell)
+                    .is_some_and(|r| site_reach(sim, r.zone(), c) == Some(r))
+                && approach_open(view, profiles, car.cell, c,
+                    profiles.get(car.type_id).is_some_and(|p| p.flies))
+            {
+                Some(car.cell)
+            } else {
+                landing(sim, view, profiles, car, c)
+            }
+        });
         // A contested door or landing cell can disappear for a few
         // observations. Keep the passenger aboard at a safe pickup point
         // instead of immediately unloading and boarding the same pair.

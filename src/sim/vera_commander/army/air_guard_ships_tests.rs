@@ -16,6 +16,11 @@ use crate::sim::vera_commander::view::Remembered;
 /// A power plant; an Aegis-like cruiser that hits only aircraft and a
 /// destroyer-like ship that hits only the ground; a Kirov-like bomber.
 const RULES: &str = "\
+[Water]
+Float=100%
+Amphibious=100%
+Foot=0%
+Track=0%
 [OverlayTypes]
 0=PRIZE
 1=EMPTY
@@ -869,4 +874,28 @@ fn a_stopped_infantry_collector_aims_at_the_live_crate() {
     assert!(matches!(sent.as_slice(), [Command::Move {
         entity_id: 92, target_rx: 20, target_ry: 30
     }]), "{sent:?}");
+}
+
+#[test]
+fn the_last_step_needs_a_valid_speed_row_even_in_a_connected_zone() {
+    let mut a = arena();
+    let walk = a.own(90, "FORMER", Kind::Infantry, (21, 30));
+    let ferry = a.own(91, "FERRY", Kind::Transport, (22, 30));
+    let view = a.view();
+    let mut orders = Orders::new(view.owner, 100, 100);
+    // Keep the same connected zone and remove only the walker's
+    // ability to enter the destination terrain.
+    let run = |a: &Arena, orders: &mut Orders<'_>| {
+        super::super::pickups::dispatch_collectors(
+            &a.sim, &view, &a.profiles, &mut ArmyState::default(), orders,
+            [&walk, &ferry].into_iter(), &[(20,30)], true,
+        )
+    };
+    assert_eq!(run(&a, &mut orders), vec![90]);
+    let mut ground = a.sim.resolved_terrain().unwrap().clone();
+    let water = ground.cell(40,30).unwrap().speed_costs;
+    ground.cell_mut_for_test(20,30).unwrap().speed_costs = water;
+    a.sim.install_resolved_terrain_for_new_map(ground);
+    let mut orders = Orders::new(view.owner, 130, 130);
+    assert_eq!(run(&a, &mut orders), vec![91]);
 }

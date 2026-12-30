@@ -357,3 +357,24 @@ fn a_cancelled_pickup_can_unload_before_driving_to_the_yard_center() {
     assert_eq!(ride(&sim, &rules, &profiles, &view, &mut state),
         [Command::UnloadPassengers {transport_id:van}]);
 }
+
+#[test]
+fn an_unarmed_passing_carrier_does_not_cover_the_door() {
+    let (sim, rules, owner, _) = channel();
+    let ps = Profiles::new(sim.interner(), &rules);
+    let mut view = View::read(&sim, &rules, &ps, owner, false, false).unwrap();
+    view.seen.push(Seen {
+        id: 999,
+        owner: sim.interner().get("Americans").unwrap(),
+        type_id: sim.interner().get("VAN").unwrap(),
+        kind: Kind::Vehicle,
+        cell: (18, 14),
+        hp: 100,
+        on_bridge: false,
+        cargo: vec![],
+        invulnerable: false,
+    });
+    assert!(approach_open(&view, &ps, (20,14), (15,14), true));
+    view.seen.last_mut().unwrap().cargo.push(sim.interner().get("WORKER").unwrap());
+    assert!(!approach_open(&view, &ps, (20,14), (15,14), true));
+}

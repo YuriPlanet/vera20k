@@ -151,16 +151,35 @@ impl Crossing<'_> {
         })
     }
 
+    // A covered beach does not close the entire island. Only change
+    // the last leg, retaining both cargo reachability and a clear run in.
+    fn alternate_ramp(&self, ship: &Own, goal: (u16, u16), orders: &Orders<'_>) -> Option<(u16, u16)> {
+        let bank = reach_at(self.sim, MovementZone::Normal, goal)?;
+        let foot = reach_at(self.sim, MovementZone::Infantry, goal)?;
+        let hull = reach_of(self.sim, self.profiles, ship)?;
+        ramp_near(goal, |at| {
+            at != goal && reaches(self.sim, bank, at, 0) && reaches(self.sim, foot, at, 0)
+                && reaches(self.sim, hull, at, 0) && !orders.blocks_ground_cell(at, false)
+                && distance_sq(ship.cell, at) <= 12 * 12 && self.clear_leg(ship, at)
+        })
+    }
+
     fn clear_leg(&self, ship: &Own, to: (u16, u16)) -> bool {
         let from = ship.cell;
         let Some(hull) = self.profiles.get(ship.type_id) else { return false };
+        // When a gun moves onto the current position, the route
+        // necessarily starts inside its range. Permit a direct exit.
+        let crosses = |at, r| {
+            let closest = distance_to_way_sq(at, from, to);
+            closest <= r && (distance_sq(at, to) <= r || closest < distance_sq(at, from))
+        };
         !self.exposed(to)
             && !self.bases.iter().any(|&at| distance_to_way_sq(at, from, to) <= 25)
-            && !self.grouped.iter().any(|&(at, r)| distance_to_way_sq(at, from, to) <= r)
+            && !self.grouped.iter().any(|&(at, r)| crosses(at, r))
             && !self.dangers.threats.iter().any(|e| {
                 e.rate_vs(self.profiles, hull) > 0 && self.profiles.get(e.type_id).is_some_and(|p| {
                     let reach = if e.cargo.is_empty() { p.ground_range } else { p.ground_range.max(7) };
-                    reach > 0 && distance_to_way_sq(e.cell, from, to) <= (reach.min(64) + 3).pow(2)
+                    reach > 0 && crosses(e.cell, (reach.min(64) + 3).pow(2))
                 })
             })
     }
@@ -907,6 +926,12 @@ fn sail(
         let Some(transport) = own(trip.transport) else {
             continue;
         };
+        let landing = match (landing, safety) {
+            (Some(goal), Some(s)) if trip.leg == Leg::Crossing && transport.passengers > 0
+                && distance_sq(transport.cell, goal) <= 12 * 12 && s.exposed(goal) =>
+                s.alternate_ramp(transport, goal, orders).or(Some(goal)),
+            _ => landing,
+        };
         // A short pathfinding detour may cross the approach boundary
         // while the hull has no Move mission. Keep the active shore leg.
         // A chosen ramp stays the destination however far the drive to it
@@ -966,26 +991,37 @@ fn sail(
                 .unwrap_or(rally)
         });
         if outbound == Some(None) {
+            if let Some(s) = safety
+                && trip.leg == Leg::Crossing && frame.saturating_sub(trip.frame) < 3000
+                && let Some(c) = state.courses.get(&transport.id)
+                && c.duty == Duty::Transport && c.started >= trip.frame && Some(c.goal) == landing
+                && frame.saturating_sub(c.progress) < 210 && !s.exposed(c.goal)
+                && let Some(&at) = c.turns.last()
+                && distance_sq(transport.cell, at) > 16 && s.clear_leg(transport, at)
+            {
+                if transport.mission != Some(MissionType::Move)
+                    || !state.orders.get(&transport.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(at))
+                {
+                    orders.during(Duty::Transport, |orders| orders.move_to_exact(state, transport, at));
+                }
+                continue;
+            }
             // A temporarily blocked exit is not a failed landing. Keep the
             // cargo briefly and retry without resetting the trip clock.
             let departure = distance_sq(transport.cell, rally) <= 64
                 && frame.saturating_sub(trip.frame) < 450;
+            // A course can expire exactly when a detour fails. A safe
+            // waiting position and the overall sailing deadline still apply.
+            let shelter = safety.is_some_and(|s| !s.exposed(transport.cell))
+                && frame.saturating_sub(trip.frame) < 3000;
             let paused = state.courses.get(&transport.id).is_some_and(|c| {
-                c.duty == Duty::Transport && c.started >= trip.frame && Some(c.goal) == landing
-                    && frame.saturating_sub(c.progress) < 210
-                    && frame.saturating_sub(trip.frame) < 3000
-                    && safety.is_some_and(|s| !s.exposed(transport.cell))
-            });
+                c.duty == Duty::Transport && c.started >= trip.frame
+                    && frame.saturating_sub(c.progress) < 210 && shelter
+            }) || (shelter && !state.courses.contains_key(&transport.id)
+                && frame.saturating_sub(trip.frame) < 450);
             if trip.leg == Leg::Crossing && (departure || paused)
             {
                 if transport.mission == Some(MissionType::Move) {
-                    if paused && state.courses.get(&transport.id).and_then(|c| c.turns.last())
-                        .is_some_and(|&at| distance_sq(transport.cell, at) > 16
-                            && state.orders.get(&transport.id).is_some_and(|o| o.kind == MOVE && o.target == cell_key(at))
-                            && safety.is_some_and(|s| s.clear_leg(transport, at)))
-                    {
-                        continue;
-                    }
                     orders.push([Command::Stop { entity_id: transport.id }]);
                     state.orders.remove(&transport.id);
                 }
@@ -3430,6 +3466,15 @@ mod departure_tests {
         };
         let mut view = huts_view(100, vec![boat((40, 46))], vec![]);
         view.map_size = (80, 80);
+        // The outward run can leave newly arrived fire, but cannot
+        // cross it or accept an unsafe beach on another component.
+        let shore = crossing(&view, vec![((40, 26), 4)]);
+        let ship = boat((40, 28));
+        assert!(shore.clear_leg(&ship, (40, 33)));
+        assert!(!shore.clear_leg(&ship, (40, 21)));
+        let orders = Orders::new(view.owner, 0, view.frame);
+        let other = shore.alternate_ramp(&boat((40, 34)), (40, 26), &orders).unwrap();
+        assert!(other.1 < 30 && !shore.exposed(other));
         let mut state = ArmyState {
             rally,
             trips: vec![Trip { transport: 42, passengers: vec![], leg: Leg::Returning, frame: 90 }],

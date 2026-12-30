@@ -140,6 +140,7 @@ pub(crate) struct Profile {
     pub occupy_fire: bool,
     pub occupants_most: i32,
     /// Where it moves (`MovementZone=`).
+    pub speed_type: crate::rules::locomotor_type::SpeedType,
     pub zone: MovementZone,
     /// The factory that builds it, for a building that is one.
     pub factory: Option<FactoryType>,
@@ -646,6 +647,7 @@ impl Profile {
                 && object.max_number_occupants > 0
                 && (!rules.ra2() || Self::ra2_garrison_gun_usable(object, rules)),
             occupants_most: i32::try_from(object.max_number_occupants).unwrap_or(0),
+            speed_type: object.speed_type,
             zone: object.movement_zone,
             factory: object.factory_type(),
             naval_factory: object.category == ObjectCategory::Building && object.naval,

@@ -27,6 +27,26 @@ pub(super) fn live(sim: &Simulation, rules: &RuleSet) -> Vec<Cell> {
     cells
 }
 
+// A movement zone connects regions, but the last tile still has to
+// admit this collector's actual speed type (especially on a shoreline).
+fn can_step(sim: &Simulation, profiles: &Profiles, ty: InternedId, cell: Cell) -> bool {
+    let Some(unit) = profiles.get(ty) else { return false };
+    sim.resolved_terrain().and_then(|map| map.cell(cell.0, cell.1))
+        .and_then(|c| c.speed_costs.cost_for_speed_type(unit.speed_type))
+        .is_some_and(|cost| !cost.is_zero())
+}
+
+fn needs_water_access(sim: &Simulation, cell: Cell) -> bool {
+    use crate::rules::locomotor_type::SpeedType;
+    reach_at(sim, MovementZone::Water, cell).is_some()
+        || sim.resolved_terrain().and_then(|map| map.cell(cell.0, cell.1)).is_some_and(|c| {
+            let pass = |kind| c.speed_costs.cost_for_speed_type(kind)
+                .is_some_and(|cost| !cost.is_zero());
+            !pass(SpeedType::Foot) && !pass(SpeedType::Track)
+                && (pass(SpeedType::Hover) || pass(SpeedType::Amphibious) || pass(SpeedType::Float))
+        })
+}
+
 fn on_home_land(sim: &Simulation, base: Cell, cell: Cell) -> bool {
     let zone = MovementZone::Normal;
     let home =
@@ -58,10 +78,10 @@ pub(crate) fn wants_boat(
             })
     };
     cells.into_iter().any(|cell| {
-        (reach_at(sim, MovementZone::Water, cell).is_some()
+        (needs_water_access(sim, cell)
                 || !on_home_land(sim, view.base_center, cell))
             && !view.own.iter().any(|u| {
-                available(u)
+                available(u) && can_step(sim, profiles, u.type_id, cell)
                     && u.passengers == 0
                     && !state.trips.iter().any(|t| t.transport == u.id)
                     && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
@@ -81,6 +101,7 @@ pub(crate) fn wants_boat(
             && !(view.frame >= 5400
                 && view.own.iter().any(|u| {
                     u.kind == Kind::Naval && !u.docked && !u.in_team
+                        && can_step(sim, profiles, u.type_id, cell)
                         && matches!(u.mission,None|Some(MissionType::Guard|MissionType::Stop|MissionType::AreaGuard))
                         && distance_sq(u.cell,cell)<=16*16
                         && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, cell, 0))
@@ -106,7 +127,7 @@ pub(super) fn dispatch_collectors<'a>(
         .map(|&cell| {
             (
                 cell,
-                reach_at(sim, MovementZone::Water, cell).is_some(),
+                needs_water_access(sim, cell),
                 on_home_land(sim, view.base_center, cell),
             )
         })
@@ -209,6 +230,7 @@ pub(super) fn dispatch_collectors<'a>(
                 continue;
             }
             if d == 0
+                || !can_step(sim, profiles, u.type_id, cell)
                 || !reaches(sim, reach, cell, 0)
                 || orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
             {
@@ -289,7 +311,8 @@ pub(super) fn dispatch_collectors<'a>(
             let blink = profiles.get(u.type_id).is_some_and(|p| p.teleport_move);
             let exit = if adjacent && !blink && u.kind != Kind::Infantry && retry {
                 crossing(u.cell, cell, |c| {
-                    reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, c, 0))
+                    can_step(sim, profiles, u.type_id, c)
+                        && reach_of(sim, profiles, u).is_some_and(|r| reaches(sim, r, c, 0))
                         && !orders.blocks_ground_cell(c, u.kind == Kind::Infantry)
                         && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p| {
                             distance_sq(c, e.cell) <= (p.ground_range.clamp(0, 100) + 1).pow(2)
@@ -320,6 +343,7 @@ pub(super) fn dispatch_collectors<'a>(
 pub(crate) fn remote_land(sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles) -> usize {
     live(sim, rules).into_iter().filter(|&cell| {
         distance_sq(cell, view.base_center) > 16 * 16
+            && !needs_water_access(sim, cell)
             && on_home_land(sim, view.base_center, cell)
             && !view.own.iter().any(|u| distance_sq(cell, u.cell) <= 16)
             && !view.contacts().any(|e| profiles.get(e.type_id).is_some_and(|p|
