@@ -1,6 +1,5 @@
-//! The computer playing a player's House in their place ([`super`]). gamemd's
-//! own takeover, for a player who leaves a modem game, is read from its code;
-//! no native execution backs these expectations.
+//! The computer playing a player's House in their place ([`super`]). No run of
+//! the original game backs these expectations.
 
 use super::*;
 use crate::map::houses::HouseAllianceMap;
@@ -963,7 +962,9 @@ fn a_player_who_stays_away_loses_their_place() {
             frame(&mut sim, &rules, &[]);
             let leaves = leaving_for_now(&sim);
             frame(&mut sim, &rules, &[(gone, leaves)]);
-            // Someone on the way back in may still leave for good.
+            // Someone on the way back in may still leave for good, and blows
+            // up no base that stays.
+            assert_eq!(sim.computer_would_take_over(gone), kept);
             let order = if quits {
                 Command::ExitMatch
             } else {
@@ -1088,15 +1089,123 @@ fn a_shared_base_waits_for_nobody_while_one_of_them_plays() {
         handed_over(&frame(&mut sim, &rules, &[back])),
         [(ann, PlayedBy::Player)]
     );
+    // The other one is still away, so this one is missed at once.
+    let leaves = from(1, leaving_for_now(&sim));
+    assert_eq!(
+        handed_over(&frame(&mut sim, &rules, &[leaves])),
+        [(ann, PlayedBy::ComputerUntilBack)]
+    );
     for house in [bob, cat] {
         assert!(sim.houses[&house].is_human());
     }
 
-    // On the machine of one of the two: whoever leaves can come back, and has
-    // nothing to wait for.
-    let (sim, _) = shared(0, 0);
-    assert!(sim.local_house_has_teammate());
-    assert!(sim.local_player_may_come_back() && sim.local_player_let_go());
+    // On the machine of one of the two.
+    let (mut sim, _) = shared(0, 0);
+    let sign = from(1, here(&sim));
+    frame(&mut sim, &rules, &[sign]);
+    assert!(sim.others_play_local_base() && !sim.local_player_let_go());
+    let leaves = from(0, leaving_for_now(&sim));
+    assert_eq!(handed_over(&frame(&mut sim, &rules, &[leaves])), []);
+    assert!(sim.others_play_local_base() && sim.local_player_let_go());
+    assert!(sim.local_player_may_come_back());
+    let leaves = from(1, leaving_for_now(&sim));
+    frame(&mut sim, &rules, &[leaves]);
+    assert!(!sim.others_play_local_base() && sim.local_player_may_come_back());
+}
+
+/// Whoever is left when both players of a base have quit is the last one
+/// there, and can't come back either.
+#[test]
+fn nobody_waits_for_the_last_one_after_a_shared_base() {
+    let rules = rules();
+    let (mut sim, [_, bob, _]) = game(&rules, ScenarioGameMode::Lan, 1);
+    sim.session
+        .install_shared_house_sources_for_test(vec![0, 0, 1, 2], Some(2));
+    let every_frame = std::num::NonZeroU8::new(1).unwrap();
+    sim.session
+        .install_network_command_timing(0, every_frame, 0..4);
+    sim.session.configure_sequenced_clock(10);
+    assert_eq!(sim.signing_house(), Some(bob));
+    let ann = sim.houses.order()[0];
+    for source in [3, 1, 0] {
+        assert!(sim.local_player_may_come_back(), "{source} is still there");
+        let record = crate::sim::command::PresenceRecord {
+            house_id: source,
+            frame: sim.session.binary_frame() as i32,
+            here: false,
+            reached: sim.session.binary_frame(),
+        };
+        let record = record.encode().unwrap();
+        frame(
+            &mut sim,
+            &rules,
+            &[(ann, Command::SynchronizedRecord { record })],
+        );
+    }
+    assert!(!sim.local_player_may_come_back());
+}
+
+/// The sign that gives a player their base back and what they do next can come
+/// in one frame.
+#[test]
+fn a_player_can_quit_in_the_frame_that_brings_them_back() {
+    let rules = rules();
+    for then in [PlayedBy::ComputerUntilBack, PlayedBy::Computer] {
+        let (mut sim, [_, bob, _]) = online(&rules, 1);
+        let leaves = leaving_for_now(&sim);
+        frame(&mut sim, &rules, &[(bob, leaves.clone())]);
+        let for_good = then == PlayedBy::Computer;
+        let quits = if for_good { Command::ExitMatch } else { leaves };
+        let back = here(&sim);
+        let output = frame(&mut sim, &rules, &[(bob, back), (bob, quits)]);
+        assert_eq!(handed_over(&output), [(bob, PlayedBy::Player), (bob, then)]);
+        assert_eq!(sim.quit_requested(), for_good);
+    }
+}
+
+/// Whoever watches may follow a player who is away, and sees the same match as
+/// the players: what the absent one ordered before they dropped out does
+/// nothing there either.
+#[test]
+fn a_watcher_can_follow_a_base_the_computer_plays() {
+    let rules = rules();
+    let mut games = [0, 1].map(|seat| online(&rules, seat).0);
+    let [ann, bob, _] = online(&rules, 0).1;
+    games[1].install_watcher();
+    let mut tank = 0;
+    for sim in &mut games {
+        tank = sim.spawn_object("TANK", "Ann", 14, 14, 0, &rules).unwrap();
+    }
+    let plant = games[0].houses[&ann].base_projection().buildings()[2];
+    let late = [
+        Command::Move {
+            entity_id: tank,
+            target_rx: 14,
+            target_ry: 28,
+        },
+        Command::SellBuilding { entity_id: plant },
+    ];
+    let every_game = |games: &mut [Simulation; 2], orders: &[Command]| {
+        let orders: Vec<_> = orders.iter().map(|order| (ann, order.clone())).collect();
+        for sim in games.iter_mut() {
+            frame(sim, &rules, &orders);
+        }
+        let states = games.each_ref().map(Simulation::state_hash);
+        assert_eq!(states[0], states[1]);
+    };
+    let leaves = leaving_for_now(&games[0]);
+    every_game(&mut games, &[leaves]);
+    assert!(games[1].follow_house(ann) && !games[1].houses[&ann].player_control());
+    every_game(&mut games, &late);
+    for _ in 0..40 {
+        every_game(&mut games, &[]);
+    }
+    assert!(games[1].substrate.entities.get(plant).is_some());
+    let back = here(&games[0]);
+    every_game(&mut games, &[back]);
+    assert!(games[1].houses[&ann].player_control());
+    assert!(games[1].follow_house(bob) && games[1].houses[&bob].player_control());
+    every_game(&mut games, &late);
 }
 
 /// What a player ordered before they dropped out reaches the match with their
@@ -1154,12 +1263,7 @@ fn a_match_without_signs_is_as_it_was() {
     }
     let (mut quiet, _) = online(&rules, 1);
     assert_eq!(play_on(&mut quiet, &rules, 60, &[]), []);
-    assert!(
-        quiet
-            .houses
-            .values()
-            .all(|house| house.last_sign().is_none())
-    );
+    assert!(quiet.session.player_signs().is_empty());
 }
 
 /// Every player's game sees the same, whoever drops out, comes back or quits.

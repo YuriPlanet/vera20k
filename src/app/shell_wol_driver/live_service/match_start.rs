@@ -744,6 +744,9 @@ pub(super) fn poll_spawned_exit(
     let Some(spawned) = frontend.wol.as_mut().and_then(|visit| visit.spawned_mut()) else {
         return;
     };
+    if external_launch.place_kept() {
+        service.leave_for_now();
+    }
     let now = Instant::now();
     if spawned_exit_due(spawned, service, result, opponents_left, reading, now) {
         spawned.mark_quit();

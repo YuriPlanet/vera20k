@@ -965,7 +965,15 @@ fn a_player_who_closed_the_game_gets_their_base_back_in_a_new_one() {
     let frame = world.session().binary_frame();
     let leaves = world.encode_presence_record(house, false, frame).unwrap();
     assert!(world.issue_local_command(CommandEnvelope::synchronized(leaves, 0)));
+    // The game may close once the relay has that, not before.
+    let live = |game: &PlayingTrio| game.games[0].live.borrow().exit_delivered();
+    game.games[0].live.borrow_mut().keep_running_for_exit();
+    game.cut_off = Some(game.games[0].live.borrow().primary_addr().unwrap());
     game.run(1_000);
+    assert!(!live(&game));
+    game.cut_off = None;
+    game.run(2_000);
+    assert!(live(&game));
     assert_eq!(game.computer_plays_first(), [true; 3]);
 
     let relay = game.relay.socket.local_addr().unwrap();

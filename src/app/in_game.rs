@@ -986,15 +986,19 @@ impl App {
     }
 
     /// Whether the local player, leaving now, can come back: the launcher that
-    /// started this game offers it, the match is still open, and the computer
-    /// plays their base until then ([`crate::sim::stand_in`]).
+    /// started this game offers it, the match has begun and is still open, and
+    /// the computer plays their base until then ([`crate::sim::stand_in`]).
     pub(super) fn leaves_for_now(
         match_state: &crate::app::match_runtime::state::MatchState,
     ) -> bool {
         matches!(
             match_state.session.way_back(),
             WayBack::Offered | WayBack::Leaving
-        ) && match_state.scenario_outcome.is_none()
+        ) && match_state
+            .live_network
+            .as_ref()
+            .is_none_or(|live| !live.awaits_relay_start())
+            && match_state.scenario_outcome.is_none()
             && match_state.scenario_exit.is_none()
             && !Self::local_outcome_exit_ready(match_state)
             && match_state
@@ -1140,34 +1144,8 @@ impl App {
             );
             return;
         }
-        let Some(owner) =
-            crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
-        else {
-            log::warn!("Abort Mission confirmation has no local command owner");
+        if !Self::queue_local_exit(match_state, for_now) {
             return;
-        };
-        let order = if for_now {
-            crate::sim::command::Command::Presence {
-                here: false,
-                reached: match_state
-                    .sim_runtime
-                    .runtime()
-                    .map_or(0, |rt| rt.simulation.session().binary_frame()),
-            }
-        } else {
-            crate::sim::command::Command::ExitMatch
-        };
-        if match_state.try_schedule_command(&owner, order).is_none() {
-            log::warn!("Abort Mission EXIT event could not be queued for '{owner}'");
-            return;
-        }
-        if for_now {
-            match_state.session.set_way_back(WayBack::Leaving);
-        }
-        if let Some(live) = match_state.live_network.as_mut() {
-            // Keep the native EXIT in its queue. The network owner resumes
-            // through any pending pause request so this event can execute.
-            live.keep_running_for_exit();
         }
         Self::enter_in_game_menu_state(
             platform,
@@ -1187,6 +1165,60 @@ impl App {
             settings,
             crate::ui::pause_menu::InGameMenuState::Closed,
         );
+    }
+
+    /// Queue the local player's EXIT, or, when they leave `for_now`, what tells
+    /// the match that they are away. False when it can't take either.
+    pub(super) fn queue_local_exit(
+        match_state: &mut crate::app::match_runtime::state::MatchState,
+        for_now: bool,
+    ) -> bool {
+        let Some(owner) =
+            crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
+        else {
+            log::warn!("Abort Mission confirmation has no local command owner");
+            return false;
+        };
+        let order = if for_now {
+            crate::sim::command::Command::Presence {
+                here: false,
+                reached: match_state
+                    .sim_runtime
+                    .runtime()
+                    .map_or(0, |rt| rt.simulation.session().binary_frame()),
+            }
+        } else {
+            crate::sim::command::Command::ExitMatch
+        };
+        if match_state.try_schedule_command(&owner, order).is_none() {
+            log::warn!("Abort Mission EXIT event could not be queued for '{owner}'");
+            return false;
+        }
+        if for_now {
+            match_state.session.set_way_back(WayBack::Leaving);
+        }
+        if let Some(live) = match_state.live_network.as_mut() {
+            // Keep the native EXIT in its queue. The network owner resumes
+            // through any pending pause request so this event can execute.
+            live.keep_running_for_exit();
+        }
+        true
+    }
+
+    /// Whether a player who leaves for now can go: the match knows it. While
+    /// the computer plays their base already the relay's word is enough, as a
+    /// game that still catches up is a long way from hearing it there.
+    fn let_go(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
+        match_state.session.way_back() == WayBack::Leaving
+            && match_state.sim_runtime.runtime().is_some_and(|runtime| {
+                let sim = &runtime.simulation;
+                sim.local_player_let_go()
+                    || sim.computer_plays_local_base()
+                        && match_state
+                            .live_network
+                            .as_ref()
+                            .is_some_and(|live| live.exit_delivered())
+            })
     }
 
     /// Consume EventClass opcode `0x13`'s executed edge and enter the existing
@@ -1293,11 +1325,7 @@ impl App {
         });
         let local_outcome_exit_ready = Self::local_outcome_exit_ready(match_state);
         // VERA: a player who leaves for now has no EXIT to wait for.
-        let let_go = match_state.session.way_back() == WayBack::Leaving
-            && match_state
-                .sim_runtime
-                .runtime()
-                .is_some_and(|rt| rt.simulation.local_player_let_go());
+        let let_go = Self::let_go(match_state);
         // Almost every pass has no EXIT to take. Only one that does takes
         // the world for writing, which waits for a tick on the simulation
         // thread and drops the published frame.

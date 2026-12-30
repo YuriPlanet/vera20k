@@ -900,6 +900,7 @@ pub(crate) use voxel_anim_effects::trigger_play_voxel_anim_at_waypoint;
 pub(crate) use voxel_anim_effects::voxel_type_damage;
 pub(crate) use voxel_anim_effects::write_voxel_type_damage;
 pub(crate) use world_commands::begin_wall_sale;
+pub(crate) use world_commands::command_sender;
 #[cfg(test)]
 pub(crate) use world_commands::decode_native_command_record;
 #[cfg(test)]

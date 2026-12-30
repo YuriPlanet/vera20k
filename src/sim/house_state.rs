@@ -1106,11 +1106,6 @@ pub struct HouseState {
     /// load without one.
     #[serde(default)]
     stand_in: Option<crate::sim::stand_in::StandIn>,
-    /// VERA: the match frame at which this House's player last gave a sign
-    /// that they are here ([`crate::sim::stand_in`]); `None` in a match that
-    /// doesn't go by them.
-    #[serde(default)]
-    last_sign: Option<u32>,
 }
 
 /// The super weapon targeting state a House keeps: where its nuclear missile flies
@@ -1760,16 +1755,6 @@ impl HouseState {
         if let Some(stand_in) = &mut self.stand_in {
             stand_in.mark_player_left();
         }
-    }
-
-    /// VERA: the match frame of the last sign this House's player gave
-    /// ([`crate::sim::stand_in`]).
-    pub const fn last_sign(&self) -> Option<u32> {
-        self.last_sign
-    }
-
-    pub(crate) const fn note_sign(&mut self, frame: u32) {
-        self.last_sign = Some(frame);
     }
 
     /// Whether this is a player's House: one a person plays, or one the
@@ -3904,7 +3889,6 @@ impl HouseState {
             spatial_threat_generation: 0,
             super_weapon_targets: HouseSuperWeaponTargets::default(),
             stand_in: None,
-            last_sign: None,
         }
     }
 }

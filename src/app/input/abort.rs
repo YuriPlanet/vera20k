@@ -68,7 +68,7 @@ pub fn on_open(
     for_now: bool,
 ) {
     menus.set_abort_secondary(secondary_for(mode, campaign_installed, sim));
-    let shared = sim.is_some_and(crate::sim::world::Simulation::local_house_has_teammate);
+    let shared = sim.is_some_and(crate::sim::world::Simulation::others_play_local_base);
     menus.set_abort_for_now(for_now.then_some(if shared {
         LeftTo::Others
     } else {

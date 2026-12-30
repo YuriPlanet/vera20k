@@ -189,6 +189,7 @@ impl LiveService {
             finish_winners: None,
             finish_decided: None,
             finish_opponents_left: false,
+            finish_can_return: false,
             network_quality: None,
             vera_lobby: true,
             untold_exits: Default::default(),
@@ -952,6 +953,12 @@ impl LiveService {
         result
     }
 
+    /// The player leaves a launcher's match for now: its `finish` says that
+    /// they can return.
+    pub fn leave_for_now(&mut self) {
+        self.finish_can_return = true;
+    }
+
     /// Keep the network report of the match whose transport just returned, for
     /// its `finish`; a finish already sent stays as it was. Neither a watched
     /// match nor a start cancelled before the map loads holds a match here.
@@ -963,9 +970,10 @@ impl LiveService {
 
     /// The lobby's `finish` is `{match_id}`, with `back_to_room` when the
     /// player returns to the room it kept and `network_quality` when the match
-    /// played; a spawned match adds its local result and, for a launcher's own
-    /// game service, `opponents_left` (docs/en/spawn.md), and a lobby match
-    /// that ended its local result, `winners` and `ended_ago`, the whole
+    /// played; a spawned match adds its local result, `can_return` when its
+    /// player left for now and, for a launcher's own game service,
+    /// `opponents_left` (docs/en/spawn.md), and a lobby match that ended its
+    /// local result, `winners` and `ended_ago`, the whole
     /// seconds since its result was decided at `now`, for the ranked ladder
     /// (docs/en/lobby-protocol.md).
     pub(super) fn finish_payload(&self, match_id: &str, now: Instant) -> Value {
@@ -980,6 +988,8 @@ impl LiveService {
             payload["result"] = json!(self.finish_result.unwrap_or("quit"));
             if !self.vera_lobby {
                 payload["opponents_left"] = json!(self.finish_opponents_left);
+            } else if self.finish_can_return {
+                payload["can_return"] = json!(true);
             }
         } else if let Some(result) = self.finish_result {
             payload["result"] = json!(result);
@@ -1043,16 +1053,22 @@ impl LiveService {
         }
         // A service that a launcher names without a room may not take
         // `opponents_left`, and VERA's lobby does not. A lobby from before
-        // leaving was timed by the game refuses `ended_ago`, one from before
-        // team ladders `winners`, one from before match reports
-        // `network_quality` and one from before rooms came back
-        // `back_to_room`: the finish goes again without the first of these,
-        // and then as before. A refused finish committed nothing, so its
-        // request ID can carry the smaller payload.
+        // Computer Takeover refuses `can_return`, one from before leaving was
+        // timed by the game `ended_ago`, one from before team ladders
+        // `winners`, one from before match reports `network_quality` and one
+        // from before rooms came back `back_to_room`: the finish goes again
+        // without the first of these, and then as before. A refused finish
+        // committed nothing, so its request ID can carry the smaller payload.
         let Some(payload) = finish.payload.as_object_mut() else {
             return false;
         };
-        for field in ["opponents_left", "ended_ago", "winners", "network_quality"] {
+        for field in [
+            "opponents_left",
+            "can_return",
+            "ended_ago",
+            "winners",
+            "network_quality",
+        ] {
             if payload.remove(field).is_some() {
                 // Schema adaptation against a lobby that rejects an optional field
                 // should retry immediately rather than backing off 2s/4s (especially

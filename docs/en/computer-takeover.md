@@ -42,10 +42,10 @@ are back, with or without a teammate, and lines tell everyone what happens:
   theirs again, with all the computer built and lost, and its unfinished builds are
   refunded. A game that only lost its connection does this by itself. After a crash,
   choose **Reconnect to Match** in the launcher on the same computer.
-- **Quitting.** Quitting or closing the game hands the base over at once. In a match
-  started from the launcher, the player can still return with **Reconnect to Match**, and
-  the box that asks whether to quit says so. The way back closes when the match ends or
-  the player joins another room or Quick Match. The last person there ends the match by
+- **Quitting.** In a match started from the launcher, quitting or closing the window hands
+  the base over at once, and the player can still return with **Reconnect to Match**. The
+  box that asks whether to quit says so. The way back closes when the match ends or the
+  player joins another room or Quick Match. The last person there ends the match by
   quitting. A match started from the game's own lobby has no such way back, so there
   quitting is leaving for good.
 - **Staying away.** After ten minutes the player is out of the match, as in every online
@@ -85,10 +85,11 @@ Online the relay orders the match and plays on without a player who is silent, b
 can tell from the match alone who that is. So with the setting on every player's game
 signs, every three seconds of play, that its player is there and how far it has come
 (`Command::Presence`). The orders reach every game on the same frame, and so does what
-follows: a House whose last sign is 30 seconds old goes to the computer, and a sign from a
-game no more than 3 seconds behind the match gives it back. A player who leaves for now
-says so in the same order. A game that only runs through what it missed doesn't sign, nor
-does a LAN game, which waits for a silent player and then drops them.
+follows: a House none of whose players signed in the last 30 seconds goes to the computer,
+and a sign from a game no more than 3 seconds behind the match gives it back. A player who
+leaves for now says so in the same order, and is missed at once. A game started again
+doesn't sign until it has caught up, and a LAN game never does: it waits for a silent
+player and then drops them.
 
 The original game does the same for a player who leaves a modem game, and VERA follows its
 order: the House loses its person, gets the highest IQ and the name Computer, its

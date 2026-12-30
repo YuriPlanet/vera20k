@@ -542,12 +542,16 @@ launcher says that it offers the same to a player who quits. It then also needs 
 recovery file, in the folder `VERA20K_REJOIN_DIRECTORY` names.
 
 The game keeps the player's place only where the computer plays their base meanwhile. The room has
-[Computer Takeover](computer-takeover.md) on, the match is undecided, the player's base still
-stands, nobody shares it, and somebody else plays on. The game then tells the other players' games
-that its player leaves for now, and closes its relay connection without a Leave. It leaves the
-recovery file in place and adds `"can_return": true` to `spawn_result.json`. `result` and the lobby's
-`finish` say `quit` or `disconnected`, as for any player who leaves. In every other case, and without
-the key, quitting is final and the report has no `can_return`.
+[Computer Takeover](computer-takeover.md) on, the match has begun and is undecided, the player's
+base still stands, and somebody else plays on. The game then tells the other players' games that its
+player leaves for now, and closes its relay connection without a Leave. It leaves the recovery file
+in place and adds `"can_return": true` to `spawn_result.json` and to the lobby's `finish`. `result`
+says `quit` or `disconnected`, as for any player who leaves. In every other case, and without the
+key, quitting is final and neither has `can_return`.
+
+A game that crashes, is stopped or can't open sends no `finish`, and the lobby then counts its
+player as still there and keeps the others' room closed after the match. In a match with Computer
+Takeover the launcher sends it instead, with `disconnected` and `can_return`.
 
 `LeaveKeepsPlace` cannot go with a watch ticket. A build from before it ignores the key.
 

@@ -1418,14 +1418,15 @@ const HISTORY: &[Writer] = &[
         adds: &[],
     },
     // VERA's Computer Takeover: whether a match has it, who a computer stands
-    // in for, when a House's player last gave a sign that they are here, and
-    // the orders that hand a House over and give that sign. An older save has
-    // it off, nobody stands in, and no sign was given.
+    // in for, when each player last gave a sign that they are here, and the
+    // orders that hand a House over and give that sign. An older save has it
+    // off, nobody stands in, and no sign was given.
     Writer {
-        layout: 0xCFB3_81CE,
+        layout: 0xE94A_E689,
         after: &[0xC0F5_D3D6],
         adds: &[
-            Fields("HouseState", &["stand_in", "last_sign"]),
+            Fields("HouseState", &["stand_in"]),
+            Fields("ScenarioSession", &["player_signs"]),
             Fields("GameOptions", &["computer_takeover"]),
             Variant("Command", "HandOver"),
             Variant("Command", "Presence"),

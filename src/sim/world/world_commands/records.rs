@@ -1844,20 +1844,22 @@ pub(super) fn house_keeps_other_sender(
 }
 
 impl Simulation {
-    /// How many players control `house`: more than one with VERA shared
-    /// control, less those who left; one without network senders.
-    pub fn house_player_count(&self, house: InternedId) -> usize {
-        let (Some(timing), Some(index)) = (
-            self.session.network_command_timing(),
-            self.houses.index_of(house),
-        ) else {
-            return 1;
-        };
+    /// The players who control `house`, by command source: more than one with
+    /// VERA shared control, less those who left; none without network senders.
+    pub(crate) fn house_players(&self, house: InternedId) -> impl Iterator<Item = i8> + '_ {
+        let timing = self.session.network_command_timing();
+        let index = self.houses.index_of(house);
         self.session
             .network_sources(self.houses.order().len())
-            .filter(|&(source, owner)| owner == index && timing.admits_source(source))
-            .count()
-            .max(1)
+            .filter(move |&(source, owner)| {
+                Some(owner) == index && timing.is_some_and(|timing| timing.admits_source(source))
+            })
+            .map(|(source, _)| source)
+    }
+
+    /// How many players control `house`; one without network senders.
+    pub fn house_player_count(&self, house: InternedId) -> usize {
+        self.house_players(house).count().max(1)
     }
 }
 

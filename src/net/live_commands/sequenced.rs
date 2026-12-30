@@ -895,6 +895,8 @@ pub(super) struct SequencedSession {
     suppress_narrative_pause_notice: bool,
     last_narrative_pause_attempt: Option<u32>,
     keep_running_for_exit: bool,
+    /// The relay has every order this game gave, since its player leaves.
+    exit_delivered: bool,
     next_sequence: u64,
     entries: BTreeMap<u64, ReceivedEntry>,
     contiguous_received_at: Option<Instant>,
@@ -1047,6 +1049,7 @@ impl SequencedSession {
             suppress_narrative_pause_notice: false,
             last_narrative_pause_attempt: None,
             keep_running_for_exit: false,
+            exit_delivered: false,
             next_sequence: 1,
             entries: BTreeMap::new(),
             contiguous_received_at: None,
@@ -1437,6 +1440,11 @@ impl SequencedSession {
 
     pub(super) fn exit_requested(&self) -> bool {
         self.keep_running_for_exit
+    }
+
+    /// See [`super::LiveCommandSession::exit_delivered`].
+    pub(super) fn exit_delivered(&self) -> bool {
+        self.exit_delivered
     }
 
     /// Before the relay commits to a start there is no stream to recover.
@@ -2801,6 +2809,8 @@ impl SequencedSession {
             let records = queues
                 .local_records_after(self.submissions.iter().flat_map(|batch| &batch.records))
                 .map_err(super::CommandExchangeError::from)?;
+            self.exit_delivered =
+                self.keep_running_for_exit && self.submissions.is_empty() && records.is_empty();
             if !records.is_empty() {
                 if records
                     .iter()

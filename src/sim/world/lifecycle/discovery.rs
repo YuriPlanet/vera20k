@@ -162,6 +162,13 @@ impl Simulation {
 /// just the objects' owner and discovery bytes, from the history every
 /// peer keeps. Refused offline and for a House that is no human player's,
 /// and when the view may not change (`watcher_view_may_change`).
+///
+/// A House the computer plays for its player gets no PlayerControl: with it
+/// this world alone would carry out orders of that player's which every
+/// other game drops ([`HouseState::event_dispatch_eligible`]).
+///
+/// [`HouseState::event_dispatch_eligible`]:
+/// crate::sim::house_state::HouseState::event_dispatch_eligible
 pub fn follow_house(
     entities: &mut EntityStore,
     session: &mut ScenarioSession,
@@ -184,7 +191,7 @@ pub fn follow_house(
     }
     for (house, controlled) in [(current, false), (Some(owner), true)] {
         if let Some(house) = house.and_then(|house| houses.get_mut(&house)) {
-            house.assign_player_control(controlled);
+            house.assign_player_control(controlled && house.is_human());
         }
     }
     session.install_current_house(Some(owner));

@@ -146,7 +146,7 @@ Commands and their payloads:
 | `map_status` | `{status,revision,version,rules_digest,map_digest,effective_map_digest,staging_digest}` |
 | `advertise` | `{channel:<Channel>}` |
 | `start` | `{users:[name],revision,version,rules_digest,effective_map_digest,staging_digest}` |
-| `finish` | `{match_id,back_to_room?,result?,winners?,ended_ago?,network_quality?}` |
+| `finish` | `{match_id,back_to_room?,result?,winners?,ended_ago?,network_quality?,can_return?}` |
 | `relay_ready` | `{match_id}` |
 | `latency_ready` | `{match_id,pings:[{source_index,round_trip_ms}]}` |
 | `renew_relay` | `{match_id}` |
@@ -1043,12 +1043,13 @@ there, since a lobby without the feature refuses options that carry it. A Quick 
 refuses it with 400 `invalid_options`, and the matches of a room that has it are unranked
 and ineligible for Survival scores.
 
-A player who leaves such a match, whose `finish` says `quit` or `disconnected`, can come
-back to it. For ten minutes, while the match goes on, `GET /v1/match/resume` answers them as
-it answers a player who never finished and puts them back in the match. Their session
-outlives the idle limit for as long. The way back ends when they create or join another
-room, enter Quick Match or sign out. The `finish` they send when they leave next counts in
-place of the first one.
+A player can leave such a match for now: their game's `finish` says `can_return: true`,
+which any other match ignores and a lobby without the feature refuses. For ten minutes,
+while the match goes on, `GET /v1/match/resume` answers them as it answers a player who
+never finished and puts them back in the match. Their session outlives the idle limit for
+as long. The way back ends when they create or join another room, enter Quick Match or sign
+out. The `finish` they send when they leave next counts in place of the first one. Any other
+`finish` is final, so a game that fell out of sync brings nobody back.
 
 The lobby has no other part in it. That a player is there, that the computer plays their
 base and that they are back are orders of the match, which its relays carry like any other.

@@ -460,7 +460,10 @@ pub(crate) fn post_hand_over(
     {
         return;
     }
-    let own = sim.session().current_house() == Some(owner);
+    // Whoever watches follows a player, and has no base of their own.
+    let session = sim.session();
+    let own =
+        session.current_house() == Some(owner) && !session.watcher() && !session.replay_observer();
     let text = match (own, now) {
         (true, PlayedBy::Player) => crate::i18n::tr("VERA:YouPlayYourBase"),
         (true, PlayedBy::Computer | PlayedBy::ComputerUntilBack) => {

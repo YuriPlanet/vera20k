@@ -2438,18 +2438,13 @@ impl Simulation {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
-                // The others who control a shared House play it on.
-                if !here
-                    && executing_sender(&self.session, &self.houses, sender, owner).is_some_and(
-                        |sender| {
-                            house_keeps_other_sender(&self.session, &self.houses, owner, sender)
-                        },
-                    )
-                {
-                    return Ok(());
-                }
+                let Some(player) = executing_sender(&self.session, &self.houses, sender, owner)
+                else {
+                    return Err(CommandRefusal::Other);
+                };
                 CommandRefusal::Other.unless(self.hear_player(
                     owner,
+                    player,
                     *here,
                     *reached,
                     rules,

@@ -739,7 +739,7 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // And whose signs this machine's game sends: the shared rules
                 // read them once they come back as orders. And whether the
                 // match has let this machine's player go, so its game closes.
-                ("sim/stand_in.rs", 3),
+                ("sim/stand_in.rs", 5),
                 // Ares IsTimerVisible (10032E80): whether the local player
                 // sees a Super's timer line; only the timer drawing asks.
                 ("sim/superweapon/ares_presentation.rs", 1),

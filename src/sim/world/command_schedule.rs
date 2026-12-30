@@ -1972,13 +1972,16 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
     /// They are generated on every machine, never received
     /// (`admit_received`), so no peer can send one for a computer House.
     /// VERA: and what a player still decides while the computer plays their
-    /// House ([`crate::sim::stand_in`]).
+    /// House ([`crate::sim::stand_in`]), or everything once an earlier record
+    /// of the frame gave it back to them.
     fn admits_ineligible(&self, house: CommandDispatchHouse, entry: &QueuedCommand) -> bool {
-        entry.record().is_some_and(|record| {
-            self.player_looks_on(house) && crate::sim::stand_in::player_still_sends(record.opcode())
-                || !self.sim.ext_modules.is_empty()
-                    && super::planning::planning_dispatch_record(record)
-        })
+        self.house_is_eligible(house)
+            || entry.record().is_some_and(|record| {
+                self.player_looks_on(house)
+                    && crate::sim::stand_in::player_still_sends(record.opcode())
+                    || !self.sim.ext_modules.is_empty()
+                        && super::planning::planning_dispatch_record(record)
+            })
     }
 
     fn late_entry(&mut self, _house: CommandDispatchHouse, _entry: &QueuedCommand) {}

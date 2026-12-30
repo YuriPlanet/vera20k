@@ -419,13 +419,18 @@ impl LiveCommandSession {
     /// player on the way back to it, this does nothing: the relay's word alone
     /// ends such a player's part.
     pub fn abandon_start(&mut self, farewell: &[u8]) {
-        if self.uses_sequenced_lockstep()
+        if self.awaits_relay_start() {
+            self.transport.abandon_start(farewell);
+        }
+    }
+
+    /// Whether this player's game waits for its relay to start the match,
+    /// which can still be called off.
+    pub fn awaits_relay_start(&self) -> bool {
+        self.uses_sequenced_lockstep()
             && self.startup_pending()
             && !self.restoring_match()
             && !self.is_watching()
-        {
-            self.transport.abandon_start(farewell);
-        }
     }
 
     pub fn uses_sequenced_lockstep(&self) -> bool {
@@ -716,6 +721,14 @@ impl LiveCommandSession {
         self.sequenced
             .as_ref()
             .is_some_and(|session| session.exit_requested())
+    }
+
+    /// Whether the relay has every order of a player who leaves, so that the
+    /// others hear them even if this game closes now.
+    pub fn exit_delivered(&self) -> bool {
+        self.sequenced
+            .as_ref()
+            .is_some_and(|session| session.exit_delivered())
     }
 
     pub fn recovery_status(

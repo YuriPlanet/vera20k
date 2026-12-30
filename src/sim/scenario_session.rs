@@ -848,6 +848,11 @@ pub struct ScenarioSession {
     /// Values changed only by admitted TIMING / PROCESS_TIME events. Startup
     /// installs their roster once; a new scenario discards the old measurements.
     network_command_timing: Option<crate::sim::command_queue::NetworkCommandTiming>,
+    /// VERA: the frame at which each player's game last said that its player
+    /// is here, by command source ([`crate::sim::stand_in`]); `None` for one
+    /// who said that they leave for now. Empty until the first such sign.
+    #[serde(default)]
+    player_signs: BTreeMap<i8, Option<u32>>,
     /// VERA shared control: the House index each command sender (network
     /// source) controls, when players share Houses. Empty otherwise: every
     /// sender is then its House index, as in gamemd. Launch installs it once.
@@ -1598,6 +1603,7 @@ impl ScenarioSession {
         if !lockstep {
             self.network_max_ahead_frames = None;
             self.network_command_timing = None;
+            self.player_signs.clear();
             self.control_authority = ControlAuthority::default();
         }
     }
@@ -1636,12 +1642,30 @@ impl ScenarioSession {
             ahead as u16,
             houses,
         ));
+        self.player_signs.clear();
     }
 
     pub fn network_command_timing(
         &self,
     ) -> Option<&crate::sim::command_queue::NetworkCommandTiming> {
         self.network_command_timing.as_ref()
+    }
+
+    pub(crate) fn player_signs(&self) -> &BTreeMap<i8, Option<u32>> {
+        &self.player_signs
+    }
+
+    /// Every player still in the match counts as heard at `frame`.
+    pub(crate) fn start_player_signs(&mut self, frame: u32) {
+        let players = self
+            .network_command_timing
+            .iter()
+            .flat_map(|timing| timing.admitted_sources());
+        self.player_signs = players.map(|player| (player, Some(frame))).collect();
+    }
+
+    pub(crate) fn note_player_sign(&mut self, player: i8, sign: Option<u32>) {
+        self.player_signs.insert(player, sign);
     }
 
     /// EventClass::Add @0x00652230 (gamemd.exe instructions65223A..652258):
@@ -1906,6 +1930,7 @@ impl ScenarioSession {
         if let Some(timing) = self.network_command_timing.as_mut() {
             timing.retire_source(house);
         }
+        self.player_signs.remove(&house);
     }
 
     /// EventClass::Execute4C800C / 4C80B1. Transport validates source headers;
@@ -2329,6 +2354,11 @@ impl ScenarioSession {
             b"network-command-timing-v1".hash(hasher);
             timing.hash(hasher);
         }
+        // Only in a match whose players say that they are here.
+        if !s.player_signs.is_empty() {
+            b"scenario-player-signs-v1".hash(hasher);
+            s.player_signs.hash(hasher);
+        }
         s.start_header.hash(hasher);
         // observer_houses, like current_house, selects process-local presentation
         // and accepted outcome, and skips the observer's terminal score draw
@@ -2661,6 +2691,7 @@ impl ScenarioSession {
             observers: Vec::new(),
             network_max_ahead_frames: None,
             network_command_timing: None,
+            player_signs: BTreeMap::new(),
             shared_house_sources: Vec::new(),
             control_authority: ControlAuthority::default(),
             view: LocalViewIdentity::default(),

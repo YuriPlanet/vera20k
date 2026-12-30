@@ -1178,11 +1178,6 @@ fn hash_houses<'a>(
             (stand_in.difficulty() as i32).hash(hasher);
             stand_in.player_left().hash(hasher);
         }
-        // Only in a match whose players say that they are here.
-        if let Some(frame) = house.last_sign() {
-            b"house-last-sign-v1".hash(hasher);
-            frame.hash(hasher);
-        }
         // VERA AI (docs/en/vera-ai.md): tagged only off Original AI, so a world
         // without it hashes as before.
         match house.ai_profile() {
