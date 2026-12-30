@@ -481,7 +481,6 @@ pub(super) fn render(
             sim_runtime,
             match_presentation,
             rules,
-            settings,
             sidebar,
             shell,
         )

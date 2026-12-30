@@ -2148,7 +2148,18 @@ mod tests {
                 .six_tab_unit_counts(),
             [1, 1, 0]
         );
-        sidebar.set_active_tab(SidebarTab::Aircraft);
+        // The unit-tab key steps between the split tabs that have entries.
+        assert_eq!(sidebar.command_tab(4), Some(SidebarTab::Aircraft));
+        assert_eq!(sidebar.command_tab(5), None, "no ships");
+        for (active, next) in [
+            (SidebarTab::Building, 3),
+            (SidebarTab::Vehicle, 4),
+            (SidebarTab::Aircraft, 3),
+        ] {
+            sidebar.set_active_tab(active);
+            assert_eq!(sidebar.unit_tab_cycle_index(false), next, "{active:?}");
+            assert_eq!(sidebar.unit_tab_cycle_index(true), next, "{active:?}");
+        }
         assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
 
         // The last aircraft left while Vehicle still has an entry: the owner
@@ -2171,6 +2182,13 @@ mod tests {
         assert_eq!(sidebar.active_tab(), SidebarTab::Aircraft);
         sidebar.set_layout_spec(SidebarChromeLayoutSpec::stock());
         assert_eq!(sidebar.active_tab(), SidebarTab::Vehicle);
+
+        // A layout that keeps four tabs keeps the unit-tab key on their one
+        // unit tab, whatever the player's option says.
+        sidebar.set_active_tab(SidebarTab::Building);
+        assert_eq!(sidebar.unit_tab_cycle_index(false), 3);
+        assert_eq!(sidebar.command_tab(3), Some(SidebarTab::Vehicle));
+        assert_eq!(sidebar.command_tab(4), None);
     }
 
     /// Retail rules and art: whose cameo `TechnoTypeClass::GetCameo`

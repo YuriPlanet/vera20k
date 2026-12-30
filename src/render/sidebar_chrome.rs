@@ -1292,7 +1292,7 @@ fn build_theme_atlas(
                 .map_or(&[], |(_, _, frames)| frames.as_slice())
         };
         let b0 = part_frames(SidebarPart::Buildings);
-        if let Some(bay_geom) = six_tab_bay_geometry_full(layout, theme) {
+        if let Some(bay_geom) = six_tab_art_geometry(layout, theme) {
             let (tab_x, tab_y, pitch) = (bay_geom.tab_x, bay_geom.tab_y, bay_geom.pitch);
             let side1 = part_frames(SidebarPart::Middle)
                 .first()
@@ -1533,6 +1533,18 @@ fn six_tab_bay_geometry_full(
         pitch,
         repair_origin: non_negative_origin(spec.place(SidebarPart::Repair)),
         sell_origin: non_negative_origin(spec.place(SidebarPart::Sell)),
+    })
+}
+
+/// The bay the six-tab art is drawn for: `layout`'s, or the original table's
+/// when `layout` cannot hold six tabs. The match may play under another layout
+/// than the mod's (the touch HUD's, or the player's own over it), and
+/// `sidebar_render::sidebar_layout_spec` decides by that one whether the six
+/// tabs show.
+fn six_tab_art_geometry(layout: &MatchLayout, theme: SidebarTheme) -> Option<SixTabBayGeometry> {
+    six_tab_bay_geometry_full(layout, theme).or_else(|| {
+        let original = MatchLayout::original(theme == SidebarTheme::Allied);
+        six_tab_bay_geometry_full(original, theme)
     })
 }
 

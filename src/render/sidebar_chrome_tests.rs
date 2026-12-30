@@ -813,6 +813,12 @@ fn six_tab_bay_geometry_tracks_stock_phobos_and_custom_layouts() {
             None,
             "{name}: six_tab_bay_geometry_full must return None"
         );
+        // Its art still exists, for a match that plays under another layout.
+        assert_eq!(
+            super::six_tab_art_geometry(bad_layout, SidebarTheme::Soviet),
+            Some(nod),
+            "{name}: the art falls back to the original table"
+        );
     }
 
     // Negative combined Tabs+Buildings coordinates fall back safely (never clamped to 0),
