@@ -623,6 +623,19 @@ impl Simulation {
         if kind == Some(LocomotorKind::Walk) && self.path_grid().is_none() {
             return Err(String::from("Scatter Process requires navigation"));
         }
+        if kind == Some(LocomotorKind::Walk)
+            && rules.soldiers_inside_turn_to_scatter()
+            && self
+                .substrate
+                .entities
+                .status(id)
+                .is_some_and(|status| status.in_limbo())
+        {
+            return self
+                .process_ground_locomotor_one(id, rules, registry, frame_effects)
+                .map(|outcome| outcome.bridge_state_changed)
+                .map_err(|error| format!("Scatter Process failed: {error:?}"));
+        }
         let outcome = self
             .process_active_locomotor(
                 id,

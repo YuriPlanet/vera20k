@@ -158,6 +158,84 @@ fn player_scatter_event_gates_and_rng_prefix_match_native_gi() {
     assert_eq!(checked, 5);
 }
 
+/// A soldier inside a building who is told to scatter turns toward the cell he
+/// would walk to in a recording. He stays where he is.
+#[test]
+fn a_recorded_soldier_inside_turns_to_scatter() {
+    for (recorded, inside, turns) in [
+        (true, true, true),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=BIOR\n\
+             [E1]\nStrength=125\nSpeed=4\nSize=1\n\
+             Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n\
+             [BIOR]\nStrength=900\nPassengers=5\nInfantryAbsorb=yes\nSizeLimit=15\n",
+        ))
+        .unwrap();
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let reactor = sim
+            .spawn_object("BIOR", "Americans", 20, 20, 0, &rules)
+            .unwrap();
+        let man = sim
+            .spawn_object("E1", "Americans", 12, 12, 0, &rules)
+            .unwrap();
+        if inside {
+            assert!(crate::sim::passenger::board_passenger(
+                &mut sim,
+                &rules,
+                man,
+                reactor,
+                crate::sim::passenger::BoardingArm::InfantryBuilding,
+                None,
+                &mut FrameEffects::default(),
+            ));
+            // He walked in, so the nearest free cell is outside.
+            let place = &mut sim.substrate.entities.get_mut(man).unwrap().position;
+            place.set_rx_for_test(20);
+            place.set_ry_for_test(20);
+        }
+        assert_eq!(sim.substrate.entities.in_limbo(man), inside);
+        let facing = |sim: &Simulation| {
+            sim.substrate
+                .entities
+                .body_facing(man)
+                .unwrap()
+                .destination()
+        };
+        // Look away from every cell he could be sent to.
+        sim.substrate
+            .entities
+            .body_facing_mut_for_test(man)
+            .unwrap()
+            .snap(0x1234, 0);
+        let place = crate::sim::movement::ground_pose::position_world_coord;
+        let before = place(&sim.substrate.entities.get(man).unwrap().position);
+        sim.scatter(
+            man,
+            None,
+            ScatterFlags::new(true, true),
+            &rules,
+            None,
+            &mut FrameEffects::default(),
+        )
+        .unwrap();
+        let what = format!("recorded {recorded}, inside {inside}");
+        assert_eq!(facing(&sim) != 0x1234, turns, "{what}");
+        assert_eq!(sim.substrate.entities.in_limbo(man), inside, "{what}");
+        if inside {
+            let after = place(&sim.substrate.entities.get(man).unwrap().position);
+            assert_eq!(after, before, "{what}");
+        }
+    }
+}
+
 /// Original51AA40 asks active718080, then the physical Cell4834A0 before
 /// its current-Attack/same-reference exception. An armed CLEG transaction
 /// cannot approve that prefix without map inputs. No admission is executed

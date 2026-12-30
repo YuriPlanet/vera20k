@@ -186,7 +186,7 @@ impl LiveObjectPassOutcome {
 #[derive(Default)]
 pub(crate) struct GroundLocomotorOutcome {
     pub(super) movement: movement::MovementTickStats,
-    pub(super) bridge_state_changed: bool,
+    pub(in crate::sim) bridge_state_changed: bool,
 }
 
 #[derive(Default)]

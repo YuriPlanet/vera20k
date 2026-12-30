@@ -768,4 +768,11 @@ impl RuleSet {
     pub fn removed_riders_still_scan(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether a soldier inside a building who is told to scatter turns toward
+    /// the cell he would walk to. `InfantryClass::Scatter` runs his locomotor
+    /// without asking whether he is on the map (`0x0051D478`).
+    pub fn soldiers_inside_turn_to_scatter(&self) -> bool {
+        self.recording.is_some()
+    }
 }
