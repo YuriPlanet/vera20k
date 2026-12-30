@@ -615,35 +615,11 @@ impl Simulation {
         };
         if entity.category().is_infantry() {
             // The Infantry notice keeps the infantryman: its class AI runs on
-            // to the sequencer and locomotion actions.
-            self.substrate.aircraft_tracker_remove(stable_id);
-            infantry_crash_impact(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &mut self.houses,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-                effects,
-            );
-            self.apply_call_follow_ups(rules, effects);
+            // to the sequencer and locomotion actions. A Jumpjet's Process has
+            // given it already.
+            if !jumpjet {
+                self.crashed_soldier_impact(stable_id, rules, effects);
+            }
             return Ok(process);
         }
         // The impact UnInits the object; `FootClass::AI` returns on the
@@ -657,6 +633,43 @@ impl Simulation {
         }
         process.ended = true;
         Ok(process)
+    }
+
+    /// The impact notice of a crashed flying soldier (`0x0054D095`).
+    pub(in crate::sim::world) fn crashed_soldier_impact(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        self.substrate.aircraft_tracker_remove(stable_id);
+        infantry_crash_impact(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &*self.team_script_vm,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            stable_id,
+            rules,
+            effects,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// Teleport Process (`0x007192F0`): the warp and its arrival. A
