@@ -265,7 +265,7 @@ fn ra2_type_select_does_not_need_ares_or_phobos() {
 }
 
 #[test]
-fn the_switch_admits_every_building() {
+fn the_switch_admits_a_plain_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
     let (sim, order) = two_buildings("GAPOWR");
     let rules = rules("BuildingTypeSelectable=yes\n");
@@ -330,6 +330,23 @@ fn the_switch_still_requires_the_techno_class_checks() {
         tap(sim.entities(), &order, &rules, sim.interner()),
         vec![2],
         "the hooked type query does not bypass the TechnoClass checks"
+    );
+}
+
+/// Ares `MassSelectable=no` (`0x00459C03`) still overrides the Phobos hook's
+/// `0x00465D40` answer.
+#[test]
+fn ares_mass_selectable_no_overrides_the_phobos_switch() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (sim, order) = two_buildings("GAPOWR");
+    let rules = rules_with_gapowr("BuildingTypeSelectable=yes\n", "MassSelectable=no\n");
+    assert_eq!(
+        rules.building_type_select_admission("GAPOWR"),
+        BuildingTypeSelectAdmission::Refused
+    );
+    assert!(
+        tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
+        "Ares MassSelectable=no overrides the Phobos type query"
     );
 }
 

@@ -1773,8 +1773,8 @@ pub fn selection_dynamic_prefix(
     selection_techno_prefix(entity, entities, rules)
 }
 
-/// The TechnoClass checks shared by click, band and type selection
-/// (`0x006FC030`), after any building type query (`0x00465D40`).
+/// The TechnoClass checks (`0x006FC030`) after any building type query
+/// (`0x00465D40`), shared by band selection, type selection and N/M.
 fn selection_techno_prefix(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,

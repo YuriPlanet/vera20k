@@ -788,10 +788,10 @@ impl RuleSet {
         if object.undeploys_into.is_some() {
             return BuildingTypeSelectAdmission::Unconditional;
         }
-        let base = phobos_hook
-            || object.is_1x1_with_undeploy()
-            || (self.general.per_factory_queues && object.has_factory());
-        if object.band_selectable_with_base(base) {
+        if object.band_selectable_in_with_type_query_hook(
+            self.general.per_factory_queues,
+            phobos_hook,
+        ) {
             BuildingTypeSelectAdmission::CanBeSelectedNow
         } else {
             BuildingTypeSelectAdmission::Refused
