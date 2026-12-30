@@ -1496,7 +1496,7 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && !tuning.turtle && tuning.air_defense {
         // Bomb avoidance and escape from naval AA take the first move.
-        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, true);
+        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, tuning.base_radius, true);
         air_alarm::intercept(sim, view, profiles, state, orders, &mut resting);
     }
     tactics::manage_siege_choppers(sim, view, profiles, tuning, state, orders, log);
@@ -1533,7 +1533,7 @@ pub(crate) fn think_keeping(
     }
     let shuttle = state.tech_ride.map(|r| r.carrier);
     if tuning.next_gen && !tuning.turtle {
-        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, false);
+        counterbattery::defend_sites(sim, rules, view, profiles, state, orders, &mut resting, tuning.base_radius, false);
     }
     let mut walkers = Vec::new();
     let mut fliers = Vec::new();
