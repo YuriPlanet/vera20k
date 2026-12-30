@@ -51,6 +51,7 @@ use crate::sim::movement::{self, teleport_movement};
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
+use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::dispatch_airborne_cell_tag_event;
 use crate::sim::visceroid::unit_update_visceroid;
 use crate::sim::vision::FogState;
@@ -245,6 +246,35 @@ pub(crate) struct LocomotorProcess {
     per_cell_ran: bool,
     /// The Process UnInit its owner: an aircraft impact or a dead missile.
     ended: bool,
+}
+
+/// `UnitClass::Facing_Update` (`0x007365E8`) for a vehicle that has just begun
+/// to warp out: the fire visit, which makes it otherwise, already finds the
+/// vehicle frozen.
+fn turn_warping_turret(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    frame: u32,
+    rules: &RuleSet,
+) {
+    let Some((slot, entity)) = entities.get_in_hot_slot(id) else {
+        return;
+    };
+    let facing = movement::turret::facing_update_at_slot(
+        slot,
+        entity,
+        entities,
+        terrain_objects,
+        terrain,
+        rules,
+        interner,
+        frame,
+        None,
+    );
+    super::unit_post::apply_unit_facing(entities, &[facing], rules, interner, frame);
 }
 
 impl LocomotorProcess {
@@ -671,13 +701,24 @@ impl Simulation {
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         let overlay_registry = ctx.overlay_registry;
-        if self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.active_chrono_warp().is_some())
+        if let Some((entity, status)) = self.substrate.entities.get_with_status(stable_id)
+            && entity.active_chrono_warp().is_some()
         {
+            let last_turn = rules.warping_turret_turns_once_more()
+                && entity.category().is_unit()
+                && !status.is_warped_out();
             let bridge_state_changed = self.process_chrono_warp(stable_id, rules, ctx)?;
+            if last_turn && self.substrate.entities.is_warped_out(stable_id) {
+                turn_warping_turret(
+                    &mut self.substrate.entities,
+                    &self.interner,
+                    &self.terrain_objects,
+                    self.map.resolved_terrain.as_ref(),
+                    stable_id,
+                    self.session.binary_frame(),
+                    rules,
+                );
+            }
             return Ok(LocomotorProcess {
                 admitted: true,
                 bridge_state_changed,

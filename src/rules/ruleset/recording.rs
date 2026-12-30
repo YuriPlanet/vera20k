@@ -775,4 +775,12 @@ impl RuleSet {
     pub fn soldiers_inside_turn_to_scatter(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether the turret of a vehicle that the Chronosphere takes away turns
+    /// one step more in the frame in which it goes. The original tests for the
+    /// warp before the vehicle's movement starts it (`0x00736317`,
+    /// `0x007197D0`), and turns the turret after (`0x007365E8`).
+    pub fn warping_turret_turns_once_more(&self) -> bool {
+        self.recording.is_some()
+    }
 }

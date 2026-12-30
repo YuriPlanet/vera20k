@@ -923,4 +923,72 @@ mod halted_tests {
         assert_eq!(turret_after(false, true, 120), [0, 0]);
         assert_eq!(turret_after(true, true, 120), [0, 0]);
     }
+
+    /// The turret of a tank that the Chronosphere takes while its hull turns
+    /// follows the hull once more in a recording.
+    #[test]
+    fn a_recorded_turret_turns_as_its_tank_warps_out() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::sim::components::DriveCoord;
+        use crate::sim::movement::FacingClass;
+        use crate::sim::movement::teleport_movement::ChronoWarp;
+        use crate::sim::world::{ObjectAiCtx, Simulation};
+
+        for (recorded, offline, expected) in [
+            (true, false, 11790),
+            (false, false, 13100),
+            (true, true, 13100),
+        ] {
+            let mut rules = RuleSet::from_ini(&IniFile::from_str(
+                "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=6\nROT=5\nTurret=yes\n",
+            ))
+            .unwrap();
+            rules.set_phobos_for_test(true);
+            rules.set_recording_for_test(recorded.then(|| {
+                crate::rules::recording_rules::RecordingRules::new(
+                    crate::rules::cncnet_client::CncnetClient::V9_5_3,
+                )
+            }));
+            let mut sim = Simulation::new();
+            sim.interner = crate::sim::intern::test_interner();
+            let id = sim
+                .spawn_object("MTNK", "Russians", 5, 5, 0, &rules)
+                .unwrap();
+            sim.session.set_binary_frame_for_test(200);
+            let store = &mut sim.substrate.entities;
+            store
+                .status_mut(id)
+                .unwrap()
+                .deactivated_mut()
+                .latch(offline);
+            let mut hull = FacingClass::new(32768, 5);
+            hull.set(0, 184);
+            assert_eq!(hull.current(200), 11790);
+            *store.body_facing_mut_for_test(id).unwrap() = hull;
+            let tank = store.get_mut(id).unwrap();
+            tank.barrel_facing = Some(FacingClass::new(13100, 5));
+            let loco = tank.locomotor.as_mut().unwrap();
+            assert!(loco.begin_piggyback(LocomotorKind::Teleport, 199));
+            let to = DriveCoord {
+                x: 512,
+                y: 512,
+                z: 0,
+            };
+            let warp = loco.teleport_runtime_mut().unwrap();
+            warp.arm_chrono(ChronoWarp::new(to, 199));
+            let mut ctx = ObjectAiCtx::default();
+            let turret = |sim: &Simulation| {
+                let tank = sim.substrate.entities.get(id).unwrap();
+                tank.barrel_facing.unwrap().destination()
+            };
+            sim.process_active_locomotor(id, &rules, &mut ctx).unwrap();
+            assert!(sim.substrate.entities.is_warped_out(id));
+            assert_eq!(turret(&sim), expected, "{recorded} {offline}");
+            // It is frozen from the next frame on.
+            sim.session.set_binary_frame_for_test(201);
+            sim.process_active_locomotor(id, &rules, &mut ctx).unwrap();
+            assert_eq!(turret(&sim), expected, "{recorded} {offline}");
+        }
+    }
 }
