@@ -54,8 +54,10 @@ plays `SW.Sound`, raises the radar event and prints `Message.Launch`, each unles
 Flags skip it, and remembers the House's last Super (SWLastIndex), which a PostClick
 Super uses as its source.
 
-The Iron Curtain and Force Shield keep their stock handlers. The paradrops,
-Spy Plane, Lightning Storm and Psychic Reveal use their Ares redirects.
+The Force Shield keeps its stock handler, except that it covers every building with a
+cell in its circle, as Protect does, not only those whose center is inside. The Iron
+Curtain, paradrops, Spy Plane, Lightning Storm and Psychic Reveal use their Ares
+redirects.
 
 ## Psychic Reveal
 
