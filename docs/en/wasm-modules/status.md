@@ -1023,11 +1023,13 @@ each other while people watch.
   `src/sim/ext_state/vars.rs` (`lookup_opt`/`find_opt`),
   `src/sim/ext_modules/{rules,client_reads}.rs`,
   `src/app/ui_modules/{mod,tree,local,status}.rs`, and `[VERA] Copilot=` persistence.
-- Desktop Get Mods installs seat bots and player co-pilots separately. Skirmish shows
-  its Co-pilot menu for installed modules, saved selections and active permissions. Its Allow Automation
-  row controls the separate permission for client modules to issue automatic orders.
-  The controls remain hidden in Options, Pause, Play Profiles, Multiplayer Room
-  Game Options and Desktop Launcher Game Settings.
+- Desktop Get Mods installs seat bots and player co-pilots separately, and asks whether to use
+  a new co-pilot. Options → Extensions and Desktop Launcher Game Settings hold the co-pilot
+  list and Allow Automation, the separate permission for client modules to issue automatic
+  orders. Skirmish shows its Co-pilot menu only while an installed co-pilot is picked and
+  automation is allowed. A play profile that hides Extensions still shows it while a co-pilot
+  is installed or picked, or automation is allowed. The controls remain hidden in Pause, Play
+  Profiles and Multiplayer Room Game Options.
 - Tests in `src/skirmish_launch/bot_files.rs`, `src/app/persistence/options_profile.rs`,
   `src/app/shell_network_setup/teams.rs`, `src/ui/main_menu_dialogs/options/shell.rs`,
   `src/app/frontend/desktop_options/tests.rs`, `src/ui/skirmish_shell/page.rs`,

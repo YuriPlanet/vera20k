@@ -414,7 +414,25 @@ impl ShellMessageBox {
                 | ShellMessageBoxPurpose::MultiModRestart(_)
                 | ShellMessageBoxPurpose::ModMade(_)
         ) || self.is_mod_import()
+            || self.is_copilot_offer()
             || self.is_android_mods_box()
+    }
+
+    fn is_copilot_offer(&self) -> bool {
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        return matches!(self.purpose, ShellMessageBoxPurpose::UseCopilot(_));
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
+        return false;
     }
 
     fn is_android_mods_box(&self) -> bool {
@@ -512,6 +530,14 @@ pub enum ShellMessageBoxPurpose {
         target_os = "android"
     ))]
     ModAddChoice(String),
+    /// Asks whether to use the co-pilot file Get Mods just installed.
+    #[cfg(any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    ))]
+    UseCopilot(String),
     #[cfg(target_os = "android")]
     ModExportChoice(String),
     #[cfg_attr(target_os = "android", allow(dead_code))]

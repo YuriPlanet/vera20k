@@ -128,6 +128,31 @@ pub fn select_copilot_from_skirmish(
     window.request_redraw();
 }
 
+/// Pick a co-pilot and let it give orders, the player having agreed to both.
+pub fn use_copilot(
+    window: &crate::app::state::PlatformWindow,
+    config: &crate::app::config::Config,
+    skirmish_shell: &mut SkirmishShellState,
+    process_assets: &mut ProcessAssets,
+    settings: &mut RetailOptionsProfile,
+    file: String,
+) {
+    let mut pick = |settings: &mut RetailOptionsProfile, pick| {
+        select_copilot_from_skirmish(
+            window,
+            config,
+            skirmish_shell,
+            process_assets,
+            settings,
+            pick,
+        );
+    };
+    pick(settings, CopilotPick::File(file));
+    if !settings.automation_allowed() {
+        pick(settings, CopilotPick::ToggleAutomation);
+    }
+}
+
 fn apply_skirmish_copilot_selection(
     settings_dir: Option<&std::path::Path>,
     mod_ctx: Option<&crate::util::play_profiles::ActiveModProfile>,
@@ -2942,7 +2967,7 @@ mod tests {
             "Picking a module must not grant automated orders"
         );
         assert_eq!(skirmish_shell.selected_copilot(), "autoplay_copilot.wasm");
-        assert!(skirmish_shell.shows_copilot_menu());
+        assert!(!skirmish_shell.shows_copilot_menu());
         assert!(skirmish_shell.shows_game_options_button());
         assert!(skirmish_shell.profile_choices().is_empty());
         assert!(forked.is_none());
@@ -2958,6 +2983,7 @@ mod tests {
             CopilotPick::ToggleAutomation,
         );
         assert!(settings.automation_allowed() && skirmish_shell.automation_allowed());
+        assert!(skirmish_shell.shows_copilot_menu());
         // Removing the co-pilot leaves a separately granted permission alone.
         apply_skirmish_copilot_selection(
             Some(dir.path()),
@@ -2971,9 +2997,8 @@ mod tests {
         assert!(settings.copilot().is_empty());
         assert!(settings.automation_allowed());
 
-        // Removing the last file must leave a way to revoke the permission.
-        skirmish_shell.set_copilots(Vec::new(), String::new(), settings.automation_allowed());
-        assert!(skirmish_shell.shows_copilot_menu());
+        // The permission left behind is revoked in Options, not here.
+        assert!(!skirmish_shell.shows_copilot_menu());
         apply_skirmish_copilot_selection(
             Some(dir.path()),
             None,

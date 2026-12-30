@@ -731,20 +731,24 @@ and co-pilots. For a mod, follow these steps.
 
 #### Downloading bots and co-pilots
 
-Choose **Download** for a bot or co-pilot in **Get Mods**, then open **Skirmish**.
+Choose **Download** for a bot or co-pilot in **Get Mods**.
 Each download is a single checked WebAssembly file. You can use it without restarting
 or changing your active mod.
 
 - **Bot** takes a computer seat. Choose it in that seat's AI list. Bots go in `Bots/`.
-- **Co-pilot** helps you play your own side. Choose it in the **Co-pilot** menu, which
-  appears for installed modules, saved selections or an active automation permission.
-  **Off** clears the selection.
-- The same menu has a separate **Allow Automation** switch. It starts off. Turning it on
-  lets client modules issue automatic orders, including other modules in that game.
-  Choosing or clearing a co-pilot leaves this permission unchanged.
+- **Co-pilot** helps you play your own side in Skirmish and Campaign. After the download the
+  game asks whether to use it. **Yes** picks it and turns on **Allow Automation**. **No**
+  leaves it installed and unused.
+- **Options → Extensions** has both settings: the **Co-pilot** list, where **Off** clears the
+  choice, and **Allow Automation**, which starts off. It lets client modules give automatic
+  orders, including those of mods and maps. Choosing or clearing a co-pilot leaves this
+  permission unchanged.
+- While an installed co-pilot is picked and may give orders, Skirmish also shows a **Co-pilot**
+  menu with the same two settings.
 
 Changed your mind during a module download? **Cancel** discards the unfinished file.
-Updates keep the old version. Choose the new version in Skirmish when you want to switch.
+Updates keep the old version. Choose a new bot in its seat's AI list, and a new co-pilot in
+**Options → Extensions**.
 
 #### Importing mods in-game (`Add Mod`)
 

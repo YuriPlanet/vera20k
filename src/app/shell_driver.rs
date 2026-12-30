@@ -1604,6 +1604,24 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            Purpose::UseCopilot(file) => {
+                if yes {
+                    super::shell_skirmish::use_copilot(
+                        &state.platform.window,
+                        &state.config,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.process_assets,
+                        &mut state.settings,
+                        file,
+                    );
+                }
+            }
             #[cfg(target_os = "android")]
             Purpose::ModNotice => state.platform.window.request_redraw(),
             #[cfg(target_os = "android")]
