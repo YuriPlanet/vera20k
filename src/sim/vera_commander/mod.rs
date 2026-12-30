@@ -1228,7 +1228,7 @@ fn think_with_cache(
     army::captured_sites::sell_captures(
         sim, rules, &view, profiles, &mut state.army, &mut orders, sell_captures,
     );
-    let mut groups = orders.into_groups();
+    let mut harvest = Vec::new();
     // Where its harvesters mine, weighed for each trip (`HarvesterRoute=`).
     // Nothing commits it yet to open a way it cannot drive.
     if controls_forces && tuning.harvester_route {
@@ -1242,10 +1242,13 @@ fn think_with_cache(
             routes,
             raw_ore,
             &|_, _| false,
-            &mut groups,
+            &|id| orders.held(id),
+            &mut harvest,
             &mut log,
         );
     }
+    let mut groups = orders.into_groups();
+    groups.extend(harvest);
     let factories = production::Factories::of(&view, profiles, rules, sim);
     let mut free_engineers = 0usize;
     let mut covering_tech = 0usize;

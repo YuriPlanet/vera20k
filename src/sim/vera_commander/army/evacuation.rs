@@ -699,7 +699,7 @@ fn a_vertical_bomb_uses_the_live_ramp_and_never_calls_for_a_sale() {
 }
 
 // An enemy sphere can use the same 3x3 as its source or as a crush
-// destination. Only loosen expensive idle concentrations. Do not break
+// destination. Keep mining on a separate ore cell. Do not break
 // a sortie, a pickup, a repair or our own superweapon staging.
 pub(super) fn spread(
     sim: &Simulation,
@@ -717,10 +717,14 @@ pub(super) fn spread(
     {
         return;
     }
-    let mut mass = std::collections::BTreeMap::<Cell, (i64, i32)>::new();
+    use super::super::harvester_route::{can_space, live_ore};
+    use crate::sim::components::NavTargetRef;
+    const SPACE_ORE: u8 = 52;
+    let mut mass = std::collections::BTreeMap::new();
+    let mut arrivals = std::collections::BTreeMap::new();
     let mut candidates = vec![];
-    for u in view.army() {
-        if !matches!(u.kind, Kind::Vehicle | Kind::Naval)
+    for u in &view.own {
+        if !matches!(u.kind, Kind::Vehicle | Kind::Naval | Kind::Harvester)
             || u.docked
             || u.airborne
             || u.invulnerable
@@ -745,6 +749,15 @@ pub(super) fn spread(
         }
         let value = i64::from(p.cost.max(0));
         change_mass(&mut mass, u.cell, value, 1);
+        // A miner already driving to another patch is leaving one
+        // cluster and may create another. Count it once in each view.
+        let nav = sim.entities().get(u.id).and_then(|e| e.navigation.nav_com());
+        let destination = match nav {
+            Some(NavTargetRef::Cell { rx, ry }) if u.kind == Kind::Harvester
+                && u.mission == Some(MissionType::Harvest) && live_ore(sim, rules, (rx, ry)) => (rx, ry),
+            _ => u.cell,
+        };
+        change_mass(&mut arrivals, destination, value, 1);
         if !orders.held(u.id)
             && !resting.contains(&u.id)
             && !u.deployed
@@ -760,31 +773,35 @@ pub(super) fn spread(
             && !state.trips.iter().any(|t| t.passengers.contains(&u.id))
             && u.passengers == 0
             && u.cargo.is_empty()
-            && matches!(
-                u.mission,
-                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep)
-            )
+            && (if u.kind == Kind::Harvester {
+                // Give each miner a full warning window to work.
+                can_space(sim, rules, u) && !state.orders.get(&u.id).is_some_and(|o|
+                    o.kind == SPACE_ORE && view.frame.saturating_sub(o.frame) < superweapons::SPHERE_WARNING)
+            } else {
+                matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep))
+            })
             && sim.entities().attack_target_of(u.id).is_none()
-            && sim
-                .entities()
-                .get(u.id)
-                .is_some_and(|e| e.navigation.nav_com().is_none())
+            && nav.is_none()
         {
             candidates.push((u, p, value));
         }
     }
-    candidates.sort_by_key(|&(u, _, v)| (std::cmp::Reverse(v), u.id));
+    // Move idle combat vehicles first so a mixed group can keep mining.
+    candidates.sort_by_key(|&(u, _, v)| (u.kind == Kind::Harvester, std::cmp::Reverse(v), u.id));
     let mut reserved = BTreeSet::new();
     for (u, p, value) in candidates {
-        if !tempting(&mass, u.cell, 0, 0) {
+        if !tempting(&mass, u.cell, 0, 0) || !tempting(&arrivals, u.cell, 0, 0) {
             continue;
         }
         let Some(zone) = reach_of(sim, profiles, u) else {
             continue;
         };
         change_mass(&mut mass, u.cell, -value, -1);
-        let next = escape(u.cell, 4, |c| {
+        change_mass(&mut arrivals, u.cell, -value, -1);
+        let miner = u.kind == Kind::Harvester;
+        let clear = |c| {
             !reserved.contains(&c)
+                && !tempting(&arrivals, c, value, 1)
                 && !tempting(&mass, c, value, 1)
                 && reaches(sim, zone, c, 0)
                 && !orders.blocks_ground_cell(c, false)
@@ -795,14 +812,33 @@ pub(super) fn spread(
                             && distance_sq(e.cell, c) <= (g.ground_range.clamp(0, 64) + 2).pow(2)
                     })
                 })
+        };
+        let ore = miner.then(|| escape(u.cell, 8, |c| live_ore(sim, rules, c) && clear(c))).flatten();
+        // Only an idle, empty miner can wait on bare ground. A working
+        // miner keeps its harvest mission even on a crowded field.
+        let next = ore.or_else(|| {
+            if miner && !super::super::harvester_route::can_wait_off_ore(sim, u) {
+                return None;
+            }
+            escape(u.cell, 4, clear)
+        }).filter(|&at| {
+            !miner || orders.issue(state, &[u], SPACE_ORE, cell_key(at), None, |id| {
+                if ore.is_some() {
+                    Command::clicked_mission(id, MissionType::Harvest,
+                        crate::sim::combat::TargetKind::Cell(at.0, at.1))
+                } else {
+                    Command::Move { entity_id: id, target_rx: at.0, target_ry: at.1 }
+                }
+            })
         });
         if let Some(at) = next {
-            orders.move_to_exact(state, u, at);
+            if !miner { orders.move_to_exact(state, u, at); }
             orders.hold(u.id);
             resting.insert(u.id);
             reserved.insert(at);
         }
         change_mass(&mut mass, next.unwrap_or(u.cell), value, 1);
+        change_mass(&mut arrivals, next.unwrap_or(u.cell), value, 1);
     }
 }
 

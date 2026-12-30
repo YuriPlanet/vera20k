@@ -11,9 +11,11 @@
 
 mod grid;
 
+pub(super) const SPHERE_WARNING: u32 = 180;
+
 pub(super) fn imminent_sphere(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
     find_ready_super(sim, rules, owner, SuperWeaponKind::ChronoSphere).is_some()
-        || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= 180)
+        || sphere_eta(sim, rules, owner).is_some_and(|eta| eta <= SPHERE_WARNING as i32)
 }
 
 pub(super) fn staging(order: &LastOrder, frame: u32) -> bool {
