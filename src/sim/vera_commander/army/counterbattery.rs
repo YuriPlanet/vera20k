@@ -122,6 +122,28 @@ fn fleet_threat(e: &Seen, gun: &Profile, fleet: &[&Own], profiles: &Profiles) ->
             && profiles.get(u.type_id).is_some_and(|p| gun.rate_vs(p) > 0))
 }
 
+// The engine can pursue a target long after the commander drops its
+// duplicate-order record. Prefer a newly issued attack while it takes
+// effect, then use the live pursuit. Never extend a lost contact.
+fn pursuit(order: Option<&LastOrder>, now: u32, mission: Option<MissionType>, live: Option<u64>) -> Option<u64> {
+    if let Some(o) = order.filter(|o| o.kind == ATTACK && now.saturating_sub(o.frame) < 180) {
+        return Some(o.target);
+    }
+    live.filter(|_| mission == Some(MissionType::Attack))
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn an_interceptor_keeps_a_live_pursuit_after_the_command_record_expires() {
+    let order = LastOrder {kind: ATTACK, target: 2, frame: 100};
+    let attack = Some(MissionType::Attack);
+    assert_eq!(pursuit(Some(&order), 130, attack, Some(1)), Some(2));
+    assert_eq!(pursuit(Some(&order), 400, attack, Some(1)), Some(1));
+    assert_eq!(pursuit(None, 400, attack, Some(1)), Some(1));
+    assert_eq!(pursuit(None, 400, Some(MissionType::Move), Some(1)), None);
+    assert_eq!(pursuit(Some(&order), 400, attack, None), None);
+}
+
 pub(super) fn respond(
     sim: &Simulation,
     rules: &RuleSet,
@@ -245,14 +267,15 @@ pub(super) fn respond(
     // same urgency. A higher threat or an unreachable target breaks the lock.
     let mut assigned = BTreeMap::new();
     for &ship in fleet.iter() {
-        if let Some(o) = state.orders.get(&ship.id)
-            && o.kind == ATTACK && (view.frame.saturating_sub(o.frame) < 180
-                || (ship.mission == Some(MissionType::Attack)
-                    && sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id()) == Some(o.target)))
-            && let Some((key, enemy, gun)) = targets.iter().find(|(_, e, _)| e.id == o.target)
+        let live = sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id());
+        if let Some(id) = pursuit(state.orders.get(&ship.id), view.frame, ship.mission, live)
+            && let Some((key, enemy, gun)) = targets.iter().find(|(_, e, _)| e.id == id)
             && can_reach(ship, enemy, gun, key.0.0)
+            && (contacts::in_range(sim, rules, ship, enemy)
+                || profiles.get(ship.type_id).is_some_and(|p|
+                    flotilla::approach(sim, rules, view, profiles, ship, p, enemy).is_some()))
         {
-            assigned.insert(ship.id, (o.target, key.0.0));
+            assigned.insert(ship.id, (id, key.0.0));
         }
     }
     for ((std::cmp::Reverse(danger), _, _, _), e, p) in targets {
