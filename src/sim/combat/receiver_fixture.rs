@@ -719,6 +719,7 @@ pub fn handle_entity_deaths(
                 rules,
                 overlay_registry,
                 None,
+                false,
             )
         },
     )
