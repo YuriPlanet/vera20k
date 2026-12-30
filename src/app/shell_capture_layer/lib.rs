@@ -48,7 +48,7 @@ pub mod app {
         shell_movies_credits, shell_random_map, shell_saved_seeds, shell_skirmish,
     };
     pub(crate) use vera20k_app_leaf::app::{
-        PlatformState, audio_runtime, cheat_panel, config, maps, mods, process_assets,
+        PlatformState, audio_runtime, cheat_panel, config, maps, mod_library, mods, process_assets,
         process_exit, process_random, recent_replays, renderer_state, saved_games_page,
         scenario_catalog, shell_route, shell_rules, strings, ui_sound,
     };

@@ -113,8 +113,9 @@ Launch
     │   ├─ Display, Game Options, UI Options and Audio Options
     │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
-    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download, Back;
+    │   ├─ Mods (not in the web build): mod list, Play Only This or Apply Order【VERA.INI [Paths] Mod, [MultiMod]; restarts】,
+    │   │   Enable/Disable Mod, Move Up, Move Down, Delete Mod;
+    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download or Uninstall, Back;
     │   │   Add Mod → import ZIPs or folders, or Make Your Own; Open Mods Folder
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)

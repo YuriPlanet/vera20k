@@ -29,7 +29,7 @@ use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
 use crate::ui::get_mods_shell;
-use crate::ui::mods_shell::{self, MULTI_PAGE, ModsLayout, PAGE};
+use crate::ui::mods_shell::{self, ModsLayout, PAGE};
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::geom::ShellAlign;
@@ -42,31 +42,28 @@ use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 /// its right edge for the mark of the mod in use.
 const ROW_TEXT_INSET: i32 = 2;
 
-/// Bright warning amber-orange for the non-blocking Multi-Mod conversion
-/// conflict banner at the top of the Mods page.
-const MULTI_MOD_WARNING_RGB: [f32; 3] = [1.0, 0.55, 0.2];
+/// Bright warning amber-orange for the non-blocking conversion conflict
+/// banner at the top of the Mods page.
+const WARNING_RGB: [f32; 3] = [1.0, 0.55, 0.2];
 
 /// What the box under the list says about `row`, a line each: its name,
-/// whether it is in use / enabled / disabled or what it needs, who made it,
-/// what it is, and its terms ([`mods_shell::DETAIL_TEXTS`]).
-fn detail_lines(row: &Listed, in_use: bool, multi_order: Option<usize>, multi_mod: bool) -> [Option<String>; 5] {
-    let state: Option<String> = if multi_mod {
-        if let Some(order) = multi_order {
-            Some(crate::i18n::tr_fill(
-                "VERA:ModEnabledAt",
-                &[("order", &(order + 1).to_string())],
-            ))
-        } else if let Some(needs) = row.needs.as_ref() {
-            Some(crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]))
-        } else {
-            Some(crate::i18n::tr("VERA:ModDisabledState"))
-        }
-    } else if in_use {
-        Some(crate::i18n::tr("VERA:ModInUse"))
-    } else {
-        row.needs
-            .as_ref()
-            .map(|needs| crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]))
+/// whether it is enabled or in use, or what it needs, who made it, what it is, and its
+/// terms ([`mods_shell::DETAIL_TEXTS`]).
+fn detail_lines(row: &Listed, position: Option<usize>, in_use: bool) -> [Option<String>; 5] {
+    let mod_state = || match (position, row.needs.as_ref()) {
+        (Some(position), _) => crate::i18n::tr_fill(
+            "VERA:ModEnabledAt",
+            &[("order", &(position + 1).to_string())],
+        ),
+        (None, Some(needs)) => crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]),
+        // Started with a switch, not from the saved order.
+        (None, None) if in_use => crate::i18n::tr("VERA:ModInUse"),
+        (None, None) => crate::i18n::tr("VERA:ModDisabledState"),
+    };
+    let state = match row.folder {
+        Some(_) => Some(mod_state()),
+        // The original game is not switched on or off.
+        None => in_use.then(|| crate::i18n::tr("VERA:ModInUse")),
     };
     let author = row
         .author
@@ -126,8 +123,34 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
     ]
 }
 
-fn multi_nodes() -> NodeSpec {
-    mods_shell::nodes_for(true)
+/// The captions of the buttons that change with the selected row, by id.
+type ButtonLabels = [(u16, &'static str); 2];
+
+/// The top button's caption and help: the waiting order's, else the picked
+/// row's.
+fn use_button(mods: &Mods) -> (&'static str, &'static str) {
+    if mods.order_waits() {
+        ("VERA:ModApplyOrder", "VERA:ModApplyOrderHelp")
+    } else {
+        ("VERA:ModUse", "VERA:ModUseHelp")
+    }
+}
+
+fn toggle_button(position: Option<usize>) -> (&'static str, &'static str) {
+    if position.is_some() {
+        ("VERA:ModDisable", "VERA:ModDisableHelp")
+    } else {
+        ("VERA:ModEnable", "VERA:ModEnableHelp")
+    }
+}
+
+/// Get Mods' one button for a mod that stands so.
+fn library_button(standing: Option<Standing>) -> (&'static str, &'static str) {
+    match standing {
+        Some(Standing::Installed) => ("VERA:ModUninstall", "VERA:ModUninstallHelp"),
+        Some(Standing::Newer) => ("VERA:Update", "VERA:GetModsDownloadHelp"),
+        _ => ("VERA:Download", "VERA:GetModsDownloadHelp"),
+    }
 }
 
 /// One of the two pages: the Mods page lists what is installed, Get Mods what
@@ -136,15 +159,12 @@ fn multi_nodes() -> NodeSpec {
 struct ModsPage<'a> {
     mods: &'a Mods,
     library: bool,
-    multi_mod: bool,
 }
 
 impl ModsPage<'_> {
     fn spec(self) -> &'static MenuPageSpec {
         if self.library {
             &get_mods_shell::PAGE
-        } else if self.multi_mod {
-            &MULTI_PAGE
         } else {
             &PAGE
         }
@@ -153,75 +173,64 @@ impl ModsPage<'_> {
     fn nodes(self) -> fn() -> NodeSpec {
         if self.library {
             get_mods_shell::nodes
-        } else if self.multi_mod {
-            multi_nodes
         } else {
             mods_shell::nodes
         }
     }
 
     fn layout(self, gpu: &crate::render::gpu::GpuContext, wide: bool) -> ModsLayout {
-        use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout_for};
+        use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout};
         if self.library {
             get_mods_layout(gpu, wide)
         } else {
-            mods_layout_for(gpu, wide, self.multi_mod)
+            mods_layout(gpu, wide)
         }
     }
 
-    /// The buttons that are dark while they have nothing to do: Use This Mod
-    /// for a selection that is nothing to change to, Download for a mod that
-    /// is here or cannot be played.
+    /// The buttons that are dark while they have nothing to do: Play Only This
+    /// for what is played already, Enable for a mod that cannot be played,
+    /// Delete for the original game, Download for a mod that cannot be played.
     fn enabled(self, dialogs: &DialogController, selected: Option<usize>) -> Vec<(u16, bool)> {
         let mods = self.mods;
         if self.library {
-            let can = crate::app::shell_get_mods::can_download(mods, dialogs);
+            let can = crate::app::shell_get_mods::can_act(mods, dialogs);
             return vec![(get_mods_shell::DOWNLOAD, can)];
         }
-        if self.multi_mod {
-            let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
-            let multi_pos = picked_row
-                .and_then(|r| r.folder.as_deref())
-                .and_then(|f| mods.multi_order_of(f));
-            let multi_len = mods.multi_draft().map_or(0, <[String]>::len);
-            return vec![
-                (mods_shell::USE, mods.multi_has_changes()),
-                (
-                    mods_shell::MULTI_TOGGLE,
-                    picked_row.is_some_and(|r| {
-                        r.folder.is_some() && (multi_pos.is_some() || r.needs.is_none())
-                    }),
-                ),
-                (mods_shell::MULTI_UP, multi_pos.is_some_and(|pos| pos > 0)),
-                (
-                    mods_shell::MULTI_DOWN,
-                    multi_pos.is_some_and(|pos| pos + 1 < multi_len),
-                ),
-            ];
-        }
-        vec![(mods_shell::USE, mods.switch_to(selected).is_some())]
+        let row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
+        let position = self.position(row);
+        let enabled_mods = mods.draft().map_or(0, <[String]>::len);
+        vec![
+            (
+                mods_shell::USE,
+                mods.order_waits() || row.is_some_and(|row| mods.can_switch_to(row)),
+            ),
+            (mods_shell::DELETE, row.is_some_and(|row| row.folder.is_some())),
+            (
+                mods_shell::TOGGLE,
+                row.is_some_and(|r| {
+                    r.folder.is_some() && (position.is_some() || r.needs.is_none())
+                }),
+            ),
+            (mods_shell::MOVE_UP, position.is_some_and(|pos| pos > 0)),
+            (
+                mods_shell::MOVE_DOWN,
+                position.is_some_and(|pos| pos + 1 < enabled_mods),
+            ),
+        ]
     }
 
-    /// Whether the currently selected row in Multi-Mod Mode is enabled.
-    fn selected_multi_enabled(self, selected: Option<usize>) -> bool {
-        if !self.multi_mod {
-            return false;
-        }
-        self.mods
-            .page()
-            .and_then(|rows| selected.and_then(|idx| rows.get(idx)))
-            .and_then(|row| row.folder.as_deref())
-            .and_then(|folder| self.mods.multi_order_of(folder))
-            .is_some()
+    /// `row`'s place in the edited load order, from 0, if it is enabled.
+    fn position(self, row: Option<&Listed>) -> Option<usize> {
+        self.mods.position_of(row?.folder.as_deref()?)
     }
 
-    /// Warning banner text when two or more enabled mods in Multi-Mod Mode
-    /// ship conflicting full-conversion rulesets.
+    /// Warning banner text when two or more enabled mods ship conflicting
+    /// full-conversion rulesets.
     fn conflict_warning(self) -> Option<String> {
-        if !self.multi_mod {
+        if self.library {
             return None;
         }
-        let slots = self.mods.multi_full_conversion_conflict_slots();
+        let slots = self.mods.full_conversion_conflict_slots();
         if slots.len() < 2 {
             return None;
         }
@@ -240,7 +249,7 @@ impl ModsPage<'_> {
     fn texts(
         self,
         selected: Option<usize>,
-    ) -> (Option<String>, [Option<String>; 5], Option<&'static str>) {
+    ) -> (Option<String>, [Option<String>; 5], ButtonLabels) {
         let installed = self.mods.page().unwrap_or_default();
         if self.library {
             let library = self.mods.library();
@@ -248,36 +257,25 @@ impl ModsPage<'_> {
             let lines = offered.map(|offered| {
                 library_lines(offered, self.mods.library().standing(offered, installed))
             });
-            let update =
-                offered.is_some_and(|item| library.standing(item, installed) == Standing::Newer);
-            let button = if update {
-                "VERA:Update"
-            } else {
-                "VERA:Download"
-            };
+            let (button, _) = library_button(
+                offered.map(|offered| library.standing(offered, installed)),
+            );
             return (
                 library.empty_hint(),
                 lines.unwrap_or_default(),
-                Some(button),
+                [(get_mods_shell::DOWNLOAD, button); 2],
             );
         }
         let row = selected.and_then(|row| installed.get(row));
-        let order = if self.multi_mod {
-            row.and_then(|r| r.folder.as_deref())
-                .and_then(|f| self.mods.multi_order_of(f))
-        } else {
-            None
-        };
-        let toggle_label_key = self.multi_mod.then_some(if order.is_some() {
-            "VERA:ModDisable"
-        } else {
-            "VERA:ModEnable"
-        });
-        let lines = row.map(|row| detail_lines(row, self.mods.in_use(row), order, self.multi_mod));
+        let position = self.position(row);
+        let lines = row.map(|row| detail_lines(row, position, self.mods.in_use(row)));
         (
             crate::app::mods::none_installed_hint(installed),
             lines.unwrap_or_default(),
-            toggle_label_key,
+            [
+                (mods_shell::TOGGLE, toggle_button(position).0),
+                (mods_shell::USE, use_button(self.mods).0),
+            ],
         )
     }
 
@@ -307,38 +305,22 @@ impl ModsPage<'_> {
             return Some((library_title(offered), Some(mark)));
         }
         let listed = installed.get(index)?;
-        if self.multi_mod {
-            let order = listed
-                .folder
-                .as_deref()
-                .and_then(|f| self.mods.multi_order_of(f));
-            if let Some(pos) = order {
-                let label = crate::i18n::tr_fill(
-                    "VERA:ModOrderBadge",
-                    &[
-                        ("order", &(pos + 1).to_string()),
-                        ("title", &listed.title()),
-                    ],
-                );
-                let active_here = listed.folder.as_deref().is_some_and(|f| {
-                    self.mods
-                        .active_multi()
-                        .iter()
-                        .any(|a| a.eq_ignore_ascii_case(f))
-                });
-                let mark = active_here.then(|| crate::i18n::tr("VERA:ModInUse"));
-                return Some((label, mark));
-            }
-            return Some((
-                listed.title().into_owned(),
-                Some(crate::i18n::tr("VERA:ModDisabledState")),
-            ));
+        let mark = self.mods.in_use(listed).then(|| crate::i18n::tr("VERA:ModInUse"));
+        if listed.folder.is_none() {
+            return Some((listed.title().into_owned(), mark));
         }
-        let in_use = self.mods.in_use(listed);
-        Some((
-            listed.title().into_owned(),
-            in_use.then(|| crate::i18n::tr("VERA:ModInUse")),
-        ))
+        let Some(position) = self.position(Some(listed)) else {
+            let off = mark.unwrap_or_else(|| crate::i18n::tr("VERA:ModDisabledState"));
+            return Some((listed.title().into_owned(), Some(off)));
+        };
+        let label = crate::i18n::tr_fill(
+            "VERA:ModOrderBadge",
+            &[
+                ("order", &(position + 1).to_string()),
+                ("title", &listed.title()),
+            ],
+        );
+        Some((label, mark))
     }
 }
 
@@ -348,7 +330,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
     let Some(root) = dialogs.root_in(page.spec().dialog) else {
         return;
     };
-    let (mut hint, mut lines, mut toggle_label_key) = page.texts(selected);
+    let (mut hint, mut lines, labels) = page.texts(selected);
     let mut warning = page.conflict_warning();
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
@@ -362,16 +344,14 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
             break;
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
-        if (id == Some(mods_shell::MULTI_TOGGLE) || id == Some(get_mods_shell::DOWNLOAD))
-            && let Some(key) = toggle_label_key.take()
-        {
+        if let Some((_, key)) = labels.iter().find(|(button, _)| id == Some(*button)) {
             // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
-            // `Prop::Label` with the string key to flip Enable/Disable cleanly.
+            // `Prop::Label` with the string key to flip it cleanly.
             crate::ui::shell::page::set_if_changed(
                 gui,
                 child,
                 Prop::Label,
-                Value::Text(key.to_owned()),
+                Value::Text((*key).to_owned()),
             );
             continue;
         }
@@ -407,12 +387,20 @@ fn mods_status_key(
         });
     }
     let hovered = menu_page::hovered_id(controller, spec.dialog)?;
-    if page.multi_mod && hovered == mods_shell::MULTI_TOGGLE {
-        return Some(if page.selected_multi_enabled(selected) {
-            "VERA:ModDisableHelp"
-        } else {
-            "VERA:ModEnableHelp"
-        });
+    let rows = page.mods.page().unwrap_or_default();
+    match hovered {
+        mods_shell::TOGGLE => {
+            let row = selected.and_then(|row| rows.get(row));
+            return Some(toggle_button(page.position(row)).1);
+        }
+        mods_shell::USE => return Some(use_button(page.mods).1),
+        get_mods_shell::DOWNLOAD => {
+            let library = page.mods.library();
+            let offered = selected.and_then(|row| library.mods().get(row));
+            let standing = offered.map(|offered| library.standing(offered, rows));
+            return Some(library_button(standing).1);
+        }
+        _ => {}
     }
     spec.button(hovered).map(|button| button.tooltip_key)
 }
@@ -443,11 +431,7 @@ pub fn render_mods_page(
         return Ok(false);
     }
     let library = kind == ShellSlideKind::GetMods;
-    let page = ModsPage {
-        mods,
-        library,
-        multi_mod: !library && mods.multi_draft().is_some(),
-    };
+    let page = ModsPage { mods, library };
     let spec = page.spec();
     let layout = page.layout(&renderer.gpu, shell_layout.wide());
     let (scale, dialog) = (layout.page.scale, spec.dialog);
@@ -591,7 +575,7 @@ pub fn render_mods_page(
         // conflict warning, from their statics.
         if let (Some((gui, root)), Some(atlas)) = (frame.buttons, atlas) {
             let rgb_of = |id: i32| {
-                (id == i32::from(mods_shell::WARNING_TEXT)).then_some(MULTI_MOD_WARNING_RGB)
+                (id == i32::from(mods_shell::WARNING_TEXT)).then_some(WARNING_RGB)
             };
             let style = GuiStyle {
                 rgb_of: Some(&rgb_of),

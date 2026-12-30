@@ -165,12 +165,9 @@ pub struct PathsConfig {
     /// from `[Paths] Mod`. The text as written: `app::mods` decides whether
     /// it names a usable folder, so a wrong name never stops the config load.
     mod_name: Option<String>,
-    /// Experimental: whether `[VERA] ExperimentalMaster` and
-    /// `[VERA] MultiModMode` are both enabled at startup.
-    multi_mod_mode: bool,
-    /// Ordered list of enabled mod folder names from `[MultiMod]` (`0=`, `1=`, ...),
-    /// capped at 32 entries.
-    multi_mod_order: Vec<String>,
+    /// The mods to play with in load order, at most 32: [`Self::mod_name`]'s,
+    /// or the `[MultiMod]` list that starts with it.
+    mod_order: Vec<String>,
     saved_game_dir: bool,
     migration: Option<legacy::Migration>,
 }
@@ -223,15 +220,21 @@ impl PathsConfig {
         self.mod_name.as_deref().filter(|name| !name.is_empty())
     }
 
-    /// Whether experimental Multi-Mod Mode is active (`ExperimentalMaster` && `MultiModMode`).
-    pub fn multi_mod_mode(&self) -> bool {
-        self.multi_mod_mode
+    /// The mod folders this launch asks for, in load order; none is the
+    /// original game.
+    pub fn mod_order(&self) -> &[String] {
+        &self.mod_order
     }
 
-    /// Ordered mod folder names from `[MultiMod]` (`0=`, `1=`, ...), capped at
-    /// 32 entries; the `[Paths] Mod` one while that section was never saved.
-    pub fn multi_mod_order(&self) -> &[String] {
-        &self.multi_mod_order
+    /// Play with `folder` alone, or the original game, whatever the settings
+    /// say: a browser page names its mod itself.
+    #[cfg(any(
+        test,
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    fn select(&mut self, folder: Option<String>) {
+        self.mod_order = folder.iter().cloned().collect();
+        self.mod_name = folder;
     }
 
     /// Client extension modules' local key-value stores, one folder per mod
@@ -536,7 +539,7 @@ impl GameConfig {
         let mut config = ini
             .config(&directory, game.unwrap_or(Path::new("/retail")))
             .context(ConfigFileError { path, parse: true })?;
-        config.paths.mod_name = web_mod();
+        config.paths.select(web_mod());
         Ok(config)
     }
 
@@ -1943,67 +1946,76 @@ mod tests {
     }
 
     #[test]
-    fn multi_mod_config_order_quoting_and_master_gate() {
-        let ini = b"\
-[Paths]
-Mod=SingleMod
-
-[VERA]
-ExperimentalMaster=yes
-MultiModMode=yes
-
-[MultiMod]
-2=\"Mod; With Semicolon\"
-0=FirstMod
-bad=Ignored
-1=  Spaced  
-0=DuplicateIgnored
-";
-        let cfg = StartupIni::new(ini)
-            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
-            .unwrap();
-        assert_eq!(cfg.paths.mod_name(), Some("SingleMod"));
-        assert!(cfg.paths.multi_mod_mode());
-        assert_eq!(
-            cfg.paths.multi_mod_order(),
-            &["FirstMod", "Spaced", "Mod; With Semicolon"]
-        );
-
-        let gated = StartupIni::new(
-            b"[Paths]\nMod=SingleMod\n[VERA]\nExperimentalMaster=no\nMultiModMode=yes\n[MultiMod]\n0=A\n",
-        )
-        .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
-        .unwrap();
-        assert!(!gated.paths.multi_mod_mode());
-        assert_eq!(gated.paths.mod_name(), Some("SingleMod"));
-        assert_eq!(gated.paths.multi_mod_order(), &["A"]);
-
-        // Turning the mode on keeps the mod in use, until a list is saved; an
-        // unreadable switch is off.
+    fn the_mod_list_counts_while_it_starts_with_the_mod_in_paths() {
         let order = |ini: &str| {
-            let config = StartupIni::new(ini.as_bytes())
+            StartupIni::new(ini.as_bytes())
                 .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
-                .unwrap();
-            (
-                config.paths.multi_mod_mode(),
-                config.paths.multi_mod_order().to_vec(),
-            )
+                .unwrap()
+                .paths
+                .mod_order()
+                .to_vec()
         };
-        let on = "[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster=yes\nMultiModMode=yes\n";
-        assert_eq!(order(on), (true, vec!["Solo".to_owned()]));
-        assert_eq!(order(&format!("{on}[MultiMod]\n0=\n")), (true, vec![]));
-        assert!(!order("[VERA]\nExperimentalMaster=maybe\nMultiModMode=yes\n").0);
+        assert!(order("").is_empty());
+        assert_eq!(order("[Paths]\nMod=Solo\n"), ["Solo"]);
+        assert_eq!(
+            order(
+                "[Paths]\nMod=firstmod\n[MultiMod]\n2=\"Mod; With Semicolon\"\n0=FirstMod\n\
+                 bad=Ignored\n1=  Spaced  \n0=DuplicateIgnored\n"
+            ),
+            ["FirstMod", "Spaced", "Mod; With Semicolon"]
+        );
+        // Another mod, or none, written since the list was saved.
+        assert_eq!(order("[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n"), ["Solo"]);
+        assert!(order("[Paths]\nMod=\n[MultiMod]\n0=A\n1=B\n").is_empty());
 
-        // Capped at 32 non-empty entries in numeric order.
-        let mut many = String::from("[MultiMod]\n");
+        // Capped at 32 entries in numeric order.
+        let mut many = String::from("[Paths]\nMod=Mod00\n[MultiMod]\n");
         for i in (0..40).rev() {
             many.push_str(&format!("{i}=Mod{i:02}\n"));
         }
-        let capped = StartupIni::new(many.as_bytes())
+        let capped = order(&many);
+        assert_eq!((capped.len(), capped[31].as_str()), (32, "Mod31"));
+    }
+
+    /// The game asks for the order, so a browser page's mod must be in it.
+    #[test]
+    fn a_mod_the_page_names_is_the_one_played() {
+        let mut paths = StartupIni::new(b"[Paths]\nMod=A\n[MultiMod]\n0=A\n1=B\n")
             .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
-            .unwrap();
-        assert_eq!(capped.paths.multi_mod_order().len(), 32);
-        assert_eq!(capped.paths.multi_mod_order()[0], "Mod00");
-        assert_eq!(capped.paths.multi_mod_order()[31], "Mod31");
+            .unwrap()
+            .paths;
+        paths.select(Some("Web".into()));
+        assert_eq!((paths.mod_name(), paths.mod_order()), (Some("Web"), &["Web".to_owned()][..]));
+        paths.select(None);
+        assert_eq!((paths.mod_name(), paths.mod_order()), (None, &[][..]));
+    }
+
+    /// Settings from when mixing mods was an experimental option, which kept
+    /// its list apart from `[Paths] Mod`.
+    #[test]
+    fn a_mix_from_the_experimental_option_is_kept_while_it_was_on() {
+        let order = |switches: &str, list: &str| {
+            StartupIni::new(
+                format!("[Paths]\nMod=Solo\n[VERA]\n{switches}\n{list}").as_bytes(),
+            )
+            .config(Path::new("/tmp"), Path::new("/tmp/ra2"))
+            .unwrap()
+            .paths
+            .mod_order()
+            .to_vec()
+        };
+        let on = "ExperimentalMaster=yes\nMultiModMode=yes";
+        assert_eq!(order(on, "[MultiMod]\n0=A\n1=B\n"), ["A", "B"]);
+        assert_eq!(order(on, ""), ["Solo"]);
+        assert!(order(on, "[MultiMod]\n0=\n").is_empty());
+        for off in [
+            "ExperimentalMaster=no\nMultiModMode=yes",
+            "ExperimentalMaster=yes\nMultiModMode=no",
+            "ExperimentalMaster=maybe\nMultiModMode=yes",
+        ] {
+            assert_eq!(order(off, "[MultiMod]\n0=A\n1=B\n"), ["Solo"], "{off}");
+            // Also where the list began with the mod played alone.
+            assert_eq!(order(off, "[MultiMod]\n0=Solo\n1=B\n"), ["Solo"], "{off}");
+        }
     }
 }

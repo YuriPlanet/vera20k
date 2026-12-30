@@ -1,4 +1,4 @@
-//! Composite `ActiveMod` builder for experimental Multi-Mod Mode.
+//! Composite `ActiveMod` builder for playing several mods together.
 //!
 //! Assembles 2..=32 installed mods in user-selected load order into one
 //! ephemeral `ModFolder::Prepared` plus a merged `ModDefinition` so
@@ -170,11 +170,11 @@ pub fn compose_in(
     media_mode: MediaArchiveMode,
 ) -> Result<ActiveMod, String> {
     if folders.len() < 2 {
-        return Err("Multi-Mod Mode requires at least two mods to compose".to_owned());
+        return Err("Mixing mods takes at least two".to_owned());
     }
     if folders.len() > MAX_MOD_LAYERS {
         return Err(format!(
-            "Multi-Mod Mode supports at most {MAX_MOD_LAYERS} mods at once"
+            "At most {MAX_MOD_LAYERS} mods can be played together"
         ));
     }
 
@@ -249,7 +249,7 @@ pub fn compose_in(
     let classic_count = sources.iter().filter(|m| m.is_classic_ra2).count();
     if classic_count > 0 && classic_count < sources.len() {
         return Err(
-            "Cannot combine a classic Red Alert 2 mod with a Yuri's Revenge mod in Multi-Mod Mode."
+            "Cannot combine a classic Red Alert 2 mod with a Yuri's Revenge mod."
                 .to_owned(),
         );
     }
@@ -736,7 +736,7 @@ fn merge_generic_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
 fn assign_expansion_slots(items: &[(usize, u8, PathBuf)]) -> Result<Vec<(u8, PathBuf)>, String> {
     if items.len() > 100 {
         return Err(format!(
-            "Multi-Mod Mode supports at most 100 expansion MIX archives combined (found {}).",
+            "Mods played together can have at most 100 expansion MIX archives (found {}).",
             items.len()
         ));
     }

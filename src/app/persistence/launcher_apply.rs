@@ -537,11 +537,11 @@ pub(crate) fn dispatch_launcher_parent_result(
                 );
             }
         }
-        // VERA's own. Written first: Use This Mod leaves the game from the
+        // VERA's own. Written first: Play Only This leaves the game from the
         // Mods page, whose Back builds the parent again.
         LauncherParentResult::Mods => {
             persist_options_profile_mut(config, settings);
-            crate::app::shell_mods::open_mods_page_for(
+            crate::app::shell_mods::open_mods_page(
                 config.game_config(),
                 &renderer.gpu,
                 &mut frontend.chrome,
@@ -549,7 +549,6 @@ pub(crate) fn dispatch_launcher_parent_result(
                 &mut frontend.mods,
                 dialogs,
                 shell_layout,
-                settings.effective_multi_mod_mode(),
             );
         }
         LauncherParentResult::Profiles => {

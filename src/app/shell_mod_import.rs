@@ -1458,7 +1458,7 @@ pub fn poll_mod_import(
 }
 
 /// The library's mod is in `Mods`, as `folder`: ask whether to play it, or
-/// show an installed notice in Multi-Mod Mode so the player can enable and
+/// show an installed notice while mods are mixed so the player can enable and
 /// order it from the Mods screen without touching `[Paths] Mod`.
 fn mod_downloaded(
     platform: &PlatformState,
@@ -1479,7 +1479,7 @@ fn mod_downloaded(
         .find(|row| row.folder.as_ref() == Some(&folder))
         .map_or_else(|| folder.clone(), |row| row.title().into_owned());
     mods.library_mut().set_added(folder.clone());
-    if options_profile.effective_multi_mod_mode() {
+    if mods.keeps_a_mix() {
         mod_import_notice(
             &platform.window,
             renderer,
@@ -1504,7 +1504,7 @@ fn mod_downloaded(
         tr_fill("VERA:GetModsAdded", &[("mod", &title)]),
         tr("VERA:ModRestart"),
         tr("VERA:Later"),
-        ShellMessageBoxPurpose::ModRestart(Some(folder)),
+        ShellMessageBoxPurpose::ModRestart(vec![folder]),
     );
 }
 
@@ -1538,7 +1538,10 @@ fn mod_imported(
         &folder,
     );
     let selected = super::shell_mods::mods_selected(dialogs);
-    if play && mods.switch_to(selected).is_some() {
+    let row = mods
+        .page()
+        .and_then(|rows| selected.and_then(|row| rows.get(row)));
+    if play && !mods.keeps_a_mix() && row.is_some_and(|row| mods.can_switch_to(row)) {
         return super::shell_mods::answer_mod_restart(
             platform,
             config,
@@ -1552,7 +1555,7 @@ fn mod_imported(
             strings,
             settings,
             exit,
-            Some(folder),
+            vec![folder],
             true,
         );
     }

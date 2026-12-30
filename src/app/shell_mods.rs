@@ -7,8 +7,15 @@ use crate::app::PlatformState;
 use crate::app::frontend::frontend_owners::{MainMenuOwner, ShellMessageBoxPurpose};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_chrome::ShellChromeOwner;
-use crate::app::frontend::shell_layout::{ShellLayout, mods_layout_for};
+use crate::app::frontend::shell_layout::{ShellLayout, mods_layout};
 use crate::app::input::state::MatchInputState;
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+use crate::app::mod_library::{Place, Removal};
 use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
@@ -44,16 +51,16 @@ pub(super) fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app
         .unwrap_or_default()
 }
 
-/// The rows of the Mods page: in Multi-Mod Mode with what its warning needs.
-fn page_mods(game_config: Option<&GameConfig>, multi_mod: bool) -> Vec<crate::app::mods::Listed> {
-    match game_config {
-        Some(config) if multi_mod => crate::app::mods::installed_for_multi(&config.paths),
-        _ => installed_mods(game_config),
-    }
+/// The installed mods as the Mods page needs them, with what its warning reads.
+fn page_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Listed> {
+    game_config
+        .map(|config| crate::app::mods::installed_with_kinds(&config.paths))
+        .unwrap_or_default()
 }
 
-/// Open the Mods page with what `Mods` holds now and the in-use row selected,
-/// or the mod Get Mods has just added.
+/// Open the Mods page with what `Mods` holds now, the enabled mods first in
+/// load order, and what this run plays selected, or the mod Get Mods has just
+/// added.
 pub fn open_mods_page(
     game_config: Option<&GameConfig>,
     gpu: &GpuContext,
@@ -63,41 +70,11 @@ pub fn open_mods_page(
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
 ) {
-    open_mods_page_for(
-        game_config,
-        gpu,
-        chrome,
-        main_menu,
-        mods,
-        dialogs,
-        shell_layout,
-        false,
-    );
-}
-
-/// Open the Mods page for single-mod (`false`) or experimental Multi-Mod Mode (`true`).
-#[allow(clippy::too_many_arguments, reason = "matches open_mods_page")]
-pub fn open_mods_page_for(
-    game_config: Option<&GameConfig>,
-    gpu: &GpuContext,
-    chrome: &mut ShellChromeOwner,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    multi_mod: bool,
-) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
-    let installed = page_mods(game_config, multi_mod);
-    if multi_mod {
-        mods.open_multi_draft(&installed);
-        let draft = mods.multi_draft().unwrap_or_default();
-        let rows = crate::app::mods::ordered_rows_for_multi(&installed, draft);
-        mods.set_page(Some(rows));
-    } else {
-        mods.clear_multi_draft();
-        mods.set_page(Some(installed));
-    }
+    let installed = page_mods(game_config);
+    mods.open_draft(&installed);
+    let rows = crate::app::mods::ordered_rows(&installed, mods.draft().unwrap_or_default());
+    mods.set_page(Some(rows));
     super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::Mods, mods_shell::DIALOG);
     mods_sync(gpu, mods, dialogs, shell_layout);
     if let Some(folder) = mods.library_mut().take_added() {
@@ -121,24 +98,19 @@ pub fn refresh_mods_page(
     if !on_mods_page {
         return;
     }
-    let installed = page_mods(game_config, mods.multi_draft().is_some());
-    let rows = if let Some(draft) = mods.multi_draft().map(<[String]>::to_vec) {
-        let kept: Vec<String> = draft
-            .into_iter()
-            .filter(|wanted| {
-                installed.iter().any(|row| {
-                    row.folder
-                        .as_deref()
-                        .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
-                })
-            })
-            .collect();
-        mods.set_multi_draft(kept.clone());
-        crate::app::mods::ordered_rows_for_multi(&installed, &kept)
-    } else {
-        installed
-    };
+    let installed = page_mods(game_config);
+    let mut draft = mods.draft().unwrap_or_default().to_vec();
+    draft.retain(|wanted| {
+        installed.iter().any(|row| {
+            row.folder
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
+        })
+    });
+    let rows = crate::app::mods::ordered_rows(&installed, &draft);
+    mods.set_draft(draft);
     let selected = mods_selected(dialogs);
+    let in_use = rows.iter().position(|row| mods.in_use(row));
     let Some(page) = mods.page_mut() else {
         return;
     };
@@ -148,7 +120,10 @@ pub fn refresh_mods_page(
     let picked = selected
         .and_then(|row| page.get(row))
         .map(|row| row.folder.clone());
-    let selected = picked.and_then(|folder| rows.iter().position(|row| row.folder == folder));
+    // A deleted mod's row leaves the selection to what this run plays.
+    let selected = picked
+        .and_then(|folder| rows.iter().position(|row| row.folder == folder))
+        .or(in_use);
     *page = rows;
     update_mods_list(mods, dialogs, selected, false);
 }
@@ -197,37 +172,17 @@ pub(super) fn update_list(
     }
 }
 
-fn multi_nodes() -> vera20k_gui::NodeSpec {
-    mods_shell::nodes_for(true)
-}
-
 fn mods_sync(
     gpu: &GpuContext,
     mods: &Mods,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
 ) -> ModsLayout {
-    let multi_mod = mods.multi_draft().is_some();
-    let layout = mods_layout_for(gpu, shell_layout.wide(), multi_mod);
-    let in_use = mods.page().map(|rows| {
-        let selected = if multi_mod {
-            (!rows.is_empty()).then_some(0)
-        } else {
-            rows.iter().position(|row| mods.in_use(row))
-        };
-        (rows.len(), selected)
-    });
-    sync_list(
-        dialogs,
-        mods_shell::DIALOG,
-        if multi_mod {
-            multi_nodes
-        } else {
-            mods_shell::nodes
-        },
-        &layout,
-        in_use,
-    );
+    let layout = mods_layout(gpu, shell_layout.wide());
+    let rows = mods
+        .page()
+        .map(|rows| (rows.len(), rows.iter().position(|row| mods.in_use(row))));
+    sync_list(dialogs, mods_shell::DIALOG, mods_shell::nodes, &layout, rows);
     layout
 }
 
@@ -309,12 +264,11 @@ pub fn handle_mods_mouse(
     down: Option<bool>,
 ) -> Option<ModsAction> {
     let layout = mods_sync(&renderer.gpu, mods, dialogs, shell_layout);
-    let multi_mod = mods.multi_draft().is_some();
     let selected = mods_selected(dialogs);
     let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
     let picked_folder_str = picked_row.and_then(|r| r.folder.as_deref());
-    let multi_pos = picked_folder_str.and_then(|f| mods.multi_order_of(f));
-    let multi_len = mods.multi_draft().map_or(0, <[String]>::len);
+    let position = picked_folder_str.and_then(|f| mods.position_of(f));
+    let enabled_mods = mods.draft().map_or(0, <[String]>::len);
     #[cfg(target_os = "android")]
     let (picked, naming) = (
         picked_folder(mods, dialogs).is_some(),
@@ -323,31 +277,25 @@ pub fn handle_mods_mouse(
     let enabled = [
         (
             mods_shell::USE,
-            if multi_mod {
-                mods.multi_has_changes()
-            } else {
-                mods.switch_to(selected).is_some()
-            },
+            mods.order_waits() || picked_row.is_some_and(|row| mods.can_switch_to(row)),
         ),
         (
-            mods_shell::MULTI_TOGGLE,
-            multi_mod
-                && picked_row.is_some_and(|r| {
-                    r.folder.is_some() && (multi_pos.is_some() || r.needs.is_none())
-                }),
+            mods_shell::DELETE,
+            picked_row.is_some_and(|row| row.folder.is_some()),
         ),
         (
-            mods_shell::MULTI_UP,
-            multi_mod && multi_pos.is_some_and(|pos| pos > 0),
+            mods_shell::TOGGLE,
+            picked_row.is_some_and(|r| {
+                r.folder.is_some() && (position.is_some() || r.needs.is_none())
+            }),
         ),
+        (mods_shell::MOVE_UP, position.is_some_and(|pos| pos > 0)),
         (
-            mods_shell::MULTI_DOWN,
-            multi_mod && multi_pos.is_some_and(|pos| pos + 1 < multi_len),
+            mods_shell::MOVE_DOWN,
+            position.is_some_and(|pos| pos + 1 < enabled_mods),
         ),
         #[cfg(target_os = "android")]
         (mods_shell::RENAME, picked),
-        #[cfg(target_os = "android")]
-        (mods_shell::DELETE, picked),
         #[cfg(target_os = "android")]
         (mods_shell::OPEN_FOLDER, picked),
         #[cfg(target_os = "android")]
@@ -366,7 +314,6 @@ pub fn handle_mods_mouse(
         }
         layout.rect_of(id)
     };
-    let nodes = || mods_shell::nodes_for(multi_mod);
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -374,7 +321,7 @@ pub fn handle_mods_mouse(
         input,
         &mut sounds,
         mods_shell::DIALOG,
-        nodes,
+        mods_shell::nodes,
         rect_of,
         &enabled,
         down,
@@ -386,7 +333,7 @@ pub fn handle_mods_mouse(
             if mods.name_dialog().is_some()
                 && id != mods_shell::NAME_OK
                 && id != mods_shell::NAME_CLOSE => {}
-        Some(mods_shell::USE) if multi_mod => use_multi_mod_draft(
+        Some(mods_shell::USE) => apply_order(
             platform,
             config,
             renderer,
@@ -398,36 +345,24 @@ pub fn handle_mods_mouse(
             strings,
             settings,
         ),
-        Some(mods_shell::USE) => use_picked_mod(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            main_menu,
-            mods,
-            dialogs,
-            process_assets,
-            strings,
-            settings,
-        ),
-        Some(mods_shell::MULTI_TOGGLE) if multi_mod => {
+        Some(mods_shell::TOGGLE) => {
             if let Some(folder) = picked_folder_str.map(str::to_owned) {
-                mods.multi_toggle(&folder);
-                reorder_multi_rows(mods, dialogs, Some(&folder));
+                mods.toggle(&folder);
+                reorder_rows(mods, dialogs, Some(&folder));
             }
         }
-        Some(mods_shell::MULTI_UP) if multi_mod => {
+        Some(mods_shell::MOVE_UP) => {
             if let Some(folder) = picked_folder_str.map(str::to_owned)
-                && mods.multi_move(&folder, -1)
+                && mods.move_by(&folder, -1)
             {
-                reorder_multi_rows(mods, dialogs, Some(&folder));
+                reorder_rows(mods, dialogs, Some(&folder));
             }
         }
-        Some(mods_shell::MULTI_DOWN) if multi_mod => {
+        Some(mods_shell::MOVE_DOWN) => {
             if let Some(folder) = picked_folder_str.map(str::to_owned)
-                && mods.multi_move(&folder, 1)
+                && mods.move_by(&folder, 1)
             {
-                reorder_multi_rows(mods, dialogs, Some(&folder));
+                reorder_rows(mods, dialogs, Some(&folder));
             }
         }
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -438,7 +373,7 @@ pub fn handle_mods_mouse(
             target_os = "linux",
             target_os = "android"
         ))]
-        Some(mods_shell::ADD) if !multi_mod => {
+        Some(mods_shell::ADD) => {
             let selected = mods_selected(dialogs).and_then(|row| {
                 mods.page()
                     .and_then(|rows| rows.get(row))
@@ -504,15 +439,21 @@ pub fn handle_mods_mouse(
                 open_name_dialog(mods, dialogs, crate::app::mods::NameDialog::Rename(folder));
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        ))]
         Some(mods_shell::DELETE) => ask_delete_picked_mod(
-            &platform.window,
+            platform,
             renderer,
             shell_art,
             main_menu,
             mods,
             dialogs,
             process_assets,
+            strings,
             settings,
         ),
         #[cfg(target_os = "android")]
@@ -557,13 +498,17 @@ pub fn handle_mods_mouse(
     None
 }
 
-#[cfg(target_os = "android")]
 fn picked_folder(mods: &Mods, dialogs: &DialogController) -> Option<String> {
     let selected = mods_selected(dialogs)?;
     mods.page()?.get(selected)?.folder.clone()
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
 fn mods_notice(
     window: &crate::app::state::PlatformWindow,
     renderer: &RendererState,
@@ -592,37 +537,106 @@ fn mods_notice(
     );
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
 fn ask_delete_picked_mod(
-    window: &crate::app::state::PlatformWindow,
+    platform: &PlatformState,
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     main_menu: &mut MainMenuOwner,
     mods: &Mods,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
+    strings: &Strings,
     options_profile: &RetailOptionsProfile,
 ) {
     let Some(folder) = picked_folder(mods, dialogs) else {
         return;
     };
+    let title = mods.title_of(&folder);
+    let question = format!("{title}\n\n{}", tr("VERA:ModDeleteConfirm"));
+    let place = Place::Folder(folder);
+    ask_removal(
+        platform,
+        renderer,
+        shell_art,
+        main_menu,
+        mods,
+        dialogs,
+        process_assets,
+        strings,
+        options_profile,
+        question,
+        tr("VERA:ModDelete"),
+        Removal { title, place },
+    );
+}
+
+/// Ask `question` before `removal`, with `confirm` on the button that agrees.
+/// The desktop game does not take away a mod it is playing: it still reads
+/// that folder, and Windows would refuse.
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+pub(super) fn ask_removal(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    main_menu: &mut MainMenuOwner,
+    mods: &Mods,
+    dialogs: &mut DialogController,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    options_profile: &RetailOptionsProfile,
+    question: String,
+    confirm: String,
+    removal: Removal,
+) {
+    let playing = matches!(&removal.place, Place::Folder(folder) if mods.plays(folder));
+    if playing && !cfg!(target_os = "android") {
+        mods_notice(
+            &platform.window,
+            renderer,
+            shell_art,
+            main_menu,
+            dialogs,
+            process_assets,
+            strings,
+            options_profile,
+            tr_fill("VERA:ModDeleteInUse", &[("mod", &removal.title)]),
+        );
+        return;
+    }
     open_mods_box(
-        window,
+        &platform.window,
         renderer,
         shell_art,
         main_menu,
         dialogs,
         process_assets,
         options_profile,
-        tr("VERA:ModDeleteConfirm"),
-        tr("VERA:ModDelete"),
+        question,
+        confirm,
         tr("VERA:Cancel"),
-        ShellMessageBoxPurpose::ModDelete(folder),
+        ShellMessageBoxPurpose::ModDelete(removal),
     );
 }
 
-#[cfg(target_os = "android")]
-pub fn answer_mod_delete(
+/// The answer to [`ask_removal`], on the Mods page or on Get Mods.
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+pub fn answer_removal(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -634,47 +648,65 @@ pub fn answer_mod_delete(
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
     on_mods_page: bool,
-    folder: &str,
-    delete: bool,
+    removal: &Removal,
+    agreed: bool,
 ) {
     platform.window.request_redraw();
-    if !delete {
+    if !agreed {
         return;
     }
     let Some(game_config) = config.game_config() else {
         return;
     };
-    let dir = game_config.paths.mods_dir().join(folder);
-    let id = crate::app::mods::mod_id(&dir).unwrap_or_default();
-    let text = match std::fs::remove_dir_all(&dir) {
-        Ok(()) => {
-            log::info!("Mods: deleted {}", dir.display());
-            if !crate::util::mod_actions::forget(folder, &id) {
+    let removed = match &removal.place {
+        Place::Folder(folder) => {
+            #[cfg(target_os = "android")]
+            let id = crate::app::mods::mod_id(&game_config.paths.mods_dir().join(folder))
+                .unwrap_or_default();
+            let removed = crate::app::mods::delete_folder(&game_config.paths, folder);
+            #[cfg(target_os = "android")]
+            if removed.is_ok() && !crate::util::mod_actions::forget(folder, &id) {
                 log::warn!("Mods: the shortcuts of {folder} were not dropped");
             }
-            if game_config.paths.mod_name() == Some(folder) {
-                let _ = keep_mod_choice(
-                    platform,
-                    config,
-                    renderer,
-                    shell_art,
-                    main_menu,
-                    mods,
-                    dialogs,
-                    process_assets,
-                    strings,
-                    options_profile,
-                    None,
-                );
-            }
-            tr_fill("VERA:ModDeleted", &[("mod", &folder)])
+            removed
+        }
+        Place::File(path) => std::fs::remove_file(path),
+    };
+    let text = match &removed {
+        Ok(()) => {
+            log::info!("Mods: deleted {:?}", removal.place);
+            tr_fill("VERA:ModDeleted", &[("mod", &removal.title)])
         }
         Err(error) => {
-            log::warn!("Mods: could not delete {}: {error}", dir.display());
-            tr("VERA:ModActionFailed")
+            log::warn!("Mods: could not delete {:?}: {error}", removal.place);
+            tr_fill("VERA:ModDeleteFailed", &[("mod", &removal.title)])
         }
     };
+    let kept = match &removal.place {
+        Place::Folder(folder) if removed.is_ok() => mods.replace_folder(folder, None),
+        _ => None,
+    };
+    // First, so the pages are right also where VERA.INI cannot be written.
     refresh_mods_page(config.game_config(), on_mods_page, mods, dialogs);
+    super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
+    // The next start must not ask for a folder that is gone.
+    if let Some(kept) = kept
+        && !keep_order(
+            platform,
+            config,
+            renderer,
+            shell_art,
+            main_menu,
+            mods,
+            dialogs,
+            process_assets,
+            strings,
+            options_profile,
+            &kept,
+        )
+    {
+        return;
+    }
     mods_notice(
         &platform.window,
         renderer,
@@ -1298,8 +1330,8 @@ fn rename_mod(
     log::info!("Mods: renamed {from} to {name}");
     set_mod_name(&mods_dir.join(name), name);
     let _ = crate::util::mod_actions::forget(from, "");
-    if game_config.paths.mod_name() == Some(from) {
-        let _ = keep_mod_choice(
+    if let Some(kept) = mods.replace_folder(from, Some(name)) {
+        let _ = keep_order(
             platform,
             config,
             renderer,
@@ -1310,7 +1342,7 @@ fn rename_mod(
             process_assets,
             strings,
             options_profile,
-            Some(name),
+            &kept,
         );
     }
     select_installed_mod(config.game_config(), on_mods_page, mods, dialogs, name);
@@ -1341,8 +1373,7 @@ pub fn draw_name_dialog_over(
     let Some(atlas) = shell_art.skirmish_chrome() else {
         return;
     };
-    let multi_mod = mods.multi_draft().is_some();
-    let scale = mods_layout_for(&renderer.gpu, shell_layout.wide(), multi_mod)
+    let scale = mods_layout(&renderer.gpu, shell_layout.wide())
         .page
         .scale;
     let parts = name_dialog_parts(&renderer.gpu, shell_art);
@@ -1480,7 +1511,10 @@ pub fn select_installed_mod(
     let selected = mods
         .page()
         .and_then(|rows| rows.iter().position(|row| row.folder.as_deref() == Some(folder)));
-    update_mods_list(mods, dialogs, selected, true);
+    // It can be gone again: added on Get Mods and uninstalled there.
+    if selected.is_some() {
+        update_mods_list(mods, dialogs, selected, true);
+    }
 }
 
 pub fn answer_mod_made(
@@ -1519,36 +1553,38 @@ pub fn close_mods_page(
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
     mods.set_page(None);
-    mods.clear_multi_draft();
+    mods.clear_draft();
     mods.library_mut().close();
     chrome.set_shell_route(ShellRoute::MainMenu);
 }
 
-fn reorder_multi_rows(
+fn reorder_rows(
     mods: &mut Mods,
     dialogs: &mut DialogController,
     keep_folder: Option<&str>,
 ) {
-    let Some(draft) = mods.multi_draft().map(<[String]>::to_vec) else {
+    let Some(draft) = mods.draft().map(<[String]>::to_vec) else {
         return;
     };
     let Some(current) = mods.page().map(<[crate::app::mods::Listed]>::to_vec) else {
         return;
     };
-    let ordered = crate::app::mods::ordered_rows_for_multi(&current, &draft);
-    let selected = keep_folder.and_then(|wanted| {
-        ordered.iter().position(|row| {
-            row.folder
-                .as_deref()
-                .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
-        })
+    let ordered = crate::app::mods::ordered_rows(&current, &draft);
+    let selected = ordered.iter().position(|row| {
+        match (row.folder.as_deref(), keep_folder) {
+            (Some(folder), Some(wanted)) => folder.eq_ignore_ascii_case(wanted),
+            (None, None) => true,
+            _ => false,
+        }
     });
     mods.set_page(Some(ordered));
     update_mods_list(mods, dialogs, selected, true);
 }
 
-#[allow(clippy::too_many_arguments, reason = "matches use_picked_mod")]
-fn use_multi_mod_draft(
+/// Apply Order, or Play Only This for the picked row while no order waits
+/// ([`Mods::order_waits`]): ask to restart with it, or only keep it where this run already
+/// plays it.
+fn apply_order(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1560,22 +1596,16 @@ fn use_multi_mod_draft(
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
 ) {
-    let Some(draft) = mods.multi_draft().map(<[String]>::to_vec) else {
-        return;
+    let picked = mods_selected(dialogs)
+        .and_then(|row| mods.page()?.get(row))
+        .filter(|row| mods.can_switch_to(row));
+    let draft = match (mods.order_waits(), picked) {
+        (true, _) => mods.draft().unwrap_or_default().to_vec(),
+        (false, Some(row)) => row.only(),
+        (false, None) => return,
     };
-    if !mods.multi_has_changes() {
-        return;
-    }
-    let matches_active = {
-        let active = mods.active_multi();
-        draft.len() == active.len()
-            && draft
-                .iter()
-                .zip(active.iter())
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
-    };
-    if matches_active {
-        keep_multi_mod_choice(
+    if mods.plays_order(&draft) {
+        if keep_order(
             platform,
             config,
             renderer,
@@ -1587,19 +1617,23 @@ fn use_multi_mod_draft(
             strings,
             options_profile,
             &draft,
-        );
+        ) {
+            let picked = picked_folder(mods, dialogs);
+            mods.set_draft(draft);
+            reorder_rows(mods, dialogs, picked.as_deref());
+        }
         return;
     }
-    let title = if draft.is_empty() {
-        tr("VERA:ModRestartOriginal")
-    } else {
-        tr_fill(
+    let title = match draft.as_slice() {
+        [] => tr("VERA:ModRestartOriginal"),
+        [folder] => tr_fill("VERA:ModRestartUse", &[("mod", &mods.title_of(folder))]),
+        many => tr_fill(
             "VERA:ModRestartMulti",
-            &[("count", &draft.len().to_string())],
-        )
+            &[("count", &many.len().to_string())],
+        ),
     };
     let (restart, cancel) = (tr("VERA:ModRestart"), tr("VERA:Cancel"));
-    let purpose = ShellMessageBoxPurpose::MultiModRestart(draft);
+    let purpose = ShellMessageBoxPurpose::ModRestart(draft);
     open_mods_box(
         &platform.window,
         renderer,
@@ -1615,8 +1649,9 @@ fn use_multi_mod_draft(
     );
 }
 
-#[allow(clippy::too_many_arguments, reason = "matches keep_mod_choice")]
-fn keep_multi_mod_choice(
+/// Keep `folders` for the next start; says so and returns `false` where
+/// VERA.INI could not be written.
+fn keep_order(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1630,154 +1665,13 @@ fn keep_multi_mod_choice(
     folders: &[String],
 ) -> bool {
     let kept = match config.game_config() {
-        Some(config) => mods.keep_multi_choice(&config.paths, folders),
+        Some(config) => mods.keep_order(&config.paths, folders),
         None => Err(std::io::Error::other("no config was read")),
     };
     let Err(error) = kept else {
         return true;
     };
-    log::warn!("Mods: the multi-mod order was not saved: {error}");
-    let file = config
-        .game_config()
-        .map(|config| crate::util::config::profile_path(config.paths.settings_dir()))
-        .or_else(crate::util::config::GameConfig::path)
-        .map(|path| path.display().to_string())
-        .unwrap_or_default();
-    super::shell_main_menu::open_shell_notice(
-        &platform.window,
-        renderer,
-        shell_art,
-        main_menu,
-        dialogs,
-        process_assets,
-        strings,
-        options_profile,
-        tr_fill("VERA:ModChoiceNotSaved", &[("file", &file)]),
-    );
-    false
-}
-
-/// Apply the restart-for-multi-mod confirmation. Returns `true` when the caller
-/// should run the graceful quit cascade (`confirm_quit`).
-#[must_use]
-#[allow(clippy::too_many_arguments, reason = "matches answer_mod_restart")]
-pub fn answer_multi_mod_restart(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    chrome: &mut ShellChromeOwner,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    exit: &mut crate::app::process_exit::ProcessExit,
-    folders: Vec<String>,
-    restart: bool,
-) -> bool {
-    if !restart {
-        return false;
-    }
-    if keep_multi_mod_choice(
-        platform,
-        config,
-        renderer,
-        shell_art,
-        main_menu,
-        mods,
-        dialogs,
-        process_assets,
-        strings,
-        settings,
-        &folders,
-    ) {
-        log::info!("Mods: restarting to use multi-mod stack {folders:?}");
-        exit.ask_restart(crate::app::restart::Restart::Mod);
-        close_mods_page(chrome, main_menu, mods, dialogs);
-        return true;
-    }
-    false
-}
-
-fn use_picked_mod(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-) {
-    let selected = mods_selected(dialogs);
-    let Some(row) = mods.switch_to(selected) else {
-        return;
-    };
-    let folder = row.folder.clone();
-    let title_str = row.title().into_owned();
-    let already_in_use = mods.in_use(row);
-    if already_in_use {
-        keep_mod_choice(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            main_menu,
-            mods,
-            dialogs,
-            process_assets,
-            strings,
-            options_profile,
-            folder.as_deref(),
-        );
-        return;
-    }
-    let title = match &folder {
-        Some(_) => tr_fill("VERA:ModRestartUse", &[("mod", &title_str)]),
-        None => tr("VERA:ModRestartOriginal"),
-    };
-    let (restart, cancel) = (tr("VERA:ModRestart"), tr("VERA:Cancel"));
-    let purpose = ShellMessageBoxPurpose::ModRestart(folder);
-    open_mods_box(
-        &platform.window,
-        renderer,
-        shell_art,
-        main_menu,
-        dialogs,
-        process_assets,
-        options_profile,
-        title,
-        restart,
-        cancel,
-        purpose,
-    );
-}
-
-fn keep_mod_choice(
-    platform: &PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    main_menu: &mut MainMenuOwner,
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    options_profile: &RetailOptionsProfile,
-    folder: Option<&str>,
-) -> bool {
-    let kept = match config.game_config() {
-        Some(config) => mods.keep_choice(&config.paths, folder),
-        None => Err(std::io::Error::other("no config was read")),
-    };
-    let Err(error) = kept else {
-        return true;
-    };
-    log::warn!("Mods: the choice was not saved: {error}");
+    log::warn!("Mods: the load order was not saved: {error}");
     let file = config
         .game_config()
         .map(|config| crate::util::config::profile_path(config.paths.settings_dir()))
@@ -1814,13 +1708,13 @@ pub fn answer_mod_restart(
     strings: &Strings,
     settings: &RetailOptionsProfile,
     exit: &mut crate::app::process_exit::ProcessExit,
-    folder: Option<String>,
+    folders: Vec<String>,
     restart: bool,
 ) -> bool {
     if !restart {
         return false;
     }
-    if keep_mod_choice(
+    if keep_order(
         platform,
         config,
         renderer,
@@ -1831,9 +1725,9 @@ pub fn answer_mod_restart(
         process_assets,
         strings,
         settings,
-        folder.as_deref(),
+        &folders,
     ) {
-        log::info!("Mods: restarting to use {folder:?}");
+        log::info!("Mods: restarting to use {folders:?}");
         exit.ask_restart(crate::app::restart::Restart::Mod);
         close_mods_page(chrome, main_menu, mods, dialogs);
         return true;

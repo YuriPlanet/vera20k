@@ -19,6 +19,11 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+/// How the name of a mod's folder starts while it is deleted
+/// (`app::mods::delete_folder`).
+/// Like every name with a dot in front, no list shows it.
+pub const DELETED: &str = ".vera20k-deleted-";
+
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub use native::import::install_bundled_mod;
 #[cfg(any(
@@ -851,6 +856,7 @@ mod native {
     ))]
     pub(super) mod import {
         use super::*;
+        use crate::util::mod_package::DELETED;
         use std::time::{Duration, SystemTime};
 
         /// How the folders in `Mods` start whose files are not in place yet.
@@ -1227,8 +1233,8 @@ mod native {
             rename_new(from, to)
         }
 
-        /// Delete what an install left in `mods_dir` when the game was closed
-        /// during it. What changed within `age` stays: another copy of the game
+        /// Delete what an install or a deletion left in `mods_dir` when the
+        /// game was closed during it. What changed within `age` stays: another copy of the game
         /// may be at work on it.
         pub fn discard_abandoned(mods_dir: &Path, age: Duration) {
             let now = SystemTime::now();
@@ -1240,7 +1246,8 @@ mod native {
             let listing = crate::util::case_insensitive_path::native_listing(mods_dir);
             for path in listing.unwrap_or_default() {
                 let name = path.file_name().and_then(|name| name.to_str());
-                if name.is_some_and(|name| name.starts_with(STAGING)) && is_old(&path) {
+                let left = |name: &str| name.starts_with(STAGING) || name.starts_with(DELETED);
+                if name.is_some_and(left) && is_old(&path) {
                     let _ = fs::remove_dir_all(path);
                 }
             }
@@ -1746,10 +1753,12 @@ mod tests {
         std::mem::forget(prepared);
         write_files(&mods.path().join("Snow Rhino"), &[("rules.ini", b"mine")]);
         fs::write(mods.path().join(".vera20k-import.lock"), b"").unwrap();
+        let deleted = mods.path().join(format!("{DELETED}Old"));
+        write_files(&deleted, &[("rules.ini", b"gone")]);
         let in_mods = || fs::read_dir(mods.path()).unwrap().count();
-        assert_eq!(in_mods(), 3);
+        assert_eq!(in_mods(), 4);
         discard_abandoned(mods.path(), Duration::from_secs(3600));
-        assert_eq!(in_mods(), 3);
+        assert_eq!(in_mods(), 4);
         discard_abandoned(mods.path(), Duration::ZERO);
         assert_eq!(in_mods(), 2);
         assert!(mods.path().join("Snow Rhino/rules.ini").is_file());

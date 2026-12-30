@@ -103,10 +103,37 @@ impl<'a> StartupIni<'a> {
         self.decode_value(section, key, raw).map(Some)
     }
 
-    /// `[MultiMod]`'s mods in order. Without that section the list starts as
-    /// the mod `[Paths] Mod` names, so turning the mode on keeps it; an empty
-    /// list saved from the Mods page is `0=` and stays empty.
-    fn multi_mod_order(&self) -> Result<Vec<String>> {
+    /// The mods to play with, in load order. `[Paths] Mod` names the first and
+    /// `[MultiMod]` lists two or more. The list counts only while it starts
+    /// with that mod, so a `Mod=` that a player, a launcher or an older
+    /// version has written since wins. Settings from when mixing mods was an
+    /// experimental option (they still hold `MultiModMode`, which the next
+    /// saved order removes) kept the two apart: there the list wins while the
+    /// option is on, an empty one (`0=`) is the original game, and with the
+    /// option off only `Mod=` counts.
+    fn mod_order(&self) -> Result<Vec<String>> {
+        let first = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
+        // A value the Options page could not read was off there too.
+        let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
+        let listed = self.listed_mods();
+        let from_the_option = self.get("VERA", "MultiModMode").map_or(true, |v| v.is_some());
+        let counts = |list: &[String]| {
+            if from_the_option {
+                return ticked("ExperimentalMaster") && ticked("MultiModMode");
+            }
+            first.is_some_and(|first| {
+                list.first()
+                    .is_some_and(|listed| listed.eq_ignore_ascii_case(first))
+            })
+        };
+        Ok(match listed {
+            Some(list) if counts(&list) => list,
+            _ => first.map(str::to_owned).into_iter().collect(),
+        })
+    }
+
+    /// `[MultiMod]`'s mods in order; `None` without the section.
+    fn listed_mods(&self) -> Option<Vec<String>> {
         let mut by_index = std::collections::BTreeMap::<usize, (&'a str, &'a [u8])>::new();
         for &(section, key, raw) in &self.entries {
             if !section.eq_ignore_ascii_case("MultiMod") {
@@ -118,13 +145,12 @@ impl<'a> StartupIni<'a> {
             by_index.entry(index).or_insert((key, raw));
         }
         if by_index.is_empty() {
-            let single = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
-            return Ok(single.map(str::to_owned).into_iter().collect());
+            return None;
         }
         let mut order = Vec::new();
         for (_, (key, raw)) in by_index {
             // A folder name that is not text names no mod, and must not stop
-            // a game that may not even use the mode.
+            // the game from starting.
             let Ok(value) = self.decode_value("MultiMod", key, raw) else {
                 log::warn!("VERA.INI: [MultiMod] {key} is not readable text; skipped");
                 continue;
@@ -137,7 +163,7 @@ impl<'a> StartupIni<'a> {
                 break;
             }
         }
-        Ok(order)
+        Some(order)
     }
 
     pub(super) fn flag(&self, section: &str, key: &str, default: bool) -> Result<bool> {
@@ -199,11 +225,6 @@ impl<'a> StartupIni<'a> {
         };
         ini.validate().map_err(anyhow::Error::msg)?;
         let replay = ReplayConfig::default();
-        // A value the Options page cannot read is off there too, and must not
-        // stop the game from starting.
-        let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
-        let multi_mod_mode = ticked("ExperimentalMaster") && ticked("MultiModMode");
-        let multi_mod_order = self.multi_mod_order()?;
         Ok(GameConfig {
             ini,
             paths: PathsConfig {
@@ -212,8 +233,7 @@ impl<'a> StartupIni<'a> {
                 ra2_dir,
                 saved_game_dir: game.is_some(),
                 mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
-                multi_mod_mode,
-                multi_mod_order,
+                mod_order: self.mod_order()?,
                 migration: None,
             },
             graphics: GraphicsConfig {

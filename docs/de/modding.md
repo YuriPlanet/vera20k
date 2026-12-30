@@ -79,7 +79,7 @@ Kunst, Sounds und Dateien wie `rulesmd.ini` haben direkt in diesem Ordner keine 
 
 Die Vorschau beginnt in der Reihenfolge der Dateinamen, wobei die Groß-/Kleinschreibung und die ZIP-Erweiterung ignoriert werden. Wählen Sie eine Zeile aus und verwenden Sie **Nach oben** oder **Nach unten**, um der Installationsreihenfolge des Mods zu folgen. Spätere Teile ersetzen Dateien im gleichen Pfad.
 
-**Install & Play** erstellt einen gebrauchsfertigen Ordner in `Mods` und startet ihn neu. **Nur installieren** fügt den Mod für später zur Liste hinzu. Beide behalten die Original-Downloads bei.
+**Install & Play** erstellt einen gebrauchsfertigen Ordner in `Mods` und startet ihn neu. **Nur installieren** fügt den Mod für später zur Liste hinzu. Solange Sie mehrere Mods zusammen spielen, fügen ihn beide nur hinzu, damit Ihre Mischung erhalten bleibt. Beide behalten die Original-Downloads bei.
 
 Sie können einen Mod auch manuell installieren.
 
@@ -165,7 +165,9 @@ Das [complete filename table](ini-roots.md#a-mods-files) umfasst Ton-, EVA-, The
 
 #### Wähle einen Mod <a id="pick-a-mod"></a>
 
-Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Diesen Mod verwenden**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`.
+Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Nur diese spielen**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`. **Mod löschen** fragt nach und löscht dann den Ordner des Mods endgültig.
+
+Sie können auch mehrere Mods zusammen spielen: Wählen Sie jeden aus und drücken Sie **Mod einschalten**, ordnen Sie sie mit **Nach oben** und **Nach unten** und drücken Sie **Übernehmen**. Wo zwei Mods dasselbe ändern, gilt der spätere. Mehr dazu auf Englisch: [Mix mods](../en/modding.md#mix-mods).
 
 Ein Mod kann das Hauptmenü und seine anderen Filmseiten mit `ra2ts_l.bik` oder `ra2ts_s.bik` versehen. Legen Sie den Film direkt im Mod-Ordner oder in einem seiner geladenen MIX-Archive ab. Das Spiel probiert zuerst den Steckplatz für die aktuelle Fenstergröße aus und kann die andere Größe verwenden, wenn der Mod einen mitliefert. Der Film muss in den Bildbereich des Menüs passen, daher müssen Breite und Höhe innerhalb eines Faktors von zwei liegen. Bei der Suche nach Menügrafiken werden kurze, breite Launcher-Meldungen übersprungen.
 
@@ -216,7 +218,7 @@ Online-Spiele vertrauen niemals der Liste: Das Spiel vergleicht immer noch die D
 
 #### Wenn ein Mod nicht startet
 
-- Wenn der Ordner nicht vorhanden ist oder der Mod eine neuere VERA20k benötigt, startet das Spiel ohne den Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Diesen Mod verwenden**.
+- Wenn der Ordner nicht vorhanden ist oder der Mod eine neuere VERA20k benötigt, startet das Spiel ohne den Mod und sagt im Hauptmenü, warum. Um die Meldung zu stoppen, öffnen Sie Optionen, drücken Sie Mods, wählen Sie **Kein Mod** und drücken Sie **Nur diese spielen**.
 - Wenn die Ladedeklarationen des Manifests ungültig sind, korrigieren Sie den benannten Eintrag und starten Sie neu. Wenn der Mod Ares erfordert, während die Einstellung auf „Aus“ steht, wählen Sie „Auto“ oder „Ein“ in den Spieloptionen, starten Sie neu und wählen Sie den Mod erneut aus. Durch die Ablehnung bleibt die gespeicherte Ares-Präferenz bestehen.
 - Wenn das Spiel mit einem Mod nicht gestartet werden kann, erfolgt der nächste Start ohne, sodass Sie immer wieder zum Menü zurückkehren. Starten Sie das Spiel noch einmal, um den Mod erneut auszuprobieren.
 

@@ -1564,28 +1564,8 @@ impl App {
             ),
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             Purpose::UpdateCheck => crate::app::updater::cancel_check(&mut state.frontend.updater),
-            Purpose::ModRestart(folder) => {
+            Purpose::ModRestart(folders) => {
                 if super::shell_mods::answer_mod_restart(
-                    &state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &mut state.shell_art,
-                    &mut state.frontend.chrome,
-                    &mut state.frontend.main_menu,
-                    &mut state.frontend.mods,
-                    &mut state.dialogs,
-                    &state.process_assets,
-                    &state.strings,
-                    &state.settings,
-                    &mut state.exit,
-                    folder,
-                    yes,
-                ) {
-                    ShellExitThen::ConfirmQuit.run(state);
-                }
-            }
-            Purpose::MultiModRestart(folders) => {
-                if super::shell_mods::answer_multi_mod_restart(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -1604,16 +1584,26 @@ impl App {
                     ShellExitThen::ConfirmQuit.run(state);
                 }
             }
-            #[cfg(target_os = "android")]
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
             Purpose::ModNotice => state.platform.window.request_redraw(),
-            #[cfg(target_os = "android")]
-            Purpose::ModDelete(folder) => {
+            #[cfg(any(
+                windows,
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android"
+            ))]
+            Purpose::ModDelete(removal) => {
                 let on_mods_page = crate::app::input::precedence::route_page(
                     &state.frontend,
                     &state.saved_games,
                     &state.movies,
                 ) == ScreenPage::Mods;
-                super::shell_mods::answer_mod_delete(
+                super::shell_mods::answer_removal(
                     &state.platform,
                     &state.config,
                     &state.renderer,
@@ -1625,7 +1615,7 @@ impl App {
                     &state.strings,
                     &state.settings,
                     on_mods_page,
-                    &folder,
+                    &removal,
                     yes,
                 );
             }
@@ -1699,31 +1689,27 @@ impl App {
                 target_os = "linux",
                 target_os = "android"
             ))]
-            Purpose::ModAddChoice(folder) => {
-                if !state.settings.effective_multi_mod_mode() {
-                    match answer {
-                        0 => super::shell_mod_import::open_add_mod(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.settings,
-                        ),
-                        2 => super::shell_mod_import::open_append_import(
-                            &state.platform.window,
-                            &state.renderer,
-                            &mut state.shell_art,
-                            &mut state.frontend.main_menu,
-                            &mut state.dialogs,
-                            &state.process_assets,
-                            &state.settings,
-                            folder,
-                        ),
-                        _ => {}
-                    }
-                }
+            Purpose::ModAddChoice(folder) => match answer {
+                0 => super::shell_mod_import::open_add_mod(
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.settings,
+                ),
+                2 => super::shell_mod_import::open_append_import(
+                    &state.platform.window,
+                    &state.renderer,
+                    &mut state.shell_art,
+                    &mut state.frontend.main_menu,
+                    &mut state.dialogs,
+                    &state.process_assets,
+                    &state.settings,
+                    folder,
+                ),
+                _ => {}
             },
             #[cfg(target_os = "android")]
             Purpose::ModExportChoice(folder) => match answer {

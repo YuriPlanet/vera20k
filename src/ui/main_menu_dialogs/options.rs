@@ -1377,10 +1377,6 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
-    /// Experimental: combine multiple installed mods in a chosen load order
-    /// from the Mods screen without altering mod folders on disk
-    /// (`[VERA] MultiModMode=`), under `ExperimentalMaster`, default off.
-    MultiModMode,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1409,7 +1405,6 @@ impl LauncherCheckboxId {
                 | Self::BuildPerimeter
                 | Self::ChatBox
                 | Self::PlacementPreview
-                | Self::MultiModMode
         )
     }
 
@@ -1688,7 +1683,6 @@ pub const ROWS: &[Row] = {
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
         row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
-        row!(Experimental, Checkbox(MultiModMode), "MultiModMode"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1880,7 +1874,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Use This Mod leaves the game
+    /// profile is written before it opens, since Play Only This leaves the game
     /// from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.

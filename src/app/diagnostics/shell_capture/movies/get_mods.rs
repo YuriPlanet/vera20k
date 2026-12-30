@@ -1,12 +1,13 @@
 //! Get Mods checkpoints, from the Mods page's own button on. The list is the
 //! configured lobby's (`VERA20K_LOBBY_URL`), which the capture asks for
 //! itself: a captured run otherwise reads no library. The two that download
-//! add a mod to the run's `Mods`: run them from a settings folder of their
-//! own.
+//! add a mod to the run's `Mods`, and the last one deletes what it uninstalls:
+//! run them from a settings folder of their own.
 
 use super::*;
 use crate::app::diagnostics::shell_capture::host::{ShellCaptureHost, entry};
 use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout};
+use crate::app::mod_library::Standing;
 use crate::ui::shell::geom::RectPx;
 use crate::ui::{get_mods_shell, mods_shell};
 
@@ -19,12 +20,21 @@ pub enum GetModsTarget {
     /// What follows it: the question whether to play the mod, or why the
     /// download failed.
     Downloaded,
+    /// Uninstall pressed for the first row that is installed: the question.
+    UninstallQuestion,
+    /// Then the button that agrees: what is said once it is gone.
+    Uninstalled,
 }
 
 pub const GET_MODS_CHECKPOINTS: &[(&str, GetModsTarget)] = &[
     ("get-mods-steady", GetModsTarget::List),
     ("get-mods-downloading", GetModsTarget::Downloading),
     ("get-mods-downloaded", GetModsTarget::Downloaded),
+    (
+        "get-mods-uninstall-question",
+        GetModsTarget::UninstallQuestion,
+    ),
+    ("get-mods-uninstalled", GetModsTarget::Uninstalled),
 ];
 
 /// A press and release at `rect`'s centre on the Mods page or Get Mods.
@@ -83,6 +93,29 @@ impl GetModsTarget {
                 .button_rect(get_mods_shell::DOWNLOAD)
                 .context("the Get Mods page lacks Download")?
         };
+        let uninstalls = matches!(self, Self::UninstallQuestion | Self::Uninstalled);
+        if uninstalls {
+            let row = {
+                let owners = host.owners();
+                let mods = owners.frontend.mods;
+                let installed = mods.page().unwrap_or_default();
+                let (geometry, view) =
+                    crate::app::frontend::movies_credits_render::family_list_view(
+                        owners.dialogs,
+                        get_mods_shell::DIALOG,
+                    )
+                    .context("the Get Mods page has no list")?;
+                (mods.library().mods().iter())
+                    .skip(view.top)
+                    .take(geometry.visible_rows)
+                    .position(|offered| {
+                        mods.library().standing(offered, installed) == Standing::Installed
+                    })
+                    .map(|visible| geometry.row(visible))
+                    .context("nothing in the list is installed")?
+            };
+            press(host, row);
+        }
         press(host, rect);
         ensure!(
             host.owners()
@@ -90,8 +123,11 @@ impl GetModsTarget {
                 .main_menu
                 .shell_message_box()
                 .is_some(),
-            "Download opened no box"
+            "the page's button opened no box"
         );
+        if self == Self::Uninstalled {
+            super::MoviesCapture::press_box_button(host, crate::ui::shell::modal::control::OK)?;
+        }
         Ok(())
     }
 
@@ -103,7 +139,9 @@ impl GetModsTarget {
             Self::List => open.is_none() && !frontend.mods.library().is_loading(),
             Self::Downloading => download
                 .is_some_and(|(received, length)| received > length / 3 && received < length),
-            Self::Downloaded => open.is_some() && download.is_none(),
+            Self::Downloaded | Self::UninstallQuestion | Self::Uninstalled => {
+                open.is_some() && download.is_none()
+            }
         }
     }
 }
