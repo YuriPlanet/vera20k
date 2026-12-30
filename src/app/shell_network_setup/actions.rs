@@ -635,47 +635,25 @@ pub fn apply_action(
             Ok(())
         }
         SetupAction::CopyAddress => {
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            let message = if let Some(service) = lan_service.as_ref()
-                && service.has_net_transport()
+            if !dialog.host || !dialog.modern || dialog.wol()
+                || session_mode != SessionMode::Lan
+                || phase.in_progress()
+                || !protocol.as_ref().is_some_and(|p| !p.locked && !p.external)
             {
-                let name = service
-                    .net_transport_decl()
-                    .map(|d| d.name.as_str())
-                    .unwrap_or("Transport");
-                if let Some(addr) = service.lan_share_address() {
-                    if clipboard.copy_text(&addr) {
-                        format!("{name} address copied to clipboard.")
-                    } else {
-                        crate::i18n::tr("VERA:ClipboardUnavailable")
-                    }
-                } else {
-                    service
-                        .transport_status_message()
-                        .unwrap_or_else(|| format!("Preparing {name} address..."))
-                }
-            } else {
-                let copied = lan_service
-                    .as_ref()
-                    .and_then(LanService::lan_share_address)
-                    .is_some_and(|addr| clipboard.copy_text(&addr));
-                crate::i18n::tr(if copied {
-                    "VERA:AddressCopied"
-                } else {
-                    "VERA:ClipboardUnavailable"
-                })
+                return SetupActionOutcome::None;
+            }
+            let Some(service) = lan_service.as_mut() else {
+                return SetupActionOutcome::None;
             };
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            let address = service.address_for_clipboard();
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            let message = {
-                let copied = lan_service
-                    .as_ref()
-                    .and_then(LanService::lan_share_address)
-                    .is_some_and(|addr| clipboard.copy_text(&addr));
-                crate::i18n::tr(if copied {
-                    "VERA:AddressCopied"
-                } else {
-                    "VERA:ClipboardUnavailable"
-                })
+            let address = service.lan_share_address()
+                .ok_or_else(|| crate::i18n::tr("VERA:ClipboardUnavailable"));
+            let message = match address {
+                Ok(addr) if clipboard.copy_text(&addr) => crate::i18n::tr("VERA:AddressCopied"),
+                Ok(_) => crate::i18n::tr("VERA:ClipboardUnavailable"),
+                Err(message) => message,
             };
             super::room_notice(
                 renderer,
@@ -1851,7 +1829,10 @@ pub fn prepare_commit_start(
             }
         }
     } else if dialog.host {
-        NetworkRoomReturn::LanHost { dropships }
+        NetworkRoomReturn::LanHost {
+            dropships,
+            campaign: None,
+        }
     } else {
         crate::app::lan_service::admitted_host_room(lan_service)
             .map(|(host, game_id)| NetworkRoomReturn::LanGuest {

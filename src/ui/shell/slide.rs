@@ -145,7 +145,7 @@ impl SlideDialogSpec {
 /// (template-disabled, counted) and Manage (executed slide records). `0xBC7`
 /// (LAN Cooperative campaign end): `0x103`'s record, Continue `0x6D1`. `0x105`
 /// (random map): Use Map, Load, Save and Delete Map, and the top panel
-/// (`0x0062290E`). VERA's Mods page: Use This Mod and Open Mods Folder.
+/// (`0x0062290E`). VERA's Mods page: Play and Open Mods Folder.
 pub const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
     SlideDialogSpec::new(0x00BB, 2),
     SlideDialogSpec::new(0x00BC, 2).map_button().top_panel(),
@@ -169,6 +169,7 @@ pub const RENDERED_SHELL_SLIDES: &[SlideDialogSpec] = &[
         crate::ui::mods_shell::PAGE.stacked.len() as u32,
     ),
     SlideDialogSpec::new(crate::ui::get_mods_shell::DIALOG.0, 1),
+    SlideDialogSpec::new(crate::ui::mix_mods_shell::DIALOG.0, 2),
     SlideDialogSpec::new(
         crate::ui::play_profiles_shell::DIALOG.0,
         crate::ui::play_profiles_shell::PAGE.stacked.len() as u32,

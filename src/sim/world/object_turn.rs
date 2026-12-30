@@ -261,6 +261,11 @@ impl LocomotorProcess {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_admitted(&self) -> bool {
+        self.admitted
+    }
+
     fn admitted() -> Self {
         Self {
             admitted: true,
@@ -278,10 +283,11 @@ fn frozen_for_movement(
     rules: &RuleSet,
 ) -> bool {
     rules.kratos()
-        && entities
-            .get(stable_id)
-            .and_then(|entity| entity_object_type(interner, entity, rules))
-            .is_some_and(|object| object.kratos_freeze().frozen())
+        && entities.get(stable_id).is_some_and(|entity| {
+            entity.kratos_ae_frozen()
+                || entity_object_type(interner, entity, rules)
+                    .is_some_and(|object| object.kratos_freeze().frozen())
+        })
 }
 
 /// InfantryAI51BCB2..51BDCF, after the complete FootAI visit: an idle
@@ -426,11 +432,31 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
+        // A quiet unit is not falling (`world::quiet_units`).
+        let falling = !self.quiet(stable_id)
+            && self
+                .substrate
+                .entities
+                .get(stable_id)
+                .is_some_and(|entity| entity.is_falling_down());
+        if falling {
+            return Ok(LocomotorProcess::default());
+        }
+        self.process_active_locomotor_now(stable_id, rules, ctx)
+    }
+
+    /// The Process call itself, which `InfantryClass::Scatter` also makes
+    /// (`0x0051D478`) without FootClass::AI's falling test: a soldier on his
+    /// parachute then plans his step, though he takes none before he lands.
+    pub(crate) fn process_active_locomotor_now(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        ctx: &mut techno_ai::ObjectAiCtx<'_>,
+    ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let overlay_registry = ctx.overlay_registry;
         use crate::rules::locomotor_type::LocomotorKind;
-        // A quiet unit is not falling (`world::quiet_units`).
-        let quiet = self.quiet(stable_id);
         let admitted =
             self.substrate
                 .entities
@@ -438,8 +464,7 @@ impl Simulation {
                 .and_then(|(entity, status)| {
                     let sinking = entity.sinking().is_active();
                     entity.locomotor.as_ref().and_then(|locomotor| {
-                        (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                            .then(|| locomotor.active_kind())
+                        (!sinking && !status.in_limbo()).then(|| locomotor.active_kind())
                     })
                 });
         let Some(kind) = admitted else {
@@ -615,35 +640,11 @@ impl Simulation {
         };
         if entity.category().is_infantry() {
             // The Infantry notice keeps the infantryman: its class AI runs on
-            // to the sequencer and locomotion actions.
-            self.substrate.aircraft_tracker_remove(stable_id);
-            infantry_crash_impact(
-                self.playfield_bounds(),
-                self.playfield_size_height(),
-                self.object_placement_scope_depth(),
-                &mut self.substrate,
-                &mut self.interner,
-                &self.building_upgrade_art_names,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &mut self.scenario_rng,
-                &self.fog,
-                &self.house_alliances,
-                &mut self.lifecycle_test_events,
-                &mut self.sound_events,
-                &*self.team_script_vm,
-                &mut self.houses,
-                &mut self.map,
-                &mut self.dirty_cells,
-                &mut self.power_states,
-                &self.ares_firestorm,
-                &self.trigger_runtime,
-                stable_id,
-                rules,
-                effects,
-            );
-            self.apply_call_follow_ups(rules, effects);
+            // to the sequencer and locomotion actions. A Jumpjet's Process has
+            // given it already.
+            if !jumpjet {
+                self.crashed_soldier_impact(stable_id, rules, effects);
+            }
             return Ok(process);
         }
         // The impact UnInits the object; `FootClass::AI` returns on the
@@ -657,6 +658,43 @@ impl Simulation {
         }
         process.ended = true;
         Ok(process)
+    }
+
+    /// The impact notice of a crashed flying soldier (`0x0054D095`).
+    pub(in crate::sim::world) fn crashed_soldier_impact(
+        &mut self,
+        stable_id: u64,
+        rules: &RuleSet,
+        effects: &mut super::FrameEffects<'_>,
+    ) {
+        self.substrate.aircraft_tracker_remove(stable_id);
+        infantry_crash_impact(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &mut self.scenario_rng,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &*self.team_script_vm,
+            &mut self.houses,
+            &mut self.map,
+            &mut self.dirty_cells,
+            &mut self.power_states,
+            &self.ares_firestorm,
+            &self.trigger_runtime,
+            stable_id,
+            rules,
+            effects,
+        );
+        self.apply_call_follow_ups(rules, effects);
     }
 
     /// Teleport Process (`0x007192F0`): the warp and its arrival. A

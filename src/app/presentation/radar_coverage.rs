@@ -19,12 +19,14 @@ use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseColorMap;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::render::batch::CameraUniform;
+use crate::render::draw_state::DrawState;
 use crate::render::radar::visibility::radar_fresh_mode_one_membership;
 use crate::render::radar_coverage::{
     AirBeam, ContactIcon, ContactInstance, CoverageMoment, CoverageView, MAX_AIR_TRACKS,
     SelectedRadar, world_point,
 };
 use crate::render::snapshot::SnapshotObject;
+use crate::rules::house_colors::HouseColorIndex;
 use crate::rules::object_type::{Ability, ObjectType};
 use crate::rules::phobos_shields::AffectedHouse;
 use crate::rules::ruleset::RuleSet;
@@ -218,12 +220,62 @@ struct Fix {
 
 /// Only enemies actually seen by the player need an identification record.
 struct Sighting {
+    /// Only direct vision supplies a silhouette. Never consult an unseen
+    /// unit's current disguise, heading, turret, animation or health.
+    shape: RadarShape,
+    icon: ContactIcon,
+    sample: [f32; 2],
+    sample_frame: u32,
+    course: u16,
+    turn_frame: u32,
     /// Consumed once on the transition from direct sight to fog.
     direct: Option<Fix>,
     /// Last simulation frame in direct sight. Drives the onset of drift.
     frame: u32,
     /// Last presentation update in direct sight or radar coverage.
     observed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RadarShape {
+    pub kind: InternedId,
+    pub category: EntityCategory,
+    pub voxel: bool,
+    pub color: HouseColorIndex,
+    pub heading: u16,
+}
+
+impl Sighting {
+    fn follow_mark(&mut self, at: [f32; 3], frame: u32) {
+        let elapsed = frame.wrapping_sub(self.sample_frame);
+        if elapsed >= 8 {
+            let [x, y, _] = at;
+            let dx = (x - self.sample[0]) * 256.;
+            let dy = (y - self.sample[1]) * 256.;
+            // Ignore motion that can be explained by the radar's own drift.
+            if dx.hypot(dy) > 8. * elapsed as f32 {
+                self.course = crate::util::direction_tables::facing16_from_delta(
+                    dx.round() as i32,
+                    dy.round() as i32,
+                );
+            }
+            self.sample = [x, y];
+            self.sample_frame = frame;
+        }
+        self.turn_toward_course(frame);
+    }
+
+    fn turn_toward_course(&mut self, frame: u32) {
+        // At most one of the 32 voxel facings per game frame. A redraw
+        // during pause cannot turn a silhouette or advance the radar.
+        let limit = 2048 * frame.wrapping_sub(self.turn_frame).min(16) as i32;
+        let delta = i32::from(self.course.wrapping_sub(self.shape.heading) as i16);
+        self.shape.heading = self
+            .shape
+            .heading
+            .wrapping_add_signed(delta.clamp(-limit, limit) as i16);
+        self.turn_frame = frame;
+    }
 }
 
 /// The mark of an enemy out of sight.
@@ -596,10 +648,20 @@ impl RadarCoverage {
                 .details()
                 .cloak
                 .is_some_and(|cloak| cloak.state() == 2);
-            if cloaked || record.seen.disguised_to_observer {
+            // A spy wearing another enemy's colours is still targetable.
+            // Neither its actual model nor its owner's colour is public.
+            if cloaked
+                || record.local_look().hidden
+                || record.in_tube
+                || record.seen.disguised_to_observer
+                || DrawState::draws_disguise(record, frame, record.seen.observer)
+            {
                 continue;
             }
             if !concealed {
+                if !DrawState::for_entity(record, frame, 0, record.seen.observer).visible {
+                    continue;
+                }
                 let point = record.hud.center();
                 let fix = Fix {
                     at: [point.x as f32 / 256., point.y as f32 / 256., point.z as f32],
@@ -608,9 +670,34 @@ impl RadarCoverage {
                 if fix.airborne {
                     self.air.push(AirReport { id, at: fix.at });
                 }
+                let Some(kind) = interner.object_type_in_category(
+                    record.type_ref(),
+                    record.category().into(),
+                    inputs.rules,
+                ) else {
+                    continue;
+                };
+                if kind.invisible || kind.invisible_in_game {
+                    continue;
+                }
                 self.sightings.insert(
                     id,
                     Sighting {
+                        shape: RadarShape {
+                            kind: record.type_ref(),
+                            category: record.category(),
+                            voxel: record.is_voxel(),
+                            color: interner
+                                .try_resolve(record.owner())
+                                .and_then(|name| inputs.colors.get(name).copied())
+                                .unwrap_or(crate::rules::house_colors::NO_REMAP),
+                            heading: record.pose.body,
+                        },
+                        icon: icon(record.category(), kind),
+                        sample: [fix.at[0], fix.at[1]],
+                        sample_frame: frame,
+                        course: record.pose.body,
+                        turn_frame: frame,
                         direct: Some(fix),
                         frame,
                         observed: self.updates,
@@ -674,12 +761,11 @@ impl RadarCoverage {
             } else {
                 continue;
             };
-            let mut handoff = None;
-            let out_of_sight = self.sightings.get_mut(&id).map(|seen| {
-                handoff = seen.direct.take();
-                seen.observed = self.updates;
-                frame.wrapping_sub(seen.frame)
-            });
+            let mut identified = self.sightings.get_mut(&id);
+            let out_of_sight = identified
+                .as_ref()
+                .map(|seen| frame.wrapping_sub(seen.frame));
+            let handoff = identified.as_mut().and_then(|seen| seen.direct.take());
             // Visibility and coverage are authoritative every frame. Only a
             // still-eligible, radar-only estimate may wait for the next pass.
             let fix = if reading == Reading::Wait {
@@ -690,6 +776,12 @@ impl RadarCoverage {
                         .any(|r| r.cover.sees([mark.at[0], mark.at[1]]))
                     {
                         mark.reported = self.updates;
+                        if let Some(seen) = identified {
+                            seen.observed = self.updates;
+                            // A held echo can finish turning, but supplies no
+                            // new position for measuring the next course.
+                            seen.turn_toward_course(frame);
+                        }
                         // A held mark can stay on the ground picture, but it
                         // is not confirmation of continued flight.
                         mark.airborne = false;
@@ -741,10 +833,15 @@ impl RadarCoverage {
                 }
             };
             let place = fix.at;
-            let color = interner
-                .try_resolve(record.owner())
-                .and_then(|name| inputs.colors.get(name).copied())
-                .unwrap_or(crate::rules::house_colors::NO_REMAP);
+            let color = identified.as_ref().map_or_else(
+                || {
+                    interner
+                        .try_resolve(record.owner())
+                        .and_then(|name| inputs.colors.get(name).copied())
+                        .unwrap_or(crate::rules::house_colors::NO_REMAP)
+                },
+                |seen| seen.shape.color,
+            );
 
             let contact = self.contacts.entry(id).or_insert(Contact {
                 at: place,
@@ -762,17 +859,21 @@ impl RadarCoverage {
                 hover: 0.0,
                 reported: 0,
             });
+            // Never interpolate from an old, broken track, even if its
+            // marker is still fading when the next radar echo arrives.
+            if contact.goes.is_some() {
+                contact.at = place;
+                contact.came = now;
+            }
             contact.reported = self.updates;
             contact.goes = None;
             contact.color = contact_color(crate::rules::house_colors::house_text_rgb(
                 &inputs.rules.color_schemes,
                 color,
             ));
-            contact.icon = if out_of_sight.is_some() {
-                icon(record.category(), object)
-            } else {
-                ContactIcon::Unknown
-            };
+            contact.icon = identified
+                .as_ref()
+                .map_or(ContactIcon::Unknown, |seen| seen.icon);
             let jumped = (0..2).any(|axis| (place[axis] - contact.at[axis]).abs() > 3.0);
             contact.echo = (reading == Reading::Sample).then_some(now);
             let share = if jumped || reading != Reading::Live {
@@ -784,6 +885,14 @@ impl RadarCoverage {
                 contact.at[axis] += (place[axis] - contact.at[axis]) * share;
             }
             contact.airborne = fix.airborne && reading != Reading::Wait;
+            if let Some(seen) = identified {
+                seen.observed = self.updates;
+                if reading == Reading::Wait {
+                    seen.turn_toward_course(frame);
+                } else {
+                    seen.follow_mark(contact.at, frame);
+                }
+            }
             if contact.airborne {
                 self.air.push(AirReport { id, at: contact.at });
             }
@@ -958,6 +1067,25 @@ impl RadarCoverage {
         self.contacts
             .iter()
             .filter(move |(_, mark)| !air_only || mark.airborne)
+    }
+
+    /// Markers can fade after contact ends, but identification and the
+    /// corresponding model end immediately, including on reacquisition.
+    pub(crate) fn echoes(
+        &self,
+        viewer: InternedId,
+    ) -> impl Iterator<Item = (u64, [f32; 3], RadarShape)> + '_ {
+        self.displayed_contacts().filter_map(move |(&id, mark)| {
+            if self.viewer != Some(viewer) || mark.goes.is_some() || mark.reported != self.updates {
+                return None;
+            }
+            let known = self.sightings.get(&id)?;
+            (known.direct.is_none() && known.shape.category.is_foot()).then_some((
+                id,
+                mark.at,
+                known.shape,
+            ))
+        })
     }
 
     fn instances(&self) -> Vec<ContactInstance> {

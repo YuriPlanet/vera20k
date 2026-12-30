@@ -566,7 +566,9 @@ impl App {
                 setup::route(state, input);
             }
             ScreenPage::MovieList if left => Self::handle_movie_list_mouse(state, down),
-            ScreenPage::Mods | ScreenPage::GetMods if left => Self::handle_mods_mouse(state, down),
+            ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods if left => {
+                Self::handle_mods_mouse(state, down)
+            }
             ScreenPage::PlayProfiles if left => {
                 let rules = crate::app::shell_rules::active_rules(
                     state.frontend.chrome.rules_source(),
@@ -1007,7 +1009,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,
@@ -1065,6 +1067,7 @@ impl App {
                 | ScreenPage::MovieList
                 | ScreenPage::Replays
                 | ScreenPage::Mods
+                | ScreenPage::MixMods
                 | ScreenPage::GetMods
                 | ScreenPage::PlayProfiles
                 | ScreenPage::Campaign
@@ -1184,6 +1187,11 @@ impl App {
             ScreenPage::Mods => {
                 Self::leave_shell_dialog_then(state, ShellSlideKind::Mods, ShellExitThen::CloseMods)
             }
+            ScreenPage::MixMods => Self::leave_shell_dialog_then(
+                state,
+                ShellSlideKind::MixMods,
+                ShellExitThen::CloseMixMods,
+            ),
             ScreenPage::GetMods => Self::leave_shell_dialog_then(
                 state,
                 ShellSlideKind::GetMods,
@@ -1385,6 +1393,7 @@ impl App {
         match crate::app::input::precedence::route_page(frontend, saved_games, movies) {
             ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::MixMods
             | ScreenPage::GetMods
             | ScreenPage::PlayProfiles
             | ScreenPage::Replays => super::shell_movies_credits::poll_family_list(window, dialogs),
@@ -1916,11 +1925,30 @@ impl ApplicationHandler for App {
         self.run_about_to_wait(event_loop);
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
         crate::util::observability::set_background_phase(
             crate::util::observability::Phase::ShuttingDown,
         );
         crate::util::match_exit::leaving(crate::util::match_exit::Ended::Closed);
+        // macOS ends the process without a window close when the player quits
+        // the game from the menu bar or the Dock, or with Cmd+Q outside a
+        // match, and waits for nobody. An online match that has not begun is
+        // left as a closed window leaves it, before this returns.
+        #[cfg(target_os = "macos")]
+        if let Some(state) = self.state.as_mut()
+            && !event_loop.exiting()
+            && crate::app::lan_service::online_start_pending(
+                state.match_state.lan_service.as_ref(),
+                state.match_state.live_network.as_ref(),
+            )
+        {
+            Self::close_game(state, event_loop);
+            while !event_loop.exiting() {
+                Self::poll_network_goodbye(state, event_loop);
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
         if let Some(state) = self.state.as_mut() {
             let _ = crate::app::match_runtime::sim_tick_driver::flush_replay_log(state);
             state.maps.stop_pictures_for_exit();

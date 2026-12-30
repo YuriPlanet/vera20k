@@ -713,17 +713,17 @@ pub(crate) fn apply_post_move_batch(
 // Per-entity pure movement classification
 // ---------------------------------------------------------------------------
 
-fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+fn compute_one_mover(
+    view: &ParallelMoveView<'_>,
+    candidate: MoveCandidate,
+    in_file: bool,
+) -> Decision {
     // Its Foot AI ended before the movement.
     if !candidate.admitted() {
         return Decision::Ordered(MovePlan::NotAdmitted);
     }
     let non_pure = |plan| {
-        if in_file {
-            MovePlan::Deferred
-        } else {
-            plan
-        }
+        if in_file { MovePlan::Deferred } else { plan }
     };
     let id = candidate.id;
     let Some((slot, entity)) = view.entry.entities.get_at_slot(candidate.slot, id) else {
@@ -764,7 +764,8 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
     // Both extensions freeze the same movement budget, including hull turns.
     if (view.entry.rules.kratos() || view.entry.rules.phobos())
         && entity_object_type(view.entry.interner, entity, view.entry.rules).is_some_and(|object| {
-            (view.entry.rules.kratos() && object.kratos_freeze().frozen())
+            (view.entry.rules.kratos()
+                && (object.kratos_freeze().frozen() || entity.kratos_ae_frozen()))
                 || view.entry.rules.fixed_vehicle_for(object)
         })
     {
@@ -908,17 +909,13 @@ fn unit_turn_complete_per_cell_is_noop(
     let Some(list) = view.entry.occupancy.get(at.0, at.1) else {
         return true;
     };
-    let mut others = list
-        .iter_layer(layer)
-        .filter(|occ| occ.entity_id != id);
+    let mut others = list.iter_layer(layer).filter(|occ| occ.entity_id != id);
     let Some(first) = others.next() else {
         return true;
     };
     let facts = view.entry.entities.mover_facts_at(slot);
-    let capability = super::bump_crush::CrushCapability::new(
-        facts.regular_crusher(),
-        facts.omni_crusher(),
-    );
+    let capability =
+        super::bump_crush::CrushCapability::new(facts.regular_crusher(), facts.omni_crusher());
     if !capability.can_crush_units() {
         return true;
     }
@@ -965,9 +962,7 @@ fn peek_unredirected_batched_route<'a>(
     {
         return None;
     }
-    if entity.category().is_unit()
-        && view.entry.entities.foot_occupation_enabled_at(slot)
-    {
+    if entity.category().is_unit() && view.entry.entities.foot_occupation_enabled_at(slot) {
         // Under Ares, `foot_mark_put` updates `ares_alt_occupation` on active
         // Units; defer just those Units so their raw-unmark history stays exact.
         if view.entry.rules.ares_form() {
@@ -1173,21 +1168,6 @@ fn compute_walk(
             update: PureMove::NoOp,
         };
     }
-    if let Some(head) =
-        super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
-    {
-        return if entity.category().is_infantry() {
-            MovePlan::Arrival(Arrival::Walk(head))
-        } else {
-            MovePlan::Deferred
-        };
-    }
-    if entity.is_webbed(frame as i32) {
-        return MovePlan::Pure {
-            slot,
-            update: PureMove::WalkWebbed,
-        };
-    }
     let object = view
         .entry
         .interner
@@ -1201,12 +1181,40 @@ fn compute_walk(
         view.entry.rules.general.veteran_speed,
         view.entry.houses,
     );
+    let speed_limit = super::path_batch::group_pace::walk_limit(view.path_batch, id);
+    let current_speed = view.entry.rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            speed_limit,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) = super::movement_step::completed_walk_head(
+        &entity.position,
+        &entity.locomotor,
+        current_speed,
+    ) {
+        return if entity.category().is_infantry() {
+            MovePlan::Arrival(Arrival::Walk(head))
+        } else {
+            MovePlan::Deferred
+        };
+    }
+    if entity.is_webbed(frame as i32) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::WalkWebbed,
+        };
+    }
     let step = super::walk_step::advance_pure(
         entity,
         status.on_bridge(),
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(view.path_batch, id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         frame,
@@ -1466,7 +1474,10 @@ fn compute_track(
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
-                    if terrain.native_fixed_cell_index(rx as i16, ry as i16).is_none() {
+                    if terrain
+                        .native_fixed_cell_index(rx as i16, ry as i16)
+                        .is_none()
+                    {
                         return MovePlan::Deferred;
                     }
                     let cells = NativeCellQuery::canonical(terrain);
@@ -2469,7 +2480,10 @@ fn compute_track_fresh_accept(
                     // Second-stage code 2 retries the exact same first cell with
                     // `force_single = true`, taking the 1-cell straight track.
                     if install_batched_path
-                        && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Object { .. }))
+                        && matches!(
+                            entity.navigation.nav_com(),
+                            Some(NavTargetRef::Object { .. })
+                        )
                     {
                         return MovePlan::Deferred;
                     }

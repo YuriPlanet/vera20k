@@ -1553,6 +1553,12 @@ impl App {
                 &mut state.frontend.mods,
                 &mut state.dialogs,
             );
+            crate::app::shell_mix_mods::refresh_mix_mods_page(
+                state.config.game_config(),
+                route_page == ScreenPage::MixMods,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+            );
             crate::app::shell_get_mods::refresh_get_mods_page(
                 state.config.game_config(),
                 &mut state.frontend.mods,

@@ -22,6 +22,7 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::veterancy::RANK_ELITE_U16;
 use crate::sim::components::{DriveCoord, NavTargetRef};
@@ -118,12 +119,24 @@ pub(super) fn unit_scatter_admitted(
         && locomotor.is_powered()
 }
 
+/// How `CellClass::Scatter_Objects` asks a cell's occupants to move.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CellScatter {
+    /// `no_kidding`: every one goes.
+    Insist,
+    /// Each goes only where [`scatter_dispatch_allowed`] lets it. The policy
+    /// tells a human's house from a computer's.
+    Ask(RulePolicy),
+}
+
 /// Live Techno inputs at one `Scatter_Objects` dispatch
 /// (`0x00481771..0x004817C1`). A non-Techno has none and passes only on a
 /// cell-wide term.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ScatterTechno {
     pub(super) has_scatter_ability: bool,
+    /// The owner's IsControlledByHuman (`0x0050B730`).
+    pub(super) human_house: bool,
     pub(super) house_iq: i32,
 }
 
@@ -132,9 +145,11 @@ impl ScatterTechno {
         entity: &GameEntity,
         rules: &RuleSet,
         houses: &crate::sim::houses::Houses,
+        policy: RulePolicy,
         interner: &StringInterner,
     ) -> Self {
         use crate::sim::combat::veterancy::has_weapon_ability;
+        let house = houses.get(&entity.owner());
         Self {
             has_scatter_ability: interner.object_type(entity.type_ref(), rules).is_some_and(
                 |object| {
@@ -145,12 +160,11 @@ impl ScatterTechno {
                     )
                 },
             ),
+            human_house: house.is_some_and(|house| house.is_controlled_by_human(policy)),
             // A component fixture may omit its House. Runtime houses
             // own CurrentIQ; zero is their constructor default, not a human/AI
             // inference. The value is already saved/restored by HouseState.
-            house_iq: houses
-                .get(&entity.owner())
-                .map_or(0, |house| house.current_iq()),
+            house_iq: house.map_or(0, |house| house.current_iq()),
         }
     }
 }
@@ -158,6 +172,8 @@ impl ScatterTechno {
 /// Rules inputs of the `Scatter_Objects` dispatch gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ScatterEligibility {
+    /// Phobos asks each occupant by itself (hook `0x00481778`).
+    pub(super) phobos: bool,
     /// `[CombatDamage] PlayerScatter` — stock `no`.
     pub(super) player_scatter: bool,
     /// `[IQ] Scatter` — stock `2`, constructor default `3`.
@@ -167,6 +183,7 @@ pub(super) struct ScatterEligibility {
 impl ScatterEligibility {
     pub(super) fn from_rules(rules: &RuleSet) -> Self {
         Self {
+            phobos: rules.phobos(),
             player_scatter: rules.general.player_scatter,
             iq_scatter: rules.general.iq_scatter,
         }
@@ -179,12 +196,27 @@ impl ScatterEligibility {
 /// the ability and IQ terms are per occupant. Draws no RNG.
 /// Evidence: tools/spatial_oracle/cell_scatter.{py,json,meta.json} executes the
 /// original dispatcher and ability reader.
+///
+/// With Phobos (`CellClass_ScatterContent_Scatter`, `0x00481778`) an elite
+/// releases nobody, not even itself without the ability, and the occupant's
+/// house decides the rest: `PlayerScatter` a human's, its IQ a computer's.
 pub(super) fn scatter_dispatch_allowed(
     eligibility: ScatterEligibility,
     no_kidding: bool,
     elite_in_cell: bool,
     techno: Option<ScatterTechno>,
 ) -> bool {
+    if eligibility.phobos {
+        return no_kidding
+            || techno.is_some_and(|facts| {
+                facts.has_scatter_ability
+                    || if facts.human_house {
+                        eligibility.player_scatter
+                    } else {
+                        facts.house_iq >= eligibility.iq_scatter
+                    }
+            });
+    }
     elite_in_cell
         || no_kidding
         || eligibility.player_scatter
@@ -196,31 +228,35 @@ pub(super) fn scatter_dispatch_allowed(
 /// `CellClass::Scatter_Objects`' dispatch walk (`0x00481670`): the objects of
 /// one cell list, in list order, its gate hands `Scatter(coord, forced,
 /// no_kidding)`. Without no-kidding the list is first pre-scanned for an
-/// elite, which releases every occupant. `occupants` keeps the admitted.
+/// elite, which releases every occupant except with Phobos
+/// ([`scatter_dispatch_allowed`]). `occupants` keeps the admitted.
 pub(super) fn retain_scatter_admitted(
     occupants: &mut Vec<u64>,
-    no_kidding: bool,
+    call: CellScatter,
     rules: &RuleSet,
     entities: &EntityStore,
     houses: &crate::sim::houses::Houses,
     interner: &StringInterner,
 ) {
+    let CellScatter::Ask(policy) = call else {
+        occupants.retain(|&id| entities.get(id).is_some());
+        return;
+    };
     let eligibility = ScatterEligibility::from_rules(rules);
-    let elite_in_cell = !no_kidding
-        && occupants.iter().any(|&id| {
-            entities
-                .get(id)
-                // `Scatter_Objects`' elite pre-scan: each occupant's `IsElite`.
-                .is_some_and(|entity| entity.veterancy.rank() >= RANK_ELITE_U16)
-        });
+    let elite_in_cell = occupants.iter().any(|&id| {
+        entities
+            .get(id)
+            // `Scatter_Objects`' elite pre-scan: each occupant's `IsElite`.
+            .is_some_and(|entity| entity.veterancy.rank() >= RANK_ELITE_U16)
+    });
     occupants.retain(|&id| {
         entities.get(id).is_some_and(|occupant| {
             scatter_dispatch_allowed(
                 eligibility,
-                no_kidding,
+                false,
                 elite_in_cell,
                 Some(ScatterTechno::from_entity(
-                    occupant, rules, houses, interner,
+                    occupant, rules, houses, policy, interner,
                 )),
             )
         })
@@ -458,7 +494,7 @@ impl Simulation {
                 Ok(false)
             }
             (EntityCategory::Infantry, None) => {
-                self.infantry_scatter_null(id, flags, rules, registry, frame_effects)
+                self.infantry_scatter_null(id, flags, true, rules, registry, frame_effects)
             }
             (EntityCategory::Infantry, Some(source)) => {
                 self.infantry_scatter_from(
@@ -743,20 +779,14 @@ pub(crate) fn scatter_cell_objects(
     cell: (u16, u16),
     layer: MovementLayer,
     source: Option<DriveCoord>,
-    flags: ScatterFlags,
+    call: CellScatter,
     rules: &RuleSet,
 ) {
+    let flags = ScatterFlags::new(true, matches!(call, CellScatter::Insist));
     let mut admitted = occupancy
         .get(cell.0, cell.1)
         .map_or_else(Vec::new, |occ| occ.snapshot_layer(layer));
-    retain_scatter_admitted(
-        &mut admitted,
-        flags.no_kidding,
-        rules,
-        entities,
-        houses,
-        interner,
-    );
+    retain_scatter_admitted(&mut admitted, call, rules, entities, houses, interner);
     for id in admitted {
         call_follow_ups.scatter(id, source, flags);
     }
@@ -777,6 +807,7 @@ pub(crate) fn scatter_target_cell_from(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     houses: &crate::sim::houses::Houses,
+    policy: RulePolicy,
     resolved_terrain: &Option<ResolvedTerrainGrid>,
     firer: u64,
     target: crate::sim::combat::TargetKind,
@@ -812,7 +843,7 @@ pub(crate) fn scatter_target_cell_from(
         cell,
         MovementLayer::Ground,
         Some(source),
-        ScatterFlags::new(true, false),
+        CellScatter::Ask(policy),
         rules,
     );
 }

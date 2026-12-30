@@ -631,7 +631,9 @@ mod tests {
 
         let (mut service, session, ..) = super::super::loading_test_pair();
         leave_failed_start(Some(&mut service), &session);
+        leave_closed_start(false, Some(&mut service), None, &session);
         assert!(!online_retirement_pending(Some(&service)));
+        assert!(!online_start_pending(Some(&service), None));
         assert!(service.setup_scope().is_some());
 
         let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
@@ -655,6 +657,7 @@ mod tests {
             )
             .unwrap();
         leave_failed_start(Some(&mut service), &session);
+        leave_closed_start(false, Some(&mut service), None, &session);
         let transport = service.transport.as_ref().unwrap();
         assert_eq!(transport.relay_watch_delay(), Some(0));
         assert!(!transport.relay_retirement_pending());

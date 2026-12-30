@@ -651,7 +651,9 @@ them, and pauses and speed changes count them as able to follow, because their
 Ready must name the others' build. Before the start, their Leave or a different
 startup agreement ends only their own part in it, not the others' start. Where the
 games themselves wait for every player, as at a cutscene of an online campaign,
-they wait for this one as for any silent player.
+they go on without this one as without any silent player: once Status has named
+them for 20 seconds. Older games wait for them there for 3 minutes and then end
+the mission for everyone.
 
 A slow PC that joins late reports its backlog as after a long outage, so the clock
 can slow for everyone until it has caught up (Pace, above). A new process reports
@@ -665,8 +667,9 @@ that comes back in the last of the 10 minutes still has 3 to load. That limit do
 not start again: a slow PC that crashes when it has answered for more than 3 of the
 13 minutes has less than 10 left to come back.
 
-A game that its player closes while it loads sends no Leave, so the relay cannot
-tell it from a crash and keeps that place too.
+A desktop game that its player closes while it loads sends a Leave. An older one
+sends none, and neither does a closed browser tab: the relay cannot tell those from
+a crash and keeps the place.
 
 A federated startup still ends for everyone, and so does one with two players.
 

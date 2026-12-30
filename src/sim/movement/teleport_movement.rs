@@ -420,7 +420,7 @@ impl crate::sim::world::Simulation {
             ((requested.x / 256) as u16, (requested.y / 256) as u16),
             crate::sim::movement::locomotor::MovementLayer::Ground,
             None,
-            super::ScatterFlags::new(true, true),
+            super::CellScatter::Insist,
             rules,
         );
         let batch = self.path_batch.take();

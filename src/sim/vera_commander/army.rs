@@ -66,6 +66,7 @@ use formation::{choose_target, gather_with_team, propose_front};
 pub(crate) mod expand;
 mod sniper;
 mod gunner_cover;
+pub(super) mod specialists;
 mod kite;
 mod home_guard;
 pub(crate) use home_guard::air_raid;
@@ -95,7 +96,7 @@ mod superweapons;
 pub(crate) use superweapons::sphere_eta;
 pub(super) mod tactics;
 pub(crate) use obstacles::StructureAvoidance;
-pub(crate) use bridges::{blew, hut_given_up};
+pub(crate) use bridges::{blew, hut_given_up, usable_hut};
 #[cfg(all(test, tests_sim_commander))]
 use bridges::{HUT_SHUN_FRAMES, HUT_STALL_FRAMES, follow_hut_trips};
 use bridges::{blow_bridges, engineers};
@@ -1494,9 +1495,15 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen && !tuning.turtle {
+        evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
+    }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
     });
+    if tuning.next_gen {
+        oil_post::intercept(sim, view, profiles, state, orders, &mut resting);
+    }
     if let Some(posts) = &posts {
         oil_post::defend(sim, view, profiles, posts, state, orders, &mut resting);
     }
@@ -1512,6 +1519,9 @@ pub(crate) fn think_keeping(
     }
     if tuning.next_gen && state.mode != Mode::Retreat {
         orders.during(Duty::Evade, |orders| sniper::kite(sim, view, profiles, state, orders));
+    }
+    if tuning.next_gen && !tuning.turtle {
+        orders.during(Duty::Engage, |orders| specialists::act(sim, rules, view, profiles, state, orders, &mut resting));
     }
     if tuning.next_gen && tuning.kite_air {
         orders.during(Duty::Evade, |orders| kite::evade_naval_aa(sim, view, profiles, state, orders));
@@ -2004,7 +2014,7 @@ pub(crate) fn think_keeping(
     }
 
     if tuning.next_gen && !tuning.turtle && state.mode != Mode::Retreat {
-        bridges::deny_enemy_tech(view, profiles, state, orders);
+        bridges::deny_enemy_tech(sim, rules, view, profiles, state, orders);
     }
 
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
@@ -2990,7 +3000,7 @@ pub(crate) fn think_keeping(
         log,
     );
     if tuning.next_gen {
-        bridges::protect_recapture(view, profiles, state, orders);
+        bridges::protect_recapture(sim, rules, view, profiles, state, orders);
     }
     let team_report = (tuning.team_command && team_brief.is_some()).then(|| {
         let mut distress_value = 0i64;

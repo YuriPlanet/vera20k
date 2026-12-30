@@ -225,7 +225,7 @@ impl<'a> Orders<'a> {
         self.firing.contains(&id)
     }
 
-    fn issue(
+    pub(super) fn issue(
         &mut self,
         state: &mut ArmyState,
         units: &[&Own],

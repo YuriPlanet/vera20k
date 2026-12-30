@@ -1460,7 +1460,10 @@ impl FogState {
             }
         } else {
             debug_assert!(
-                self.sight_admissions.range(source_keys(id)).next().is_none(),
+                self.sight_admissions
+                    .range(source_keys(id))
+                    .next()
+                    .is_none(),
                 "tracked sight admission left behind on forget_sight_source({id})"
             );
         }

@@ -50,6 +50,8 @@ pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 mod casualty_cell_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod falling_radiation_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
 use vera20k_sim_world::sim::world::frame_channel;
@@ -154,7 +156,7 @@ mod display_registry;
 mod expiry_listeners;
 mod fly_landing;
 mod fly_orders;
-mod fly_process;
+pub(crate) mod fly_process;
 mod follow_ups;
 mod frame_error;
 #[cfg(all(test, tests_sim_world_c_o))]
@@ -289,9 +291,13 @@ mod projectile_degenerates_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod projectile_trailer_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
+mod shore_shot_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
 mod squid_grapple_tests;
 #[cfg(all(test, tests_sim_world_p_s))]
 mod suicide_fire_tests;
+#[cfg(all(test, tests_sim_world_p_s))]
+mod phobos_second_death_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell;
 #[cfg(all(test, tests_sim_world_c_o))]

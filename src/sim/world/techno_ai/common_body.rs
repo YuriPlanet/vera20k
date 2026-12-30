@@ -915,9 +915,13 @@ pub(super) fn techno_common_steps(
     // Phobos `TechnoExt::UpdateAttachEffects` (Body.Update.cpp:895): one AI
     // phase and the animation check for every AttachEffect on this object.
     sim.update_phobos_attach_effects_with(id, rules, effects, overlay_registry);
+    // Kratos `AttachEffect::OnUpdate`: lifetime, delays, Next hand-off and the
+    // status cache used by the shared Phobos-compatible getters.
+    sim.update_kratos_attach_effects(id, rules, effects);
     if !ai_alive(&sim.substrate, id) {
         return false;
     }
+
     if rules.ares() {
         update_ares_operator_operability(
             &sim.substrate.occupancy,
@@ -1148,12 +1152,18 @@ pub(super) fn techno_common_steps(
             .body_facing(id)
             .unwrap_or_default()
             .current(sim.session.binary_frame());
-        let needs_self_damage = sim.substrate.entities.update_rocking(
-            id,
-            object,
-            rules.general.fallback_coefficient,
-            body_facing_current,
-        );
+        let stopped =
+            rules.phobos()
+                && sim.substrate.entities.get(id).is_some_and(|entity| {
+                    crate::sim::rocking::phobos_stops_crash_spin(entity, object)
+                });
+        let needs_self_damage = !stopped
+            && sim.substrate.entities.update_rocking(
+                id,
+                object,
+                rules.general.fallback_coefficient,
+                body_facing_current,
+            );
         if needs_self_damage {
             // RockingUpdate70BC23..70BCA3 calls the actual receiver with
             // type Strength, Rules C4Warhead, ignore-defenses and arg6=false.
@@ -2637,7 +2647,15 @@ pub fn object_seen_by(
             return false;
         }
     }
-    object_visible_on_known_cell(interner, session, sight.fog(), alliances, entity, rules, viewer)
+    object_visible_on_known_cell(
+        interner,
+        session,
+        sight.fog(),
+        alliances,
+        entity,
+        rules,
+        viewer,
+    )
 }
 
 /// The viewer can see the object itself once its cell is in sight. A computer

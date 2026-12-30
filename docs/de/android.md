@@ -101,14 +101,14 @@ Auf arm64 mit `--profile fast` gemessen, wobei der Helfer dann auch die Wasm-Eng
 
 ## Die Mods-Seite unter Android
 
-Die App besitzt ihren Speicher, kein Dateimanager kann also `files/Mods` öffnen. Die Seite behält ihre Liste und Use This Mod; die übrigen Zeilen der rechten Spalte gehören Android:
+Die App besitzt ihren Speicher, kein Dateimanager kann also `files/Mods` öffnen. Die Seite behält ihre Liste, Play und Mix Mods; die übrigen Zeilen der rechten Spalte gehören Android:
 
 | Zeile | Aktion |
 |---|---|
 | Add Mod | Choose ZIPs und Choose Folder öffnen den System-Dateimanager (`VeraActivity.pickModZip`, `pickModFolder`). Die Activity kopiert die Auswahl nach `files/tmp/mod-import-*/` unter Beibehaltung des Namens, und die übliche Vorschau und Installation von Add Mod nehmen sie von dort (`app::shell_mod_import`). Die Kopien werden gelöscht, sobald der Import endet oder Add Mod schließt, sowie beim nächsten Start. Make Your Own beginnt stattdessen einen neuen Mod. |
 | Export Mod | Fragt nach einer ZIP oder einer Ordner-Kopie. Eine ZIP wird in ihren eigenen Cache-Ordner gepackt, damit eine frühere Freigabe lesbar bleibt. Cancel oder Back stoppt das Packen. Das Ergebnis öffnet im System-Freigabepanel (`VeraActivity.exportModZip`, FileProvider); eine Ordnerkopie geht an `ACTION_OPEN_DOCUMENT_TREE` (`exportMod`). |
 | Rename Mod | Fragt nach einem neuen Namen; benennt den Ordner um und hält ein angezeigtes `mod.ini`-`Name=` sowie die Wahl des nächsten Starts im Gleichschritt. |
-| Delete Mod | Fragt zuerst, entfernt dann den Ordner und seine Startbildschirm-Verknüpfungen. |
+| Delete | Fragt zuerst, entfernt dann den Ordner und seine Startbildschirm-Verknüpfungen, oder den ausgewählten Mix. Anders als am Desktop auch bei einem Mod, der gerade verwendet wird. |
 | Add Desktop Entry | Heftet eine Startbildschirm-Verknüpfung für den gewählten Mod an (`VeraActivity.pinMod`). |
 
 Make Your Own und Rename Mod fragen den Namen in einem eigenen Dialog der Seite (`ui::mods_shell::NAME_EDIT`), in den die Bildschirmtastatur tippt (`app::input::ime`). Die Toasts der Activity sagen in der Sprache des Spielers, wie ein Export oder eine fehlgeschlagene Kopie ausging; die Engine erreicht die Activity über `util::mod_actions`, deren Hooks nur das Android-Crate installiert.

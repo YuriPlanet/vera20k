@@ -101,6 +101,9 @@ pub(super) fn hash_entity(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    kratos_aircraft_attitude: Option<
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+    >,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -497,6 +500,7 @@ pub(super) fn hash_entity(
     }
     entity.hash_attach_effects(hasher);
     entity.hash_phobos_attach_effects(hasher);
+    entity.hash_kratos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
     if !entity.category().is_infantry()
@@ -682,7 +686,7 @@ pub(super) fn hash_entity(
         0x2e8_u32.hash(hasher);
         entity.flight_attitude().hash(hasher);
     }
-    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+    if let Some(attitude) = kratos_aircraft_attitude {
         if attitude.is_active() {
             0x3a71_u32.hash(hasher);
             attitude.pitch_bits().hash(hasher);

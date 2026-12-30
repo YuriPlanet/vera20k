@@ -729,11 +729,18 @@ pub fn open_launcher_options_dialog(
         options_profile,
         &copilots_dirs,
     );
-    let plan = crate::app::persistence::play_profiles::menu_plan(
+    let mut plan = crate::app::persistence::play_profiles::menu_plan(
         config.game_config().map(|cfg| cfg.paths.settings_dir()),
         config.active_mod_profile(),
         options_profile,
     );
+    // A profile that hides Extensions must not hide an installed co-pilot or
+    // a permission to give orders: this page is where both are changed.
+    if dialog.has_copilot() || options_profile.automation_allowed() {
+        plan.surface_element(crate::util::play_profiles::UiElement::Options(
+            crate::util::play_profiles::OptionsControlKey::ExtensionsPage,
+        ));
+    }
     let has_mods = crate::ui::main_menu_dialogs::options::HAS_MODS
         && (config.active_mod_profile().is_some()
             || config

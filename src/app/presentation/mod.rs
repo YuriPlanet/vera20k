@@ -23,6 +23,7 @@ pub(crate) mod text_hud;
 pub mod player_layout;
 pub(crate) mod fire_effects;
 pub mod flying_credits;
+mod fog_memory;
 pub mod frame;
 pub mod frame_cache;
 pub(crate) mod frame_scene;

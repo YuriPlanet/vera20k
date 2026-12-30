@@ -113,8 +113,9 @@ Launch
     │   ├─ Display, Game Options, UI Options and Audio Options
     │   ├─ Enhancements, Experimental, Extensions and General
     │   ├─ Keyboard: category, command list, shortcut capture, Assign, Reset All【[Hotkey]】
-    │   ├─ Mods (not in the web build): mod list, Use This Mod【VERA.INI [Paths] Mod; restarts】,
-    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download, Back;
+    │   ├─ Mods (not in the web build): list of mods and mixes, Play【VERA.INI [Paths] Mod, [MultiMod]; restarts】, Delete;
+    │   │   Mix Mods → Add to Mix or Remove from Mix, Create Mix【[ModMix1]…】, Back;
+    │   │   Get Mods (desktop only) → the mods in VERA20k's library: Download or Uninstall, Back;
     │   │   Add Mod → import ZIPs or folders, or Make Your Own; Open Mods Folder
     │   ├─ Check for Updates → updater dialogs (checking / up to date / new version: Update, Skip Version, Later / download progress)
     │   └─ Main Menu (saves and returns)
@@ -142,7 +143,9 @@ High refresh rate in battle is off by default. Turn it on in Display or set `Hig
 
 Turn on **Fog of War** in a skirmish or as the host of a LAN or online match. All players start with the terrain explored under mist. Fine wisps drift inside the mist, and the sight boundary glides as forces move. The host’s choice applies to everyone without a separate graphics setting.
 
-Infantry, vehicles and aircraft see 25% farther across explored ground. For example, a unit with sight 8 can see enemies 10 cells away in fog. It still uncovers only 8 cells of unexplored terrain. Building sight and weapon range stay the same.
+In Fog of War, infantry and vehicles see 50% farther and aircraft see 75% farther. For example, a tank with sight 8 can spot enemies 12 cells away. Attack dogs and Terror Drones keep their usual sight. Building sight, exploration and weapon ranges stay the same.
+
+An enemy building you've seen leaves a dim, still image when you lose sight of it. Even if the enemy sells it, the image stays until you see the site again. It gives no live information about the building. Loading a game or switching players clears these images.
 
 Loading a save preserves the terrain you have explored. Authored campaigns retain their own discovery rules. The optional `TranslucentFog=yes` setting under `[VERA]` in `VERA.INI` still selects translucent rendering in other modes. It defaults to `no`.
 
@@ -162,7 +165,9 @@ In a local skirmish, the lamp on top of your Skywarden’s antenna shows its til
 
 Click **Arc** to cycle through Auto, 120° (30 cells on the ground), 90° (36 cells) and 60° (45 cells). The corresponding air ranges are 45, 54 and 67.5 cells. Expand the panel to see range and returns. **Pin map** keeps combined coverage visible after deselection. EMP, transport and loss of the radar link interrupt scanning.
 
-Diamonds mark unidentified contacts. A unit you have seen keeps its class symbol while radar tracks it. Contacts give approximate positions. Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
+Diamonds mark unidentified contacts. After you spot a unit, its class symbol and a translucent silhouette follow its approximate radar position in the fog. The silhouette turns with the radar track. If you lose both sight and radar, it disappears. A fresh radar contact starts as a diamond until you spot the unit again.
+
+Ordering an attack on a contact targets the reported ground cell. The faint moving waves show coverage. Ground contacts refresh when the radar scans them.
 
 With **Fog of War** on, a powered **Spy Satellite Uplink** reveals a different strip every game minute. A faint blue tint on the minimap shows the area in view. Fog returns about six seconds after the satellite passes each point.
 

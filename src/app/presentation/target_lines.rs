@@ -103,6 +103,7 @@ pub(crate) fn build_target_line_strokes(
     house_colors: &HouseColorMap,
     wall_ms: u32,
     viewport: TacticalViewport,
+    sight: Option<super::instances::MatchEffectSight<'_>>,
     mut after_entity: Option<&mut dyn FnMut(u64, &mut Vec<SurfaceStroke>)>,
 ) -> Vec<SurfaceStroke> {
     let (Some(sim), Some(frame)) = (sim, frame) else {
@@ -172,7 +173,7 @@ pub(crate) fn build_target_line_strokes(
         .map(|palette| [action_line_word(palette, 3), action_line_word(palette, 8)]);
     let mut control = rules
         .map(|rules| {
-            super::control_links::prepare(sim, frame, rules, house_colors, wall_ms, viewport)
+            super::control_links::prepare(sim, frame, rules, house_colors, wall_ms, viewport, sight)
         })
         .unwrap_or_default();
     if words.is_none() && control.is_empty() && after_entity.is_none() && psychic.is_none() {
@@ -787,6 +788,7 @@ mod tests {
                 &HouseColorMap::new(),
                 0,
                 test_viewport(),
+                None,
                 Some(&mut callback),
             )
             .is_empty()
@@ -810,6 +812,7 @@ mod tests {
                 &HouseColorMap::new(),
                 0,
                 test_viewport(),
+                None,
                 Some(&mut callback),
             )
             .is_empty()

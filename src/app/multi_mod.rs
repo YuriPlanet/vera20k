@@ -1,4 +1,4 @@
-//! Composite `ActiveMod` builder for experimental Multi-Mod Mode.
+//! Composite `ActiveMod` builder for playing several mods together.
 //!
 //! Assembles 2..=32 installed mods in user-selected load order into one
 //! ephemeral `ModFolder::Prepared` plus a merged `ModDefinition` so
@@ -170,11 +170,11 @@ pub fn compose_in(
     media_mode: MediaArchiveMode,
 ) -> Result<ActiveMod, String> {
     if folders.len() < 2 {
-        return Err("Multi-Mod Mode requires at least two mods to compose".to_owned());
+        return Err("Mixing mods takes at least two".to_owned());
     }
     if folders.len() > MAX_MOD_LAYERS {
         return Err(format!(
-            "Multi-Mod Mode supports at most {MAX_MOD_LAYERS} mods at once"
+            "At most {MAX_MOD_LAYERS} mods can be played together"
         ));
     }
 
@@ -249,7 +249,7 @@ pub fn compose_in(
     let classic_count = sources.iter().filter(|m| m.is_classic_ra2).count();
     if classic_count > 0 && classic_count < sources.len() {
         return Err(
-            "Cannot combine a classic Red Alert 2 mod with a Yuri's Revenge mod in Multi-Mod Mode."
+            "Cannot combine a classic Red Alert 2 mod with a Yuri's Revenge mod."
                 .to_owned(),
         );
     }
@@ -736,7 +736,7 @@ fn merge_generic_inis(sources: &[PathBuf]) -> Result<Vec<u8>, String> {
 fn assign_expansion_slots(items: &[(usize, u8, PathBuf)]) -> Result<Vec<(u8, PathBuf)>, String> {
     if items.len() > 100 {
         return Err(format!(
-            "Multi-Mod Mode supports at most 100 expansion MIX archives combined (found {}).",
+            "Mods played together can have at most 100 expansion MIX archives (found {}).",
             items.len()
         ));
     }
@@ -1156,6 +1156,26 @@ fn stage_stack(
 
     let includes = includes;
 
+    let net_transports: Vec<_> = sources
+        .iter()
+        .filter_map(|m| m.definition.net_transport.as_ref().map(|t| (&m.folder, t)))
+        .collect();
+    if net_transports.len() > 1 {
+        let names = net_transports
+            .iter()
+            .map(|(folder, _)| folder.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "Multiple enabled mods declare [NetTransport]: {names}. Keep only one transport mod enabled."
+        ));
+    }
+    let net_transport = net_transports.first().map(|(_, t)| *t);
+
+    // A module with network access belongs to its declaring mod. Reserve
+    // the name across all layers, including on case-sensitive filesystems.
+    let mut network_module = None;
+
     // 2. Scan each mod's root for special files.
     for (mod_idx, source) in sources.iter().enumerate() {
         let entries = case_insensitive_path::native_listing(&source.dir)
@@ -1169,6 +1189,22 @@ fn stage_stack(
             let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if let Some(transport) = net_transport
+                && name.eq_ignore_ascii_case(&transport.module)
+            {
+                if source.definition.net_transport.is_none()
+                    || network_module.is_some()
+                    || !file_system::is_file(&entry)
+                {
+                    return Err(format!(
+                        "[NetTransport] {} must be a unique file in the declaring mod. Check {}.",
+                        transport.module, source.folder
+                    ));
+                }
+                handled_root_files[mod_idx].insert(name.to_ascii_lowercase());
+                network_module = Some(entry);
+                continue;
+            }
             if left_by_a_system(name) || !file_system::is_file(&entry) {
                 continue;
             }
@@ -1289,18 +1325,7 @@ fn stage_stack(
             && !rules_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
             && !ui_wasm_layers.iter().any(|(i, _, _)| *i == mod_idx)
             && !has_loose_gameplay_file;
-        if is_pure_net_transport
-            && let Some(transport) = source.definition.net_transport.as_ref()
-        {
-            if let Some(module_path) =
-                case_insensitive_path::find(&source.dir, &transport.module)
-                && file_system::is_file(&module_path)
-            {
-                let rel = PathBuf::from(&transport.module);
-                let rel_key = PathBuf::from(transport.module.to_ascii_lowercase());
-                link_or_copy(&module_path, &stage_root.join(&transport.module))?;
-                name_index.insert(rel_key, rel);
-            }
+        if is_pure_net_transport {
             continue;
         }
         let entries = case_insensitive_path::native_listing(&source.dir)
@@ -1511,28 +1536,22 @@ fn stage_stack(
         write_staged_bytes(stage_root, WASM_MANIFEST, wasm_manifest.encode().as_bytes())?;
     }
 
+    if let Some(transport) = net_transport {
+        let source = network_module.ok_or_else(|| {
+            format!("[NetTransport] {} is missing from the declaring mod.", transport.module)
+        })?;
+        if name_index.contains_key(Path::new(&transport.module.to_ascii_lowercase())) {
+            return Err(format!("[NetTransport] {} is already in use.", transport.module));
+        }
+        link_or_copy(&source, &stage_root.join(&transport.module))?;
+    }
+
     // 10. Synthesize `mod.ini`.
     let unit_command_panel = sources.iter().any(|m| m.definition.unit_command_panel);
     let radar_coverage = sources.iter().any(|m| m.definition.radar_coverage);
     let requires_ares = sources.iter().any(|m| m.resources.requires_ares);
     let requires_kratos = sources.iter().any(|m| m.resources.requires_kratos);
     let requires_phobos = sources.iter().any(|m| m.resources.requires_phobos);
-    let net_transports: Vec<_> = sources
-        .iter()
-        .filter_map(|m| m.definition.net_transport.as_ref().map(|t| (&m.folder, t)))
-        .collect();
-    if net_transports.len() > 1 {
-        let names = net_transports
-            .iter()
-            .map(|(folder, _)| folder.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "Multiple enabled mods declare [NetTransport]: {names}. Keep only one transport mod enabled."
-        ));
-    }
-    let net_transport = net_transports.first().map(|(_, t)| *t);
-
     let stock_archives = ArchiveNames::default();
     let mut archives = if is_ra2_stack {
         ArchiveNames::ra2()
@@ -1653,6 +1672,66 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn network_module_belongs_to_the_declaring_mod_in_either_order() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = b"[NetTransport]\nModule=net.wasm\nName=Network mod\n";
+        write(root.path(), "Network/mod.ini", manifest);
+        write(root.path(), "Network/Net.WASM", b"declared");
+        write(root.path(), "Network/src/notes.txt", b"not a game file");
+        write(root.path(), "Art/tank.shp", b"art");
+        let compose = |order: [&str; 2]| {
+            compose_in(root.path(), &order.map(String::from), MediaArchiveMode::STOCK_DIGITAL)
+        };
+        let orders = [["Network", "Art"], ["Art", "Network"]];
+        for order in orders {
+            let active = compose(order).unwrap();
+            assert_eq!(std::fs::read(active.dir.join("net.wasm")).unwrap(), b"declared");
+            assert!(!active.dir.join("src").exists());
+        }
+        write(root.path(), "Art/NET.wasm", b"unrelated");
+        for order in orders {
+            assert!(compose(order).unwrap_err().contains("[NetTransport]"));
+        }
+        // A mod can supply gameplay files and a network module together.
+        write(root.path(), "Network/rulesmd.ini", b"[General]\n");
+        for order in orders {
+            assert!(compose(order).unwrap_err().contains("[NetTransport]"));
+        }
+        write(root.path(), "Extra/extra.shp", b"art");
+        for order in [["Extra", "Network"], ["Network", "Extra"]] {
+            let active = compose(order).unwrap();
+            assert_eq!(std::fs::read(active.dir.join("net.wasm")).unwrap(), b"declared");
+            assert!(active.dir.join("rulesmd.ini").is_file());
+        }
+        write(root.path(), "Missing/mod.ini", manifest);
+        assert!(compose(["Missing", "Extra"]).unwrap_err().contains("missing"));
+        assert!(compose(["Missing", "Art"]).unwrap_err().contains("[NetTransport]"));
+        assert!(compose(["Missing", "Network"]).unwrap_err().contains("Multiple"));
+        assert_eq!(std::fs::read(root.path().join("Art/NET.wasm")).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn a_custom_network_module_needs_one_unambiguous_file() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "Network/mod.ini", b"[NetTransport]\nModule=bridge.wasm\nName=Bridge\n");
+        write(root.path(), "Network/BRIDGE.wasm", b"module");
+        write(root.path(), "Base/ui.wasm", b"interface");
+        let compose = || compose_in(
+            root.path(),
+            &["Base".into(), "Network".into()],
+            MediaArchiveMode::STOCK_DIGITAL,
+        );
+        let active = compose().unwrap();
+        assert_eq!(std::fs::read(active.dir.join("bridge.wasm")).unwrap(), b"module");
+        assert_eq!(std::fs::read(active.dir.join("ui.wasm")).unwrap(), b"interface");
+        // Only a case-sensitive filesystem can hold both spellings at once.
+        if !root.path().join("Network/bridge.wasm").exists() {
+            write(root.path(), "Network/bridge.wasm", b"second");
+            assert!(compose().unwrap_err().contains("[NetTransport]"));
+        }
     }
 
     #[test]

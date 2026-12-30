@@ -326,13 +326,15 @@ fn the_timer_writer_lacks_the_land_only_image_answer() {
                 || bytes == [0; 12]
                 || bytes == PARASITE_DEFAULT_READ
                 || bytes == JUMPJET_DEFAULT_READ
+                || bytes == KRATOS_AE_CATALOG_DEFAULT
         }),
         "the image answer and the keep-target latch convert as all-zero bytes; \
          the deployment list converts empty, the two deployment answers that \
          default to yes convert as one, the absent DropPod overrides convert \
          as twelve unset Option tags, the parasite state converts with \
-         its infantry culling default, and the jumpjet override state \
-         converts with all nine overrides unset"
+         its infantry culling default, the jumpjet override state converts \
+         with all nine overrides unset, and the Kratos AE catalog converts \
+         with its empty constructor value"
     );
     let rules = RuleSet::from_processed_rules(&decoded).unwrap();
     let ty = rules.object("E1").unwrap();

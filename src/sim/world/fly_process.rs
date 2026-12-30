@@ -599,6 +599,32 @@ fn fly_update_flight_motion(
     false
 }
 
+/// The leptons a Fly pays this frame (`0x004CDA70`): the type's speed at
+/// CurrentSpeed. Phobos `FlyLocomotionClass_MovementAI_SpeedModifiers` (hook
+/// `0x4CDA78`) also applies what a ground unit's speed gets
+/// ([`crate::sim::movement::phobos_speed_factor`]). A bomb released in level
+/// flight leaves at the same speed (hook `0x415F5C`).
+pub(crate) fn paid_fly_speed(
+    houses: &Houses,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: Option<&crate::rules::object_type::ObjectType>,
+    rules: &RuleSet,
+) -> i32 {
+    let type_speed = object.map_or(0, |object| {
+        crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
+    });
+    let fraction = entity
+        .locomotor
+        .as_ref()
+        .and_then(|locomotor| locomotor.fly_runtime())
+        .map_or(NativeF64Bits::POSITIVE_ZERO, |state| state.current_speed());
+    if !rules.phobos() {
+        return air_movement::current_fly_speed(type_speed, fraction);
+    }
+    let factor = crate::sim::movement::phobos_speed_factor(houses, entity, object, rules);
+    (f64::from(type_speed) * f64::from_bits(fraction.bits()) * factor) as i32
+}
+
 /// UpdateFlightMotion past its Is_Moving gate (`0x004CDA16..0x004CE4A2`),
 /// between the owner's Mark(UP) (`0x004CDA36`) and Mark(DOWN)
 /// (`0x004CE49C`):
@@ -664,16 +690,7 @@ fn fly_flight_step(
     let dropship = object.is_some_and(|object| object.is_dropship);
     let location =
         ground_pose::object_location(entity, status.on_bridge(), map.resolved_terrain.as_ref());
-    let speed = air_movement::current_fly_speed(
-        object.map_or(0, |object| {
-            crate::util::fixed_math::ra2_speed_to_leptons_per_frame(object.speed)
-        }),
-        entity
-            .locomotor
-            .as_ref()
-            .and_then(|locomotor| locomotor.fly_runtime())
-            .map_or(NativeF64Bits::POSITIVE_ZERO, |state| state.current_speed()),
-    );
+    let speed = paid_fly_speed(houses, entity, object, rules);
     // VERA: a Wasm module `SpeedMultiplier` scales the paid speed
     // (`ext_modules::modifiers`); none leaves the native value.
     let speed = entity.module_scaled_speed(speed);

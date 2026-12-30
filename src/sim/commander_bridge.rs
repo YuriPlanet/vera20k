@@ -209,17 +209,32 @@ pub fn commander_takes_paradrop(rules: &RuleSet, name: &str) -> bool {
     })
 }
 
-/// A capture with a recurring payment can support nearby construction.
+/// Non-cash benefits that remain active while the site is ours.
+pub fn support_benefit(ty: &ObjectType, rules: &RuleSet) -> bool {
+    use crate::rules::superweapon_type::SuperWeaponKind;
+    ty.infantry_gain_self_heal > 0
+        || ty.units_gain_self_heal > 0
+        || ty.hospital
+        || ty.unit_repair
+        || ty.super_weapon.iter()
+            .chain(&ty.super_weapon2)
+            .chain(ty.additional_super_weapons())
+            .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
+                matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
+            }))
+}
+
+/// A capture with a continuing benefit can support nearby construction.
 /// Use the same site and distance checks for the yard and the army.
-pub fn income_site(ty: &ObjectType) -> bool {
+pub fn income_site(ty: &ObjectType, rules: &RuleSet) -> bool {
     ty.category == crate::rules::object_type::ObjectCategory::Building
         && ty.needs_engineer
         && ty.base_normal
         && !ty.wall
         && !ty.gate
         && !ty.naval
-        && ty.produce_cash_amount > 0
-        && ty.produce_cash_delay > 0
+        && ((ty.produce_cash_amount > 0 && ty.produce_cash_delay > 0)
+            || (ty.capturable && support_benefit(ty, rules)))
 }
 
 pub struct IncomePosts {
@@ -260,7 +275,7 @@ impl IncomePosts {
                     crate::rules::object_type::ObjectCategory::Building,
                     rules,
                 )?;
-                income_site(ty).then_some((e.position.rx(), e.position.ry()))
+                income_site(ty, rules).then_some((e.position.rx(), e.position.ry()))
             })
             .collect();
         if sites.is_empty() {
@@ -445,6 +460,95 @@ pub fn refinery_field_near(
         field_centers,
     )
     .map(|(_, value)| value)
+}
+
+/// The same per-type delay the locomotor uses when choosing a landing.
+pub fn warp_frames(unit: &ObjectType, rules: &RuleSet, cells: i32) -> u32 {
+    crate::sim::movement::teleport_movement::ChronoDelay::for_object(unit, rules)
+        .ticks(cells.saturating_mul(256))
+}
+
+/// A fixed aim is worth dodging only while the unit is inside its blast.
+pub fn aimed_blast(sim: &Simulation, rules: &RuleSet, unit: u64, at: (u16, u16)) -> i32 {
+    use crate::sim::projectile::ProjectileTarget;
+    sim.projectiles().iter().filter_map(|(&id, shell)| {
+        if shell.target() != ProjectileTarget::Entity(unit) || shell.tracks_target()
+            || shell.guidance().is_some() || sim.projectiles().is_detonating(id)
+            || !sim.in_logic_vector(id) {
+            return None;
+        }
+        let payload = shell.payload();
+        let kind = sim.interner().projectile_type(payload.projectile_type()?, rules)?;
+        if kind.inviso || payload.area_damage() <= 0 { return None; }
+        let wh = sim.interner().warhead_type(payload.warhead, rules)?;
+        let hit = shell.launch_target();
+        let dx = i64::from(hit.x)/256 - i64::from(at.0);
+        let dy = i64::from(hit.y)/256 - i64::from(at.1);
+        let radius = (wh.cell_spread_f64.ceil() as i32).clamp(0, 16) + 1;
+        (dx*dx+dy*dy <= i64::from(radius).pow(2)).then_some(radius)
+    }).max().unwrap_or(0)
+}
+
+/// Query the actual link and attached charge before issuing an attack.
+pub fn can_link(sim: &Simulation, rules: &RuleSet, controller: u64, victim: u64) -> bool {
+    crate::sim::capture_manager::can_capture(
+        sim.entities(), sim.interner(), sim.session().binary_frame(), controller, victim, rules,
+    )
+}
+
+pub fn has_charge(sim: &Simulation, target: u64) -> bool {
+    sim.bombs.record(target).is_some()
+}
+
+/// Keep the same role check in the plan and in the live factory chooser.
+pub fn lab_infantry(rules: &RuleSet, unit: &ObjectType) -> bool {
+    unit.category == crate::rules::object_type::ObjectCategory::Infantry
+        && (unit.requires_stolen_allied_tech
+            || unit.requires_stolen_soviet_tech
+            || unit.requires_stolen_third_tech
+            || (rules.ares_form() && unit.techno_combat().prerequisites().required_stolen_techs() != 0))
+}
+
+/// A pair of teleporting raiders per unlocked type. The normal build check
+/// still owns prerequisites, national restrictions and any tighter limit.
+pub fn raider_room(
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    unit: &ObjectType,
+) -> bool {
+    if !lab_infantry(rules, unit) || unit.locomotor != crate::rules::locomotor_type::LocomotorKind::Teleport {
+        return true;
+    }
+    let Some(id) = interner.get(&unit.id) else { return false };
+    let held = house.tracking().owned_count(unit.category.into(), id);
+    let pending = production.count_total(house.name(), crate::sim::production::category_for_object(unit), id);
+    if held >= 2 || pending >= 2 {
+        return false;
+    }
+    // Two cloning vats turn one order into three. The first is still worth
+    // it: without it the stolen technology would stay unused.
+    if held == 0 && pending == 0 {
+        return true;
+    }
+    // Count expected copies before ordering. Ares may disable cloning or
+    // substitute a different product, so only count matching sources.
+    let ext = unit.ares_production();
+    let same = !rules.ares_form() || (ext.cloneable() && ext.cloned_as().is_none_or(|t|
+        t.category == unit.category && t.id.eq_ignore_ascii_case(&unit.id)));
+    let vats = house.base_projection().buildings().iter().filter(|&&id| {
+        let Some(source) = entities.get(id).and_then(|e| interner.object_type(e.type_ref(), rules))
+            else { return false };
+        if rules.ares_form() && !ext.cloned_at().is_empty() {
+            ext.cloned_at().iter().any(|name| name.eq_ignore_ascii_case(&source.id))
+        } else {
+            source.cloning
+        }
+    });
+    let batch = 1 + if same { vats.take(2).count() as i32 } else { 0 };
+    held + (pending + 1) * batch <= 2
 }
 
 /// Ownership includes units aboard transports. A pending order can
@@ -1364,6 +1468,10 @@ pub mod fixtures {
             .set_for_test(mode, building_choice, naval_allowed);
     }
 
+    pub fn steal_lab(house: &mut HouseState, lab: &ObjectType) {
+        house.steal_tech(lab.ai_base_planning_side);
+    }
+
     /// Stops the house choosing naval buildings.
     pub fn forbid_naval(house: &mut HouseState) {
         house.ai_production_mut().forbid_naval();
@@ -1657,29 +1765,121 @@ pub fn planned_sea(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &Ob
     crate::sim::ai_base_building::shore_yard_site(&test, capacity, Some(memory)).map(|(_, useful)| useful)
 }
 
-/// Forecast only missiles that have actually launched. The house target
-/// can be stale, and a queued launch can still be cancelled.
-pub struct NuclearImpact<'r> {
+/// Classify the live delivery, including a secondary weapon or a modded
+/// replacement. The launcher may no longer exist at this point.
+#[derive(Clone, Copy)]
+pub enum ImpactProfile {
+    Nuclear,
+    Rocket { frames: i32 },
+    Falling { frames: i32 },
+    Shell { frames: i32, snap: i32 },
+}
+
+impl ImpactProfile {
+    fn flight(rules: &RuleSet, bullet: &crate::sim::projectile::Projectile) -> Option<Self> {
+        let c = bullet.collision();
+        if bullet.tracks_target() || bullet.guidance().is_some() || c.airburst
+            || c.flak_scatter || c.inaccurate || c.anti_air || bullet.awaiting_anim()
+        {
+            return None;
+        }
+        let from = bullet.position();
+        let to = bullet.launch_target();
+        let v = bullet.velocity();
+        if matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Vertical { .. }) {
+            return bullet.vertical_descent(to.z).map(|frames| Self::Falling { frames });
+        }
+        if c.dropping {
+            let fall = -f64::from_bits(v.z.bits());
+            if !(fall > 0.0) || from.z <= to.z {
+                return None;
+            }
+            // The accelerating bomb arrives no later than this estimate.
+            let g = crate::sim::projectile::projectile_gravity(
+                rules.general.gravity, c.gravity(), c.floater);
+            let gravity = f64::from_bits(g.bits()).max(0.0);
+            let height = f64::from(from.z) - f64::from(to.z);
+            let frames = (2.0 * height / (fall + (fall * fall + 2.0 * gravity * height).sqrt())) as i32;
+            return Some(Self::Falling { frames });
+        }
+        if !c.arcing && !matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Ballistic) {
+            return None;
+        }
+        let (vx, vy) = (f64::from_bits(v.x.bits()), f64::from_bits(v.y.bits()));
+        let dx = f64::from(to.x) - f64::from(from.x);
+        let dy = f64::from(to.y) - f64::from(from.y);
+        let frames = ((dx * vx + dy * vy) / (vx * vx + vy * vy)) as i32;
+        // A proximity fuse can snap unconditionally to the live target.
+        // Near-target rounds also snap within three times the base radius.
+        let snap = if bullet.target().object_id().is_some() {
+            if bullet.ranged_fuse() {
+                return None;
+            }
+            (crate::sim::projectile::projectile_velocity_magnitude(v) * 6.0)
+                .max(384.0).ceil() as i32
+        } else {
+            0
+        };
+        (frames > 0).then_some(Self::Shell { frames, snap })
+    }
+}
+
+/// A committed impact. A queued superweapon can still be cancelled.
+pub struct IncomingImpact<'r> {
     pub cell: (u16, u16),
     pub radius: i32,
+    /// A nuclear payload on its way down. Only this one leaves time to sell
+    /// a building: a sale outlasts the last moments of a rocket or a bomb,
+    /// and before those a base defense can still stop it.
     pub descending: bool,
+    pub profile: ImpactProfile,
     warhead: &'r crate::rules::warhead_type::WarheadType,
     damage: i32,
     source: u64,
     house: Option<crate::sim::intern::InternedId>,
 }
 
-pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearImpact<'r>> {
+pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<IncomingImpact<'r>> {
     use crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON;
     use crate::sim::projectile::ProjectileTarget;
     let stock = rules.weapon(NUKE_PAYLOAD_WEAPON);
     let i = sim.interner();
+    let air = |x: i32, y: i32, profile, warhead: &'r crate::rules::warhead_type::WarheadType,
+               damage: i32, source, house| {
+        let spread = warhead.cell_spread_f64;
+        if damage <= 0 || !spread.is_finite() || spread < 0.0 {
+            return None;
+        }
+        Some(IncomingImpact {
+            cell: (u16::try_from(x >> 8).ok()?, u16::try_from(y >> 8).ok()?),
+            radius: spread.ceil().min(128.0) as i32,
+            profile,
+            descending: false,
+            warhead, damage, source, house,
+        })
+    };
+    let rockets = sim.entities().values().filter_map(|e| {
+        let flight = e.locomotor.as_ref()?.rocket_runtime()?;
+        if !flight.is_moving_now() || !sim.in_logic_vector(e.stable_id()) {
+            return None;
+        }
+        let name = i.resolve(e.type_ref());
+        let elite = flight.spawner_is_elite();
+        let (wh, damage) = if let Some(w) = rules.rocket_type_ext(name).weapon(elite) {
+            let weapon = rules.weapon(w)?;
+            (rules.weapon_warhead(weapon)?, weapon.damage)
+        } else {
+            let (block, _) = rules.rocket_block(name);
+            (rules.warhead(block.warhead_for(elite))?, block.damage_for(elite))
+        };
+        let to = flight.destination();
+        let from = crate::sim::movement::ground_pose::position_world_coord(&e.position);
+        air(to.x, to.y, ImpactProfile::Rocket { frames: flight.frames_to_impact(from) },
+            wh, damage, e.stable_id(), Some(e.owner()))
+    });
     sim.projectiles()
         .iter()
         .filter_map(|(&id, bullet)| {
-            let ProjectileTarget::Cell { rx, ry } = bullet.target() else {
-                return None;
-            };
             let payload = bullet.payload();
             let wh = i.warhead_type(payload.warhead, rules)?;
             if !sim.in_logic_vector(id) || sim.projectiles().is_detonating(id) {
@@ -1689,6 +1889,21 @@ pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearI
                 .ares_nuke_sw()
                 .and_then(|id| rules.super_weapon(i.resolve(id)))
                 .and_then(|sw| crate::sim::superweapon::nuke::ares_payload_hit(rules, sw));
+            let installed = payload.installed_weapon();
+            let nuke = custom.map(|v| v.0).or(stock);
+            if !wh.nuke_maker && !installed.is_some_and(|id| nuke.is_some_and(|w| i.get(&w.id) == Some(id))) {
+                let profile = ImpactProfile::flight(rules, bullet)?;
+                let to = bullet.launch_target();
+                let at = if matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Vertical { .. }) {
+                    bullet.position()
+                } else {
+                    to
+                };
+                return air(at.x, at.y, profile,
+                    wh, payload.area_damage(), bullet.source_id(),
+                    sim.entities().get(bullet.source_id()).map(|e| e.owner()).or(bullet.firer_house()));
+            }
+            let ProjectileTarget::Cell { rx, ry } = bullet.target() else { return None };
             let (warhead, damage) = if wh.nuke_maker {
                 if let Some((_, w, d)) = custom {
                     (w?, d)
@@ -1700,21 +1915,17 @@ pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearI
                 if !bullet.awaiting_anim() && !(f64::from_bits(bullet.velocity().z.bits()) < 0.0) {
                     return None;
                 }
-                let installed = payload.installed_weapon()?;
-                let weapon = custom.map(|v| v.0).or(stock)?;
-                if i.get(&weapon.id) != Some(installed) {
-                    return None;
-                }
                 (wh, payload.area_damage())
             };
             let spread = warhead.cell_spread_f64;
             if damage <= 0 || !spread.is_finite() || spread < 0.0 {
                 return None;
             }
-            Some(NuclearImpact {
+            Some(IncomingImpact {
                 cell: (rx, ry),
                 radius: spread.ceil().clamp(0.0, 128.0) as i32,
                 descending: !wh.nuke_maker,
+                profile: ImpactProfile::Nuclear,
                 warhead,
                 damage,
                 source: bullet.source_id(),
@@ -1725,10 +1936,16 @@ pub fn nuclear_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<NuclearI
                     .or(bullet.firer_house()),
             })
         })
+        .chain(rockets)
         .collect()
 }
 
-impl NuclearImpact<'_> {
+impl IncomingImpact<'_> {
+    pub fn threatens(&self, sim: &Simulation, owner: crate::sim::intern::InternedId) -> bool {
+        matches!(self.profile, ImpactProfile::Nuclear) || self.house.is_some_and(|h| h != owner
+            && !sim.house_alliances().is_allied(sim.interner(), h, owner))
+    }
+
     /// Direct damage across occupied foundation cells, without speculative fires, radiation or
     /// secondary explosions. Skip shielded objects for irreversible sales.
     pub fn forecast(&self, sim: &Simulation, rules: &RuleSet, id: u64) -> Option<i32> {
@@ -1795,14 +2012,18 @@ impl NuclearImpact<'_> {
         } else {
             hits.push(distance(e.position.rx(), e.position.ry()));
         }
-        let wh = sim.interner().get(&self.warhead.id)?;
+        // The first rocket can be airborne before the detonation code
+        // interns its warhead. Never change the simulated string table.
+        let mut names = std::borrow::Cow::Borrowed(sim.interner());
+        let wh = names.get(&self.warhead.id)
+            .unwrap_or_else(|| names.to_mut().intern(&self.warhead.id));
         hits.into_iter()
             .filter(|&d| d <= splash_threshold_leptons(spread))
             .try_fold(0i32, |total, d| {
                 let event =
                     EntityDamageEvent::area(id, self.damage, d as i32, self.source, self.house, wh);
                 Some(total.saturating_add(forecast_packet(
-                    &event, sim.entities(), rules, sim.interner(), sim.houses(),
+                    &event, sim.entities(), rules, &names, sim.houses(),
                     sim.house_alliances(), sim.session().no_damage(), sim.session().tick(),
                     sim.resolved_terrain(),
                 )?))

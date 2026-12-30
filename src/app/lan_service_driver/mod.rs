@@ -440,33 +440,29 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         now,
     );
     maps::poll(state);
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if let Some(service) = state.match_state.lan_service.as_mut() {
-        service.poll_transport_status();
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if in_setup {
-        while let Some(notice) = state
-            .match_state
-            .lan_service
-            .as_mut()
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if in_setup
+        && mode == Some(SessionMode::Lan)
+        && state.match_state.session.host()
+        && !state.shell_layout.native_controls()
+        && state.frontend.multiplayer_setup.as_ref().is_some()
+        && let Some(notice) = state.match_state.lan_service.as_mut()
             .and_then(LanService::take_transport_notice)
-        {
-            let session_mode = state.match_state.session_mode();
-            let mut targets = state.frontend.chat_targets();
-            crate::app::shell_lan::append_room_chat(
-                &state.renderer,
-                &mut targets,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.match_state.session,
-                session_mode,
-                crate::ui::lan_shell::LanChatLine {
-                    text: notice.encode_utf16().collect(),
-                    color: u32::MAX,
-                },
-            );
-        }
+    {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_room_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
     }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
@@ -1631,16 +1627,20 @@ fn receive_campaign_control(
                 match_state.live_network.is_some(),
                 match_state.match_diagnostics.is_replay_playback(),
             ) {
-                let from_host = lan_service::campaign_host_source(
-                    match_state.lan_service.as_ref(),
-                    &match_state.session,
-                ) == Some(source);
-                let is_host = match_state.session.host();
-                let playing = match_state.session.network_connected_source_indices();
-                match_state
+                let answer = match_state
                     .match_presentation
                     .effects_mut().narrative_sync_mut()
-                    .receive_signal(is_host, from_host, playing, source, record.signal);
+                    .receive_signal(source, record.signal);
+                if let Some(answer) = answer {
+                    // The player asks again, should this not get through.
+                    let _ = lan_service::send_campaign_control(
+                        match_state.lan_service.as_mut(),
+                        match_state.live_network.as_mut(),
+                        &match_state.session,
+                        &[source],
+                        answer,
+                    );
+                }
             }
         }
         Signal::StageVote(_)

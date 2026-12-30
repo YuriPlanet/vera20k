@@ -19,7 +19,7 @@ pub(super) fn service() -> LanService {
     service
 }
 
-fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
+pub(super) fn launch() -> crate::skirmish_launch::SkirmishLaunchSession {
     let profile: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
         "tools/map_observation.command-bar.example.json",
     ))
@@ -604,6 +604,7 @@ fn same_lan_route_rejects_mixed_lan_and_virtual_ipv4() {
     assert!(service.same_lan_route(lan_a, vip_a));
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 fn failed_transport_load_never_falls_back_to_local_lan_ip() {
     let mut service = service();
@@ -612,33 +613,29 @@ fn failed_transport_load_never_falls_back_to_local_lan_ip() {
         name: "OverlayNet".into(),
         address_prefix: Some("ov".into()),
     };
-    service.note_transport_load_error(decl, "corrupt module\x07\nline2".into());
-    assert!(service.has_net_transport());
-    assert_eq!(
-        service.lan_share_address(),
-        None,
-        "must never fall back to local LAN IP when a NetTransport is declared"
-    );
-    let status = service.transport_status_message().unwrap();
-    assert!(status.contains("OverlayNet error: corrupt module"));
+    let dir = tempfile::tempdir().unwrap();
+    service.register_network_mod(Some((decl, dir.path().join("private-path"))));
+    assert!(service.take_transport_notice().is_some());
+    let status = service.address_for_clipboard().unwrap_err();
+    assert!(status.contains("OverlayNet") && !status.contains("private-path"));
     assert!(!status.chars().any(char::is_control));
+    assert!(service.lan_share_address().is_none());
+    assert!(!service.has_virtual_bridge());
+    assert!(service.take_transport_notice().is_none());
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[test]
 #[ignore = "live two-peer LanService E2E over Mods/tailcat/net.wasm"]
 fn live_two_peer_lan_service_over_tailcat_e2e() {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    let wasm_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../Mods/tailcat/net.wasm");
-    let Ok(wasm_bytes) = std::fs::read(&wasm_path) else {
-        eprintln!(
-            "skipping live Tailcat E2E test: {} not present",
-            wasm_path.display()
-        );
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Mods/tailcat");
+    if !dir.join("net.wasm").is_file() {
+        eprintln!("skipping live two-peer test, network mod missing");
         return;
-    };
+    }
     let decl = crate::assets::mod_definition::NetTransportDecl {
         module: "net.wasm".into(),
         name: "Tailcat".into(),
@@ -660,25 +657,19 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     // 1. Host starts Tailcat and publishes share address + ready notice.
     let mut host = open();
     host.start_io_pump().unwrap();
-    host.attach_net_transport(decl.clone(), wasm_bytes.clone())
-        .unwrap();
-    host.net_transport
-        .as_ref()
-        .unwrap()
-        .handle
-        .start_host(DEFAULT_LAN_PORT, crate::net::udp::DEFAULT_ALTERNATE_PORT)
-        .unwrap();
+    host.register_network_mod(Some((decl.clone(), dir.clone())));
+    // The physical sockets have ephemeral ports. The virtual guest joins
+    // the host on the standard port.
+    host.start_host_mod(DEFAULT_LAN_PORT).unwrap();
 
     let t0 = Instant::now();
     let share_addr = loop {
-        host.poll_transport_status();
         if let Some(addr) = host.lan_share_address() {
             break addr;
         }
         assert!(
             t0.elapsed() < Duration::from_secs(60),
-            "host failed to publish share address; status={:?}",
-            host.transport_status_message()
+            "host failed to publish share address"
         );
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -686,7 +677,7 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
         .take_transport_notice()
         .expect("host must queue stream-safe Tailcat ready notice");
     assert!(
-        ready_notice.contains("Tailcat is ready") && !ready_notice.contains(&share_addr),
+        ready_notice.contains("Tailcat") && !ready_notice.contains(&share_addr),
         "ready notice must be stream-safe: {ready_notice:?}"
     );
     eprintln!(
@@ -698,7 +689,7 @@ fn live_two_peer_lan_service_over_tailcat_e2e() {
     // 2. Client connects via Tailcat -> 10.200.0.1:1234.
     let mut client = open();
     client.start_io_pump().unwrap();
-    client.attach_net_transport(decl, wasm_bytes).unwrap();
+    client.register_network_mod(Some((decl, dir)));
     let connect_rx = client.connect_transport(share_addr).unwrap();
     let host_vip = connect_rx
         .recv_timeout(Duration::from_secs(30))
