@@ -1528,7 +1528,7 @@ fn match_cheat_b2b2_computer_repair_sale_actual_credit() {
                 let pad_result=entry.mover_can_enter(id,pad_cell,InfantryEntryArgs::REPAIR,EntryQueryMode::CheckLocomotor);
                 eprintln!("R26-B2b2-C5 depot entry: product={id} step={step} pad={pad_cell:?} result={pad_result:?}");
                 eprintln!("R26-B2b2-C2 repair trace: product={id} step={step} state={state:?} xyz=({},{},{}) pad_distance={distance} nav={:?} archive={:?} pending={:?} linked={} reciprocal={}",
-                    p.x,p.y,p.z,e.navigation.nav_com(),e.archive_target(),e.pending_entry(),e.has_live_contact_with(depot),
+                    p.x,p.y,p.z,e.navigation.nav_com(),e.archive_target(),sim.entities().pending_entry(id).get(),e.has_live_contact_with(depot),
                     sim.entities().get(depot).unwrap().has_live_contact_with(id));
                 previous=Some(state);
             }

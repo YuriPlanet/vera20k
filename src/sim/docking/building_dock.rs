@@ -1168,9 +1168,7 @@ fn break_depot_contact(
 /// A fixture's pending entry.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_pending_entry(entities: &mut EntityStore, id: u64, depot: Option<u64>) {
-    if let Some(unit) = entities.get_mut(id) {
-        unit.set_pending_entry(depot);
-    }
+    let _ = entities.set_pending_entry_for_test(id, depot);
 }
 
 /// `FootClass::TryEnterTransport @ 0x0070D7E0` (the name is a lead; it serves
@@ -1211,17 +1209,11 @@ pub(crate) fn try_pending_entry(
     rules: &RuleSet,
     id: u64,
 ) {
-    let Some(depot) = substrate
-        .entities
-        .get(id)
-        .and_then(|unit| unit.pending_entry())
-    else {
+    let Some(depot) = substrate.entities.pending_entry(id).get() else {
         return;
     };
     if !substrate.entities.is_object_alive(depot) {
-        if let Some(unit) = substrate.entities.get_mut(id) {
-            unit.clear_pending_entry();
-        }
+        substrate.entities.clear_pending_entry(id);
         return;
     }
     //70D846 passes the actual Techno target, a depot or a mobile Unit,
@@ -1298,9 +1290,7 @@ pub(crate) fn try_pending_entry(
             rules,
             false,
         );
-        if let Some(unit) = substrate.entities.get_mut(id) {
-            unit.clear_pending_entry();
-        }
+        substrate.entities.clear_pending_entry(id);
     } else {
         let _ = mission_queue_exact(
             &substrate.occupancy,
@@ -1346,9 +1336,7 @@ pub(crate) fn try_pending_entry(
         // Sim-scale deviation (notes wait for the world caller): the null
         // setter's stop and tail apply after the entry clear and the BREAK to
         // the depot, where gamemd makes them first (0x0070D85E..0x0070D889).
-        if let Some(unit) = substrate.entities.get_mut(id) {
-            unit.clear_pending_entry();
-        }
+        substrate.entities.clear_pending_entry(id);
         break_depot_contact(
             &mut *substrate,
             &*interner,
@@ -1387,7 +1375,7 @@ pub(crate) fn depot_owns_enter(
         }
         .is_some_and(|object| object.unit_repair);
     }
-    unit.pending_entry().is_some()
+    entities.pending_entry_is_some(id)
 }
 
 /// `FootClass::TryEnterTransport` parking tail (`0x0070D8F0`), used by the
@@ -1417,13 +1405,11 @@ pub(crate) fn park_pending_entry(
     rules: &RuleSet,
     id: u64,
 ) -> bool {
-    let Some(depot) = entities.get(id).and_then(|unit| unit.pending_entry()) else {
+    let Some(depot) = entities.pending_entry(id).get() else {
         return false;
     };
     if !entities.is_object_alive(depot) {
-        if let Some(unit) = entities.get_mut(id) {
-            unit.clear_pending_entry();
-        }
+        entities.clear_pending_entry(id);
         return false;
     }
     let Some((x, y)) = techno_nearby_location(
@@ -1787,17 +1773,12 @@ fn release_contact(
     }
     // State1's AI archive branch clears +500 before BREAK44C3D6;
     // the other release branches clear it after the radio return.
-    if state1
-        && ai_archive.is_some()
-        && let Some(contact) = sim.substrate.entities.get_mut(unit)
-    {
-        contact.clear_pending_entry();
+    if state1 && ai_archive.is_some() {
+        sim.substrate.entities.clear_pending_entry(unit);
     }
     sim.transmit_object_message_to_contact(depot, RadioMessage::Break, rules);
-    if !(state1 && ai_archive.is_some())
-        && let Some(contact) = sim.substrate.entities.get_mut(unit)
-    {
-        contact.clear_pending_entry();
+    if !(state1 && ai_archive.is_some()) {
+        sim.substrate.entities.clear_pending_entry(unit);
     }
 }
 
@@ -2882,17 +2863,10 @@ mod tests {
             .repair_progress();
 
         set_pending_entry(&mut sim.substrate.entities, 1, Some(pending + 1));
-        assert_eq!(
-            sim.substrate.entities.get(1).unwrap().pending_entry(),
-            Some(pending + 1)
-        );
+        assert_eq!(sim.substrate.entities.pending_entry(1).get(), Some(pending + 1));
         assert!(linked(&sim.substrate.entities, 1));
-        sim.substrate
-            .entities
-            .get_mut(1)
-            .unwrap()
-            .clear_pending_entry();
-        assert_eq!(sim.substrate.entities.get(1).unwrap().pending_entry(), None);
+        sim.substrate.entities.clear_pending_entry(1);
+        assert_eq!(sim.substrate.entities.pending_entry(1).get(), None);
         assert!(linked(&sim.substrate.entities, 1));
         assert_eq!(
             sim.substrate

@@ -806,13 +806,14 @@ pub(crate) fn foot_enter_bio_reactor(
         };
         candidates.push((absorber, roger, distance));
     }
+    let pending = substrate.entities.pending_entry(id).get();
     let Some(foot) = substrate.entities.get_mut(id) else {
         return false;
     };
     let (best, reissue) = pick_bio_reactor(
         candidates,
         foot.seldom.radio_contacts.slot(0),
-        foot.pending_entry(),
+        pending,
     );
     foot.seldom.building_entry.seek_absorber(best.is_some());
     let Some(best) = best else {

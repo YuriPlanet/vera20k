@@ -79,7 +79,7 @@ pub(super) fn quiet_candidate(
         || entity.capture_manager().is_some()
         || spawn_managers.get(entity.stable_id()).is_some()
         || entity.cloak().is_some()
-        || entity.pending_entry().is_some()
+        || entities.pending_entry_is_some_at(slot)
         || entity.parasite().eater().is_some()
         || miners
             .get(entity.stable_id())

@@ -218,7 +218,7 @@ impl Scene {
             "unit_nav": self.nav(unit.navigation.nav_com()),
             "unit_nav_aux": self.nav(unit.navigation.nav_com_aux()),
             "unit_archive": self.nav(archive),
-            "pending_entry": self.name(unit.pending_entry()),
+            "pending_entry": self.name(self.sim.substrate.entities.pending_entry(self.tank).get()),
             "unit_contacts": (0..unit.seldom.radio_contacts.capacity()).map(|n| self.name(unit.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
             "building_contacts": (0..building.seldom.radio_contacts.capacity()).map(|n| self.name(building.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
             "unit_tether": u8::from(unit.seldom.tether.partner().is_some()),
@@ -450,6 +450,15 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             .tether
             .set_for_test((int(&before[tether]) != 0).then_some(peer));
     }
+    sim.substrate.entities.set_pending_entry_for_test(
+        tank,
+        match before["pending_entry"].as_str() {
+            Some("other") => other,
+            Some("refinery") => Some(depot),
+            None => None,
+            Some(value) => panic!("unrepresented pending entry {value}"),
+        },
+    );
     {
         let (unit, mut unit_hot) = sim.substrate.entities.hot_slot_mut_for_test(tank).unwrap();
         if let Some(in_playfield) = case["unit_in_playfield"].as_bool() {
@@ -510,12 +519,6 @@ fn scene(golden: &Value, row: &Value) -> Scene {
             (before["unit_nav_aux"] == "other")
                 .then(|| NavTargetRef::Object { id: other.unwrap() }),
         );
-        unit.set_pending_entry(match before["pending_entry"].as_str() {
-            Some("other") => other,
-            Some("refinery") => Some(depot),
-            None => None,
-            Some(value) => panic!("unrepresented pending entry {value}"),
-        });
         let destination = &before["locomotor_destination"];
         let at = DriveCoord {
             x: int(&destination[0]),

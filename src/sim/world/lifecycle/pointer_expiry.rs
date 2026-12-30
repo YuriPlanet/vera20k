@@ -68,12 +68,20 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        pending_entry: Option<u64>,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            pending_entry,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -83,6 +91,7 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        pending_entry: Option<u64>,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -130,7 +139,7 @@ impl Simulation {
             listener.unit_follower(),
             listener.passenger_role().inside_transport_id(),
             listener.passenger_role().transporter(),
-            listener.pending_entry(),
+            pending_entry,
             listener.seldom.spawn_owner_id.owner(),
             listener.seldom.fire_particle_system.system(),
             listener.seldom.spark_particle_system.system(),
@@ -193,16 +202,24 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        pending_entry: Option<u64>,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-                if id == expired_id {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            })
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                pending_entry,
+                |id| {
+                    if id == expired_id {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                },
+            )
             .is_break()
     }
 }
@@ -801,7 +818,8 @@ impl Simulation {
         // Non-destructive DetachAll(false) retains this independent entry;
         // radio contact expiry owns the admitted visit.
         let clear_dock =
-            control == PointerExpiryControl::Uninit && listener.pending_entry() == Some(expired_id);
+            control == PointerExpiryControl::Uninit
+            && self.substrate.entities.pending_entry(listener_id).get() == Some(expired_id);
         // Aircraft PointerExpired clears its dock (`+0x6CC`) for either
         // control (`0x0041B673..0x0041B67F`).
         let clear_airfield = listener
@@ -876,10 +894,10 @@ impl Simulation {
             return;
         }
 
-        let listener = self
+        let (listener, pending) = self
             .substrate
             .entities
-            .get_mut(listener_id)
+            .get_mut_with_pending_entry(listener_id)
             .expect("expiry listener read above");
         if clear_suspended_target {
             listener.seldom.suspended_attack_target.clear();
@@ -923,7 +941,7 @@ impl Simulation {
         }
         if clear_dock {
             // `0x00707AF5`.
-            listener.expire_pending_entry(expired_id);
+            pending.expire(expired_id);
         }
         if clear_airfield {
             let note = listener.note_names();
@@ -1746,6 +1764,7 @@ impl Simulation {
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,
+                                self.substrate.entities.pending_entry(listener_id).get(),
                             );
                             true
                         })

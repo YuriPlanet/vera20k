@@ -974,9 +974,8 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
         s.sim
             .substrate
             .entities
-            .get(s.miner)
-            .unwrap()
-            .pending_entry(),
+            .pending_entry(s.miner)
+        .get(),
         Some(s.other),
     );
     let trace_start = s.sim.lifecycle_test_events_for_test().len();
@@ -1012,9 +1011,8 @@ fn a_refinery_destroyed_mid_unload_hands_the_miner_to_harvest() {
         s.sim
             .substrate
             .entities
-            .get(s.miner)
-            .unwrap()
-            .pending_entry(),
+            .pending_entry(s.miner)
+        .get(),
         None,
         "NowDead clears pending500 even though it names another building",
     );

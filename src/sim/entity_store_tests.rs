@@ -399,6 +399,7 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    store.pending_entry(id),
                 ),
             )
         })
@@ -2355,6 +2356,121 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
+}
+
+#[test]
+fn pending_entry_insert_is_empty_and_remove_and_compact_keep_rows_aligned() {
+    use crate::sim::docking::building_dock_state::PendingEntry;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    assert_eq!(store.pending_entry(1), PendingEntry::EMPTY);
+    assert_eq!(store.pending_entry(99), PendingEntry::EMPTY, "absent reads EMPTY");
+    assert!(!store.pending_entry_is_some(1));
+
+    assert!(store.set_pending_entry_for_test(1, Some(42)));
+    assert!(store.set_pending_entry_for_test(3, Some(43)));
+    assert_eq!(store.pending_entry(1).get(), Some(42));
+    assert_eq!(store.pending_entry(3).get(), Some(43));
+    assert!(store.pending_entry_is_some(3));
+    let slot2 = store.slot_of(2).unwrap();
+    assert_eq!(store.pending_entry_at(slot2), PendingEntry::EMPTY);
+
+    // Clone independence.
+    let mut clone = store.clone();
+    clone.clear_pending_entry(1);
+    assert_eq!(store.pending_entry(1).get(), Some(42));
+    assert_eq!(clone.pending_entry(1).get(), None);
+
+    // Remove + deferred compaction: the hole keeps no entry, and the
+    // surviving rows stay aligned after compaction.
+    store.set_defer_compaction(true);
+    store.remove(2);
+    assert_eq!(store.pending_entry(1).get(), Some(42));
+    assert_eq!(store.pending_entry(3).get(), Some(43));
+    store.compact();
+    assert_eq!(store.pending_entry(1).get(), Some(42));
+    assert_eq!(store.pending_entry(3).get(), Some(43));
+    assert!(store.pending_entry(2).get().is_none());
+}
+
+#[test]
+fn pending_entry_writers_wake_unconditionally_and_reads_do_not() {
+    use crate::sim::docking::building_dock_state::PendingEntry;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+
+    // Reads wake nothing.
+    let hand_outs = store.hand_outs();
+    assert_eq!(store.pending_entry(1), PendingEntry::EMPTY);
+    assert!(!store.pending_entry_is_some(2));
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+
+    // Install wakes once and notes the entry.
+    store.install_pending_entry(1, 42);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(1), None);
+    assert_eq!(store.pending_entry(1).get(), Some(42));
+
+    // Clear of an already-EMPTY row still wakes (wake-then-peek).
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    store.clear_pending_entry(2);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.sleeps_until(2), None);
+
+    // Expire of a non-matching id still wakes, and keeps the entry.
+    store.install_pending_entry(1, 7);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    store.expire_pending_entry(1, 8);
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.pending_entry(1).get(), Some(7));
+    store.expire_pending_entry(1, 7);
+    assert_eq!(store.pending_entry(1).get(), None);
+
+    // Absent ids wake nothing.
+    let hand_outs = store.hand_outs();
+    store.install_pending_entry(99, 1);
+    store.clear_pending_entry(99);
+    store.expire_pending_entry(99, 1);
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    // Paired hand-out: one wake for both writes.
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    if let Some((entity, pending)) = store.get_mut_with_pending_entry(2) {
+        let note = entity.note_names();
+        pending.install(5, note);
+        entity.set_archive_target(None);
+    }
+    assert_eq!(store.hand_outs(), hand_outs + 1);
+    assert_eq!(store.pending_entry(2).get(), Some(5));
+    assert_eq!(store.sleeps_until(2), None);
+}
+
+#[test]
+fn pending_entry_round_trip_installs_no_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    assert!(store.set_pending_entry_for_test(2, Some(u64::MAX)));
+    let saved = crate::util::save_codec::serialize(&store).unwrap();
+    let restored: EntityStore = crate::util::save_codec::deserialize(&saved).unwrap();
+    assert_eq!(restored.pending_entry(2).get(), Some(u64::MAX));
+    assert_eq!(restored.pending_entry(1).get(), None);
+    let loaded = restored.get(2).unwrap();
+    assert!(
+        loaded.attachments.is_none(),
+        "a pending-entry-only load installs no Attachments box"
+    );
 }
 
 fn low_bridge_tube_state_for_test(

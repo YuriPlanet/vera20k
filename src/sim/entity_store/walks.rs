@@ -101,6 +101,12 @@ impl<'a> LiveSlot<'a> {
         self.store.berserk_at(self.slot)
     }
 
+    /// The object's pending entry (`Unit+0x500`), by value.
+    #[inline]
+    pub fn pending_entry(&self) -> crate::sim::docking::building_dock_state::PendingEntry {
+        self.store.pending_entry_at(self.slot)
+    }
+
     /// The object's raw low-bridge tube state, by value, once a
     /// producer has created it.
     #[inline]

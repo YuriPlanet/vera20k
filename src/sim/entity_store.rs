@@ -50,6 +50,7 @@ pub mod hot_status_state;
 mod indexes;
 mod layout;
 mod low_bridge_tube;
+mod pending_entry;
 mod mut_views;
 mod records;
 mod rest;
@@ -187,6 +188,12 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// Pending entry (`Unit+0x500`), slot-aligned with `slots.ids()`. A
+    /// dense value column: `PendingEntry::EMPTY` is a real value, and an
+    /// entry naming a Techno is distinct from it. `insert` installs
+    /// `PendingEntry::EMPTY` and a load transfers the wire's value by
+    /// move.
+    pending_entry: Vec<crate::sim::docking::building_dock_state::PendingEntry>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

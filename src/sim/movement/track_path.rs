@@ -1485,9 +1485,13 @@ impl Simulation {
         if let Some(target) = mobile_target.or(absorber)
             && enter_radio_arm
         {
-            if let Some(unit) = self.substrate.entities.get_mut(id) {
+            if let Some((unit, pending)) = self
+                .substrate
+                .entities
+                .get_mut_with_pending_entry(id)
+            {
                 let note = unit.note_names();
-                unit.install_pending_entry(target, note);
+                pending.install(target, note);
                 unit.set_archive_target(None);
             }
             destination = None;
@@ -1541,10 +1545,7 @@ impl Simulation {
                             .unwrap_or(false);
                         if damaged {
                             // `0x00741D9F`.
-                            if let Some(unit) = self.substrate.entities.get_mut(id) {
-                                let note = unit.note_names();
-                                unit.install_pending_entry(building, note);
-                            }
+                            self.substrate.entities.install_pending_entry(id, building);
                         } else {
                             crate::sim::radio::transmit_to_contact(
                                 self,

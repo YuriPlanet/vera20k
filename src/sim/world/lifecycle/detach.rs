@@ -387,10 +387,8 @@ impl Simulation {
                     rules,
                     run.effects(),
                 );
-                if let Some(unit) = self.substrate.entities.get_mut(contact) {
-                    // `0x004425AA`, after RUN_AWAY returns.
-                    unit.clear_pending_entry();
-                }
+                // `0x004425AA`, after RUN_AWAY returns.
+                self.substrate.entities.clear_pending_entry(contact);
             } else {
                 // Phobos `BuildingClass_ReceiveDamage_NoDestroyLink` (`0x4425B6`):
                 // a Helipad's aircraft contact with effective `FastScramble` takes
@@ -423,9 +421,7 @@ impl Simulation {
                         rules,
                         run.effects(),
                     );
-                    if let Some(aircraft) = self.substrate.entities.get_mut(contact) {
-                        aircraft.clear_pending_entry();
-                    }
+                    self.substrate.entities.clear_pending_entry(contact);
                     continue;
                 }
                 //4425BA gets the contact's type, not its current Health.

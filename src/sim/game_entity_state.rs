@@ -446,11 +446,6 @@ pub struct Attachments {
     /// `+0x11C` Transporter, `+0x82` InOpenToppedTransport), a
     /// [`PassengerRole`] that `sim::passenger` owns.
     passenger_role: Sparse<PassengerRole>,
-    /// The pending entry (`Unit+0x500`), a [`PendingEntry`] that
-    /// `docking::building_dock` owns.
-    ///
-    /// [`PendingEntry`]: crate::sim::docking::building_dock::PendingEntry
-    pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
     /// Per-entity cloak, serialized in the snapshot manager block.
     #[serde(skip)]
     cloak: Option<Box<CloakRuntime>>,
@@ -1817,27 +1812,6 @@ impl GameEntity {
     /// Gate open check: mission owns Open, door owns stable-open phase.
     pub fn is_open_gate(&self, mission: MissionCom) -> bool {
         mission.is_open() && self.door_phase() == crate::sim::door::DoorPhase::OpenStable
-    }
-
-    /// The building this actor is waiting to enter.
-    pub fn pending_entry(&self) -> Option<u64> {
-        self.attachments.as_ref()?.pending_entry.get()
-    }
-
-    pub fn install_pending_entry(&mut self, building: u64, note: NameNote) {
-        self.attachments_mut().pending_entry.install(building, note);
-    }
-
-    pub fn clear_pending_entry(&mut self) {
-        if let Some(fields) = self.attachments.as_mut() {
-            fields.pending_entry.clear();
-        }
-    }
-
-    pub fn expire_pending_entry(&mut self, expired: u64) {
-        if let Some(fields) = self.attachments.as_mut() {
-            fields.pending_entry.expire(expired);
-        }
     }
 
     /// Read native Doing and shared +F8 for SHP drawing, including actions

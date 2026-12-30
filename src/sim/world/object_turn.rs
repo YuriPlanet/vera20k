@@ -1610,7 +1610,8 @@ impl Simulation {
             .substrate
             .entities
             .get(stable_id)
-            .is_some_and(|entity| !entity.is_warping_in() && entity.pending_entry().is_some())
+            .is_some_and(|entity| !entity.is_warping_in())
+            && sim.substrate.entities.pending_entry_is_some(stable_id)
         {
             crate::sim::docking::building_dock::try_pending_entry(
                 sim.playfield_bounds(),
