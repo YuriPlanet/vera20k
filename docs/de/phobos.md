@@ -114,6 +114,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sturzanfallschaden](phobos-falling-damage.md) (`FallingDownDamage` für Brückenstürze, mit Land-/Wasservarianten und EMP)
 - Explosionen an Brücken: Flächenschaden und das Schwanken, das er auslöst, treffen im Explosionsradius Einheiten auf und unter einer hohen Brücke. Das Original trifft nur die Seite, auf der das Geschoss explodierte
 - Explosionen und tief fliegende Einheiten: Eine Einheit, die gerade abhebt oder landet, nimmt von einer Explosion über dem Boden einmal Schaden. Das Original kann sie zweimal treffen, als Flieger und als Einheit in ihrer Zelle
+- Torpedos am Ufer: Ein Geschoss mit `Level=yes`, das das Wasser verlässt, explodiert einen Schritt später als im Original, also etwas weiter an Land (Hook `0x468C86`)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` ändert die Munition eines Fahrzeugtyps beim abgeschlossenen Entfalten oder Einfalten)
 - [Fallschirme pro Typ](phobos-drop-pod.md) (`DropPod.*` überschreibt Flug, Landung, Waffe und Aussehen, samt `HitLandOnly`)
