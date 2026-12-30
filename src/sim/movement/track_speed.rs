@@ -410,6 +410,7 @@ mod tests {
                 advance(
                     &mut mover,
                     false,
+                    false,
                     facts,
                     Some(object),
                     &rules,
@@ -425,6 +426,7 @@ mod tests {
             assert_eq!(
                 advance(
                     &mut mover,
+                    false,
                     false,
                     facts,
                     Some(object),
@@ -469,6 +471,7 @@ mod tests {
                     assert_eq!(
                         advance(
                             &mut mover,
+                            false,
                             false,
                             facts,
                             rules.object("MTNK"),
@@ -760,6 +763,7 @@ mod tests {
                 advance(
                     &mut mover,
                     false,
+                    false,
                     facts,
                     rules.object("MTNK"),
                     &rules,
@@ -816,6 +820,7 @@ mod tests {
                 .set_speed_fraction(fixed(&input["applied_bits"]));
             advance(
                 &mut entity,
+                false,
                 false,
                 facts,
                 rules.object("MTNK"),

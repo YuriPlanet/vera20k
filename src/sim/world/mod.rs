@@ -123,6 +123,8 @@ pub(crate) use sinking::{LivingSinkTrigger, begin_ice_sinking};
 pub(crate) use vera20k_sim_world::sim::world::ares_prism_forwarding_state::AresPrismForwarding;
 #[cfg(test)]
 pub(crate) use vera20k_sim_world::sim::world::sinking_state::SinkingState;
+#[cfg(test)]
+pub(crate) use vera20k_sim_world::sim::world::sinking_state;
 mod atlas_world;
 pub mod edge_cell;
 mod gap_generator;
