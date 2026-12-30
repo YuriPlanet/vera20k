@@ -1446,6 +1446,9 @@ pub(crate) fn think_keeping(
     } else {
         BTreeSet::new()
     };
+    if tuning.next_gen && !tuning.turtle {
+        evacuation::spread(sim, rules, view, profiles, state, orders, &mut resting);
+    }
     let posts = sim.houses().get(&view.owner).filter(|_| tuning.next_gen).and_then(|house| {
         crate::sim::commander_bridge::IncomePosts::read(sim.entities(), sim.interner(), rules, house)
     });
