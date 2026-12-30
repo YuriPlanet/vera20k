@@ -43,6 +43,7 @@ pub(crate) struct Orders<'a> {
     frame: u32,
     commander_control: bool,
     avoid: Option<StructureAvoidance<'a>>,
+    pub(super) jobs: super::jobs::Jobs,
     groups: Vec<Vec<CommandEnvelope>>,
     /// Units that hold where they stand this think: deployed infantry with
     /// an enemy in reach. Other orders pass them by.
@@ -63,6 +64,7 @@ impl<'a> Orders<'a> {
             frame,
             commander_control: true,
             avoid: None,
+            jobs: super::jobs::Jobs::default(),
             groups: Vec::new(),
             hold: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
@@ -481,6 +483,12 @@ impl<'a> Orders<'a> {
     pub(crate) fn enter(&mut self, state: &mut ArmyState, units: &[&Own], transport: u64) {
         self.issue(state, units, ENTER, transport, None, |entity_id| {
             Command::clicked_mission(entity_id, MissionType::Enter, TargetKind::Entity(transport))
+        });
+    }
+
+    pub(super) fn recycle(&mut self, state: &mut ArmyState, unit: &Own, plant: u64) {
+        self.issue(state, &[unit], ENTER, plant, None, |id| {
+            Command::clicked_mission(id, MissionType::Eaten, TargetKind::Entity(plant))
         });
     }
 
