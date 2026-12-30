@@ -147,6 +147,7 @@ fn live_shot<'r>(
             target.unwrap(),
             None,
         ),
+        attacker_override: None,
         obj,
         selected,
         target_coords,
@@ -688,6 +689,7 @@ fn shoot(
             out,
             Some(rules.overlay_registry()),
             run.effects(),
+            true,
         )
         .map(|bullet| (bullet, rot));
     }

@@ -708,7 +708,6 @@ impl Simulation {
             );
         }
 
-
         if !expire_shots.is_empty() {
             let detonations: Vec<_> = expire_shots
                 .iter()

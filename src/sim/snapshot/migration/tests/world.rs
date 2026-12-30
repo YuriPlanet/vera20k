@@ -487,7 +487,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH).
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), plus the
+        // empty Kratos AE type catalog's `Some` tag and constructor value.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
             bytes.len(),
@@ -504,6 +505,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + 1
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
+                + KRATOS_AE_CATALOG_DEFAULT.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
@@ -1435,8 +1437,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + 8 + 1 + 4 + 4 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, and the absent kratos_aircraft_attitude option add their wire bytes"
     );
 
     let mut missing = Vec::new();
@@ -1461,6 +1463,12 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     assert!(
         missing.iter().any(|&(_, fill)| fill == &[0][..]),
         "the FireOnce latch conversion emits a zero fill"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|&(_, fill)| fill == KRATOS_AE_STATE_DEFAULT),
+        "the empty Kratos AE state conversion emits its identity fill"
     );
     let fill = missing
         .iter()
@@ -1779,6 +1787,61 @@ fn an_anim_converts_with_phobos_attach_defaults() {
     });
 }
 
+/// The Kratos AttachEffect writer adds per-object AE state, anim visibility,
+/// anim translucency and the processed AE type catalog. Every earlier world
+/// reads the identity state and an empty `Some(KratosAeCatalog)`.
+#[test]
+fn kratos_attach_effect_converts_empty_defaults_from_aircraft_attitude_writer() {
+    use crate::rules::kratos_attach_effect::KratosAeCatalog;
+    use crate::sim::kratos_attach_effect::KratosAeState;
+
+    assert_eq!(
+        save_codec::serialize(&KratosAeState::default()).unwrap(),
+        KRATOS_AE_STATE_DEFAULT
+    );
+    assert_eq!(
+        save_codec::serialize(&Some(KratosAeCatalog::default())).unwrap(),
+        KRATOS_AE_CATALOG_DEFAULT
+    );
+    let previous = previous_layout(0xE752_322A).expect("the aircraft-attitude writer");
+    for (owner, field, bytes) in [
+        ("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+        ("AnimObject", "kratos_visibility", &[0][..]),
+        ("AnimDrawRuntime", "kratos_translucent", &[0][..]),
+        (
+            "NativeRulesRegistryState",
+            "kratos_attach_effect_types",
+            KRATOS_AE_CATALOG_DEFAULT,
+        ),
+    ] {
+        assert!(
+            lacks(&previous, owner, field),
+            "an older world lacks {owner}.{field}"
+        );
+        assert_eq!(
+            fill(&previous, owner, field),
+            Some(bytes),
+            "the conversion fills {owner}.{field} with its constructor default"
+        );
+    }
+    crate::test_fixture::on_game_stack(|| {
+        let mut bytes = crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
+        )
+        .to_vec();
+        migrate(&mut bytes).unwrap();
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
+        let snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(
+            snapshot
+                .sim
+                .entities()
+                .iter_sorted()
+                .all(|(_, entity)| entity.kratos_attach_effects().is_empty())
+        );
+    });
+}
+
 #[test]
 fn older_reports_keep_their_orders_without_a_staged_approach_time() {
     use crate::sim::commander_state::{Mode, TeamCoordState, TeamReport};
@@ -1797,12 +1860,16 @@ fn older_reports_keep_their_orders_without_a_staged_approach_time() {
     let previous = previous_layout(0x8BDD_67F2).unwrap();
     let old = save_codec::serialize_previous(&team, &previous).unwrap();
     let (restored, rest) =
-        save_codec::deserialize_previous::<TeamCoordState>(&old, previous, &mut Vec::new()).unwrap();
+        save_codec::deserialize_previous::<TeamCoordState>(&old, previous, &mut Vec::new())
+            .unwrap();
     assert!(rest.is_empty());
     assert_eq!(restored, team);
     team.report.as_mut().unwrap().approach_time = Some(((42, 31), 900));
     let active = save_codec::serialize(&team).unwrap();
-    assert_eq!(save_codec::deserialize::<TeamCoordState>(&active).unwrap(), team);
+    assert_eq!(
+        save_codec::deserialize::<TeamCoordState>(&active).unwrap(),
+        team
+    );
 }
 
 #[test]
@@ -1810,7 +1877,12 @@ fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
     use crate::sim::commander_state::{ArmyState, Hunt};
 
     let mut army = ArmyState {
-        hunt: Some(Hunt { units: vec![17, 21], target: 41, cell: (20, 32), frame: 1050 }),
+        hunt: Some(Hunt {
+            units: vec![17, 21],
+            target: 41,
+            cell: (20, 32),
+            frame: 1050,
+        }),
         hunt_fails: vec![((22, 11), 900)],
         ..Default::default()
     };
@@ -1820,7 +1892,12 @@ fn older_armies_keep_the_first_hunt_and_start_without_a_second_flank() {
         save_codec::deserialize_previous::<ArmyState>(&old, previous, &mut Vec::new()).unwrap();
     assert!(rest.is_empty());
     assert_eq!(restored, army);
-    army.far_flank = Some(Hunt { units: vec![25, 27], target: 66, cell: (62, 52), frame: 1050 });
+    army.far_flank = Some(Hunt {
+        units: vec![25, 27],
+        target: 66,
+        cell: (62, 52),
+        frame: 1050,
+    });
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);
 }
@@ -1878,7 +1955,12 @@ fn older_armies_keep_landing_history_without_a_reserved_engineer_ride() {
     assert!(rest.is_empty());
     assert_eq!(restored, army);
     army.tech_ride = Some(TechRide {
-        carrier: 23, engineer: 17, target: 66, since: 1000, loaded: true, returning: true,
+        carrier: 23,
+        engineer: 17,
+        target: 66,
+        since: 1000,
+        loaded: true,
+        returning: true,
     });
     let active = save_codec::serialize(&army).unwrap();
     assert_eq!(save_codec::deserialize::<ArmyState>(&active).unwrap(), army);

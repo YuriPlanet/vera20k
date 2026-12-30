@@ -303,8 +303,16 @@ pub(super) fn emit_disk_laser(
     );
 }
 
+pub(super) struct PreparedLaunch<'a> {
+    pub(super) weapon_id: InternedId,
+    pub(super) native: super::super::fire_plan::NativeShot<'a>,
+    pub(super) launch_speed: i32,
+    pub(super) guided: bool,
+}
+
 /// Allocate and prepare the native shot before asking for a module plan.
 /// A failed trajectory still consumes the allocated identifiers.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_bullet<'r>(
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -326,7 +334,9 @@ pub(super) fn prepare_bullet<'r>(
     entry_target: TargetKind,
     tarcom: Option<TargetKind>,
     binary_frame: u32,
-) -> Option<(InternedId, super::super::fire_plan::NativeShot<'r>)> {
+    attacker_override: Option<u64>,
+    kratos_burst: Option<super::KratosCustomBurst>,
+) -> Option<PreparedLaunch<'r>> {
     let (target_rx, target_ry, target_sub_x, target_sub_y) = target_coords;
     let delivery = classify_projectile_delivery(weapon, rules);
     // `CreateBullet @ 0x0046B050` (called at `0x006FE55D`) takes the bullet's
@@ -375,7 +385,21 @@ pub(super) fn prepare_bullet<'r>(
             binary_frame,
         ),
     };
-    if let Some((velocity, launch_speed)) = launch {
+    if let Some((mut velocity, launch_speed)) = launch {
+        if let Some(burst) = kratos_burst
+            && burst.radial
+        {
+            let count = burst.count.max(1);
+            let start = burst.start.clamp(0, count - 1);
+            velocity = super::super::fire_coord::kratos_radial_fire_velocity(
+                burst.facing,
+                count,
+                burst.radial_angle,
+                burst.radial_z,
+                start,
+                launch_speed,
+            );
+        }
         let (weapon_id, mut payload) =
             shot_phases::shot_payload(substrate, interner, rules, snap, selected, prepared, head);
         // A disappearing object can leave the bullet aimed at its last
@@ -387,16 +411,17 @@ pub(super) fn prepare_bullet<'r>(
         {
             payload = payload.with_ice_charge_cell((x, y));
         }
+        let guided = delivery.guidance.is_some();
         let bullet = super::super::FiredBullet {
             native_unique_id,
-            source_id: snap.stable_id,
+            source_id: attacker_override.unwrap_or(snap.stable_id),
             target,
             target_position: impact,
             payload,
             max_speed: weapon.speed,
             origin,
             velocity,
-            speed: if delivery.guidance.is_some() {
+            speed: if guided {
                 crate::sim::projectile::projectile_velocity_magnitude(velocity)
                     .clamp(0.0, f64::from(u16::MAX)) as u16
             } else {
@@ -415,7 +440,12 @@ pub(super) fn prepare_bullet<'r>(
             bullet_id,
             bullet,
         };
-        Some((weapon_id, shot))
+        Some(PreparedLaunch {
+            weapon_id,
+            native: shot,
+            launch_speed,
+            guided,
+        })
     } else {
         None
     }
@@ -498,7 +528,9 @@ pub(super) fn advance_occupant_recoil_and_particles(
     // occupant's ROF and Burst) and the shot's own kill credit, since its
     // Inviso bullet detonates later in its own AI (possibly this frame's
     // Logic tail, once its impact/fuse admits it).
-    if is_garrison && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id) {
+    if is_garrison
+        && let Some(building) = substrate.entities.get_mut_if_object_alive(snap.stable_id)
+    {
         building
             .passenger_role_mut()
             .occupants_mut()
@@ -876,6 +908,7 @@ pub(super) fn debit_ammo_and_reveal(
     rules: &RuleSet,
     snap: &AttackerSnapshot,
     weapon: &WeaponType,
+    binary_frame: u32,
 ) {
     // FireAt6FF65A: shared DecreaseAmmo70D670 (+390) debits only signed>0.
     // Aircraft's override is RET41B900; release/dock retain their own writes.
@@ -884,6 +917,39 @@ pub(super) fn debit_ammo_and_reveal(
         && let Some(ammo) = entity.ammo_mut()
     {
         ammo.decrease_by(weapon.ammo_cost());
+    }
+    // Kratos `StandExtHook.cpp:121` (hook `0x006FF66C`, after DecreaseAmmo):
+    // a Stand with `UseMasterAmmo=yes` debits one round from its master and
+    // restarts the master's reload clock when the master has ammo.
+    if rules.kratos()
+        && let Some(master_id) = substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|entity| entity.kratos_attach_effects().stand_link.as_ref())
+            .filter(|link| link.data.use_master_ammo)
+            .map(|link| link.master)
+        && crate::sim::kratos_attach_effect::kratos_entity_alive(&substrate.entities, master_id)
+        && substrate
+            .entities
+            .get(master_id)
+            .and_then(|entity| entity.ammo())
+            .is_some_and(|ammo| ammo.current() > 0)
+    {
+        let master_type_ref = substrate
+            .entities
+            .get(master_id)
+            .map(|entity| entity.type_ref());
+        if let Some(entity) = substrate.entities.get_mut(master_id)
+            && let Some(ammo) = entity.ammo_mut()
+        {
+            ammo.decrease_by(1);
+        }
+        if let Some(object) =
+            master_type_ref.and_then(|type_ref| interner.object_type(type_ref, rules))
+            && let Some(entity) = substrate.entities.get_mut(master_id)
+        {
+            entity.start_reloading_ammo(object, binary_frame as i32);
+        }
     }
     // `0x006FF66C`, after DecreaseAmmo (`0x006FF656`): RevealOnFire.
     reveal_on_fire(

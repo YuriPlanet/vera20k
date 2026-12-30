@@ -130,6 +130,12 @@ impl SelectedWeapon<'_> {
         self.air_garrison
     }
 
+    /// Keep the occupied building's fire state on a replacement selection.
+    pub fn with_air_garrison(mut self, air_garrison: Option<GarrisonSnapshot>) -> Self {
+        self.air_garrison = air_garrison;
+        self
+    }
+
     /// Modules receive a regular secondary-fire slot for an occupant's AA shot.
     pub fn module_slot(&self) -> i64 {
         if self.slot == WeaponSlot::BunkerAir {
@@ -231,8 +237,12 @@ impl TargetFlight<'_> {
             return true;
         }
         match self {
-            Self::Live { entity, interner, .. }
-            | Self::InQuery { entity, interner, .. } => {
+            Self::Live {
+                entity, interner, ..
+            }
+            | Self::InQuery {
+                entity, interner, ..
+            } => {
                 if entity.owner() == owner {
                     return flags.contains(AffectedHouse::OWNER);
                 }
@@ -245,7 +255,11 @@ impl TargetFlight<'_> {
             #[cfg(any(test, feature = "test-support"))]
             Self::Supplied { .. } => {}
         }
-        flags.contains(if allied { AffectedHouse::ALLIES } else { AffectedHouse::ENEMIES })
+        flags.contains(if allied {
+            AffectedHouse::ALLIES
+        } else {
+            AffectedHouse::ENEMIES
+        })
     }
 
     fn high(self) -> bool {
@@ -1067,10 +1081,16 @@ pub(super) fn fixed_weapon_index_for_target(
         return None;
     }
     let secondary = get_weapon(attacker_entity, attacker_obj, 1, entities, rules, interner);
-    let primary = secondary.and_then(|_| {
-        get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner)
-    });
-    fixed_weapon_index_with_slots(rules, attacker_obj, attacker, has_target, primary, secondary)
+    let primary = secondary
+        .and_then(|_| get_weapon(attacker_entity, attacker_obj, 0, entities, rules, interner));
+    fixed_weapon_index_with_slots(
+        rules,
+        attacker_obj,
+        attacker,
+        has_target,
+        primary,
+        secondary,
+    )
 }
 
 /// Weapon-slot selection with the class overrides that run BEFORE the base
@@ -1179,9 +1199,7 @@ fn select_multi_weapon<'r>(
         let proj_ok = if target_high_flying {
             projectile_aa(rules, weapon)
         } else {
-            rules
-                .weapon_projectile(weapon)
-                .map_or(true, |proj| proj.ag)
+            rules.weapon_projectile(weapon).map_or(true, |proj| proj.ag)
         };
         if !proj_ok {
             continue;
@@ -1731,7 +1749,8 @@ pub fn techno_target_facts<'a>(
         },
         on_bridge: target_status.on_bridge(),
         cell_land_type,
-        submerged: target.has_attachments() && target.cloak().is_some_and(|cloak| cloak.state() != 0),
+        submerged: target.has_attachments()
+            && target.cloak().is_some_and(|cloak| cloak.state() != 0),
         is_ally,
         webbable: target.category().is_infantry()
             && !target_obj.is_web_immune
@@ -2505,7 +2524,8 @@ mod tests {
         use crate::rules::phobos_shields::AffectedHouse as H;
         let rules = RuleSet::from_ini(&IniFile::from_str(
             "[Countries]\n0=Americans\n1=Neutral\n[Neutral]\nMultiplayPassive=yes\n",
-        )).unwrap();
+        ))
+        .unwrap();
         let mut interner = StringInterner::default();
         let owner = interner.intern("Americans");
         let passive = interner.intern("Civilians");
@@ -2830,18 +2850,8 @@ mod tests {
         let interner = crate::sim::intern::test_interner();
         let select = |terrain: &Terrain, target: Option<&TargetKind>| {
             select_weapon_index_against_in_query(
-                &rules,
-                &entity,
-                obj,
-                &attacker,
-                target,
-                &entities,
-                terrain,
-                None,
-                0,
-                &interner,
-                None,
-                None,
+                &rules, &entity, obj, &attacker, target, &entities, terrain, None, 0, &interner,
+                None, None,
             )
         };
 
