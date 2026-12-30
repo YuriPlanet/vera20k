@@ -496,6 +496,7 @@ fn match_fog_removes_baked_crates_and_hostile_walls_as_sight_changes() {
         std::iter::empty(),
         true,
         sim.entities(),
+        sim.interner(),
         Some(&resolved),
         &rules,
         None,

@@ -2306,6 +2306,7 @@ mod tests {
             [ally].into_iter(),
             true,
             sim.entities(),
+            sim.interner(),
             None,
             &rules,
             None,
