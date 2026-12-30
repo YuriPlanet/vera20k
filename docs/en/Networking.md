@@ -1861,6 +1861,17 @@ to a broken connection, has sent its 0x38 record, or when the countdown has
 run: the match then accepts the last draft of each of the others on that
 frame, so no client has to send anything in time. The last draft of a House
 whose player left or lost the connection is accepted on the next phase frame.
+
+On an ordered match a player can drop out and keep their place. So the client of
+a player who still chooses also sends a 0x39 record every 5 seconds in which both
+lists hold the picks made so far. It changes nothing, and the match does not count
+it among the records heard from that sender; it only shows that the player is
+there. Once at least one House is ready and none of the others has sent such a
+record for 30 seconds of the phase, those count as ready with their last drafts.
+For one that has sent none yet, as a PC still loading, the 30 seconds count from
+the start of the phase. Where no game sends these records (offline, on direct LAN
+and in older recordings) the countdown alone decides.
+
 `DropshipWait=All` lifts the time limit only while one player chooses alone.
 The phase closes `DropshipStartCountdown` seconds later, and every peer enters
 the battle on the same frame. On closing, the trigger timers, the
