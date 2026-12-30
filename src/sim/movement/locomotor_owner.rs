@@ -28,9 +28,9 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
-use crate::sim::world::{CallFollowUp, CallFollowUps};
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
+use crate::sim::world::{CallFollowUp, CallFollowUps};
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
 /// Chrono Miner stays a Teleport unit while a Drive drives it. An active

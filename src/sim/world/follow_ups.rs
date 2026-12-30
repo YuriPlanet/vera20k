@@ -2032,12 +2032,7 @@ impl Simulation {
                         .and_then(|entity| self.object_type(entity.type_ref(), rules))
                         .map(|object| object.turret_rot);
                     if let Some(rot) = rot {
-                        set_body_rot(
-                            &mut self.substrate.entities,
-                            &mut self.ext_modules,
-                            id,
-                            rot,
-                        );
+                        set_body_rot(&mut self.substrate.entities, &mut self.ext_modules, id, rot);
                     }
                 }
                 CallFollowUp::ReleaseLift { id } => {

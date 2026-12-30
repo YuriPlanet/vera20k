@@ -1113,9 +1113,9 @@ impl Simulation {
 /// Phobos, at the end of `JumpjetLocomotionClass::Link_To_Object` (hook
 /// `0x0054AE44`): the body of `held` finishes its turn at `JumpjetTurnRate=`
 /// instead of `ROT=`, until the end of the lift gives the type's rate back
-/// ([`CallFollowUp::TypeBodyRot`](crate::sim::world::CallFollowUp::TypeBodyRot)). The locomotor takes over the body's heading
-/// here; without Phobos it does so in the first frame of the flight
-/// (`0x0054B9AA..0x0054B9C1`).
+/// ([`CallFollowUp::TypeBodyRot`](crate::sim::world::CallFollowUp::TypeBodyRot)).
+/// The locomotor takes over the body's heading here; without Phobos it does
+/// so in the first frame of the flight (`0x0054B9AA..0x0054B9C1`).
 fn turn_as_a_jumpjet(
     entities: &mut EntityStore,
     ext_modules: &mut ExtModules,

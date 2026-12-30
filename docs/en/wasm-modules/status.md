@@ -730,10 +730,10 @@ modules, external modders, freeze), and the later items (peer calls,
   `Simulation::set_body_rot`). Event-driven: written to the body's
   `FacingClass` when the object's modifiers change (start, replacement,
   removal, expiry, load) and at the engine's later type-rate writes (Ares
-  conversion, Carryall drop); the turning code never reads modifiers. The
-  native word is kept in the modifier store while the property holds (save
-  field `native_rots`) and restored exactly. Test in
-  `ext_modules_movement_tests.rs`.
+  conversion, Carryall drop, Phobos' Magnetron lift and landing); the turning
+  code never reads modifiers. The native word is kept in the modifier store
+  while the property holds (save field `native_rots`) and restored exactly.
+  Tests in `ext_modules_movement_tests.rs` and `locomotor_lift_turn_tests.rs`.
 
 ## Done (properties past the first set)
 
