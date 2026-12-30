@@ -115,6 +115,15 @@ impl<'a> LiveSlot<'a> {
     pub fn flight_attitude(&self) -> crate::sim::movement::fly_height::FlightAttitude {
         self.store.flight_attitude_at(self.slot)
     }
+
+    /// The object's raw Kratos aircraft attitude, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
+        self.store.kratos_aircraft_attitude_at(self.slot)
+    }
 }
 
 impl EntityStore {

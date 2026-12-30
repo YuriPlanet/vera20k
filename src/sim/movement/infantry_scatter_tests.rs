@@ -6,6 +6,8 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::game_entity::GameEntityFixtures;
 use crate::sim::house_state::HouseState;
 use crate::sim::movement::locomotor::LocomotorState;
+use crate::sim::snapshot::{GameSnapshot, PlayerSaveCells};
+use crate::sim::world::SnapshotProcessState;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::rng_state;
 
@@ -276,6 +278,7 @@ fn forced_gates_and_draw_match_original_hut_caller() {
             !sim.infantry_scatter_null(
                 1,
                 ScatterFlags::new(true, true),
+                true,
                 &rules,
                 None,
                 &mut crate::sim::world::FrameEffects::default()
@@ -427,4 +430,165 @@ fn scatter_order_whose_body_fails_is_refused() {
     );
     assert!(!applied);
     assert_eq!(sim.scenario_rng.native_state_hex(), rng);
+}
+
+/// A rifleman just dropped from a plane, 600 leptons over open ground, in a
+/// match's setup, whose path searches are batched.
+fn paratrooper(owner: &str) -> (Simulation, RuleSet, u64) {
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSpeed=4\nMovementZone=Infantry\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [Hunt]\nRetaliate=no\n[Warheads]\n0=SA\n[SA]\nVerses=100%\n",
+    ))
+    .unwrap();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    sim.batch_path_searches();
+    let id = sim
+        .spawn_object("E1", owner, 16, 16, 64, &rules)
+        .expect("spawns");
+    sim.techno_limbo_with_rules(id, &rules);
+    let effects = &mut FrameEffects::default();
+    let landing = DriveCoord::cell(16, 16, 600);
+    crate::sim::aircraft::drop_payload::spawn_parachuted(&mut sim, &rules, id, landing, 0, effects)
+        .unwrap();
+    let man = sim.substrate.entities.get_mut(id).unwrap();
+    man.set_attached_anim_flag(true);
+    assert!(man.is_falling_down());
+    (sim, rules, id)
+}
+
+fn head_cell(sim: &Simulation, id: u64) -> Option<(u16, u16)> {
+    let man = sim.substrate.entities.get(id).unwrap();
+    super::super::foot_coordinate::stored_head(man)
+        .map(|head| ((head.x / 256) as u16, (head.y / 256) as u16))
+}
+
+/// The cells whose ground infantry hold, with their infantry counts.
+fn held_cells(sim: &Simulation) -> Vec<((u16, u16), i32)> {
+    let raw = &sim.substrate.raw_cell_occupation;
+    (0..32)
+        .flat_map(|y| (0..32).map(move |x| (x, y)))
+        .filter(|&(x, y)| raw.ground_bits(x, y) != 0)
+        .map(|(x, y)| ((x, y), raw.ground_infantry_count(x, y).unwrap()))
+        .collect()
+}
+
+/// Scatter's own Process (`0x0051D478` -> `0x0075AC80`) finds a falling man's
+/// route and takes the step's head before it returns. The falling test
+/// (`0x004DA826`) is in Foot AI, whose Process still leaves him alone.
+#[test]
+fn a_falling_mans_step_starts_inside_the_scatter_call() {
+    let (mut sim, rules, id) = paratrooper("Americans");
+    let effects = &mut FrameEffects::default();
+    sim.infantry_scatter_destination(id, (17, 16), &rules, None, false, effects)
+        .unwrap();
+    let ctx = &mut crate::sim::world::ObjectAiCtx::default();
+    sim.process_active_locomotor(id, &rules, ctx).unwrap();
+    assert_eq!(head_cell(&sim, id), None, "Foot AI skips a falling man");
+    assert_eq!(held_cells(&sim), [], "a falling man holds no ground");
+
+    sim.infantry_scatter_destination(id, (17, 16), &rules, None, true, effects)
+        .unwrap();
+    assert_eq!(
+        head_cell(&sim, id),
+        Some((17, 16)),
+        "Scatter starts his step"
+    );
+    assert_eq!(held_cells(&sim), [((17, 16), 1)]);
+    let man = sim.substrate.entities.get(id).unwrap();
+    assert_eq!((man.position.rx(), man.position.ry()), (16, 16));
+    assert_eq!(sim.pending_path_search_actor_ids().next(), None);
+}
+
+/// `scatter` reaches a paratrooper in the air over a cell another man has
+/// walked into: he falls straight down, moves off on the frame he lands and
+/// ends his walk in a neighbouring cell. The place he holds from the Scatter
+/// on is in a game saved and loaded meanwhile too, and his walk leaves none
+/// behind. (Over a free cell Scatter's search gives him that cell.)
+fn lands_walking(owner: &str, scatter: impl FnOnce(&mut Simulation, &RuleSet, u64)) {
+    let (mut sim, rules, id) = paratrooper(owner);
+    let below = (16, 16);
+    sim.spawn_object("E1", owner, below.0, below.1, 64, &rules)
+        .expect("the man below spawns");
+    for _ in 0..5 {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    let man = |sim: &Simulation| {
+        let man = sim.substrate.entities.get(id).unwrap();
+        let at = super::super::foot_coordinate::current_coordinate(man);
+        (man.is_falling_down(), (at.x, at.y))
+    };
+    let start = man(&sim).1;
+    assert_eq!(held_cells(&sim), [(below, 1)]);
+    scatter(&mut sim, &rules, id);
+    let step = head_cell(&sim, id).expect("his step starts in the air");
+    assert_ne!(step, below);
+    let mut held = vec![(below, 1), (step, 1)];
+    held.sort_by_key(|&((x, y), _)| (y, x));
+    assert_eq!(held_cells(&sim), held);
+
+    let terrain = sim.map.resolved_terrain.clone().unwrap();
+    let bytes = GameSnapshot::save(&sim, 0, rules.simulation_config_hash(), "falling", 0);
+    let (loaded, _) = GameSnapshot::load(&bytes)
+        .unwrap()
+        .restore_player_world(
+            SnapshotProcessState::Live(&sim),
+            &rules,
+            terrain,
+            Default::default(),
+            PlayerSaveCells::FixtureBaseline,
+        )
+        .unwrap();
+    assert!(man(&loaded).0);
+    assert_eq!(held_cells(&loaded), held, "after a load");
+
+    let mut frames = 0;
+    while man(&sim).0 {
+        assert_eq!(man(&sim).1, start, "he falls straight down");
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+        frames += 1;
+        assert!(frames < 300, "the fall must end");
+    }
+    assert_ne!(man(&sim).1, start, "he lands walking");
+    for _ in 0..100 {
+        sim.advance_tick(&[], Some(&rules), None, None, 67);
+    }
+    let landed = sim.substrate.entities.get(id).unwrap();
+    assert_eq!(landed.navigation.nav_com(), None);
+    assert_eq!((landed.position.rx(), landed.position.ry()), step);
+    assert_eq!(held_cells(&sim), held);
+}
+
+/// The player's Scatter key.
+#[test]
+fn a_scattered_paratrooper_lands_walking() {
+    lands_walking("Americans", |sim, rules, id| {
+        let order = crate::sim::command::Command::Scatter { entity_id: id };
+        assert!(sim.apply_command("Americans", &order, Some(rules)));
+    });
+}
+
+/// `TechnoClass::ReceiveDamage` scatters a computer player's idle man with no
+/// source coordinate (`0x00702CFE..0x00702D0B`), falling or not.
+#[test]
+fn a_computer_paratrooper_hit_in_the_air_lands_walking() {
+    lands_walking("Russians", |sim, rules, id| {
+        let warhead = sim.interner.intern("SA");
+        let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
+            id,
+            1,
+            0,
+            crate::sim::combat::RAD_NO_ATTACKER,
+            None,
+            warhead,
+            crate::sim::combat::ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: false,
+            },
+        );
+        sim.commit_direct_damage_receiver(rules, None, hit, &mut FrameEffects::default());
+    });
 }

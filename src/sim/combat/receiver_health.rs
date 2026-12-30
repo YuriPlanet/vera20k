@@ -550,8 +550,17 @@ pub(super) fn commit_receiver_health(
     let mut state = damage::DamageState::Unaffected;
     #[cfg(any(test, feature = "test-support"))]
     let mut reached_exact_zero = false;
-    if let Some(mut hit) = ObjectHit::admit(
-        world.substrate.entities.health(target_id),
+    let health = world.substrate.entities.health(target_id);
+    // Phobos `ObjectClass_ReceiveDamage_DyingFix` (`0x005F53AA`): an object
+    // with no Health left answers PostMortem. Natively it answers Unaffected,
+    // and Techno's exact-zero test (`0x0070202E`) runs the whole death again.
+    if rules.phobos()
+        && receive_outcome.reached_survivor_postlude
+        && health.is_some_and(|health| health.current() <= 0)
+    {
+        state = damage::DamageState::AlreadyDead;
+    } else if let Some(mut hit) = ObjectHit::admit(
+        health,
         packet,
         receive_outcome.apply_object_damage,
         building_no_c4,

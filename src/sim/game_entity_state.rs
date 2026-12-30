@@ -486,10 +486,6 @@ pub struct Attachments {
     /// written only by `temporal`.
     #[serde(default)]
     temporal: Sparse<TemporalState>,
-    /// Kratos `AircraftAttitude` pitch/target/location for voxel Fly aircraft.
-    #[serde(default)]
-    kratos_aircraft_attitude:
-        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
 }
 
 impl Attachments {

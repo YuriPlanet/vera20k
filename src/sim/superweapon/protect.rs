@@ -9,7 +9,8 @@
 //! `IronCurtainInvokeAnim=`, built by the common Launch). The Protect handler
 //! also handles the stock Iron Curtain (`HandlesType 0x10074B40`). It is
 //! never the Force Shield arm here: Protect_IsForceShield is set only for a
-//! redirected `Type=ForceShield`, whose stock owner VERA keeps.
+//! redirected `Type=ForceShield`, whose stock owner VERA keeps. That one takes
+//! its buildings from [`area_technos`] when Ares is on.
 //!
 //! Activate on a charged Super, at the target cell's GetCoords: the type's
 //! `StartSound=`, then (with a `SpecialSound=`) the fade countdown of

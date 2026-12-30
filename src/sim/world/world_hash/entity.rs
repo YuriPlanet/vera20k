@@ -102,6 +102,9 @@ pub(super) fn hash_entity(
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     flight_attitude: crate::sim::movement::fly_height::FlightAttitude,
+    kratos_aircraft_attitude: Option<
+        vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
+    >,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -683,7 +686,7 @@ pub(super) fn hash_entity(
         0x2e8_u32.hash(hasher);
         flight_attitude.hash(hasher);
     }
-    if let Some(attitude) = entity.kratos_aircraft_attitude() {
+    if let Some(attitude) = kratos_aircraft_attitude {
         if attitude.is_active() {
             0x3a71_u32.hash(hasher);
             attitude.pitch_bits().hash(hasher);

@@ -1370,6 +1370,59 @@ fn flight_attitude_is_owned_only_by_the_entity_store_column() {
     }
 }
 
+/// Kratos aircraft attitude lives only in the `Columns` column
+/// (`sim/entity_store/kratos_aircraft_attitude.rs`). `Attachments`
+/// no longer carries it, and no other production file defines a
+/// kratos-attitude accessor: readers and writers go through the
+/// store. `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a
+/// delegate to the column. The `KratosAircraftAttitude` state
+/// methods and the `kratos_attitude` owner keep their own signatures;
+/// the store module is their only production caller for the column.
+#[test]
+fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                // The value-less `_kratos_aircraft_attitude` ghost tag
+                // (leading underscore) is pinned and stays; only the
+                // bare `Attachments` field is forbidden.
+                !production.contains("\n    kratos_aircraft_attitude:")
+                    && !production.contains(".kratos_aircraft_attitude"),
+                "{} still references Attachments.kratos_aircraft_attitude",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/kratos_aircraft_attitude.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            // `ObjectType::kratos_aircraft_attitude` is the INI data
+            // accessor (`KratosAircraftAttitudeData`), not the column.
+            && file.rel.as_str() != "rules/object_type/queries.rs"
+        {
+            for accessor in [
+                "fn kratos_aircraft_attitude(",
+                "fn set_kratos_aircraft_attitude(",
+                "fn clear_kratos_aircraft_attitude(",
+                "fn kratos_aircraft_pitch(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
 /// Occurrences of `ident` as a whole identifier.
 fn count_identifier(text: &str, ident: &str) -> usize {
     let bytes = text.as_bytes();
@@ -3908,6 +3961,14 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "damage_fires_stored_mut",
             "same column hand-out, lent only when already stored so a clear allocates \
              nothing; wake and touch go through prepare_actor_edit",
+        ),
+        (
+            "sim/entity_store/kratos_aircraft_attitude.rs",
+            "get_mut_with_kratos_aircraft_attitude",
+            "the entity store owns the Kratos attitude column; the type-change reset \
+             takes one prepare_actor_edit hand-out and clears the column inside the \
+             same borrow as the type write and refresh_after_type_store, so a \
+             separate clear would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),

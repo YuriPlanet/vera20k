@@ -21,6 +21,37 @@ pub fn owner_speed_bonus(
         })
 }
 
+/// Phobos `TechnoExt::GetCurrentSpeedMultiplier`: the Foot's own multiplier
+/// (speed crates), the House's for the type, the attached effects' and
+/// `VeteranSpeed=` with `FASTER`. Its hooks put it on a Fly's paid speed
+/// (`0x4CDA78`), on a level bomb's (`0x415F5C`) and on `JumpjetSpeed=`
+/// (`0x54D138`). Unlike `GetCurrentSpeed`, one product that the caller
+/// truncates once. A Wasm module's modifier is not part of it: the caller
+/// applies [`GameEntity::module_speed_factor`].
+pub fn phobos_speed_factor(
+    houses: &crate::sim::houses::Houses,
+    entity: &GameEntity,
+    object: Option<&ObjectType>,
+    rules: &RuleSet,
+) -> f64 {
+    let house = owner_speed_bonus(houses, entity, object);
+    let faster = object.is_some_and(|object| {
+        crate::sim::combat::veterancy::has_weapon_ability(
+            entity.veterancy.rank_kind(),
+            object,
+            crate::rules::object_type::Ability::Faster,
+        )
+    });
+    f64::from(f32::from_bits(house.bits()))
+        * f64::from_bits(entity.speed_multiplier().bits())
+        * entity.phobos_speed_multiplier()
+        * if faster {
+            rules.general.veteran_speed
+        } else {
+            1.0
+        }
+}
+
 /// The adjusted type speed of `FootClass::GetCurrentSpeed @ 0x004DB1A0`
 /// (stages 1 and 2), in leptons/second, read live: native keeps no order
 /// speed and re-queries the getter each Process frame. Like the getter,
@@ -463,6 +494,40 @@ mod tests {
             target.foot_speed.set_speed_fraction(SimFixed::ZERO);
             assert_eq!(speeds(&target, &plain), (0, 0), "{kind:?} stopped");
         }
+    }
+
+    /// Phobos multiplies the House, crate, effect and FASTER stages in one
+    /// product; the caller truncates the type's speed times it once.
+    #[test]
+    fn phobos_speed_factor_multiplies_every_stage() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::combat::veterancy::RANK_VETERAN_U16;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::houses::Houses;
+        use crate::sim::intern::{test_intern, test_interner};
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nVeteranSpeed=1.25\n\
+             [Countries]\n0=Americans\n[Americans]\nSpeedUnitsMult=1.5\nSpeedInfantryMult=3\n\
+             [VehicleTypes]\n0=BLIMP\n[BLIMP]\nSpeed=5\nVeteranAbilities=FASTER\n",
+        ))
+        .unwrap();
+        let object = rules.object("BLIMP");
+        let mut house = HouseState::new(test_intern("Americans"), 0, None, false, 0, 10);
+        house.project_country_mults(&rules, &test_interner());
+        let bonus = [house].into_iter().collect::<Houses>();
+        let plain = Houses::default();
+        let factor = |foot: &GameEntity, houses: &Houses| {
+            phobos_speed_factor(houses, foot, object, &rules)
+        };
+        let mut foot = GameEntity::test_default(1, "BLIMP", "Americans", 0, 0);
+        assert_eq!(factor(&foot, &plain), 1.0, "rookie");
+        assert_eq!(factor(&foot, &bonus), 1.5, "House, by its own category");
+        foot.veterancy.set_rank_for_test(RANK_VETERAN_U16);
+        assert_eq!(factor(&foot, &plain), 1.25, "FASTER");
+        foot.foot_speed
+            .accept_speed_crate(NativeF64Bits::from_bits(2.0f64.to_bits()));
+        assert_eq!(factor(&foot, &plain), 2.5, "crate");
+        assert_eq!(factor(&foot, &bonus), 2.0 * 1.5 * 1.25, "all");
     }
 
     /// The getter rows of `tools/spatial_oracle/track_speed_native.json`

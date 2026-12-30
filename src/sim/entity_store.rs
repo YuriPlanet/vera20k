@@ -49,6 +49,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod kratos_aircraft_attitude;
 mod layout;
 mod low_bridge_tube;
 mod mut_views;
@@ -195,6 +196,14 @@ struct Columns {
     /// by move. Reads clone the 4-byte value; `FlightAttitude` is not
     /// `Copy`.
     flight_attitude: Vec<FlightAttitude>,
+    /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even level pitch and target) is a real saved state,
+    /// distinct from `None`. `insert` installs `None` and a load
+    /// transfers the wire's value by move.
+    kratos_aircraft_attitude: Vec<
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+    >,
 }
 
 /// Only the entity store decides which mutations affect each reader.

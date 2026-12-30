@@ -61,6 +61,14 @@ pub struct RetryTiming {
 }
 
 impl RetryTiming {
+    /// VERA: a relay's channels, until the match takes its times from the
+    /// players' pings.
+    pub const RELAY: Self = Self {
+        retry_delta: 15,
+        max_retries: u32::MAX,
+        timeout: 600,
+    };
+
     /// Guest GO completion5DD9FD overrides only the primary global channel
     /// through IPXManager540D10; the private/default timing stays independent.
     pub const LAN_GUEST_COMPLETED_GLOBAL: Self = Self {
@@ -87,6 +95,18 @@ impl RetryTiming {
             }
         };
         (select(15), select(60))
+    }
+
+    /// VERA: the times for messages whose receipts a game waits for. Those an
+    /// online match takes from its highest ping are shorter the closer its
+    /// players are, and zero where that ping is one step of 16 ms: a message
+    /// is then given up before its receipt is back, which no longer counts.
+    pub fn for_receipts(self) -> Self {
+        Self {
+            retry_delta: self.retry_delta.max(Self::RELAY.retry_delta),
+            timeout: self.timeout.max(Self::RELAY.timeout),
+            ..self
+        }
     }
 
     /// LAN GO timing from original5DD541/5DD819 (host) and5DD8A0/5DD9AC

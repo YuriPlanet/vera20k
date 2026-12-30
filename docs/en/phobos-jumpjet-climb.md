@@ -126,6 +126,12 @@ the switch off, gamemd's constructor seeds stay in force and an edited
 `[JumpjetControls]` changes only the separate stock `CruiseHeight` display
 threshold, as the original does.
 
+With Phobos on, `Speed=` in the section and `JumpjetSpeed=` on a type are
+multiplied by the unit's speed bonuses (`0x0054D138`): crates, the house's type
+multiplier, AttachEffect speed and `VeteranSpeed=` for a promoted type with
+`FASTER`. In the original a Jumpjet ignores all of them. A vehicle that a
+Magnetron lifts flies on a Jumpjet locomotor and gets its own bonuses too.
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` lets a stationary **turretless** unit whose

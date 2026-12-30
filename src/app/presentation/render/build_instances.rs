@@ -2239,7 +2239,7 @@ pub(super) fn build_sidebar_instances(
             shell_rules,
             match_state.sim_runtime.rules(),
         );
-        let six_tabs = settings.effective_six_tabs();
+        let six_tabs = match_state.match_presentation.sidebar_layout_spec().six_tabs;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
             match_state.as_view(),
             rules,

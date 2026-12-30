@@ -84,6 +84,9 @@
 //! (`BuildingClass::UpdateBunker` 0x458E50 at 0x45920B), would never raise
 //! its walls (#2448).
 //!
+//! Nor does a falling Foot's: only Infantry Scatter's own Process (0x51D478)
+//! makes one, as Foot AI skips him (0x4DA826) until he lands.
+//!
 //! Route requests have three independent round-robin queues. The first
 //! two handle detours around moving traffic at each urgency. The third
 //! handles fresh trips and interrupted steps. Each queue picks a bounded
@@ -986,7 +989,8 @@ impl PathBatch {
         }
     }
 
-    /// An order targeting the actor's current cell completes in place.
+    /// An order targeting the actor's current cell completes in place, and
+    /// a falling actor has no later Process to take the answer.
     /// All other pending searches retain the queue's continuation.
     fn pending_request(
         &self,
@@ -997,7 +1001,9 @@ impl PathBatch {
         actor: Option<&GameEntity>,
         request: WaitingRequest,
     ) -> Option<WaitingRequest> {
-        if actor.is_some_and(|actor| heads_for_own_cell(actor, active_tube, request, terrain)) {
+        if actor.is_some_and(|actor| {
+            actor.is_falling_down() || heads_for_own_cell(actor, active_tube, request, terrain)
+        }) {
             return None;
         }
         Some(self.continuation(slot, id, request))

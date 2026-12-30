@@ -222,6 +222,7 @@ BunkerWallsDownSound=                ; fehlt: erbt [AudioVisual]
 - `sim/combat/world_receiver.rs`: Schadenszeit-Waffen – verfallen/Rachewaffen bei Tod (`0x702050`), reflektieren Schaden und den Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
 - `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`); `DisableWeapons` antwortet Rearm (`0x6FC0C5`) und `OpenTopped.CheckTransportDisableWeapons` antwortet OutOfRange nach T32/T33 und vor T34 (`0x6FC5C7`).
 - Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; der `ForceDecloak` eines Trägers durchläuft die Original-Cloak-Übergänge.
+- `sim/world/fly_process.rs`: die Geschwindigkeit eines Flugzeugs. Wie in Phobos (`0x4CDA78`) wirken `SpeedMultiplier`, der Geschwindigkeitsbonus des Hauses, eine Tempokiste und ein Rang mit `FASTER` auch auf Flugzeuge. Eine Tempokiste gibt einem Flugzeug ihren Faktor nur mit eingeschaltetem Ares; das Original lässt Flugzeuge aus.
 
 Mit `ApplyPerTargetEffectsOnDetonate=yes` wirken Effekte auf einzelne Ziele vor der Hauptwirkung, etwa der Gedankenkontrolle. Bei positivem `CellSpread` wird jedes Boden- und Luftziel in Reichweite einmal geprüft.
 

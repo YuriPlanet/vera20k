@@ -1998,7 +1998,7 @@ fn infantry_full_cell_scatter(
         cell,
         layer,
         None,
-        super::ScatterFlags::new(true, true),
+        super::CellScatter::Insist,
         rules,
     );
 }
@@ -2239,7 +2239,9 @@ impl Simulation {
     }
 
     /// The Infantry Enter arm's refusal (`0x0051A488..0x0051A4BC`): the NULL
-    /// destination, Guard queued and a Scatter from no coordinate.
+    /// destination, Guard queued and a Scatter from no coordinate. For this
+    /// Scatter Phobos (hook `0x0051D45B`) skips the locomotor's immediate
+    /// Process, so he leaves on his next turn.
     fn infantry_per_cell_enter_refused(
         &mut self,
         id: u64,
@@ -2260,6 +2262,7 @@ impl Simulation {
             .infantry_scatter_null(
                 id,
                 super::ScatterFlags::new(true, true),
+                !rules.phobos(),
                 rules,
                 registry,
                 effects,
@@ -3030,6 +3033,9 @@ mod crush_tests;
 #[cfg(all(test, tests_sim_movement))]
 #[path = "per_cell_infantry_tail_tests.rs"]
 mod infantry_tail_tests;
+#[cfg(all(test, tests_sim_movement))]
+#[path = "per_cell_turned_away_tests.rs"]
+mod turned_away_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod discovery_tests {

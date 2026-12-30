@@ -30,6 +30,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.flight_attitude.reserve(additional);
+        self.kratos_aircraft_attitude.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,6 +47,8 @@ impl Columns {
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         flight_attitude: FlightAttitude,
+        kratos_aircraft_attitude:
+            Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -68,6 +71,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.flight_attitude, flight_attitude);
+        edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -108,6 +112,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             FlightAttitude::LEVEL,
+            None,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -150,6 +155,9 @@ impl EntityStore {
         // Reset flight attitude before any compaction can shift the
         // hole, so a deferred hole never resurrects a stored pitch.
         cols.flight_attitude[slot] = FlightAttitude::LEVEL;
+        // Reset kratos aircraft attitude before any compaction can shift
+        // the hole, so a deferred hole never resurrects a stored attitude.
+        let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -184,6 +192,8 @@ impl EntityStore {
             // `mem::replace`, leaving `LEVEL` in the source row.
             cols.flight_attitude[dest] =
                 std::mem::replace(&mut cols.flight_attitude[src], FlightAttitude::LEVEL);
+            cols.kratos_aircraft_attitude[dest] =
+                std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -199,6 +209,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.flight_attitude.truncate(kept);
+        cols.kratos_aircraft_attitude.truncate(kept);
     }
 }
 
@@ -225,6 +236,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.flight_attitude_at(slot),
+                    self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                 ),
             )?;
         }
@@ -248,6 +260,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 flight_attitude,
+                kratos_aircraft_attitude,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -260,6 +273,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 flight_attitude,
+                kratos_aircraft_attitude,
             );
         }
         Ok(store)
