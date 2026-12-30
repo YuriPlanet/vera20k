@@ -759,3 +759,55 @@ fn lifecycle_authority_uninit_records_once_and_the_drain_removes_the_tracking() 
         0
     );
 }
+
+/// A unit whose saved target is the one it is shooting, when that target
+/// leaves the map alive (it boards a transport). The stock Restore
+/// (`0x00707A51`) aims at it again; Ares' hook at 0x707A47 forgets it first,
+/// and forgets no other saved target.
+#[test]
+fn ares_restores_no_attack_on_the_target_that_just_left() {
+    for (ares, saved, restored) in [(false, 2, Some(2)), (true, 2, None), (true, 3, Some(3))] {
+        let mut rules = receiver_authority_rules();
+        rules.set_ares_for_test(ares);
+        let mut sim = Simulation::with_seed(0x1234);
+        for id in 1..=3 {
+            insert_entity(&mut sim, id, EntityCategory::Unit);
+        }
+        let _ = sim.try_reveal_entity(2, request(9, 11, PlacementEvidence::MarkSucceeded));
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(1)
+            .unwrap()
+            .set_for_test(Some(TargetKind::Entity(2)));
+        let (listener, mission) = sim.substrate.entities.get_mut_with_mission(1).unwrap();
+        listener
+            .seldom
+            .suspended_attack_target
+            .set_for_test(Some(TargetKind::Entity(saved)));
+        mission.apply_test_fixture(MissionTestFixture {
+            current: MissionId::from_known(MissionType::Attack),
+            suspended: MissionId::from_known(MissionType::Hunt),
+            queued: MissionId::NONE,
+            movement_bypass_latch: 0,
+            handler_state: 0,
+            mission_start_frame: 0,
+            ai_counter: 0,
+            dispatch_timer: MissionDispatchTimer::at_frame(0),
+        });
+        sim.techno_limbo_with_rules(2, &rules);
+        let (listener, listener_hot) = sim.substrate.entities.get_with_hot(1).unwrap();
+        assert_eq!(
+            listener_hot.mission().current().known(),
+            Some(MissionType::Hunt)
+        );
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(1),
+            restored.map(TargetKind::Entity),
+            "Ares {ares}, saved {saved}"
+        );
+        assert_eq!(
+            listener.seldom.suspended_attack_target.target(),
+            (saved == 3).then_some(TargetKind::Entity(3))
+        );
+    }
+}

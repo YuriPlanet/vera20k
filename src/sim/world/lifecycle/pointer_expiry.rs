@@ -707,6 +707,17 @@ impl Simulation {
             self.assign_target_represented(listener_id, None, rules, effects)
                 .expect("expiry listener remains present");
             if mission_is_suspended {
+                // Ares (LastTarget hook 0x707A47, ahead of the Restore call)
+                // drops a saved target that is the object going away. The
+                // stock clear of `+0x2B8` below comes after Restore has
+                // already aimed at it again.
+                if rules.ares()
+                    && let Some(listener) = self.substrate.entities.get_mut(listener_id)
+                    && listener.seldom.suspended_attack_target.target()
+                        == Some(TargetKind::Entity(expired_id))
+                {
+                    listener.seldom.suspended_attack_target.clear();
+                }
                 // Native Restore (`0x00707A51`) cannot fail. VERA's is one
                 // transaction whose preflight refuses when a class setter's
                 // inputs are missing: an archived NavCom naming no object, no
