@@ -43,7 +43,7 @@ impl Audience {
         {
             return seat as usize;
         }
-        let seat = if self.counts[0] == self.counts[1] || viewer.is_none() {
+        let seat = if self.counts[0] == self.counts[1] {
             let seat = self.tiebreak;
             self.tiebreak ^= 1;
             seat

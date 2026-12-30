@@ -319,7 +319,7 @@ fn lost_feed_accounts_for_matching_inbox_and_pending_orders_without_delivering_a
         inbox.events.extend([rose(now), rose(now)]);
     }
     assert!(s.poll(now, false).1.is_some());
-    assert_eq!(s.queued_units(), 5);
+    assert_eq!(s.queued(), 1);
     {
         let mut inbox = feed.lock().unwrap();
         inbox.events.extend([
@@ -341,7 +341,7 @@ fn lost_feed_accounts_for_matching_inbox_and_pending_orders_without_delivering_a
     assert!(!s.running());
     assert_eq!(s.message, tr("VERA:StreamLost"));
     assert!(s.announcements.is_empty());
-    assert_eq!(s.queued_units(), 0);
+    assert_eq!(s.queued(), 0);
     assert!(s.poll(now + GAP + GAP, false).1.is_none());
 }
 
@@ -400,10 +400,10 @@ fn game_pause_redraws_an_empty_queue_without_a_new_feed_event() {
         inbox.events.extend([rose(now), rose(now)]);
     }
     assert!(stream.poll(now, false).1.is_some());
-    assert_eq!(stream.queued_units(), 5);
+    assert_eq!(stream.queued(), 1);
     let (changed, next) = stream.poll(now, true);
     assert!(changed && next.is_none());
-    assert_eq!(stream.queued_units(), 0);
+    assert_eq!(stream.queued(), 0);
     assert!(!stream.poll(now, true).0);
     assert!(stream.poll(now + GAP, false).1.is_none());
 }
@@ -509,7 +509,12 @@ fn viewer_gifts_guides_match_the_active_rows_without_overwriting_custom_rules() 
     s.guide.tick(now, false);
     s.guide.tick(now + Duration::from_secs(6), false);
     assert_eq!(s.guide.index, 1);
-    s.guide.tick(now + Duration::from_secs(11), false);
+    for (index, seconds) in [(2, 9), (3, 12)] {
+        s.guide.tick(now + Duration::from_secs(seconds), false);
+        assert_eq!(s.guide.index, index);
+        assert!(s.guide_visible());
+    }
+    s.guide.tick(now + Duration::from_secs(15), false);
     assert!(!s.guide_visible());
     assert!(!panel.has_pending_actions());
     panel.data.snapshot.houses.pop();
@@ -614,6 +619,13 @@ fn viewer_gifts_only_the_same_live_duel_can_resume_and_queues_do_not_cross_round
     panel.data.stream_button(Button::Mode(Mode::Audience));
     panel.set_audience_match(true, |_| false);
     panel.refresh_gift_guide();
+    assert!(panel.data.streamer.guide_text().is_empty());
+    assert!(!panel.data.streamer.visible(Button::CopyGuide));
+    assert!(!panel.data.streamer.visible(Button::Preview));
+    assert_eq!(
+        panel.data.streamer.blocked_reason(),
+        Some(tr("VERA:StreamTwoSides"))
+    );
     panel.data.stream_button(Button::Start);
     assert!(!panel.data.streamer.live);
     panel.set_audience_match(true, |_| true);
@@ -682,4 +694,79 @@ fn viewer_gifts_announce_strikes_through_impact_without_hiding_other_gifts() {
     );
     panel.poll_streamer(false, 410, 250);
     assert!(panel.data.streamer.announcements.is_empty());
+}
+
+#[test]
+fn viewer_gifts_test_uses_the_full_custom_count_and_shares_live_cooldowns() {
+    let mut panel = streamer_match();
+    panel.data.stream_button(Button::Tab(Page::Editor));
+    let editor = &mut panel.data.streamer.edit;
+    editor.unit = "HTNK".into();
+    editor.count = "20".into();
+    let Some(CheatPanelAction::StreamSpawn(order)) = panel.data.stream_button(Button::Test) else {
+        panic!("valid draft");
+    };
+    assert_eq!(order.count, 20);
+    assert!(order.test);
+    assert_eq!(panel.data.streamer.mode, Mode::Reinforcements);
+    panel.data.streamer.edit.effect = Effect::Nuke;
+    let Some(CheatPanelAction::StreamSpawn(nuke)) = panel.data.stream_button(Button::Test) else {
+        panic!("valid strike");
+    };
+    assert!(nuke.test);
+    panel.report_gift(&nuke, Ok(1));
+    assert!(panel.data.streamer.announcements.is_empty());
+    assert!(panel.gift_recharging(Effect::Nuke));
+    assert!(panel.data.stream_button(Button::Test).is_none());
+    assert_eq!(panel.data.streamer.message, tr("VERA:StreamRecharging"));
+    assert!(!panel.gift_recharging(Effect::Storm));
+}
+
+#[test]
+fn viewer_gifts_without_a_sender_prefer_the_smaller_team() {
+    let mut teams = audience::Audience::default();
+    assert!(teams.choose(12, 0));
+    assert_eq!(teams.seat(None), 1);
+    assert_eq!(teams.seat(None), 1);
+    assert!(teams.choose(33, 1));
+    assert_ne!(teams.seat(None), teams.seat(None));
+    assert!(!teams.choose(12, 1));
+    assert_eq!(teams.seat(None), 0);
+}
+
+#[test]
+fn viewer_gifts_can_inspect_every_custom_page_and_cancel_the_preview() {
+    let mut panel = streamer_match();
+    let s = &mut panel.data.streamer;
+    let rule = s.rows[0].clone();
+    s.rows = (0..12)
+        .map(|i| Preset {
+            gift: format!("Gift {i}"),
+            ..rule.clone()
+        })
+        .collect();
+    s.select_mode(Mode::Custom);
+    panel.refresh_gift_guide();
+    assert!(panel.data.streamer.visible(Button::GuidePage(1)));
+    panel.data.stream_button(Button::GuidePage(-1));
+    panel.poll_streamer(false, 0, 0);
+    assert_eq!(panel.data.streamer.guide.index, 10);
+    panel.dashboard_scroll(1.);
+    assert_eq!(panel.data.streamer.guide.index, 5);
+    panel.data.stream_button(Button::Preview);
+    assert!(!panel.data.streamer.visible(Button::GuidePage(1)));
+    let start = Instant::now();
+    for i in 0..12 {
+        let s = &mut panel.data.streamer;
+        s.guide.tick(start + Duration::from_secs(i * 3), true);
+        assert!(s.guide_visible());
+        assert_eq!(s.guide.current().unwrap().gift, format!("Gift {i}"));
+    }
+    let s = &mut panel.data.streamer;
+    s.guide.tick(start + Duration::from_secs(36), true);
+    assert!(!s.guide_visible());
+    panel.data.stream_button(Button::Preview);
+    panel.data.stream_button(Button::Preview);
+    assert!(!panel.data.streamer.guide_visible());
+    assert!(!panel.has_pending_actions());
 }

@@ -167,28 +167,47 @@ pub(in crate::app::cheat_panel) struct Guide {
     pub lines: Vec<GuideLine>,
     pub index: usize,
     pub hidden: bool,
-    pub preview_until: Option<Instant>,
+    pub preview: bool,
     pub(super) next: Option<Instant>,
 }
 
 impl Guide {
-    pub fn tick(&mut self, now: Instant, active: bool) -> bool {
-        let expired = self.preview_until.is_some_and(|end| now >= end);
-        if expired {
-            self.preview_until = None;
+    pub const ROWS: usize = 5;
+
+    pub fn change_page(&mut self, delta: i8) {
+        let pages = self.lines.len().div_ceil(Self::ROWS);
+        if pages > 1 {
+            let page = self.index / Self::ROWS;
+            self.index =
+                (page as isize + delta as isize).rem_euclid(pages as isize) as usize * Self::ROWS;
+            self.next = None;
         }
-        if (!active && self.preview_until.is_none()) || self.lines.is_empty() {
+    }
+
+    pub fn tick(&mut self, now: Instant, active: bool) -> bool {
+        if self.lines.is_empty() {
             self.next = None;
             self.index = 0;
-            return expired;
+            return std::mem::take(&mut self.preview);
+        }
+        if !active && !self.preview {
+            self.next = None;
+            return false;
         }
         if self.next.is_some_and(|next| now < next) {
-            return expired;
+            return false;
         }
         if self.next.is_some() {
             self.index = (self.index + 1) % self.lines.len();
+            // Finish one full rotation, including the last page of custom
+            // rules. A slow render cannot eat the preview's last entries.
+            if self.preview && self.index == 0 {
+                self.preview = false;
+                self.next = None;
+                return true;
+            }
         }
-        self.next = Some(now + Duration::from_secs(5));
+        self.next = Some(now + Duration::from_secs(if self.preview { 3 } else { 5 }));
         true
     }
 
@@ -207,14 +226,13 @@ impl Streamer {
     }
 
     pub fn guide_visible(&self) -> bool {
-        self.guide.preview_until.is_some()
-            || (self.live && !self.paused && !self.game_paused && !self.guide.hidden)
+        self.guide.preview || (self.live && !self.paused && !self.game_paused && !self.guide.hidden)
     }
 
     pub fn select_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.pack = mode.rules();
-        self.guide.preview_until = None;
+        self.guide.preview = false;
         self.guide.next = None;
         self.guide.index = 0;
         self.guide_dirty = true;
@@ -233,11 +251,11 @@ impl Streamer {
         if self.game_paused {
             return Some(tr("VERA:StreamGamePaused"));
         }
-        if self.guide.lines.is_empty() {
-            return Some(tr("VERA:StreamNoRules"));
-        }
         if self.mode == Mode::Audience && !self.opponent_ready {
             return Some(tr("VERA:StreamTwoSides"));
+        }
+        if self.guide.lines.is_empty() {
+            return Some(tr("VERA:StreamNoRules"));
         }
         None
     }
@@ -289,7 +307,9 @@ impl CheatPanelData {
                 color: (stream.mode != Mode::Audience).then_some(player.color_rgb),
             });
         }
-        if stream.mode == Mode::Audience && !lines.is_empty() {
+        if stream.mode == Mode::Audience && !stream.opponent_ready {
+            lines.clear();
+        } else if stream.mode == Mode::Audience && !lines.is_empty() {
             lines.insert(
                 0,
                 GuideLine {

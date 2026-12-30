@@ -36,7 +36,9 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
    einen KI-Gegner nötig.
 3. Wählen Sie im separaten Fenster unter **Spielen** einen Modus.
    Das Spiel erkennt TikFinity automatisch am lokalen Port 21213.
-   **Vorschau** zeigt die Anleitung kostenlos. **Für Chat kopieren**
+   **Vorschau** zeigt jede Regel einmal kostenlos. Sie können die Vorschau
+   stoppen oder im Standby mit den Pfeilen durch die Seiten blättern.
+   **Für Chat kopieren**
    kopiert die aktuellen Regeln mit Zielen und Wegpunkten.
 4. Klicken Sie auf **Interaktionen starten**. Frühere Geschenke zählen
    nicht. **Anleitung im Spiel** blendet die Regeln im Wechsel ein.
@@ -79,7 +81,7 @@ Sie Vorlagen als Text teilen und vor dem Speichern prüfen.
 beenden die Replay-Aufnahme. Der Eiserne Vorhang schützt nahe eigene
 Fahrzeuge und Gebäude unter Standardregeln 150 Spielframes lang. Er
 verschont Infanterie. Die Aufladezeit beträgt 15 Sekunden für den Schutz
-und 30 Sekunden pro Angriff. Gewitter können sich nicht überlagern.
+und 30 Sekunden pro Angriff. Das gilt auch für Tests. Gewitter können sich nicht überlagern.
 
 Bei Serien zählt nur die Endsumme. Vorgegebene Gruppen enthalten höchstens
 12 Infanteristen oder 4 Fahrzeuge, eigene Gruppen bis zu 50 Einheiten.

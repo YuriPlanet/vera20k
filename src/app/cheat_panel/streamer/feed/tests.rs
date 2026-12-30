@@ -51,6 +51,7 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
     });
     let (conn, _) = peer.unwrap();
     conn.set_nonblocking(false).unwrap();
+    conn.set_nodelay(true).unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
     conn.set_write_timeout(Some(Duration::from_secs(4)))
         .unwrap();
@@ -66,8 +67,17 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
     {
         let mut inbox = feed.lock().unwrap();
         assert!(inbox.paused && inbox.events.is_empty());
+        // Simulate a gift buffered during the reader's sleep, immediately
+        // before the press. The reader must find the new epoch empty first.
+        send(&mut ws, 100);
+        inbox.epoch += 1;
         inbox.paused = false;
     }
+    wait_for(|| {
+        let inbox = feed.lock().unwrap();
+        inbox.epoch == inbox.drained
+    });
+    assert!(feed.lock().unwrap().events.is_empty());
     send(&mut ws, 1);
     wait_for(|| feed.lock().unwrap().events.len() == 1);
     {
@@ -86,8 +96,15 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
     {
         let mut inbox = feed.lock().unwrap();
         assert!(inbox.events.is_empty());
+        send(&mut ws, 101);
+        inbox.epoch += 1;
         inbox.paused = false;
     }
+    wait_for(|| {
+        let inbox = feed.lock().unwrap();
+        inbox.epoch == inbox.drained
+    });
+    assert!(feed.lock().unwrap().events.is_empty());
     for n in 3..3 + INBOX_LIMIT + 2 {
         send(&mut ws, n);
     }

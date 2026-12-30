@@ -136,30 +136,10 @@ pub(super) fn draw(
         view.text_at(font, row.inset(22. * s, 0.), &label, TEXT_BRIGHT, true);
         top += 24. * s;
     }
-    if !state.open
-        && stream.guide_visible()
-        && stream.announcements.is_empty()
-        && let Some(line) = stream.guide.current()
-    {
-        let w = (386. * s).min(vp.w);
-        let x = vp.x + (vp.w - w) * 0.5;
-        let box_rect = PanelRect::new(x, top, w, 32. * s);
-        view.fill(box_rect, CRT_BG);
-        view.outline(box_rect, pal.accent_trim, s);
-        let color = line.color.map_or(RA2_GOLD, |[r, g, b]| Rgba(r, g, b, 255));
-        view.fill(PanelRect::new(x, box_rect.y, 4. * s, box_rect.h), color);
-        view.text_at(
-            font,
-            box_rect.inset(8. * s, 0.),
-            &line.text(),
-            RA2_GOLD,
-            true,
-        );
-    }
     if state.open {
         return;
     }
-    let h = if stream.announcements.len() > 1 {
+    let h = if stream.announcements.len() + usize::from(stream.guide_visible()) > 1 {
         24.
     } else {
         32.
@@ -190,6 +170,29 @@ pub(super) fn draw(
             PanelRect::new(x + w * 0.35, toast.y, w * 0.65 - 8. * s, toast.h),
             &notice.result,
             accent,
+            true,
+        );
+    }
+    // A stream of frequent gifts must not starve the joining instructions.
+    if stream.guide_visible()
+        && let Some(line) = stream.guide.current()
+    {
+        let w = (386. * s).min(vp.w);
+        let x = vp.x + (vp.w - w) * 0.5;
+        let box_rect = PanelRect::new(x, top, w, h * s);
+        view.fill(box_rect, CRT_BG);
+        view.outline(box_rect, pal.accent_trim, s);
+        let color = line.color.map_or(RA2_GOLD, |[r, g, b]| Rgba(r, g, b, 255));
+        view.fill(PanelRect::new(x, box_rect.y, 4. * s, box_rect.h), color);
+        view.text_at(
+            font,
+            box_rect.inset(8. * s, 0.),
+            &line.text(),
+            if stream.announcements.is_empty() {
+                RA2_GOLD
+            } else {
+                pal.section_text
+            },
             true,
         );
     }

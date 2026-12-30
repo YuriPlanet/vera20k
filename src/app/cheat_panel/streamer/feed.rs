@@ -54,6 +54,8 @@ pub(super) struct Inbox {
     pub closed: bool,
     pub paused: bool,
     pub epoch: u64,
+    /// The reader last ran out of buffered messages in this epoch.
+    pub drained: u64,
     pub events: VecDeque<Event>,
     pub audience: bool,
     pub dropped: u32,
@@ -244,17 +246,20 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
     socket.get_ref().set_nonblocking(true).map_err(drop)?;
     sink.upgrade().ok_or(())?.lock().map_err(drop)?.connected = true;
     let mut decoder = Decoder::default();
-    while sink.strong_count() != 0 {
+    while let Some(mailbox) = sink.upgrade() {
+        // Sample before the read. After Start, Resume or a rematch, discard
+        // already buffered events until we reach an empty socket in that
+        // epoch. No lock is held across WebSocket reads or decoding.
+        let (epoch, audience, armed) = {
+            let inbox = mailbox.lock().map_err(drop)?;
+            (
+                inbox.epoch,
+                inbox.audience,
+                !inbox.paused && inbox.drained == inbox.epoch,
+            )
+        };
         match socket.read() {
-            Ok(Message::Text(text)) => {
-                let mailbox = sink.upgrade().ok_or(())?;
-                let (audience, epoch) = {
-                    let inbox = mailbox.lock().map_err(drop)?;
-                    if inbox.paused {
-                        continue;
-                    }
-                    (inbox.audience, inbox.epoch)
-                };
+            Ok(Message::Text(text)) if armed => {
                 let Some(event) = decoder.event(text.as_str(), audience) else {
                     continue;
                 };
@@ -270,6 +275,7 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                mailbox.lock().map_err(drop)?.drained = epoch;
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(_) => break,

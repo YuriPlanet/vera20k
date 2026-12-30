@@ -61,6 +61,7 @@ impl Layout {
                 self.rect(213. * (i % 2) as f32, 60. + 59. * (i / 2) as f32, 207., 53.)
             }
             Button::Guide => self.rect(0., 180., 212., 25.),
+            Button::GuidePage(d) => self.rect(if d < 0 { 215. } else { 245. }, 180., 26., 25.),
             Button::CopyGuide => self.rect(278., 180., 142., 25.),
             Button::Preview => self.rect(0., 342., 132., 32.),
             Button::Start => self.rect(139., 342., 281., 32.),
@@ -111,6 +112,8 @@ impl Layout {
                     .map(Button::Mode)
                     .chain([
                         Button::Guide,
+                        Button::GuidePage(-1),
+                        Button::GuidePage(1),
                         Button::CopyGuide,
                         Button::Preview,
                         Button::Start,
@@ -168,7 +171,11 @@ impl Streamer {
             Button::Pause => self.live && !self.paused,
             Button::Resume => self.live && self.paused,
             Button::UseLast => self.page == Page::Editor && self.last_gift.is_some(),
-            Button::Preview => !self.live,
+            Button::GuidePage(_) => {
+                !self.live && !self.guide.preview && self.guide.lines.len() > super::Guide::ROWS
+            }
+            Button::Preview => !self.live && !self.guide.lines.is_empty(),
+            Button::CopyGuide => !self.guide.lines.is_empty(),
             Button::Start => !self.live && self.connected && self.blocked_reason().is_none(),
             Button::Scroll(_) => self.rows.len() > ROWS,
             _ => true,

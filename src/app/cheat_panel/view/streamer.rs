@@ -1,7 +1,7 @@
 //! Native dashboard drawing. These instances go only to the second window.
 use super::*;
 use crate::app::cheat_panel::streamer::{
-    Button, Effect, Field, Layout, Mode, Page, ROWS, Streamer, Target,
+    Button, Effect, Field, Guide, Layout, Mode, Page, ROWS, Streamer, Target,
 };
 use crate::app::frontend::shell_pass::TexturedDraw;
 use crate::app::renderer_state::RendererState;
@@ -699,24 +699,38 @@ fn play(
         },
         false,
     );
-    button(
-        view,
-        Button::CopyGuide,
-        &tr("VERA:StreamCopyGuide"),
-        ButtonTone::Normal,
-    );
+    if model.visible(Button::GuidePage(1)) {
+        for d in [-1, 1] {
+            button(
+                view,
+                Button::GuidePage(d),
+                if d < 0 { "<" } else { ">" },
+                ButtonTone::Normal,
+            );
+        }
+    }
+    if model.visible(Button::CopyGuide) {
+        button(
+            view,
+            Button::CopyGuide,
+            &tr("VERA:StreamCopyGuide"),
+            ButtonTone::Normal,
+        );
+    }
     view.sunken_crt(ui.rect(0., 210., 420., 103.), None, pal);
     let lines = &model.guide.lines;
     if lines.is_empty() {
         view.text_at(
             font,
             ui.rect(6., 213., 408., 95.),
-            &tr("VERA:StreamNoRules"),
+            &model
+                .blocked_reason()
+                .unwrap_or_else(|| tr("VERA:StreamNoRules")),
             RA2_GOLD,
             true,
         );
     }
-    let n = lines.len().clamp(1, 5);
+    let n = lines.len().clamp(1, Guide::ROWS);
     let start = (model.guide.index / n) * n;
     let height = 96. / n as f32;
     for (i, line) in lines.iter().skip(start).take(n).enumerate() {
@@ -793,12 +807,18 @@ fn play(
             true,
         );
     } else {
-        button(
-            view,
-            Button::Preview,
-            &tr("VERA:StreamPreview"),
-            ButtonTone::Normal,
-        );
+        if model.visible(Button::Preview) {
+            button(
+                view,
+                Button::Preview,
+                &tr(if model.guide.preview {
+                    "VERA:StreamStop"
+                } else {
+                    "VERA:StreamPreview"
+                }),
+                ButtonTone::Normal,
+            );
+        }
         if model.visible(Button::Start) {
             button(
                 view,

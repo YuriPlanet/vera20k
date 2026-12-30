@@ -77,11 +77,19 @@ impl CheatPanelState {
 
     pub fn dashboard_scroll(&mut self, delta: f32) {
         let stream = &mut self.data.streamer;
-        if stream.page == Page::Editor && delta != 0. {
-            stream.scroll(if delta > 0. { -1 } else { 1 });
-            stream.dashboard.pressed = None;
-            self.data.touch();
+        if delta == 0. {
+            return;
         }
+        let direction = if delta > 0. { -1 } else { 1 };
+        match stream.page {
+            Page::Play if stream.visible(super::Button::GuidePage(direction)) => {
+                stream.guide.change_page(direction)
+            }
+            Page::Editor => stream.scroll(direction),
+            _ => return,
+        }
+        stream.dashboard.pressed = None;
+        self.data.touch();
     }
 
     pub fn dashboard_ime_rect(&self, size: (u32, u32)) -> Option<super::super::PanelRect> {

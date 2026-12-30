@@ -6,6 +6,7 @@ mod dashboard;
 mod feed;
 mod layout;
 mod modes;
+pub(super) use modes::Guide;
 pub use modes::{Effect, Mode, Page};
 mod presets;
 
@@ -56,6 +57,7 @@ pub enum Button {
     Tab(Page),
     Mode(Mode),
     Guide,
+    GuidePage(i8),
     Preview,
     CopyGuide,
     Start,
@@ -437,14 +439,6 @@ impl Streamer {
         self.pending.len()
     }
 
-    #[cfg(test)]
-    pub fn queued_units(&self) -> u32 {
-        self.pending
-            .iter()
-            .map(|(_, spawn)| u32::from(spawn.count))
-            .sum()
-    }
-
     pub fn set_paused(&mut self, paused: bool) {
         if self.live && self.connected {
             self.paused = paused;
@@ -469,7 +463,8 @@ impl Streamer {
         self.paused = false;
         self.audience = audience::Audience::default();
         self.announcements.clear();
-        self.guide.preview_until = None;
+        self.guide.preview = false;
+        self.guide.index = 0;
         self.flush(true);
     }
 
@@ -657,13 +652,16 @@ impl CheatPanelData {
             }
             Button::Guide => {
                 stream.guide.hidden = !stream.guide.hidden;
-                stream.guide.preview_until = None;
+                stream.guide.preview = false;
+            }
+            Button::GuidePage(d) if !stream.live && !stream.guide.preview => {
+                stream.guide.change_page(d)
             }
             Button::CopyGuide if !stream.guide.lines.is_empty() => stream.clipboard = Some(button),
             Button::Preview if !stream.live && !stream.guide.lines.is_empty() => {
                 stream.guide.index = 0;
                 stream.guide.next = None;
-                stream.guide.preview_until = Some(Instant::now() + Duration::from_secs(10));
+                stream.guide.preview = !stream.guide.preview;
             }
             Button::Start if stream.page == Page::Play && stream.connected && !stream.live => {
                 if let Some(warning) = stream.blocked_reason() {
@@ -671,7 +669,7 @@ impl CheatPanelData {
                 } else {
                     stream.flush(false);
                     stream.live = true;
-                    stream.guide.preview_until = None;
+                    stream.guide.preview = false;
                     stream.guide.next = None;
                     stream.guide.index = 0;
                     stream.last_gift = None;
@@ -715,7 +713,14 @@ impl CheatPanelData {
             {
                 Err(key) => stream.message = tr(key),
                 Ok(p) if button == Button::Test => {
+                    if stream.cooling(p.effect, Instant::now()) {
+                        stream.message = tr("VERA:StreamRecharging");
+                        return None;
+                    }
                     let mut order = stream.order(&p, 1)?;
+                    // A draft is always a custom rule, even when the Play
+                    // screen still has a built-in pack selected.
+                    order.count = p.count;
                     order.test = true;
                     return Some(CheatPanelAction::StreamSpawn(order));
                 }
@@ -778,6 +783,10 @@ impl CheatPanelState {
         self.gifts_enabled() && (s.dashboard.request_open || s.dashboard.open || s.live)
     }
 
+    pub fn gift_recharging(&self, effect: Effect) -> bool {
+        self.data.streamer.cooling(effect, Instant::now())
+    }
+
     pub fn report_gift(&mut self, spawn: &Spawn, result: Result<u16, String>) {
         let unit = self
             .data
@@ -811,6 +820,22 @@ impl CheatPanelState {
             Ok(n) => format!("{player}   {n}/{} {unit}", spawn.count),
             Err(message) => message.clone(),
         };
+        if success
+            && matches!(
+                spawn.effect,
+                Effect::Nuke | Effect::Storm | Effect::IronCurtain
+            )
+        {
+            let seconds = if spawn.effect == Effect::IronCurtain {
+                15
+            } else {
+                30
+            };
+            stream
+                .cooldowns
+                .push((spawn.effect, Instant::now() + Duration::from_secs(seconds)));
+            stream.guide_dirty = true;
+        }
         if !spawn.test
             && let Ok(n) = result.as_ref()
             && *n > 0
@@ -820,20 +845,6 @@ impl CheatPanelState {
             } else {
                 player
             };
-            if matches!(
-                spawn.effect,
-                Effect::Nuke | Effect::Storm | Effect::IronCurtain
-            ) {
-                let seconds = if spawn.effect == Effect::IronCurtain {
-                    15
-                } else {
-                    30
-                };
-                stream
-                    .cooldowns
-                    .push((spawn.effect, Instant::now() + Duration::from_secs(seconds)));
-                stream.guide_dirty = true;
-            }
             // A nuke descends for about 200 game frames. The storm has
             // its own rules-driven warning. Keep both labels visible
             // through impact even on slower speeds or during other gifts.

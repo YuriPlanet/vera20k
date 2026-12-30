@@ -83,7 +83,8 @@ you used.
    a fresh skirmish with exactly one enemy computer player.
 3. In the separate **Viewer Gifts** window, choose a mode on **Play**.
    **Connected** means the game found TikFinity Desktop on local port 21213.
-   **Preview guide** shows the instructions for free. **Copy for chat**
+   **Preview guide** cycles through every rule for free. Stop it early or
+   use the page arrows in standby to browse a long list. **Copy for chat**
    copies the current list, including the recipient and any waypoint.
 4. Press **Start interactions**. Earlier gifts are ignored. Successful live
    actions show briefly in the game. **Show guide in game** rotates the
@@ -131,7 +132,7 @@ end replay recording for this match. Credits are capped at 5,000 per
 group. A shield protects nearby, unprotected friendly machines and
 buildings for 150 game frames under standard rules. It leaves infantry
 alone. Each strike has a 30-second cooldown and the shield has a 15-second
-cooldown. Storms cannot overlap. Gifts use no sidebar charges.
+cooldown. Tests share these cooldowns. Storms cannot overlap. Gifts use no sidebar charges.
 
 Only the final streak total counts. Built-in packs cap groups at 12 infantry
 or 4 vehicles. Custom groups allow up to 50 units. Strikes and shields

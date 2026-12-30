@@ -1076,7 +1076,13 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
     }
     match action {
         CheatPanelAction::StreamSpawn(spawn) => {
-            let result = stream_spawn(ctx, &spawn).map_err(tr);
+            // Two editor clicks can arrive before the same drain. Recheck
+            // here so the second cannot launch another strike in that frame.
+            let result = if ctx.panel.gift_recharging(spawn.effect) {
+                Err(tr("VERA:StreamRecharging"))
+            } else {
+                stream_spawn(ctx, &spawn).map_err(tr)
+            };
             ctx.panel.report_gift(&spawn, result);
         }
         CheatPanelAction::ToggleFlag {
