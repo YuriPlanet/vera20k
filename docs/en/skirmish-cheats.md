@@ -74,60 +74,73 @@ Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
 
-## TikFinity gift presets
+## TikFinity viewer interactions
 
-In **Skirmish → Game Options**, turn on **Viewer Gifts**. Start an offline
-desktop skirmish. A separate **Viewer Gifts** window opens automatically.
-Press **Ctrl+Alt+V** in the game to bring it back. You can leave **Allow
-cheat codes** off. Enabling cheats adds a wrench button for the Cheat Panel.
+1. Start [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi) on
+   the game computer and check your TikTok LIVE connection there.
+2. In **Skirmish → Game Options**, enable **Viewer Gifts** and start an
+   offline match. You can keep cheat codes off. For **Audience War**, start
+   a fresh skirmish with exactly one enemy computer player.
+3. In the separate **Viewer Gifts** window, choose a mode on **Play**.
+   **Connected** means the game found TikFinity Desktop on local port 21213.
+   **Preview guide** shows the instructions for free. **Copy for chat**
+   copies the current list, including the recipient and any waypoint.
+4. Press **Start interactions**. Earlier gifts are ignored. Successful live
+   actions show briefly in the game. **Show guide in game** rotates the
+   active rules above the battlefield. **Activity** keeps the last ten
+   attempts, including errors and tests, in the control window.
 
-In OBS, choose **Window Capture** and select **VERA20K**. On a Mac use
-**macOS Screen Capture → Window Capture**. Keep Viewer Gifts open over the
-game while checking the OBS preview. Capturing the entire display or all
-windows of the application can expose the controls.
+In OBS, use **Window Capture** and select **VERA20K**. On macOS use
+**macOS Screen Capture → Window Capture**. Check the preview with the
+controls over the game. Full display and application capture can show both
+windows. Closing the controls leaves interactions running. **Ctrl+Alt+V**
+reopens them and **Ctrl+Alt+P** pauses or resumes interactions.
 
-Only gifts with saved presets trigger reinforcements. The defaults send
-five GIs to the streamer for a Rose, five Conscripts to AI 1 for TikTok,
-two Rhino tanks to the streamer for a Finger Heart and three Kirov Airships
-to AI 1 for a Lion. Share the active presets with your viewers. Chat, likes
-and follows have no effect. Gifts cannot launch superweapons.
+### Which gifts do what?
 
-You can try the presets before starting a stream.
-**Test spawn** and live spawns place real units and end replay recording for
-the match.
+| Gift | Reinforcements for the streamer | Audience War for the viewer's team | Total Chaos |
+| --- | --- | --- | --- |
+| Rose | 2 GIs | 2 GIs | 250 credits for the streamer |
+| TikTok | 3 Conscripts | 3 Conscripts | 1 Rhino tank for AI 1 |
+| Finger Heart | 1 Rhino tank | 1 Rhino tank | Temporary Iron Curtain at the streamer's base |
+| Galaxy | — | — | Nuclear strike on AI 1 |
+| Lion | 2 Kirovs | 2 Apocalypse tanks | Lightning Storm at the streamer's base |
 
-1. Choose **Rose** to try five GIs at your base, or **+ New** to add a gift.
-   Enter its name or a numeric gift ID prefixed with `#`. The ID takes priority
-   if a gift matches two presets.
-2. Search for a unit by name or ID, check the match above the field, and
-   choose a count from 1 to 50. Use the arrows to select the receiving
-   player and their base or a waypoint on this map.
-3. Choose **Test spawn** to try the current fields. **Save preset** makes
-   those settings active. Check the player colours and waypoints when you
-   change maps. An unavailable destination won't redirect units to you.
-4. Start [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi) on the
-   same computer, connect it to your stream and choose **Connect** in
-   **Viewer Gifts**. VERA20k listens to its local gift feed on port 21213.
-   Closing the window keeps the connection active. **Use last** fills in
-   the latest gift.
-5. **Pause** discards queued gifts and ignores new arrivals until **Resume**.
-   Press **Ctrl+Alt+P** to pause or resume gifts from the game.
-   **Disconnect** or leaving the match stops the connection.
-   Reconnect explicitly for the next match. If the connection drops,
-   the skipped counter includes undelivered groups. They do not carry
-   over to a new connection.
+**Audience War** assigns team 1 to the streamer and team 2 to the opponent.
+Type `1` or `2` in TikTok chat to join. A first choice grants a GI.
+Switching affects future gifts. A gift from an unassigned viewer picks the
+smaller team, alternating on ties. Each side receives matching waves.
+Only these units and audience drops are automatically sent to attack.
+On separate islands, ground attackers land on the opposing island when a suitable landing exists.
+Normal base management and the computer player's AI stay active.
+A win or loss starts the next round on the same map with the score and
+team choices intact. No queued gifts cross rounds. **Stop** before the
+round ends or quit the match to end the series. Loading a save starts no series.
 
-**Connected** confirms the link to TikFinity Desktop. Check your LIVE
-connection in TikFinity itself. Viewers see a brief announcement for each
-successful live delivery. The gift controls, connection status and last ten
-attempts (including tests and failed placements) stay in the separate window.
-Open **Activity** to review them.
+**Custom** uses the presets in `StreamerGifts.json` beside `VERA.INI`.
+To change them, stop interactions and choose **Customize**. Select a row
+or **+ New**, enter a gift name or `#ID`, and use the top arrows to choose
+an effect. A numeric ID takes priority over a matching name. **Use last**
+fills in the latest gift. Choose a player and, for map effects, a base or
+waypoint. Check destinations on each map. An unavailable player is never
+replaced by another. **Save preset** selects Custom. To share a row use
+**Copy**. The recipient can **Paste** it and review it before saving.
 
-The game acts on the final count of a gift streak. A group has a maximum of
-50 units and the game places up to two groups per second. Excess or stale
-groups are skipped. Saved rules are in `StreamerGifts.json` beside
-`VERA.INI`. To share one, select its row and click **Copy**. Another player
-can **Paste** the text into their editor and check it before saving.
+**Test effect** makes a real change without a gift. Tests and live changes
+end replay recording for this match. Credits are capped at 5,000 per
+group. A shield protects nearby, unprotected friendly machines and
+buildings for 150 game frames under standard rules. It leaves infantry
+alone. Each strike has a 30-second cooldown and the shield has a 15-second
+cooldown. Storms cannot overlap. Gifts use no sidebar charges.
+
+Only the final streak total counts. Built-in packs cap groups at 12 infantry
+or 4 vehicles. Custom groups allow up to 50 units. Strikes and shields
+fire once per group. At most two groups run per second. Excess groups,
+orders over ten seconds old and effects still recharging can be skipped.
+Pausing clears the queue and ignores incoming gifts. **Stop** keeps
+detection active. **Disconnect** disables it until **Connect**. A dropped
+link automatically reconnects in standby and requires a new **Start**.
+Viewer names and chat text never appear in the guide or saved presets.
 
 ## Local JSON-RPC endpoint
 

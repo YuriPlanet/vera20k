@@ -67,6 +67,8 @@ pub(crate) struct AppState {
     /// Native Viewer Gifts controls are separate from the game surface.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) streamer_window: Option<crate::app::streamer_window::Dashboard>,
+    /// A paused local audience feed during exactly one skirmish reload.
+    pub(crate) audience_rematch: Option<crate::app::cheat_panel::streamer::Rematch>,
     /// The process's exit while it waits on the network.
     pub(crate) exit: crate::app::process_exit::ProcessExit,
     /// What the process does about a lost graphics device.

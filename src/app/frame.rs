@@ -798,6 +798,7 @@ impl App {
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
+            let fresh_skirmish = state.match_state.startup.offline_launch().is_some();
             let streamer_paused = state.match_state.paused()
                 || crate::app::state::focus_freeze_active(&state.platform, &state.match_state);
             let console_strip = crate::app::presentation::sidebar_build::command_bar::console_strip(
@@ -865,8 +866,19 @@ impl App {
                     .game_config()
                     .map(|cfg| cfg.paths.settings_dir()),
                 streamer_paused,
+                fresh_skirmish,
                 console_strip,
             );
+            if state.audience_rematch.is_some()
+                && !matches!(state.frontend.chrome.screen(), GameScreen::Loading)
+                && !sim_runtime.is_lent()
+                && !sim_runtime.has_pending_job_result()
+                && let Some(series) = state.audience_rematch.take()
+                && in_game
+                && fresh_skirmish
+            {
+                panel.resume_audience(series);
+            }
         }
         #[cfg(feature = "debug-tools")]
         if !fast_catch_up_pass {

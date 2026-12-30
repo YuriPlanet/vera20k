@@ -1,5 +1,6 @@
-//! Receive only TikFinity Desktop gift notifications. No remote address, credentials,
-//! commands or viewer data pass through this interface.
+//! Receive TikFinity Desktop gifts and the two team choices. Drop all other
+//! chat on the socket thread. Only an ephemeral, connection-local viewer key
+//! leaves the decoder, never an account identifier, name or raw message.
 use crate::util::time::Instant;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -37,12 +38,24 @@ impl Gift {
     }
 }
 
+#[derive(Debug)]
+pub(super) enum Event {
+    Gift(Gift, Option<u64>),
+    Team {
+        viewer: u64,
+        seat: u8,
+        received: Instant,
+    },
+}
+
 #[derive(Default)]
 pub(super) struct Inbox {
     pub connected: bool,
     pub closed: bool,
     pub paused: bool,
-    pub gifts: VecDeque<Gift>,
+    pub epoch: u64,
+    pub events: VecDeque<Event>,
+    pub audience: bool,
     pub dropped: u32,
 }
 
@@ -57,16 +70,68 @@ fn number(value: &Value) -> Option<u64> {
 #[derive(Default)]
 struct Decoder {
     recent: VecDeque<(bool, u64, Option<u64>)>,
+    viewers: std::hash::RandomState,
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 impl Decoder {
-    fn gift(&mut self, text: &str) -> Option<Gift> {
-        let event: Value = serde_json::from_str(text).ok()?;
-        if event["event"] != "gift" {
-            return None;
+    fn viewer(&self, data: &Value) -> Option<u64> {
+        use std::hash::BuildHasher;
+        let user = &data["user"];
+        for value in [
+            &data["userId"],
+            &user["userId"],
+            &user["id"],
+            &data["user_id"],
+        ] {
+            if let Some(id) = number(value).filter(|id| *id != 0) {
+                return Some(self.viewers.hash_one(id));
+            }
         }
+        [&data["uniqueId"], &user["uniqueId"], &user["unique_id"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .find(|name| super::valid_name(name))
+            .map(|name| self.viewers.hash_one(name.to_lowercase()))
+    }
+
+    fn event(&mut self, text: &str, audience: bool) -> Option<Event> {
+        let event: Value = serde_json::from_str(text).ok()?;
         let data = event.get("data")?;
+        match event["event"].as_str()? {
+            "chat" if audience => {
+                let seat = match data["comment"].as_str()?.trim() {
+                    "1" => 0,
+                    "2" => 1,
+                    _ => return None,
+                };
+                Some(Event::Team {
+                    seat,
+                    viewer: self.viewer(data)?,
+                    received: Instant::now(),
+                })
+            }
+            "gift" => {
+                let gift = self.gift_data(data)?;
+                Some(Event::Gift(
+                    gift,
+                    if audience { self.viewer(data) } else { None },
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn gift(&mut self, text: &str) -> Option<Gift> {
+        match self.event(text, false)? {
+            Event::Gift(gift, _) => Some(gift),
+            _ => None,
+        }
+    }
+
+    fn gift_data(&mut self, data: &Value) -> Option<Gift> {
         let details = &data["gift"];
         let kind = number(&data["giftType"])
             .or_else(|| number(&details["type"]))
@@ -131,7 +196,12 @@ pub(super) fn connect() -> Option<Feed> {
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn connect_loopback(port: u16) -> Option<Feed> {
-    let feed = Feed::default();
+    // Discovery only establishes the connection. Discard anything that
+    // arrives before the streamer explicitly starts interactions.
+    let feed = Arc::new(Mutex::new(Inbox {
+        paused: true,
+        ..Inbox::default()
+    }));
     let sink = Arc::downgrade(&feed);
     std::thread::Builder::new()
         .name("tikfinity".into())
@@ -177,14 +247,21 @@ fn listen(sink: &std::sync::Weak<Mutex<Inbox>>, port: u16) -> Result<(), ()> {
     while sink.strong_count() != 0 {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let Some(gift) = decoder.gift(text.as_str()) else {
+                let mailbox = sink.upgrade().ok_or(())?;
+                let (audience, epoch) = {
+                    let inbox = mailbox.lock().map_err(drop)?;
+                    if inbox.paused {
+                        continue;
+                    }
+                    (inbox.audience, inbox.epoch)
+                };
+                let Some(event) = decoder.event(text.as_str(), audience) else {
                     continue;
                 };
-                let mailbox = sink.upgrade().ok_or(())?;
                 let mut inbox = mailbox.lock().map_err(drop)?;
-                if !inbox.paused {
-                    if inbox.gifts.len() < INBOX_LIMIT {
-                        inbox.gifts.push_back(gift);
+                if !inbox.paused && epoch == inbox.epoch {
+                    if inbox.events.len() < INBOX_LIMIT {
+                        inbox.events.push_back(event);
                     } else {
                         inbox.dropped = inbox.dropped.saturating_add(1);
                     }

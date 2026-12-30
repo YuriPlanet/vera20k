@@ -60,11 +60,21 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
         ws.send(Message::Text(msg.to_string().into())).unwrap();
     };
     wait_for(|| feed.lock().unwrap().connected);
-    send(&mut ws, 1);
-    wait_for(|| feed.lock().unwrap().gifts.len() == 1);
+    send(&mut ws, 99);
+    ws.send(Message::Ping(vec![8].into())).unwrap();
+    assert!(matches!(ws.read().unwrap(), Message::Pong(_)));
     {
         let mut inbox = feed.lock().unwrap();
-        let received = inbox.gifts.pop_front().unwrap();
+        assert!(inbox.paused && inbox.events.is_empty());
+        inbox.paused = false;
+    }
+    send(&mut ws, 1);
+    wait_for(|| feed.lock().unwrap().events.len() == 1);
+    {
+        let mut inbox = feed.lock().unwrap();
+        let Event::Gift(received, None) = inbox.events.pop_front().unwrap() else {
+            panic!()
+        };
         assert!(received.matches("ROSE"));
         assert_eq!(received.repeats, 2);
         inbox.paused = true;
@@ -75,14 +85,54 @@ fn loopback_tikfinity_delivery_handles_pause_bursts_and_disconnect() {
     assert!(matches!(ws.read().unwrap(), Message::Pong(_)));
     {
         let mut inbox = feed.lock().unwrap();
-        assert!(inbox.gifts.is_empty());
+        assert!(inbox.events.is_empty());
         inbox.paused = false;
     }
     for n in 3..3 + INBOX_LIMIT + 2 {
         send(&mut ws, n);
     }
     wait_for(|| feed.lock().unwrap().dropped == 2);
-    assert_eq!(feed.lock().unwrap().gifts.len(), INBOX_LIMIT);
+    assert_eq!(feed.lock().unwrap().events.len(), INBOX_LIMIT);
     ws.close(None).unwrap();
     wait_for(|| feed.lock().unwrap().closed);
+}
+
+#[test]
+fn viewer_gifts_team_chat_is_opt_in_and_only_matches_the_same_sender() {
+    let mut decoder = Decoder::default();
+    let join = r#"{"event":"chat","data":{"userId":"9007199254740997","comment":" 2 "}}"#;
+    assert!(decoder.event(join, false).is_none());
+    let Some(Event::Team {
+        viewer, seat: 1, ..
+    }) = decoder.event(join, true)
+    else {
+        panic!()
+    };
+    let gift = r#"{"event":"gift","data":{"giftName":"Rose","user":{"id":9007199254740997}}}"#;
+    assert!(matches!(decoder.event(gift, true), Some(Event::Gift(_, Some(key))) if key == viewer));
+    assert!(matches!(
+        decoder.event(gift, false),
+        Some(Event::Gift(_, None))
+    ));
+    let other = gift.replace("0997", "0998");
+    assert!(
+        matches!(decoder.event(&other, true), Some(Event::Gift(_, Some(key))) if key != viewer)
+    );
+    for text in [
+        r#"{"event":"chat","data":{"comment":"2"}}"#,
+        r#"{"event":"chat","data":{"userId":0,"comment":"1"}}"#,
+        r#"{"event":"chat","data":{"uniqueId":"guest","comment":"1 now"}}"#,
+        r#"{"event":"chat","data":{"uniqueId":"guest","comment":"3"}}"#,
+    ] {
+        assert!(decoder.event(text, true).is_none());
+    }
+    let join = r#"{"event":"chat","data":{"uniqueId":"Guest","comment":"1"}}"#;
+    let Some(Event::Team {
+        viewer, seat: 0, ..
+    }) = decoder.event(join, true)
+    else {
+        panic!()
+    };
+    let gift = r#"{"event":"gift","data":{"giftName":"Rose","user":{"uniqueId":"guest"}}}"#;
+    assert!(matches!(decoder.event(gift, true), Some(Event::Gift(_, Some(key))) if key == viewer));
 }

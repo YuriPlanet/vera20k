@@ -197,7 +197,7 @@ impl Simulation {
         if object.category == ObjectCategory::Building {
             self.spawn_skirmish_buildings(owner, object, count, anchor, rules)
         } else {
-            self.spawn_skirmish_units(owner, object, count, anchor, rules)
+            self.spawn_skirmish_units(owner, object, count, anchor, rules, |_| {})
         }
     }
 
@@ -217,6 +217,16 @@ impl Simulation {
         {
             return Err("VERA:CheatUnit");
         }
+        Ok((object, self.skirmish_anchor(owner, at)?))
+    }
+
+    /// An explicit point must be playable. An implicit point follows the
+    /// house's base, falling back to a surviving unit before deployment.
+    pub(crate) fn skirmish_anchor(
+        &self,
+        owner: InternedId,
+        at: Option<(u16, u16)>,
+    ) -> Result<(u16, u16), &'static str> {
         let bounds = self.playfield_bounds().ok_or(if at.is_some() {
             "VERA:CheatPointAtMap"
         } else {
@@ -255,16 +265,17 @@ impl Simulation {
                 })
                 .ok_or("VERA:CheatNoBase")?,
         };
-        Ok((object, anchor))
+        Ok(anchor)
     }
 
-    fn spawn_skirmish_units(
+    pub(crate) fn spawn_skirmish_units(
         &mut self,
         owner: InternedId,
         object: &ObjectType,
         count: u16,
         (cx, cy): (u16, u16),
         rules: &RuleSet,
+        mut on_placed: impl FnMut(u64),
     ) -> Result<CheatEffect, &'static str> {
         let bounds = self.playfield_bounds().ok_or("VERA:CheatPointAtMap")?;
         let in_playfield = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
@@ -337,7 +348,7 @@ impl Simulation {
                 continue;
             }
             let type_id = self.interner.intern(&object.id);
-            if self
+            if let Some(id) = self
                 .spawn_resolved_object_at_height(
                     object,
                     type_id,
@@ -349,8 +360,9 @@ impl Simulation {
                     rules,
                     Some(rules.overlay_registry()),
                 )
-                .is_some_and(|id| self.entities().is_live_on_map(id))
+                .filter(|&id| self.entities().is_live_on_map(id))
             {
+                on_placed(id);
                 placed += 1;
                 if placed == count {
                     break;

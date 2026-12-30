@@ -551,6 +551,7 @@ pub struct PanelLayout {
 }
 
 pub struct CheatPanelState {
+    ending_audience: Option<streamer::Rematch>,
     data: CheatPanelData,
     view: view::CheatPanelView,
 }
@@ -619,6 +620,7 @@ impl CheatPanelState {
     pub fn new() -> Self {
         Self {
             data: CheatPanelData::new(),
+            ending_audience: None,
             view: view::CheatPanelView::new(),
         }
     }
@@ -661,6 +663,7 @@ impl CheatPanelState {
     }
 
     pub fn reset_for_new_match(&mut self) {
+        self.ending_audience = None;
         self.data.reset_for_new_match();
         self.view.clear_cache();
     }
@@ -1016,6 +1019,9 @@ impl CheatPanelData {
                     self.pressed = None;
                 }
             }
+            if self.snapshot.houses != snapshot.houses {
+                self.streamer.guide_dirty = true;
+            }
             self.snapshot = snapshot;
             if damage_changed && self.focused_field != Some(TextFieldId::DamageScale) {
                 self.damage_input = self.snapshot.flags.damage_scale.max(1).to_string();
@@ -1080,6 +1086,7 @@ impl CheatPanelData {
         self.catalog = catalog;
         self.super_catalog = super_catalog;
         self.catalog_generation = Some(generation);
+        self.streamer.guide_dirty = true;
         self.rebuild_filtered_spawn();
         self.rebuild_filtered_super();
         self.touch();

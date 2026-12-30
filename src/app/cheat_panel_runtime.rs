@@ -163,6 +163,15 @@ fn sync_sim_and_drain(
         && offline_play(screen, facts)
         && !spectator_map_view;
     if !stream_allowed {
+        if (facts.scenario_exiting || facts.frame_stopped)
+            && facts.session_mode == SessionMode::Skirmish
+            && settings.viewer_gifts()
+            && !facts.replay_playback
+            && !facts.live_network_active
+            && !facts.watching_active
+        {
+            panel.freeze_audience();
+        }
         panel.allow_streamer(false);
     }
     if !panel_admitted && cheat_rpc.is_running() {
@@ -220,6 +229,10 @@ fn sync_sim_and_drain(
     let trainer_ready = sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.trainer_available());
+    if stream_allowed && !trainer_ready {
+        // A defeat can retire the local house before the exit banner.
+        panel.freeze_audience();
+    }
     let show_cheats = panel_admitted && trainer_ready;
     let show_panel = (panel_admitted || stream_allowed) && trainer_ready;
     panel.set_admitted(show_panel);
@@ -331,14 +344,24 @@ pub fn service(
     cheat_rpc: &mut CheatRpcOwner,
     settings_dir: Option<&std::path::Path>,
     game_paused: bool,
+    fresh_skirmish: bool,
     console_strip: Option<[i32; 4]>,
 ) {
-    if panel.admitted() && !sim_runtime.is_lent() && !sim_runtime.has_pending_job_result() {
-        let paused = game_paused
-            || sim_runtime
-                .runtime()
-                .is_none_or(|rt| rt.simulation.session().scenario_paused());
-        panel.poll_streamer(paused);
+    if panel.gifts_enabled()
+        && !sim_runtime.is_lent()
+        && !sim_runtime.has_pending_job_result()
+        && let Some(rt) = sim_runtime.runtime()
+    {
+        let session = rt.simulation.session();
+        let paused = game_paused || session.scenario_paused();
+        panel.poll_streamer(
+            paused,
+            session.tick(),
+            rt.resources.rules.general.lightning_deferment,
+        );
+        if !paused {
+            panel.audience_waves(session.tick());
+        }
     }
     if !sync_sim_and_drain(
         screen,
@@ -385,6 +408,18 @@ pub fn service(
             },
             |n| sim.session().waypoint_is_valid(n as i32),
         );
+        panel.set_audience_match(fresh_skirmish, |rival| {
+            let (Some(local), Some(other)) =
+                (sim.session().current_house(), sim.interner().get(rival))
+            else {
+                return false;
+            };
+            let allied = |a, b| sim.house_alliances().is_allied(sim.interner(), a, b);
+            sim.session().is_offline_skirmish()
+                && local != other
+                && !allied(local, other)
+                && !allied(other, local)
+        });
     }
 
     if let Some(copied) =
@@ -535,6 +570,7 @@ pub fn service(
         window_size,
         scale,
     });
+    panel.refresh_gift_guide();
 }
 
 fn resolve_superweapon_label(sw: &SuperWeaponType, strings: &Strings) -> String {
@@ -979,7 +1015,9 @@ fn apply_flags(ctx: &mut CheatApplyContext<'_>, mutate: impl FnOnce(&mut CheatFl
 fn stream_spawn(
     ctx: &mut CheatApplyContext<'_>,
     spawn: &crate::app::cheat_panel::streamer::Spawn,
-) -> Result<CheatEffect, &'static str> {
+) -> Result<u16, &'static str> {
+    use crate::app::cheat_panel::streamer::Effect;
+    use crate::sim::cheats::ViewerReward;
     if ctx.session_mode != SessionMode::Skirmish || ctx.spectator_map_view {
         return Err("VERA:CheatUnavailable");
     }
@@ -1003,27 +1041,26 @@ fn stream_spawn(
         }
     };
     let recipient = spawn.target_house.as_deref();
-    crate::sim::skirmish_cheats::skirmish_spawn_type(
-        &rt.resources.rules,
-        &spawn.unit,
-        spawn.count,
-    )?;
-    rt.simulation.can_trainer_spawn_units(
-        &spawn.unit,
-        spawn.count,
-        at,
-        recipient,
-        &rt.resources.rules,
-    )?;
-    // Like the trainer's At Base action, a successful request can target
-    // another house. It ends replay recording without changing live orders.
+    let reward = match spawn.effect {
+        Effect::Units => ViewerReward::Reinforcements {
+            unit: &spawn.unit,
+            count: spawn.count,
+            rival: spawn.rival.as_deref(),
+        },
+        Effect::Credits => ViewerReward::Credits(spawn.count),
+        Effect::IronCurtain => ViewerReward::IronCurtain,
+        Effect::Storm => ViewerReward::Storm,
+        Effect::Nuke => ViewerReward::Nuke,
+    };
+    rt.simulation
+        .can_apply_viewer_reward(reward, recipient, at, &rt.resources.rules)?;
     close_unmodified_recording(ctx);
     let rt = ctx
         .sim_runtime
         .write_sim(SimWrite::Debug)
         .ok_or("VERA:CheatUnavailable")?;
     rt.simulation
-        .trainer_spawn_units(&spawn.unit, spawn.count, at, recipient, &rt.resources.rules)
+        .apply_viewer_reward(reward, recipient, at, &rt.resources.rules)
 }
 
 fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
@@ -1039,10 +1076,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
     }
     match action {
         CheatPanelAction::StreamSpawn(spawn) => {
-            let result = match stream_spawn(ctx, &spawn) {
-                Ok(CheatEffect::Spawned { placed, .. }) => Ok(placed),
-                other => Err(format_spawn_result(other)),
-            };
+            let result = stream_spawn(ctx, &spawn).map_err(tr);
             ctx.panel.report_gift(&spawn, result);
         }
         CheatPanelAction::ToggleFlag {
@@ -2050,6 +2084,8 @@ mod tests {
             world::Simulation,
         };
         let mut sim = Simulation::new();
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
         let owner = sim.intern("Allies");
         let ai = sim.intern("Computer1");
         sim.register_house(HouseState::new(owner, 0, None, true, 500, 10));
@@ -2126,6 +2162,9 @@ mod tests {
         );
         let valid = Spawn {
             gift: "Rose".into(),
+            effect: crate::app::cheat_panel::streamer::Effect::Units,
+            rival: None,
+            wave: false,
             test: false,
             player: 1,
             unit: "MTNK".into(),

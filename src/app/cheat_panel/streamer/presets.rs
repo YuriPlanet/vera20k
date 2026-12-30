@@ -1,6 +1,6 @@
 //! Only preset definitions are persistent. Player zero is local, the remaining
 //! numbers select opponents in match order. House names never leave the match.
-use super::{MAX_UNITS, valid_name};
+use super::{Effect, valid_name};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -13,6 +13,8 @@ const MAX_FILE: u64 = 64 * 1024;
 #[serde(deny_unknown_fields)]
 pub(in crate::app::cheat_panel) struct Preset {
     pub gift: String,
+    #[serde(default, skip_serializing_if = "Effect::is_units")]
+    pub effect: Effect,
     pub unit: String,
     pub count: u16,
     pub player: usize,
@@ -27,9 +29,7 @@ impl Preset {
                 .gift
                 .strip_prefix('#')
                 .is_none_or(|n| n.parse::<u64>().is_ok_and(|v| v > 0 && v.to_string() == n))
-            && valid_name(&self.unit)
-            && self.unit.trim() == self.unit
-            && (1..=MAX_UNITS).contains(&self.count)
+            && self.valid_reward()
             && self.player < 256
             && self
                 .waypoint
@@ -63,6 +63,7 @@ pub(super) fn starter_set() -> Vec<Preset> {
     .map(|(gift, unit, count, player)| Preset {
         gift: gift.to_owned(),
         unit: unit.to_owned(),
+        effect: Effect::Units,
         count,
         player,
         // Waypoint numbers are map-specific and are not player indices.

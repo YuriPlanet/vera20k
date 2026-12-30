@@ -1,8 +1,12 @@
-//! Offline skirmish gift presets. The background reader can only supply gifts.
-//! Only saved rules can turn them into a bounded, validated trainer request.
+//! Offline skirmish interactions. Only selected presets and team choices
+//! can turn feed events into bounded, validated trainer requests.
+mod audience;
+pub use audience::Rematch;
 mod dashboard;
 mod feed;
 mod layout;
+mod modes;
+pub use modes::{Effect, Mode, Page};
 mod presets;
 
 use super::{
@@ -13,7 +17,6 @@ use crate::app::os_clipboard::OsClipboard;
 use crate::i18n::{tr, tr_fill};
 use crate::util::time::{Duration, Instant};
 pub(super) use layout::{Layout, Target};
-pub(super) use presets::MAX_PRESETS;
 use presets::Preset;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -39,6 +42,9 @@ pub struct Spawn {
     pub gift: String,
     pub player: usize,
     pub test: bool,
+    pub rival: Option<String>,
+    pub wave: bool,
+    pub effect: Effect,
     pub unit: String,
     pub count: u16,
     pub target_house: Option<String>,
@@ -47,8 +53,13 @@ pub struct Spawn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
-    Presets,
-    Activity,
+    Tab(Page),
+    Mode(Mode),
+    Guide,
+    Preview,
+    CopyGuide,
+    Start,
+    Stop,
     Connect,
     Disconnect,
     Pause,
@@ -63,6 +74,7 @@ pub enum Button {
     Player(i8),
     Location(i8),
     Unit(i8),
+    Effect(i8),
     Test,
     Save,
 }
@@ -86,6 +98,7 @@ impl Field {
 
 #[derive(Default)]
 pub(super) struct Edit {
+    pub effect: Effect,
     pub gift: String,
     pub unit: String,
     pub count: String,
@@ -99,11 +112,35 @@ impl Edit {
     fn from_preset(p: &Preset) -> Self {
         Self {
             gift: p.gift.clone(),
+            effect: p.effect,
             unit: p.unit.clone(),
             count: p.count.to_string(),
             player: p.player,
             waypoint: p.waypoint,
             exact_unit: true,
+        }
+    }
+
+    pub fn visible(&self, field: Field) -> bool {
+        match field {
+            Field::Gift => true,
+            Field::Unit => self.effect == Effect::Units,
+            Field::Count => matches!(self.effect, Effect::Units | Effect::Credits),
+        }
+    }
+
+    fn cycle_effect(&mut self, delta: i8) {
+        use Effect::*;
+        let choices = [Units, Credits, IronCurtain, Nuke, Storm];
+        let index = choices.iter().position(|&value| value == self.effect);
+        if let Some(&value) = cycle(&choices, index, delta) {
+            self.effect = value;
+            if value == Credits {
+                self.count = "250".into();
+                self.waypoint = None;
+            } else {
+                self.count = "1".into();
+            }
         }
     }
 
@@ -171,10 +208,24 @@ fn cycle<T>(items: &[T], selected: Option<usize>, delta: i8) -> Option<&T> {
 #[derive(Default)]
 pub(super) struct Streamer {
     pub available: bool,
-    pub activity_open: bool,
+    pub mode: Mode,
+    pack: Vec<Preset>,
+    pub page: Page,
+    pub live: bool,
+    pub game_paused: bool,
+    pub guide: modes::Guide,
+    pub guide_dirty: bool,
+    opponent_ready: bool,
+    duel: bool,
+    pub audience: audience::Audience,
+    cooldowns: Vec<(Effect, Instant)>,
+    pub offline: bool,
+    retry_at: Option<Instant>,
     pub activity: VecDeque<Notice>,
     pub dashboard: dashboard::Input,
-    pub announcement: Option<Announcement>,
+    pub announcements: Vec<Announcement>,
+    tick: u64,
+    storm_delay: u64,
     pub message: String,
     initialized: bool,
     path: Option<PathBuf>,
@@ -203,6 +254,8 @@ pub(super) struct Announcement {
     pub result: String,
     pub color: Option<[u8; 3]>,
     expires: Instant,
+    strike: Option<Effect>,
+    through_tick: u64,
 }
 
 pub(super) struct Notice {
@@ -278,16 +331,27 @@ impl Streamer {
         houses: &[SpawnHouseEntry],
     ) -> Result<Preset, &'static str> {
         let e = &self.edit;
-        let unit = e.unit_match(catalog).ok_or("VERA:CheatUnit")?;
-        let count = e
-            .count
-            .parse::<u16>()
-            .ok()
-            .filter(|n| (1..=MAX_UNITS).contains(n))
-            .ok_or("VERA:StreamBadCount")?;
+        let count = e.count.parse::<u16>().unwrap_or(0);
+        let (unit, count) = match e.effect {
+            Effect::Units => {
+                let unit = e.unit_match(catalog).ok_or("VERA:CheatUnit")?;
+                if !(1..=MAX_UNITS).contains(&count) {
+                    return Err("VERA:StreamBadCount");
+                }
+                (unit.id.clone(), count)
+            }
+            Effect::Credits => {
+                if !(1..=5000).contains(&count) {
+                    return Err("VERA:StreamBadCredits");
+                }
+                (String::new(), count)
+            }
+            _ => (String::new(), 1),
+        };
         let preset = Preset {
+            effect: e.effect,
             gift: e.gift.trim().to_owned(),
-            unit: unit.id.clone(),
+            unit,
             count,
             player: e.player,
             waypoint: e.waypoint,
@@ -314,10 +378,26 @@ impl Streamer {
             gift: p.gift.clone(),
             player: p.player,
             test: false,
+            rival: None,
+            wave: false,
+            effect: p.effect,
             target_house,
             unit: p.unit.clone(),
             waypoint: p.waypoint,
-            count: p.count.saturating_mul(repeats).min(MAX_UNITS),
+            count: match p.effect {
+                Effect::Units => {
+                    let limit = if self.mode == Mode::Custom {
+                        MAX_UNITS
+                    } else if matches!(p.unit.as_str(), "HTNK" | "APOC" | "ZEP") {
+                        4
+                    } else {
+                        12
+                    };
+                    p.count.saturating_mul(repeats).min(limit)
+                }
+                Effect::Credits => p.count.saturating_mul(repeats).min(5000),
+                _ => 1,
+            },
         })
     }
 
@@ -348,10 +428,16 @@ impl Streamer {
         let path = self.path.as_ref().ok_or("VERA:StreamWriteError")?;
         presets::save(path, &rows).map_err(|_| "VERA:StreamWriteError")?;
         self.rows = rows;
+        self.select_mode(Mode::Custom);
         self.select(Some(i.min(self.rows.len().saturating_sub(1))));
         Ok(())
     }
 
+    pub fn queued(&self) -> usize {
+        self.pending.len()
+    }
+
+    #[cfg(test)]
     pub fn queued_units(&self) -> u32 {
         self.pending
             .iter()
@@ -360,9 +446,9 @@ impl Streamer {
     }
 
     pub fn set_paused(&mut self, paused: bool) {
-        if self.connected {
+        if self.live && self.connected {
             self.paused = paused;
-            self.flush(paused);
+            self.flush(paused || self.game_paused);
         }
     }
 
@@ -372,15 +458,44 @@ impl Streamer {
         if let Some(feed) = &self.feed {
             let mut inbox = feed.lock().unwrap_or_else(|e| e.into_inner());
             inbox.paused = paused;
-            inbox.gifts.clear();
+            inbox.epoch = inbox.epoch.wrapping_add(1);
+            inbox.audience = self.mode == Mode::Audience;
+            inbox.events.clear();
         }
     }
 
+    fn stop(&mut self) {
+        self.live = false;
+        self.paused = false;
+        self.audience = audience::Audience::default();
+        self.announcements.clear();
+        self.guide.preview_until = None;
+        self.flush(true);
+    }
+
     fn disconnect(&mut self) {
+        self.stop();
         self.feed = None;
         self.connected = false;
-        self.paused = false;
-        self.flush(false);
+    }
+
+    fn detect(&mut self, now: Instant) {
+        if !self.available
+            || !self.initialized
+            || self.offline
+            || self.running()
+            || self.retry_at.is_some_and(|due| now < due)
+        {
+            return;
+        }
+        self.retry_at = Some(now + Duration::from_secs(3));
+        self.feed = feed::connect();
+    }
+
+    fn cooling(&self, effect: Effect, now: Instant) -> bool {
+        self.cooldowns
+            .iter()
+            .any(|&(e, until)| e == effect && until > now)
     }
 
     fn notice(&mut self, gift: String, result: String, success: bool) {
@@ -394,17 +509,21 @@ impl Streamer {
     }
 
     fn poll(&mut self, now: Instant, game_paused: bool) -> (bool, Option<Spawn>) {
+        self.detect(now);
         let Some(feed) = &self.feed else {
             return (false, None);
         };
-        let muted = game_paused || self.paused;
-        let (connected, closed, gifts, dropped) = {
+        let muted = !self.live || game_paused || self.paused;
+        let (connected, closed, events, dropped) = {
             let mut inbox = feed.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.paused = muted;
+            if inbox.paused != muted {
+                inbox.epoch = inbox.epoch.wrapping_add(1);
+                inbox.paused = muted;
+            }
             (
                 inbox.connected,
                 inbox.closed,
-                std::mem::take(&mut inbox.gifts),
+                std::mem::take(&mut inbox.events),
                 std::mem::take(&mut inbox.dropped),
             )
         };
@@ -412,22 +531,28 @@ impl Streamer {
         if closed {
             // Never deliver old orders after the link is gone. Count both
             // matched gifts in the inbox and groups waiting for the next slot.
-            let unseen = gifts
+            let unseen = events
                 .iter()
-                .filter(|gift| self.rows.iter().any(|p| gift.matches(&p.gift)))
+                .filter(|event| matches!(event, feed::Event::Gift(gift, _) if self.active_rows().iter().any(|p| gift.matches(&p.gift))))
                 .count();
             self.dropped = self
                 .dropped
                 .saturating_add((self.pending.len() + unseen) as u32);
-            self.message = tr(if connected || self.connected {
-                "VERA:StreamLost"
-            } else {
-                "VERA:StreamFailed"
-            });
-            self.disconnect();
+            if self.connected || connected {
+                self.message = tr("VERA:StreamLost");
+            }
+            if self.live {
+                self.stop();
+            }
+            self.feed = None;
+            self.connected = false;
+            self.retry_at = Some(now + Duration::from_secs(3));
             return (true, None);
         }
-        let mut changed = self.connected != connected || dropped > 0 || !gifts.is_empty();
+        let mut changed = self.connected != connected || dropped > 0 || !events.is_empty();
+        if connected && !self.connected && self.message == tr("VERA:StreamLost") {
+            self.message.clear();
+        }
         self.connected = connected;
         if muted {
             changed |= !self.pending.is_empty();
@@ -444,11 +569,30 @@ impl Streamer {
             self.dropped = self.dropped.saturating_add(1);
             changed = true;
         }
-        for gift in gifts {
+        for event in events {
+            let (gift, viewer) = match event {
+                feed::Event::Team {
+                    viewer,
+                    seat,
+                    received,
+                } => {
+                    if now.saturating_duration_since(received) <= MAX_DELAY
+                        && let Some(join) = self.join(viewer, seat)
+                    {
+                        if self.pending.len() < LIMIT / 2 {
+                            self.pending.push_back((received, join));
+                        } else {
+                            self.dropped = self.dropped.saturating_add(1);
+                        }
+                    }
+                    continue;
+                }
+                feed::Event::Gift(gift, viewer) => (gift, viewer),
+            };
             self.last_gift = Some(gift.label());
             // An explicit ID wins over a name if both refer to the same gift.
             let Some(rule) = self
-                .rows
+                .active_rows()
                 .iter()
                 .filter(|r| gift.matches(&r.gift))
                 .max_by_key(|r| r.gift.starts_with('#'))
@@ -460,15 +604,24 @@ impl Streamer {
             {
                 self.dropped = self.dropped.saturating_add(1);
             } else if let Some(mut order) = self.order(rule, gift.repeats) {
+                if self.mode == Mode::Audience {
+                    self.team_order(&mut order, viewer);
+                }
                 order.gift = gift.label();
                 self.pending.push_back((gift.received, order));
             } else {
                 self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false);
             }
         }
-        if self.next_spawn.is_none_or(|deadline| now >= deadline)
+        while self.next_spawn.is_none_or(|deadline| now >= deadline)
             && let Some((_, order)) = self.pending.pop_front()
         {
+            if self.cooling(order.effect, now) {
+                self.notice(order.gift, tr("VERA:StreamRecharging"), false);
+                self.dropped = self.dropped.saturating_add(1);
+                changed = true;
+                continue;
+            }
             self.next_spawn = Some(now + GAP);
             return (true, Some(order));
         }
@@ -482,21 +635,59 @@ impl CheatPanelData {
         if !stream.available || !stream.initialized {
             return None;
         }
+        if stream.live && stream.page == Page::Editor && !matches!(button, Button::Tab(_)) {
+            return None;
+        }
         let confirm = std::mem::take(&mut stream.confirm_delete);
         stream.message.clear();
         match button {
-            Button::Presets | Button::Activity => {
-                stream.activity_open = button == Button::Activity;
-            }
-            Button::Connect if !stream.running() => {
-                stream.feed = feed::connect();
-                stream.last_gift = None;
-                stream.dropped = 0;
-                if !stream.running() {
-                    stream.message = tr("VERA:StreamFailed");
+            Button::Tab(page) => {
+                if page == Page::Editor && stream.live {
+                    stream.message = tr("VERA:StreamStopFirst");
+                } else {
+                    stream.page = page;
                 }
             }
-            Button::Disconnect => stream.disconnect(),
+            Button::Mode(mode) => {
+                if stream.live {
+                    stream.message = tr("VERA:StreamStopFirst");
+                } else {
+                    stream.select_mode(mode);
+                }
+            }
+            Button::Guide => {
+                stream.guide.hidden = !stream.guide.hidden;
+                stream.guide.preview_until = None;
+            }
+            Button::CopyGuide if !stream.guide.lines.is_empty() => stream.clipboard = Some(button),
+            Button::Preview if !stream.live && !stream.guide.lines.is_empty() => {
+                stream.guide.index = 0;
+                stream.guide.next = None;
+                stream.guide.preview_until = Some(Instant::now() + Duration::from_secs(10));
+            }
+            Button::Start if stream.page == Page::Play && stream.connected && !stream.live => {
+                if let Some(warning) = stream.blocked_reason() {
+                    stream.message = warning;
+                } else {
+                    stream.flush(false);
+                    stream.live = true;
+                    stream.guide.preview_until = None;
+                    stream.guide.next = None;
+                    stream.guide.index = 0;
+                    stream.last_gift = None;
+                    stream.dropped = 0;
+                }
+            }
+            Button::Stop => stream.stop(),
+            Button::Connect => {
+                stream.offline = false;
+                stream.retry_at = None;
+                stream.detect(Instant::now());
+            }
+            Button::Disconnect => {
+                stream.offline = true;
+                stream.disconnect();
+            }
             Button::Pause | Button::Resume if stream.connected => {
                 stream.set_paused(button == Button::Pause);
             }
@@ -533,6 +724,7 @@ impl CheatPanelData {
                     Err(key) => stream.message = tr(key),
                 },
             },
+            Button::Effect(d) => stream.edit.cycle_effect(d),
             Button::Unit(d) => stream.edit.cycle_unit(&self.catalog, d),
             Button::Player(d) => {
                 let choices: Vec<_> = (0..=stream.players.len())
@@ -580,11 +772,10 @@ impl CheatPanelState {
         self.data.admitted && self.data.streamer.available
     }
 
-    /// While the dashboard is closed, live spawns still validate against
-    /// the simulation. No need to rebuild the editor's house list every frame.
+    /// The active guide still needs the current houses after the window closes.
     pub fn needs_gift_editor(&self) -> bool {
-        let input = &self.data.streamer.dashboard;
-        self.gifts_enabled() && (input.request_open || input.open)
+        let s = &self.data.streamer;
+        self.gifts_enabled() && (s.dashboard.request_open || s.dashboard.open || s.live)
     }
 
     pub fn report_gift(&mut self, spawn: &Spawn, result: Result<u16, String>) {
@@ -600,10 +791,23 @@ impl CheatPanelState {
         } else {
             spawn.gift.clone()
         };
-        let player = Streamer::seat_label(spawn.player);
+        if spawn.wave {
+            // Ambient waves never displace a viewer's announcement.
+            return;
+        }
+        let player = if spawn.rival.is_some() {
+            tr_fill("VERA:StreamTeam", &[("n", &(spawn.player + 1))])
+        } else {
+            Streamer::seat_label(spawn.player)
+        };
+        let result_text = |n: u16| match spawn.effect {
+            Effect::Units => format!("+{n} {unit}"),
+            Effect::Credits => format!("+{n} {}", spawn.effect.label()),
+            _ => spawn.effect.label(),
+        };
         let success = matches!(result, Ok(n) if n > 0);
         let detail = match &result {
-            Ok(n) if *n == spawn.count => format!("{player}   +{n} {unit}"),
+            Ok(n) if *n == spawn.count => format!("{player}   {}", result_text(*n)),
             Ok(n) => format!("{player}   {n}/{} {unit}", spawn.count),
             Err(message) => message.clone(),
         };
@@ -611,14 +815,42 @@ impl CheatPanelState {
             && let Ok(n) = result.as_ref()
             && *n > 0
         {
-            let recipient = if spawn.player == 0 {
+            let recipient = if spawn.player == 0 && spawn.rival.is_none() {
                 tr("VERA:StreamHost")
             } else {
                 player
             };
-            stream.announcement = Some(Announcement {
+            if matches!(
+                spawn.effect,
+                Effect::Nuke | Effect::Storm | Effect::IronCurtain
+            ) {
+                let seconds = if spawn.effect == Effect::IronCurtain {
+                    15
+                } else {
+                    30
+                };
+                stream
+                    .cooldowns
+                    .push((spawn.effect, Instant::now() + Duration::from_secs(seconds)));
+                stream.guide_dirty = true;
+            }
+            // A nuke descends for about 200 game frames. The storm has
+            // its own rules-driven warning. Keep both labels visible
+            // through impact even on slower speeds or during other gifts.
+            let hold = match spawn.effect {
+                Effect::Nuke => 260,
+                Effect::Storm => stream.storm_delay.saturating_add(60),
+                _ => 0,
+            };
+            let strike = (hold != 0).then_some(spawn.effect);
+            stream
+                .announcements
+                .retain(|notice| notice.strike != strike);
+            stream.announcements.push(Announcement {
+                strike,
+                through_tick: stream.tick.saturating_add(hold),
                 gift: gift.clone(),
-                result: format!("{recipient}   +{n} {unit}"),
+                result: format!("{recipient}   {}", result_text(*n)),
                 color: stream
                     .player(spawn.player, &self.data.snapshot.houses)
                     .map(|h| h.color_rgb),
@@ -662,10 +894,22 @@ impl CheatPanelState {
                 }
             };
             stream.select(Some(0));
+            stream.select_mode(if stream.path.as_deref().is_some_and(Path::is_file) {
+                Mode::Custom
+            } else {
+                Mode::Reinforcements
+            });
             self.data.touch();
             return;
         }
         match stream.clipboard.take() {
+            Some(Button::CopyGuide) => {
+                stream.message = tr(if clipboard.copy_text(&stream.guide_text()) {
+                    "VERA:StreamGuideCopied"
+                } else {
+                    "VERA:StreamCopyError"
+                });
+            }
             Some(Button::Copy) => {
                 let copied = stream
                     .selected
@@ -696,16 +940,32 @@ impl CheatPanelState {
         self.data.touch();
     }
 
-    pub fn poll_streamer(&mut self, game_paused: bool) {
+    pub fn refresh_gift_guide(&mut self) {
+        self.data.update_guide();
+    }
+
+    pub fn poll_streamer(&mut self, game_paused: bool, tick: u64, storm_delay: i32) {
+        if !self.gifts_enabled() {
+            return;
+        }
         let now = Instant::now();
-        if self
-            .data
-            .streamer
-            .announcement
-            .as_ref()
-            .is_some_and(|notice| now >= notice.expires)
-        {
-            self.data.streamer.announcement = None;
+        let stream = &mut self.data.streamer;
+        stream.tick = tick;
+        stream.storm_delay = storm_delay.max(0) as u64;
+        let before = stream.cooldowns.len();
+        stream.cooldowns.retain(|&(_, until)| until > now);
+        stream.guide_dirty |= before != stream.cooldowns.len();
+        self.data.update_guide();
+        let stream = &mut self.data.streamer;
+        let was_paused = std::mem::replace(&mut stream.game_paused, game_paused);
+        let visible = stream.guide_visible();
+        if stream.guide.tick(now, visible) || game_paused != was_paused {
+            self.data.touch();
+        }
+        let notices = &mut self.data.streamer.announcements;
+        let before = notices.len();
+        notices.retain(|notice| now < notice.expires || tick < notice.through_tick);
+        if notices.len() != before {
             self.data.touch();
         }
         let (changed, order) = self.data.streamer.poll(now, game_paused);

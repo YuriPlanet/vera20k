@@ -1,6 +1,6 @@
 //! Inputs belonging exclusively to the streamer's window. They have no
 //! battlefield coordinates, command bindings or cheat-console hit targets.
-use super::{CheatPanelState, Field, Layout, Target};
+use super::{CheatPanelState, Field, Layout, Page, Target};
 use winit::keyboard::{Key, NamedKey};
 
 #[derive(Default)]
@@ -43,7 +43,7 @@ impl CheatPanelState {
 
     pub fn toggle_gifts_paused(&mut self) {
         let stream = &mut self.data.streamer;
-        if stream.connected {
+        if stream.live && stream.connected {
             stream.set_paused(!stream.paused);
             self.data.touch();
         }
@@ -77,7 +77,7 @@ impl CheatPanelState {
 
     pub fn dashboard_scroll(&mut self, delta: f32) {
         let stream = &mut self.data.streamer;
-        if !stream.activity_open && delta != 0. {
+        if stream.page == Page::Editor && delta != 0. {
             stream.scroll(if delta > 0. { -1 } else { 1 });
             stream.dashboard.pressed = None;
             self.data.touch();
@@ -99,8 +99,12 @@ impl CheatPanelState {
                     return true;
                 }
             }
-            Key::Named(NamedKey::Tab) if !stream.activity_open => {
-                input.field = Some(input.field.map_or(Field::Gift, Field::next));
+            Key::Named(NamedKey::Tab) if stream.page == Page::Editor => {
+                let mut next = input.field.map_or(Field::Gift, Field::next);
+                while !stream.edit.visible(next) {
+                    next = next.next();
+                }
+                input.field = Some(next);
             }
             Key::Named(NamedKey::Enter) => input.field = None,
             Key::Named(NamedKey::Backspace) => {
@@ -124,9 +128,17 @@ impl CheatPanelState {
         let Some(field) = stream.dashboard.field else {
             return;
         };
+        if stream.page != Page::Editor || !stream.edit.visible(field) {
+            return;
+        }
+        let digits: usize = if stream.edit.effect == super::Effect::Credits {
+            4
+        } else {
+            2
+        };
         let value = stream.edit.field(field);
         let count = field == Field::Count;
-        let room = (if count { 2usize } else { 64 }).saturating_sub(value.chars().count());
+        let room = (if count { digits } else { 64 }).saturating_sub(value.chars().count());
         value.extend(
             text.chars()
                 .filter(|ch| !ch.is_control() && (!count || ch.is_ascii_digit()))

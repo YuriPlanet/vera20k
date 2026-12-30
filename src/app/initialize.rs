@@ -1598,6 +1598,7 @@ impl App {
                     startup_popup: Default::default(),
                     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                     streamer_window: None,
+                    audience_rematch: None,
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),

@@ -28,41 +28,63 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
 
 ## TikFinity im Scharmützel
 
-Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
-Im Offline-Scharmützel auf dem PC öffnet sich ein eigenes Fenster.
-**Strg+Alt+V** holt es zurück. Wählen Sie in OBS die Fensteraufnahme für
-**VERA20K**. Prüfen Sie die Vorschau mit geöffnetem Geschenkfenster.
-Wer den Bildschirm oder alle Fenster der Anwendung aufnimmt, kann die
-Einstellungen zeigen. Im Spiel erscheint bei erfolgreichen Live-Geschenken
-eine kurze Meldung. Nur gespeicherte Geschenkvorlagen senden Einheiten.
-Chat, Likes und neue Follower lösen nichts aus. Geschenke können keine
-Superwaffen starten.
-Die Cheatcodes können ausgeschaltet bleiben. Der Schraubenschlüssel
-öffnet das separate Cheatmenü, wenn die Codes aktiviert sind.
-**Aktivität** zeigt die letzten zehn Einsätze und Fehlversuche.
-Sie können die Vorlagen auch ohne Livestream testen.
-**Testen** und Einsätze durch Geschenke platzieren echte Einheiten und
-beenden die Replay-Aufnahme für das laufende Spiel.
+1. Starten Sie [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi)
+   auf dem Spielcomputer und prüfen Sie dort die Verbindung zu TikTok LIVE.
+2. Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
+   Starten Sie ein Offline-Gefecht. Die Cheatcodes dürfen ausgeschaltet
+   bleiben. Für das **Zuschauerduell** ist ein neues Gefecht gegen genau
+   einen KI-Gegner nötig.
+3. Wählen Sie im separaten Fenster unter **Spielen** einen Modus.
+   Das Spiel erkennt TikFinity automatisch am lokalen Port 21213.
+   **Vorschau** zeigt die Anleitung kostenlos. **Für Chat kopieren**
+   kopiert die aktuellen Regeln mit Zielen und Wegpunkten.
+4. Klicken Sie auf **Interaktionen starten**. Frühere Geschenke zählen
+   nicht. **Anleitung im Spiel** blendet die Regeln im Wechsel ein.
+   Erfolgreiche Aktionen erscheinen kurz im Spiel. Unter **Aktivität**
+   sehen Sie die letzten zehn Versuche einschließlich Tests und Fehlern.
 
-1. Wählen Sie **Rose** für fünf GIs an Ihrer Basis oder **+ Neu** für ein
-   anderes Geschenk. Geben Sie den Namen oder die Nummer mit vorangestelltem
-   `#` ein. Wenn beide passen, hat die Nummer Vorrang.
-2. Suchen Sie eine Einheit nach Name oder ID. Prüfen Sie den Treffer über
-   dem Feld. Wählen Sie die Anzahl (1 bis 50), den Spieler und als Ziel
-   seine Basis oder einen Wegpunkt auf der Karte.
-3. Mit **Testen** probieren Sie die Eingaben aus. **Vorlage speichern**
-   aktiviert die Regel. Prüfen Sie auf jeder Karte Spielerfarben und Ziele.
-4. Starten Sie [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi)
-   auf demselben Computer und verbinden Sie es mit Ihrem Stream. Klicken Sie
-   im Geschenkfenster auf **Verbinden**. Die Verbindung bleibt beim Schließen aktiv.
-   **Übernehmen** trägt das zuletzt empfangene Geschenk ins Feld ein.
-5. **Pause** leert die Warteschlange und ignoriert Geschenke bis **Weiter**.
-   Mit **Strg+Alt+P** pausieren Sie Geschenke oder setzen sie fort.
-   **Trennen** und das Ende der Partie trennen
-   die Verbindung. Verbinden Sie sich für jede Partie neu.
+Wählen Sie in OBS die Fensteraufnahme für **VERA20K**. Prüfen Sie die
+Vorschau mit geöffnetem Geschenkfenster. Wer den Bildschirm oder alle
+Fenster der Anwendung aufnimmt, kann die Einstellungen zeigen.
+Schließen beendet die Interaktionen nicht. **Strg+Alt+V** öffnet das
+Fenster wieder. **Strg+Alt+P** pausiert die Interaktionen oder setzt sie fort.
 
-Bei einer Serie zählt die abschließende Gesamtzahl. Das Spiel platziert
-höchstens zwei Gruppen pro Sekunde mit jeweils bis zu 50 Einheiten. Zu
-alte oder überzählige Gruppen entfallen. Vorlagen liegen neben `VERA.INI`
-in `StreamerGifts.json`. Teilen Sie eine ausgewählte Vorlage mit **Kopieren**
-als Text. Andere können sie mit **Einfügen** vor dem Speichern prüfen.
+| Geschenk | Verstärkung für den Streamer | Zuschauerduell für das eigene Team | Totales Chaos |
+| --- | --- | --- | --- |
+| Rose | 2 GIs | 2 GIs | 250 Credits für den Streamer |
+| TikTok | 3 Rekruten | 3 Rekruten | 1 Rhino-Panzer für KI 1 |
+| Finger Heart | 1 Rhino-Panzer | 1 Rhino-Panzer | Eiserner Vorhang an der eigenen Basis |
+| Galaxy | — | — | Atomschlag gegen KI 1 |
+| Lion | 2 Kirows | 2 Apokalypse-Panzer | Gewittersturm an der eigenen Basis |
+
+Im **Zuschauerduell** steht Team 1 für den Streamer und Team 2 für den
+Gegner. Schreiben Sie `1` oder `2` in den TikTok-Chat. Die erste Wahl
+bringt einen GI. Ein Wechsel gilt für künftige Geschenke. Wer noch kein
+Team hat, kommt beim Schenken ins kleinere Team. Bei Gleichstand wechselt
+die Zuweisung. Beide Seiten erhalten gleiche Wellen. Nur diese Einheiten
+und die Zuschauerverstärkungen greifen automatisch an. Auf getrennten Inseln landen Bodentruppen nach Möglichkeit auf der gegnerischen Insel. Nach Sieg oder
+Niederlage beginnt auf derselben Karte die nächste Runde mit denselben
+Teams und dem bisherigen Punktestand. **Stopp** vor dem Rundenende
+oder Verlassen des Spiels beendet die Serie.
+
+**Eigene Regeln** verwendet `StreamerGifts.json` neben `VERA.INI`.
+Stoppen Sie die Interaktionen und wählen Sie **Anpassen**. Wählen Sie
+eine Zeile oder **+ Neu**, geben Sie den Namen oder die Nummer mit `#`
+ein und wählen Sie oben den Effekt. Die Nummer hat Vorrang. Wählen Sie
+Spieler und gegebenenfalls Basis oder Wegpunkt. **Vorlage speichern**
+aktiviert die eigenen Regeln. Mit **Kopieren** und **Einfügen** können
+Sie Vorlagen als Text teilen und vor dem Speichern prüfen.
+
+**Effekt testen** verändert die Partie ohne Geschenk. Test- und Live-Effekte
+beenden die Replay-Aufnahme. Der Eiserne Vorhang schützt nahe eigene
+Fahrzeuge und Gebäude unter Standardregeln 150 Spielframes lang. Er
+verschont Infanterie. Die Aufladezeit beträgt 15 Sekunden für den Schutz
+und 30 Sekunden pro Angriff. Gewitter können sich nicht überlagern.
+
+Bei Serien zählt nur die Endsumme. Vorgegebene Gruppen enthalten höchstens
+12 Infanteristen oder 4 Fahrzeuge, eigene Gruppen bis zu 50 Einheiten.
+Pro Gruppe gibt es höchstens 5.000 Credits, einen Angriff oder einen Schutz.
+Es gelten zwei Gruppen pro Sekunde. Überzählige, über zehn Sekunden alte
+oder noch aufladende Aufträge entfallen. Pause leert die Warteschlange.
+Bei Verbindungsabbruch müssen Sie nach der automatischen Neuverbindung
+erneut starten. **Trennen** schaltet die Suche bis **Verbinden** ab.

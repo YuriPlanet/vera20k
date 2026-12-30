@@ -1,6 +1,6 @@
 //! The native dashboard uses the same geometry for painting and hit testing.
 use super::super::PanelRect;
-use super::{Button, Field, ROWS, Streamer};
+use super::{Button, Field, Mode, Page, ROWS, Streamer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::cheat_panel) enum Target {
@@ -48,10 +48,24 @@ impl Layout {
 
     pub fn button(&self, b: Button) -> PanelRect {
         match b {
-            Button::Presets => self.rect(0., -34., 207., 26.),
-            Button::Activity => self.rect(213., -34., 207., 26.),
-            Button::Connect => self.rect(224., 0., 196., 29.),
-            Button::Disconnect => self.rect(309., 0., 111., 29.),
+            Button::Tab(page) => {
+                let i = match page {
+                    Page::Play => 0.,
+                    Page::Editor => 1.,
+                    Page::Activity => 2.,
+                };
+                self.rect(i * 142., -34., 136., 26.)
+            }
+            Button::Mode(mode) => {
+                let i = Mode::ALL.iter().position(|&m| m == mode).unwrap();
+                self.rect(213. * (i % 2) as f32, 60. + 59. * (i / 2) as f32, 207., 53.)
+            }
+            Button::Guide => self.rect(0., 180., 212., 25.),
+            Button::CopyGuide => self.rect(278., 180., 142., 25.),
+            Button::Preview => self.rect(0., 342., 132., 32.),
+            Button::Start => self.rect(139., 342., 281., 32.),
+            Button::Stop => self.rect(309., 0., 111., 29.),
+            Button::Connect | Button::Disconnect => self.rect(309., 0., 111., 29.),
             Button::Pause | Button::Resume => self.rect(224., 0., 80., 29.),
             Button::UseLast => self.rect(331., 33., 89., 21.),
             Button::Row(i) => self.row(i),
@@ -60,6 +74,7 @@ impl Layout {
             Button::Copy => self.rect(107., 179., 101., 25.),
             Button::Paste => self.rect(213., 179., 101., 25.),
             Button::Delete => self.rect(319., 179., 101., 25.),
+            Button::Effect(d) => self.rect(if d < 0 { 0. } else { 391. }, 0., 29., 29.),
             Button::Unit(d) => self.rect(if d < 0 { 165. } else { 326. }, 230., 25., 26.),
             Button::Player(d) => self.rect(if d < 0 { 0. } else { 197. }, 284., 25., 28.),
             Button::Location(d) => self.rect(if d < 0 { 230. } else { 395. }, 284., 25., 28.),
@@ -69,16 +84,45 @@ impl Layout {
     }
 
     pub fn hit(&self, stream: &Streamer, x: f32, y: f32) -> Option<Target> {
-        for b in [Button::Presets, Button::Activity] {
-            if self.button(b).contains(x, y) {
-                return Some(Target::Button(b));
+        let hit = |b: Button| self.button(b).contains(x, y).then_some(Target::Button(b));
+        for page in [Page::Play, Page::Editor, Page::Activity] {
+            if let Some(t) = hit(Button::Tab(page)) {
+                return Some(t);
             }
         }
-        if stream.activity_open && y >= self.y + 55. * self.scale {
-            return None;
+        for b in [
+            Button::Connect,
+            Button::Disconnect,
+            Button::Pause,
+            Button::Resume,
+            Button::Stop,
+            Button::UseLast,
+        ] {
+            if stream.visible(b)
+                && let Some(t) = hit(b)
+            {
+                return Some(t);
+            }
+        }
+        match stream.page {
+            Page::Play => {
+                return Mode::ALL
+                    .into_iter()
+                    .map(Button::Mode)
+                    .chain([
+                        Button::Guide,
+                        Button::CopyGuide,
+                        Button::Preview,
+                        Button::Start,
+                    ])
+                    .filter(|&b| stream.visible(b))
+                    .find_map(hit);
+            }
+            Page::Activity => return None,
+            Page::Editor => {}
         }
         for field in [Field::Gift, Field::Unit, Field::Count] {
-            if self.field(field).contains(x, y) {
+            if stream.edit.visible(field) && self.field(field).contains(x, y) {
                 return Some(Target::Field(field));
             }
         }
@@ -88,16 +132,15 @@ impl Layout {
                 return Some(Target::Button(Button::Row(i)));
             }
         }
-        let mut buttons = [
-            Button::Connect,
-            Button::Pause,
-            Button::UseLast,
+        let buttons = [
             Button::Scroll(-1),
             Button::Scroll(1),
             Button::New,
             Button::Copy,
             Button::Paste,
             Button::Delete,
+            Button::Effect(-1),
+            Button::Effect(1),
             Button::Unit(-1),
             Button::Unit(1),
             Button::Player(-1),
@@ -107,12 +150,6 @@ impl Layout {
             Button::Test,
             Button::Save,
         ];
-        if stream.running() {
-            buttons[0] = Button::Disconnect;
-        }
-        if stream.paused {
-            buttons[1] = Button::Resume;
-        }
         buttons
             .into_iter()
             .find(|&b| self.button(b).contains(x, y) && stream.visible(b))
@@ -123,8 +160,16 @@ impl Layout {
 impl Streamer {
     pub fn visible(&self, button: Button) -> bool {
         match button {
-            Button::Pause | Button::Resume => self.connected,
-            Button::UseLast => !self.activity_open && self.last_gift.is_some(),
+            Button::Unit(_) => self.edit.effect == super::Effect::Units,
+            Button::Location(_) => self.edit.effect != super::Effect::Credits,
+            Button::Connect => self.page != Page::Editor && !self.connected,
+            Button::Disconnect => self.page != Page::Editor && self.connected && !self.live,
+            Button::Stop => self.live,
+            Button::Pause => self.live && !self.paused,
+            Button::Resume => self.live && self.paused,
+            Button::UseLast => self.page == Page::Editor && self.last_gift.is_some(),
+            Button::Preview => !self.live,
+            Button::Start => !self.live && self.connected && self.blocked_reason().is_none(),
             Button::Scroll(_) => self.rows.len() > ROWS,
             _ => true,
         }

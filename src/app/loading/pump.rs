@@ -1296,6 +1296,9 @@ fn campaign_personal_rules(
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     crate::util::crash::breadcrumb("loading/begin", 0);
+    // A new launch supersedes an interrupted rematch. Only the outcome
+    // path can attach a continuation, after this specific request starts.
+    state.audience_rematch = None;
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
