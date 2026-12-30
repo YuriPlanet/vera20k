@@ -1345,6 +1345,8 @@ impl Simulation {
             && pass != Some(NetworkQueuePass::SkipDispatch)
             && !self.dropship_phase_active()
         {
+            // VERA's Computer Takeover (docs/en/computer-takeover.md).
+            self.play_on_for_silent_players(rules, effects);
             frame.spawned_entities |= self.run_ext_module_orders(rules, effects);
             if has_world_follow_ups(&self.substrate.anims, &self.substrate.discovery_follow_ups) {
                 self.apply_world_follow_ups(rules, effects);

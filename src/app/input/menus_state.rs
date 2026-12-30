@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::app::input::pause_menu::{InGameOptionsPage, InternetPauseControls};
 use crate::ui::main_menu_dialogs::options::Category;
 use crate::ui::pause_menu::InGameMenuState;
-use crate::ui::shell::abort::AbortSecondary;
+use crate::ui::shell::abort::{AbortSecondary, LeftTo};
 use crate::ui::shell::controller::DialogController;
 use crate::ui::shell::paging::RowPage;
 use crate::ui::shell::pause_menu::PauseMenuTemplate;
@@ -43,9 +43,9 @@ pub struct MatchMenusState {
     /// Secondary abort-dialog option resolved when the dialog last opened;
     /// retained for that dialog's lifetime.
     abort_secondary: AbortSecondary,
-    /// VERA: Leave leaves the match only for now, as the abort dialog says;
-    /// resolved and retained like its secondary option.
-    abort_for_now: bool,
+    /// VERA: who plays the base when Leave leaves the match only for now, as
+    /// the abort dialog says; resolved and retained like its secondary option.
+    abort_for_now: Option<LeftTo>,
     sound_dialog: Option<SoundState>,
     /// Active page for VERA's paged diplomacy rows.
     diplomacy_page: RowPage,
@@ -71,7 +71,7 @@ impl Default for MatchMenusState {
             options_page: None,
             options_page_category: None,
             abort_secondary: AbortSecondary::default(),
-            abort_for_now: false,
+            abort_for_now: None,
             sound_dialog: None,
             diplomacy_page: RowPage::default(),
             base_pick: None,
@@ -197,11 +197,11 @@ impl MatchMenusState {
         self.abort_secondary = secondary;
     }
 
-    pub fn abort_for_now(&self) -> bool {
+    pub fn abort_for_now(&self) -> Option<LeftTo> {
         self.abort_for_now
     }
 
-    pub fn set_abort_for_now(&mut self, for_now: bool) {
+    pub fn set_abort_for_now(&mut self, for_now: Option<LeftTo>) {
         self.abort_for_now = for_now;
     }
 

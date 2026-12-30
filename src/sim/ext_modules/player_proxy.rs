@@ -43,12 +43,14 @@ pub enum Domain { Production, Placement, Forces, Abilities }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Subject { domain: Domain, actor: Option<u64> }
 
+/// What the game sends by itself to keep a network match together, such as
+/// that its player is here (`sim::stand_in`).
 pub(super) fn network_bookkeeping(entry:&CommandEnvelope)->bool {
     match &entry.payload {
         Command::SynchronizedRecord { record } | Command::PlanningRecord { record } =>
             matches!(record.opcode(), crate::sim::command_queue::FRAMEINFO_EVENT_OPCODE
                 | crate::sim::command::FRAME_SYNC_OPCODE | crate::sim::command::TIMING_OPCODE
-                | crate::sim::command::PROCESS_TIME_OPCODE),
+                | crate::sim::command::PROCESS_TIME_OPCODE | crate::sim::command::VERA_PRESENCE_OPCODE),
         _=>false,
     }
 }
@@ -99,8 +101,6 @@ fn record_hold(record: &CommandRecord) -> ManualHold<'static> {
         || c::PaidSuperRecord::decode(record).is_some() { return ManualHold::Domain(Domain::Abilities); }
     if let Some(order) = c::AresTrenchRedirectRecord::decode(record)
         && let c::MegaMissionTarget::Object { id } = order.source { return actor(id); }
-    // The game says by itself that its player is here (`sim::stand_in`).
-    if record.opcode() == c::VERA_PRESENCE_OPCODE { return ManualHold::Nothing; }
     // Planning mode's own events: connect (one or a batch), commit and delete.
     if matches!(record.opcode(), 0x2A..=0x2C | c::planning_batch::OPCODE) { return ManualHold::Domain(Domain::Forces); }
     ManualHold::Everything

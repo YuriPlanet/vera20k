@@ -916,29 +916,30 @@ fn who_can_leave_for_now() {
     let rules = rules();
     let (mut sim, [ann, bob, cat]) = online(&rules, 1);
     assert!(sim.local_player_may_come_back() && !sim.local_player_let_go());
-
-    // Those who are away may come back too.
-    for gone in [ann, cat] {
-        let leaves = leaving_for_now(&sim);
-        frame(&mut sim, &rules, &[(gone, leaves)]);
-    }
-    assert!(sim.local_player_may_come_back());
     let leaves = leaving_for_now(&sim);
     frame(&mut sim, &rules, &[(bob, leaves)]);
     assert!(sim.local_player_let_go());
     // A game that is back, but still catches up, can be closed again.
     assert!(sim.local_player_may_come_back());
 
-    // Nobody else is left to play with.
-    for (gone, source) in [(ann, 0), (cat, 2)] {
-        assert!(sim.local_player_may_come_back());
-        frame(
-            &mut sim,
-            &rules,
-            &[(gone, Command::RemovePlayer { source })],
-        );
-    }
+    // One who watches after a defeat is still there; one who left is not.
+    frame(&mut sim, &rules, &[(ann, Command::Destruct)]);
+    let gone = Command::RemovePlayer { source: 2 };
+    frame(&mut sim, &rules, &[(cat, gone)]);
+    play_on(&mut sim, &rules, 3, &[ann]);
+    assert!(sim.houses[&ann].is_defeated() && sim.local_player_may_come_back());
+    let gone = Command::RemovePlayer { source: 0 };
+    frame(&mut sim, &rules, &[(ann, gone)]);
     assert!(!sim.local_player_may_come_back());
+
+    // The last one there ends the match, though the others are only away.
+    let (mut sim, _) = online(&rules, 1);
+    for (away, last) in [(ann, false), (cat, true)] {
+        assert!(sim.local_player_may_come_back());
+        let leaves = leaving_for_now(&sim);
+        frame(&mut sim, &rules, &[(away, leaves)]);
+        assert_eq!(sim.local_player_may_come_back(), !last);
+    }
 
     // Beaten, or without the option.
     let (mut sim, _) = online(&rules, 1);
@@ -1010,25 +1011,23 @@ fn a_team_that_stays_away_goes_together() {
     assert!(!sim.houses[&cat].is_to_die() && !sim.houses[&cat].is_defeated());
 }
 
-/// Whoever was beaten and watches still notices that a player is gone, and
-/// the computer never plays for them.
+/// The computer plays on for everyone at once if it must, and for someone who
+/// plays against computers alone. Whoever was beaten and watches has no base
+/// for it.
 #[test]
-fn a_watching_player_keeps_the_match_going() {
+fn the_computer_plays_on_when_nobody_is_there() {
     let rules = rules();
     let (mut sim, [ann, bob, cat]) = online(&rules, 1);
     frame(&mut sim, &rules, &[(bob, Command::Destruct)]);
     assert_eq!(play_on(&mut sim, &rules, 6, &[ann, bob, cat]), []);
     assert!(sim.houses[&bob].is_defeated());
-    assert_eq!(sim.signing_house(), Some(bob));
-    let mut changes = play_on(&mut sim, &rules, 40, &[bob]);
-    changes.sort_by_key(|(house, _)| sim.houses.index_of(*house));
+    assert_eq!(play_on(&mut sim, &rules, 26, &[]), []);
     assert_eq!(
-        changes,
+        play_on(&mut sim, &rules, 60, &[]),
         [ann, cat].map(|house| (house, PlayedBy::ComputerUntilBack))
     );
-    // One who watches can go quiet, or leave, without a base to look after.
     assert_eq!(
-        play_on(&mut sim, &rules, 40, &[cat]),
+        play_on(&mut sim, &rules, 60, &[cat]),
         [(cat, PlayedBy::Player)]
     );
     assert!(sim.houses[&bob].stand_in().is_none());
@@ -1038,13 +1037,17 @@ fn a_watching_player_keeps_the_match_going() {
 #[test]
 fn a_shared_base_waits_for_nobody_while_one_of_them_plays() {
     let rules = rules();
-    let (mut sim, [ann, bob, cat]) = game(&rules, ScenarioGameMode::Lan, 1);
-    sim.session
-        .install_shared_house_sources_for_test(vec![0, 0, 1, 2], Some(2));
-    let every_frame = std::num::NonZeroU8::new(1).unwrap();
-    sim.session
-        .install_network_command_timing(0, every_frame, 0..4);
-    sim.session.configure_sequenced_clock(10);
+    let shared = |seat: usize, source: i8| {
+        let (mut sim, houses) = game(&rules, ScenarioGameMode::Lan, seat);
+        sim.session
+            .install_shared_house_sources_for_test(vec![0, 0, 1, 2], Some(source));
+        let every_frame = std::num::NonZeroU8::new(1).unwrap();
+        sim.session
+            .install_network_command_timing(0, every_frame, 0..4);
+        sim.session.configure_sequenced_clock(10);
+        (sim, houses)
+    };
+    let (mut sim, [ann, bob, cat]) = shared(1, 2);
     let from = |source: i8, order: Command| {
         let Command::Presence { here, reached } = order else {
             panic!("a sign");
@@ -1088,6 +1091,12 @@ fn a_shared_base_waits_for_nobody_while_one_of_them_plays() {
     for house in [bob, cat] {
         assert!(sim.houses[&house].is_human());
     }
+
+    // On the machine of one of the two: whoever leaves can come back, and has
+    // nothing to wait for.
+    let (sim, _) = shared(0, 0);
+    assert!(sim.local_house_has_teammate());
+    assert!(sim.local_player_may_come_back() && sim.local_player_let_go());
 }
 
 /// What a player ordered before they dropped out reaches the match with their
@@ -1205,9 +1214,9 @@ fn players_come_and_go_alike_in_every_game() {
         [
             (155, (cat, away)),
             (300, (cat, back)),
-            (390, (ann, away)),
+            (361, (ann, away)),
             (690, (ann, back)),
-            (750, (cat, away)),
+            (721, (cat, away)),
         ]
     );
 }

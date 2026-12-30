@@ -45,14 +45,16 @@ are back, with or without a teammate, and lines tell everyone what happens:
 - **Quitting.** Quitting or closing the game hands the base over at once. In a match
   started from the launcher, the player can still return with **Reconnect to Match**, and
   the box that asks whether to quit says so. The way back closes when the match ends or
-  the player joins another room or Quick Match. A match started from the game's own lobby
-  has no such way back, so there quitting is leaving for good.
+  the player joins another room or Quick Match. The last person there ends the match by
+  quitting. A match started from the game's own lobby has no such way back, so there
+  quitting is leaving for good.
 - **Staying away.** After ten minutes the player is out of the match, as in every online
   game. The computer keeps the base if somebody on their team still plays. Otherwise the
   base is destroyed.
 
 Players who share a base play on for each other, so the computer takes over only when none
-of them is there. The half minute is counted at the speed the match started with.
+of them is there. Any of them can leave and return in the same ways. The half minute is
+counted at the speed the match started with.
 
 ## Hand over your own base
 

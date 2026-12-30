@@ -20,7 +20,9 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::rules::ruleset::RuleSet;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::pause_menu::{AbortConfirmAction, ModalOutcome, resolve_abort_action};
-use crate::ui::shell::abort::{self, AbortButton, AbortLayout, AbortSecondary, abort_layout};
+use crate::ui::shell::abort::{
+    self, AbortButton, AbortLayout, AbortSecondary, LeftTo, abort_layout,
+};
 use crate::ui::shell::page::PageEvent;
 
 fn secondary_for(
@@ -66,7 +68,12 @@ pub fn on_open(
     for_now: bool,
 ) {
     menus.set_abort_secondary(secondary_for(mode, campaign_installed, sim));
-    menus.set_abort_for_now(for_now);
+    let shared = sim.is_some_and(crate::sim::world::Simulation::local_house_has_teammate);
+    menus.set_abort_for_now(for_now.then_some(if shared {
+        LeftTo::Others
+    } else {
+        LeftTo::Computer
+    }));
 }
 
 /// Abort dialog descriptor: no title, Resume Mission as the lower right button.
@@ -93,6 +100,7 @@ pub fn current_abort_layout(
     settings: &RetailOptionsProfile,
 ) -> Option<AbortLayout> {
     let secondary = menus.abort_secondary();
+    let for_now = menus.abort_for_now().is_some();
     super::dialog_page::layout(
         platform,
         renderer,
@@ -102,7 +110,7 @@ pub fn current_abort_layout(
         menus,
         rules,
         settings,
-        |w, h, shell, size| abort_layout(w, h, shell, size, secondary),
+        |w, h, shell, size| abort_layout(w, h, shell, size, secondary, for_now),
     )
 }
 

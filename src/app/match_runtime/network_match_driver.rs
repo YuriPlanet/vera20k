@@ -441,6 +441,18 @@ pub(crate) fn post_hand_over(
     owner: crate::sim::intern::InternedId,
     now: PlayedBy,
 ) {
+    let Some(sim) = match_state
+        .sim_runtime
+        .runtime()
+        .map(|runtime| &runtime.simulation)
+    else {
+        return;
+    };
+    log::info!(
+        "House {:?} changes hands at frame {}: {now:?}",
+        sim.houses().index_of(owner),
+        sim.session().binary_frame()
+    );
     if match_state
         .live_network
         .as_ref()
@@ -448,10 +460,7 @@ pub(crate) fn post_hand_over(
     {
         return;
     }
-    let own = match_state
-        .sim_runtime
-        .runtime()
-        .is_some_and(|runtime| runtime.simulation.session().current_house() == Some(owner));
+    let own = sim.session().current_house() == Some(owner);
     let text = match (own, now) {
         (true, PlayedBy::Player) => crate::i18n::tr("VERA:YouPlayYourBase"),
         (true, PlayedBy::Computer | PlayedBy::ComputerUntilBack) => {
