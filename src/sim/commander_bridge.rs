@@ -462,6 +462,90 @@ pub fn refinery_field_near(
     .map(|(_, value)| value)
 }
 
+/// The same per-type delay the locomotor uses when choosing a landing.
+pub fn warp_frames(unit: &ObjectType, rules: &RuleSet, cells: i32) -> u32 {
+    crate::sim::movement::teleport_movement::ChronoDelay::for_object(unit, rules)
+        .ticks(cells.saturating_mul(256))
+}
+
+/// A fixed aim is worth dodging only while the unit is inside its blast.
+pub fn aimed_blast(sim: &Simulation, rules: &RuleSet, unit: u64, at: (u16, u16)) -> i32 {
+    use crate::sim::projectile::ProjectileTarget;
+    sim.projectiles().iter().filter_map(|(&id, shell)| {
+        if shell.target() != ProjectileTarget::Entity(unit) || shell.tracks_target()
+            || shell.guidance().is_some() || sim.projectiles().is_detonating(id)
+            || !sim.in_logic_vector(id) {
+            return None;
+        }
+        let payload = shell.payload();
+        let kind = sim.interner().projectile_type(payload.projectile_type()?, rules)?;
+        if kind.inviso || payload.area_damage() <= 0 { return None; }
+        let wh = sim.interner().warhead_type(payload.warhead, rules)?;
+        let hit = shell.launch_target();
+        let dx = i64::from(hit.x)/256 - i64::from(at.0);
+        let dy = i64::from(hit.y)/256 - i64::from(at.1);
+        let radius = (wh.cell_spread_f64.ceil() as i32).clamp(0, 16) + 1;
+        (dx*dx+dy*dy <= i64::from(radius).pow(2)).then_some(radius)
+    }).max().unwrap_or(0)
+}
+
+/// Query the actual link and attached charge before issuing an attack.
+pub fn can_link(sim: &Simulation, rules: &RuleSet, controller: u64, victim: u64) -> bool {
+    crate::sim::capture_manager::can_capture(
+        sim.entities(), sim.interner(), sim.session().binary_frame(), controller, victim, rules,
+    )
+}
+
+pub fn has_charge(sim: &Simulation, target: u64) -> bool {
+    sim.bombs.record(target).is_some()
+}
+
+/// Keep the same role check in the plan and in the live factory chooser.
+pub fn lab_infantry(rules: &RuleSet, unit: &ObjectType) -> bool {
+    unit.category == crate::rules::object_type::ObjectCategory::Infantry
+        && (unit.requires_stolen_allied_tech
+            || unit.requires_stolen_soviet_tech
+            || unit.requires_stolen_third_tech
+            || (rules.ares_form() && unit.techno_combat().prerequisites().required_stolen_techs() != 0))
+}
+
+/// A pair of teleporting raiders per unlocked type. The normal build check
+/// still owns prerequisites, national restrictions and any tighter limit.
+pub fn raider_room(
+    rules: &RuleSet,
+    house: &crate::sim::house_state::HouseState,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    production: &ProductionState,
+    unit: &ObjectType,
+) -> bool {
+    if !lab_infantry(rules, unit) || unit.locomotor != crate::rules::locomotor_type::LocomotorKind::Teleport {
+        return true;
+    }
+    let Some(id) = interner.get(&unit.id) else { return false };
+    let held = house.tracking().owned_count(unit.category.into(), id);
+    let pending = production.count_total(house.name(), crate::sim::production::category_for_object(unit), id);
+    if held >= 2 || pending >= 2 {
+        return false;
+    }
+    // Count expected copies before ordering. Ares may disable cloning or
+    // substitute a different product, so only count matching sources.
+    let ext = unit.ares_production();
+    let same = !rules.ares_form() || (ext.cloneable() && ext.cloned_as().is_none_or(|t|
+        t.category == unit.category && t.id.eq_ignore_ascii_case(&unit.id)));
+    let vats = house.base_projection().buildings().iter().filter(|&&id| {
+        let Some(source) = entities.get(id).and_then(|e| interner.object_type(e.type_ref(), rules))
+            else { return false };
+        if rules.ares_form() && !ext.cloned_at().is_empty() {
+            ext.cloned_at().iter().any(|name| name.eq_ignore_ascii_case(&source.id))
+        } else {
+            source.cloning
+        }
+    });
+    let batch = 1 + if same { vats.take(2).count() as i32 } else { 0 };
+    held + (pending + 1) * batch <= 2
+}
+
 /// Ownership includes units aboard transports. A pending order can
 /// precede the first tracked unit, including in a parallel factory.
 pub fn owns_or_ordered(
@@ -1377,6 +1461,10 @@ pub mod fixtures {
         house
             .ai_production_mut()
             .set_for_test(mode, building_choice, naval_allowed);
+    }
+
+    pub fn steal_lab(house: &mut HouseState, lab: &ObjectType) {
+        house.steal_tech(lab.ai_base_planning_side);
     }
 
     /// Stops the house choosing naval buildings.

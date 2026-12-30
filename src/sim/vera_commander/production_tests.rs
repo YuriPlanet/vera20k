@@ -1324,6 +1324,121 @@ fn specialists_require_real_targets_and_a_usable_primary() {
 }
 
 #[test]
+fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
+    use crate::sim::commander_bridge::{fixtures::steal_lab, raider_room};
+    let (rules, mut sim, owner) = arena_with(
+        18000,
+        "[InfantryTypes]\n1=RAIDER\n2=AGENT\n3=ORDINARY\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [AGENT]\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\nStrength=125\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\n\
+         [ORDINARY]\nStrength=125\nPrimary=Rifle\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [BuildingTypes]\n3=CLONE\n4=LAB\n[CLONE]\nCloning=yes\nStrength=500\n[LAB]\nAIBasePlanningSide=0\nStrength=600\n",
+    );
+    sim.spawn_object("GAPILE", "Russians", 10, 12, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let room = |s: &Simulation, name: &str| {
+        raider_room(
+            &rules,
+            &s.houses()[&owner],
+            s.entities(),
+            s.interner(),
+            s.production(),
+            rules.object(name).unwrap(),
+        )
+    };
+    let id = index(&rules, ObjectCategory::Infantry, "RAIDER");
+    let list = |s: &Simulation, land_reach| {
+        let view = View::read(s, &rules, &profiles, owner, false, false).unwrap();
+        let factories = Factories::of(&view, &profiles, &rules, s);
+        let situation = Situation {
+            land_reach,
+            stranded_army: 1,
+            enemy: enemy(s, &profiles, "E1", 12),
+            ..Default::default()
+        };
+        plan(
+            s,
+            &rules,
+            &view,
+            &profiles,
+            &factories,
+            &situation,
+            &BrainTuning {
+                next_gen: true,
+                ..Default::default()
+            },
+        )
+        .0
+        .infantry
+    };
+    assert!(!list(&sim, true).contains(&id));
+    steal_lab(
+        sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+        rules.object("LAB").unwrap(),
+    );
+    assert_eq!(list(&sim, true).first(), Some(&id));
+    let mut island = sim.clone();
+    island.spawn_object("GOOD", "Russians", 15, 14, 0, &rules).unwrap();
+    assert_eq!(list(&island, false).first(), Some(&id));
+    let mut cloned = sim.clone();
+    cloned
+        .spawn_object("CLONE", "Russians", 18, 18, 0, &rules)
+        .unwrap();
+    assert!(room(&cloned, "RAIDER"));
+    cloned
+        .spawn_object("RAIDER", "Russians", 10, 17, 0, &rules)
+        .unwrap();
+    assert!(!room(&cloned, "RAIDER"));
+    for x in [13, 15] {
+        assert!(room(&sim, "RAIDER"));
+        for (y, name) in [(13, "RAIDER"), (15, "ORDINARY"), (17, "AGENT")] {
+            sim.spawn_object(name, "Russians", x, y, 0, &rules).unwrap();
+        }
+    }
+    assert!(!room(&sim, "RAIDER"));
+    assert!(!list(&sim, true).contains(&id));
+    assert!(room(&sim, "ORDINARY") && room(&sim, "AGENT"));
+}
+
+#[test]
+fn spy_bonuses_need_the_same_usable_weapon_and_a_trainable_vehicle() {
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else {
+        return;
+    };
+    let rules = &retail.rules;
+    for name in ["MGTK", "SREF"] {
+        let mut ty = rules.object(name).unwrap().clone();
+        let p = Profile::of(&ty, rules);
+        assert_eq!(trained_vehicle(100, &ty, &p), 200, "{name}");
+        ty.trainable = false;
+        assert_eq!(trained_vehicle(100, &ty, &p), 100);
+    }
+    let mut unit = rules.object("CCOMAND").unwrap().clone();
+    let aa = rules
+        .type_array_ids(ObjectCategory::Building)
+        .iter()
+        .filter_map(|id| rules.object(id)?.primary())
+        .find(|&name| {
+            rules.weapon(name).is_some_and(|w| {
+                w.damage > 0
+                    && w.projectile
+                        .as_deref()
+                        .and_then(|name| rules.projectile(name))
+                        .is_some_and(|p| p.aa && !p.ag)
+            })
+        })
+        .unwrap();
+    unit.weapon_list[0] = Some(aa.to_owned());
+    unit.weapon_list[1] = rules.object("CIVAN").unwrap().primary().map(str::to_owned);
+    let gun = super::super::model::raid_weapon(&unit, rules).unwrap();
+    assert!(rules.weapon_warhead(gun).unwrap().ivan_bomb);
+    unit.land_targeting = 1;
+    assert!(super::super::model::raid_weapon(&unit, rules).is_none());
+}
+
+#[test]
 fn specialist_uses_ares_enemy_and_relative_damage_rules() {
     let qualifies = |settings: &str, ares: bool| {
         let (mut rules, mut sim, owner) = {
