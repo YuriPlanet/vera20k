@@ -761,6 +761,22 @@ fn object_read(
         }
         _ => {}
     }
+    // `Relation` is a viewpoint property of the owner this viewer sees;
+    // a disguise reports the disguise's house rather than the real owner.
+    if name == "Relation" {
+        let owner = match seen {
+            Sight::AsItself => entity.owner(),
+            Sight::Disguised { house, .. } => view
+                .sim()
+                .houses()
+                .order()
+                .get(house)
+                .copied()
+                .unwrap_or_else(|| entity.owner()),
+            Sight::Unseen => return Ok((0, Status::Gone)),
+        };
+        return Ok(view.reader().relation(owner, at));
+    }
     if SIM_OBJECT.contains(&name) || !own && !SEEN_OBJECT.contains(&name) {
         return Ok(HIDDEN);
     }
@@ -858,6 +874,27 @@ pub fn find(
     decode_ref(query.viewpoint)?;
     let mut query = query.clone();
     query.viewpoint = view.me().index.map_or(0, house_ref);
+    // Every object the gate lists is currently seen, so a `Visible = 1`
+    // clause is true and `Visible = 0` is false; direct object `Visible`
+    // reads remain refused for foreign objects. This keeps the standard
+    // Find(seen_by + Visible=1 + Relation=Enemy) idiom working.
+    if query.scope == SCOPE_OBJECTS
+        && let Some(visible_prop) = property_id("Visible")
+    {
+        let mut kept = Vec::with_capacity(query.clauses.len());
+        for clause in query.clauses.drain(..) {
+            if matches!(clause.subject, ClauseSubject::Property(prop) if prop == visible_prop) && clause.op == Op::Eq {
+                if clause.value == 0 {
+                    return Ok((FindPage::default(), Status::Ok));
+                }
+                if clause.value == 1 {
+                    continue;
+                }
+            }
+            kept.push(clause);
+        }
+        query.clauses = kept;
+    }
     if query.scope == SCOPE_OBJECTS
         && let Some(answer) = seen_filters(view, &mut query)?
     {

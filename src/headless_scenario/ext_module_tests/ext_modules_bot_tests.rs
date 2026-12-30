@@ -1908,10 +1908,6 @@ fn a_bot_seat_attacks_its_own_and_its_allys_units() {
     }
 }
 
-/// Default path of the rebuilt SkyLyn Bot WASM in this workspace; override
-/// with `VERA20K_SKYLYN_BOT_WASM`.
-const REAL_BOT_DEFAULT: &str = r"E:\Projects\_workspaces\20261229-ap022-full-migration\work\skylyn-vera20k\adapters\vera20k-bot\target\wasm32-unknown-unknown\release\skylyn_bot.wasm";
-
 /// The retail Battle with `file`'s bot bytes on Computer1 under
 /// [`BotSeatPolicy::StandardPlayer`] and a native computer of each
 /// `computers` difficulty on the following seats; `None` without the retail
@@ -1990,18 +1986,26 @@ fn house_snapshot(scene: &HeadlessScenario, name: &str) -> HouseSnapshot {
     snap
 }
 
-/// Real Host gameplay integration: the rebuilt SkyLyn Bot WASM
-/// (`VERA20K_SKYLYN_BOT_WASM`, else [`REAL_BOT_DEFAULT`]) plays Computer1
-/// under `StandardPlayer` on the retail Battle against a native computer.
-/// Ticks the match and asserts observable guest effects with no trap.
+/// Real Host gameplay integration: the rebuilt SkyLyn Bot WASM named by
+/// `VERA20K_SKYLYN_BOT_WASM` plays Computer1 under `StandardPlayer` on the
+/// retail Battle against a native computer. Ticks the match and asserts
+/// observable guest effects with no trap.
+///
+/// Run with the retail assets and the Bot artifact path:
+/// `RA2_DIR=<retail> VERA20K_REQUIRE_RETAIL_ASSETS=1 \`
+/// `VERA20K_SKYLYN_BOT_WASM=<path to skylyn_bot.wasm> \`
+/// `python -m tools.cargo_run -- test --locked -p vera20k-headless --lib \`
+/// `  --features test-focus,tests-sim-ext-modules -- real_skylyn_bot_ --ignored --nocapture`
 const REAL_BOT_FRAMES: usize = 9000;
 
 #[test]
 #[ignore = "requires RA2_DIR and the rebuilt skylyn_bot.wasm"]
 fn real_skylyn_bot_plays_a_retail_battle() {
-    let bot_path = std::env::var_os("VERA20K_SKYLYN_BOT_WASM")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(REAL_BOT_DEFAULT));
+    let Some(bot_path) = std::env::var_os("VERA20K_SKYLYN_BOT_WASM").map(std::path::PathBuf::from)
+    else {
+        eprintln!("SKIPPED: set VERA20K_SKYLYN_BOT_WASM to the rebuilt skylyn_bot.wasm");
+        return;
+    };
     let bytes = std::fs::read(&bot_path)
         .unwrap_or_else(|error| panic!("read real bot {}: {error}", bot_path.display()));
     let digest = crate::util::sha256::sha256_hex(&bytes);
@@ -2010,7 +2014,7 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         bot_path.display(),
         bytes.len()
     );
-    let Some(loaded) = standard_bot_battle("skylyn_bot.wasm", &bytes, AiDifficulty::Normal, &[AiDifficulty::Normal]) else {
+    let Some(loaded) = standard_bot_battle("skylyn_bot.wasm", &bytes, AiDifficulty::Normal, &[AiDifficulty::Vera]) else {
         eprintln!("SKIPPED: retail assets are not available");
         return;
     };
@@ -2150,7 +2154,7 @@ fn real_skylyn_bot_plays_a_retail_battle() {
                 None => *enemy_lost.entry(ty.clone()).or_default() += 1,
             }
         }
-        if frame % 300 == 0 || frame == 1 {
+        if (frame + 298) % 300 == 0 || frame == 1 {
             println!(
                 "frame {frame}: ops={ops} ops_max={ops_max} bot structs={} units={} money={} spent={} score={} producing={is_producing} newS={:?} newU={:?} moved={} income_events={income_events} damage=({damage_to_bot},{damage_to_enemy}) lost=({:?},{:?}) logs={}",
                 bot_snap.structures,
@@ -2193,6 +2197,12 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         .iter()
         .filter_map(|ty| rules.object(ty.as_str()))
         .any(|object| object.harvester || object.resource_gatherer);
+    let bot_stats = scene.sim().houses()[&owner_bot].stats();
+    let enemy_stats = scene.sim().houses()[&owner_enemy].stats();
+    let (bot_kills, bot_units_lost, bot_buildings_lost) =
+        (bot_stats.units_killed(), bot_stats.units_lost(), bot_stats.buildings_lost());
+    let (enemy_kills, enemy_units_lost, enemy_buildings_lost) =
+        (enemy_stats.units_killed(), enemy_stats.units_lost(), enemy_stats.buildings_lost());
     let _ = (&owner_enemy, &enemy, &final_enemy);
     println!("REAL BOT artifact sha256 {digest}");
     println!("REAL BOT summary: frames_run={frames_run} stopped={stopped:?} initial_money={initial_money}");
@@ -2217,7 +2227,7 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         bot_logs.len()
     );
     println!(
-        "  combat: damage_to_bot={damage_to_bot} damage_to_enemy={damage_to_enemy} first_damage={first_damage:?} bot_lost={bot_lost:?} enemy_lost={enemy_lost:?}"
+        "  combat: damage_to_bot={damage_to_bot} damage_to_enemy={damage_to_enemy} first_damage={first_damage:?} bot_kills={bot_kills} bot_lost_units={bot_units_lost} bot_lost_bld={bot_buildings_lost} enemy_kills={enemy_kills} enemy_lost_units={enemy_units_lost} enemy_lost_bld={enemy_buildings_lost} vanished_bot={bot_lost:?} vanished_enemy={enemy_lost:?}"
     );
     println!("REAL BOT logs ({} lines):", bot_logs.len());
     for line in bot_logs.iter().take(60) {
@@ -2237,6 +2247,10 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         .expect("the bot slot");
     assert!(final_slot.1.is_none(), "the bot module has a stop reason: {:?}", final_slot.1);
     assert_eq!(scene.sim().ext_modules().claims().bot_house(1), Some(bot));
+    assert_eq!(
+        scene.sim().ext_modules().claims().bot_policy_of_seat(1),
+        Some(BotSeatPolicy::StandardPlayer)
+    );
     assert_eq!(scene.sim().ext_modules().claims().mask(bot), DOMAIN_ALL);
     let help = scene.sim().ext_modules().bot_help();
     let bot_cheats = help
@@ -2249,12 +2263,9 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         (0, 0, 0),
         "the real bot used no host cheat actions: {bot_cheats:?}"
     );
-    let (reading, reading_ops) = bot_reading(&mut scene, ModuleSource::Bot(1), bot);
-    assert_eq!(reading.seat, 1);
-    assert_eq!(reading.status, super::BOT_PLAYING);
-    assert_eq!(reading.file, ("skylyn_bot.wasm".to_owned(), Status::Ok));
-    assert_eq!(reading.digest, (digest.clone(), Status::Ok));
-    assert!(reading_ops > 0, "the bot used no frame operations");
+    // StandardPlayer hides the sim-only Bot* house metadata from its own
+    // reads (BotSeat/BotStatus are Refused by design), so the Host slot
+    // status and frame operations are the liveness evidence here.
     assert!(ops_max > 0 && ops_total > 0, "the bot used no frame operations");
 
     // Opening/MCV or base: the MCV deployed and a base structure stands.
@@ -2291,9 +2302,17 @@ fn real_skylyn_bot_plays_a_retail_battle() {
         bot_logs.iter().any(|line| line.contains("skylyn")),
         "the real bot wrote no module log line: {bot_logs:?}"
     );
-    // Combat: real damage or losses involving the bot's or the enemy's house.
+    // Combat: real damage or recorded kills/losses, not MCV deployment or
+    // buildings vanishing from the map through a sale or conversion.
+    let combat_damage = damage_to_bot + damage_to_enemy;
+    let combat_recorded = bot_kills
+        + enemy_kills
+        + bot_units_lost
+        + bot_buildings_lost
+        + enemy_units_lost
+        + enemy_buildings_lost;
     assert!(
-        damage_to_bot + damage_to_enemy > 0 || !bot_lost.is_empty() || !enemy_lost.is_empty(),
-        "no combat damage or losses in {frames_run} frames (bot_lost={bot_lost:?} enemy_lost={enemy_lost:?})"
+        combat_damage > 0 || combat_recorded > 0,
+        "no real combat damage/kills/losses in {frames_run} frames (damage bot={damage_to_bot} enemy={damage_to_enemy}; kills bot={bot_kills} enemy={enemy_kills}; losses bot units={bot_units_lost} bld={bot_buildings_lost} enemy units={enemy_units_lost} bld={enemy_buildings_lost}; vanished bot={bot_lost:?} enemy={enemy_lost:?})"
     );
 }
