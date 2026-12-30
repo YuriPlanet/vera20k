@@ -192,6 +192,8 @@ export interface LauncherOnlineQmState {
   inQueue: boolean;
   statusLines: string[];
   paired: QuickMatchPairing | null;
+  /** The lobby has been asked to put the player in the queue for this search. */
+  asked: boolean;
   /** The player has cancelled the last search, but may be put in the queue only now. */
   cancelled: boolean;
   /** The match the player has cancelled last. Its room, too, may open only now. */
@@ -724,6 +726,7 @@ export function createInitialLauncherState(): LauncherState {
         inQueue: false,
         statusLines: [],
         paired: null,
+        asked: false,
         cancelled: false,
         dropped: null,
         cancelling: null,

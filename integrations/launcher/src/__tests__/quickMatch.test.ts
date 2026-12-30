@@ -2727,7 +2727,6 @@ describe('From a Quick Match search to its room', () => {
 
   afterEach(async () => {
     await app.performSignOut();
-    app.state.online.botTakeoverPending = false;
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
@@ -2751,7 +2750,10 @@ describe('From a Quick Match search to its room', () => {
   it.each([
     ['still waits', () => {}, true],
     ['has cancelled', () => press('qm-cancel-btn'), false],
-    ['is opening another room', () => { app.state.online.botTakeoverPending = true; }, false],
+    ['has asked for another room', () => {
+      mocks.joinLobbyRoom.mockReturnValueOnce(new Promise(() => {}));
+      void app.handleDeepLinkAction({ kind: 'join', roomName: 'Fun', password: null, raw: '' });
+    }, false],
   ])('checks the game before opening the room, and opens it only if the host %s', async (_, meanwhile, opens) => {
     const { engine } = app.state;
     const kept = { veraBin: engine.veraBin, liveProbeJson: engine.liveProbeJson };
@@ -2792,24 +2794,41 @@ describe('From a Quick Match search to its room', () => {
     expect(app.state.qm.searching).toBe(found);
   });
 
-  it.each([[false], [true]])('goes on with a search begun before the last one was cancelled, or had even joined the queue: %s', async (late) => {
+  it.each([
+    ['had even joined the queue', true, true],
+    ['had even joined the queue, and before the launcher heard of that', true, false],
+    ['was answered', false, true],
+    ['was heard of', false, false],
+  ])('goes on with a search begun before the Cancel of the last one %s', async (_, late, heardFirst) => {
     press('qm-cancel-btn');
     press('qm-start-btn');
     if (late) enters('Lob_40_0');
-    enters('Lob_41_2');
+    if (heardFirst) enters('Lob_41_2');
+    await flushAsync();
+    if (!heardFirst) enters('Lob_41_2');
     expect(app.state.qm.searching).toBe(true);
     enters('Lob_40_0');
-    await flushAsync();
     expect(app.state.qm.searching).toBe(true);
     hear(['channel_left', {}]);
     expect(app.state.qm.searching).toBe(false);
+  });
+
+  it('goes on with a search begun before the Cancel of the last one has failed', async () => {
+    mocks.cancelQuickMatchQueue.mockRejectedValueOnce('Lobby offline');
+    press('qm-cancel-btn');
+    enters('Lob_40_0');
+    press('qm-start-btn');
+    await flushAsync();
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+    expect(app.state.qm.searching).toBe(true);
   });
 
   it.each([
     ['joins the queue again once the lobby has answered the last Cancel', true, false],
     ['joins the queue again once the last Cancel has had 5 seconds', false, false],
     ['takes a match found meanwhile, and does not join the queue again', true, true],
-  ])('%s', async (_, answers, found) => {
+    ['does not join the queue again either if the room of that match does not open', true, true, true],
+  ])('%s', async (_, answers, found, fails = false) => {
     vi.useFakeTimers();
     try {
       const answer: (() => void)[] = [];
@@ -2823,18 +2842,22 @@ describe('From a Quick Match search to its room', () => {
       press('qm-start-btn');
       await vi.advanceTimersByTimeAsync(4_900);
       expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+      let fail!: (reason: string) => void;
       if (found) {
-        mocks.joinPairedQuickMatch.mockReturnValueOnce(new Promise(() => {}));
+        mocks.joinPairedQuickMatch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
         pairs('Tanya', 'Halvor');
       }
       if (answers) answer[1]();
       await vi.advanceTimersByTimeAsync(answers ? 0 : 100);
+      if (fails) fail('Lobby offline');
+      await vi.advanceTimersByTimeAsync(0);
       expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(found ? 0 : 1);
-      expect(app.state.qm.searching).toBe(true);
+      expect(app.state.qm.searching).toBe(!fails);
       // A Cancel as late as this takes the player out of the new search, which may not go on then.
+      // It comes before the way to a match, though.
       enters('Lob_40_0');
       enters('Lob_41_2');
-      expect(app.state.qm.searching).toBe(false);
+      expect(app.state.qm.searching).toBe(found && !fails);
     } finally {
       vi.useRealTimers();
     }
@@ -2914,17 +2937,23 @@ describe('From a Quick Match search to its room', () => {
     expect(app.state.online.qm).toMatchObject(fresh);
   });
 
-  it.each([[false], [true]])('stays out of the room of a match cancelled before, also in a new search: %s', async (searches) => {
+  it.each([
+    ['', 1, false],
+    [', also in a new search', 1, true],
+    [', also once a new search has been cancelled too', 2, false],
+  ])('stays out of the room of a match cancelled before%s', async (_, cancels, searches) => {
     mocks.joinPairedQuickMatch.mockReturnValueOnce(new Promise(() => {}));
     pairs('Tanya', 'Halvor');
     press('qm-cancel-btn');
     await flushAsync();
-    if (searches) press('qm-start-btn');
+    if (searches || cancels > 1) press('qm-start-btn');
+    if (cancels > 1) press('qm-cancel-btn');
+    await flushAsync();
     entersRoom('joined', 'Tanya', 'Halvor');
     expect(app.state.online.room.inRoom).toBe(false);
     expect(app.state.qm.searching).toBe(searches);
     // The new search takes the player out of there by itself.
-    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(searches ? 1 : 2);
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(searches ? cancels : cancels + 1);
     if (searches) {
       pairs('Tanya', 'Halvor');
       entersRoom('joined', 'Tanya', 'Halvor');
@@ -2950,8 +2979,13 @@ describe('From a Quick Match search to its room', () => {
     fail(reason);
     await flushAsync();
     expect(toasts().includes(reason)).toBe(told);
+    if (told) {
+      expect(toasts()).toContain(`Quick Match join failed: ${reason}`);
+      expect(app.state.online.room.isQuickMatch).toBe(false);
+    }
     expect(returns()).toEqual(told ? [publicChat] : []);
     expect(app.state.qm.searching).toBe(searching);
+    expect(app.state.online.qm.paired !== null).toBe(app.state.online.room.inRoom);
   });
 
   it.each([
@@ -2973,6 +3007,21 @@ describe('From a Quick Match search to its room', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(toasts().includes('opponent is not here')).toBe(told);
       expect(lines.some(({ text }) => text.includes('opponent is not here'))).toBe(told);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expects no opponent in the room that reopens after the match', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.createLobbyRoom.mockReturnValueOnce(new Promise(() => {}));
+      pairs('Halvor', 'Tanya');
+      entersRoom('created', 'Halvor', 'Tanya');
+      await vi.advanceTimersByTimeAsync(31_000);
+      hear(['room_reopened', room('Halvor')]);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(toasts()).not.toContain('opponent is not here');
     } finally {
       vi.useRealTimers();
     }

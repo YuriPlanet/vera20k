@@ -63,6 +63,9 @@ export interface RoomActionsDeps {
   openWatchLaunchModal: (id: string) => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
+  moveTo: (name: string, ask: () => Promise<LobbyEventsPayload>) => Promise<void>;
+  newPicks: () => unknown[];
+  outdatePicks: () => void;
   failQuickMatch: (err: unknown) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
   sendGuestChoice: (asSpectator?: boolean) => Promise<void>;
@@ -82,6 +85,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
     openWatchLaunchModal,
     applyLobbyEvents,
     joinRoom,
+    moveTo,
+    newPicks,
+    outdatePicks,
     failQuickMatch,
     publishHostOptions,
     sendGuestChoice,
@@ -227,13 +233,16 @@ export function createRoomActions(deps: RoomActionsDeps) {
     renderAll();
 
     try {
-      const ev = await createLobbyRoom(roomName, 30, '', true, 0);
+      await moveTo(roomName, async () => {
+        const answer = await createLobbyRoom(roomName, 30, '', true, 0);
+        // One that outlasts its sign-in has nothing to say to the next.
+        return seq === botTakeoverSeq ? answer : { ...answer, events: [] };
+      });
       if (seq !== botTakeoverSeq) return;
       if (!state.online.connected || state.online.playerId !== startPlayerId) {
         if (!state.online.connected) rollbackOptimisticRoom();
         return;
       }
-      applyLobbyEvents(ev);
       if (!state.online.room.inRoom) {
         rollbackOptimisticRoom();
         return;
@@ -946,6 +955,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
       const startSeq = ++onlineSeqRuntime.qmQueueStartSeq;
       qm.elapsed = 0;
       state.online.qm.paired = null;
+      state.online.qm.asked = false;
       state.online.qm.cancelled = false;
       state.online.qm.statusLines = [
         L(
@@ -960,17 +970,24 @@ export function createRoomActions(deps: RoomActionsDeps) {
       renderAll();
       const cou = countryLabelToIndex(qm.country);
       const col = qm.colorIdx;
+      outdatePicks();
       const enterQueue = (): void => {
-        const { qm: found } = state.online;
-        if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching || found.paired) return;
+        if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching) return;
         if (state.user.activeMod) {
           stopQuickMatchSearchTimer();
           state.online.qm.inQueue = false;
           renderAll();
           return;
         }
+        const picks = newPicks();
+        if (picks.length > 0) {
+          // The player has picked a room while this search was waiting, but it may be full.
+          void Promise.all(picks).catch(enterQueue);
+          return;
+        }
         // Whatever is left of the last Cancel can from now on only end this search.
-        found.cancelling = null;
+        state.online.qm.cancelling = null;
+        state.online.qm.asked = true;
         void startQuickMatchQueue(cou, col)
           .then((ev) => {
             if (startSeq !== onlineSeqRuntime.qmQueueStartSeq) return;

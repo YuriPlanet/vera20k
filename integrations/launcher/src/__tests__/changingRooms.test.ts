@@ -20,6 +20,7 @@ describe('Changing rooms', () => {
   const room = (id: string, name: string, flags = 0) => ({ id, name, kind: 41, users: 1, max_users: 4, flags });
   const next = room('next', 'Next room');
   const locked = room('locked', 'Locked room', 256);
+  const queue = { name: 'Lob_40_0', kind: 40 };
   const event = (kind: string, payload: Record<string, unknown> = {}) => ({ sequence: ++sequence, kind, payload });
   const reply = (...events: ReturnType<typeof event>[]) => ({ cursor: sequence, events }) as any;
   const joined = (channel: object) => reply(event('joined', { channel, members: [{ name: 'Tanya', flags: 1 }, { name: 'Boris', flags: 0 }] }));
@@ -53,8 +54,21 @@ describe('Changing rooms', () => {
     unanswered.push(held);
     return held;
   };
-  /** What the launcher itself asked the lobby for, beside the player's own joins. */
-  const asked = () => mocks.sendLobbyCommand.mock.calls as unknown as [string, any][];
+  /** Presses Find match, which first checks the game. The answer lets the search go on. */
+  const searchSlowly = () => {
+    Object.assign(app.state.engine, { veraBin: '/bin/vera20k', liveProbeJson: null });
+    const { answer } = slow(mocks.runVeraProbe);
+    app.toggleQuickMatch();
+    return async () => { answer({ version: '0.5.4:abc', rules_digest: 'a'.repeat(64) }); await flushAsync(); };
+  };
+  const pressJoinOfVeraBot = () => {
+    app.state.online.room.inRoom = false;
+    listRooms();
+    pick('__verabot-open-lobby__');
+    click('#cta-primary-lobby');
+  };
+  /** What the launcher itself asked the lobby for, beside the player's own joins and standings. */
+  const asked = () => (mocks.sendLobbyCommand.mock.calls as unknown as [string, any][]).filter(([operation]) => operation !== 'ladder');
   const backToLobby = ['join', { channel: 'Lob_41_2', key: '' }];
 
   beforeEach(() => {
@@ -75,7 +89,8 @@ describe('Changing rooms', () => {
   it.each([
     ['another room', 'joined', next],
     ['a room of their own', 'created', next],
-    ['the Quick Match search', 'joined', { name: 'Lob_40_0', kind: 40 }],
+    ['the Quick Match search', 'joined', queue],
+    ['the public lobby', 'joined', { name: 'Lob_41_2', kind: 1 }],
     ['nowhere, as the room has closed', 'channel_left', null],
     ['nowhere, as the host has kicked them', 'kicked', null],
   ])('returns a player to the public lobby only if they left for %s', async (_where, kind, channel) => {
@@ -176,6 +191,93 @@ describe('Changing rooms', () => {
     app.applyLobbyEvents(reply(event('kicked'), event('channel_left')));
     late.answer(answer);
     await flushAsync();
+    expect(asked()).toEqual([backToLobby]);
+  });
+
+  it('brings a player back from the room they have joined as soon as it closes, whatever its answer', async () => {
+    const { answer } = slow(mocks.joinLobbyRoom);
+    void invite('NEXT ROOM');
+    const news = joined(next);
+    app.applyLobbyEvents(news);
+    app.applyLobbyEvents(reply(event('channel_left')));
+    expect(asked()).toEqual([backToLobby]);
+    expect(toasts()).toContain('Room closed');
+    answer(news);
+    await flushAsync();
+    expect(asked()).toEqual([backToLobby]);
+  });
+
+  it('brings a player back from a room that closes, though an older pick is still unanswered', async () => {
+    const older = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    slow(mocks.joinLobbyRoom);
+    void invite('Other room');
+    app.applyLobbyEvents(joined(room('other', 'Other room')));
+    app.applyLobbyEvents(reply(event('channel_left')));
+    expect(asked()).toEqual([backToLobby]);
+    older.refuse('This room is full. (room_full)');
+    await flushAsync();
+    expect(asked()).toEqual([backToLobby]);
+  });
+
+  it.each([true, false])('says once that the last room has closed, and only if the next one is full: %s', async (full) => {
+    const { answer, refuse } = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.applyLobbyEvents(reply(event('channel_left')));
+    await flushAsync();
+    expect(toasts()).toBe('');
+    if (full) refuse('This room is full. (room_full)');
+    else answer(joined(next));
+    await flushAsync();
+    expect(asked()).toEqual(full ? [backToLobby] : []);
+
+    app.state.online.room.inRoom = false;
+    mocks.joinLobbyRoom.mockRejectedValueOnce('This room is full. (room_full)');
+    await invite('Other room');
+    expect(toasts().split('Room closed')).toHaveLength(full ? 2 : 1);
+  });
+
+  it("goes back once both another room and VeraBOT's have kept out a player whose room has closed", async () => {
+    const first = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.applyLobbyEvents(reply(event('channel_left')));
+    const second = slow(mocks.createLobbyRoom);
+    pressJoinOfVeraBot();
+    first.refuse('This room is full. (room_full)');
+    await flushAsync();
+    expect(asked()).toEqual([]);
+    second.refuse('Try again later. (rate_limited)');
+    await flushAsync();
+    expect(asked()).toEqual([backToLobby]);
+  });
+
+  it('forgets with the sign-in which room the player was on the way to, and which one had closed', async () => {
+    slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.applyLobbyEvents(reply(event('channel_left')));
+    const status = { lobbyUrl: '', streamMode: 'ws', playerId: 'p', nickname: 'Boris', account: false, features: [], motd: null, error: null };
+    app.applyLobbyStatus({ ...status, connected: false } as any);
+    app.applyLobbyStatus({ ...status, connected: true } as any);
+    mocks.sendLobbyCommand.mockClear();
+    mocks.joinLobbyRoom.mockRejectedValueOnce('This room is full. (room_full)');
+    await invite('Other room');
+    expect(asked()).toEqual([backToLobby]);
+    expect(toasts()).not.toContain('Room closed');
+  });
+
+  it('waits for a room asked for again after another, though the other one closes, but not once it has opened', async () => {
+    for (const name of ['Next room', 'Other room', 'Next room']) {
+      slow(mocks.joinLobbyRoom);
+      void invite(name);
+    }
+    app.applyLobbyEvents(joined(next));
+    app.applyLobbyEvents(reply(event('channel_left')));
+    app.applyLobbyEvents(joined(room('other', 'Other room')));
+    app.applyLobbyEvents(reply(event('channel_left')));
+    expect(asked()).toEqual([]);
+    expect(toasts()).toBe('');
+    app.applyLobbyEvents(joined(next));
+    app.applyLobbyEvents(reply(event('channel_left')));
     expect(asked()).toEqual([backToLobby]);
   });
 
@@ -310,6 +412,158 @@ describe('Changing rooms', () => {
     await flushAsync();
     expect(app.state.qm.searching).toBe(false);
     expect(asked()).toEqual(expected);
+  });
+
+  it('goes on with a search begun in a new room before the answer that has opened it', async () => {
+    const { answer } = slow(mocks.createLobbyRoom);
+    createRoom('Next room');
+    const news = reply(event('channel_left'), event('created', { channel: next, members: [{ name: 'Boris', flags: 1 }] }));
+    app.applyLobbyEvents(news);
+    slow(mocks.startQuickMatchQueue);
+    app.toggleQuickMatch();
+    answer(news);
+    await flushAsync();
+    expect(app.state.qm.searching).toBe(true);
+  });
+
+  it.each([
+    ['Join', 'opens with its answer'],
+    ['Create Room', 'opens with its answer'],
+    ['Join', 'opens after its answer'],
+    ['Join', 'opens though its answer was lost'],
+    ['Join', 'was picked before a Cancel'],
+  ])('goes on with a search begun on the way to a room of %s that %s, even if it closes', async (button, how) => {
+    if (how.includes('Cancel')) app.toggleQuickMatch();
+    const { answer, refuse } = slow(button === 'Join' ? mocks.joinLobbyRoom : mocks.createLobbyRoom);
+    if (button === 'Join') void invite('Next room');
+    else createRoom('Next room');
+    if (how.includes('Cancel')) app.toggleQuickMatch();
+    await flushAsync();
+    mocks.startQuickMatchQueue.mockClear();
+    app.setTopSection('multiplayer', 'quickmatch');
+    const search = searchSlowly();
+    if (how.includes('lost')) refuse('Lobby offline');
+    else answer(how.includes('after') ? reply(event('channel_left')) : joined(next));
+    await flushAsync();
+    if (/after|lost/.test(how)) app.applyLobbyEvents(joined(next));
+    expect(app.state.online.room.channelId).toBe('next');
+    expect(app.state.subTab).toBe('quickmatch');
+    app.applyLobbyEvents(reply(event('channel_left')));
+    expect(app.state.qm.searching).toBe(true);
+    expect(asked()).toEqual([]);
+    await search();
+    expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['cancels the search begun on the way there', () => app.toggleQuickMatch(), 1],
+    ['picks it again', () => void invite('Next room'), 2],
+  ])('opens a room after all for a player who %s', async (_, meanwhile, joins) => {
+    const { answer } = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    searchSlowly();
+    if (joins > 1) slow(mocks.joinLobbyRoom);
+    meanwhile();
+    expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(joins);
+    answer(joined(next));
+    await flushAsync();
+    app.applyLobbyEvents(joined(next));
+    expect(app.state.subTab).toBe('room');
+    expect(app.state.qm.searching).toBe(false);
+  });
+
+  it.each(['Join', 'Create Room', "Join of VeraBOT's room"].flatMap((button) =>
+    [[button, false, false], [button, false, true], [button, true, false], [button, true, true]] as const))(
+    'leaves a player to the room of %s pressed while their search still checks the game, unless it is full: %s (answered first: %s)', async (button, full, first) => {
+      const search = searchSlowly();
+      const { answer, refuse } = slow(button === 'Join' ? mocks.joinLobbyRoom : mocks.createLobbyRoom);
+      if (button === 'Join') void invite('Next room');
+      else if (button === 'Create Room') createRoom('Next room');
+      else pressJoinOfVeraBot();
+      if (!first) await search();
+      expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+      if (full) refuse('This room is full. (room_full)');
+      else answer(reply(event('channel_left')));
+      await flushAsync();
+      if (first) await search();
+      // A full answer leaves the new room to the next one.
+      if (!full) app.applyLobbyEvents(joined(button.includes('Vera') ? { ...next, name: "Boris's_game" } : next));
+      expect(app.state.qm.searching).toBe(full);
+      expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(full ? 1 : 0);
+      expect(app.state.online.room.channelId).toBe(full ? 'old' : 'next');
+    });
+
+  it('searches once every room picked since is full, and at once if they were all picked before', async () => {
+    slow(mocks.joinLobbyRoom);
+    void invite('Old pick');
+    const search = searchSlowly();
+    const picks = ['Next room', 'Other room'].map((name) => {
+      const held = slow(mocks.joinLobbyRoom);
+      void invite(name);
+      return held;
+    });
+    await search();
+    for (const { refuse } of picks.reverse()) {
+      expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+      refuse('This room is full. (room_full)');
+      await flushAsync();
+    }
+    expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['takes them out of their room and from the way to another', true, true],
+    ['leaves them there and on the way to another if the lobby has not heard of the search', false, true],
+    ['leaves them on the way to a room if the lobby has not heard of the search', false, false],
+  ])("a player's Cancel %s", async (_, told, inRoom) => {
+    app.state.online.room.inRoom = inRoom;
+    if (told) {
+      slow(mocks.cancelQuickMatchQueue);
+      app.toggleQuickMatch();
+    } else searchSlowly();
+    const { refuse } = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.toggleQuickMatch();
+    expect(app.state.qm.searching).toBe(false);
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(told ? 1 : 0);
+    // Without a Cancel at the lobby, the player is still on their way to the next room.
+    app.applyLobbyEvents(reply(event('channel_left')));
+    await flushAsync();
+    expect(asked()).toEqual([]);
+    refuse('This room is full. (room_full)');
+    await flushAsync();
+    expect(asked()).toEqual(told ? [] : [backToLobby]);
+  });
+
+  it('leaves a player in their room after a Cancel if the lobby has not heard of the search', () => {
+    searchSlowly();
+    app.toggleQuickMatch();
+    expect(app.state.qm.searching).toBe(false);
+    expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+    expect(app.state.online.room.inRoom).toBe(true);
+  });
+
+  it('brings a player back from a room that closes, though an older Cancel is still unanswered', () => {
+    slow(mocks.cancelQuickMatchQueue);
+    app.toggleQuickMatch();
+    app.toggleQuickMatch();
+    app.applyLobbyEvents(joined(next));
+    app.applyLobbyEvents(reply(event('channel_left')));
+    expect(asked()).toEqual([backToLobby]);
+  });
+
+  it('leaves a place in the queue that comes after the Cancel to the room picked since', async () => {
+    app.toggleQuickMatch();
+    app.toggleQuickMatch();
+    await flushAsync();
+    const { refuse } = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.applyLobbyEvents(reply(event('channel_left'), event('joined', { channel: queue, members: [] })));
+    await flushAsync();
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+    refuse('This room is full. (room_full)');
+    await flushAsync();
+    expect(asked()).toEqual([backToLobby]);
   });
 
   it('suggests a room name that is not taken', () => {

@@ -605,6 +605,9 @@ const roomActions = createRoomActions({
   openWatchLaunchModal: (id) => authModals.openWatchLaunchModal(id),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
+  newPicks: () => onlineCtrl.newPicks(),
+  outdatePicks: () => onlineCtrl.outdatePicks(),
   failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
@@ -638,7 +641,6 @@ const mapModals = createMapModals({
   syncAchievementsNow: (opts) => engineCtrl.syncAchievementsNow(opts),
   moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   enterRoom: (r, asSpec) => roomActions.enterRoom(r, asSpec),
-  leaveQuickMatchQueueIfActive,
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab, prefill, inlineMsg, initialDeleteMode) =>
     authModals.openOnlineAuthModal(tab, prefill, inlineMsg, initialDeleteMode),

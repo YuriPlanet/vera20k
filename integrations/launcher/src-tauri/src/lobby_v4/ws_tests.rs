@@ -518,14 +518,25 @@ fn a_guest_looks_for_its_room_until_it_opens_or_the_player_leaves() {
 #[test]
 fn leaving_gives_way_to_where_the_player_goes_next() {
     let app = mock_app();
-    block_on(join_all([false, true].map(|searches| {
+    // A match that is only starting has to be called off first, which takes a second here.
+    let cases = [(false, false), (false, true), (true, true)];
+    block_on(join_all(cases.map(|(starting, searches)| {
         let app = app.handle().clone();
         async move {
             let (sent, requests) = mpsc::channel();
-            let mut failure = Some((503, Value::Null));
+            let mut failure = Some(if starting {
+                (409, json!({ "error": { "code": "match_active" } }))
+            } else {
+                (503, Value::Null)
+            });
             let lobby = lobby_reading(
-                move |(_, body)| {
-                    sent.send(body).unwrap();
+                move |(request, body)| {
+                    if !request.starts_with("get") {
+                        sent.send(body).unwrap();
+                    }
+                    if request == "leave" {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
                     failure.take().or(Some((200, options(5, 8))))
                 },
                 Value::Null,
@@ -541,10 +552,10 @@ fn leaving_gives_way_to_where_the_player_goes_next() {
             };
             let (left, ()) = join(launcher.leave_room(&app), search).await;
             assert_eq!(left.is_err(), searches);
-            let expected: &[&str] = if searches {
-                &["join Lob_41_2", "join Lob_40_0", "chat "]
-            } else {
-                &["join Lob_41_2"; 2]
+            let expected: &[&str] = match (starting, searches) {
+                (_, false) => &["join Lob_41_2"; 2],
+                (false, _) => &["join Lob_41_2", "join Lob_40_0", "chat "],
+                (true, _) => &["join Lob_41_2", "leave ", "join Lob_40_0", "chat "],
             };
             assert_eq!(asked(&requests), expected);
         }
