@@ -642,3 +642,33 @@ fn a_surfaced_sub_dives_again_while_it_attacks_with_phobos() {
         assert!(sim.substrate.entities.health(ship).unwrap().current() < 30_000);
     }
 }
+
+#[test]
+fn a_targeter_keeps_a_building_when_its_centre_is_sensed() {
+    let rules = rules();
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    sim.fog.set_width_for_test(32);
+    sim.fog.set_height_for_test(32);
+    let target = sim
+        .spawn_object("GAPOWR", "Americans", 10, 10, 0, &rules)
+        .unwrap();
+    let tank = sim
+        .spawn_object("RANKED", "Russians", 17, 15, 0, &rules)
+        .unwrap();
+    assert!(crate::sim::combat::install_entity_attack_target_for_test(
+        &mut sim.substrate.entities,
+        tank,
+        target
+    ));
+    let owner = sim.interner.get("Russians").unwrap();
+    sim.fog.increment_sensor_at(owner, 10, 10);
+    assert!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target)
+            .is_empty()
+    );
+    sim.fog.increment_sensor_at(owner, 11, 11);
+    assert_eq!(
+        sensor_targeters_in_native_dispatch_order(&sim.substrate.entities, &sim.fog, target),
+        vec![tank]
+    );
+}

@@ -10,12 +10,15 @@ const GENERATOR: (u16, u16) = (10, 10);
 fn scene() -> (Simulation, RuleSet) {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
         "[General]\nCloakDelay=0\n\
-         [BuildingTypes]\n0=CLOAKGEN\n\
-         [VehicleTypes]\n0=TANK\n\
+         [BuildingTypes]\n0=CLOAKGEN\n1=HALL\n\
+         [VehicleTypes]\n0=TANK\n1=SCANNER\n\
          [CLOAKGEN]\nStrength=500\nCloakGenerator=yes\nCloakRadiusInCells=3\n\
+         [HALL]\nStrength=500\n\
+         [SCANNER]\nStrength=300\nSpeed=4\nSensors=yes\n\
          [TANK]\nStrength=300\nSpeed=4\n",
     );
-    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &[]).unwrap();
+    let art = crate::rules::ini_parser::IniFile::from_str("[HALL]\nFoundation=3x3\n");
+    let rules = RuleSet::from_ini_with_fixed_art_and_sounds_for_test(&ini, &art, &[]).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xC10A_6E4);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
@@ -234,4 +237,34 @@ fn a_generator_already_online_when_an_older_save_loads_starts_its_missing_field(
     run(&mut sim, &rules, 30);
     assert_eq!(field(&sim, generator), (0, 3));
     assert_eq!(covered(&sim, "Americans"), 37);
+}
+
+#[test]
+fn building_uses_its_centre_at_the_edge_of_a_field() {
+    let (mut sim, rules) = scene();
+    spawn(&mut sim, &rules, "CLOAKGEN", "Americans", GENERATOR);
+    let hall = spawn(&mut sim, &rules, "HALL", "Americans", (6, 9));
+    run(&mut sim, &rules, 100);
+    assert!(!in_field(&sim, "Americans", (6, 9)));
+    assert!(in_field(&sim, "Americans", (7, 10)));
+    assert_eq!(cloak_state(&sim, hall), 2, "the hall's centre is covered");
+}
+
+#[test]
+fn building_stays_visible_beside_a_foreign_scanner_until_it_leaves() {
+    let (mut sim, rules) = scene();
+    let generator = spawn(&mut sim, &rules, "CLOAKGEN", "Americans", GENERATOR);
+    let scanner = spawn(&mut sim, &rules, "SCANNER", "Russians", (11, 10));
+    for _ in 0..100 {
+        run(&mut sim, &rules, 1);
+        assert_eq!(
+            cloak_state(&sim, generator),
+            0,
+            "the scanner prevents even the start of a fade"
+        );
+    }
+    assert!(in_field(&sim, "Americans", GENERATOR));
+    sim.uninit_with_context(scanner, crate::sim::world::UninitContext::new(&rules));
+    run(&mut sim, &rules, 100);
+    assert_eq!(cloak_state(&sim, generator), 2);
 }

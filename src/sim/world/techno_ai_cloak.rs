@@ -221,13 +221,9 @@ fn stock_cloak_tick_facts(
     // none, so this reads false in every ordinary skirmish. VERA previously
     // substituted `fog.is_cell_visible(owner, ...)` here, which is true for an
     // owner standing on its own cell — inverting both gates below.
-    let cloaked_by_own_house = owner_cloak_field_bit(
-        fog,
-        houses,
-        entity.owner(),
-        entity.position.rx(),
-        entity.position.ry(),
-    );
+    let cloaked_by_own_house = !fog.cloaked_by_houses().is_empty()
+        && super::lifecycle::object_get_coords_cell(entity)
+            .is_some_and(|(x, y)| owner_cloak_field_bit(fog, houses, entity.owner(), x, y));
     // Ares CloakDisallowed10043A40's passive arm: a generator ignores an
     // object above `[General]CloakHeight` (HoverHeight when unset). This
     // replaces stock CanAutoCloak's `GetHeight() < 1` gate below.
@@ -315,7 +311,10 @@ fn stock_cloak_tick_facts(
             ) < 1)
         // `IsReadyToCloak_Wrapper`: a ready object still refuses while any
         // active effect forces a decloak.
-        && !entity.effect_force_decloak();
+        && !entity.effect_force_decloak()
+        // A scanner at the foundation blocks both ordinary cloak and field entry.
+        && (!is_building
+            || !enemy_sensor_by_foundation(occupancy, entities, interner, terrain, id, rules));
 
     // `TechnoClass::ShouldUncloak @ 0x006FBC90`:
     //   if ((IsCloakable() || +0x3D2) && !EMP && !vt+0x380 && !WarpIn && !WarpOut)
@@ -551,18 +550,7 @@ fn tick_building_cloak(
         }
         return;
     }
-    // 0x00455035..0x00455053: vt+0x2A0 (457770 asks CanAutoCloak before its scan),
-    // then vt+0x460(0) (703770).
-    if !facts.can_auto_cloak
-        || enemy_sensor_by_foundation(
-            &sim.substrate.occupancy,
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.map.resolved_terrain.as_ref(),
-            id,
-            rules,
-        )
-    {
+    if !facts.can_auto_cloak {
         return;
     }
     let start = sim.substrate.entities.update_cloak(id, |cloak| {
@@ -616,7 +604,6 @@ fn sensor_targeters_in_native_dispatch_order(
         return Vec::new();
     };
     let cloaker_owner = cloaker.owner();
-    let cloaker_cell = (cloaker.position.rx(), cloaker.position.ry());
 
     // TechnoClass+0x420 @ 0x006F4EB0 reverse-scans g_TechnoClass_Array,
     // appends admitted targeters, then reverse-dispatches the saved vector.
@@ -626,12 +613,12 @@ fn sensor_targeters_in_native_dispatch_order(
     entities
         .iter_sorted()
         .filter_map(|(targeter_id, targeter)| {
-            let targets_cloaker = entities
-                .attack_target_of(targeter_id)
-                .is_some_and(|target| target == TargetKind::Entity(cloaker_id));
-            let admitted = targeter.owner() == cloaker_owner
-                || fog.has_sensor_for_house(targeter.owner(), cloaker_cell.0, cloaker_cell.1);
-            (targets_cloaker && admitted).then_some(targeter_id)
+            if entities.attack_target_of(targeter_id) != Some(TargetKind::Entity(cloaker_id)) {
+                return None;
+            }
+            (targeter.owner() == cloaker_owner
+                || fog.senses_object_for_house(targeter.owner(), cloaker))
+            .then_some(targeter_id)
         })
         .collect()
 }
