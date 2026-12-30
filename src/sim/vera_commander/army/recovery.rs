@@ -193,6 +193,27 @@ pub(super) fn repair_bill(sim: &Simulation, rules: &RuleSet, u: &Own, bay: &Own)
     crate::sim::radio::receive::vehicle_repair_estimate(rules, site, ty, u.hp)
 }
 
+// A one-HP deficit costs exactly one pulse, including custom repair
+// steps. Do not abandon paid work just because the full bill is large.
+fn stalled_bay(sim: &Simulation, rules: &RuleSet, u: &Own, bay: &Own, cash: i32) -> bool {
+    let Some(ty) = sim.interner().object_type(u.type_id, rules) else { return false };
+    let Some(site) = sim.interner().object_type(bay.type_id, rules) else { return false };
+    crate::sim::radio::receive::vehicle_repair_estimate(rules, site, ty, ty.strength.saturating_sub(1))
+        .is_some_and(|price| price > 0 && price > cash)
+}
+
+// A paid facility owns the radio link until the engine accepts a
+// movement order. Only leave for an actual reserved service position.
+fn leave_for_crew(
+    orders: &mut Orders<'_>, state: &mut ArmyState, u: &Own, cell: (u16, u16), kind: u8, frame: u32,
+) {
+    orders.protect_patient(u.id);
+    if orders.reserve(u.id, Duty::Service) {
+        orders.push([Command::Move { entity_id: u.id, target_rx: cell.0, target_ry: cell.1 }]);
+        state.orders.insert(u.id, LastOrder { kind, target: cell_key(cell), frame });
+    }
+}
+
 // A borrowed unit never enters the wound response. Capture disposal
 // and real dock contacts have their own owners. No Stop is needed.
 pub(super) fn captive(sim: &Simulation, id: u64) -> bool {
@@ -222,12 +243,16 @@ pub(in super::super) fn review(
                 && !captive(sim, id) && profiles.get(u.type_id).is_some_and(|p| u.hp < p.hp)
                 && rest::heals(sim, rules, id));
         }
-        view.unit(id).is_some_and(hurt) && view.unit(*provider).is_some_and(|b| {
+        let Some(patient) = view.unit(id) else { return false };
+        view.unit(*provider).is_some_and(|b| {
             if b.kind.building() {
+                if !hurt(patient) { return false; }
                 sim.interner().object_type(b.type_id, rules).is_some_and(|t| t.unit_repair && !t.helipad)
                     && sim.entities().get(b.id).is_some_and(|e| e.building_online() && !e.in_construction_bstate())
             } else {
-                !b.in_team && fighting_profile(profiles, b).is_some_and(|p| p.repairs())
+                !patient.in_team && patient.hp > 0 && !captive(sim, id)
+                    && profiles.get(patient.type_id).is_some_and(|p| patient.hp < p.hp)
+                    && !b.in_team && fighting_profile(profiles, b).is_some_and(|p| p.repairs())
             }
         })
     });
@@ -508,6 +533,16 @@ pub(super) fn pull_back(
             used.insert(bay);
         }
     }
+    // Retire a completed repair even on a tick with no wounded units.
+    // Otherwise a later scratch can look like a gap between two pulses.
+    state.orders.retain(|&id, order| {
+        order.kind != ATTACK || !view.unit(order.target).is_some_and(|patient| {
+            matches!(patient.kind, Kind::Vehicle | Kind::Naval)
+                && profiles.get(patient.type_id).is_some_and(|p| patient.hp >= p.hp
+                    && view.unit(id).and_then(|m| fighting_profile(profiles, m))
+                        .is_some_and(|kit| kit.repair[p.armor] > 0))
+        })
+    });
     if wounded.is_empty() {
         return resting;
     }
@@ -606,16 +641,20 @@ pub(super) fn pull_back(
         if orders.held(u.id) {
             continue;
         }
-        // Reconsider a distant paid trip if an idle crew becomes
-        // available after dispatch. Never break an actual docking link.
-        let divertible = u.kind == Kind::Naval && !p.underwater && !u.docked
-            && !healers.contains(&u.id) && cash < CASH_RESERVE && trips.contains_key(&u.id)
-            && view.unit(trips[&u.id]).is_some_and(|b|distance_sq(u.cell,b.cell)>8*8)
-            && fire(u.cell,p)==0 && mechanics.iter().any(|(m,kit)| !orders.held(m.id)
-                && kit.repair[p.armor]>0 && kit.repair_range>0 && distance_sq(m.cell,u.cell)<=64*64
-                && !treating.values().any(|&id| id==m.id)
-                && shore::rendezvous(sim,rules,profiles,u,m,orders,|sea,bank|
-                    fire(sea,p)==0 && fire(bank,kit)==0).is_some());
+        // A radio contact can be either an approach or an actual
+        // service. Preserve a working pad, a physical tether and every
+        // unrelated link (factory exit, transport, etc.).
+        let linked = u.docked && sim.entities().get(u.id).is_some_and(|actor| {
+            actor.seldom.tether.partner().is_none() && actor.seldom.radio_contacts.slot(0)
+                .is_some_and(|id| bays.iter().any(|(b, sea, e)| {
+                    b.id == id && *sea == (u.kind == Kind::Naval || p.naval)
+                        && e.seldom.radio_contacts.contains(u.id)
+                        && stalled_bay(sim, rules, u, b, cash)
+                }))
+        });
+        let divertible = (linked || (!u.docked && cash < CASH_RESERVE && trips.contains_key(&u.id)))
+            && !u.deployed && !u.deploy_transitioning && !p.underwater && !p.organic && p.speed > 0
+            && !healers.contains(&u.id) && !mechanics.is_empty() && fire(u.cell, p) == 0;
         if let Some(&bay) = trips.get(&u.id) && !divertible {
             orders.protect_patient(u.id);
             orders.reserve(u.id, Duty::Service);
@@ -626,7 +665,7 @@ pub(super) fn pull_back(
             orders.hold(u.id);
             continue;
         }
-        if u.docked || u.deploy_transitioning {
+        if (u.docked && !divertible) || u.deploy_transitioning {
             if u.docked && sim.entities().get(u.id).is_some_and(|e|
                 bays.iter().any(|(b, _, _)| e.seldom.radio_contacts.contains(b.id)))
             {
@@ -638,7 +677,9 @@ pub(super) fn pull_back(
             continue;
         }
         let resting_here = queue.get(&u.id).filter(|q| q.0 == u.id && healers.contains(&u.id));
-        if !needs_repair(u.hp, p.hp) && resting_here.is_none() {
+        let assigned_crew = queue.get(&u.id).is_some_and(|q|
+            mechanics.iter().any(|(m, kit)| m.id == q.0 && kit.repair[p.armor] > 0));
+        if !needs_repair(u.hp, p.hp) && resting_here.is_none() && !divertible && !assigned_crew {
             // Keep the live pair together. A newly freed bay must not
             // recall a ship already finishing treatment at the shore.
             if let Some(&medic) = treating.get(&u.id)
@@ -771,7 +812,7 @@ pub(super) fn pull_back(
         // A medic's previous assignment is not a recall order. Keep
         // finishing safe repairs, but release a healthy patient that
         // has rejoined combat before stopping or moving it again.
-        let continuing = resting_here.is_some() || waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
+        let continuing = divertible || resting_here.is_some() || waiting.is_some() || interrupted || (recovering || treating.contains_key(&u.id))
             && (naval || (!engaged && incoming == 0) || i64::from(u.hp) * 100 <= i64::from(p.hp) * 55);
         // Test the short finishing window before applying the lower
         // withdrawal threshold. A moderately damaged finisher is still busy.
@@ -924,10 +965,10 @@ pub(super) fn pull_back(
         // After admission, a fleet objective or an expired yard trip
         // does not make an unthreatened ship ineligible for free service.
         // A live dock trip already owns its slot above.
-        let economical = naval && !p.underwater && cash < CASH_RESERVE && incoming == 0;
+        let economical = !p.underwater && cash < CASH_RESERVE && incoming == 0;
         let save = (economical || (!interrupted && quiet))
             && waiting.is_none_or(|(_, since, _)| view.frame.saturating_sub(since)
-                < if economical { TRIP_FRAMES } else if cash < CASH_RESERVE { TRIP_FRAMES / 2 } else { REVIEW_FRAMES });
+                < if economical && naval { TRIP_FRAMES } else if cash < CASH_RESERVE { TRIP_FRAMES / 2 } else { REVIEW_FRAMES });
         let wait_for_mechanic = |b: &Own| save && b.kind == Kind::Vehicle
             && (economical || waiting.is_none_or(|q| q.0 == b.id))
             && loads.get(&b.id).copied().unwrap_or(0) <= 1
@@ -979,7 +1020,7 @@ pub(super) fn pull_back(
                     b.id,
                 )
             });
-        if naval && !p.underwater && (!interrupted || economical) {
+        if naval && !p.underwater && (!interrupted || economical || divertible) {
             let pair = mechanics.iter().filter(|(m, kit)| {
                 m.kind == Kind::Vehicle && !orders.held(m.id) && m.id != u.id
                     && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
@@ -996,13 +1037,13 @@ pub(super) fn pull_back(
                                     occ.iter_layer(MovementLayer::Ground).all(|o| o.entity_id == id)
                                 })
                         };
-                        available(sea, u.id) && available(bank, m.id)
+                        (!u.docked || sea != u.cell) && available(sea, u.id) && available(bank, m.id)
                             && fire(sea, p) == 0 && fire(bank, kit) == 0
                     },
                 )?;
                 if !prefer_mobile(distance_sq(u.cell,sea),
                     bay.map(|(b,_,_)| distance_sq(b.cell,u.cell)),
-                    quiet || economical || treating.get(&u.id) == Some(&m.id)
+                    quiet || economical || divertible || treating.get(&u.id) == Some(&m.id)
                         || waiting.is_some_and(|q| q.0 == m.id)) {return None;}
                 Some((m, sea, land))
             }).min_by_key(|(m, sea, _)| (
@@ -1015,7 +1056,9 @@ pub(super) fn pull_back(
                 *loads.entry(m.id).or_default() += 1;
                 meeting_cells.insert(sea, u.id);
                 meeting_cells.insert(land, m.id);
-                if u.cell != sea {
+                if u.docked {
+                    leave_for_crew(orders, state, u, sea, shore::APPROACH, view.frame);
+                } else if u.cell != sea {
                     orders.shore_move(state, u, sea);
                 } else if matches!(u.mission, Some(MissionType::Move | MissionType::Attack)) {
                     orders.push([Command::Stop { entity_id: u.id }]);
@@ -1038,16 +1081,6 @@ pub(super) fn pull_back(
                 continue;
             }
         }
-        if divertible {
-            // No unoccupied pair made it through the final placement
-            // checks. Preserve the original trip instead of requeueing.
-            orders.protect_patient(u.id);
-            orders.reserve(u.id, Duty::Service);
-            orders.enter(state, &[u], trips[&u.id]);
-            resting.insert(u.id);
-            orders.hold(u.id);
-            continue;
-        }
         let mut candidates: Vec<_> = mechanics.iter().copied()
             .filter(|&(m, kit)| !naval && m.id != u.id && !orders.held(m.id)
                 && !treating.iter().any(|(&patient, &medic)| medic == m.id && patient != u.id)
@@ -1057,20 +1090,21 @@ pub(super) fn pull_back(
         let meeting = candidates.into_iter().find_map(|(m, kit)| {
             let distance = distance_sq(m.cell, u.cell);
             if !prefer_mobile(distance, bay.map(|(b, _, _)| distance_sq(b.cell, u.cell)),
-                quiet)
+                quiet || economical || divertible)
             {
                 return None;
             }
             // Only call the mechanic over if both vehicles are safe and
             // it can actually cross the last few cells to the patient.
-            if incoming == 0 && distance <= 9 && fire(u.cell, kit) == 0
+            if !u.docked && incoming == 0 && distance <= 9 && fire(u.cell, kit) == 0
                 && reach_of(sim, profiles, m).is_some_and(|r| reaches(sim, r, u.cell, 0))
             {
                 return Some((m, None));
             }
             // A free mechanic may treat a queued patient where it stands.
             // Losing sight of the mechanic must never reverse a trip to a depot.
-            if interrupted || waiting.is_some_and(|q| q.0 != m.id && distance > 8 * 8) {
+            if !divertible && (interrupted || waiting.is_some_and(|q| q.0 != m.id && distance > 8 * 8
+                && !(economical && distance_sq(u.cell, q.2) <= 4))) {
                 return None;
             }
             // The patient and the mechanic can have different armor. Check
@@ -1091,6 +1125,21 @@ pub(super) fn pull_back(
                 .min_by_key(|&at| (distance_sq(at, u.cell), at))?;
             Some((m, Some(cell)))
         });
+        if divertible && meeting.is_none() {
+            // No valid handoff. Keep the old trip or the safety of the
+            // current pad. Never send an unpaid patient on a round trip.
+            orders.protect_patient(u.id);
+            orders.reserve(u.id, Duty::Service);
+            if !u.docked {
+                orders.enter(state, &[u], trips[&u.id]);
+            }
+            resting.insert(u.id);
+            orders.hold(u.id);
+            continue;
+        }
+        if assigned_crew && !needs_repair(u.hp, p.hp) && meeting.is_none() {
+            continue;
+        }
         let waiting_spot = standby.filter(|b| meeting.is_none() && (bay.is_none() || wait_for_mechanic(b)))
             .and_then(|b| {
                 let r = reach?;
@@ -1127,7 +1176,11 @@ pub(super) fn pull_back(
                     orders.push([Command::Stop { entity_id: m.id }]);
                     state.orders.remove(&m.id);
                 }
-                orders.withdraw(state, u, cell);
+                if u.docked {
+                    leave_for_crew(orders, state, u, cell, WITHDRAW, view.frame);
+                } else {
+                    orders.withdraw(state, u, cell);
+                }
             } else {
                 if !u.deployed && matches!(u.mission, Some(MissionType::Attack | MissionType::Move))
                 {
@@ -1960,4 +2013,68 @@ fn a_retreating_tank_leaves_fire_before_calling_the_mechanic() {
         Command::Move { entity_id, target_rx, target_ry } if entity_id == tank
             && distance_sq((target_rx, target_ry), repairer.cell) == 1
     )));
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_stalled_paid_patient_needs_an_actual_free_handoff_before_leaving() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    for (yard, patient, kind, x) in [
+        ("GAYARD", "DEST", Kind::Naval, 40),
+        ("GADEPT", "MTNK", Kind::Vehicle, 19),
+    ] {
+        let mut sim = rival_arena_with_size(rules, 7, 64);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        flood(&mut sim, rules, 64, (0..64).flat_map(|y| (32..64).map(move |a| (a, y))));
+        let bay = sim.spawn_object(yard, "Russians", x, 25, 0, rules).unwrap();
+        let id = sim.spawn_object(patient, "Russians", x + 6, 25, 0, rules).unwrap();
+        let owner = sim.entities().get(id).unwrap().owner();
+        let profiles = Profiles::new(sim.interner(), rules);
+        let ty = |n| sim.interner().get(n).unwrap();
+        let site = Own { type_id: ty(yard), kind: Kind::Building, hp: 1500, ..engineer_at(bay,(x,25)) };
+        let unit = Own {
+            type_id: ty(patient), kind, hp: 140, mission: Some(MissionType::Enter),
+            ..engineer_at(id,(x+6,25))
+        };
+        let crew = Own {
+            type_id: ty("FV"), kind: Kind::Vehicle, hp: 200, passengers: 1,
+            cargo: vec![ty("ENGINEER")], ..engineer_at(800,(30,24))
+        };
+        let mut v = huts_view(300, vec![site, unit, crew], vec![]);
+        v.owner = owner;
+        v.base_center = (25, 24);
+        for linked in [false, true] {
+            if linked {
+                for (a, b) in [(id,bay),(bay,id)] {
+                    sim.entities_mut_for_test().get_mut(a).unwrap().seldom.radio_contacts.insert(b).unwrap();
+                }
+            }
+            v.own[1].docked = linked;
+            for (credits, busy) in [(5000,false),(0,true),(0,false)] {
+                sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut_for_test().set_credits_for_test(credits);
+                let mut line = ArmyState::default();
+                line.orders.insert(id, LastOrder { kind: ENTER, target: bay, frame: 290 });
+                if busy { line.mode = Mode::Advance; line.wave.push(800); }
+                let mut out = Orders::new(owner,300,300);
+                out.start_tasks(&mut line,&v,false);
+                out.during(Duty::Service, |o| pull_back(&sim,rules,&v,&profiles,&mut line,o));
+                let changed = credits == 0 && !busy;
+                let sent = out.groups().iter().flatten().any(|cmd|
+                    matches!(cmd.payload,Command::Move{entity_id,..} if entity_id==id));
+                assert_eq!(sent, changed, "{patient} linked {linked} credits {credits} busy {busy}");
+                assert_eq!(line.repair_queue.get(&id).map(|q| q.0), changed.then_some(800));
+                if changed {
+                    v.own[1].hp = profiles.get(v.own[1].type_id).unwrap().hp - 1;
+                    v.own[1].docked = false;
+                    review(&sim, rules, &v, &profiles, &mut line);
+                    assert_eq!(line.repair_queue[&id].0,800);
+                    v.own[1].hp = 140;
+                }
+            }
+        }
+    }
 }

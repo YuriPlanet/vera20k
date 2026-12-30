@@ -5580,6 +5580,14 @@ fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
         type_id:f.sim.interner().get("GUNNER").unwrap(),kind:Kind::Vehicle,cell:(44,30),hp:300,
         on_bridge:false,cargo:vec![],invulnerable:false});
     let shore=[(50,(52,30),f.refinery)];
+    // A safe boat without a course gets a bounded retry before it
+    // gives up on the beach. No unloading or retreat during the wait.
+    let first = f.think(&tuning,&mut state,&shore);
+    assert_eq!(state.trips[0].leg,Leg::Crossing);
+    assert!(!first.iter().any(|c| matches!(c, Command::UnloadPassengers { transport_id: 10 })));
+    assert!(first.iter().any(|c| matches!(c, Command::Stop { entity_id: 10 })));
+    let initial = f.view.frame;
+    f.view.frame = 950;
     f.think(&tuning,&mut state,&shore);
     assert_eq!(state.trips[0].leg,Leg::Returning);
     assert!(state.landing.is_none());
@@ -5588,6 +5596,7 @@ fn ferry_aborts_an_exposed_landing_and_selects_another_beach() {
     assert!(distance_sq(at,(44,30))>13*13);
     assert!((40..=41).contains(&at.0));
 
+    f.view.frame = initial;
     let mut sailing = f.crossing();
     sailing.courses.insert(10, crate::sim::commander_state::Course {
         duty: crate::sim::commander_state::Duty::Transport,
