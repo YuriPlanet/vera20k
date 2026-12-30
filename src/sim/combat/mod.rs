@@ -30,6 +30,7 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub use vera20k_sim_world::sim::combat::burst;
+pub use vera20k_sim_world::sim::combat::parasite_state;
 
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::health_in_threshold;
 pub(crate) use vera20k_sim_world::sim::combat::combat_state::vehicle_like;

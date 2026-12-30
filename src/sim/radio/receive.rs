@@ -1946,7 +1946,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || entities.parasite(sender).eater().is_some()
+        || entities.parasite(passenger.stable_id()).eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())

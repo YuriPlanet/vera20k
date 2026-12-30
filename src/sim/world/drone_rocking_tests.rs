@@ -789,7 +789,7 @@ fn compare_drone_component(scene: &DroneScene, native: &serde_json::Value) {
             ])
         );
     }
-    let _victim = scene.sim.substrate.entities.get(scene.tank).unwrap();
+    let victim = scene.sim.substrate.entities.get(scene.tank).unwrap();
     assert_eq!(
         scene.sim.substrate.entities.parasite(scene.tank).eater(),
         Some(scene.drone)

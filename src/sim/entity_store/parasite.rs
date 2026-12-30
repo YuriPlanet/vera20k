@@ -177,7 +177,9 @@ impl EntityStore {
     /// stored peek follows the wake; ending paralysis is ungated, as
     /// in the old mixed hand-out.
     pub fn expire_parasite_eater(&mut self, id: u64, frame: u32, end_paralysis: bool) {
-        let slot = self.slot(id)?;
+        let Some(slot) = self.slot(id) else {
+            return;
+        };
         self.prepare_actor_edit(id, slot);
         if !self.cols.parasite[slot].is_unlinked() {
             self.cols.parasite[slot].clear_eater();
@@ -208,16 +210,14 @@ impl EntityStore {
             crate::sim::authority_tokens::AnimHolderAuthority::issue(),
         );
         if let Some(entity) = self.cols.entities[slot].as_ref() {
-            self.cols
-                .indexes
-                .anim_holders
-                .extend(entity.held_anims_except_parasite().map(|held| (held, holder)));
-            if let Some(held) = self.cols.parasite[slot]
+            let grapple_anim = self.cols.parasite[slot]
                 .class()
-                .and_then(|class| class.grapple_anim())
-            {
-                self.cols.indexes.anim_holders.insert((held, holder));
-            }
+                .and_then(|class| class.grapple_anim());
+            self.cols.indexes.note_anim_holders(
+                holder,
+                entity.held_anims_except_parasite(),
+                grapple_anim,
+            );
         }
         result
     }

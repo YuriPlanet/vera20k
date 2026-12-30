@@ -65,6 +65,19 @@ impl Indexes {
         }
     }
 
+    pub(super) fn note_anim_holders(
+        &mut self,
+        holder: u64,
+        held_anims: impl IntoIterator<Item = u64>,
+        grapple_anim: Option<u64>,
+    ) {
+        self.anim_holders
+            .extend(held_anims.into_iter().map(|anim| (anim, holder)));
+        if let Some(anim) = grapple_anim {
+            self.anim_holders.insert((anim, holder));
+        }
+    }
+
     /// IDs mostly arrive in ascending order, so this usually appends.
     fn list_owned(&mut self, id: u64, entity: &GameEntity) {
         for key in owned_lists(entity) {
