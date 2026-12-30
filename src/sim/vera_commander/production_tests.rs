@@ -1386,6 +1386,18 @@ fn spy_lab_rewards_need_a_real_unlock_and_budget_room_for_each_copy() {
         .spawn_object("CLONE", "Russians", 18, 18, 0, &rules)
         .unwrap();
     assert!(room(&cloned, "RAIDER"));
+    let mut twice = cloned.clone();
+    twice
+        .spawn_object("CLONE", "Russians", 22, 18, 0, &rules)
+        .unwrap();
+    assert!(
+        room(&twice, "RAIDER"),
+        "a second vat still allows the first raider"
+    );
+    twice
+        .spawn_object("RAIDER", "Russians", 10, 17, 0, &rules)
+        .unwrap();
+    assert!(!room(&twice, "RAIDER"));
     cloned
         .spawn_object("RAIDER", "Russians", 10, 17, 0, &rules)
         .unwrap();
