@@ -592,7 +592,7 @@ impl Modifier {
 
 /// The engine's type-rate write on an object's body facing after
 /// construction (`Set_ROT @ 0x004C9680` with a type's `ROT=`): Ares'
-/// type conversion and a Carryall's drop. A module `ROTMultiplier` on
+/// type conversion, a Carryall's drop, and Phobos' lift and its landing. A module `ROTMultiplier` on
 /// the object scales the new native rate; without one this is
 /// `set_rot` itself. The class constructor's write
 /// ([`GameEntity::set_body_facing_rot`]) needs no module: a new object
@@ -604,17 +604,6 @@ pub(crate) fn set_body_rot(
     rot: i32,
 ) {
     ext_modules.modifiers.set_body_rot(&mut *entities, id, rot);
-}
-
-/// [`set_body_rot`] for a lift, which borrows the rate and gives the type's
-/// back: a module `ROTMultiplier` scales it, but the store keeps the type's
-/// rate as the native one.
-pub(crate) fn set_lifted_body_rot(entities: &mut EntityStore, id: u64, rot: i32) {
-    if let Some((entity, body_facing)) = entities.get_mut_with_body_facing(id) {
-        body_facing.set_rot(rot);
-        let factor = entity.with_module_modifiers(Stat::Rot, 1.0);
-        body_facing.set_rate_word(scaled_rate(body_facing.rot_per_frame(), factor));
-    }
 }
 
 /// `HouseClass::RecalcFactoryRates @ 0x004CA6E0` for house `index`

@@ -4,6 +4,8 @@
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::{Command, CommandEnvelope};
+use crate::sim::ext_modules::ModuleSource;
+use crate::sim::ext_modules::modifiers::{Modifier, ModifierOp, Stat};
 use crate::sim::movement::FacingClass;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::world::{FrameEffects, Simulation, intern_rule_type_ids, path_grid_snapshot};
@@ -92,6 +94,60 @@ impl Scene {
         self.sim.substrate.entities.body_facing(self.tank).unwrap()
     }
 
+    /// The hull's turn rate, in `ROT=` steps.
+    fn rate(&self) -> u16 {
+        assert_eq!(self.body().rot_per_frame() & 0xFF, 0);
+        self.body().rot_per_frame() >> 8
+    }
+
+    /// Plays until the beam lifts the tank.
+    fn lift(&mut self) {
+        assert!((0..60).any(|_| {
+            self.frame();
+            self.lifted()
+        }));
+    }
+
+    /// Lets go of the tank high in the air and plays until it is down.
+    fn drop_and_land(&mut self) {
+        assert!((0..60).any(|_| {
+            self.frame();
+            self.height() > 200
+        }));
+        let effects = &mut FrameEffects::default();
+        self.sim
+            .release_locomotor(self.lifter, true, &self.rules, None, effects);
+        assert!((0..300).any(|_| {
+            self.frame();
+            !self.lifted()
+        }));
+    }
+
+    /// A Wasm module doubles the tank's `ROTMultiplier`.
+    fn double_the_rate(&mut self) -> u64 {
+        let modifier = Modifier {
+            target: self.tank,
+            stat: Stat::Rot,
+            op: ModifierOp::Multiply,
+            value: 2 << 16,
+            expires: None,
+            source: -1,
+            group: 0,
+            origin: ModuleSource::Mod,
+        };
+        self.sim
+            .add_module_modifier(&self.rules, &mut FrameEffects::default(), modifier)
+            .unwrap()
+    }
+
+    fn remove(&mut self, modifier: u64) {
+        let effects = &mut FrameEffects::default();
+        assert!(
+            self.sim
+                .remove_module_modifier(&self.rules, effects, modifier)
+        );
+    }
+
     /// The heading of the locomotor that carries the tank.
     fn flight(&self) -> FacingClass {
         let tank = self.sim.substrate.entities.get(self.tank).unwrap();
@@ -109,10 +165,7 @@ fn phobos_turns_a_lifted_tank_at_the_jumpjet_rate() {
     ] {
         let mut scene = Scene::new(lift_rules(phobos, lift_keys));
         let label = format!("phobos {phobos}, {lift_keys:?}");
-        assert!((0..60).any(|_| {
-            scene.frame();
-            scene.lifted()
-        }));
+        scene.lift();
         let now = scene.sim.session.binary_frame();
         let (body, flight) = (scene.body(), scene.flight());
         assert_eq!(body.rot_per_frame(), in_the_air << 8, "{label}");
@@ -130,18 +183,40 @@ fn phobos_turns_a_lifted_tank_at_the_jumpjet_rate() {
             if phobos { in_the_air << 8 } else { 4 << 8 }
         );
 
-        assert!((0..60).any(|_| {
-            scene.frame();
-            scene.height() > 200
-        }));
-        let effects = &mut FrameEffects::default();
-        scene
-            .sim
-            .release_locomotor(scene.lifter, true, &scene.rules, None, effects);
-        assert!((0..300).any(|_| {
-            scene.frame();
-            !scene.lifted()
-        }));
+        scene.drop_and_land();
         assert_eq!(scene.body().rot_per_frame(), 1 << 8, "{label}: ROT= again");
+    }
+}
+
+/// The lift and the landing write a new native rate, so taking a module's
+/// `ROTMultiplier` off gives back the rate of where the tank is then.
+#[test]
+fn a_rot_multiplier_taken_off_leaves_the_rate_of_the_moment() {
+    for (added_in_the_air, removed_in_the_air) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let label = format!("added {added_in_the_air}, removed {removed_in_the_air}");
+        let mut scene = Scene::new(lift_rules(true, ""));
+        assert_eq!(scene.rate(), 1);
+        let before = (!added_in_the_air).then(|| scene.double_the_rate());
+        if before.is_some() {
+            assert_eq!(scene.rate(), 2, "{label}: on the ground");
+        }
+        scene.lift();
+        let modifier = before.unwrap_or_else(|| {
+            assert_eq!(scene.rate(), 4, "{label}: in the air without it");
+            scene.double_the_rate()
+        });
+        assert_eq!(scene.rate(), 8, "{label}: in the air");
+        if removed_in_the_air {
+            scene.remove(modifier);
+            assert_eq!(scene.rate(), 4, "{label}: removed in the air");
+        }
+        scene.drop_and_land();
+        if !removed_in_the_air {
+            assert_eq!(scene.rate(), 2, "{label}: after the landing");
+            scene.remove(modifier);
+        }
+        assert_eq!(scene.rate(), 1, "{label}: on the ground without it");
     }
 }

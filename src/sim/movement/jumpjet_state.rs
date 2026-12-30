@@ -155,11 +155,6 @@ impl JumpjetRuntime {
         }
     }
 
-    /// [`jumpjet_flight::JumpjetFlight::follow_body`].
-    pub fn follow_body(&mut self, body: &super::FacingClass, frame: u32) {
-        self.flight.follow_body(body, frame);
-    }
-
     pub fn link(&mut self, type_params: &crate::rules::jumpjet_params::JumpjetParams) {
         self.params = jumpjet_flight::JumpjetFlightParams::link(type_params);
         self.flight = jumpjet_flight::JumpjetFlight::linked(&self.params);

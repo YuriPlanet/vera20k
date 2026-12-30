@@ -17,7 +17,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::modifiers::set_lifted_body_rot;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
@@ -29,6 +28,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::{CallFollowUp, CallFollowUps};
 use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
 
@@ -204,6 +204,7 @@ pub(crate) fn try_end_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
+    call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -216,6 +217,7 @@ pub(crate) fn try_end_piggyback(
             occupancy,
             entities,
             miners,
+            call_follow_ups,
             interner,
             houses,
             terrain,
@@ -258,6 +260,7 @@ pub(crate) fn foot_ai_end_piggyback(
         &substrate.occupancy,
         &mut substrate.entities,
         &substrate.miners,
+        &mut substrate.call_follow_ups,
         interner,
         houses,
         resolved_terrain.as_ref(),
@@ -297,6 +300,7 @@ pub(crate) fn end_admitted_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
+    call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -310,11 +314,8 @@ pub(crate) fn end_admitted_piggyback(
     let ended = end_piggyback(entity);
     // Phobos (hook `0x0054DAC4`) gives the body the turn rate back that the
     // lift took (`locomotor_lift::turn_as_a_jumpjet`).
-    if ended.lift_ended
-        && rules.phobos()
-        && let Some(object) = interner.object_type(entity.type_ref(), rules)
-    {
-        set_lifted_body_rot(entities, id, object.turret_rot);
+    if ended.lift_ended && rules.phobos() {
+        call_follow_ups.push(CallFollowUp::TypeBodyRot { id });
     }
     if ended.lift_ended
         && let Some(entity) = entities.get(id)

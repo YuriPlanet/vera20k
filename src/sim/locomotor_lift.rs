@@ -67,8 +67,8 @@ use crate::sim::combat::{
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ModuleEvent;
-use crate::sim::ext_modules::modifiers::set_lifted_body_rot;
+use crate::sim::ext_modules::modifiers::set_body_rot;
+use crate::sim::ext_modules::{ExtModules, ModuleEvent};
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
@@ -312,6 +312,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
                     &self.substrate.miners,
+                    &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -319,6 +320,7 @@ impl Simulation {
                     target,
                     rules,
                 );
+                self.apply_call_follow_ups(rules, effects);
             } else {
                 let answer = locomotor_stop_moving(
                     self.playfield_bounds(),
@@ -489,7 +491,12 @@ impl Simulation {
         let _ = entity.note_names();
         entity.lift_mut().lift_by(firer);
         if rules.phobos() {
-            turn_as_a_jumpjet(&mut self.substrate.entities, target, now);
+            turn_as_a_jumpjet(
+                &mut self.substrate.entities,
+                &mut self.ext_modules,
+                target,
+                now,
+            );
         }
         if let Some(firer) = self.substrate.entities.get_mut(firer) {
             let _ = firer.note_names();
@@ -1106,10 +1113,15 @@ impl Simulation {
 /// Phobos, at the end of `JumpjetLocomotionClass::Link_To_Object` (hook
 /// `0x0054AE44`): the body of `held` finishes its turn at `JumpjetTurnRate=`
 /// instead of `ROT=`, until the end of the lift gives the type's rate back
-/// ([`end_admitted_piggyback`]). The locomotor takes over the body's heading
+/// ([`CallFollowUp::TypeBodyRot`](crate::sim::world::CallFollowUp::TypeBodyRot)). The locomotor takes over the body's heading
 /// here; without Phobos it does so in the first frame of the flight
 /// (`0x0054B9AA..0x0054B9C1`).
-fn turn_as_a_jumpjet(entities: &mut EntityStore, held: u64, frame: u32) {
+fn turn_as_a_jumpjet(
+    entities: &mut EntityStore,
+    ext_modules: &mut ExtModules,
+    held: u64,
+    frame: u32,
+) {
     let Some(body) = entities.body_facing(held) else {
         return;
     };
@@ -1120,9 +1132,9 @@ fn turn_as_a_jumpjet(entities: &mut EntityStore, held: u64, frame: u32) {
     else {
         return;
     };
-    jumpjet.follow_body(&body, frame);
+    jumpjet.take_body_facing(body, frame);
     let turn_rate = jumpjet.params().turn_rate();
-    set_lifted_body_rot(entities, held, turn_rate);
+    set_body_rot(entities, ext_modules, held, turn_rate);
 }
 
 impl crate::sim::world::ObjectSubstrate {

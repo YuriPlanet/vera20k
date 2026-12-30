@@ -377,13 +377,6 @@ impl JumpjetFlight {
         self.target_height = height;
     }
 
-    /// Take over the heading of `body` and the turn it is making, at the
-    /// locomotor's own turn rate.
-    pub fn follow_body(&mut self, body: &FacingClass, frame: u32) {
-        self.facing.snap(body.current(frame), frame);
-        self.facing.set(body.destination(), frame);
-    }
-
     /// A fixture's target height.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_target_height_for_test(&mut self, target_height: i32) {

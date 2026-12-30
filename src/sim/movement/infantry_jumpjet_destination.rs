@@ -23,6 +23,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
+use crate::sim::world::CallFollowUps;
 use crate::sim::world::map_size_diamond;
 use crate::sim::world::owner_is_human;
 
@@ -34,6 +35,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
+    call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -103,6 +105,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
             occupancy,
             entities,
             miners,
+            call_follow_ups,
             interner,
             houses,
             resolved_terrain,
@@ -119,6 +122,7 @@ pub(super) fn prepare_jumpjet_infantry_destination(
             occupancy,
             entities,
             miners,
+            call_follow_ups,
             interner,
             houses,
             resolved_terrain,
