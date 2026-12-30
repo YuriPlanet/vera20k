@@ -247,9 +247,8 @@ mod in `Mods/`:
     the order and restarts via `Restart::Mod`. An order that this run already
     plays is only saved.
   - **Enable Mod / Disable Mod:** adds the selected mod to the end of the order
-    or takes it out, without deleting anything on disk.
-  - **Move Up / Move Down:** moves the selected enabled mod within the order.
-    Android has room for Move Up only.
+    or takes it out, without deleting anything on disk. Off and on again moves
+    a mod to the end, so the page has no buttons to move one.
   - **Delete Mod:** asks, then deletes the selected mod's folder and takes the
     mod out of the saved order. On desktop, a mod this run plays is refused,
     because the game still reads its files. The folder is renamed to

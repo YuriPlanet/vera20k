@@ -198,7 +198,6 @@ impl ModsPage<'_> {
         }
         let row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
         let position = self.position(row);
-        let enabled_mods = mods.draft().map_or(0, <[String]>::len);
         vec![
             (
                 mods_shell::USE,
@@ -210,11 +209,6 @@ impl ModsPage<'_> {
                 row.is_some_and(|r| {
                     r.folder.is_some() && (position.is_some() || r.needs.is_none())
                 }),
-            ),
-            (mods_shell::MOVE_UP, position.is_some_and(|pos| pos > 0)),
-            (
-                mods_shell::MOVE_DOWN,
-                position.is_some_and(|pos| pos + 1 < enabled_mods),
             ),
         ]
     }

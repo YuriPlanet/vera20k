@@ -701,8 +701,9 @@ You can play up to 32 mods together:
 
 1. In **Options → Mods**, select each mod you want and press **Enable Mod**. Enabled mods move to
    the top of the list with their place in the order: `[1]`, `[2]` and so on.
-2. Use **Move Up** and **Move Down** to change the order. Where two mods change the same thing,
-   the later one wins. Put a big mod that changes the whole game first and small ones after it.
+2. The mods load in the order you enable them. Where two mods change the same thing, the later
+   one wins, so enable a big mod that changes the whole game first and small ones after it. To
+   move a mod to the end, disable it and enable it again.
 3. Press **Apply Order**. It takes the place of **Play Only This** once you have changed
    something. VERA20k restarts with the mods in that order.
 

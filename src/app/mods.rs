@@ -279,7 +279,8 @@ impl Mods {
             .position(|entry| entry.eq_ignore_ascii_case(folder))
     }
 
-    /// Toggle `folder` enabled/disabled in the draft. Returns the new
+    /// Toggle `folder` enabled, last in the order, or disabled in the draft.
+    /// Off and on again is how a player moves a mod. Returns the new
     /// enabled state (`false` if refused because the mod needs a newer engine).
     pub fn toggle(&mut self, folder: &str) -> bool {
         let needs_newer = self.page.as_deref().is_some_and(|rows| {
@@ -299,22 +300,6 @@ impl Mods {
             return false;
         }
         draft.push(folder.to_owned());
-        true
-    }
-
-    /// Move an enabled mod by `delta` (`-1` up, `+1` down) within the draft.
-    pub fn move_by(&mut self, folder: &str, delta: isize) -> bool {
-        let Some(draft) = self.draft.as_mut() else {
-            return false;
-        };
-        let Some(pos) = draft.iter().position(|f| f.eq_ignore_ascii_case(folder)) else {
-            return false;
-        };
-        let target = pos as isize + delta;
-        if target < 0 || target >= draft.len() as isize {
-            return false;
-        }
-        draft.swap(pos, target as usize);
         true
     }
 
@@ -2017,17 +2002,18 @@ mod tests {
         assert!(!mods.toggle("Future"));
         assert_eq!(mods.position_of("Future"), None);
 
-        // Enable Zulu, move up ahead of Alpha, check ordering.
+        // Enable Zulu, then Alpha again so it loads last.
         assert!(mods.toggle("Zulu"));
         assert_eq!(mods.position_of("Zulu"), Some(1));
         assert!(mods.order_waits());
-        assert!(mods.move_by("Zulu", -1));
+        assert!(!mods.toggle("Alpha"));
+        assert!(mods.toggle("Alpha"));
         assert_eq!(mods.draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
         let ordered = ordered_rows(&installed, mods.draft().unwrap());
         let folders: Vec<Option<&str>> = ordered.iter().map(|r| r.folder.as_deref()).collect();
         assert_eq!(folders, [None, Some("Zulu"), Some("Alpha"), Some("Future")]);
 
-        // Disable it again: the saved order is back.
+        // Disable Zulu: the saved order is back.
         assert!(!mods.toggle("Zulu"));
         assert_eq!(mods.draft(), Some(&["Alpha".to_owned()][..]));
         assert!(!mods.order_waits());
@@ -2185,7 +2171,11 @@ mod tests {
         ]);
         assert_eq!(mods.full_conversion_conflict_slots(), vec![2, 3]);
 
-        assert!(mods.move_by("ClientMO", -1));
+        mods.set_draft(vec![
+            "ClientMO".into(),
+            "DeltaAddon".into(),
+            "StandaloneRules".into(),
+        ]);
         assert_eq!(mods.full_conversion_conflict_slots(), vec![1, 3]);
     }
 }

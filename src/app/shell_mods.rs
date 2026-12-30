@@ -268,7 +268,6 @@ pub fn handle_mods_mouse(
     let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
     let picked_folder_str = picked_row.and_then(|r| r.folder.as_deref());
     let position = picked_folder_str.and_then(|f| mods.position_of(f));
-    let enabled_mods = mods.draft().map_or(0, <[String]>::len);
     #[cfg(target_os = "android")]
     let (picked, naming) = (
         picked_folder(mods, dialogs).is_some(),
@@ -288,11 +287,6 @@ pub fn handle_mods_mouse(
             picked_row.is_some_and(|r| {
                 r.folder.is_some() && (position.is_some() || r.needs.is_none())
             }),
-        ),
-        (mods_shell::MOVE_UP, position.is_some_and(|pos| pos > 0)),
-        (
-            mods_shell::MOVE_DOWN,
-            position.is_some_and(|pos| pos + 1 < enabled_mods),
         ),
         #[cfg(target_os = "android")]
         (mods_shell::RENAME, picked),
@@ -348,20 +342,6 @@ pub fn handle_mods_mouse(
         Some(mods_shell::TOGGLE) => {
             if let Some(folder) = picked_folder_str.map(str::to_owned) {
                 mods.toggle(&folder);
-                reorder_rows(mods, dialogs, Some(&folder));
-            }
-        }
-        Some(mods_shell::MOVE_UP) => {
-            if let Some(folder) = picked_folder_str.map(str::to_owned)
-                && mods.move_by(&folder, -1)
-            {
-                reorder_rows(mods, dialogs, Some(&folder));
-            }
-        }
-        Some(mods_shell::MOVE_DOWN) => {
-            if let Some(folder) = picked_folder_str.map(str::to_owned)
-                && mods.move_by(&folder, 1)
-            {
                 reorder_rows(mods, dialogs, Some(&folder));
             }
         }

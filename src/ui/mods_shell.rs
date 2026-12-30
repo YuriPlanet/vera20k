@@ -2,9 +2,11 @@
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
 //! folder after the original game, the enabled ones first in load order, what
 //! the selected one says of itself, and Play Only This (Apply Order once the
-//! order has changed), Enable or Disable Mod, Move Up, Move Down, Delete Mod,
-//! Get Mods, Add Mod, Open Mods Folder and Back (docs/en/modding.md). Only what a player needs stands here: making a mod
-//! starts in Add Mod's box (`app::shell_mod_import`).
+//! order has changed), Enable or Disable Mod, Delete Mod, Get Mods, Add Mod,
+//! Open Mods Folder and Back (docs/en/modding.md). Only what a player needs
+//! stands here: a mod that is enabled goes last, so the order needs no buttons
+//! of its own, and making a mod starts in Add Mod's box
+//! (`app::shell_mod_import`).
 //!
 //! The rows and the choice belong to `app::mods`; this is the page's shape,
 //! which Get Mods ([`crate::ui::get_mods_shell`]) shares.
@@ -33,13 +35,9 @@ pub const PIN: u16 = 0x7E38;
 /// Android: rename the selected mod's folder.
 #[cfg(target_os = "android")]
 pub const RENAME: u16 = 0x7E39;
-/// Enable or disable the selected mod without deleting files.
+/// Enable the selected mod, last in load order, or disable it, without
+/// deleting files.
 pub const TOGGLE: u16 = 0x7E3A;
-/// Move the selected enabled mod earlier in load order.
-pub const MOVE_UP: u16 = 0x7E3B;
-/// Move the selected enabled mod later in load order. Android's column has no
-/// room for it: Move Up alone reaches every order.
-pub const MOVE_DOWN: u16 = 0x7E3C;
 
 /// The Options button's caption and the page's heading.
 pub const TITLE_KEY: &str = "VERA:Mods";
@@ -173,29 +171,26 @@ fn name_dialog_nodes() -> [NodeSpec; 3] {
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
-    MenuPageButtonSpec::new(MOVE_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
-    MenuPageButtonSpec::new(ADD, 203, "VERA:ModAdd", "VERA:ModAddHelp"),
-    MenuPageButtonSpec::new(OPEN_FOLDER, 230, "VERA:ModExport", "VERA:ModExportHelp"),
-    MenuPageButtonSpec::new(RENAME, 257, "VERA:ModRename", "VERA:ModRenameHelp"),
-    MenuPageButtonSpec::new(DELETE, 284, "VERA:ModDelete", "VERA:ModDeleteHelp"),
-    MenuPageButtonSpec::new(PIN, 311, "VERA:ModPin", "VERA:ModPinHelp"),
+    MenuPageButtonSpec::new(ADD, 176, "VERA:ModAdd", "VERA:ModAddHelp"),
+    MenuPageButtonSpec::new(OPEN_FOLDER, 203, "VERA:ModExport", "VERA:ModExportHelp"),
+    MenuPageButtonSpec::new(RENAME, 230, "VERA:ModRename", "VERA:ModRenameHelp"),
+    MenuPageButtonSpec::new(DELETE, 257, "VERA:ModDelete", "VERA:ModDeleteHelp"),
+    MenuPageButtonSpec::new(PIN, 284, "VERA:ModPin", "VERA:ModPinHelp"),
 ];
 
 #[cfg(not(target_os = "android"))]
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
     MenuPageButtonSpec::new(TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
-    MenuPageButtonSpec::new(MOVE_UP, 176, "VERA:ModMoveUp", "VERA:ModMoveUpHelp"),
-    MenuPageButtonSpec::new(MOVE_DOWN, 203, "VERA:ModMoveDown", "VERA:ModMoveDownHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(DELETE, 230, "VERA:ModDelete", "VERA:ModDeleteHelp"),
+    MenuPageButtonSpec::new(DELETE, 176, "VERA:ModDelete", "VERA:ModDeleteHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(GET, 257, "VERA:GetMods", "VERA:GetModsHelp"),
+    MenuPageButtonSpec::new(GET, 203, "VERA:GetMods", "VERA:GetModsHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    MenuPageButtonSpec::new(ADD, 284, "VERA:ModAdd", "VERA:ModAddHelp"),
+    MenuPageButtonSpec::new(ADD, 230, "VERA:ModAdd", "VERA:ModAddHelp"),
     MenuPageButtonSpec::new(
         OPEN_FOLDER,
-        311,
+        257,
         "VERA:ModsOpenFolder",
         "VERA:ModsOpenFolderHelp",
     ),
@@ -420,7 +415,7 @@ mod tests {
         }
         assert_eq!(
             compute_layout(800, 600).page.button_rect(OPEN_FOLDER),
-            Some(RectPx::new(644, 493, 156, 42))
+            Some(RectPx::new(644, 409, 156, 42))
         );
     }
 

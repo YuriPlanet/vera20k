@@ -101,7 +101,7 @@ Auf arm64 mit `--profile fast` gemessen, wobei der Helfer dann auch die Wasm-Eng
 
 ## Die Mods-Seite unter Android
 
-Die App besitzt ihren Speicher, kein Dateimanager kann also `files/Mods` öffnen. Die Seite behält ihre Liste, Play Only This (oder Apply Order), Enable Mod und Move Up, hat aber keinen Platz für Move Down; die übrigen Zeilen der rechten Spalte gehören Android:
+Die App besitzt ihren Speicher, kein Dateimanager kann also `files/Mods` öffnen. Die Seite behält ihre Liste, Play Only This (oder Apply Order) und Enable Mod; die übrigen Zeilen der rechten Spalte gehören Android:
 
 | Zeile | Aktion |
 |---|---|
