@@ -1060,7 +1060,6 @@ export const PT_BR_LOCALE: ExtraLocaleBundle = {
     'Resources': 'Recursos',
     'Restart': 'Reiniciar',
     'Restore': 'Restaurar',
-    'Resume Match': 'Retomar partida',
     'Retail Assets (ra2_dir)': 'Arquivos originais (ra2_dir)',
     'Retail Default': 'Padrão original',
     'Retail YR': 'YR original',

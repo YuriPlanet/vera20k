@@ -1060,7 +1060,6 @@ export const ZH_TW_LOCALE: ExtraLocaleBundle = {
     'Resources': '資源豐富度',
     'Restart': '重新播放',
     'Restore': '還原參數',
-    'Resume Match': '恢復對局',
     'Retail Assets (ra2_dir)': '原版遊戲資源 (ra2_dir)',
     'Retail Default': '原版預設',
     'Retail YR': '原版《尤里的復仇》',

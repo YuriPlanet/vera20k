@@ -58,6 +58,7 @@ import {
   setActiveRoomGameMode,
   speedCodeToLabel,
 } from '../ui/rosterAndLobbyFormat';
+import { reconnectLabel } from './onlineAlerts';
 
 export interface RoomStudioViewContext {
   renderAll: () => void;
@@ -248,7 +249,7 @@ export function patchRoomStudioLiveDom(stage: HTMLElement): boolean {
     const existingBtn = resumeHost.querySelector('#room-resume-match-btn');
     if (showResume && !existingBtn) {
       resumeHost.innerHTML = `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-        L('Resume Match', '重连恢复对局', 'Match fortsetzen', 'กลับเข้าแมตช์ต่อ', 'Vào lại trận')
+        reconnectLabel()
       )}</button>`;
     } else if (!showResume && existingBtn) {
       resumeHost.innerHTML = '';
@@ -466,7 +467,7 @@ export function renderRoomStudio(stage: HTMLElement, ctx: RoomStudioViewContext)
         <span data-room-resume-host class="contents">${
           offersResume(liveRoom)
             ? `<button id="room-resume-match-btn" class="btn-amber h-8 px-3 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(
-                L('Resume Match', '重连恢复对局', 'Match fortsetzen', 'กลับเข้าแมตช์ต่อ', 'Vào lại trận')
+                reconnectLabel()
               )}</button>`
             : ''
         }</span>

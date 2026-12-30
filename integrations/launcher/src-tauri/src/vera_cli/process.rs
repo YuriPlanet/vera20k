@@ -779,6 +779,7 @@ pub fn spawn_engine_managed_with_room(
         hide_on_launch,
     );
 
+    let launched = player.map(|(launch, fresh)| (launch.clone(), fresh));
     let app_clone = app.clone();
     let running_clone = running.clone();
     let mode_owned = mode.to_string();
@@ -820,9 +821,13 @@ pub fn spawn_engine_managed_with_room(
                 .and_then(|r| r.get("can_return"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-        if let Some(id) = &match_id {
-            if match_is_over(&result_str, exit_code, can_return) {
+        if match_is_over(&result_str, exit_code, can_return) {
+            if let Some(id) = &match_id {
                 vera20k_util::util::match_rejoin::forget(&rejoin_dir, id);
+            }
+        } else if let (Some((launch, fresh)), false) = (launched, can_return) {
+            if let Some(lobby) = app_clone.try_state::<crate::lobby_v4::LobbyManager>() {
+                lobby.game_lost(launch, fresh);
             }
         }
         let reason = if was_stopped {

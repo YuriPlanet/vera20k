@@ -1060,7 +1060,6 @@ export const KO_LOCALE: ExtraLocaleBundle = {
     'Resources': '자원',
     'Restart': '다시 시작',
     'Restore': '복원',
-    'Resume Match': '경기 재개',
     'Retail Assets (ra2_dir)': '원작 게임 파일 (ra2_dir)',
     'Retail Default': '원작 기본값',
     'Retail YR': '원작 YR',

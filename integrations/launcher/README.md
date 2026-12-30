@@ -26,8 +26,9 @@ minutes after losing contact. Wait for the game to catch up before giving
 orders. Quitting or closing the game normally ends your participation.
 
 A room with Computer Takeover also lets you return after you quit. The
-computer plays your base meanwhile. The offer ends after ten minutes, when
-the match is over, or when you join another room or Quick Match.
+computer plays your base meanwhile. You can close the launcher and still
+return. The offer ends after ten minutes, when the match is over, or when
+you join another room or Quick Match, sign out or sign in again.
 
 ## Game Options
 

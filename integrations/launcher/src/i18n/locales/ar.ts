@@ -1060,7 +1060,6 @@ export const AR_LOCALE: ExtraLocaleBundle = {
     'Resources': 'الموارد',
     'Restart': 'إعادة التشغيل',
     'Restore': 'استعادة',
-    'Resume Match': 'استئناف المباراة',
     'Retail Assets (ra2_dir)': 'ملفات اللعبة الأصلية (ra2_dir)',
     'Retail Default': 'الافتراضي الأصلي',
     'Retail YR': 'YR الأصلي',

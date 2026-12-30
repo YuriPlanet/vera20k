@@ -1060,7 +1060,6 @@ export const RU_LOCALE: ExtraLocaleBundle = {
     "Resources": "Ресурсы",
     "Restart": "Перезапуск",
     "Restore": "Восстановить",
-    "Resume Match": "Вернуться в матч",
     "Retail Assets (ra2_dir)": "Оригинальные файлы (ra2_dir)",
     "Retail Default": "Как в оригинале",
     "Retail YR": "Оригинальная YR",

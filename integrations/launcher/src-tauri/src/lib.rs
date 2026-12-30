@@ -306,9 +306,11 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 app_handle.state::<DiscordRpcManager>().shutdown();
                 let mgr = app_handle.state::<LobbyManager>().inner().clone();
+                let playing = app_handle.state::<RunningEngine>().busy();
                 let app = app_handle.clone();
                 tauri::async_runtime::block_on(async move {
-                    mgr.sign_out(&app).await;
+                    mgr.close(&app, &lobby_v4::rejoin::directory(), playing)
+                        .await;
                 });
             }
         });

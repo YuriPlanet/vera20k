@@ -1881,13 +1881,22 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  // How often an offer was dropped. One the launcher is still reading then is void as well.
+  let drops = 0;
+
   async function refreshRejoinOffer(): Promise<boolean> {
     if (!isLiveOnline() || state.engine.running || state.online.resumableMatch) return false;
     const base = state.online.lobbyUrl;
     const player = state.online.playerId;
+    const before = drops;
     const offer = await fetchRejoinOffer().catch(() => null);
     if (base !== state.online.lobbyUrl || player !== state.online.playerId ||
         state.engine.running || state.online.resumableMatch) return false;
+    // The room can reopen before the game has closed, or before its offer is read.
+    if (offer && (drops !== before || offer.matchId === state.online.endedMatchId)) {
+      void forgetRejoin(offer.matchId).catch(() => {});
+      return false;
+    }
     clearTimeout(offerExpiry);
     state.online.rejoinOffer = offer && offer.expiresEpochMs > Date.now() ? offer : null;
     if (offer && state.online.rejoinOffer) {
@@ -1905,6 +1914,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   /** The match on offer is over, or the player has gone on to other players: the lobby lets
    * nobody back into it then. */
   function dropRejoinOffer(): void {
+    drops += 1;
     const offer = state.online.rejoinOffer;
     if (!offer) return;
     clearTimeout(offerExpiry);
@@ -2352,6 +2362,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
           // Whoever joins twice is there already, and does not get the settings again.
           const again = ev.kind === 'joined' && rm.inRoom && rm.channelId === String(ch?.id || chName);
           if (!again) dropRejoinOffer();
+          if (ev.kind === 'room_reopened') state.online.endedMatchId = rm.activeMatchId;
           if (again && rm.hostName === hostMem?.name) continue;
           pendingHostUpload = null;
           rm.mapUploadFailed = null;

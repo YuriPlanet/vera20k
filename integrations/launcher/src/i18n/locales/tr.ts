@@ -1060,7 +1060,6 @@ export const TR_LOCALE: ExtraLocaleBundle = {
     'Resources': 'Kaynaklar',
     'Restart': 'Yeniden Başlat',
     'Restore': 'Geri Yükle',
-    'Resume Match': 'Maça Devam Et',
     'Retail Assets (ra2_dir)': 'Orijinal Varlıklar (ra2_dir)',
     'Retail Default': 'Orijinal Varsayılan',
     'Retail YR': 'Orijinal YR',

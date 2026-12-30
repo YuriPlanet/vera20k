@@ -1060,7 +1060,6 @@ export const SV_LOCALE: ExtraLocaleBundle = {
     Resources: 'Resurser',
     Restart: 'Starta om',
     Restore: 'Återställ',
-    'Resume Match': 'Återuppta match',
     'Retail Assets (ra2_dir)': 'Originalresurser (ra2_dir)',
     'Retail Default': 'Originalstandard',
     'Retail YR': 'Original-YR',
