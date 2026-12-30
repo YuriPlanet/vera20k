@@ -61,6 +61,14 @@ describe('Changing rooms', () => {
     app.toggleQuickMatch();
     return async () => { answer({ version: '0.5.4:abc', rules_digest: 'a'.repeat(64) }); await flushAsync(); };
   };
+  const search = () => { slow(mocks.startQuickMatchQueue); app.toggleQuickMatch(); };
+  /** The ways to pick the room that is selected in the list. */
+  const picks = {
+    'from an invite': () => void invite('Next room'),
+    'with Join': () => click('#cta-primary-lobby'),
+    'with Spectate': () => click('#cta-spectate-lobby'),
+  };
+  const ways = Object.keys(picks) as (keyof typeof picks)[];
   const pressJoinOfVeraBot = () => {
     app.state.online.room.inRoom = false;
     listRooms();
@@ -115,6 +123,8 @@ describe('Changing rooms', () => {
     answer(joined(next));
     await flushAsync();
     expect(app.state.online.room.channelId).toBe('next');
+    expect(toasts()).toBe('Joined room from invite: Next room');
+    document.getElementById('toast-root')!.replaceChildren();
 
     // A room it could not join can be asked for again, and so can another while a join is under way.
     mocks.joinLobbyRoom.mockRejectedValueOnce('This room is full. (room_full)');
@@ -281,18 +291,74 @@ describe('Changing rooms', () => {
     expect(asked()).toEqual([backToLobby]);
   });
 
-  it('joins an open room as a spectator, unless the player has gone on to another', async () => {
+  const cancelSearch = () => { slow(mocks.cancelQuickMatchQueue); app.toggleQuickMatch(); };
+  const leave = () => { slow(mocks.leaveLobbyRoom); app.leaveActiveRoom(); };
+  it.each([
+    ['goes on to another', () => {}, () => { slow(mocks.joinLobbyRoom); void invite('Other room'); }],
+    ['begins a search', () => {}, search],
+    ['cancels the last search', search, cancelSearch],
+    ['leaves their last room', () => {}, leave],
+  ])('chooses nothing in a room to spectate for a player who then %s', async (_, before, then) => {
+    before();
     listRooms(next);
     pick('next');
     const { answer } = slow(mocks.joinLobbyRoom);
     click('#cta-spectate-lobby');
-    slow(mocks.joinLobbyRoom);
-    void invite('Other room');
+    then();
     answer(joined(next));
     await flushAsync();
     expect(asked()).toEqual([]);
+  });
 
+  it.each([
+    ['cancels a search', () => { search(); cancelSearch(); }],
+    ['leaves', leave],
+    ['hears that it has closed', () => {}],
+  ])('does not say that a player has joined from an invite who %s before the answer', async (_, then) => {
+    const { answer } = slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    then();
+    app.applyLobbyEvents(reply(event('channel_left'), event('joined', { channel: next, members: [{ name: 'Tanya', flags: 1 }] }), event('channel_left')));
+    answer(reply());
+    await flushAsync();
+    expect(toasts()).not.toContain('Joined room from invite');
+    expect(app.state.subTab).not.toBe('room');
+  });
+
+  it('says that a player has joined from an invite only when the page shows that room', async () => {
+    const [first, , last] = ['Next room', 'Other room', 'Next room'].map((name) => {
+      const held = slow(mocks.joinLobbyRoom);
+      void invite(name);
+      return held;
+    });
+    const enters = (channel: object) => [event('channel_left'), event('joined', { channel, members: [] })];
+    first.answer(reply(...enters(next), ...enters(room('other', 'Other room'))));
+    await flushAsync();
+    expect(app.state.online.room.channelId).toBe('other');
+    expect(toasts()).toBe('');
+    last.answer(reply(...enters(next)));
+    await flushAsync();
+    expect(toasts()).toBe('Joined room from invite: Next room');
+  });
+
+  it.each([
+    ['spectates in', '#cta-primary-lobby', '#cta-spectate-lobby', [['choices', expect.objectContaining({ observer: true })]]],
+    ['takes a seat in', '#cta-spectate-lobby', '#cta-primary-lobby', []],
+  ])('%s a room that the player is already joining, if they ask for that last', async (_, first, last, choices) => {
+    listRooms(next);
+    pick('next');
+    const { answer } = slow(mocks.joinLobbyRoom);
+    click(first);
+    click(last);
+    answer(joined(next));
+    await flushAsync();
+    expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(1);
+    expect(asked()).toEqual(choices);
+  });
+
+  it('joins an open room as a spectator', async () => {
     app.state.online.room.inRoom = false;
+    listRooms(next);
     pick('next');
     mocks.joinLobbyRoom.mockResolvedValueOnce(joined(next));
     click('#cta-spectate-lobby');
@@ -620,16 +686,9 @@ describe('Changing rooms', () => {
     ['from an invite', 'has opened since the Cancel'],
     ['from an invite', 'has yet to open for the first pick'],
     ['from an invite', 'they had picked during that search'],
-  ])('brings a player back who cancels a search and picks their last room again %s, which %s', async (how, room) => {
-    const opens = () => app.applyLobbyEvents(joined(next)), again = {
-      'from an invite': () => void invite('Next room'),
-      'with Join': () => click('#cta-primary-lobby'),
-      'with Spectate': () => click('#cta-spectate-lobby'),
-    }[how]!;
-    const steps = [() => { slow(mocks.joinLobbyRoom); void invite('Next room'); }, () => {
-      slow(mocks.startQuickMatchQueue);
-      app.toggleQuickMatch();
-    }];
+  ] as const)('brings a player back who cancels a search and picks their last room again %s, which %s', async (how, room) => {
+    const opens = () => app.applyLobbyEvents(joined(next)), again = picks[how];
+    const steps = [() => { slow(mocks.joinLobbyRoom); void invite('Next room'); }, search];
     if (room.includes('during')) steps.reverse();
     steps[0]();
     if (room.includes('page')) opens();
@@ -657,13 +716,56 @@ describe('Changing rooms', () => {
     expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(2);
   });
 
+  it.each(ways.flatMap((how) => [[how, 'a search'], [how, 'another room']] as const))('brings a player back who picks their room again %s after %s', async (how, last) => {
+    app.applyLobbyEvents(joined(next));
+    if (last === 'a search') search();
+    else { slow(mocks.joinLobbyRoom); void invite('Other room'); }
+    listRooms(next);
+    pick('next');
+    slow(mocks.joinLobbyRoom);
+    picks[how]();
+    expect(mocks.joinLobbyRoom).toHaveBeenLastCalledWith('Next room', '');
+    for (const channel of [last === 'a search' ? queue : room('other', 'Other room'), next]) {
+      app.applyLobbyEvents(reply(event('channel_left'), event('joined', { channel, members: [{ name: 'Tanya', flags: 1 }] })));
+    }
+    expect(app.state.qm.searching).toBe(false);
+    expect(app.state.online.room.channelId).toBe('next');
+  });
+
+  it.each(ways)('ends a search that the lobby has not heard of when the player picks their room again %s', async (how) => {
+    app.applyLobbyEvents(joined(next));
+    const goOn = searchSlowly();
+    listRooms(next);
+    pick('next');
+    picks[how]();
+    expect(app.state.subTab).toBe('room');
+    await goOn();
+    expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+    expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+    expect(app.state.online.room.channelId).toBe('next');
+  });
+
+  it.each(['is on its way', 'still checks the game'])('goes on with a search that %s when the last room opens again after its match', async (when) => {
+    app.state.online.room.inRoom = false;
+    const goOn = when === 'is on its way' ? (search(), flushAsync) : searchSlowly();
+    // Without its last host, the room has a new name.
+    const channel = room('next', "Yuri's_game");
+    app.applyLobbyEvents(reply(event('room_reopened', { channel, members: [{ name: 'Yuri', flags: 1 }, { name: 'Boris', flags: 0 }] })));
+    expect(app.state.online.room.channelName).toBe("Yuri's_game");
+    expect(app.state.subTab).not.toBe('room');
+    await goOn();
+    expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+    app.applyLobbyEvents(reply(event('channel_left'), event('joined', { channel: queue, members: [] })));
+    expect(app.state.online.qm.inQueue).toBe(true);
+    expect(mocks.cancelQuickMatchQueue).not.toHaveBeenCalled();
+  });
+
   it('opens the room that the page still shows once a Cancel has failed', async () => {
-    slow(mocks.startQuickMatchQueue);
-    app.toggleQuickMatch();
+    search();
     mocks.cancelQuickMatchQueue.mockRejectedValueOnce('Lobby offline');
     app.toggleQuickMatch();
     await flushAsync();
-    await invite('Old room');
+    await invite('old room');
     expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
     expect(app.state.subTab).toBe('room');
   });

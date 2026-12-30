@@ -445,12 +445,14 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
     }
     const targetLower = action.roomName.toLowerCase();
     // Joining the room again would bring it back without its settings.
-    if (hasActiveRoom() && !state.online.qm.cancelling && state.online.room.channelName.toLowerCase() === targetLower) {
+    if (onlineCtrl.staysIn(action.roomName)) {
+      leaveQuickMatchQueueIfActive(true);
       openActiveRoom();
       return;
     }
     const joined = () => {
-      if (state.qm.searching) return; // Begun since, and its page stays open.
+      // The page of a search begun since stays open, and the room may have closed.
+      if (state.qm.searching || !hasActiveRoom()) return;
       openActiveRoom();
       showToast(
         L(
@@ -608,7 +610,8 @@ const roomActions = createRoomActions({
   joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
   moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   newPicks: () => onlineCtrl.newPicks(),
-  outdatePicks: () => onlineCtrl.outdatePicks(),
+  outdatePicks: (heard) => onlineCtrl.outdatePicks(heard),
+  staysIn: (name) => onlineCtrl.staysIn(name),
   failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),

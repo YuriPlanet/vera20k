@@ -178,14 +178,22 @@ fn a_player_hears_of_their_new_room_when_the_reply_leaves_it_out() {
         let payload = json!({ "channel": { "name": name } });
         json!({ "sequence": sequence, "kind": kind, "payload": payload })
     };
-    let earlier = entered(5, "joined", "Boris's_game");
-    let chat = json!({ "sequence": 6, "kind": "chat", "payload": {} });
-    for (operation, channel, own) in [
-        ("join", json!("Yuri's_game"), "joined"),
-        ("create", json!({ "name": "Yuri's_game" }), "created"),
+    let chat = [json!({ "sequence": 6, "kind": "chat", "payload": {} })];
+    let visits = [(4, "Yuri's_game"), (5, "Boris's_game")];
+    let visits = visits.map(|(sequence, name)| entered(sequence, "joined", name));
+    for (operation, channel, own, visits) in [
+        ("join", json!("Yuri's_game"), "joined", &visits[..]),
+        ("join", json!("Yuri's_game"), "joined", &[]),
+        (
+            "create",
+            json!({ "name": "Yuri's_game" }),
+            "created",
+            &visits[1..],
+        ),
     ] {
-        let own = entered(7, own, "Yuri's_game");
-        let (first, then) = ([earlier.clone(), chat.clone()], own.clone());
+        let mut expected = [visits, &chat].concat();
+        let (first, then) = (expected.clone(), entered(7, own, "Yuri's_game"));
+        expected.push(then.clone());
         let lobby = lobby(
             move |request| match request {
                 "get /v1/events?after=6 http/1.1" => {
@@ -198,14 +206,35 @@ fn a_player_hears_of_their_new_room_when_the_reply_leaves_it_out() {
             },
             Value::Null,
         );
-        let launcher = signed_in(lobby, 4);
+        let launcher = signed_in(lobby, 3);
 
         let payload = json!({ "channel": channel });
         let answer = block_on(launcher.send_command(mock_app().handle(), operation, payload));
         let answer = answer.unwrap();
-        assert_eq!(answer.events, [earlier.clone(), chat.clone(), own]);
+        assert_eq!(answer.events, expected);
         assert_eq!(answer.cursor, 7);
     }
+}
+
+#[test]
+fn a_reply_says_nothing_to_a_player_who_has_signed_out_since() {
+    let launcher = LobbyManager::default();
+    let signs_out = launcher.clone();
+    let lobby = lobby(
+        move |request| {
+            // The launcher asks for the room that the reply has left out.
+            if request.starts_with("get") {
+                *block_on(signs_out.session.lock()) = None;
+            }
+            Some((200, options(5, 8)))
+        },
+        Value::Null,
+    );
+    *block_on(launcher.session.lock()) = Some(session(lobby, 4));
+
+    let payload = json!({ "channel": "Yuri's_game" });
+    let answer = block_on(launcher.send_command(mock_app().handle(), "join", payload));
+    assert_eq!(answer.unwrap_err(), "Not signed in to VERA 20000 Online.");
 }
 
 #[test]
@@ -715,6 +744,7 @@ fn a_search_reaches_the_matchbot_unless_the_player_cancels() {
             let lobby = lobby_reading(
                 move |(request, body)| {
                     if request.starts_with("get") {
+                        sent.send(json!({ "operation": "get" })).unwrap();
                         return Some((200, options(5, 8)));
                     }
                     let new = last != body["request_id"];
@@ -741,7 +771,7 @@ fn a_search_reaches_the_matchbot_unless_the_player_cancels() {
             let (search, ()) = join(launcher.start_quick_match(&app, 0, 0), cancel).await;
             assert_eq!(search.err(), cancels.then(|| "gave_way".to_string()));
             let expected: &[&str] = if cancels {
-                &["join Lob_40_0", "join Lob_41_2"]
+                &["join Lob_40_0", "join Lob_41_2", "get "]
             } else {
                 &["join Lob_40_0", "join Lob_40_0", "chat ", "chat "]
             };

@@ -1635,8 +1635,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
   const picks = new Map<string, Move>();
   /** The answers to the moves made since the last search began. */
   const newPicks = () => [...picks.values()].flatMap(({ answer, outdated }) => answer && !outdated ? [answer] : []);
-  function outdatePicks(): void {
+  /** What the player does next outdates the rooms they picked before. Once the lobby has heard of it,
+   * nothing is left to do in the last one either. */
+  function outdatePicks(heard = true): void {
     for (const move of picks.values()) move.outdated = true;
+    if (heard) lastMove = { to: '', answer: null, outdated: true };
+  }
+
+  /** Whether the player is in this room, and nothing that the lobby has heard of takes them out of it. */
+  function staysIn(name: string): boolean {
+    const { room, qm } = state.online;
+    const there = room.channelName.toLowerCase() === name.toLowerCase();
+    return there && moves.size === 0 && !(state.qm.searching && qm.asked);
   }
 
   /** The lobby has let the player in there, or has answered that move. It is done with the ones before too. */
@@ -1666,21 +1676,26 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     }
   }
 
+  /** What follows once the player is in the room they have asked for last. */
+  let whenIn: (() => void) | undefined;
+
   /** Joins a room once, however often the player asks, unless they have gone elsewhere since.
-   * `joined` runs once the player is in, if they have not picked another. */
+   * The last `joined` runs once the player is in, if they are not on their way out again. */
   async function joinRoom(name: string, key = '', joined?: () => void): Promise<void> {
     const wanted = () => lastMove.to === name && !lastMove.outdated;
+    whenIn = joined;
     if (moves.has(lastMove) && wanted()) return;
     const { qm } = state.online;
     // The player may pick even the room of a match they have cancelled.
     if (qm.dropped && name.toLowerCase() === quickMatchRoomName(qm.dropped).toLowerCase()) qm.dropped = null;
     try {
-      await moveTo(name, () => joinLobbyRoom(name, key));
-      if (lastMove.to === name) joined?.();
+      const done = moveTo(name, () => joinLobbyRoom(name, key)), move = lastMove;
+      await done;
+      if (lastMove === move) whenIn?.();
     } catch (err) {
       // An invite can come before the room list that shows the lock, or with an old password.
       const asks = String(err).includes('room_password') && wanted() && !isModalOpen();
-      if (asks) openJoinPasswordModal(name, joined);
+      if (asks) openJoinPasswordModal(name, whenIn);
       if (key || !asks) showToast(String(err), 'warning');
     }
   }
@@ -2172,7 +2187,6 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     qm.cancelled = true;
     qm.dropped = qm.paired ?? qm.dropped;
     qm.paired = null;
-    qm.stray = false;
   }
 
   /** A search, or the way to the room of its match, has failed. */
@@ -2192,19 +2206,18 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     dropQuickMatch();
     // The lobby has not heard of this search yet: the player stays in their room, or on the way to one.
     if (!heard && (room.inRoom || moves.size > 0)) return;
+    qm.stray = false;
     // It also takes them out of any room they have asked for before.
     outdatePicks();
     const move: Move = { to: 'Lob_41_2', answer: null, outdated: false };
     moves.add(move);
-    const cancelling: Promise<void> = cancelQuickMatchQueue().then((news) => {
+    qm.cancelling = cancelQuickMatchQueue().then((news) => {
       applyLobbyEvents(news);
       arrive(move.to, move);
     }, () => {
       moves.delete(move);
-      if (qm.cancelling === cancelling) qm.cancelling = null;
       if (qm.cancelled && qm.stray) strayed();
     });
-    qm.cancelling = cancelling;
   }
 
   /** A request from before the Cancel was slow, and has put the player in the queue or the room
@@ -2304,8 +2317,9 @@ export function createOnlineController(deps: OnlineControllerDeps) {
             if (!state.qm.searching) strayed();
             continue;
           }
-          // A search begun on the way to this room goes on, and its page stays open.
-          const searchesOn = state.qm.searching && picks.get(chName.toLowerCase())?.outdated === true;
+          // A search begun on the way to this room, or at the end of its match, goes on, and its page stays open.
+          const before = ev.kind === 'room_reopened' || picks.get(chName.toLowerCase())?.outdated === true;
+          const searchesOn = state.qm.searching && before;
           if (!searchesOn) {
             leaveQuickMatchQueueIfActive(false);
             state.online.qm.cancelled = true;
@@ -3976,6 +3990,7 @@ export function createOnlineController(deps: OnlineControllerDeps) {
     moveTo,
     newPicks,
     outdatePicks,
+    staysIn,
     joinRoom,
     toggleGuestReady,
     hydrateActiveRoomFromHostOptions,

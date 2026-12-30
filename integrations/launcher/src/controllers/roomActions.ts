@@ -65,7 +65,8 @@ export interface RoomActionsDeps {
   joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
   moveTo: (name: string, ask: () => Promise<LobbyEventsPayload>) => Promise<void>;
   newPicks: () => unknown[];
-  outdatePicks: () => void;
+  outdatePicks: (heard?: boolean) => void;
+  staysIn: (roomName: string) => boolean;
   failQuickMatch: (err: unknown) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
   sendGuestChoice: (asSpectator?: boolean) => Promise<void>;
@@ -88,6 +89,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
     moveTo,
     newPicks,
     outdatePicks,
+    staysIn,
     failQuickMatch,
     publishHostOptions,
     sendGuestChoice,
@@ -288,12 +290,6 @@ export function createRoomActions(deps: RoomActionsDeps) {
     }
   }
 
-  /** Whether the player is in this room, and no Cancel on its way takes them out of it. */
-  function staysIn(id: string): boolean {
-    const { room, qm } = state.online;
-    return room.inRoom && room.channelId === id && !qm.cancelling;
-  }
-
   function triggerLobbyPrimary(id: string): void {
     const r = getDisplayLobbies().find((x) => x.id === id);
     if (!r) return;
@@ -367,7 +363,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openOnlineAuthModal('signin');
         return;
       }
-      if (staysIn(r.id)) {
+      if (staysIn(r.name)) {
+        leaveQuickMatchQueueIfActive(true);
         openActiveRoom();
         return;
       }
@@ -394,7 +391,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       // Joining the room again would bring it back without its settings.
-      if (staysIn(r.id)) {
+      if (staysIn(r.name)) {
+        leaveQuickMatchQueueIfActive(true);
         openActiveRoom();
         void sendGuestChoice(true);
         return;
@@ -977,7 +975,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
       renderAll();
       const cou = countryLabelToIndex(qm.country);
       const col = qm.colorIdx;
-      outdatePicks();
+      outdatePicks(false);
       const enterQueue = (): void => {
         if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching) return;
         if (state.user.activeMod) {
@@ -992,6 +990,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
           void Promise.all(picks).catch(enterQueue);
           return;
         }
+        outdatePicks();
         state.online.qm.asked = true;
         void startQuickMatchQueue(cou, col)
           .then((ev) => {

@@ -971,20 +971,25 @@ impl LobbyManager {
         }
         // A reply with other news can leave the command's own for the next
         // answer. A host must not miss the match that its start opened, and
-        // what a player chooses for a new room needs that room to be there.
+        // what a player chooses for a new room needs that room to be there, not
+        // only an earlier visit to it. Nothing waits for the Quick Match queue.
+        let room = room_of(payload);
         let left_out = match operation {
             "start" => out.events.iter().all(|ev| ev["kind"] != "game_started"),
-            "create" | "join" if !out.events.is_empty() => !out.events.iter().any(|ev| {
-                matches!(ev["kind"].as_str(), Some("created" | "joined"))
-                    && room_of(&ev["payload"]) == room_of(payload)
-            }),
+            "create" | "join" if room != Some(QUICK_MATCH_CHANNEL_NAME) => {
+                let opens = |ev: &&Value| matches!(ev["kind"].as_str(), Some("created" | "joined"));
+                let last = out.events.iter().rfind(opens);
+                !out.events.is_empty() && last.and_then(|ev| room_of(&ev["payload"])) != room
+            }
             _ => false,
         };
         if left_out {
-            if let Ok(news) = self.poll_events_once(app).await {
-                out.events.extend(news.events);
-                out.cursor = out.cursor.max(news.cursor);
-            }
+            let news = self.poll_events_once(app).await;
+            // It fails only for a player who is signed out by now.
+            let news =
+                news.map_err(|_| CommandError::lasting("Not signed in to VERA 20000 Online."))?;
+            out.events.extend(news.events);
+            out.cursor = out.cursor.max(news.cursor);
         }
         Ok(out)
     }

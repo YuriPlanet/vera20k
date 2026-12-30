@@ -2903,6 +2903,27 @@ describe('From a Quick Match search to its room', () => {
     expect(app.state.qm.searching).toBe(false);
   });
 
+  it('searches again at once after a Cancel that the lobby has carried out, though its answer is lost', () => {
+    mocks.cancelQuickMatchQueue.mockReturnValueOnce(new Promise(() => {}));
+    press('qm-cancel-btn');
+    enters('Lob_41_2');
+    mocks.startQuickMatchQueue.mockClear();
+    press('qm-start-btn');
+    expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the queue again if a Cancel fails, though the next search has been cancelled before the lobby heard of it', async () => {
+    let fail!: () => void;
+    mocks.cancelQuickMatchQueue.mockReturnValueOnce(new Promise((_, reject) => { fail = () => reject('Lobby offline'); }));
+    press('qm-cancel-btn');
+    enters('Lob_40_0');
+    ['qm-start-btn', 'qm-cancel-btn'].forEach(press);
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+    fail();
+    await flushAsync();
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(2);
+  });
+
   it('brings a player back from a room that closes after two Cancels, of which only the last is answered', async () => {
     vi.useFakeTimers();
     try {
