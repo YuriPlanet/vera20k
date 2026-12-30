@@ -1009,7 +1009,7 @@ impl App {
                 &state.saved_games,
                 &state.movies,
             ) == ScreenPage::Mods;
-            super::shell_mods::answer_name_dialog(
+            let _ = super::shell_mods::answer_name_dialog(
                 &state.platform,
                 &state.config,
                 &state.renderer,

@@ -27,6 +27,8 @@ pub enum ImeTarget {
     InGameConversionName,
     #[cfg(not(any(target_os = "android", target_os = "horizon")))]
     PlayProfiles,
+    #[cfg(not(any(target_os = "android", target_os = "horizon")))]
+    MixName,
     /// Android and Horizon: the focused `Edit` of a GUI page, whichever screen
     /// owns it (`app::input::ime`); the text goes to that screen's own input
     /// path. It takes the place of the desktop's per-screen targets.

@@ -1602,19 +1602,7 @@ impl App {
                     );
                 }
             }
-            #[cfg(any(
-                windows,
-                target_os = "macos",
-                target_os = "linux",
-                target_os = "android"
-            ))]
             Purpose::ModNotice => state.platform.window.request_redraw(),
-            #[cfg(any(
-                windows,
-                target_os = "macos",
-                target_os = "linux",
-                target_os = "android"
-            ))]
             Purpose::ModDelete(removal) => {
                 let on_mods_page = crate::app::input::precedence::route_page(
                     &state.frontend,
@@ -1713,7 +1701,6 @@ impl App {
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend.main_menu,
-                    &state.frontend.mods,
                     &mut state.dialogs,
                     &state.process_assets,
                     &state.settings,
@@ -2687,10 +2674,10 @@ impl App {
             | ScreenPage::SinglePlayer
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
-            | ScreenPage::Mods
-            | ScreenPage::MixMods
             | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
+            // There it closes the name dialog.
+            ScreenPage::Mods | ScreenPage::MixMods => frontend.mods.name_dialog().is_none(),
             ScreenPage::LoadSavedGame => {
                 super::shell_load_saved_game::load_saved_game_leaves_escape(saved_games.browser())
             }
