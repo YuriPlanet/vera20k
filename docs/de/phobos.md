@@ -83,12 +83,14 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
 - [Platzierung von Signalen](phobos-beacon-placement.md)
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
+- Rampenneigung: Fahrzeuge liegen auf den vier geraden Rampen flacher (21 statt 29 Grad), wie schon auf den gewöhnlichen Eckrampen. Ihre Mündungen sowie Gas, Trümmer und Geschosse, die von einer solchen Rampe abprallen, folgen demselben Winkel
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- Jumpjet-Neigung: Ein gelandetes Jumpjet-Fahrzeug neigt sich mit dem Hang, auf dem es steht, und schwankt, wenn eine Explosion es erschüttert. Die Startpunkte seiner Schüsse folgen. Beim Absturz rollt und nickt es weiterhin nur mit `TiltCrashJumpjet=yes`
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
