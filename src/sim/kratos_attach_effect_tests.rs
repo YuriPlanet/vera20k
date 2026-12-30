@@ -1875,12 +1875,13 @@ fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
          [SOLDIER]\nStrength=125\nArmor=none\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\n",
     );
     // The frame each carrier's effect ended on, and the match's hash per frame.
-    let play = |rests: bool, voices_wait: bool| {
+    let play = |streams: bool, rests: bool, voices_wait: bool| {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         sim.session_mut_for_test()
             .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.separate_turn_streams(streams);
         sim.sleep_idle_objects(rests);
         let spawn = |sim: &mut Simulation, name: &str, house: &str, cell: u16| {
             sim.spawn_object(name, house, cell, cell, 0, &rules)
@@ -1892,6 +1893,7 @@ fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
             spawn(&mut sim, "GIFT", "Americans", 6),
             spawn(&mut sim, "SOLDIER", "Americans", 10),
             spawn(&mut sim, "BOXHOST", "Americans", 14),
+            spawn(&mut sim, "GIFT", "Americans", 24),
         ];
         let frame = |sim: &mut Simulation| {
             sim.advance_app_frame(
@@ -1912,7 +1914,9 @@ fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
             }
         }
         assert_eq!(rested, vec![rests; carriers.len()], "without an effect");
-        for &id in &carriers {
+        // The first three are given the effect. The others get it from their
+        // type: one becomes that type, and one is new.
+        for &id in &carriers[..3] {
             sim.kratos_ae_attach_one(
                 id,
                 "Brief",
@@ -1920,7 +1924,16 @@ fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
                 &rules,
             );
         }
-        // This one has the effect by its type, from its first turn on.
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: "TARGET".to_owned(),
+        };
+        assert!(sim.convert_techno_type(
+            carriers[3],
+            &target,
+            &rules,
+            &mut FrameEffects::default()
+        ));
         carriers.push(spawn(&mut sim, "TARGET", "Americans", 20));
         let mut started = vec![false; carriers.len()];
         let mut ended = vec![None; carriers.len()];
@@ -1941,12 +1954,15 @@ fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
         }
         (ended, hashes)
     };
-    let awake = play(false, false);
-    assert!(awake.0.iter().all(Option::is_some), "{:?}", awake.0);
-    let (at_rest, voices_wait) = (play(true, false), play(true, true));
-    assert_eq!([&at_rest.0, &voices_wait.0], [&awake.0, &awake.0]);
-    assert!(at_rest.1 == awake.1, "the match differs while they rest");
-    assert!(voices_wait.1 == awake.1, "the match differs with a voice");
+    // Real matches give each turn its own dice and plan the turns side by side.
+    for streams in [false, true] {
+        let awake = play(streams, false, false);
+        assert!(awake.0.iter().all(Option::is_some), "{:?}", awake.0);
+        let (at_rest, voices_wait) = (play(streams, true, false), play(streams, true, true));
+        assert_eq!([&at_rest.0, &voices_wait.0], [&awake.0, &awake.0]);
+        assert!(at_rest.1 == awake.1, "the match differs while they rest");
+        assert!(voices_wait.1 == awake.1, "the match differs with a voice");
+    }
 }
 
 #[test]
