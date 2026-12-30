@@ -37,22 +37,45 @@ pub(super) fn route(
     orders: &mut Orders<'_>,
     strike: &mut Vec<&Own>,
 ) {
+    let healing: BTreeSet<_> = strike.iter().filter(|j| {
+        sim.interner().object_type(j.type_id, rules).is_some_and(|ty| j.hp < ty.strength)
+            && recovery::heals(sim, rules, j.id)
+    }).map(|j| j.id).collect();
+    let bill = |u: &Own, b: &Own| recovery::repair_bill(sim, rules, u, b);
+    let mut spare = crate::sim::credit_income::available_money(sim.houses(), view.owner)
+        .saturating_sub(recovery::CASH_RESERVE);
     let mut claimed: BTreeSet<_> = state
         .orders
         .iter()
         .filter_map(|(&id, o)| {
             let actor = view.unit(id)?;
-            let reserved = match actor.kind {
-                Kind::Air => return reserved_bay(o, view.frame),
-                Kind::Vehicle | Kind::Naval => o.kind == ENTER,
-                _ => false,
+            let bay = match actor.kind {
+                Kind::Air => reserved_bay(o, view.frame)?,
+                Kind::Vehicle | Kind::Naval if o.kind == ENTER
+                    && view.frame.saturating_sub(o.frame) < SERVICE_TIMEOUT
+                    && view.unit(o.target).is_some_and(|b| b.kind.building()
+                        && sim.interner().object_type(b.type_id, rules)
+                            .is_some_and(|t| t.unit_repair && !t.helipad)) => o.target,
+                _ => return None,
             };
-            (reserved && view.frame.saturating_sub(o.frame) < SERVICE_TIMEOUT).then_some(o.target)
+            // Recheck voluntary approaches after the other patients
+            // have claimed their share. Never charge a trip twice.
+            if !(o.kind == APPROACH && healing.contains(&id))
+                && let Some(cost) = view.unit(bay).and_then(|b| bill(actor, b))
+            {
+                spare = spare.saturating_sub(cost);
+            }
+            Some(bay)
         })
         .collect();
-    // Process waiting aircraft first without changing the strike order.
+    // Patients without another way to heal go first. Within the
+    // optional group, fund trips in progress before new departures.
     let original: BTreeMap<_, _> = strike.iter().enumerate().map(|(i,j)| (j.id, i)).collect();
-    strike.sort_by_key(|j| state.repair_queue.get(&j.id).map_or(u32::MAX, |q| q.1));
+    strike.sort_by_key(|j| {
+        let optional = healing.contains(&j.id);
+        (optional, optional && !state.orders.get(&j.id).is_some_and(is_service_trip),
+            state.repair_queue.get(&j.id).map_or(u32::MAX, |q| q.1))
+    });
     state.repair_queue.retain(|id, q| q.0 == *id || view.unit(*id)
         .is_some_and(|u| u.kind != Kind::Air || original.contains_key(id)));
     strike.retain(|&jet| {
@@ -128,25 +151,23 @@ pub(super) fn route(
             }
             return false;
         }
-        // A recovering aircraft can reload and heal on its own pad.
-        // Keep normal return and landing, without claiming a repair bay.
-        if jet.hp < ty.strength && landed(jet, contact(pad.id))
-            && (super::recovery::heals(sim, rules, jet.id)
-                || facility(pad).is_some_and(|site| {
-                    // Reload can also send a paid repair tick. Only a
-                    // working pad with a zero bill replaces free healing.
-                    site.unit_reload && pad.mission == Some(MissionType::Repair)
-                        && crate::sim::radio::receive::vehicle_repair_estimate(
-                            rules, site, ty, jet.hp,
-                        ) == Some(0)
-                }))
-        {
+        let optional = healing.contains(&jet.id);
+        let on_pad = landed(jet, contact(pad.id));
+        // An actual free pad repair already provides help. Self-healing
+        // alone still allows a trip to an idle depot or yard.
+        if jet.hp < ty.strength && on_pad && facility(pad).is_some_and(|site| {
+            site.unit_reload && pad.mission == Some(MissionType::Repair)
+                && bill(jet, pad) == Some(0)
+        }) {
             if let Some(o) = last.filter(is_service_trip) {
                 claimed.remove(&o.target);
             }
             state.orders.remove(&jet.id);
             orders.protect_patient(jet.id);
             return false;
+        }
+        if optional && on_pad {
+            orders.protect_patient(jet.id);
         }
         // A launch or diversion can fail before the aircraft leaves its pad.
         // Release the stale claim for this pass and choose a live berth again.
@@ -160,9 +181,35 @@ pub(super) fn route(
             claimed.remove(&order.target);
             last = None;
         }
+        // A voluntary flight never queues. Recheck funds before the
+        // diversion, while the plane can still return normally.
+        let affordable = |bay: &Own, budget: i32| {
+            !state.repair_queue.values().any(|q| q.0 == bay.id)
+                && bill(jet, bay).is_some_and(|cost| cost <= budget)
+        };
+        if optional && let Some(o) = last.filter(|o| o.kind == APPROACH) {
+            if let Some(b) = view.unit(o.target).filter(|b| affordable(b, spare)) {
+                spare = spare.saturating_sub(bill(jet, b).unwrap_or(0));
+            } else {
+                claimed.remove(&o.target);
+                state.orders.remove(&jet.id);
+                if returning {
+                    // Protect the return already in progress without issuing
+                    // a second landing command or keeping the old bay.
+                    state.orders.insert(jet.id, LastOrder {
+                        kind: ENTER, target: pad.id, frame: view.frame,
+                    });
+                } else if !on_pad && !orders.held(jet.id) {
+                    orders.enter(state, &[jet], pad.id);
+                }
+                orders.protect_patient(jet.id);
+                orders.hold(jet.id);
+                return false;
+            }
+        }
         // A waiting jet occupies its pad, not a repair berth. The shipyard
         // and depot share this queue with their surface patients.
-        if landed(jet, contact(pad.id)) && jet.hp.saturating_mul(2) <= ty.strength
+        if !optional && on_pad && jet.hp.saturating_mul(2) <= ty.strength
             && last.is_none_or(|o| o.kind == ENTER && o.target == pad.id)
         {
             let choice = view.own.iter().filter(|b| {
@@ -189,7 +236,7 @@ pub(super) fn route(
         // lightly damaged one flies on, so an unpaid bay can't ground it.
         if last.is_some_and(|o| o.kind == ENTER && o.target == pad.id)
             && landed(jet, contact(pad.id))
-            && wait_for_bay(jet.hp, ty.strength, true)
+            && (optional || wait_for_bay(jet.hp, ty.strength, true))
         {
             state.orders.remove(&jet.id);
             last = None;
@@ -210,10 +257,10 @@ pub(super) fn route(
                 busy = true;
                 return false;
             }
-            true
+            !optional || affordable(b, spare)
         }).min_by_key(near)).flatten();
         if last.is_none() && bay.is_none() {
-            return !wait_for_bay(jet.hp, ty.strength, busy);
+            return !optional && !wait_for_bay(jet.hp, ty.strength, busy);
         }
         // Leave room for takeoff and the transition to auto-return. Never divert
         // a sortie that is still coming home from its target.
@@ -241,8 +288,8 @@ pub(super) fn route(
                     && !view.own.iter().any(|u| distance_sq(u.cell, c) <= 4)
                     && !view.contacts().any(|e| distance_sq(e.cell, c) <= 100)
             }) else {
-                // A permanently blocked takeoff must not ground the jet forever.
-                return true;
+                // A self-healer can finish recovering here.
+                return !optional;
             };
             point
         } else {
@@ -317,6 +364,7 @@ pub(super) fn route(
         }
         let Some(bay) = bay else { return false };
         claimed.insert(bay.id);
+        spare = spare.saturating_sub(bill(jet, bay).unwrap_or(0));
         send(bay, APPROACH, staging);
         false
     });
@@ -340,7 +388,101 @@ mod tests {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
 
     #[test]
-    fn only_active_free_pad_repairs_or_live_healing_replace_a_bay_trip() {
+    fn self_healing_jets_use_only_spare_funded_depots_and_yards() {
+        let rules = RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nRepairRate=.016\nRepairStep=10\nRepairPercent=20%\n\
+             [BuildingTypes]\n0=FIELD\n1=SHOP\n2=HARBOR\n[AircraftTypes]\n0=WING\n[VehicleTypes]\n0=CAR\n[CAR]\nStrength=300\nSpeed=6\n\
+             [FIELD]\nStrength=1000\nHelipad=yes\nNumberOfDocks=4\nUnitReload=yes\n\
+             [SHOP]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n\
+             [HARBOR]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\nNaval=yes\n\
+             [WING]\nStrength=200\nCost=2000\nAirportBound=yes\nDock=FIELD\nEliteAbilities=SELF_HEAL\n",
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 17, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let mut spawn = |name: &str, kind, x| {
+            let id = sim.spawn_object(name, "Russians", x, 20, 0, &rules).unwrap();
+            Own {
+                kind, type_id: sim.interner().get(name).unwrap(),
+                hp: 50, mission: Some(MissionType::Sleep), ..engineer_at(id, (x, 20))
+            }
+        };
+        let field = spawn("FIELD", Kind::Building, 20);
+        let shop = spawn("SHOP", Kind::Building, 24);
+        let yard = spawn("HARBOR", Kind::Building, 29);
+        let jet = spawn("WING", Kind::Air, 20);
+        let other = spawn("WING", Kind::Air, 21);
+        let car = spawn("CAR", Kind::Vehicle, 27);
+        for id in [jet.id, other.id] {
+            let e = sim.entity_mut_for_test(id).unwrap();
+            e.seldom.radio_contacts.insert(field.id);
+            e.veterancy.set_elite();
+            assert!(recovery::heals(&sim, &rules, id));
+        }
+        let mut view = huts_view(60, vec![field.clone(), shop.clone(), yard.clone(), jet.clone(), other.clone(), car.clone()], vec![]);
+        view.owner = owner;
+        let funds = |sim: &mut Simulation, n| {
+            sim.houses_mut_for_test().get_mut(&owner).unwrap().economy_mut_for_test().set_credits_for_test(n);
+        };
+        let think = |sim: &Simulation, view: &View, state: &mut ArmyState, ids: &[u64]| {
+            let mut strike: Vec<_> = ids.iter().map(|&id| view.unit(id).unwrap()).collect();
+            let mut orders = Orders::new(owner, view.frame.into(), view.frame);
+            orders.start_tasks(state, view, false);
+            orders.during(Duty::Service, |orders| route(sim, &rules, view, state, orders, &mut strike));
+            orders.finish_tasks(state, &mut vec![]);
+            assert!(strike.is_empty());
+            orders.into_groups().into_iter().flatten().map(|e| e.payload).collect::<Vec<_>>()
+        };
+        let cost = recovery::repair_bill(&sim, &rules, &jet, &shop).unwrap();
+        assert!(cost > 0);
+        let mut s = ArmyState::default();
+        funds(&mut sim, recovery::CASH_RESERVE + cost - 1);
+        assert!(think(&sim, &view, &mut s, &[jet.id]).is_empty());
+        assert!(s.repair_queue.is_empty() && s.orders.is_empty());
+        funds(&mut sim, recovery::CASH_RESERVE + cost);
+        view.frame += 30;
+        assert_eq!(think(&sim, &view, &mut s, &[jet.id, other.id]).len(), 1);
+        assert_eq!(s.orders[&jet.id].target, shop.id);
+        assert!(!s.orders.contains_key(&other.id));
+        assert!(s.repair_queue.is_empty());
+
+        // A queued surface patient owns the nearer bay. The second jet
+        // stays on its pad, with no place in either line.
+        funds(&mut sim, 10_000);
+        let mut queued = ArmyState::default();
+        queued.repair_queue.insert(car.id, (shop.id, 30, shop.cell));
+        assert_eq!(think(&sim, &view, &mut queued, &[jet.id, other.id]).len(), 1);
+        assert_eq!(queued.orders[&jet.id].target, yard.id);
+        assert_eq!(queued.repair_queue.len(), 1);
+        assert!(!queued.orders.contains_key(&other.id));
+
+        // A jet lacking the ability gets first choice even if listed last.
+        sim.entity_mut_for_test(other.id).unwrap().veterancy = Default::default();
+        let mut mixed = ArmyState::default();
+        assert_eq!(think(&sim, &view, &mut mixed, &[jet.id, other.id]).len(), 2);
+        assert_eq!(mixed.orders[&other.id].target, shop.id);
+        assert_eq!(mixed.orders[&jet.id].target, yard.id);
+
+        view.frame += 30;
+        view.own[3].airborne = true;
+        view.own[3].mission = Some(MissionType::Enter);
+        let mut broke = s.clone();
+        for (state, bay) in [(&mut s, shop.id), (&mut queued, yard.id)] {
+            assert_eq!(think(&sim, &view, state, &[jet.id]), vec![
+                Command::MoveToObject { entity_id: jet.id, target_id: bay }
+            ]);
+        }
+        funds(&mut sim, 0);
+        assert!(think(&sim, &view, &mut broke, &[jet.id]).is_empty());
+        assert_eq!(broke.orders[&jet.id].kind, ENTER);
+        assert_eq!(broke.orders[&jet.id].target, field.id);
+        view.frame += 30;
+        assert!(think(&sim, &view, &mut broke, &[jet.id]).is_empty());
+    }
+
+    #[test]
+    fn free_pad_repairs_and_enabled_healing_upgrades_work_without_cash() {
         let mut rules = RuleSet::from_ini(&clear_ground_ini(
             "[General]\nPhobos=yes\nRepairStep=8\nRepairPercent=15%\n\
              [BuildingTypes]\n0=PAD\n1=BAY\n[AircraftTypes]\n0=JET\n\

@@ -185,7 +185,13 @@ fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize
 
 pub(super) const REVIEW_FRAMES: u32 = 100;
 const TRIP_FRAMES: u32 = 900;
-const CASH_RESERVE: i32 = 3000;
+pub(super) const CASH_RESERVE: i32 = 3000;
+
+pub(super) fn repair_bill(sim: &Simulation, rules: &RuleSet, u: &Own, bay: &Own) -> Option<i32> {
+    let ty = sim.interner().object_type(u.type_id, rules)?;
+    let site = sim.interner().object_type(bay.type_id, rules)?;
+    crate::sim::radio::receive::vehicle_repair_estimate(rules, site, ty, u.hp)
+}
 
 // A borrowed unit never enters the wound response. Capture disposal
 // and real dock contacts have their own owners. No Stop is needed.
@@ -264,21 +270,22 @@ pub(super) fn pull_back(
     let mut resting = BTreeSet::new();
     // Respect earlier trips, including an airfield jet already sent to
     // the same facility but not yet in radio contact with it.
+    let cash = crate::sim::credit_income::available_money(sim.houses(), view.owner);
+    let bill = |u: &Own, b: &Own| repair_bill(sim, rules, u, b);
+    let mut spare_cash = cash.saturating_sub(CASH_RESERVE).max(0);
     let mut used: BTreeSet<_> = state
         .orders
         .iter()
         .filter_map(|(&id, o)| {
             let actor = view.unit(id)?;
-            (actor.kind == Kind::Air).then(|| jet_repair::reserved_bay(o, view.frame)).flatten()
+            if actor.kind != Kind::Air { return None; }
+            let bay = jet_repair::reserved_bay(o, view.frame)?;
+            if let Some(cost) = view.unit(bay).and_then(|b| bill(actor, b)) {
+                spare_cash = spare_cash.saturating_sub(cost).max(0);
+            }
+            Some(bay)
         })
         .collect();
-    let cash = crate::sim::credit_income::available_money(sim.houses(), view.owner);
-    let bill = |u: &Own, b: &Own| {
-        let ty = sim.interner().object_type(u.type_id, rules)?;
-        let site = sim.interner().object_type(b.type_id, rules)?;
-        crate::sim::radio::receive::vehicle_repair_estimate(rules, site, ty, u.hp)
-    };
-    let mut spare_cash = cash.saturating_sub(CASH_RESERVE).max(0);
     // Only count a real line at this provider. A unit resting on its own
     // never queues for a bay. Include aircraft waiting on their pads.
     let waiting_bays: BTreeSet<_> = state.repair_queue.iter()
