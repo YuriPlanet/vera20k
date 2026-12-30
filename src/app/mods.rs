@@ -296,9 +296,9 @@ impl Mods {
             .position(|entry| entry.eq_ignore_ascii_case(folder))
     }
 
-    /// Put `folder` in the mix, last, or take it out: out and in again is how a
-    /// player moves a mod. Returns whether it is in the mix now (`false` too
-    /// when refused because the mod needs a newer engine).
+    /// Put `folder` in the mix, last, or take it out. Returns whether it is in
+    /// the mix now (`false` too when refused because the mod needs a newer
+    /// engine).
     pub fn toggle(&mut self, folder: &str) -> bool {
         let needs_newer = self.page.as_deref().is_some_and(|rows| {
             rows.iter().any(|row| {
@@ -317,6 +317,24 @@ impl Mods {
             return false;
         }
         draft.push(folder.to_owned());
+        true
+    }
+
+    /// Move `folder` one place earlier (`delta = -1`) or later (`delta = 1`) in
+    /// the mix, if it is in it and has a neighbour that way. Returns whether it
+    /// moved.
+    pub fn move_in_mix(&mut self, folder: &str, delta: isize) -> bool {
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let Some(index) = draft.iter().position(|f| f.eq_ignore_ascii_case(folder)) else {
+            return false;
+        };
+        let target = index as isize + delta;
+        if !(0..draft.len() as isize).contains(&target) || target == index as isize {
+            return false;
+        }
+        draft.swap(index, target as usize);
         true
     }
 
@@ -2130,6 +2148,42 @@ mod tests {
         mods.open_draft(&installed[..2]);
         assert_eq!(mods.draft(), Some(&order(&["Zulu"])[..]));
         assert!(!mods.mix_is_enough());
+    }
+
+    #[test]
+    fn a_mod_moves_one_place_up_or_down_in_the_mix() {
+        let installed = vec![Listed::original(), row("Alpha"), row("Beta"), row("Gamma")];
+        let mut mods = Mods {
+            page: Some(installed.clone()),
+            ..Mods::default()
+        };
+        mods.open_draft(&installed);
+        assert!(!mods.move_in_mix("Alpha", -1), "nothing is in the mix yet");
+        for folder in ["Alpha", "Beta", "Gamma"] {
+            assert!(mods.toggle(folder));
+        }
+        assert_eq!(mods.draft(), Some(&order(&["Alpha", "Beta", "Gamma"])[..]));
+        assert!(
+            !mods.move_in_mix("Alpha", -1),
+            "the first has no place above"
+        );
+        assert!(!mods.move_in_mix("Gamma", 1), "the last has no place below");
+        assert!(!mods.move_in_mix("Other", 1), "not in the mix");
+        assert!(mods.move_in_mix("Gamma", -1));
+        assert_eq!(mods.draft(), Some(&order(&["Alpha", "Gamma", "Beta"])[..]));
+        let listed: Vec<String> = mix_rows(&installed, mods.draft().unwrap())
+            .iter()
+            .filter_map(|row| row.folder.clone())
+            .collect();
+        assert_eq!(listed, ["Alpha", "Gamma", "Beta"]);
+        assert!(mods.move_in_mix("Gamma", -1));
+        assert_eq!(mods.draft(), Some(&order(&["Gamma", "Alpha", "Beta"])[..]));
+        assert!(!mods.move_in_mix("Gamma", -1));
+        assert!(mods.move_in_mix("Gamma", 1));
+        assert_eq!(mods.draft(), Some(&order(&["Alpha", "Gamma", "Beta"])[..]));
+        assert!(mods.move_in_mix("Alpha", 1));
+        assert_eq!(mods.draft(), Some(&order(&["Gamma", "Alpha", "Beta"])[..]));
+        assert_eq!(mods.position_of("Alpha"), Some(1));
     }
 
     #[test]

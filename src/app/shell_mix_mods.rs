@@ -21,7 +21,7 @@ use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::render::gpu::GpuContext;
-use crate::ui::mix_mods_shell::{ADD, BACK, CREATE, DIALOG, nodes};
+use crate::ui::mix_mods_shell::{ADD, BACK, CREATE, DIALOG, MOVE_DOWN, MOVE_UP, nodes};
 use crate::ui::mods_shell::{ModsLayout, NAME_CLOSE, NAME_OK};
 use crate::ui::movies_credits_shell::family_list_selected;
 use crate::ui::shell::controller::DialogController;
@@ -78,16 +78,25 @@ fn in_mix(mods: &Mods, row: &Listed) -> bool {
 }
 
 /// The buttons that have something to do for `picked`: Add to Mix for a mod
-/// this version can play while the mix has room, or to take it out, and Create
+/// this version can play while the mix has room, or to take it out; Move Up
+/// and Move Down for a mod in the mix that has a neighbour that way; and Create
 /// Mix for two or more mods. While the mix is being named only the name
 /// dialog's have.
-pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 5] {
+pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 7] {
     let naming = mods.name_dialog().is_some();
     let add = picked.is_some_and(|row| {
         in_mix(mods, row) || (row.needs.is_none() && !mods.mix_is_full())
     });
+    let position = picked
+        .and_then(|row| row.folder.as_deref())
+        .and_then(|folder| mods.position_of(folder));
+    let count = mods.draft().map_or(0, <[String]>::len);
+    let up = !naming && position.is_some_and(|position| position > 0);
+    let down = !naming && position.is_some_and(|position| position + 1 < count);
     [
         (ADD, add && !naming),
+        (MOVE_UP, up),
+        (MOVE_DOWN, down),
         (CREATE, mods.mix_is_enough() && !naming),
         (BACK, !naming),
         (NAME_OK, naming),
@@ -181,6 +190,14 @@ pub fn handle_mix_mods_mouse(
                 resort(mods, dialogs, &folder);
             }
         }
+        Some(id @ (MOVE_UP | MOVE_DOWN)) => {
+            if let Some(folder) = picked.and_then(|row| row.folder) {
+                let delta = if id == MOVE_UP { -1 } else { 1 };
+                if mods.move_in_mix(&folder, delta) {
+                    resort(mods, dialogs, &folder);
+                }
+            }
+        }
         Some(CREATE) => {
             let mix = mods.draft().unwrap_or_default().to_vec();
             open_name_dialog(mods, dialogs, NameDialog::Mix(mix));
@@ -249,6 +266,36 @@ mod tests {
         // Another page has nothing to name.
         mods.set_page(None);
         assert!(mods.name_dialog().is_none());
+    }
+
+    #[test]
+    fn move_buttons_light_only_for_a_mod_with_a_neighbour_in_the_mix() {
+        let row = |name: &str| Listed::for_test(name, "1.0");
+        let (alpha, beta, gamma, other) = (row("Alpha"), row("Beta"), row("Gamma"), row("Other"));
+        let mut mods = Mods::default();
+        mods.set_page(Some(vec![
+            alpha.clone(),
+            beta.clone(),
+            gamma.clone(),
+            other.clone(),
+        ]));
+        mods.set_draft(vec!["Alpha".into(), "Beta".into(), "Gamma".into()]);
+        let lit = |mods: &Mods, picked: Option<&Listed>| -> Vec<u16> {
+            enabled(mods, picked)
+                .into_iter()
+                .filter_map(|(id, on)| on.then_some(id))
+                .collect()
+        };
+        assert_eq!(lit(&mods, None), [CREATE, BACK]);
+        assert_eq!(lit(&mods, Some(&alpha)), [ADD, MOVE_DOWN, CREATE, BACK]);
+        assert_eq!(
+            lit(&mods, Some(&beta)),
+            [ADD, MOVE_UP, MOVE_DOWN, CREATE, BACK]
+        );
+        assert_eq!(lit(&mods, Some(&gamma)), [ADD, MOVE_UP, CREATE, BACK]);
+        assert_eq!(lit(&mods, Some(&other)), [ADD, CREATE, BACK]);
+        mods.set_name_dialog(Some(NameDialog::Mix(vec!["Alpha".into(), "Beta".into()])));
+        assert_eq!(lit(&mods, Some(&beta)), [NAME_OK, NAME_CLOSE]);
     }
 
     #[test]

@@ -281,8 +281,10 @@ row, and leads to two more pages. Highlighting a row shows the mod's metadata
   others by title. It starts with an empty mix, and one the player has not
   created yet is kept until the Mods page closes.
   - **Add to Mix / Remove from Mix:** adds the selected mod to the end of the
-    mix or takes it out, without deleting anything on disk. Out and in again
-    moves a mod to the end, so the page has no buttons to move one.
+    mix or takes it out, without deleting anything on disk.
+  - **Move Up / Move Down:** moves the selected mod one place earlier or later
+    in the load order. Move Up is dark for the first mod in the mix and Move
+    Down for the last; both are dark for a mod outside the mix.
   - **Create Mix:** asks for a name over the page, saves the mix and goes back
     to the Mods page with it selected. It is dark with fewer than two mods in
     the mix. Mods that already are a mix in that order give that mix the new

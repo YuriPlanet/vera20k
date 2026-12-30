@@ -705,9 +705,9 @@ You can put up to 32 mods together in a mix, which you then play like a single m
 2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
    with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
    button is **Remove from Mix**.
-3. The mods load in the order you add them. Where two mods change the same thing, the later one
-   wins, so add a big mod that changes the whole game first and small ones after it. To move a
-   mod to the end, remove it and add it again.
+3. The mods load in the order they stand in the list. Where two mods change the same thing, the
+   later one wins, so keep a big mod that changes the whole game first and small ones after it.
+   Select a mod in the mix and press **Move Up** or **Move Down** to change its place.
 4. Press **Create Mix**, give the mix a name and press **OK**. It is now in the list on the Mods
    page, marked with how many mods it has.
 5. Press **Play** there. VERA20k restarts with the mods in that order.
