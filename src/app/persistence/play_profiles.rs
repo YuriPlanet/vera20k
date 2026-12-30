@@ -2074,6 +2074,7 @@ pub fn read_live_setting(
         "CustomEndGameScore" => SettingValue::Bool(options.custom_end_game_score()),
         "CustomEndGameMovie" => SettingValue::Bool(options.custom_end_game_movie()),
         "MinimapBeacons" => SettingValue::Bool(options.minimap_beacons()),
+        "TeammateCursors" => SettingValue::Bool(options.teammate_cursors()),
         _ => return None,
     })
 }
@@ -2280,6 +2281,7 @@ pub fn write_live_setting(
         "CustomEndGameScore" => tick(options, C::CustomEndGameScore, value),
         "CustomEndGameMovie" => tick(options, C::CustomEndGameMovie, value),
         "MinimapBeacons" => tick(options, C::MinimapBeacons, value),
+        "TeammateCursors" => tick(options, C::TeammateCursors, value),
         _ => {}
     }
 }

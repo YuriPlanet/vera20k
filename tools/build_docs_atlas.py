@@ -112,7 +112,7 @@ RULES = [
     (("gui-",), "ui", "ui"),
     (("jumpjet-", "terrain-deformation", "level-bridge-decks", "relation-colours"), "gameplay/world", "gameplay"),
     (("ferry", "formation-line", "primary-rotation", "smart-command", "minimap-beacons"), "gameplay/orders", "gameplay"),
-    (("auto-repair", "health-bars", "color-vision-config", "convenience-help",
+    (("auto-repair", "health-bars", "color-vision-config", "convenience-help", "teammate-cursors",
       "sidebar-columns", "ra2-mode"), "gameplay/options", "gameplay"),
     (("skirmish-cheats", "superweapon-limit", "ai-nearest-enemy", "random-map-extras"), "gameplay/skirmish", "gameplay"),
     (("script-action-",), "gameplay/scripts", "gameplay"),
