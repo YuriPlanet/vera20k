@@ -56,6 +56,10 @@ stürzendes Flugzeug nutzt also `SplashList=` des Gefechtskopfs, und Splitter
 starten von dort. Das Original bewegt das Geschoss der Todeswaffe nie vom
 Kartenursprung weg und liest dort Gelände und Startpunkt der Splitter.
 
+Ein zerstörtes Gebäude mit `TargetCoordOffset=` (in den Originalregeln die drei
+Werften) explodiert an diesem Punkt, an dem auch Schüsse es treffen, statt in
+seiner Mitte. Schiffe dort nehmen den Schaden.
+
 ## Native Stellen
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` bei `0x702603`

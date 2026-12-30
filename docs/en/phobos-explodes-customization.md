@@ -51,6 +51,10 @@ crashes into water uses the warhead's `SplashList=`, and shrapnel starts from
 that place. The original never moves the death weapon's bullet from the map's
 origin and reads the land and the shrapnel's start there.
 
+A destroyed building with a `TargetCoordOffset=` (the three Shipyards in the
+retail rules) blows up at that point, where shots at it also hit, instead of at
+its centre. Ships there take the damage.
+
 ## Native sites
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` at `0x702603`
