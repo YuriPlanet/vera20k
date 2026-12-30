@@ -451,13 +451,14 @@ fn selected_weapon_range(
         rules,
         attacker,
         obj,
-        &combat_weapon::attacker_facts(
+        &combat_weapon::attacker_facts_with_gattling_stage(
             attacker,
             sim.substrate
                 .entities
                 .mission(attacker.stable_id())
                 .unwrap_or_default(),
             obj,
+            sim.substrate.entities.gattling(attacker.stable_id()).stage(),
         ),
         Some(target),
         &sim.substrate.entities,

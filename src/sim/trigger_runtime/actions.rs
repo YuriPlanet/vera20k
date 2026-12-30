@@ -142,6 +142,45 @@ pub(super) fn live_action_house(
     }
 }
 
+/// The House of Phobos' superweapon actions: -1 is a random player still in
+/// the game, -2 the first neutral House, -3 a random human player still in the
+/// game, and any other number selects as in the original's House actions.
+pub(super) fn phobos_super_house(
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    houses: &Houses,
+    scenario_rng: &mut crate::sim::rng::SimRng,
+    selector: i32,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<crate::sim::intern::InternedId> {
+    let order = || houses.order().iter().copied();
+    if selector == -2 {
+        return order().find(|id| {
+            houses
+                .get(id)
+                .is_some_and(|house| house.multiplay_passive())
+        });
+    }
+    if selector != -1 && selector != -3 {
+        return house_by_trigger_selector(interner, session, houses, selector, rules);
+    }
+    let players: Vec<_> = order()
+        .filter(|id| {
+            houses.get(id).is_some_and(|house| {
+                !house.is_defeated()
+                    && !session.is_observer_house(*id)
+                    && if selector == -1 {
+                        !house.multiplay_passive()
+                    } else {
+                        house.is_controlled_by_human(session.rule_policy())
+                    }
+            })
+        })
+        .collect();
+    let last = i32::try_from(players.len()).ok()? - 1;
+    (last >= 0).then(|| players[scenario_rng.next_range_i32_inclusive(0, last) as usize])
+}
+
 /// Resolves the live Trigger's numeric House selector (`6E45E0`) for a live
 /// Trigger index already admitted by the caller.
 fn selected_action_house(
@@ -638,6 +677,7 @@ impl Simulation {
             | 95
             | 96
             | 109 => self.execute_superweapon_action(input, effects, frame_effects),
+            506 if rules.phobos() => self.execute_superweapon_action(input, effects, frame_effects),
             // RESIDUAL (dormant, no retail map uses action 49 or 50): action 49, Zoom In (`0x006DEEB8`),
             // sets Tactical's zoom factor from Rules, locks input (0x00A8ED9C), hides the cursor,
             // cancels the drag (0x006938C0) and sleeps 1000 ms; action 50, Zoom Out (`0x006DEF35`),
@@ -2844,16 +2884,59 @@ impl Simulation {
         &mut self,
         input: TriggerActionInput<'_>,
         _effects: &mut Vec<TriggerEffect>,
-        _frame_effects: &mut FrameEffects<'_>,
+        frame_effects: &mut FrameEffects<'_>,
     ) -> TriggerActionOutcome {
         let TriggerActionInput {
             entry: action,
             context,
             value,
             rules,
+            overlay_registry,
             ..
         } = input;
         match action.kind {
+            506 => {
+                let param = |index: usize| action.params.get(index).map(|text| crt_atoi(text));
+                let (Some(index), Some(selector), Some(waypoint)) = (param(2), param(3), param(4))
+                else {
+                    return Some(true);
+                };
+                // An unset waypoint is (0, 0), outside the usable area. Phobos
+                // never returns from its search for a usable cell when both
+                // coordinates are positive and outside it, and picks a random
+                // cell for a negative one; neither fires here.
+                let bounds = self.playfield_bounds();
+                let Some((x, y)) = self
+                    .session
+                    .waypoint_cell(waypoint)
+                    .filter(|&(x, y)| {
+                        bounds.is_some_and(|bounds| {
+                            bounds.contains_geometry_packed(x.into(), y.into())
+                        })
+                    })
+                else {
+                    return Some(true);
+                };
+                let house = phobos_super_house(
+                    &self.interner,
+                    &self.session,
+                    &self.houses,
+                    &mut self.scenario_rng,
+                    selector,
+                    rules,
+                );
+                if let (Some(house), Ok(index)) = (house, usize::try_from(index)) {
+                    crate::sim::superweapon::launch_from_trigger(
+                        self,
+                        rules,
+                        house,
+                        index,
+                        (x as u16, y as u16),
+                        overlay_registry,
+                        frame_effects,
+                    );
+                }
+            }
             139 => {
                 // Execute6DFCE3 -> TAction6E3B40 uses the incoming House,
                 // not Action.value as a selector. House50BCD0 owns the raw

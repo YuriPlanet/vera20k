@@ -128,7 +128,7 @@ pub(super) use receiver_fixture_gates::{
     callbacks_enabled, fog_enabled_in, radiation_enabled, sound_enabled_in,
 };
 pub(crate) use receiver_radiation::radiation_reaches_building;
-pub(crate) use receiver_radiation::radiation_reaches_foot;
+pub(crate) use receiver_radiation::{radiation_hazard, radiation_names, radiation_reaches_foot};
 pub(crate) use receiver_radiation::{
     apply_radiation, building_radiation_dose, foot_radiation_dose,
 };
@@ -1870,6 +1870,12 @@ fn commit_entity(
                 world.apply_call_follow_ups(rules, run.effects());
             }
         }
+        let foot_already_lost = rules.phobos()
+            && world
+                .substrate
+                .entities
+                .get(event.target_id)
+                .is_some_and(entity_phases::foot_already_lost);
         if health.entered_techno_death {
             let fatal_category = health.fatal_category;
             let c4_alarm_ran = {
@@ -1890,7 +1896,7 @@ fn commit_entity(
             if c4_alarm_ran {
                 world.apply_call_follow_ups(rules, run.effects());
             }
-            {
+            if !foot_already_lost {
                 let mut ctx = receiver_tail_stages::BunkerReleaseCtx {
                     object_placement_scope_depth: world.object_placement_scope_depth(),
                     substrate: &mut world.substrate,
@@ -1932,8 +1938,13 @@ fn commit_entity(
                 rules,
                 overlay_registry,
                 entry.building_contacts.as_deref(),
+                foot_already_lost,
             );
             under_attack_events.append(&mut nested.under_attack_events);
+            if foot_already_lost {
+                death.append(nested);
+                break 'receiver;
+            }
             let postlude_plan = {
                 let ctx = receiver_tail_stages::DeathPostludeCtx {
                     entities: &world.substrate.entities,
@@ -1957,6 +1968,9 @@ fn commit_entity(
                     .retain(|&dead_id| dead_id != event.target_id);
             }
             death.append(nested);
+        }
+        if foot_already_lost {
+            break 'receiver;
         }
         {
             let mut ctx = receiver_tail_stages::BuildingHitFeedbackCtx {
@@ -2336,6 +2350,24 @@ fn run_special_detonation_arm(
             world.temporal_detonation(owner, target, rules, overlay_registry, effects);
         }
         SpecialDetonationAction::IvanBomb => {
+            // Only an explicit ice target plants on the sheet. Object shots
+            // keep their carrier, including a tank standing on the ice.
+            if let ProjectileTarget::Cell { rx, ry } = detonation.target
+                && detonation.payload.ice_charge_cell() == Some((rx, ry))
+                && crate::sim::world::ice::plant_ice_charge(
+                    &mut world.map,
+                    &world.substrate.entities,
+                    &world.interner,
+                    &mut world.sound_events,
+                    world.session.binary_frame(),
+                    owner,
+                    (rx, ry),
+                    detonation.payload.installed_weapon(),
+                    rules,
+                )
+            {
+                return;
+            }
             // Ares replaces the arm (hook 0x46934D, Ares.dll 10056AF0).
             if rules.ares() {
                 ares_ivan_bomb_detonation(
@@ -2574,7 +2606,7 @@ fn nuke_maker(
 }
 
 /// The weapon NukeMaker drops, named by the literal `0x0081AFA0`.
-const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
+pub(crate) const NUKE_PAYLOAD_WEAPON: &str = "NukePayload";
 
 /// Snapshot the native primary-cell wall branch before its receiver collection
 /// mutates the overlay. Its return skips the bridge tail even if the wall dies.

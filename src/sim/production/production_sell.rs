@@ -1205,8 +1205,7 @@ fn sale_survivors(
     if rules.ares_form() {
         sim.ares_sell_tunnel(id, rules, registry, frame_effects);
     }
-    let passengers =
-        sim.eject_absorbed_passengers(rules, registry, id, None, &cells, frame_effects);
+    let passengers = sim.eject_absorbed_passengers(rules, registry, id, None, frame_effects);
     let garrison = crate::sim::passenger::garrison_eject::sell_building_occupants(
         sim,
         rules,

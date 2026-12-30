@@ -755,7 +755,27 @@ impl Simulation {
                 ),
             )
         {
-            let distance = crate::util::native_x87::distance_3d_leptons(
+            // The original measures in space from the target's centre. Phobos
+            // replaces that (`0x0071A7BC`) with Distance_To, which ignores
+            // height and takes off a building's size as the shot's own range
+            // check does.
+            let open_topped_beam_distance = |victim: [i32; 3], owner: [i32; 3]| {
+                rules
+                    .phobos()
+                    .then(|| {
+                        crate::sim::combat::object_distance_to(
+                            head,
+                            &crate::sim::combat::TargetKind::Entity(target),
+                            &self.substrate.entities,
+                            &self.terrain_objects,
+                            &self.projectiles,
+                            self.map.resolved_terrain.as_ref(),
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| crate::util::native_x87::distance_3d_leptons(victim, owner))
+            };
+            let distance = open_topped_beam_distance(
                 [victim.x, victim.y, victim.z],
                 [owner.x, owner.y, owner.z],
             );
@@ -1099,7 +1119,10 @@ fn temporal_owner_weapon<'r>(
     }
     let (entity, hot) = entities.get_with_hot(attacker)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
-    let facts = crate::sim::combat::combat_weapon::attacker_facts(entity, hot.mission(), object);
+    let facts = crate::sim::combat::combat_weapon::attacker_facts_with_gattling_stage(
+        entity, hot.mission(), object,
+        entities.gattling(attacker).stage(),
+    );
     let index = crate::sim::combat::combat_weapon::what_weapon_should_i_use(
         rules,
         object,

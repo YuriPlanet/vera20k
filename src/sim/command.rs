@@ -1012,11 +1012,18 @@ pub struct ModuleMessageRecord {
     pub data: Vec<u8>,
 }
 
+/// Reserved wire band for stacked Multi-Mod `ui.wasm` -> `rules.wasm` messages
+/// (`128 + k` <-> `ModuleSource::ModLayer(k)`).
+pub const MODULE_MESSAGE_MOD_LAYER_BASE: u8 = 128;
+
 impl ModuleMessageRecord {
     /// `None` for an unknown source or a message longer than
     /// [`MODULE_MESSAGE_BYTES`].
     pub fn encode(&self) -> Option<CommandRecord> {
-        if self.source > 1 || self.data.len() > MODULE_MESSAGE_BYTES {
+        let valid_source = self.source <= 1
+            || (MODULE_MESSAGE_MOD_LAYER_BASE..MODULE_MESSAGE_MOD_LAYER_BASE + 32)
+                .contains(&self.source);
+        if !valid_source || self.data.len() > MODULE_MESSAGE_BYTES {
             return None;
         }
         let mut payload = [0u8; VERA_MODULE_MESSAGE_PAYLOAD_LEN as usize];
@@ -1040,7 +1047,10 @@ impl ModuleMessageRecord {
         }
         let payload = &record.payload()[..usize::from(VERA_MODULE_MESSAGE_PAYLOAD_LEN)];
         let (source, len) = (payload[0], usize::from(payload[1]));
-        if source > 1 || len > MODULE_MESSAGE_BYTES || payload[2 + len..].iter().any(|&b| b != 0) {
+        let valid_source =
+            source <= 1 || (MODULE_MESSAGE_MOD_LAYER_BASE..MODULE_MESSAGE_MOD_LAYER_BASE + 32).contains(&source);
+        if !valid_source || len > MODULE_MESSAGE_BYTES || payload[2 + len..].iter().any(|&b| b != 0)
+        {
             return None;
         }
         Some(Self {

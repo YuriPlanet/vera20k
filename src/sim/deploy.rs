@@ -383,6 +383,7 @@ pub fn can_deploy_slash_unload(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
+    let in_tube = entities.active_tube(id).is_some();
     let Some((entity, status)) = entities.get_with_status(id) else {
         return false;
     };
@@ -419,7 +420,7 @@ pub fn can_deploy_slash_unload(
             {
                 return false;
             }
-            if entity.active_tube().is_some() {
+            if in_tube {
                 return false;
             }
             let bunkered = entity.bunker.link().installed_in().is_some();

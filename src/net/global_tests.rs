@@ -16,12 +16,12 @@ fn bytes(value: &Value) -> Vec<u8> {
         .collect()
 }
 
-fn endpoint(value: &Value) -> SocketAddrV4 {
+fn endpoint(value: &Value) -> SocketAddr {
     let raw = bytes(value);
-    SocketAddrV4::new(
+    SocketAddr::from((
         Ipv4Addr::new(raw[4], raw[5], raw[6], raw[7]),
         u16::from_le_bytes([raw[0], raw[1]]),
-    )
+    ))
 }
 
 fn timing() -> RetryTiming {
@@ -46,8 +46,8 @@ fn channel(send_capacity: usize, receive_capacity: usize) -> GlobalChannel {
 
 #[test]
 fn online_ack_requires_its_sent_destination_and_exposes_one_actual_response_sample() {
-    let target = SocketAddrV4::new(Ipv4Addr::new(127, 77, 0, 30), 1234);
-    let wrong = SocketAddrV4::new(Ipv4Addr::new(127, 77, 0, 2), 1234);
+    let target = SocketAddr::from((Ipv4Addr::new(127, 77, 0, 30), 1234));
+    let wrong = SocketAddr::from((Ipv4Addr::new(127, 77, 0, 2), 1234));
     let mut sender = channel(8, 8);
     sender.require_authenticated_acknowledgments();
     let sequence = sender.next_send_sequence();
@@ -150,7 +150,7 @@ fn assert_state(actual: &GlobalChannel, expected: &Value) {
 
 fn receive(
     channel: &mut GlobalChannel,
-    source: SocketAddrV4,
+    source: SocketAddr,
     port_override: u16,
     frame: &[u8],
     expected: &Value,
@@ -370,8 +370,8 @@ fn broadcast_downgrades_requested_reliability_like_original() {
 
 #[test]
 fn a_reliable_batch_is_delivered_once_every_recipient_acks_its_own_sequence() {
-    let first = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 1), 1234);
-    let second = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 1234);
+    let first = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), 1234));
+    let second = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 2), 1234));
     let mut sender = channel(8, 8);
     assert!(sender.send(
         b"chat",
@@ -393,6 +393,36 @@ fn a_reliable_batch_is_delivered_once_every_recipient_acks_its_own_sequence() {
             delivered,
             "after ACK {sequence}"
         );
+    }
+}
+
+/// Pings are measured in steps of 16 ms, and a highest ping of one step leaves
+/// an online match with a retry time and a limit of zero.
+#[test]
+fn a_receipt_that_is_waited_for_counts_between_players_close_to_each_other() {
+    let peer = SocketAddr::from((Ipv4Addr::new(10, 0, 0, 1), 1234));
+    let agreed = super::super::lockstep::wol_start_timing(1, [16, 16], true)
+        .set_timing
+        .unwrap();
+    let agreed = RetryTiming {
+        retry_delta: agreed.retry_delta as u32,
+        max_retries: agreed.max_retries as u32,
+        timeout: agreed.timeout as u32,
+    };
+    for (timing, counts) in [(agreed, false), (agreed.for_receipts(), true)] {
+        let mut sender = channel(8, 8);
+        sender.require_authenticated_acknowledgments();
+        sender.set_timing(timing);
+        let batch = sender.send_reliable_batch(b"go on", &[peer]).unwrap();
+        for now in 1000..1002 {
+            sender.service(now, &mut |_, _| {});
+            sender.discard_failed_sends();
+        }
+        let receipt = sender.frame(2, 0, &[]);
+        let taken = sender.receive(peer, 0, &receipt, &mut |_, _| {});
+        assert_eq!(taken.is_ok(), counts);
+        sender.service(1002, &mut |_, _| {});
+        assert_eq!(sender.batch_delivered(batch), counts);
     }
 }
 
@@ -434,4 +464,29 @@ fn explicit_consume_cancellation_and_reset_preserve_owner_boundaries() {
         .receive(b, 0, &received[0], &mut |_, _| {})
         .unwrap();
     assert_eq!(receiver.pop_received().unwrap().payload, b"first");
+}
+
+#[test]
+fn switching_routes_forgets_only_the_remapped_subnets_inbox_and_duplicates() {
+    let mut global = channel(8, 8);
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
+    let remapped = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 5), 1234));
+    let frame = global.frame(Delivery::Reliable.wire_kind(), 7, b"probe");
+    for source in [local, remapped] {
+        assert_eq!(
+            global.receive(source, 0, &frame, &mut |_, _| {}).unwrap(),
+            GlobalReceiveOutcome::Queued
+        );
+    }
+    global.retire_virtual_route();
+    assert_eq!(global.queued_receive_count(), 1);
+    assert_eq!(global.peek_received(0).unwrap().source, local);
+    assert_eq!(
+        global.receive(local, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::DuplicateAcknowledged
+    );
+    assert_eq!(
+        global.receive(remapped, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::Queued
+    );
 }

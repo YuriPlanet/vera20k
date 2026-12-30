@@ -391,10 +391,10 @@ mod tests {
             .accept_network_setup(launch, false, Some(7), false)
             .unwrap();
         match_session
-            .admit_local_network_watcher(std::net::SocketAddrV4::new(
+            .admit_local_network_watcher(std::net::SocketAddr::from((
                 std::net::Ipv4Addr::LOCALHOST,
                 30_010,
-            ))
+            )))
             .unwrap();
         let shell_rules = ShellRules::new(None);
 

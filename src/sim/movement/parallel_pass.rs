@@ -133,11 +133,13 @@ impl ParallelMoveView<'_> {
         request: WaitingRequest,
         installing: bool,
     ) -> Option<WaitingRequest> {
+        let active_tube = self.entry.entities.active_tube_at(slot);
         deferred_path_request(
             self.path_batch,
             self.entry.terrain,
             self.entry.overlays,
             entity,
+            active_tube,
             Some(slot),
             request,
             installing,
@@ -712,6 +714,10 @@ pub(crate) fn apply_post_move_batch(
 // ---------------------------------------------------------------------------
 
 fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_file: bool) -> Decision {
+    // Its Foot AI ended before the movement.
+    if !candidate.admitted() {
+        return Decision::Ordered(MovePlan::NotAdmitted);
+    }
     let non_pure = |plan| {
         if in_file {
             MovePlan::Deferred
@@ -732,7 +738,7 @@ fn compute_one_mover(view: &ParallelMoveView<'_>, candidate: MoveCandidate, in_f
                 || (matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry
-                ) && entity.active_tube().is_some())))
+                ) && view.entry.entities.active_tube_at(slot).is_some())))
     {
         return Decision::Ordered(non_pure(MovePlan::NotAdmitted));
     }
@@ -1167,21 +1173,6 @@ fn compute_walk(
             update: PureMove::NoOp,
         };
     }
-    if let Some(head) =
-        super::movement_step::completed_walk_head(&entity.position, &entity.locomotor)
-    {
-        return if entity.category().is_infantry() {
-            MovePlan::Arrival(Arrival::Walk(head))
-        } else {
-            MovePlan::Deferred
-        };
-    }
-    if entity.is_webbed(frame as i32) {
-        return MovePlan::Pure {
-            slot,
-            update: PureMove::WalkWebbed,
-        };
-    }
     let object = view
         .entry
         .interner
@@ -1195,12 +1186,40 @@ fn compute_walk(
         view.entry.rules.general.veteran_speed,
         view.entry.houses,
     );
+    let speed_limit = super::path_batch::group_pace::walk_limit(view.path_batch, id);
+    let current_speed = view.entry.rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            speed_limit,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) = super::movement_step::completed_walk_head(
+        &entity.position,
+        &entity.locomotor,
+        current_speed,
+    ) {
+        return if entity.category().is_infantry() {
+            MovePlan::Arrival(Arrival::Walk(head))
+        } else {
+            MovePlan::Deferred
+        };
+    }
+    if entity.is_webbed(frame as i32) {
+        return MovePlan::Pure {
+            slot,
+            update: PureMove::WalkWebbed,
+        };
+    }
     let step = super::walk_step::advance_pure(
         entity,
         status.on_bridge(),
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(view.path_batch, id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         frame,
@@ -1467,6 +1486,7 @@ fn compute_track(
                     super::navcom::retained_cell_coord(rx, ry, Some(&cells))
                 }
                 NavTargetRef::Object { id: target_id } => {
+                    let target_active_tube = view.entry.entities.active_tube(target_id);
                     let Some(target_entity) = view.entry.entities.get(target_id) else {
                         return MovePlan::Deferred;
                     };
@@ -1477,6 +1497,7 @@ fn compute_track(
                     }
                     let Ok(coord) = super::navcom::object_navigation_coordinate(
                         target_entity,
+                        target_active_tube,
                         Some(id),
                         view.entry.terrain,
                         Some((view.entry.rules, view.entry.interner)),
@@ -1518,6 +1539,7 @@ fn compute_track(
             view.zone_grid,
             view.entry.terrain,
             id,
+            view.entry.entities.active_tube_at(slot),
             entity,
             status,
             entity_mission,
@@ -1945,6 +1967,17 @@ impl TrackStep {
         let new_cell = ((target.x / 256) as u16, (target.y / 256) as u16);
         self.new_pos.put_location(target);
         if new_cell != old_cell {
+            // Cutting ice changes terrain, occupancy and the navigation grid.
+            // Let the ordered track visit own just these ship crossings.
+            if self.family == TrackFamily::Ship
+                && view.entry.rules.general.ice.ship_channels
+                && view
+                    .entry
+                    .terrain
+                    .is_some_and(|terrain| terrain.ship_step_touches_ice(old_cell, new_cell))
+            {
+                return None;
+            }
             if !may_cross
                 || self.crossing.is_some()
                 || !can_pure_cross_cell(
@@ -2762,6 +2795,7 @@ fn register_deferred(
             resolved_terrain,
             overlay_grid,
             foot,
+            entities.active_tube(id),
             Some(slot),
             asked,
             false,

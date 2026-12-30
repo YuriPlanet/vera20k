@@ -261,6 +261,10 @@ impl RuleSet {
         rules.project_weapons_warheads_and_unit_states(processed);
         rules.project_building_projectile_and_superweapon_states(processed);
         rules.project_house_masks();
+        rules
+            .general
+            .ice
+            .prepare_ship_routes(&mut rules.object_list, &mut rules.terrain_rules);
         rules.rebuild_animation_sequences();
         rules.resolve_handles();
         rules.rebuild_sound_names();

@@ -2,8 +2,8 @@
 //! terrain objects, sampled by the tile and overlay blitters while the camera
 //! is at zoom 1 or in (`hd_art::HD_MIN_ZOOM`).
 //!
-//! VERA-only presentation extension, part of HD art (`[VERA] HdArt=`,
-//! `render::hd_switch`, off by default), experimental
+//! VERA-only presentation extension, part of HD art (`[VERA] HdArtWithPack=`,
+//! `render::hd_switch`, on by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The tile atlas and the overlay atlas
 //! each keep an [`RgbaTwin`]: a copy of their page at twice the resolution in
 //! the same layout, each picture the pack's where it has one and the 1x one

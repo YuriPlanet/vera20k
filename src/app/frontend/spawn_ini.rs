@@ -12,11 +12,12 @@
 //! transport.
 //! It does not load native saves or load extension DLLs.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
+use crate::app::lan_service::lobby::direct_target;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::skirmish_colors::{FIRST_EXTRA_PRIORITY, MAX_EXTRA_COLORS, OBSERVER_PRIORITY};
 use crate::sim::game_options::is_selectable_game_speed;
@@ -233,7 +234,7 @@ fn preview_transport(
 
 /// The `game_started` identity and grant a launcher service handed over.
 pub struct RelaySpawn {
-    pub address: SocketAddrV4,
+    pub address: SocketAddr,
     pub match_id: String,
     pub player_id: String,
     pub grant: crate::app::shell_wol::DecodedRelayGrant,
@@ -306,7 +307,7 @@ impl std::fmt::Debug for RelaySpawn {
 pub struct DirectSpawn {
     pub local_port: u16,
     /// Indexed by SourceIndex; `None` at the local source.
-    pub peers: Vec<Option<SocketAddrV4>>,
+    pub peers: Vec<Option<SocketAddr>>,
 }
 
 #[derive(Debug)]
@@ -1463,8 +1464,10 @@ fn transport(
     let player_count = session.humans.len();
     if let Some(relay) = ini.section("Relay") {
         let address = text(relay, "Address")?
-            .parse::<SocketAddrV4>()
-            .map_err(|_| anyhow!("[Relay] Address must be IPv4:port"))?;
+            .parse::<SocketAddr>()
+            .ok()
+            .and_then(direct_target)
+            .ok_or_else(|| anyhow!("[Relay] Address must name one host and port"))?;
         let match_id = text(relay, "MatchId")?;
         let player_id = text(relay, "PlayerId")?;
         let ticket = text(relay, "Ticket")?;
@@ -1586,15 +1589,9 @@ fn transport(
         let section = ini
             .section(&format!("Other{house}"))
             .expect("validated human section");
-        let ip = text(section, "Ip")?
-            .parse::<Ipv4Addr>()
-            .map_err(|_| anyhow!("[{}] Ip must be an IPv4 address", section.name))?;
-        ensure!(
-            !ip.is_unspecified() && !ip.is_broadcast() && !ip.is_multicast(),
-            "[{}] Ip must name one host",
-            section.name
-        );
-        let endpoint = SocketAddrV4::new(ip, port(section)?);
+        let ip = text(section, "Ip")?;
+        let endpoint = parse_direct_peer_endpoint(&ip, port(section)?)
+            .map_err(|()| anyhow!("[{}] Ip must name one host IP address", section.name))?;
         ensure!(
             !peers.contains(&Some(endpoint)),
             "duplicate direct endpoint {endpoint}"
@@ -1605,6 +1602,23 @@ fn transport(
         local_port: port(settings)?,
         peers,
     }))
+}
+
+/// A direct-launch peer's bare address: an IPv4/IPv6 literal, or a link-local
+/// IPv6 literal with a decimal scope id such as `fe80::1%3`. IPv4-mapped IPv6
+/// is normalized to IPv4 so both ends share the real address family.
+fn parse_direct_peer_endpoint(text: &str, port: u16) -> Result<SocketAddr, ()> {
+    let address = if let Some((host, scope)) = text.rsplit_once('%') {
+        let ip = host.parse::<Ipv6Addr>().map_err(|_| ())?;
+        let scope_id = scope.parse::<u32>().map_err(|_| ())?;
+        if !ip.is_unicast_link_local() {
+            return Err(());
+        }
+        SocketAddr::V6(SocketAddrV6::new(ip, port, 0, scope_id))
+    } else {
+        SocketAddr::new(text.parse::<IpAddr>().map_err(|_| ())?, port)
+    };
+    direct_target(address).ok_or(())
 }
 
 fn port(section: &IniSection) -> Result<u16> {

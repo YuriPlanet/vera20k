@@ -10,11 +10,12 @@
 //!
 //! - [`app_state_takers_are_pinned_per_file`]: only the entry points take
 //!   the whole client: the frame loop, the window-event handler and its
-//!   routing by screen, and the steps that rebuild several owners at once
-//!   (starting, leaving or restoring a match, loading a save, a shell route
-//!   change that tears one page down and builds the next, and the deferred
-//!   continuations the frame loop runs). Every other function takes the
-//!   owners or parts it uses. Later chains replace the per-file counts with
+//!   routing by screen, the desktop startup-recovery dialog's window/event
+//!   driver (`app/startup_popup.rs`), and the steps that rebuild several
+//!   owners at once (starting, leaving or restoring a match, loading a save,
+//!   a shell route change that tears one page down and builds the next, and
+//!   the deferred continuations the frame loop runs). Every other function
+//!   takes the owners or parts it uses. Later chains replace the per-file counts with
 //!   those entry points by name, each with its reason.
 //! - [`app_state_closures_are_pinned_per_file`]: the closures and callback
 //!   types that hand the whole client to code that runs later only fall: a
@@ -522,6 +523,7 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
     ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
+    ("app/presentation/entity_atlases.rs", "other", 1, LOG_ONCE),
     // The single immutable value for actors with no optional artwork.
     ("app/presentation/frame.rs", "LazyLock", 1, BUILT_ONCE),
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
@@ -535,16 +537,21 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
+    // Process-unique class names keep the crash and hang helper windows distinct.
+    ("app/system_dialog/native_crash.rs", "Atomic*", 1, SERIAL),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
+    ("audio/output_health.rs", "Once", 1, TEST_THREADS),
     ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
     ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
+    ("entry.rs", "Atomic*", 1, STARTUP_RESULT),
     ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
     ("i18n/chinese.rs", "LazyLock", 1, BUILT_ONCE),
     ("main.rs", "other", 1, FFI_STATIC),
     ("render/batch.rs", "OnceLock", 1, PROCESS_INPUT),
     ("render/cursor_atlas.rs", "Atomic*", 1, SERIAL),
+    ("render/entity_atlas_growth.rs", "other", 1, LOG_ONCE),
     ("render/gpu.rs", "Mutex", 1, PANIC_HOOK),
     ("render/gpu.rs", "OnceLock", 1, PANIC_HOOK),
     ("render/hd_ground.rs", "OnceLock", 1, PROCESS_INPUT),
@@ -608,6 +615,11 @@ const PROCESS_OUTPUT: Why = Why(
     "the process's one audio output: its device callback has no receiver to reach an owner, \
      and both players plus the dashboard tap read the same mix through it",
 );
+const TEST_THREADS: Why = Why(
+    "TEST_THREADS",
+    "compiled only for tests on Windows: keeps the system's audio service loaded for the \
+     process, since each test asks for it from a thread that ends with the test",
+);
 const PANIC_HOOK: Why = Why(
     "PANIC_HOOK",
     "the panic hook, or the driver's device-loss callback, reads it: neither has a receiver \
@@ -616,6 +628,10 @@ const PANIC_HOOK: Why = Why(
 const ANDROID_WORK_DIR: Why = Why(
     "ANDROID_WORK_DIR",
     "Android launcher commands share the process working directory and must serialize changing it and running in it",
+);
+const STARTUP_RESULT: Why = Why(
+    "STARTUP_RESULT",
+    "a one-way startup outcome set before the event loop opens and read once to choose the process exit status",
 );
 const NO_RECEIVER: Why = Why(
     "NO_RECEIVER",
@@ -706,6 +722,7 @@ const CLIENT_OWNERS: &[(&str, &str)] = &[
     ("app/shell_wol/lobby.rs", "WolLobbyGlobals"),
     ("app/shell_wol_driver/mod.rs", "WolTestHarnessOwner"),
     ("app/startup.rs", "Startup"),
+    ("app/startup_popup.rs", "StartupPopup"),
     ("app/state/platform.rs", "PlatformState"),
     ("app/strings.rs", "Strings"),
     ("ui/shell/controller.rs", "DialogController"),

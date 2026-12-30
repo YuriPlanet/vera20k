@@ -11,13 +11,15 @@
 //! in the private `tests` child.
 
 mod screen;
-use super::render;
 pub(crate) use super::progress_state::{
     EarlyCountryLoading, LoadingProgressState, NativeLoadingArt, NativeLoadingProgressCadence,
-    NativeLoadingScreenState, gamemd_ftol_positive_domain,
-    loading_art_variant_from_launch_country, normalize_rgb,
+    NativeLoadingScreenState, gamemd_ftol_positive_domain, loading_art_variant_from_launch_country,
+    normalize_rgb,
 };
+use super::render;
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::lan_service::LanService;
+use crate::app::match_runtime::session::MatchSession;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use screen::{CampaignButton, LoadingScreen};
 
@@ -41,8 +43,10 @@ use crate::app::loading::composition::{
 };
 use crate::app::loading::fresh_scenario::FreshScenarioLoadContextDescriptor;
 use crate::app::loading::init::{self, MapLoadInitial, MapLoadResult};
+use crate::app::loading::part::{InPart, LoadPart, failed_part, failure_code};
 use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 use crate::app::match_bootstrap::{LoadingStartup, PreparedMatchStartup};
+use crate::app::match_runtime::network_quality::{GRAPHICS_LOST, NetworkQualityReport};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::assets::asset_manager::AssetManager;
 use crate::assets::pcx_file::PcxFile;
@@ -89,6 +93,16 @@ struct GatedProgressSink<'a> {
     network: Option<crate::app::lan_service::LoadingNetworkService<'a>>,
 }
 
+/// The network that a load of an online or LAN match reports its progress on.
+fn loading_network<'a>(
+    session: &'a mut crate::app::match_runtime::session::MatchSession,
+    service: Option<&'a mut crate::app::lan_service::LanService>,
+    controlled_capture: bool,
+) -> anyhow::Result<Option<crate::app::lan_service::LoadingNetworkService<'a>>> {
+    crate::app::lan_service::LoadingNetworkService::borrow(session, service, controlled_capture)
+        .in_part(LoadPart::Network)
+}
+
 impl GatedProgressSink<'_> {
     fn advance(&mut self, raw_percent: u32) -> bool {
         self.progress
@@ -98,12 +112,14 @@ impl GatedProgressSink<'_> {
     fn service(&mut self) -> anyhow::Result<()> {
         if let Some(network) = self.network.as_mut() {
             let rows = &mut *self.progress_row;
-            network.milestone(
-                gamemd_ftol_positive_domain(self.progress.current_percent()),
-                |session, source, percent| {
-                    accept_network_loading_progress_row(session, rows, source, percent);
-                },
-            )?;
+            network
+                .milestone(
+                    gamemd_ftol_positive_domain(self.progress.current_percent()),
+                    |session, source, percent| {
+                        accept_network_loading_progress_row(session, rows, source, percent);
+                    },
+                )
+                .in_part(LoadPart::Network)?;
         }
         Ok(())
     }
@@ -215,6 +231,7 @@ impl ReplayLaunch {
 
 pub(crate) struct LoadingRequest {
     replay_map_hash: Option<u64>,
+    legacy_weather_control: bool,
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
     startup: LoadingStartup,
@@ -281,6 +298,7 @@ impl LoadingRequest {
             recorded_room_rules: startup.room_inis.clone(),
             recorded_phobos_setting: startup.phobos_setting(),
             replay_map_hash: Some(startup.parsed_map_hash()),
+            legacy_weather_control: startup.legacy_weather_control(),
         })
     }
 
@@ -295,6 +313,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -313,6 +332,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -327,6 +347,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -347,6 +368,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -364,6 +386,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            legacy_weather_control: false,
         }
     }
 
@@ -467,22 +490,23 @@ impl LoadingRequest {
             == crate::app::match_runtime::session::SessionMode::Skirmish
             && let Some(session) = self.skirmish_launch_session()
         {
+            let super_weapons = session.options.super_weapons;
             let additions = |map: &str| {
                 crate::app::mod_additions::MapAdditions::client_mode(
                     asset_manager,
                     map,
                     &session.mode,
+                    super_weapons,
                 )
                 .map_err(anyhow::Error::msg)
             };
             let name = self.selected_map_file();
-            let additions = if let Some(expected) = self.replay_map_hash
-                && !name.contains(['/', '\\'])
-            {
+            let additions = if let Some(expected) = self.replay_map_hash {
                 crate::app::mod_additions::MapAdditions::replay_client_mode(
                     asset_manager,
                     name,
                     &session.mode,
+                    super_weapons,
                     &loaded.map_data().ini,
                     map_additions,
                     expected,
@@ -1093,20 +1117,44 @@ pub(crate) fn network_loading_active(screen: &GameScreen, loading: &LoadingScree
 
 /// UDP Departure or a definitive HTTPS start/channel/session rejection uses the
 /// same failed-load retirement, asset return and shell reentry as loader errors.
-pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
+/// `failed` is what the lobby hears of it, if anything.
+pub(crate) fn cancel_network_loading(
+    state: &mut AppState,
+    text: &str,
+    failed: Option<LoadPart>,
+) -> bool {
     if !network_loading_active(state.frontend.chrome.screen(), &state.loading) {
         return false;
     }
-    // No box: the lobby line below is this cancellation's message.
-    fail_loading_with(
-        state,
-        LoadingFailurePolicy::RetryNetworkShell,
-        anyhow::anyhow!(text.to_owned()),
-        false,
-    );
+    let mut error = anyhow::anyhow!(text.to_owned());
+    if let Some(part) = failed {
+        error = part.failed(error);
+    }
+    // No box: what follows is this cancellation's message.
+    fail_loading_with(state, LoadingFailurePolicy::RetryNetworkShell, error, false);
+    if state.external_launch.is_external() {
+        // A launcher shows why a launch failed, but a start that another
+        // player ended is no failed launch (`record_failed_load`). Its player
+        // reads why here before the game closes
+        // (`shell_wol_driver::live_service`).
+        if failed == Some(LoadPart::Players) {
+            crate::app::shell_main_menu::open_shell_notice(
+                &state.platform.window,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.main_menu,
+                &mut state.dialogs,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                text.to_owned(),
+            );
+        }
+        return true;
+    }
     // The failure has reopened the lobby. Native returns without a word;
     // VERA's lobbies say why the load stopped.
-    if !state.shell_layout.native_controls() && !state.external_launch.is_external() {
+    if !state.shell_layout.native_controls() {
         let session_mode = state.match_state.session_mode();
         let mut targets = state.frontend.chat_targets();
         crate::app::shell_lan::append_chat(
@@ -1247,6 +1295,7 @@ fn campaign_personal_rules(
 }
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
+    crate::util::crash::breadcrumb("loading/begin", 0);
     // Retiring the Radar FIFO can record an outgoing scenario service.
     crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
@@ -1334,7 +1383,8 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     }
     request.the_team_enabled = state
         .frontend
-        .main_menu.main_menu_shell_state()
+        .main_menu
+        .main_menu_shell_state()
         .typed_codes
         .the_team_enabled();
     let mut session = LoadingSession::from_request(request);
@@ -1377,7 +1427,10 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // GPU allocations (SHP pages up to the texture limit). Nothing draws them
     // once loading begins and the install replaces them, so free them before
     // this load builds its own.
-    state.match_state.match_presentation.drop_outgoing_map_atlases();
+    state
+        .match_state
+        .match_presentation
+        .drop_outgoing_map_atlases();
     state.renderer.unit_frame.zshape_skips().forget_frames();
     // Release any bind groups the kept terrain layer holds on those outgoing
     // atlases and their HD twins so GPU memory actually frees before the new
@@ -1709,16 +1762,18 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         // handoff, resumes the original ACK drain before advancing another phase.
         let resumed = (|| -> anyhow::Result<bool> {
             if let Some(native) = session.native.as_mut()
-                && let Some(mut network) = crate::app::lan_service::LoadingNetworkService::borrow(
+                && let Some(mut network) = loading_network(
                     &mut state.match_state.session,
                     state.match_state.lan_service.as_mut(),
                     state.platform.capture.running(),
                 )?
             {
                 let rows = &mut native.progress_row;
-                return network.resume(|session, source, percent| {
-                    accept_network_loading_progress_row(session, rows, source, percent);
-                });
+                return network
+                    .resume(|session, source, percent| {
+                        accept_network_loading_progress_row(session, rows, source, percent);
+                    })
+                    .in_part(LoadPart::Network);
             }
             Ok(true)
         })();
@@ -1789,7 +1844,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     }
 
     if matches!(session.stage, LoadingStage::Selected(_)) {
-        let network = match crate::app::lan_service::LoadingNetworkService::borrow(
+        let network = match loading_network(
             &mut state.match_state.session,
             state.match_state.lan_service.as_mut(),
             state.platform.capture.running(),
@@ -1849,7 +1904,11 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
     let result = (|| -> anyhow::Result<Option<MapLoadResult>> {
         let native_theater_cache_mismatch = theater_cache_mismatch(
             state.match_state.map_meta.source().is_some(),
-            state.match_state.match_presentation.map_view().theater_name(),
+            state
+                .match_state
+                .match_presentation
+                .map_view()
+                .theater_name(),
             initial.theater_name(),
         );
         // All mid-load milestones (12..98) are emitted inside the loader; the
@@ -1888,7 +1947,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                 8,
                 render_size,
                 scale,
-                crate::app::lan_service::LoadingNetworkService::borrow(
+                loading_network(
                     &mut state.match_state.session,
                     state.match_state.lan_service.as_mut(),
                     state.platform.capture.running(),
@@ -1926,11 +1985,12 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
         }
         let the_team_enabled = state
             .frontend
-            .main_menu.main_menu_shell_state()
+            .main_menu
+            .main_menu_shell_state()
             .typed_codes
             .the_team_enabled();
         let load_result = {
-            let network = crate::app::lan_service::LoadingNetworkService::borrow(
+            let network = loading_network(
                 &mut state.match_state.session,
                 state.match_state.lan_service.as_mut(),
                 state.platform.capture.running(),
@@ -2070,9 +2130,7 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             // VERA adaptation: a returning process has nobody to wait for, the
             // others left their own loading long ago and report nothing more.
             if matches!(result.scenario.startup, LoadingStartup::Network(_))
-                && !crate::app::lan_service::online_restore(
-                    state.match_state.lan_service.as_ref(),
-                )
+                && !crate::app::lan_service::online_restore(state.match_state.lan_service.as_ref())
             {
                 let native = native.expect("network load retains its source progress rows");
                 let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() >> 4) as i32;
@@ -2140,7 +2198,7 @@ fn pump_map_construction(
             rules.ok_or_else(|| anyhow::anyhow!("native construction lost its Rules owner"))?;
         let the_team_enabled = typed_codes.the_team_enabled();
         #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-        let network = crate::app::lan_service::LoadingNetworkService::borrow(
+        let network = loading_network(
             &mut match_state.session,
             match_state.lan_service.as_mut(),
             platform.capture.running(),
@@ -2267,7 +2325,7 @@ fn publish_load_complete(
             terminal_raw_percent,
             render_size,
             scale,
-            crate::app::lan_service::LoadingNetworkService::borrow(
+            loading_network(
                 &mut match_state.session,
                 match_state.lan_service.as_mut(),
                 platform.capture.running(),
@@ -2297,7 +2355,8 @@ fn pump_presentation(
             &renderer.gpu,
             &renderer.batch_renderer,
             &mut result.presentation,
-        );
+        )
+        .in_part(LoadPart::Graphics);
     match polled {
         Err(error) => {
             session.retire(process_assets);
@@ -2357,7 +2416,7 @@ fn ensure_job_asset_manager(
         config.game_config().map(|c| c.paths.ra2_dir.clone()),
     );
     loading.park(session);
-    result
+    result.in_part(LoadPart::Assets)
 }
 
 fn loading_asset_manager(session: &LoadingSession) -> Option<&AssetManager> {
@@ -2420,7 +2479,8 @@ fn ensure_session_job_asset_manager(
                 .as_ref()
                 .expect("asset setup stores manager"),
         )
-        .map_err(anyhow::Error::msg)?;
+        .map_err(anyhow::Error::msg)
+        .in_part(LoadPart::Rules)?;
     if let LoadingStage::Selected(request) = &mut session.stage {
         if let Some(recorded) = &request.recorded_room_rules {
             let manager = session
@@ -2439,6 +2499,10 @@ fn ensure_session_job_asset_manager(
         }
         if let Some(setting) = request.recorded_phobos_setting {
             process_assets.use_phobos_setting(setting);
+        }
+        // Generated maps already read scenario rules during preparation.
+        if let Some(owner) = process_assets.native_rules_mut_with_tile_cache().0 {
+            owner.use_legacy_weather_control(request.legacy_weather_control);
         }
     }
     Ok(())
@@ -2549,6 +2613,7 @@ fn prepare_loading_session(
 ) -> anyhow::Result<LoadingSession> {
     if let Err(err) =
         ensure_session_job_asset_manager(process_assets, &mut session, configured_ra2_dir)
+            .in_part(LoadPart::Assets)
     {
         session.retire(process_assets);
         return Err(err);
@@ -2597,7 +2662,8 @@ fn prepare_loading_session(
                     })
                     .and_then(|owner| {
                         bind_early_country_loading(native, request.startup(), owner, assets)
-                    });
+                    })
+                    .in_part(LoadPart::Rules);
                 if let Err(err) = early {
                     job.retire(process_assets);
                     return Err(err);
@@ -2614,7 +2680,7 @@ fn prepare_loading_session(
                 Ok(None)
             };
             let prepared = match additions {
-                Err(err) => Err(anyhow::anyhow!(err)),
+                Err(err) => Err(LoadPart::Rules.failed(anyhow::anyhow!(err))),
                 Ok(additions) => {
                     let additions = additions.as_deref();
                     if !before_first_frame && let Some(native) = native.as_mut() {
@@ -2646,7 +2712,7 @@ fn prepare_loading_session(
                     }
                 }
             };
-            match prepared {
+            match prepared.in_part(LoadPart::Map) {
                 Ok(mut prepared) => {
                     if ares {
                         play_ares_loading_theme(
@@ -2666,6 +2732,7 @@ fn prepare_loading_session(
                             &mut prepared,
                             native,
                         )
+                        .in_part(LoadPart::Rules)
                     {
                         prepared.cancel_rules_prefix(process_assets);
                         job.retire(process_assets);
@@ -2957,11 +3024,13 @@ pub(crate) fn ensure_native_loading_atlas(
     if loading.leased_assets().is_none() {
         ensure_job_asset_manager(config, loading, process_assets)?;
     }
-    let loading_archives_ready = loading.register_loading_archives()?;
+    let loading_archives_ready = loading
+        .register_loading_archives()
+        .in_part(LoadPart::Assets)?;
     if !loading_archives_ready {
-        return Err(anyhow::anyhow!(
+        return Err(LoadPart::Assets.failed(anyhow::anyhow!(
             "native loading archives LOADMD.MIX and LOAD.MIX are unavailable"
-        ));
+        )));
     }
     prepare_scenario_initial_before_first_frame(
         config,
@@ -3290,7 +3359,9 @@ pub(crate) fn render_loading_screen(
         audio,
         encoder,
         destination,
-    ) {
+    )
+    .in_part(LoadPart::Screen)
+    {
         Ok(result) => result,
         Err(error) => LoadingRenderResult::Failed(LoadingFailure { policy, error }),
     }
@@ -3403,6 +3474,7 @@ pub(crate) fn advance_hidden_network_loading(state: &mut AppState) {
         &state.strings,
         &mut state.audio,
     )
+    .in_part(LoadPart::Screen)
     .and_then(|()| advance_loading(state, false))
     {
         fail_loading(
@@ -3484,9 +3556,10 @@ fn apply_network_loading_disconnects(
 ) -> Vec<crate::app::match_runtime::network_match::ConnectionDestroyed> {
     use crate::app::match_runtime::network_match::{ConnectionError, destroy_connection};
     // VERA online adaptation: the relay certificate fixes an online match's
-    // sources, and the relay departs a player who never becomes ready in the
-    // first frame for every client. A local disconnect would leave this
-    // client's roster short of that certificate.
+    // sources, and only the relay ends one, at the same frame for every
+    // client. It keeps the place of a player the others start without
+    // (services/relay/README.md "Missing players"). A local disconnect would
+    // leave this client's roster short of that certificate.
     if session.network_return_context()
         == Some(crate::app::match_runtime::session::NetworkReturnContext::Wol)
     {
@@ -3524,6 +3597,86 @@ fn failed_load_notice(policy: LoadingFailurePolicy, err: &anyhow::Error) -> Opti
     })
 }
 
+/// What the lobby hears with the `finish` of a match that did not load here.
+/// One that was only cancelled (not `notify`), as for a player who left, says
+/// nothing unless its error names a part. A player can be `returning` to a
+/// match under way.
+fn failed_load_report(
+    policy: LoadingFailurePolicy,
+    err: &anyhow::Error,
+    notify: bool,
+    returning: bool,
+) -> Option<NetworkQualityReport> {
+    let failure = failure_code(err).or(notify.then_some("load_other"))?;
+    (policy == LoadingFailurePolicy::RetryNetworkShell)
+        .then(|| NetworkQualityReport::of_failed_load(failure, returning))
+}
+
+/// The graphics device was lost: an online match that still loads never plays
+/// here. One being played says so in its own report.
+pub(crate) fn report_graphics_lost(
+    screen: &GameScreen,
+    loading: &LoadingScreen,
+    returning: bool,
+    wol: Option<&mut crate::app::shell_wol::WolVisit>,
+) {
+    if network_loading_active(screen, loading) {
+        let report = NetworkQualityReport::of_failed_load(GRAPHICS_LOST, returning);
+        crate::app::shell_wol::keep_network_report(wol, &report);
+    }
+}
+
+/// A network match does not begin here: tell the lobby why, with this match's
+/// `finish`, and leave the other players' start.
+pub(crate) fn give_up_start(
+    gpu_lost: bool,
+    lan_service: Option<&mut LanService>,
+    session: &MatchSession,
+    wol: Option<&mut crate::app::shell_wol::WolVisit>,
+    err: &anyhow::Error,
+) {
+    let policy = LoadingFailurePolicy::RetryNetworkShell;
+    give_up_load(gpu_lost, lan_service, session, wol, policy, err, true);
+}
+
+fn give_up_load(
+    gpu_lost: bool,
+    lan_service: Option<&mut LanService>,
+    session: &MatchSession,
+    wol: Option<&mut crate::app::shell_wol::WolVisit>,
+    policy: LoadingFailurePolicy,
+    err: &anyhow::Error,
+    notify: bool,
+) {
+    let returning = crate::app::lan_service::online_restore(lan_service.as_deref());
+    if let Some(report) = failed_load_report(policy, err, notify, returning) {
+        crate::app::shell_wol::keep_network_report(wol, &report);
+    }
+    // The other players must not wait for a game that is no longer coming.
+    // One whose graphics device is lost closes without a word, as it does
+    // later in a match: its player can come back.
+    if policy == LoadingFailurePolicy::RetryNetworkShell && !gpu_lost {
+        crate::app::lan_service::leave_failed_start(lan_service, session);
+    }
+}
+
+/// What a load that failed with `err` leaves as the match's result. After a
+/// start that another player ended it is the one the relay's own cancellation
+/// leaves: this player neither won nor gave up, and a launcher hears of no
+/// failed launch. Any other failure is the launch's own.
+fn record_failed_load(
+    launch: &mut crate::app::external_launch::ExternalLaunch,
+    err: &anyhow::Error,
+    failure: impl FnOnce() -> String,
+) {
+    use crate::app::external_launch::ExternalMatchResult;
+    if failed_part(err) == Some(LoadPart::Players) {
+        launch.record_result(|| Some((ExternalMatchResult::Disconnected, None)));
+    } else if launch.is_external() {
+        launch.replace_failure(failure());
+    }
+}
+
 pub(crate) fn fail_loading(state: &mut AppState, failure: LoadingFailure) {
     fail_loading_with(state, failure.policy, failure.error, true);
 }
@@ -3535,6 +3688,15 @@ fn fail_loading_with(
     notify: bool,
 ) {
     log::warn!("Could not load map: {err:#}");
+    give_up_load(
+        state.renderer.gpu.device_lost().is_some(),
+        state.match_state.lan_service.as_mut(),
+        &state.match_state.session,
+        state.frontend.wol.as_mut(),
+        policy,
+        &err,
+        notify,
+    );
     let campaign_room = state.match_state.session.campaign_room().is_some();
     let is_replay_load = state.loading.attempt().is_some_and(|loading| {
         matches!(
@@ -3581,13 +3743,13 @@ fn fail_loading_with(
     if is_replay_load {
         state.process_assets.use_own_personal_rules();
     }
+    record_failed_load(&mut state.external_launch, &err, || {
+        campaign_notice.map_or_else(
+            || format!("Spawn map loading failed: {err:#}"),
+            crate::i18n::tr,
+        )
+    });
     if state.external_launch.is_external() {
-        state
-            .external_launch
-            .replace_failure(campaign_notice.map_or_else(
-                || format!("Spawn map loading failed: {err:#}"),
-                crate::i18n::tr,
-            ));
         crate::app::App::return_to_main_menu(state);
         return;
     }
@@ -3668,8 +3830,12 @@ pub(crate) fn present_saved_game_loading(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
-    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
-    {
+    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
+        renderer,
+        shell_art,
+        process_assets,
+        settings,
+    ) {
         anyhow::bail!("Saved-game loading dialog has no shell chrome");
     }
     let Some(output) = renderer

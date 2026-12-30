@@ -1932,25 +1932,17 @@ pub(super) fn air_drops(
             .flat_map(|drop| drop.passengers.iter().copied()),
     );
 
-    // Count Nighthawks currently queued/building in our War Factory so we never
-    // overshoot LIFTS_MOST (3).
-    let lifts_building = sim
-        .production()
-        .factories()
-        .iter_insertion_ordered()
-        .into_iter()
-        .filter(|factory| {
-            factory.owner() == view.owner
-                && factory.category() == crate::sim::production::ProductionCategory::Vehicle
-        })
-        .filter(|factory| {
-            factory
-                .object()
-                .and_then(|object| profiles.get(object.type_id))
-                .is_some_and(|p| p.kind == Kind::Transport && p.flies && !p.no_manual_enter)
-        })
+    // Busy lifts and orders count towards the production cap. Only
+    // the free lifts supplied by the tactical planner may actually fly.
+    let is_lift = |id| {
+        profiles
+            .get(id)
+            .is_some_and(|p| p.kind == Kind::Transport && p.flies && !p.no_manual_enter)
+    };
+    let lifts_building = super::super::supply::pending(sim, view)
+        .filter(|&id| is_lift(id))
         .count();
-    let total_lifts = lifts.len() + lifts_building;
+    let total_lifts = lifts_building + view.own.iter().filter(|u| is_lift(u.type_id)).count();
     let in_flight = state
         .drops
         .iter()

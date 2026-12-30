@@ -1,8 +1,8 @@
 //! VERA's HD art: 2x upscaled SHP frames, theater tiles and overlays,
 //! sampled by the ordinary world blitters while the camera is at zoom 1 or in.
 //!
-//! VERA-only presentation extension (HD art, `[VERA] HdArt=`,
-//! `render::hd_switch`, off by default), experimental
+//! VERA-only presentation extension (HD art, `[VERA] HdArtWithPack=`,
+//! `render::hd_switch`, on by default), experimental
 //! (`docs/en/zoom-one-pass.md`, phase 2). The battlefield draws once, at the
 //! window's resolution, through a camera whose zoom may be above 1; while it
 //! is at 1 or above ([`HD_MIN_ZOOM`]) and HD art is on ([`bind_hd_twins`]),

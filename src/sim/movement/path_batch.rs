@@ -27,7 +27,9 @@
 //! so the NULL destination native sets in that call is not set, and the
 //! redirect's NavCom stays for the queued Enter mission. Two
 //! visible cases: Infantry Scatter's immediate Process (0x51D478) waits, so
-//! scattered infantry leave a frame later; a Drive/Ship Foot whose track
+//! scattered infantry leave a frame later (but not from the cell a new
+//! infantryman teleports to, [`Simulation::teleport_unlimbo_scatter`]); a
+//! Drive/Ship Foot whose track
 //! ends with no path left loses that frame's movement where native's timer
 //! had run out. Through these requests, apart from those below that never
 //! wait, a Foot searches at most once a frame, and only when the pass
@@ -81,6 +83,9 @@
 //! Is_Moving 0x4AFB80), so the bunker, which waits for it to stop
 //! (`BuildingClass::UpdateBunker` 0x458E50 at 0x45920B), would never raise
 //! its walls (#2448).
+//!
+//! Nor does a falling Foot's: only Infantry Scatter's own Process (0x51D478)
+//! makes one, as Foot AI skips him (0x4DA826) until he lands.
 //!
 //! Route requests have three independent round-robin queues. The first
 //! two handle detours around moving traffic at each urgency. The third
@@ -375,6 +380,8 @@ impl PassWindow {
     }
 }
 
+#[path = "back_out.rs"]
+mod back_out;
 #[path = "formation_arrival.rs"]
 pub(super) mod formation_arrival;
 /// Order-local hints for one path search. Read them at the same time for a
@@ -441,6 +448,12 @@ pub struct PathBatch {
     /// answer, the order must survive across ticks and save/load.
     #[serde(default)]
     files: BTreeMap<u64, vehicle_files::Entry>,
+    /// Moves under way, watched for a head-on jam to back out of.
+    #[serde(default)]
+    trips: BTreeMap<u64, back_out::Trip>,
+    /// The other vehicles under way while someone waits in a jam.
+    #[serde(default)]
+    standing: BTreeMap<u64, back_out::Stand>,
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<path_schedule::Entry>,
     /// Missing after a reload, a clone or an unslotted registration.
@@ -749,6 +762,7 @@ fn no_queue_destination(actor: &GameEntity) -> Option<DriveCoord> {
 /// see the module docs.
 fn heads_for_own_cell(
     foot: &GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     request: WaitingRequest,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> bool {
@@ -759,7 +773,7 @@ fn heads_for_own_cell(
         | WaitingRequest::StraightReentry { .. } => no_queue_destination(foot),
     };
     destination.is_some_and(|destination| {
-        let (start, goal) = super::movement_tick::core_search_cells(foot, destination, terrain);
+        let (start, goal) = super::movement_tick::core_search_cells(foot, active_tube, destination, terrain);
         start == goal
     })
 }
@@ -800,12 +814,14 @@ pub(super) fn defer_path_search_in(
         slot.claimed = true;
         return false;
     }
+    let active_tube = entities.active_tube(id);
     let actor = entities.get_in_hot_slot(id);
     let slot = actor.map(|(slot, _)| slot);
     let Some(request) = batch.pending_request(
         resolved_terrain,
         slot,
         id,
+        active_tube,
         actor.map(|(_, actor)| actor),
         request,
     ) else {
@@ -906,19 +922,20 @@ impl PathBatch {
         &mut self,
         entities: &EntityStore,
         actor: &GameEntity,
+        last: Option<back_out::Trip>,
         terrain: Option<&ResolvedTerrainGrid>,
         frame: u32,
         interner: &StringInterner,
         rules: &RuleSet,
     ) {
+        let active_tube = entities.active_tube(actor.stable_id());
         let Some(loco) = actor.locomotor.as_ref() else {
             return;
         };
         if loco.active_kind() != LocomotorKind::Drive
-            || entities.on_bridge(actor.stable_id())
             || actor.unit_follower().is_some()
             || !entities.is_live_on_map(actor.stable_id())
-            || actor.active_tube().is_some()
+            || active_tube.is_some()
             || actor.seldom.tether.partner().is_some()
             || !actor.navigation.nav_queue().is_empty()
         {
@@ -927,10 +944,15 @@ impl PathBatch {
         let Some(NavTargetRef::Cell { rx, ry }) = actor.navigation.nav_com() else {
             return;
         };
+        let last = last.filter(|last| last.held_up(entities, actor.stable_id()));
+        self.watch_trip(actor, (rx, ry), last, frame, interner, rules);
+        if entities.on_bridge(actor.stable_id()) {
+            return;
+        }
         let Some(dest) = no_queue_destination(actor) else {
             return;
         };
-        let (start, goal) = super::movement_tick::core_search_cells(actor, dest, terrain);
+        let (start, goal) = super::movement_tick::core_search_cells(actor, active_tube, dest, terrain);
         if start != goal && goal == (rx, ry) {
             // A redirect replaces the slot immediately, even when the
             // driver must finish a track before it can request a route.
@@ -967,17 +989,21 @@ impl PathBatch {
         }
     }
 
-    /// An order targeting the actor's current cell completes in place.
+    /// An order targeting the actor's current cell completes in place, and
+    /// a falling actor has no later Process to take the answer.
     /// All other pending searches retain the queue's continuation.
     fn pending_request(
         &self,
         terrain: Option<&ResolvedTerrainGrid>,
         slot: Option<EntitySlot>,
         id: u64,
+        active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
         actor: Option<&GameEntity>,
         request: WaitingRequest,
     ) -> Option<WaitingRequest> {
-        if actor.is_some_and(|actor| heads_for_own_cell(actor, request, terrain)) {
+        if actor.is_some_and(|actor| {
+            actor.is_falling_down() || heads_for_own_cell(actor, active_tube, request, terrain)
+        }) {
             return None;
         }
         Some(self.continuation(slot, id, request))
@@ -991,6 +1017,7 @@ pub(super) fn deferred_path_request(
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     entity: &GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     slot: Option<EntitySlot>,
     request: WaitingRequest,
     installing: bool,
@@ -1002,7 +1029,7 @@ pub(super) fn deferred_path_request(
     if !installing && batch.ready.get(&id).is_some_and(|answer| !answer.claimed) {
         return None;
     }
-    batch.pending_request(terrain, slot, id, Some(entity), request)
+    batch.pending_request(terrain, slot, id, active_tube, Some(entity), request)
 }
 
 /// Only the actor can claim its answer. Publish the exact request
@@ -1920,6 +1947,7 @@ fn foot_search_key(
     rules: &RuleSet,
 ) -> Option<FootSearchKey> {
     let id = request.entity_id;
+    let active_tube = entities.active_tube(id);
     let (actor, hot) = entities.get_with_hot(id)?;
     let status = hot.status();
     let category = actor.category();
@@ -1934,7 +1962,7 @@ fn foot_search_key(
         hot.mission().effective()
     };
     let reads = search_reads(actor, hot.mission(), interner, rules)?;
-    let (start, goal) = super::movement_tick::core_search_cells(actor, goal, terrain);
+    let (start, goal) = super::movement_tick::core_search_cells(actor, active_tube, goal, terrain);
     Some(FootSearchKey {
         start,
         goal,
@@ -1999,7 +2027,10 @@ fn foot_search_key(
             combat_weapon::what_weapon_should_i_use(
                 rules,
                 entry,
-                &combat_weapon::attacker_facts(actor, hot.mission(), entry),
+                &combat_weapon::attacker_facts_with_gattling_stage(
+                    actor, hot.mission(), entry,
+                    entities.gattling(actor.stable_id()).stage(),
+                ),
                 Some(&combat_weapon::TargetFacts::Terrain),
                 |index| combat_weapon::get_weapon(actor, entry, index, entities, rules, interner),
             )

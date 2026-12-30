@@ -113,7 +113,7 @@ Seriyi oyun klasöründe veya etkin modda `campaigns/<seri>/` altına koyun. Her
 
 Bir rol, diğer fraksiyonlar üzerinde taktik yetki kazanabilir. Yazar, oyundaki **Diplomasi** düğmesine salt okunur bir brifing ve rol özeti ekleyebilir. **Rol** sütunu oyuncular içindir. Bağlantı düzeyindeki izleyicilerin rolü yoktur ve görev kapasitesine sayılmaz. Sunucu olağan lobi satırlarına seyirci yerleştirdiyse harekâtı başlatmadan önce bu satırları temizleyin. Lobide varsa **İzle** eylemini kullanın.
 
-Oyun içi bir ara sahne, oyuncular aynı noktaya ulaşana kadar maçı tutabilir. Sonuç ekranında **Yeniden dene** görevi giriş kaydından başlatır. **Diğer güzergâh** kullanılabilir hedefler arasında geçiş yapar. **Devam** gösterilen hedefe oy verir ve giden görevin seçili durumunu aktarır. Sonuç oylamasındaki her oyuncu aynı eylemi seçmelidir. İzleyiciler oylama sırasında ayrılabilir.
+Oyun içi bir ara sahne, oyuncular aynı noktaya ulaşana kadar maçı tutabilir. Çevrimiçi maçta bağlantısı kopan bir oyuncu yaklaşık yarım dakika beklenir, sonra diğerleri devam eder; o oyuncu dönünce arayı kapatır. Sonuç ekranında **Yeniden dene** görevi giriş kaydından başlatır. **Diğer güzergâh** kullanılabilir hedefler arasında geçiş yapar. **Devam** gösterilen hedefe oy verir ve giden görevin seçili durumunu aktarır. Sonuç oylamasındaki her oyuncu aynı eylemi seçmelidir; çevrimiçi maçta bağlantısı kopan oyuncu beklenmez. İzleyiciler oylama sırasında ayrılabilir.
 
 ## Oynanmış bir görevi yeniden oynatın
 

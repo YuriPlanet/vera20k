@@ -38,7 +38,6 @@ use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_actions::{
     WheelAction, press_super_weapon, select_sidebar_tab_command, sidebar_scroll_command,
-    unit_tab_cycle_index,
 };
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -340,13 +339,13 @@ fn handle_hotkey_pressed_inner(
             );
         }
         HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
-            if settings.effective_six_tabs() {
+            if match_state.match_presentation.sidebar_layout_spec().six_tabs {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
                     frontend.chrome.shell_route(),
                     frontend.chrome.screen(),
                 );
                 let mut sounds = UiSounds::default();
-                let index = unit_tab_cycle_index(match_state.presentation_view(), settings, true);
+                let index = match_state.match_presentation.sidebar().unit_tab_cycle_index(true);
                 let frontend_view = frontend.presentation_view(match_state.session_mode());
                 select_sidebar_tab_command(
                     platform,
@@ -679,7 +678,7 @@ pub(crate) fn dispatch_retail_hotkey(
         // Naval (Shift+R backwards via `HotkeyFallback::UnitTabBackward`);
         // with four it is the unit tab.
         HotkeyCommand::UnitTab => {
-            let index = unit_tab_cycle_index(match_state.presentation_view(), settings, false);
+            let index = match_state.match_presentation.sidebar().unit_tab_cycle_index(false);
             select_sidebar_tab_command(
                 platform,
                 renderer,

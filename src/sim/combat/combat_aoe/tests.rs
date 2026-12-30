@@ -732,7 +732,7 @@ fn gsi_04_07_airborne_source_admission_applies_phobos_fix() {
         let center = crate::sim::cell_rect::get_cellclass_fallback(Some(&terrain), 5, 5);
         assert_eq!(
             entities
-                .airborne_in_query_order(&center, 0, (10, 10))
+                .airborne_in_query_order(&center, 0, (10, 10), false)
                 .collect::<Vec<_>>(),
             vec![1],
             "the fixture source is in the centre air bucket"
@@ -864,6 +864,98 @@ fn bridge_layer_test_fixture() -> (
     (entities, occupancy, terrain, rules, warhead, interner)
 }
 
+/// Phobos `DamageArea_DamageItemsFix1/2` (0x4896BF, 0x4899B3) replace the
+/// original's one list per blast with the ground list and then the bridge
+/// list of every cell. The radius still decides who is close enough.
+#[test]
+fn phobos_blasts_reach_both_sides_of_a_bridge() {
+    let (mut entities, occupancy, mut terrain, mut rules, mut warhead, mut interner) =
+        bridge_layer_test_fixture();
+    let deck = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
+    for (phobos, spread, impact_z, expected) in [
+        (false, 3.0, 0, vec![1]),
+        (false, 3.0, deck, vec![2]),
+        (true, 3.0, 0, vec![1, 2]),
+        (true, 3.0, deck, vec![1, 2]),
+        (true, 1.0, 0, vec![1]),
+        (true, 1.0, deck, vec![2]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        warhead.cell_spread_f64 = spread;
+        let result = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            &warhead,
+            &rules,
+            &mut interner,
+            "Americans",
+            native_lists(&occupancy, &mut terrain, Some(impact_z)),
+        );
+        assert_eq!(
+            hit_ids(&result.hits),
+            expected,
+            "phobos={phobos} spread={spread} z={impact_z}"
+        );
+    }
+}
+
+/// Phobos `MapClass_DamageArea_LowAirFix` (0x489710): a unit the aircraft
+/// tracker holds is not taken from a cell's list by a blast that has already
+/// asked the tracker (0x4893C3), found there or not. One on the ground is, and
+/// so is a tracked one when the blast is on the ground and asks no tracker.
+#[test]
+fn phobos_takes_a_low_flyer_from_one_list_only() {
+    let (_, _, mut terrain, mut rules, warhead, mut interner) = bridge_layer_test_fixture();
+    // Unit 1 is tracked and 2 stands on the ground, both in the cell's list.
+    // `queried` puts 1 into the tracker's bucket as well.
+    for (phobos, impact_z, queried, expected) in [
+        (false, 100, true, vec![1, 1, 2]),
+        (true, 100, true, vec![1, 2]),
+        (false, 100, false, vec![1, 2]),
+        (true, 100, false, vec![2]),
+        (false, 0, true, vec![1, 2]),
+        (true, 0, true, vec![1, 2]),
+    ] {
+        rules.set_phobos_for_test(phobos);
+        let mut entities = EntityStore::new();
+        let mut occupancy = OccupancyGrid::new();
+        for id in [2, 1] {
+            let mut unit = GameEntity::test_default(id, "MTNK", "Soviet", 5, 5);
+            if id == 1 {
+                unit = unit.with_air_tracker_cell_for_test((5, 5));
+            }
+            entities.insert(unit);
+            let status = entities.status_mut_for_test(id).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
+            prepend_ground(&mut occupancy, 5, 5, id);
+        }
+        if queried {
+            let bucket = crate::sim::occupancy::air_spatial_bucket_index(5, 5, 10, 10);
+            entities.set_air_membership(1, Some(bucket), 1);
+        }
+        let result = apply_aoe_damage(
+            &mut entities,
+            5,
+            5,
+            100,
+            &warhead,
+            &rules,
+            &mut interner,
+            "Americans",
+            native_lists(&occupancy, &mut terrain, Some(impact_z)),
+        );
+        assert_eq!(
+            hit_ids(&result.hits),
+            expected,
+            "phobos={phobos} z={impact_z} queried={queried}"
+        );
+    }
+}
+
 fn test_terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
@@ -895,4 +987,83 @@ fn destroyed_walls_beyond_leave_out_the_cell_area_damage_detached() {
         spread_cell.destroyed_walls_beyond(None).collect::<Vec<_>>(),
         vec![(16, 16), (17, 16), (16, 17)]
     );
+}
+
+/// `0x00489377..0x004893BA`: the air phase compares the impact Z with the
+/// ground at the impact cell's centre, not under the impact point.
+#[test]
+fn air_phase_floor_is_the_impact_cells_centre_ground() {
+    use crate::sim::movement::ground_pose::query_ground_height;
+
+    for ares in [false, true] {
+        let _ares = crate::rules::ares_switch::read_ares_way(ares);
+        let (rules, _) = cell_inset_fixture();
+        assert_eq!(rules.ares(), ares);
+        let warhead = rules.warhead("WH").unwrap();
+        let mut terrain = crate::map::resolved_terrain::test_grid(10, 10, test_terrain_cell);
+        // The four plain ramps: half a level at the centre, near zero or a
+        // whole level at the two corners sampled here.
+        for slope in [1, 2, 3, 4] {
+            terrain.cell_mut_for_test(5, 5).unwrap().slope_type = slope;
+            let mut surfaces = Vec::new();
+            for sub in [16, 240] {
+                let impact = |z_leptons| AoEAirImpact {
+                    sub_x: SimFixed::from_num(sub),
+                    sub_y: SimFixed::from_num(sub),
+                    z_leptons,
+                };
+                surfaces.push(
+                    query_ground_height(
+                        &NativeCellQuery::canonical(&terrain),
+                        impact(0).world_point(5, 5),
+                    )
+                    .unwrap(),
+                );
+                for (z_leptons, above) in [(52, false), (53, true)] {
+                    assert_eq!(
+                        impact_is_above_ground(&terrain, 5, 5, impact(z_leptons), warhead, &rules),
+                        above,
+                        "ares={ares} slope={slope} sub={sub} z={z_leptons}"
+                    );
+                }
+            }
+            surfaces.sort_unstable();
+            assert!(
+                surfaces[0] < 52 && surfaces[1] > 53,
+                "{slope}: {surfaces:?}"
+            );
+        }
+    }
+}
+
+/// The deck-or-ground list choice (`0x0048956D`) keeps the exact impact
+/// point, so on a ramp under a bridge the two phases read different floors.
+#[test]
+fn object_list_floor_under_a_bridge_stays_at_the_exact_impact_point() {
+    let _ares = crate::rules::ares_switch::read_ares_way(false);
+    let (rules, _) = cell_inset_fixture();
+    let warhead = rules.warhead("WH").unwrap();
+    let mut terrain = crate::map::resolved_terrain::test_grid(10, 10, test_terrain_cell);
+    let cell = terrain.cell_mut_for_test(5, 5).unwrap();
+    cell.slope_type = 1;
+    cell.bridge_facts.raw_flags = BRIDGE_FLAG_STRUCTURAL;
+    let half_deck = crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS / 2;
+    let impact = |sub_x, z_leptons| AoEAirImpact {
+        sub_x: SimFixed::from_num(sub_x),
+        sub_y: CELL_CENTER_LEPTON,
+        z_leptons,
+    };
+    let mut layers = Vec::new();
+    for sub_x in [16, 240] {
+        layers.push(select_object_damage_layer(
+            &terrain,
+            5,
+            5,
+            impact(sub_x, half_deck + 52),
+        ));
+        let above = |z| impact_is_above_ground(&terrain, 5, 5, impact(sub_x, z), warhead, &rules);
+        assert!(!above(52) && above(53));
+    }
+    layers.sort_unstable_by_key(|layer| *layer == ListLayer::Bridge);
+    assert_eq!(layers, [ListLayer::Ground, ListLayer::Bridge]);
 }

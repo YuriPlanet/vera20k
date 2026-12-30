@@ -262,8 +262,8 @@ Left:
 
 The `hd_art` / `hd_terrain` / `hd_voxel` redraws over the magnified frame are
 gone (pipelines, piece types, colour-match gates, inferred light); the world
-blitters sample the HD art themselves. The pack, its loading, `HdArt=` and
-`hd_switch` stay. Light, Z, palette rows and house ramps are the 1x pixel's
+blitters sample the HD art themselves. The pack, its loading, `HdArtWithPack=`
+and `hd_switch` stay. Light, Z, palette rows and house ramps are the 1x pixel's
 in every case; the colour (or voxel index) is HD, and so are the outlines of
 SHP frames, of pack pictures that bring their own and of voxel units, and
 their shadows (docs/en/hd-art.md "Outlines and shadows", "HD voxels").

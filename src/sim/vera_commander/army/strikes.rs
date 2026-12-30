@@ -91,7 +91,8 @@ pub(super) fn strike_air(
             if let Some(last) = state.orders.get(&jet.id)
                 && matches!(last.kind, ATTACK | STRIKE_ATTACK)
                 && view.contact(last.target).is_some()
-                && crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                && (crate::sim::commander_bridge::strike_sheltered(sim, rules, last.target)
+                    || view.contact(last.target).is_some_and(|site| bridges::spare_site(sim,rules,view,profiles,state,site)))
             {
                 orders.move_to_exact(state, jet, sorties::airfield(sim, view, jet));
             }
@@ -175,6 +176,7 @@ pub(super) fn strike_air(
         for object in &view.seen {
             let id = object.id;
             if claimed.contains(&id)
+                || (tuning.next_gen && bridges::spare_site(sim,rules,view,profiles,state,object))
                 || (tuning.next_gen && crate::sim::commander_bridge::strike_sheltered(sim, rules, id))
             {
                 continue;
@@ -425,7 +427,7 @@ fn strike_by_ways(
     let ready: Vec<&Own> = strike
         .iter()
         .copied()
-        .filter(|unit| unit.ammo_full && !unit.airborne)
+        .filter(|unit| unit.ammo_full && !unit.airborne && !orders.held(unit.id))
         .collect();
     let below_quota = |count: usize| {
         if tuning.group_forces {
@@ -448,6 +450,21 @@ fn strike_by_ways(
         return;
     }
     let mut claimed = assignments(state, strike, tuning.next_gen);
+    // Match the actual flight to the one checked for lethal damage, friendly
+    // clearance and route safety. A different jet must not inherit its job.
+    let mut ready = ready;
+    for (target, pilot) in std::mem::take(&mut orders.spy_cover) {
+        if claimed.contains(&target) { continue; }
+        let Some(index) = ready.iter().position(|j| j.id == pilot) else {continue};
+        let Some(guard) = view.contact(target) else {continue};
+        let jet = ready.remove(index);
+        if tuning.air_lessons {
+            orders.strike(state, &[jet], guard);
+        } else {
+            orders.attack(state, &[jet], guard);
+        }
+        claimed.insert(target);
+    }
     let mut ready = ready.as_slice();
     for _ in 0..MAX_FLIGHTS {
         if ready.is_empty() {
@@ -1050,6 +1067,41 @@ fn eyes_on(ships: impl IntoIterator<Item = ((u16, u16), i32)>, cell: (u16, u16))
     reason = "the think's inputs, kept explicit"
 )]
 pub(super) fn lead_navy(
+    sim: &Simulation,
+    _rules: &RuleSet,
+    view: &View,
+    memory: &Memory,
+    profiles: &Profiles,
+    tuning: &BrainTuning,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    naval: &[&Own],
+    buildings: &[(u64, (u16, u16), InternedId)],
+    log: &mut Vec<String>,
+) {
+    if !tuning.next_gen {
+        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, naval, buildings, log);
+        return;
+    }
+    // Only combine firepower and issue movement orders within one sea.
+    let mut fleets = std::collections::BTreeMap::new();
+    for &ship in naval {
+        if let Some(reach) = reach_at(sim, MovementZone::Water, ship.cell) {
+            fleets.entry(reach.component()).or_insert_with(Vec::new).push(ship);
+        }
+    }
+    let previous = state.naval_target;
+    let mut selected = None;
+    for fleet in fleets.values() {
+        state.naval_target = previous;
+        lead_component(sim, _rules, view, memory, profiles, tuning, state, orders, fleet, buildings, log);
+        selected = selected.or(state.naval_target);
+    }
+    state.naval_target = selected;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lead_component(
     sim: &Simulation,
     _rules: &RuleSet,
     view: &View,

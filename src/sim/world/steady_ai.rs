@@ -628,7 +628,7 @@ impl Resting<'_> {
             || !status.is_object_alive()
             || status.in_limbo()
             || status.is_dying()
-            || entity.active_tube().is_some()
+            || entities.active_tube_at(slot).is_some()
             || status.is_offline()
             || !entity.drain.is_idle()
             || entity.needs_warp_ai(status)

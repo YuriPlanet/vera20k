@@ -476,10 +476,10 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         let original_len = bytes.len();
         migrate(&mut bytes).unwrap();
         assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
-        // Four empty lengths for attached routines, warhead animations,
-        // additional planning charges and the start of the match's replay,
-        // plus the radar color's four
-        // Option fields over this fixture's saved terrain types and cells, plus
+        // Five empty lengths for attached routines, warhead animations,
+        // additional planning charges, the start of the match's replay and
+        // charges planted on ice. This fixture has no shots in flight.
+        // Add the radar color's four Option fields over its saved terrain types and cells,
         // the twelve absent Option fields of a saved processed type's DropPod
         // overrides, the four-byte parasite default read state and the
         // nine-byte jumpjet override default read state on that type, the
@@ -492,7 +492,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         assert_eq!(
             bytes.len(),
             original_len
-                + 4 * EMPTY_MAP.len()
+                + 5 * EMPTY_MAP.len()
                 + 9
                 + 12
                 + PARASITE_DEFAULT_READ.len()
@@ -590,7 +590,7 @@ fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
     // with a following field so a misplaced fill cannot pass unnoticed.
     let batch = (Some(PathBatch::default()), 729_u64);
     let current = save_codec::serialize(&batch).unwrap();
-    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 3), (ASTAR_CORRIDOR, 1)] {
+    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 5), (ASTAR_CORRIDOR, 3)] {
         let previous = previous_layout(writer).unwrap();
         let old = save_codec::serialize_previous(&batch, &previous).unwrap();
         assert_eq!(current.len(), old.len() + fields * EMPTY_MAP.len());

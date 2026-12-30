@@ -1,6 +1,6 @@
 //! Options/roster UI/AppState driver for [`crate::app::lan_service::options`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow, ensure};
 
@@ -15,6 +15,9 @@ use crate::app::shell_network_setup::{HostOptions, NetworkSetupEvent};
 use crate::net::lan_messages::{SessionScope, game_name_hash};
 
 pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
+    if let Some(service) = state.match_state.lan_service.as_mut() {
+        service.set_local_mod_order(state.frontend.mods.active_multi().to_vec());
+    }
     let Some(published) = crate::app::shell_network_setup::publish_lan_options(
         state.config.game_config(),
         &mut state.process_assets,
@@ -145,7 +148,7 @@ fn apply_host_room(
 
 pub(super) fn receive_extended(
     state: &mut AppState,
-    source: SocketAddrV4,
+    source: SocketAddr,
     bytes: &[u8],
     now: u32,
 ) -> Result<()> {
@@ -226,7 +229,7 @@ fn receive_host_options(
     state: &mut AppState,
     scope: SessionScope,
     options: ExtendedOptions,
-    host: (String, SocketAddrV4),
+    host: (String, SocketAddr),
 ) -> Result<()> {
     let (host_setup, departed) = admit_host_room(
         state

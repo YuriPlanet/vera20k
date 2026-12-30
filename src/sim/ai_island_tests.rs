@@ -29,7 +29,7 @@ fn island_rules() -> RuleSet {
          [HARV]\nStrength=600\nCost=1400\nSpeed=4\nHarvester=yes\nTechLevel=1\nOwner=Americans,Russians\n\
          [InfantryTypes]\n0=E1\n\
          [E1]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans,Russians\nPrimary=Gun\n\
-         [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPILL\n3=NASAM\n4=GAYARD\n5=YAGGUN\n\
+         [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPILL\n3=NASAM\n4=GAYARD\n5=YAGGUN\n6=CAOILD\n[CAOILD]\nStrength=1000\nNeedsEngineer=yes\nBaseNormal=yes\n\
          [GACNST]\nStrength=1000\nCost=3000\nSight=8\nOwner=Americans,Russians\nConstructionYard=yes\nFactory=BuildingType\nTechLevel=1\nFoundation=3x3\n\
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n\
          [GAPILL]\nStrength=400\nCost=500\nOwner=Americans,Russians\nIsBaseDefense=yes\nTechLevel=1\nFoundation=1x1\nPrimary=Gun\n\
@@ -528,4 +528,31 @@ fn a_naval_yard_under_a_known_ship_s_guns_moves_out_of_its_reach() {
     let dx = (x - 30).max(30 - (x + width - 1)).max(0);
     let dy = (y - 40).max(40 - (y + height - 1)).max(0);
     assert!(dx * dx + dy * dy > 100, "{moved:?} out of the ship's reach");
+}
+
+#[test]
+fn a_derrick_can_open_a_different_sea_from_the_first_yard() {
+    let rules = island_rules();
+    let (mut sim, owner, enemy) = island_arena(&rules, AiProfile::Adaptive, 6000, Some(true));
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 64,
+        (0..64u16).flat_map(|y| (23..31u16).chain(45..60u16).map(move |x| (x,y))));
+    sim.spawn_object("GAYARD", "Russians", 24, 32, 0, &rules).unwrap();
+    sim.spawn_object("CAOILD", "Russians", 44, 32, 0, &rules).unwrap();
+    remember(&mut sim, owner, enemy, 900, "DEST", (55, 48), 0);
+    let ty = rules.object("GAYARD").unwrap();
+    let choose = |sim: &Simulation| {
+        let test = sim.open_site_test(&rules, owner, ty)?;
+        let memory = sim.houses.get(&owner)?.vera_commander().map(|c| &c.memory);
+        shore_yard_site(&test, false, memory)
+    };
+    let (at, useful) = choose(&sim).expect("open water at the derrick");
+    assert!(useful && at.0 >= 45, "should prefer the unserved sea at the derrick, got {at:?}");
+    sim.spawn_object("GAYARD", "Russians", at.0 as u16, at.1 as u16, 0, &rules).unwrap();
+    assert!(!choose(&sim).is_some_and(|(_, useful)| useful));
+
+    let memory = std::mem::take(&mut sim.vera_commander_mut(owner).unwrap().memory);
+    let plan = |capacity| crate::sim::commander_bridge::planned_sea(
+        &sim, &rules, owner, ty, capacity, &memory);
+    assert_ne!(plan(false), Some(true));
+    assert_eq!(plan(true), Some(true));
 }

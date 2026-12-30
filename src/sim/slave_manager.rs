@@ -355,6 +355,12 @@ impl SlaveManagerPlan<'_> {
     /// keeps its node ([`SlaveManager::new`]).
     pub(crate) fn add_slave(&mut self, entities: &mut EntityStore, slave: Option<u64>) {
         if let Some(entity) = slave.and_then(|slave| entities.get_mut(slave)) {
+            // `0x006AF265` calls InfantryClass::Limbo on the slave it has just
+            // made, which has him stand (`0x0051DF49` writes Doing 0), so he
+            // can fidget in his first turn on the map.
+            if let Err(error) = entity.mission_leaf.set_infantry_doing_verified(DO_READY) {
+                log::debug!("new slave keeps his action: {error:?}");
+            }
             entity.set_slave_owner(Some(self.master));
         }
         self.slaves.push(slave);
@@ -2683,6 +2689,40 @@ impl Simulation {
         }
     }
 
+    /// With [`RuleSet::credits_freed_slaves`], frees `victim`'s slaves just
+    /// before the landing of the dropped vehicle `falling` removes it without
+    /// damage (`0x0054CD6E`, `0x00746381`). They go to whom that landing
+    /// credits with the kill: the Magnetron, else the house recorded with the
+    /// drop (the Magnetron's own side if it has died since), else, for a
+    /// crushed `victim`, the vehicle itself (`0x0054CD1E..0x0054CD4F`).
+    pub(crate) fn free_slaves_before_fall_removal(
+        &mut self,
+        victim: u64,
+        falling: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        if !rules.credits_freed_slaves() || self.substrate.slave_manager(victim).is_none() {
+            return;
+        }
+        let Some(vehicle) = self.substrate.entities.get(falling) else {
+            return;
+        };
+        let credit = &vehicle.seldom.drop_credit;
+        let house = credit.warped_by_house();
+        let killer = credit
+            .manipulated_by()
+            .or_else(|| (house.is_none() && victim != falling).then_some(falling));
+        self.free_slaves(
+            victim,
+            killer,
+            house,
+            rules,
+            Some(rules.overlay_registry()),
+            effects,
+        );
+    }
+
     /// FreeSlaves (`0x006B0AE0`, `killer`, `house`), last node first. Each
     /// slave loses its SlaveOwner. One inside (limbo) dies with its master:
     /// the kill is recorded for `killer` (`vt+0xE0`) and it is UnInit. One
@@ -3445,5 +3485,37 @@ mod tests {
             before,
             "the write reuses the node buffer"
         );
+    }
+
+    /// A Slave Miner's slaves are made standing (`0x006AF265`, `0x0051DF49`),
+    /// ready to fidget in their first turn; no other new soldier is.
+    #[test]
+    fn new_slaves_stand_ready() {
+        let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture_with_rules(
+            "[CABHUT]\nEnslaves=ENGINEER\nSlavesNumber=2\n",
+        );
+        let mut construct = |kind| {
+            sim.construct_object_limbo_at_height(
+                kind,
+                "Americans",
+                15,
+                15,
+                0,
+                0,
+                &rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+            .unwrap()
+        };
+        let ordinary = construct("ENGINEER");
+        let master = construct("CABHUT");
+        let doing = |id| {
+            let man = sim.substrate.entities.get(id).unwrap();
+            man.mission_leaf.as_infantry().unwrap().doing()
+        };
+        assert_eq!(doing(ordinary), -1);
+        let manager = sim.substrate.slave_manager(master).unwrap();
+        assert_eq!(manager.slaves().count(), 2);
+        assert!(manager.slaves().all(|slave| doing(slave) == DO_READY));
     }
 }

@@ -2036,7 +2036,6 @@ pub fn read_live_setting(
         }
         "UpgradeSymbols" => SettingValue::Bool(options.upgrade_symbols()),
         "HdRadar" => SettingValue::Bool(options.box_ticked(C::HdRadar)),
-        "SmoothSidebar" => SettingValue::Bool(options.box_ticked(C::SmoothSidebar)),
         "CompactSuperTimers" => SettingValue::Bool(options.compact_super_timers()),
         "GroupedSuperTimers" => SettingValue::Bool(options.grouped_super_timers()),
         "SuperweaponBuildingTimers" => SettingValue::Bool(options.superweapon_building_timers()),
@@ -2222,7 +2221,6 @@ pub fn write_live_setting(
             }
         }
         "HdRadar" => tick(options, C::HdRadar, value),
-        "SmoothSidebar" => tick(options, C::SmoothSidebar, value),
         "CompactSuperTimers" => tick(options, C::CompactSuperTimers, value),
         "GroupedSuperTimers" => tick(options, C::GroupedSuperTimers, value),
         "SuperweaponBuildingTimers" => {
@@ -3116,6 +3114,33 @@ mod tests {
     }
 
     #[test]
+    fn retired_sidebar_key_keeps_earlier_mod_profiles_recognizable() {
+        let input = br#"{"version":1,"settings":{"smoothsidebar":"no","HdRadar":true,
+                "OriginalAI":true,"RightClickOrders":false}}"#;
+        let profile = PlayProfile::from_mod_json_bytes(input, "Mod").unwrap();
+        assert!(setting_spec("SmoothSidebar").is_none());
+        assert_eq!(profile.settings.len(), 1);
+        assert_eq!(profile.settings["HdRadar"], SettingValue::Bool(true));
+        let mut old = profile.clone();
+        for (key, enabled) in [
+            ("SmoothSidebar", false),
+            ("OriginalAI", true),
+            ("RightClickOrders", false),
+        ] {
+            old.settings
+                .insert(key.to_owned(), SettingValue::Bool(enabled));
+            assert!(
+                profile
+                    .legacy_mod_fingerprints
+                    .contains(&old.overlay_fingerprint())
+            );
+        }
+        let personal = PlayProfile::from_json_bytes(input).unwrap();
+        assert_eq!(personal.settings, profile.settings);
+        assert!(personal.legacy_mod_fingerprints.is_empty());
+    }
+
+    #[test]
     fn retiring_original_ai_preserves_manual_edits_across_both_mod_profile_upgrades() {
         let dir = temp_dir("mod-ai-upgrade");
         let shipped = PlayProfile::from_mod_json_bytes(
@@ -3910,7 +3935,7 @@ mod tests {
         options.tick_box(C::MixEditionPlaylists, true);
         options.tick_box(C::HighRefreshRateInBattle, true);
         options.choose_font(crate::ui::main_menu_dialogs::options::ClientFont::Noto);
-        options.show_hd_art(true);
+        options.show_hd_art(false);
         options.choose_ares(crate::util::ares_launch::AresSetting::On);
         options.choose_kratos(crate::util::kratos_launch::KratosSetting::On);
         options.choose_npatch(crate::util::npatch_launch::NpatchSetting::On);

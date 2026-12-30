@@ -60,3 +60,21 @@ Source: `src/Ext/Techno/Hooks.ReceiveDamage.cpp`,
 - `sim/shield.rs`: `ShieldReceipt::shield_damage_positive`.
 - `sim/combat/world_receiver.rs`: both uncloak calls, through
   `start_uncloaking_for_damage`, with the switch-off native path intact.
+
+## Sensors of ships that leave
+
+A Destroyer, submarine, Dolphin or Giant Squid counts the cells its
+`SensorsSight=` covers, and cloaked enemies there are visible to its owner. When
+such a ship is sunk, or changes owner, between two cells, the original takes the
+circle back around the cell it has just entered. The far edge of the old circle
+then keeps detecting for the rest of the match, with no ship near it.
+
+With Phobos on, the circle is taken back where it was added (hooks `0x004DB36C`
+for leaving the map and `0x004DBEE7` for a new owner, recorded at `0x004DE839`).
+A ship that enters a cell moves its circle from there too (`0x004D8606`), and
+leaves it alone if it already is in that cell. No key controls this. Without
+Phobos the original's rule stays. VERA20K keeps it in `sim/sensor_lifecycle.rs`.
+
+Phobos also moves the circle along with a ship that a Magnetron carries
+(`0x0054C036`, `0x0054DAC4`). VERA20K does not do that yet: the circle stays
+where the ship was picked up until it lands.

@@ -412,6 +412,19 @@ impl ProcessAssets {
             });
     }
 
+    /// The declaration and root are enough for the lobby. Resolve and open
+    /// the module only when the player chooses to use it.
+    pub fn net_transport_module(
+        &self,
+    ) -> Option<(
+        crate::assets::mod_definition::NetTransportDecl,
+        std::path::PathBuf,
+    )> {
+        let decl = self.resources.net_transport.clone()?;
+        let dir = self.resources.mod_folder.as_deref()?;
+        Some((decl, dir.to_path_buf()))
+    }
+
     /// The launch's mod folder's files, or why they could not be read;
     /// `None` without a mod.
     fn mod_files(&self) -> Option<&Result<ModFiles, String>> {
@@ -433,6 +446,16 @@ impl ProcessAssets {
         };
         self.map_additions
             .get_or_init(|| {
+                if let Some(manifest) =
+                    crate::util::multi_mod_manifest::MapAdditionsManifest::read_from_mod_dir(dir)?
+                    && !manifest.files.is_empty()
+                {
+                    return crate::app::mod_additions::MapAdditions::read_explicit(
+                        dir,
+                        &manifest.files,
+                    )
+                    .map(|additions| additions.map(std::sync::Arc::new));
+                }
                 let mut names = Vec::from(assets.ini_roots().files().map(str::to_owned));
                 names.extend(crate::map::theater::theater_ini_names(assets));
                 crate::app::mod_additions::MapAdditions::read(dir, &names)
@@ -872,8 +895,8 @@ impl ProcessAssets {
         self.campaigns.as_ref()
     }
 
-    /// The media choice startup resolved: New Mod opens the game folder again
-    /// with it (`App::make_new_mod`).
+    /// The media choice startup resolved: a new mod opens the game folder
+    /// again with it (`shell_mods::make_new_mod`).
     pub fn media_archive_mode(&self) -> MediaArchiveMode {
         self.media_archive_mode
     }

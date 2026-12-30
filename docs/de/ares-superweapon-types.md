@@ -49,7 +49,7 @@ Die Ports folgen den installierten Ares-3.0-Rümpfen, die neben den Rust (`Misc/
 
 In einem Ares-Spiel werden die Standard-Handler `Type=` ChronoSphere, ChronoWarp, MultiMissile, PsychicDominator und GeneticConverter an ihre NewSWType-Handler übergeben, beim Versand wird [the common keys](ares-superweapon-common.md) eingeführt: Initialize jedes Handlers legt seine Standardwerte beim ersten Regeldurchgang mit dem Abschnitt fest, LoadFromINI liest seine Schlüssel, die benutzerdefinierte Aktion ersetzt `Action=`, `PreClick`/`PostClick` von den Flags des Handlers und `PreDependent` ist -1. Sein Activate ersetzt das serienmäßige Launch-Gehäuse; eine verweigerte Aktivierung (der ChronoWarp ohne ChronoSphere-Quelle, der Nuke ohne Silo oder Nutzlast) schlägt in das Standardgehäuse durch. Der gemeinsame Launch zählt dann den Schuss, spielt den `EVA.Activated` des Typs ab, legt `Money.Amount` fest, erstellt `SW.Animation`, spielt `SW.Sound`, löst das Radarereignis aus und druckt jeweils `Message.Launch`, sofern die Flags ihn nicht überspringen, und merkt sich den letzten Super des Hauses (SWLastIndex), den ein PostClick-Super als Quelle verwendet.
 
-Der Eiserne Vorhang und der Force Shield behalten ihre Lagerbestände. Die Paradrops, Spy Plane, Lightning Storm und Psychic Reveal nutzen ihre Ares-Weiterleitungen.
+Der Force Shield behält seine Original-Routine, erfasst aber wie Protect jedes Gebäude, von dem eine Zelle in seinem Kreis liegt, nicht nur jene, deren Mittelpunkt darin liegt. Der Eiserne Vorhang, die Paradrops, Spy Plane, Lightning Storm und Psychic Reveal nutzen ihre Ares-Weiterleitungen.
 
 ## Psychische Enthüllung
 
