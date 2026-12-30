@@ -163,21 +163,23 @@ impl<'a> StartupIni<'a> {
     /// The mods to play with, in load order. `[Paths] Mod` names the first and
     /// `[MultiMod]` lists two or more. The list counts only while it starts
     /// with that mod, so a `Mod=` that a player, a launcher or an older
-    /// version has written since wins. Settings from when mixing mods was an
-    /// experimental option (`MultiModMode` without `FollowsMod`, until
-    /// [`settle_mod_order`]) kept the two apart: there the list wins while the
-    /// option is on, an empty one (`0=`) is the original game, and with the
-    /// option off only `Mod=` counts.
+    /// version has written since wins. Versions from when mixing mods was an
+    /// experimental option kept the two apart. While their switches are on in
+    /// the settings ([`settle_mod_order`] takes them out), the list wins as it
+    /// did there, and an empty one (`0=`) is the original game. With them off,
+    /// a list without `FollowsMod` is one they did not play.
     fn mod_order(&self) -> Result<Vec<String>> {
         let first = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
         // A value the Options page could not read was off there too.
         let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
         let listed = self.listed_mods();
         let has = |section, key| self.get(section, key).map_or(true, |value| value.is_some());
-        let from_the_option = has("VERA", OLD_SWITCH) && !has("MultiMod", FOLLOWS_MOD);
         let counts = |list: &[String]| {
-            if from_the_option {
-                return ticked("ExperimentalMaster") && ticked(OLD_SWITCH);
+            if ticked("ExperimentalMaster") && ticked(OLD_SWITCH) {
+                return true;
+            }
+            if has("VERA", OLD_SWITCH) && !has("MultiMod", FOLLOWS_MOD) {
+                return false;
             }
             first.is_some_and(|first| {
                 list.first()

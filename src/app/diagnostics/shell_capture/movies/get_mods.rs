@@ -9,7 +9,7 @@ use crate::app::diagnostics::shell_capture::host::{ShellCaptureHost, entry};
 use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout};
 use crate::app::mod_library::Standing;
 use crate::ui::shell::geom::RectPx;
-use crate::ui::{get_mods_shell, mods_shell};
+use crate::ui::get_mods_shell;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GetModsTarget {

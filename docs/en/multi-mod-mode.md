@@ -67,7 +67,8 @@ assembles the selected mods into the exact existing `ActiveMod` contract
   `MultiModMode`, so changing `ExperimentalMaster` later changes no mod.
 - `FollowsMod=yes` marks a list in this form. A version from the experimental
   days writes `MultiModMode` back whenever it saves its settings, and the mark
-  keeps the mix then. A list that version saves itself has no mark.
+  keeps the mix then, while its switch is off. A list that version saves
+  itself has no mark.
 - The order is not a Play Profile setting.
 - An ordinary mod that ships a `vera-multimod` folder of its own is refused.
 - `PathsConfig` reads both at startup so the desktop game, `--probe`,

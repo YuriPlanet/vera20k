@@ -2057,14 +2057,14 @@ mod tests {
             let values = [("ExperimentalMaster", "yes"), ("MultiModMode", on)];
             set_ini_values(ini, "VERA", &values)
         };
-        for on in ["no", "yes"] {
+        for (on, after_another) in [("no", &["C"][..]), ("yes", &["A", "B"])] {
             let older = switch(&mix, on);
             assert_eq!(played(&older), ["A", "B"]);
             assert_eq!(played(&settle_mod_order(&older)), ["A", "B"]);
-            // It played another mod since.
+            // Another mod played there since; its own mixing ignores that.
             let other = set_ini_values(&older, "Paths", &[("Mod", "C")]);
-            assert_eq!(played(&other), ["C"]);
-            assert_eq!(played(&settle_mod_order(&other)), ["C"]);
+            assert_eq!(played(&other), after_another);
+            assert_eq!(played(&settle_mod_order(&other)), after_another);
         }
         let own = replace_ini_section(&switch(&mix, "yes"), "MultiMod", &[("0", "D"), ("1", "E")]);
         assert_eq!(played(&own), ["D", "E"]);
