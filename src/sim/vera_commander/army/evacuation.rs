@@ -569,3 +569,142 @@ fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
     set(&mut sim, 100, -10);
     assert!(incoming_impacts(&sim, rules)[0].descending);
 }
+
+// An enemy sphere can use the same 3x3 as its source or as a crush
+// destination. Only loosen expensive idle concentrations. Do not break
+// a sortie, a pickup, a repair or our own superweapon staging.
+pub(super) fn spread(
+    sim: &Simulation,
+    rules: &RuleSet,
+    view: &View,
+    profiles: &Profiles,
+    state: &mut ArmyState,
+    orders: &mut Orders<'_>,
+    resting: &mut BTreeSet<u64>,
+) {
+    if !view
+        .enemies
+        .iter()
+        .any(|&e| superweapons::imminent_sphere(sim, rules, e))
+    {
+        return;
+    }
+    let mut mass = std::collections::BTreeMap::<Cell, (i64, i32)>::new();
+    let mut candidates = vec![];
+    for u in view.army() {
+        if !matches!(u.kind, Kind::Vehicle | Kind::Naval)
+            || u.docked
+            || u.airborne
+            || u.invulnerable
+            || u.in_team
+            || u.hp <= 0
+        {
+            continue;
+        }
+        let Some(p) = profiles.get(u.type_id) else {
+            continue;
+        };
+        if p.flies
+            || p.speed <= 0
+            || p.organic
+            || (rules.ares_form()
+                && sim
+                    .interner()
+                    .object_type(u.type_id, rules)
+                    .is_none_or(|ty| !ty.ares_chronoshift().allow || !ty.warpable))
+        {
+            continue;
+        }
+        let value = i64::from(p.cost.max(0));
+        change_mass(&mut mass, u.cell, value, 1);
+        if !orders.held(u.id)
+            && !resting.contains(&u.id)
+            && !u.deployed
+            && !u.deploy_transitioning
+            && !state.wave.contains(&u.id)
+            && !state
+                .orders
+                .get(&u.id)
+                .is_some_and(|o| superweapons::staging(o, view.frame))
+            && !state.boarding.contains_key(&u.id)
+            && !state.crew_wait.contains_key(&u.id)
+            && !state.raiders.contains_key(&u.id)
+            && !state.trips.iter().any(|t| t.passengers.contains(&u.id))
+            && u.passengers == 0
+            && u.cargo.is_empty()
+            && matches!(
+                u.mission,
+                Some(MissionType::Guard | MissionType::AreaGuard | MissionType::Sleep)
+            )
+            && sim.entities().attack_target_of(u.id).is_none()
+            && sim
+                .entities()
+                .get(u.id)
+                .is_some_and(|e| e.navigation.nav_com().is_none())
+        {
+            candidates.push((u, p, value));
+        }
+    }
+    candidates.sort_by_key(|&(u, _, v)| (std::cmp::Reverse(v), u.id));
+    let mut reserved = BTreeSet::new();
+    for (u, p, value) in candidates {
+        if !tempting(&mass, u.cell, 0, 0) {
+            continue;
+        }
+        let Some(zone) = reach_of(sim, profiles, u) else {
+            continue;
+        };
+        change_mass(&mut mass, u.cell, -value, -1);
+        let next = escape(u.cell, 4, |c| {
+            !reserved.contains(&c)
+                && !tempting(&mass, c, value, 1)
+                && reaches(sim, zone, c, 0)
+                && !orders.blocks_ground_cell(c, false)
+                && !view.own.iter().any(|v| v.cell == c)
+                && !view.contacts().any(|e| {
+                    profiles.get(e.type_id).is_some_and(|g| {
+                        g.rate_vs(p) > 0
+                            && distance_sq(e.cell, c) <= (g.ground_range.clamp(0, 64) + 2).pow(2)
+                    })
+                })
+        });
+        if let Some(at) = next {
+            orders.move_to_exact(state, u, at);
+            orders.hold(u.id);
+            resting.insert(u.id);
+            reserved.insert(at);
+        }
+        change_mass(&mut mass, next.unwrap_or(u.cell), value, 1);
+    }
+}
+
+fn centers(at: Cell) -> impl Iterator<Item = Cell> {
+    (at.0.saturating_sub(1)..=at.0.saturating_add(1))
+        .flat_map(move |x| (at.1.saturating_sub(1)..=at.1.saturating_add(1)).map(move |y| (x, y)))
+}
+fn change_mass(map: &mut std::collections::BTreeMap<Cell, (i64, i32)>, at: Cell, value: i64, n: i32) {
+    for center in centers(at) {
+        let x = map.entry(center).or_default();
+        x.0 += value;
+        x.1 += n;
+    }
+}
+fn tempting(map: &std::collections::BTreeMap<Cell, (i64, i32)>, at: Cell, value: i64, n: i32) -> bool {
+    centers(at).any(|c| {
+        map.get(&c)
+            .is_some_and(|&(cost, count)| count + n >= 2 && cost + value >= superweapons::MIN_CLUSTER_VALUE)
+    })
+}
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn chrono_dispersion_counts_offset_squares_and_avoids_a_second_cluster() {
+    let mut m = std::collections::BTreeMap::new();
+    change_mass(&mut m, (0, 0), 2000, 1);
+    assert!(!tempting(&m, (0, 0), 0, 0));
+    change_mass(&mut m, (2, 2), 800, 1);
+    assert!(tempting(&m, (0, 0), 0, 0));
+    change_mass(&mut m, (2, 2), -800, -1);
+    change_mass(&mut m, (5, 5), 2000, 1);
+    assert!(tempting(&m, (3, 4), 800, 1));
+    assert!(!tempting(&m, (3, 1), 800, 1));
+}
