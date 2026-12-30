@@ -9,8 +9,8 @@ use tauri::test::{mock_app, MockRuntime};
 use tauri::{App, Listener};
 use tokio_tungstenite::tungstenite::{self, Message};
 
-/// A lobby whose `answer` gets each request's first line. A request without an answer hangs, and
-/// while one does, the event stream brings `news`.
+/// A lobby whose `answer` gets each command's operation and the first line of any other request. A
+/// request without an answer hangs, and while one does, the event stream brings `news`.
 fn lobby(answer: impl Fn(&str) -> Option<(u16, Value)> + Send + 'static, news: Value) -> String {
     lobby_reading(move |(request, _)| answer(&request), news)
 }
@@ -48,8 +48,8 @@ fn lobby_reading(
     url
 }
 
-/// Reads a request, which has to name the launcher, to its end and gives its first line, in lower
-/// case, and its body.
+/// Reads a request, which has to name the launcher, to its end and gives a command's operation or
+/// any other request's first line, in lower case, and its body.
 fn read_request(socket: &TcpStream) -> (String, Value) {
     let mut request = BufReader::new(socket);
     let (mut first, mut length, mut named) = (String::new(), 0, false);
@@ -71,7 +71,11 @@ fn read_request(socket: &TcpStream) -> (String, Value) {
     assert!(named, "{first}");
     let mut body = Vec::new();
     request.take(length).read_to_end(&mut body).unwrap();
-    (first, serde_json::from_slice(&body).unwrap_or_default())
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    if first.starts_with("post /v1/commands") {
+        first = body["operation"].as_str().unwrap().to_owned();
+    }
+    (first, body)
 }
 
 /// A launcher signed in to `lobby_url` that has read its news up to `cursor`.
@@ -126,7 +130,7 @@ fn a_refusal_for_missed_news_brings_that_news() {
     ] {
         let lobby = lobby(
             move |request| match request {
-                "post /v1/commands http/1.1" => Some((
+                command if command == operation => Some((
                     409,
                     json!({ "error": { "code": code, "message": "Refused." } }),
                 )),
@@ -151,7 +155,7 @@ fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
     let news = |sequence, kind| json!({ "events": [{ "sequence": sequence, "kind": kind }], "cursor": sequence });
     let lobby = lobby(
         move |request| match request {
-            "post /v1/commands http/1.1" => Some((200, news(5, "chat"))),
+            "start" => Some((200, news(5, "chat"))),
             "get /v1/events?after=5 http/1.1" => Some((200, news(6, "game_started"))),
             other => panic!("{other}"),
         },
@@ -166,6 +170,39 @@ fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
         page.try_iter().collect::<Vec<_>>(),
         [news(5, "chat"), news(6, "game_started")]
     );
+}
+
+#[test]
+fn nothing_follows_a_leave_that_could_undo_the_next_join() {
+    for (starting, expected) in [
+        (false, vec!["join"]),
+        (
+            true,
+            vec!["join", "get /v1/events?after=4 http/1.1", "leave", "join"],
+        ),
+    ] {
+        let (asked, requests) = mpsc::channel();
+        let starting = std::cell::Cell::new(starting);
+        let lobby = lobby(
+            move |request| {
+                asked.send(request.to_owned()).unwrap();
+                if request == "leave" {
+                    starting.set(false);
+                }
+                Some(if request == "join" && starting.get() {
+                    let error = json!({ "code": "match_active", "message": "Refused." });
+                    (409, json!({ "error": error }))
+                } else {
+                    (200, json!({ "events": [], "cursor": 4 }))
+                })
+            },
+            Value::Null,
+        );
+        let launcher = signed_in(lobby, 4);
+
+        block_on(launcher.leave_room(mock_app().handle())).unwrap();
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), expected);
+    }
 }
 
 #[test]
@@ -202,13 +239,9 @@ fn a_launcher_whose_missed_news_is_gone_signs_out_and_says_so() {
         "{status}"
     );
     assert!(block_on(launcher.session.lock()).is_none());
-    // The second one is its logout.
     assert_eq!(
         requests.try_iter().collect::<Vec<_>>(),
-        [
-            "get /v1/events?after=4 http/1.1",
-            "post /v1/commands http/1.1"
-        ]
+        ["get /v1/events?after=4 http/1.1", "logout"]
     );
 }
 
@@ -280,6 +313,7 @@ fn a_request_without_an_answer_goes_out_again_as_the_same_one() {
         ("map_status", Some((503, Value::Null))),
         ("ready", Some((429, busy.clone()))),
         ("start", Some((502, Value::Null))),
+        ("join", Some((503, Value::Null))),
         ("create", Some((429, busy))),
     ];
     let app = mock_app();
@@ -303,7 +337,7 @@ fn a_request_without_an_answer_goes_out_again_as_the_same_one() {
             );
             *launcher.session.lock().await = Some(session(lobby, 4));
 
-            let payload = json!({ "revision": 7, "status": 1 });
+            let payload = json!({ "revision": 7, "status": 1, "channel": PUBLIC_CHANNEL_NAME });
             let begun = Instant::now();
             let answer = match operation {
                 "create" => {
@@ -337,6 +371,7 @@ fn a_refused_request_does_not_go_out_again() {
         ),
         // Nobody waits for these, so the player hears of a failure at once.
         ("kick", 503, Value::Null),
+        ("join", 503, Value::Null),
         ("create", 503, Value::Null),
         ("map_status", 503, Value::Null),
     ] {
@@ -439,7 +474,7 @@ fn a_guest_looks_for_its_room_until_it_opens_or_the_player_leaves() {
             let (mut lists, mut failure) = (0, (!leaves).then_some((503, Value::Null)));
             let lobby = lobby_reading(
                 move |(request, body)| {
-                    if request.starts_with("post") {
+                    if !request.starts_with("get") {
                         sent.send(body).unwrap();
                         return failure.take().or(Some((200, options(5, 8))));
                     }
@@ -470,10 +505,10 @@ fn a_guest_looks_for_its_room_until_it_opens_or_the_player_leaves() {
             let (search, ()) = join(search, leave).await;
             assert_eq!(search.err(), leaves.then(|| "gave_way".to_string()));
             assert!(opens.elapsed() < Duration::from_secs(9));
-            let expected = if leaves {
-                ["leave ", "join Lob_41_2"]
+            let expected: &[&str] = if leaves {
+                &["join Lob_41_2"]
             } else {
-                ["join HOST's_game"; 2]
+                &["join HOST's_game"; 2]
             };
             assert_eq!(asked(&requests), expected);
         }
@@ -506,10 +541,10 @@ fn leaving_gives_way_to_where_the_player_goes_next() {
             };
             let (left, ()) = join(launcher.leave_room(&app), search).await;
             assert_eq!(left.is_err(), searches);
-            let expected = if searches {
-                ["leave ", "join Lob_40_0", "chat "]
+            let expected: &[&str] = if searches {
+                &["join Lob_41_2", "join Lob_40_0", "chat "]
             } else {
-                ["leave ", "leave ", "join Lob_41_2"]
+                &["join Lob_41_2"; 2]
             };
             assert_eq!(asked(&requests), expected);
         }
@@ -586,7 +621,11 @@ fn only_a_room_that_lets_the_player_in_ends_what_was_under_way() {
             let all = asked(&requests);
             assert_eq!(all[1], "join Elsewhere");
             let went_on = (outcome.is_ok(), all.len() > 2);
-            assert_eq!(went_on, (goes_on, goes_on), "{step} {status} {news}: {all:?}");
+            assert_eq!(
+                went_on,
+                (goes_on, goes_on),
+                "{step} {status} {news}: {all:?}"
+            );
         }
     })));
 }
@@ -608,8 +647,13 @@ fn a_request_counts_until_a_newer_one_or_another_room_replaces_it() {
     requests.moved(|request| request.id == room);
     let counts = [ready, room, old, new].map(|id| requests.counts(id));
     assert_eq!(counts, [false, true, false, true].map(Some));
-    requests.add("leave", &nothing);
-    assert_eq!(requests.counts(new), Some(false));
+    let public = json!({ "channel": PUBLIC_CHANNEL_NAME });
+    for (leaving, to) in [("leave", &nothing), ("join", &public)] {
+        let ready = requests.add("ready", &nothing);
+        assert_eq!(requests.counts(ready), Some(true));
+        requests.add(leaving, to);
+        assert_eq!(requests.counts(ready), Some(false));
+    }
 }
 
 #[test]
@@ -646,7 +690,7 @@ fn a_search_reaches_the_matchbot_unless_the_player_cancels() {
             let (search, ()) = join(launcher.start_quick_match(&app, 0, 0), cancel).await;
             assert_eq!(search.err(), cancels.then(|| "gave_way".to_string()));
             let expected: &[&str] = if cancels {
-                &["join Lob_40_0", "leave ", "join Lob_41_2"]
+                &["join Lob_40_0", "join Lob_41_2"]
             } else {
                 &["join Lob_40_0", "join Lob_40_0", "chat ", "chat "]
             };

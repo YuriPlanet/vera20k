@@ -39,6 +39,16 @@ whose low is not below its high) is used as is, while a `low,high` range draws
 draws. The mid-burst `RandomRanged(3, 5)` and the veteran, occupant and bunker
 multipliers are untouched.
 
+## Firing after planting C4
+
+With the Phobos switch on, infantry with C4 as its secondary weapon, such as
+Tanya and the Navy SEAL, can fire at once after planting a charge. The original
+treats the plant as a shot inside a burst of that weapon and makes the planter
+wait `RandomRanged(3, 5)` frames. Phobos' `TechnoClass_RearmDelay_BurstDelays`
+hook at `0x006FD05E` gives a burst that has not started no delay and draws
+nothing. A burst already under way and a planter without a secondary weapon,
+such as the Psi Commando, are unaffected. No key controls this.
+
 ## Disk laser radius
 
 ```ini

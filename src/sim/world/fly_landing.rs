@@ -632,13 +632,6 @@ pub(super) fn foot_land_zone_clear(
     };
     let e = entities.get(id).unwrap();
     let type_object = interner.object_type(e.type_ref(), rules);
-    // Phobos `FootClass_IsLandZoneClear_ReplaceHardcode` (hook
-    // `0x4DDD66`, `Ext/Aircraft/Hooks.cpp`): an extended-missions aircraft
-    // asks with its own SpeedType/MovementZone instead of Track/Normal, so
-    // a Winged aircraft may keep a water destination.
-    let extended_aircraft = type_object.is_some_and(|object| {
-        object.extended_aircraft_missions(rules.general.extended_aircraft_missions)
-    });
     let (requested, object) = match destination {
         NavTargetRef::Cell { rx, ry } => ((rx as i16, ry as i16), None),
         NavTargetRef::Object { id: object } => {
@@ -692,13 +685,14 @@ pub(super) fn foot_land_zone_clear(
     let (Some(terrain), Some(retained)) = (resolved_terrain, identity) else {
         return false;
     };
-    let (speed_type, movement_zone) = if extended_aircraft {
-        type_object.map_or((SpeedType::Track, MovementZone::Normal), |object| {
+    // Phobos `FootClass_IsLandZoneClear_ReplaceHardcode` (hook `0x4DDD66`,
+    // `Ext/Aircraft/Hooks.cpp`) asks with the type's own pair instead, for
+    // every type: a Winged aircraft may go to water or a tree's cell.
+    let (speed_type, movement_zone) = type_object
+        .filter(|_| rules.phobos())
+        .map_or((SpeedType::Track, MovementZone::Normal), |object| {
             (object.speed_type, object.movement_zone)
-        })
-    } else {
-        (SpeedType::Track, MovementZone::Normal)
-    };
+        });
     if !check_cell_passability(
         &canonical_cell_ref(terrain, retained),
         CellPassabilityArgs {

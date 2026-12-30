@@ -11,6 +11,9 @@ use std::path::Path;
 
 use crate::assets::csf_file::CsfFile;
 use crate::i18n::LanguageFileWatch;
+use crate::map::source::LoadedMapSource;
+
+mod mission;
 
 /// The loaded string table and the watch over the language files that
 /// String Keys reloads.
@@ -54,7 +57,10 @@ impl Strings {
 
     /// Replace the table with the one a world's load read, as the world
     /// installs.
-    pub fn install_world(&mut self, csf: Option<CsfFile>) {
+    pub fn install_world(&mut self, mut csf: Option<CsfFile>, source: Option<&LoadedMapSource>) {
+        if let Some(table) = &mut csf {
+            table.set_scenario_text(mission::for_map(source));
+        }
         self.csf = csf;
     }
 
@@ -88,7 +94,7 @@ mod tests {
         assert_eq!(strings.label("GUI:OK", "x"), "x");
         assert_eq!(strings.text("GUI:Nope"), "GUI:Nope");
         let table = crate::assets::csf_file::test_csf(&[("GUI:OK", "OK!")]);
-        strings.install_world(Some(table));
+        strings.install_world(Some(table), None);
         assert_eq!(strings.label("GUI:OK", "x"), "OK!");
         assert_eq!(strings.text("GUI:Nope"), "MISSING:'GUI:Nope'");
     }

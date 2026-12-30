@@ -578,23 +578,26 @@ impl LobbyManager {
             .await
     }
 
-    /// Leaves a room or the Quick Match queue for the public lobby, unless the player goes
-    /// somewhere else first.
+    /// Goes back to the public lobby, unless the player goes somewhere else first. Joining it
+    /// leaves the last channel, and as nothing follows, a room the player joins right after stays
+    /// joined. The lobby refuses it during a match, and leaving first calls off one that is only
+    /// starting.
     pub async fn leave_room(
         &self,
         app: &AppHandle<impl Runtime>,
     ) -> Result<LobbyEventsPayload, String> {
+        let public = json!({ "channel": PUBLIC_CHANNEL_NAME, "key": "" });
+        let id = self.new_request("join", &public).await?;
+        let left = self.repeat_request(app, id, "join", public.clone()).await;
+        if left.is_ok() || !self.still_counts(id).await {
+            return left;
+        }
         let id = self.new_request("leave", &Value::Null).await?;
-        let left = self.repeat_request(app, id, "leave", json!({})).await;
+        let _ = self.repeat_request(app, id, "leave", json!({})).await;
         if !self.still_counts(id).await {
             return left;
         }
-        self.send_command(
-            app,
-            "join",
-            json!({ "channel": PUBLIC_CHANNEL_NAME, "key": "" }),
-        )
-        .await
+        self.send_command(app, "join", public).await
     }
 
     pub async fn start_quick_match(

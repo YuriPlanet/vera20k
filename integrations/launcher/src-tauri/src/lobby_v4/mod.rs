@@ -275,15 +275,16 @@ struct Request {
 impl Requests {
     /// Numbers a request, which outdates those of its kind.
     fn add(&mut self, operation: &str, payload: &Value) -> Uuid {
+        let channel = &payload["channel"];
+        let room = channel["name"].as_str().or(channel.as_str());
         match operation {
+            "leave" => self.0.clear(),
+            "join" if room == Some(PUBLIC_CHANNEL_NAME) => self.0.clear(),
             // The lobby may refuse the player that room, and then nothing has changed.
             "create" | "join" => {}
-            "leave" => self.0.clear(),
             _ => self.0.retain(|other| other.operation != operation),
         }
         let id = Uuid::new_v4();
-        let channel = &payload["channel"];
-        let room = channel["name"].as_str().or(channel.as_str());
         self.0.push(Request {
             id,
             operation: operation.to_string(),
@@ -715,13 +716,16 @@ impl LobbyManager {
         operation: &str,
         payload: Value,
     ) -> Result<LobbyEventsPayload, String> {
-        let room_waits = match operation {
+        let needed = match operation {
+            // The others in the room wait for these.
             "options" | "ready" | "start" => true,
             // `2` only says that a download has begun, and the report after it waits for the answer.
             "map_status" => payload["status"] != 2,
+            // A player whose room is gone would be in no channel.
+            "join" => payload["channel"] == PUBLIC_CHANNEL_NAME,
             _ => false,
         };
-        if room_waits {
+        if needed {
             return self.send_until_answered(app, operation, payload).await;
         }
         self.try_command(app, operation, payload)

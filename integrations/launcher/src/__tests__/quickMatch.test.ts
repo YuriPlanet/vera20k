@@ -2708,6 +2708,8 @@ describe('From a Quick Match search to its room', () => {
     hear(['joined', { channel, members: [{ player_id: host, name: host, flags: 1 }] }]);
   };
   const press = (id: string) => document.getElementById(id)!.click();
+  const publicChat = ['join', { channel: 'Lob_41_2', key: '' }];
+  const returns = () => mocks.sendLobbyCommand.mock.calls.filter(([command]) => command === 'join');
   const heading = () => document.getElementById('qm-searching-heading')?.textContent ?? '';
   const toasts = () => document.getElementById('toast-root')?.textContent ?? '';
 
@@ -2779,11 +2781,15 @@ describe('From a Quick Match search to its room', () => {
       pairs('Halvor', 'Tanya');
     }
     app.state.online.room.inRoom = inRoom;
+    mocks.sendLobbyCommand.mockClear();
     failSearch(reason);
     await flushAsync();
     expect(app.state.qm.searching).toBe(found);
     expect(toasts().includes(reason)).toBe(told);
-    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(told && !inRoom ? 1 : 0);
+    expect(returns()).toEqual(told && !inRoom ? [publicChat] : []);
+    // The lobby may put them in the queue only now.
+    enters('Lob_40_0');
+    expect(app.state.qm.searching).toBe(found);
   });
 
   it.each([[false], [true]])('goes on with a search begun before the last one was cancelled, or had even joined the queue: %s', async (late) => {
@@ -2940,11 +2946,11 @@ describe('From a Quick Match search to its room', () => {
     mocks.joinPairedQuickMatch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
     pairs('Tanya', 'Halvor');
     await meanwhile();
-    mocks.cancelQuickMatchQueue.mockClear();
+    mocks.sendLobbyCommand.mockClear();
     fail(reason);
     await flushAsync();
     expect(toasts().includes(reason)).toBe(told);
-    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(told ? 1 : 0);
+    expect(returns()).toEqual(told ? [publicChat] : []);
     expect(app.state.qm.searching).toBe(searching);
   });
 

@@ -807,7 +807,9 @@ without merging them by hand — either as ZIPs (`Mods/My Mod/01 Base.zip`,
     present.
   - Displays the client theme's `splashScreen.png` and skirmish lobby background
     (`SkirmishLobby.ini` `BackgroundTexture`, falling back to `gamelobbybg.png`) under VERA20k's
-    controls.
+    controls. It also applies the client's default-enabled `GameOptions.ini` map-code files;
+    when a map-code `Superweapons` dropdown exists, turning VERA20k's Superweapons lobby
+    option off applies the dropdown's last item.
   - Lists the client's missions in **Single Player → New Campaign** from `CampaignStory.ini`
     (`[ChapterButtons]`) or `INI/` battle lists (`Battle.ini`, `BattleFSFileName*`), as long as
     the mission maps are readable loose files or in mounted archives (no multiplayer catalog

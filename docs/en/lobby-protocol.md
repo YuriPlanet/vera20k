@@ -340,6 +340,11 @@ Event kinds and payloads:
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
 
+Joining or creating a channel leaves the last one: `channel_left` and the `joined` or
+`created` after it arrive together, unless a full response leaves the second to the next.
+So a client takes a player who left a room back to the public lobby only once it has read
+all events it was sent and none of the player's joins or creates is unanswered.
+
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
 show it, in the player's local time, before each line of the chat lobby.
 
@@ -414,9 +419,10 @@ and the relay accepts no other FPS (`FRAME_RATES` in `services/relay-protocol`).
 The certificate lasts 24 hours;
 every UDP control still needs a live authenticated short-lived ticket. The relay
 binds the first matching startup agreement to this roster/clock and starts once
-every remaining signed source is ready. A source that never becomes ready leaves
-in the first frame after 60 seconds of silence, or 3 minutes after the first
-Ready; a match federated over several relays is cancelled instead. Renewals
+every signed source it still waits for is ready. It stops waiting for a source after
+60 seconds of silence, or 3 minutes after the first Ready, if two others remain; that
+source keeps its place and can still become ready (relay README "Missing players"). A
+match federated over several relays is cancelled instead. Renewals
 preserve the timeline and batch IDs.
 `federation`, present only in a federated match, is the same base64url roster
 in every grant: `VO1F`, room UUID16, relay count (2–6), then per relay IPv4,
@@ -664,7 +670,9 @@ error that ended the match on this game: `agreement_mismatch`, `start_cancelled`
 not load on this game, or loaded and could not begin, names the part that failed:
 `load_map`, `load_rules`, `load_assets` (the game's or the mod's archives),
 `load_graphics`, `load_sidebar`, `load_screen` (the loading screen), `load_network` (the
-connection, as when the relay fell silent meanwhile) or `load_other`. Nothing was played
+connection, as when the relay fell silent meanwhile) or `load_other`. One that stopped
+loading because another player's game gave the start up says `start_cancelled`, as a game
+does whose start the relay calls off. Nothing was played
 then, and the rest of that report says no more than `platform` and, for a game that was
 coming back to its match, that it had `started`. Later games can name other errors.
 `start_hash` is null once the
@@ -725,8 +733,8 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
     when the system named none from 20 to 1000 Hz, and `vsync` the player's
     VSync setting.
 
-A start cancelled before the map has loaded, also by a player who left while others
-loaded, and a locally timed solo game have no network sample. A game that a launcher
+A start the lobby cancelled before the map has loaded, also because a player left the
+room meanwhile, and a locally timed solo game have no network sample. A game that a launcher
 started in a room of this lobby ([`[Relay] Room`](spawn.md#online-rooms)) sends its
 report the same way; one played through a launcher's own game service sends none. A game
 that came back to a running match reports what it played since it caught up, with the

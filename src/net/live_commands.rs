@@ -256,6 +256,30 @@ impl LiveCommandSession {
         mode: LiveCommandMode,
         clock: Option<OrderingCertificate>,
     ) -> Result<Self, LiveCommandError> {
+        let begin = Self::prepare(
+            agreement,
+            &transport,
+            local_house,
+            initial_seed,
+            frame_send_rate,
+            mode,
+            clock,
+        )?;
+        Ok(begin(transport))
+    }
+
+    /// Everything that can refuse a start, while its owner still holds the
+    /// `transport` and can leave the match with it. The answer begins the
+    /// session [`Self::new`] makes, once it has the transport.
+    pub fn prepare(
+        agreement: StartupAgreement,
+        transport: &LanUdpTransport,
+        local_house: i8,
+        initial_seed: u32,
+        frame_send_rate: NonZeroU32,
+        mode: LiveCommandMode,
+        clock: Option<OrderingCertificate>,
+    ) -> Result<impl FnOnce(LanUdpTransport) -> Self + use<>, LiveCommandError> {
         // Only a LAN room has the players accept a module.
         if let Some(policy) = agreement.automation() {
             if clock.is_some() || mode != LiveCommandMode::Lan
@@ -300,7 +324,7 @@ impl LiveCommandSession {
         };
         let sequenced = clock
             .map(|clock| {
-                sequenced::SequencedSession::new(&agreement, &transport, local_house, &clock)
+                sequenced::SequencedSession::new(&agreement, transport, local_house, &clock)
             })
             .transpose()?;
         let startup = startup::StartupHandshake::new(
@@ -310,9 +334,10 @@ impl LiveCommandSession {
             initial_seed,
             frame_send_rate,
         )?;
-        Ok(Self {
+        let exchange = CommandExchange::new(houses)?;
+        Ok(move |transport| Self {
             transport,
-            exchange: CommandExchange::new(houses)?,
+            exchange,
             startup,
             local_house,
             initial_seed,
@@ -375,7 +400,7 @@ impl LiveCommandSession {
     ///lobby after gameplay. No second transport is constructed during return.
     pub fn into_transport(mut self) -> LanUdpTransport {
         if self.uses_sequenced_lockstep() {
-            self.transport.retire_relay();
+            self.transport.leave_relay();
         }
         self.transport
     }

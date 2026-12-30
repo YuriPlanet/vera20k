@@ -590,7 +590,7 @@ fn old_path_batches_keep_their_turns_and_start_without_corridor_orders() {
     // with a following field so a misplaced fill cannot pass unnoticed.
     let batch = (Some(PathBatch::default()), 729_u64);
     let current = save_codec::serialize(&batch).unwrap();
-    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 3), (ASTAR_CORRIDOR, 1)] {
+    for (writer, fields) in [(PHOBOS_DEPLOY_DIRECTION, 5), (ASTAR_CORRIDOR, 3)] {
         let previous = previous_layout(writer).unwrap();
         let old = save_codec::serialize_previous(&batch, &previous).unwrap();
         assert_eq!(current.len(), old.len() + fields * EMPTY_MAP.len());

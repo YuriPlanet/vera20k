@@ -212,10 +212,11 @@ pub fn decode_progress(
 /// The loading report's encoder and recipients.51-byte native progress is lossy
 /// below100 and reliable per remote at terminal100 (69AF45..69B013); LAN adds
 /// its existing accepted scope envelope.
-fn progress_packets(
+pub(super) fn progress_packets(
     session: &MatchSession,
     scope: Option<SessionScope>,
     percent: i32,
+    bridged: bool,
 ) -> anyhow::Result<Vec<(Vec<u8>, GlobalDestination)>> {
     let connected = session.network_connected_source_indices();
     if connected.len() == 1 {
@@ -236,14 +237,15 @@ fn progress_packets(
     } else {
         message.as_bytes().to_vec()
     };
-    // An IPv6 peer cannot receive the IPv4 loading broadcast. Keep the
-    // interim reports lossy and use the same recipients as the final report.
-    let ipv6 = connected.iter().any(|&source| {
-        session
-            .network_endpoint(source)
-            .is_some_and(|endpoint| endpoint.is_ipv6())
+    // An IPv6 or virtual `[NetTransport]` (`10.200.0.0/16`) peer cannot receive
+    // the IPv4 loading broadcast. Keep interim reports lossy and use the same
+    // direct recipients as the final report.
+    let direct_only = connected.iter().any(|&source| {
+        session.network_endpoint(source).is_some_and(|endpoint| {
+            endpoint.is_ipv6() || (bridged && crate::net::udp::is_virtual_net_addr(endpoint))
+        })
     });
-    Ok(if percent < 100 && !ipv6 {
+    Ok(if percent < 100 && !direct_only {
         vec![(bytes, GlobalDestination::BROADCAST)]
     } else {
         connected
@@ -294,7 +296,8 @@ impl LanService {
         endpoint: SocketAddr,
         message: &LanMessage,
     ) -> anyhow::Result<Option<usize>> {
-        if message.kind() != LanMessageKind::Departure {
+        // A player who comes back loads a match that goes on whoever left it.
+        if message.kind() != LanMessageKind::Departure || self.online_restore {
             return Ok(None);
         }
         let Some(source) = session.network_endpoint_source(endpoint) else {
@@ -327,7 +330,7 @@ impl LanService {
         session: &MatchSession,
         percent: i32,
     ) -> anyhow::Result<bool> {
-        let packets = progress_packets(session, self.setup_scope, percent)?;
+        let packets = progress_packets(session, self.setup_scope, percent, self.has_virtual_bridge())?;
         if percent < 100 {
             for (bytes, destination) in packets {
                 //Native5410F0 loss/backpressure is intentionally lossy. Only
@@ -356,6 +359,9 @@ impl LanService {
 #[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
+    use crate::app::match_runtime::session::NetworkReturnContext;
+    use crate::net::udp::relay_peer_endpoint;
+    use crate::net::udp::test_support::ServedRelay;
 
     #[test]
     fn deferred_loading_drain_keeps_its_deadline_and_reliable_queue() {
@@ -396,7 +402,7 @@ mod tests {
             revision: 1,
         };
         for percent in [35, 100] {
-            let packets = progress_packets(&session, Some(scope), percent).unwrap();
+            let packets = progress_packets(&session, Some(scope), percent, false).unwrap();
             assert_eq!(packets.len(), 1);
             assert_eq!(packets[0].1, direct(guest));
         }
@@ -431,9 +437,6 @@ mod tests {
     /// An online name may be 24 characters; the message's name field holds 19.
     #[test]
     fn online_name_longer_than_the_name_field_still_reports_loading() {
-        use crate::app::match_runtime::session::NetworkReturnContext;
-        use crate::net::udp::relay_peer_endpoint;
-
         let long = "Host_with_24_letter_name";
         assert_eq!(long.len(), 24);
         let (_, _, _, _, original_guest, _) = super::super::loading_test_pair();
@@ -457,7 +460,7 @@ mod tests {
         sending
             .accept_network_setup(sender, true, None, false)
             .unwrap();
-        let packets = progress_packets(&sending, None, 50).unwrap();
+        let packets = progress_packets(&sending, None, 50, false).unwrap();
         assert_eq!(packets.len(), 1);
 
         // The receiver binds it to that player's row by the same cut name.
@@ -475,146 +478,186 @@ mod tests {
         assert_eq!(decoded, Some((0, 50)));
     }
 
-    #[test]
-    fn authenticated_online_departure_reaches_loading_with_its_admitted_source() {
-        use crate::app::match_runtime::session::NetworkReturnContext;
-        use crate::net::udp::test_support::{
-            MAX_DATAGRAM, RelayServer, SecretKey, derive_packet_key,
-        };
-        use crate::net::udp::{RelayTicket, relay_peer_endpoint};
-        use std::net::UdpSocket;
+    /// Two players of one online match that a relay has let in.
+    struct OnlinePair {
+        relay: ServedRelay,
+        host: LanService,
+        host_session: MatchSession,
+        guest: LanService,
+        guest_session: MatchSession,
+        tick: u32,
+    }
 
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        socket.set_nonblocking(true).unwrap();
-        let relay_address = socket.local_addr().unwrap();
-        let (mut host, _, _, mut guest, original_guest, _) = super::super::loading_test_pair();
-        let mut session = MatchSession::default();
-        session.enter_network(NetworkReturnContext::Wol);
-        session
-            .accept_network_setup(
-                original_guest.network_setup().unwrap().clone(),
-                false,
-                None,
-                false,
-            )
-            .unwrap();
-        session
-            .bind_network_endpoint("Host", relay_peer_endpoint(0).unwrap())
-            .unwrap();
-        session.prepare_wol_timing([0; 2], false).unwrap();
-        session.freeze_network_start(77, None).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
-        let mut relay = RelayServer::new(key.clone(), 1);
-        for (service, source) in [(&mut host, 0), (&mut guest, 1)] {
-            let transport = service.transport.as_mut().unwrap();
-            transport.clear_lan_scope();
-            let ticket = RelayTicket {
-                room: [11; 16],
-                source,
-                expires: now + 300,
-                nonce: [source + 1; 16],
-                player: [source + 1; 16],
-                generation: 1,
-            }
-            .sign(&key)
-            .unwrap();
-            let packet_key = derive_packet_key(&key, &ticket);
-            transport
-                .enable_relay(
-                    relay_address,
-                    &ticket,
-                    *packet_key.expose_for_https(),
-                    [55; 32],
+    impl OnlinePair {
+        fn new() -> Self {
+            let (mut host, host_session, _, mut guest, lan_guest, _) =
+                super::super::loading_test_pair();
+            let mut guest_session = MatchSession::default();
+            guest_session.enter_network(NetworkReturnContext::Wol);
+            guest_session
+                .accept_network_setup(
+                    lan_guest.network_setup().unwrap().clone(),
+                    false,
+                    None,
+                    false,
                 )
                 .unwrap();
-        }
-        let departure =
-            LanMessage::named(crate::net::lan_messages::LanNamedMessage::Departure, "Host")
+            guest_session
+                .bind_network_endpoint("Host", relay_peer_endpoint(0).unwrap())
                 .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let mut tick = 0;
-        let mut sent = false;
-        let incoming = loop {
-            host.transport.as_mut().unwrap().service(tick);
-            guest.transport.as_mut().unwrap().service(tick);
-            let mut bytes = [0; MAX_DATAGRAM + 1];
-            loop {
-                let (len, source) = match socket.recv_from(&mut bytes) {
-                    Ok(value) => value,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                    Err(error) => panic!("fixture relay receive: {error}"),
-                };
-                let SocketAddr::V4(source) = source else {
-                    unreachable!()
-                };
-                for forwarded in relay.process(source, &bytes[..len], now).unwrap() {
-                    socket
-                        .send_to(&forwarded.bytes, forwarded.endpoint)
-                        .unwrap();
-                }
+            guest_session.prepare_wol_timing([0; 2], false).unwrap();
+            guest_session.freeze_network_start(77, None).unwrap();
+            let relay = ServedRelay::new();
+            for (source, service) in (0..).zip([&mut host, &mut guest]) {
+                let transport = service.transport.as_mut().unwrap();
+                transport.clear_lan_scope();
+                relay.invite(transport, source);
             }
-            if !sent
-                && host.transport.as_ref().unwrap().relay_ready()
-                && guest.transport.as_ref().unwrap().relay_ready()
-            {
-                assert!(host.send(
-                    departure.as_bytes(),
-                    direct(relay_peer_endpoint(1).unwrap()),
+            let mut pair = Self {
+                relay,
+                host,
+                host_session,
+                guest,
+                guest_session,
+                tick: 0,
+            };
+            while !(on_relay(&pair.host) && on_relay(&pair.guest)) {
+                assert!(pair.tick < 100, "the relay did not let the players in");
+                pair.step();
+            }
+            pair
+        }
+
+        fn step(&mut self) {
+            for service in [&mut self.host, &mut self.guest] {
+                service.transport.as_mut().unwrap().service(self.tick);
+            }
+            self.relay.serve();
+            self.tick += 1;
+        }
+
+        /// The next message for the guest within half a second.
+        fn guest_hears(&mut self, loading: bool) -> Option<GlobalMessage> {
+            (0..32).find_map(|_| {
+                self.step();
+                self.guest.pop_online_received(loading)
+            })
+        }
+
+        /// The player whose departure `incoming` is, for the guest's load.
+        fn departed(&self, incoming: &GlobalMessage) -> Option<usize> {
+            let message = LanMessage::decode(&incoming.payload).unwrap();
+            self.guest
+                .loading_departure_source(&self.guest_session, incoming.source, &message)
+                .unwrap()
+        }
+    }
+
+    fn on_relay(service: &LanService) -> bool {
+        service.transport.as_ref().unwrap().relay_ready()
+    }
+
+    /// A start that fails on one side ends the other's load, and one it has
+    /// yet to begin as soon as it does.
+    #[test]
+    fn a_failed_online_start_ends_the_other_players_load() {
+        for loads_already in [true, false] {
+            let mut pair = OnlinePair::new();
+            leave_failed_start(Some(&mut pair.host), &pair.host_session);
+            assert!(online_retirement_pending(Some(&pair.host)));
+            let mut incoming = pair.guest_hears(loads_already).expect("a farewell");
+            assert_eq!(
+                accepts_online_application_packet(&incoming.payload, false, loads_already),
+                loads_already
+            );
+            if !loads_already {
+                incoming = pair.guest.pop_online_received(true).expect("it was kept");
+                assert!(accepts_online_application_packet(
+                    &incoming.payload,
+                    false,
                     true
                 ));
-                sent = true;
             }
-            if let Some(incoming) = guest.transport.as_mut().unwrap().pop_global_received() {
-                break incoming;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "authenticated departure did not arrive"
+            assert_eq!(incoming.source, relay_peer_endpoint(0).unwrap());
+            assert_eq!(pair.departed(&incoming), Some(0));
+            assert_eq!(
+                LanMessage::decode(&incoming.payload).unwrap().name(),
+                "Host"
             );
-            tick += 1;
-            std::thread::yield_now();
-        };
-        assert_eq!(incoming.source, relay_peer_endpoint(0).unwrap());
-        assert_eq!(incoming.payload, departure.as_bytes());
-        assert!(super::super::accepts_online_application_packet(
-            &incoming.payload,
-            false,
-            true
-        ));
-        assert!(!super::super::accepts_online_application_packet(
-            &incoming.payload,
-            false,
-            false
-        ));
-        assert!(!super::super::accepts_online_application_packet(
-            b"other control",
-            false,
-            true
-        ));
-        let decoded = LanMessage::decode(&incoming.payload).unwrap();
-        assert_eq!(
-            guest
-                .loading_departure_source(&session, incoming.source, &decoded)
-                .unwrap(),
-            Some(0)
-        );
-        assert_eq!(
-            guest
-                .loading_departure_source(&session, relay_peer_endpoint(1).unwrap(), &decoded)
-                .unwrap(),
-            None
-        );
-        session.return_to_network_lobby();
-        assert_eq!(
-            guest
-                .loading_departure_source(&session, incoming.source, &decoded)
-                .unwrap(),
-            None
-        );
+
+            // The relay has let this player go, who can start the next match.
+            while online_retirement_pending(Some(&pair.host)) {
+                assert!(pair.tick < 200, "the relay did not let the player go");
+                pair.step();
+            }
+
+            // Its own source, a match it comes back to and a start that is
+            // over end nobody's load.
+            let from_guest = GlobalMessage {
+                source: relay_peer_endpoint(1).unwrap(),
+                ..incoming.clone()
+            };
+            assert_eq!(pair.departed(&from_guest), None);
+            pair.guest.online_restore = true;
+            assert_eq!(pair.departed(&incoming), None);
+            pair.guest.online_restore = false;
+            pair.guest_session.return_to_network_lobby();
+            assert_eq!(pair.departed(&incoming), None);
+        }
+    }
+
+    /// A departure that no load took ends with its match.
+    #[test]
+    fn a_kept_departure_does_not_outlive_its_match() {
+        let mut pair = OnlinePair::new();
+        leave_failed_start(Some(&mut pair.host), &pair.host_session);
+        pair.guest_hears(false).expect("a farewell");
+        pair.guest.clear_setup();
+        assert!(pair.guest.pop_online_received(true).is_none());
+        assert!(!accepts_online_application_packet(b"other", false, true));
+    }
+
+    /// A player on the way back to a match keeps the seat, nobody waits for a
+    /// watcher, and a LAN room has no relay to leave.
+    #[test]
+    fn only_a_player_of_a_new_online_match_leaves_its_relay() {
+        use crate::net::udp::RelayWatchTicket;
+        use crate::net::udp::test_support::{SecretKey, derive_packet_key};
+
+        let mut pair = OnlinePair::new();
+        mark_online_restore(Some(&mut pair.host)).unwrap();
+        leave_failed_start(Some(&mut pair.host), &pair.host_session);
+        assert!(on_relay(&pair.host) && pair.guest_hears(true).is_none());
+
+        let (mut service, session, ..) = super::super::loading_test_pair();
+        leave_failed_start(Some(&mut service), &session);
+        assert!(!online_retirement_pending(Some(&service)));
+        assert!(service.setup_scope().is_some());
+
+        let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
+        let ticket = RelayWatchTicket {
+            room: [11; 16],
+            expires: u64::MAX,
+            nonce: [1; 16],
+            watcher: [2; 16],
+            delay_seconds: 0,
+        }
+        .sign(&key)
+        .unwrap();
+        let transport = service.transport.as_mut().unwrap();
+        transport.clear_lan_scope();
+        transport
+            .enable_relay(
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+                &ticket,
+                *derive_packet_key(&key, &ticket).expose_for_https(),
+                [55; 32],
+            )
+            .unwrap();
+        leave_failed_start(Some(&mut service), &session);
+        let transport = service.transport.as_ref().unwrap();
+        assert_eq!(transport.relay_watch_delay(), Some(0));
+        assert!(!transport.relay_retirement_pending());
     }
 
     #[test]
@@ -759,7 +802,7 @@ mod tests {
 
         //A delayed native lossy report can arrive AFTER100 was ACKed. It
         //must reach the existing row admission owner without reopening wait.
-        let delayed = progress_packets(&host_session, host.setup_scope, 98).unwrap();
+        let delayed = progress_packets(&host_session, host.setup_scope, 98, host.has_virtual_bridge()).unwrap();
         for (bytes, destination) in delayed {
             assert!(live.send_global(&bytes, false, destination));
         }

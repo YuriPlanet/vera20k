@@ -7,9 +7,7 @@ import {
   startQuickMatchQueue,
   type LobbyEventsPayload,
 } from '../backend/tauriBridge';
-import { QUICK_MATCH_GAVE_WAY } from '../features/liveHudAndQm';
 import { resolveOnlineGameMode } from '../features/onlineCompat';
-import { joinPickedRoom } from '../features/quickMatchRoom';
 import {
   balanceTeams,
   computeColorsByTeam,
@@ -61,9 +59,11 @@ export interface RoomActionsDeps {
   renderAll: () => void;
   openActiveRoom: () => void;
   openOnlineAuthModal: (tab?: OnlineAuthTab) => void;
-  openJoinPasswordModal: (roomName: string) => void;
+  openJoinPasswordModal: (roomName: string, joined?: () => void) => void;
   openWatchLaunchModal: (id: string) => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
+  joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
+  failQuickMatch: (err: unknown) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
   sendGuestChoice: (asSpectator?: boolean) => Promise<void>;
   isQuickMatchQueued: () => boolean;
@@ -81,6 +81,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
     openJoinPasswordModal,
     openWatchLaunchModal,
     applyLobbyEvents,
+    joinRoom,
+    failQuickMatch,
     publishHostOptions,
     sendGuestChoice,
     isQuickMatchQueued,
@@ -358,9 +360,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openJoinPasswordModal(r.name);
         return;
       }
-      void joinPickedRoom(r.name)
-        .then((ev) => applyLobbyEvents(ev))
-        .catch((err) => showToast(String(err), 'warning'));
+      void joinRoom(r.name);
       return;
     }
     if (r.mod && state.user.activeMod !== 'mo336') {
@@ -384,16 +384,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
         void sendGuestChoice(true);
         return;
       }
-      if (r.locked) {
-        openJoinPasswordModal(r.name);
-        return;
-      }
-      void joinPickedRoom(r.name)
-        .then((ev) => {
-          applyLobbyEvents(ev);
-          void sendGuestChoice(true);
-        })
-        .catch((err) => showToast(String(err), 'warning'));
+      const spectate = () => void sendGuestChoice(true);
+      if (r.locked) openJoinPasswordModal(r.name, spectate);
+      else void joinRoom(r.name, '', spectate);
       return;
     }
     enterRoom(r, true);
@@ -986,11 +979,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
           .catch((err) => {
             // A match means that only the matchbot's answer was lost.
             if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || state.online.qm.paired) return;
-            const elsewhere = err === QUICK_MATCH_GAVE_WAY;
-            // The lobby may still have the player in the queue, and pair them.
-            leaveQuickMatchQueueIfActive(!elsewhere && !state.online.room.inRoom);
-            if (!elsewhere) showToast(String(err), 'warning');
-            renderAll();
+            failQuickMatch(err);
           });
       };
       const { cancelling } = state.online.qm;
