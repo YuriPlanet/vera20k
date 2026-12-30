@@ -777,13 +777,22 @@ pub fn render_game<S>(
         combat_lights.extend_from_slice(&layer.light_records);
     }
     let persistent_light_start = combat_lights.len();
+    let match_sight = state
+        .match_state
+        .sim_runtime
+        .presentation()
+        .and_then(|runtime| {
+            crate::app::presentation::instances::MatchEffectSight::new(&runtime.simulation, sandbox)
+        });
     {
         let presentation = &state.match_state.match_presentation;
         combat_lights.extend(
             presentation
                 .effects()
                 .combat_lights()
-                .draw_records(&mut presentation.detail_mut()),
+                .draw_records(&mut presentation.detail_mut())
+                .into_iter()
+                .filter(|draw| match_sight.is_none_or(|s| s.shows(draw.coord.x, draw.coord.y))),
         );
     }
     let persistent_lights = persistent_light_start..combat_lights.len();
@@ -936,6 +945,9 @@ pub fn render_game<S>(
     // shaded screen A plane can include edge blends and height projection;
     // its brightness is not a separate visibility decision.
     let effect_hidden = |x: i32, y: i32| {
+        if let Some(sight) = match_sight {
+            return !sight.shows(x, y);
+        }
         let (rx, ry) = crate::app::presentation::instances::lepton_cell(x, y);
         conceal_objects
             && !sandbox
@@ -949,6 +961,12 @@ pub fn render_game<S>(
                     sim.resolved_terrain(),
                 )
             })
+    };
+    let beam_visible = |from, to: crate::sim::projectile::ProjectileCoord| {
+        match_sight.map_or_else(
+            || !effect_hidden(to.x, to.y),
+            |sight| sight.shows_beam(from, to),
+        )
     };
     // Each composite runs Tactical's order: LaserDraw550240 (6D4669) and
     // EBolt (6D466E) request process Main, then the Airstrike shades follow
@@ -973,7 +991,7 @@ pub fn render_game<S>(
     for _ in 0..steps {
         lasers.composite(&mut main);
         electric_bolts.composite(viewport, bolt_palette, &mut main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
         airstrike_shades.step(&ui.tactical_line_calls, &main, phobos);
         line_trails.composite(
@@ -1003,7 +1021,7 @@ pub fn render_game<S>(
             },
         );
         radiation_beams.composite(frame_rate, viewport, &main, |birth| {
-            !effect_hidden(birth.to.x, birth.to.y)
+            beam_visible(birth.from, birth.to)
         });
     }
     // The effects above that age or take Main draws in each composite count
@@ -1035,7 +1053,7 @@ pub fn render_game<S>(
     terrain.set_surface_line_subpixel_offset(surface_line_subpixel_offset(viewport, world_camera));
     let laser_draws = lasers
         .draws()
-        .filter(|draw| !effect_hidden(draw.to.x, draw.to.y));
+        .filter(|draw| beam_visible(draw.from, draw.to));
     let detail_level = toggles.in_game_options().detail_level;
     let surface_effects = terrain.prepare_surface_lines(
         gpu.device(),
