@@ -535,7 +535,7 @@ mod mission_shadow_tests {
             crate::sim::combat::BerserkState::CALM,
             None,
             &crate::util::sparse::Sparse::EMPTY,
-            crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
+            vera20k_sim_world::sim::docking::building_dock_state::PendingEntry::EMPTY,
         );
         let json = serde_json::to_string(&wire).expect("serialize entity");
         assert!(

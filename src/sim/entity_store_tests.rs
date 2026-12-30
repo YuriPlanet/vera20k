@@ -2468,7 +2468,7 @@ fn pending_entry_round_trip_installs_no_attachments() {
     assert_eq!(restored.pending_entry(1).get(), None);
     let loaded = restored.get(2).unwrap();
     assert!(
-        loaded.attachments.is_none(),
+        !loaded.has_attachments(),
         "a pending-entry-only load installs no Attachments box"
     );
 }

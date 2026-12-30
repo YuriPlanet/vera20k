@@ -18,7 +18,7 @@ fn round_trip_bytes(entity: &GameEntity) -> (Vec<u8>, GameEntity) {
             crate::sim::combat::BerserkState::CALM,
             None,
             &Sparse::EMPTY,
-            crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
+            vera20k_sim_world::sim::docking::building_dock_state::PendingEntry::EMPTY,
         ))
         .unwrap()
     };
