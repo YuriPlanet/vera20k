@@ -5,6 +5,9 @@ use super::*;
 use crate::sim::commander_bridge::{aimed_blast, can_link, has_charge, lab_infantry, warp_frames};
 
 type Tile = (u16, u16);
+/// A gun's cell, its squared reach, whether it is a building, whether it is
+/// armored and its rate of damage.
+type Threat = (Tile, i32, bool, bool, i64);
 
 // Distinguish our own live raid from a move issued by a passenger,
 // recovery, crate or other task. Only a raid gets a faster follow-up.
@@ -159,7 +162,7 @@ pub(super) fn threats(
     view: &View,
     profiles: &Profiles,
     us: &Profile,
-) -> Vec<(Tile, i32, bool, bool, i64)> {
+) -> Vec<Threat> {
     use crate::sim::combat::combat_weapon::weapon_for_index;
     let mut fire = Vec::new();
     for e in view.contacts() {
@@ -212,7 +215,7 @@ pub(super) fn threats(
     fire
 }
 
-fn risk(threats: &[(Tile, i32, bool, bool, i64)], cell: Tile) -> Risk {
+fn risk(threats: &[Threat], cell: Tile) -> Risk {
     let mut r = Risk::default();
     for &(at, range, fixed, armor, rate) in threats {
         if distance_sq(cell, at) > range {
@@ -236,6 +239,38 @@ fn disk(center: Tile, radius: i32) -> impl Iterator<Item = Tile> {
                 center.1.checked_add_signed(y as i16)?,
             ))
         })
+}
+
+/// Cells an armored gun covers. A raider asks about every firing tile around
+/// every enemy soldier, so mark them once instead of asking every gun.
+struct ArmorCover {
+    size: Tile,
+    cells: Vec<bool>,
+}
+
+impl ArmorCover {
+    fn new(threats: &[Threat], size: Tile) -> Self {
+        let mut cells = vec![false; usize::from(size.0) * usize::from(size.1)];
+        for &(at, range, _, armor, _) in threats {
+            if !armor {
+                continue;
+            }
+            for (x, y) in disk(at, isqrt(range)).chain([at]) {
+                if x < size.0 && y < size.1 {
+                    cells[usize::from(y) * usize::from(size.0) + usize::from(x)] = true;
+                }
+            }
+        }
+        Self { size, cells }
+    }
+
+    fn covers(&self, threats: &[Threat], (x, y): Tile) -> bool {
+        if x < self.size.0 && y < self.size.1 {
+            self.cells[usize::from(y) * usize::from(self.size.0) + usize::from(x)]
+        } else {
+            risk(threats, (x, y)).armor
+        }
+    }
 }
 
 fn ring(center: Tile, radius: i16) -> impl Iterator<Item = Tile> {
@@ -262,6 +297,8 @@ pub(super) fn act(
     reserved: &mut BTreeSet<u64>,
 ) {
     let mut taken = BTreeSet::new();
+    // The guns that can hurt a type, and the cells armor covers against it.
+    let mut known = std::collections::BTreeMap::<InternedId, (Vec<Threat>, ArmorCover)>::new();
     for u in view
         .army()
         .filter(|u| u.kind == Kind::Infantry && !u.docked && !u.airborne)
@@ -333,6 +370,9 @@ pub(super) fn act(
                 (safe && !old.construction_yard && !old.spy && !old.c4 && !old.can_c4)
                     .then_some(old.cost.max(1))
             });
+        // Stay beside a captive that fights here. An idle or distant captive
+        // does not take its controller out of the army.
+        let mut fights_beside = false;
         if busy {
             for id in manager.into_iter().flat_map(|m| m.victims()) {
                 let Some(c) = view.army().find(|c| c.id == id && !c.docked && !c.airborne) else {
@@ -374,21 +414,35 @@ pub(super) fn act(
                     orders.attack(state, &[c], e);
                     orders.hold(id);
                     reserved.insert(id);
+                    fights_beside |= distance_sq(c.cell, u.cell) <= 16 * 16;
                 }
             }
         }
-        let mut fire = threats(sim, rules, view, profiles, p);
-        // A moving gun can close the last two cells between decisions.
-        // Use the same margin on approach and withdrawal. A legal shot
-        // from here still takes precedence over stepping out of its arc.
-        if controller {
-            for (_, radius, fixed, armor, _) in &mut fire {
-                if *armor && !*fixed {
-                    *radius = (isqrt(*radius) + 2).pow(2);
+        let (fire, armor) = &*known.entry(u.type_id).or_insert_with(|| {
+            let mut fire = threats(sim, rules, view, profiles, p);
+            // A moving gun can close the last two cells between decisions.
+            // Use the same margin on approach and withdrawal. A legal shot
+            // from here still takes precedence over stepping out of its arc.
+            if controller {
+                for (_, radius, fixed, armor, _) in &mut fire {
+                    if *armor && !*fixed {
+                        *radius = (isqrt(*radius) + 2).pow(2);
+                    }
                 }
             }
-        }
-        let danger = |cell| risk(&fire, cell);
+            let size = if raider { view.map_size } else { (0, 0) };
+            let armor = ArmorCover::new(&fire, size);
+            (fire, armor)
+        });
+        let armored = |cell| armor.covers(fire, cell);
+        // No step below ends more than 26 cells from here, so only guns
+        // that reach that far matter. (a + b)^2 <= 2 * (a^2 + b^2).
+        let near: Vec<_> = fire
+            .iter()
+            .filter(|&&(at, range, ..)| distance_sq(u.cell, at) <= 2 * (range + 26 * 26))
+            .copied()
+            .collect();
+        let danger = |cell| risk(&near, cell);
         let here = danger(u.cell);
         let valid = |cell: Tile| {
             reach_at(sim, p.zone, cell).is_some()
@@ -414,6 +468,9 @@ pub(super) fn act(
                     return false;
                 }
                 if controller {
+                    if distance_sq(u.cell, e.cell) > (range + 4).pow(2) {
+                        return false;
+                    }
                     if let Some(old) = replace {
                         // Confirm a materially better legal shot now.
                         // The old unit can immediately fight for its owner.
@@ -431,7 +488,7 @@ pub(super) fn act(
                         && !t.capturable_tech
                         && !t.bridge_hut
                         && t.tech_site.is_none()
-                        && !danger(e.cell).fixed
+                        && !risk(fire, e.cell).fixed
                         && view.enemies.contains(&e.owner)
                         && (t.factory.is_some()
                             || t.construction_yard
@@ -446,24 +503,22 @@ pub(super) fn act(
                         && crate::sim::production::can_sell_building(sim, rules, e.id);
                     return (valuable
                         || (!e.kind.building() && t.kind.fights() && p.rate_vs(t) > 0))
-                        && distance_sq(u.cell, e.cell) <= (range + 4).pow(2)
                         && can_link(sim, rules, u.id, e.id);
                 }
-                // A tank or post covering every firing tile must not
-                // shield an unrelated exposed objective from selection.
-                if e.kind == Kind::Infantry
-                    && danger(e.cell).armor
-                    && !disk(e.cell, range.min(12)).any(|c| !danger(c).armor && valid(c))
+                if p.rate_vs(t) <= 0
+                    || (wh.ivan_bomb && (!e.kind.building() || has_charge(sim, e.id)))
                 {
                     return false;
                 }
-                if e.kind.building() && danger(e.cell).armor {
-                    return false;
+                // A tank or post covering every firing tile must not
+                // shield an unrelated exposed objective from selection.
+                match e.kind {
+                    Kind::Infantry => {
+                        !armored(e.cell)
+                            || disk(e.cell, range.min(12)).any(|c| !armored(c) && valid(c))
+                    }
+                    kind => kind.building() && !armored(e.cell),
                 }
-                if wh.ivan_bomb {
-                    return e.kind.building() && !has_charge(sim, e.id) && p.rate_vs(t) > 0;
-                }
-                (e.kind == Kind::Infantry || e.kind.building()) && p.rate_vs(t) > 0
             })
             .min_by_key(|e| {
                 let d = distance_sq(u.cell, e.cell);
@@ -680,7 +735,7 @@ pub(super) fn act(
             }
         }
         if acted
-            || busy
+            || (fights_beside && state.mode != Mode::Retreat)
             || (controller && (target.is_some() || finishing || here.incoming > 0)
                 && state.mode != Mode::Retreat)
             || (raider && (target.is_some() || here.incoming > 0) && state.mode != Mode::Retreat)

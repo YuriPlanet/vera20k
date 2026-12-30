@@ -417,3 +417,53 @@ fn a_controller_finishes_its_step_when_the_contact_leaves_range() {
         assert!(orders.into_groups().is_empty());
     }
 }
+
+#[test]
+fn a_controller_stays_only_while_its_captive_fights_beside_it() {
+    let Some(data) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx")
+    else { return; };
+    let rules = &data.rules;
+    for (at, captive, enemy, mode, held) in [
+        (9, 12, None, Mode::Advance, false),
+        (9, 12, Some(24), Mode::Advance, true),
+        (9, 12, Some(24), Mode::Retreat, false),
+        (3, 22, Some(28), Mode::Advance, false),
+    ] {
+        let mut sim = rival_arena(rules, 37);
+        let _grid = flat_arena(&mut sim, rules);
+        sim.intern_rule_type_ids(rules);
+        sim.resolve_type_handles(rules);
+        let owner = sim.interner().get("Americans").unwrap();
+        let unit = sim.spawn_object("YURIPR", "Americans", at, 16, 0, rules).unwrap();
+        let tank = sim.spawn_object("HTK", "Russians", captive, 16, 0, rules).unwrap();
+        assert!(sim.capture_unit_for_test(unit, tank, rules, None, &mut Default::default()));
+        if let Some(x) = enemy {
+            sim.spawn_object("GAPOWR", "Russians", x, 16, 0, rules).unwrap();
+        }
+        let profiles = Profiles::new(sim.interner(), rules);
+        let view = View::read(&sim, rules, &profiles, owner, true, true).unwrap();
+        let mut state = ArmyState { mode, ..Default::default() };
+        let mut orders = Orders::new(owner, 0, 0);
+        let mut reserved = BTreeSet::new();
+        act(&sim, rules, &view, &profiles, &mut state, &mut orders, &mut reserved);
+        assert_eq!(orders.held(tank), enemy.is_some());
+        assert_eq!(orders.held(unit), held, "{at} {captive} {enemy:?}");
+    }
+}
+
+#[test]
+fn the_armor_map_answers_as_the_guns_do() {
+    let guns: Vec<Threat> = vec![
+        ((5, 5), 9, false, true, 10),
+        ((20, 3), 49, true, true, 10),
+        ((12, 12), 100, false, false, 10),
+        ((23, 23), 16, false, true, 10),
+        ((9, 20), 0, false, true, 10),
+    ];
+    for size in [(24, 24), (0, 0)] {
+        let map = ArmorCover::new(&guns, size);
+        for cell in (0..30).flat_map(|x| (0..30).map(move |y| (x, y))) {
+            assert_eq!(map.covers(&guns, cell), risk(&guns, cell).armor, "{cell:?}");
+        }
+    }
+}
