@@ -43,6 +43,10 @@ Parasite.GrappleAnim=                 ; 可空动画；未设置继承全局值
 - 对未被秒杀的目标，咬合会在目标位置生成 `Parasite.ParticleSystem`（或 `DefaultSparkSystem`），除非 `Parasite.DisableParticleSystem` 最终为 true。后续咬合 `Anim[dir8]`、掀翻和普通伤害逻辑保持不变。
 - 缠绕 phase 0 使用原版 `0x600` 绘制标志在目标位置构造选中的缠绕动画。如果解析结果为显式 `none`（或动画未注册），则不创建动画，但缠绕仍会正常开始并推进。
 
+## 扑空
+
+恐怖机器人、警犬或巨型乌贼跳到时，如果目标已经消失或不再有效，就回到起跳的格子。若那一格已被别的单位占住，原版会直接删除跳跃者。开启 Phobos 后，它改为落在最近的可站立格子，面朝北；找不到这样的格子时才被删除（`ParasiteClass_TryInfect_MissBehaviorFix`，hook `0x62AA32`）。与 Phobos 不同，VERA 只在该格有桥面时才把它算作在桥上。
+
 ## 原生位置
 
 - gamemd `ParasiteClass_AI`（起点 `0x629FD0`；hook 位于 `0x62A0AA`，5 字节）：原版 `WhatAmI() == 0xF` 步兵判断被替换为 Phobos `IsTechnoEligible`；允许路径返回 `0x62A0B7`，拒绝路径返回 `0x62A0D3`。
