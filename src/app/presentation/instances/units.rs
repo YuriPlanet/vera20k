@@ -3424,27 +3424,28 @@ mod tests {
             if ares && row["deactivated"].as_bool().unwrap() {
                 continue;
             }
-            let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
+            let unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
             let berserk = row["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
                 .set_for_test(row["deactivated"].as_bool().unwrap());
-            unit.set_invulnerability(Some(
+            let invulnerability = Some(
                 crate::sim::superweapon::invulnerability::InvulnerabilityState::with_tint(
                     CdTimer::from_raw(int(&row["curtain"][0]), int(&row["curtain"][1])),
                     crate::sim::superweapon::invulnerability::InvulnKind::IronCurtain,
                     u8::try_from(int(&row["stage"])).unwrap(),
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
-            ));
-            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
+            );
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk_and_invulnerability(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
                 berserk,
+                invulnerability,
             )
             .with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);

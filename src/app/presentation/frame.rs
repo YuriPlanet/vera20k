@@ -300,8 +300,8 @@ impl ObjectDetails {
                 docked: manager.count_docked_spawns(),
             });
         }
-        if let Some(state) = entity.invulnerability() {
-            details.invulnerability = Some(*state);
+        if let Some(state) = sim.entities().invulnerability(entity.stable_id()) {
+            details.invulnerability = Some(state);
         }
         let airstrike_tint = hot.airstrike_tint();
         if airstrike_tint != Default::default() {
@@ -1920,6 +1920,72 @@ impl ObjectRecord {
             crate::rules::ruleset::RuleSet::empty_for_test(),
             berserk,
         )
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `invulnerability` installed in
+    /// the store column (insert-first, then `set_invulnerability_for_test`)
+    /// before presentation capture freezes it.
+    pub(crate) fn of_test_in_with_hot_and_invulnerability(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            assert!(store.set_invulnerability_for_test(id, invulnerability));
+        })
+    }
+
+    /// [`Self::of_test_in`] with `invulnerability` installed in the store
+    /// column before presentation capture.
+    pub(crate) fn of_test_in_with_invulnerability(
+        entity: &GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_invulnerability(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            terrain,
+            rules,
+            invulnerability,
+        )
+    }
+
+    /// [`Self::of_test`] with `invulnerability` installed in the store
+    /// column before presentation capture.
+    pub(crate) fn of_test_with_invulnerability(
+        entity: &GameEntity,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::of_test_in_with_invulnerability(
+            entity,
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            invulnerability,
+        )
+    }
+
+    /// [`Self::of_test_in_with_hot_and_berserk`] with `invulnerability`
+    /// installed in the store column as well.
+    pub(crate) fn of_test_in_with_hot_and_berserk_and_invulnerability(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            let state = crate::sim::combat::BerserkState::for_test(berserk, 0);
+            assert!(store.set_berserk_for_test(id, state));
+            assert!(store.set_invulnerability_for_test(id, invulnerability));
+        })
     }
 
     /// [`Self::of_test_in`] with an explicit [`crate::sim::entity_store::HotRow`]

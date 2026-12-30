@@ -118,6 +118,15 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's Iron Curtain / Force Shield state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn invulnerability(
+        &self,
+    ) -> Option<crate::sim::superweapon::invulnerability::InvulnerabilityState> {
+        self.store.invulnerability_at(self.slot)
+    }
 }
 
 impl EntityStore {

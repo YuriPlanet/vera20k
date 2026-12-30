@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.invulnerability.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,6 +47,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -68,6 +70,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.invulnerability, invulnerability);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -77,7 +80,7 @@ impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
     pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None)
+        self.insert_with_hot_and_voxel_recoil(entity, hot, None, None)
     }
 
     /// Insert or replace a constructed actor together with its staged
@@ -89,6 +92,7 @@ impl EntityStore {
         mut entity: GameEntity,
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        invulnerability: Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -108,6 +112,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            invulnerability,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -150,6 +155,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset invulnerability before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored curtain.
+        cols.invulnerability[slot] = None;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -182,6 +190,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.invulnerability[dest] = std::mem::take(&mut cols.invulnerability[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -197,6 +206,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.invulnerability.truncate(kept);
     }
 }
 
@@ -223,6 +233,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.invulnerability_slot_at(slot).as_deref(),
                 ),
             )?;
         }
@@ -246,6 +257,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                invulnerability,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -258,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                invulnerability,
             );
         }
         Ok(store)

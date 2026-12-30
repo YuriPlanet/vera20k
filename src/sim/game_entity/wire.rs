@@ -147,6 +147,7 @@ impl<'a> GameEntityWireRef<'a> {
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        invulnerability: Option<&'a InvulnerabilityState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -204,7 +205,7 @@ impl<'a> GameEntityWireRef<'a> {
             capture_manager: &attachments.capture_manager,
             legacy_spawn_wire: legacy_spawn_wire::Slot,
             fall: &attachments.fall,
-            invulnerability: &attachments.invulnerability,
+            invulnerability,
             airstrike_tint: hot.airstrike_tint(),
             temporal: &attachments.temporal,
             being_warped_out: Some(status.is_warped_out()),
@@ -424,6 +425,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Option<InvulnerabilityState>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -493,7 +495,6 @@ impl GameEntityWire {
             || self.cloak.is_some()
             || self.capture_manager.is_some()
             || !self.parasite.is_unlinked()
-            || self.invulnerability.is_some()
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
@@ -509,7 +510,6 @@ impl GameEntityWire {
                 cloak: self.cloak,
                 capture_manager: self.capture_manager,
                 parasite: self.parasite,
-                invulnerability: self.invulnerability,
                 flight_attitude: self.flight_attitude,
                 sinking: self.sinking,
                 fall: self.fall,
@@ -556,6 +556,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            self.invulnerability,
         )
     }
 }
@@ -580,13 +581,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -636,12 +638,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -654,11 +657,9 @@ mod tests {
 
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
-        entity.set_invulnerability(None);
         entity.set_temporal(TemporalState::default());
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
-        assert!(entity.invulnerability_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
         assert!(entity.temporal_if_stored_mut().is_none());
@@ -667,7 +668,6 @@ mod tests {
         // Readers see each default without storage.
         assert!(entity.parasite().is_unlinked());
         assert!(!entity.parasite().is_paralyzed(0));
-        assert!(entity.invulnerability().is_none());
         assert_eq!(*entity.flight_attitude(), FlightAttitude::LEVEL);
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
@@ -682,22 +682,14 @@ mod tests {
 
     #[test]
     fn each_rare_state_round_trips_through_attachments() {
-        use crate::sim::superweapon::invulnerability_state::InvulnKind;
         use crate::sim::temporal_state::TemporalState;
-        use crate::sim::timer::CdTimer;
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
         // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 8] = [
+        let cases: [(&str, fn(&mut GameEntity)); 7] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
-            ("invulnerability", |e| {
-                e.set_invulnerability(Some(InvulnerabilityState::new(
-                    CdTimer::started(4, 90),
-                    InvulnKind::IronCurtain,
-                )));
-            }),
             ("flight attitude", |e| {
                 e.approach_flight_attitude_for_test(
                     1,

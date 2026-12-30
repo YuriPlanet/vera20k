@@ -48,6 +48,7 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
+mod invulnerability;
 mod kratos_aircraft_attitude;
 mod layout;
 mod low_bridge_tube;
@@ -196,6 +197,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Iron Curtain / Force Shield state, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write; `Some` (even a spent timer)
+    /// is a real saved/hash state, distinct from `None`. `insert` installs
+    /// `None` and a load transfers the wire's value by move.
+    invulnerability: Vec<Option<crate::sim::superweapon::invulnerability::InvulnerabilityState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

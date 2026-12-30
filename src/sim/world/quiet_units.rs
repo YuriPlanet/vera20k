@@ -171,8 +171,8 @@ pub(super) fn rests(
         // Both drain steps.
         && entity.drain.is_idle()
         // The tint step: no curtain, or a spent one at stage 0.
-        && entity
-            .invulnerability()
+        && entities
+            .invulnerability_at(slot)
             .is_none_or(|curtain| !curtain.updates(frame as i32))
         // The promotion sample, rocking, recoil and the door clock.
         && !entity.veterancy.rank_changed()

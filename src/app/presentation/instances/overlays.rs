@@ -2990,7 +2990,7 @@ mod tests {
 
         let mut sim = Simulation::new();
         sim.session_mut_for_test().set_binary_frame_for_test(1050);
-        let mut unit = GameEntity::test_default_of_category(
+        let unit = GameEntity::test_default_of_category(
             1,
             "MTNK",
             "Americans",
@@ -2998,14 +2998,17 @@ mod tests {
             10,
             EntityCategory::Unit,
         );
-        unit.set_invulnerability(Some(InvulnerabilityState::with_tint(
-            CdTimer::from_raw(1050, 1000),
-            InvulnKind::IronCurtain,
-            2,
-            CdTimer::from_raw(1050, 10),
-        )));
         let unit_id = unit.stable_id();
         sim.entities_mut_for_test().insert(unit);
+        sim.entities_mut_for_test().set_invulnerability_for_test(
+            unit_id,
+            Some(InvulnerabilityState::with_tint(
+                CdTimer::from_raw(1050, 1000),
+                InvulnKind::IronCurtain,
+                2,
+                CdTimer::from_raw(1050, 10),
+            )),
+        );
         sim.entities_mut_for_test().set_berserk_for_test(
             unit_id,
             crate::sim::combat::BerserkState::for_test(true, 0),

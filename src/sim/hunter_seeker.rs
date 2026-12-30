@@ -106,7 +106,7 @@ pub(crate) fn acquire_hunter_seeker_target(
             || !status.in_playfield()
             || status.is_warped_out() // Ares 3.0 10043030..1004303A, vt+1D4
             || crate::sim::superweapon::invulnerability::is_invulnerable(
-                candidate.invulnerability(),
+                &entities.invulnerability(candidate.stable_id()),
                 session.binary_frame(),
             )
         {
@@ -252,7 +252,7 @@ impl crate::sim::world::Simulation {
             .is_some_and(|(target, status)| {
                 !status.in_playfield()
                     || crate::sim::superweapon::invulnerability::is_invulnerable(
-                        target.invulnerability(),
+                        &self.substrate.entities.invulnerability(target.stable_id()),
                         frame,
                     )
                     || status.is_warped_out()

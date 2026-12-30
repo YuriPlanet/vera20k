@@ -16,7 +16,6 @@ use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
-use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
 use crate::sim::temporal_state::TemporalState;
 use crate::sim::world::sinking_state::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
@@ -462,15 +461,6 @@ pub struct Attachments {
     /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
     #[serde(default)]
     parasite: FootParasite,
-    /// The Iron Curtain or Force Shield state: the curtain's timer and its
-    /// tint stage. `None` until the first curtain; `Some` after it,
-    /// nullifying all damage (except healing) while the timer runs
-    /// ([`is_invulnerable`]). Applied by superweapon launch handlers;
-    /// `superweapon::invulnerability` owns it.
-    ///
-    /// [`is_invulnerable`]: crate::sim::superweapon::invulnerability::is_invulnerable
-    #[serde(default)]
-    invulnerability: Option<InvulnerabilityState>,
     /// The approach pitch: zero at construction, written by the Fly approach
     /// and consumed by landing and Aircraft unload. Independent of body
     /// rocking and of the active or suspended locomotor.

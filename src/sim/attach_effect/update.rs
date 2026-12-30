@@ -404,7 +404,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
     }
     let category = entity.category();
     let type_ref = entity.type_ref();
-    let invulnerability = entity.invulnerability().copied();
+    let invulnerability = entities.invulnerability(id);
     let old_human = houses
         .get(&old_owner)
         .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
@@ -543,7 +543,7 @@ impl Simulation {
         }
         let category = entity.category();
         let owner_house = entity.owner();
-        let invulnerability = entity.invulnerability().copied();
+        let invulnerability = self.substrate.entities.invulnerability(id);
         let catalog = rules.attach_effect_types();
         let effects = catalog.types();
         let attaches = |object: &crate::rules::object_type::ObjectType, type_index: usize| {
