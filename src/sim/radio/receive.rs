@@ -3581,6 +3581,16 @@ struct UnitRepairTerms {
     disabled: bool,
 }
 
+/// First paid tick for a ground vehicle, including a periodic Phobos bay.
+pub(crate) fn vehicle_repair_cost(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+    recipient: &crate::rules::object_type::ObjectType,
+) -> Option<i32> {
+    let terms = unit_repair_terms(rules, Some(building), false, recipient, true);
+    (!terms.disabled).then_some(terms.cost)
+}
+
 fn unit_repair_terms(
     rules: &RuleSet,
     building: Option<&crate::rules::object_type::ObjectType>,

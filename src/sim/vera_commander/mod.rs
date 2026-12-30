@@ -1144,6 +1144,14 @@ fn think_with_cache(
         return (groups, log);
     }
     let roster = crate::sim::commander_bridge::PlayerBuildRoster::of(sim, rules, owner);
+    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
+        .with_commander_control(tuning.commander_control);
+    if controls_forces && tuning.next_gen && !tuning.turtle && (tuning.multi_tactics || tuning.air_drops) {
+        orders.begin_jobs(&state.army, &view);
+    }
+    let urgent_depot = if controls_forces && tuning.next_gen {
+        army::salvage::plan(sim, rules, &mut view, profiles, &mut state.army, &mut orders)
+    } else { None };
     // Units that see through disguises guard its buildings against enemy
     // spies, apart from the army (`SpyWatch=`); the strategy above still
     // counts them, and in a last stand every unit fights.
@@ -1163,8 +1171,7 @@ fn think_with_cache(
         army::spy_watch::Watch::default()
     };
     army::spy_watch::mark(&mut view, &watch);
-    let mut orders = army::Orders::new(owner, sim.session().tick(), frame)
-        .with_commander_control(tuning.commander_control)
+    let mut orders = orders
         .with_structure_avoidance(army::StructureAvoidance::new(
             sim,
             rules,
@@ -2333,6 +2340,7 @@ fn think_with_cache(
             .map(|ty| ty.base_plan_type_index)
     };
     state.wanted_building = power_plant(true)
+        .or(urgent_depot)
         .or_else(opening)
         .or_else(first_war_factory)
         .or_else(lost_barracks)

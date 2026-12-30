@@ -30,6 +30,9 @@ use crate::util::npatch_launch::NpatchSetting;
 use super::options::audio::AudioVolume;
 use super::profile_file;
 
+/// How far `TeammateCursorNameX=` and `Y=` may move the name, in pixels.
+const TEAMMATE_CURSOR_NAME_LIMIT: i32 = 200;
+
 /// How many builds one Shift-click queues when `[VERA] ShiftQueueCount=` is
 /// absent, and the inclusive bounds a configured value is clamped to.
 ///
@@ -302,6 +305,19 @@ pub struct RetailOptionsProfile {
     /// action and only recentres the view. A local input preference: the
     /// beacon travels as the ordinary beacon record. Off by default.
     minimap_beacons: bool,
+    /// `[VERA] TeammateCursors=`: the Options page's Teammate Cursors box. On,
+    /// an online or LAN match shows where the players sharing the local
+    /// House (shared starts) point and what they select, and sends them the
+    /// local pointer and selection
+    /// (`app::match_runtime::teammate_cursors`,
+    /// `docs/en/teammate-cursors.md`). Client presentation only: no sim, state
+    /// hash or replay reads it. On by default.
+    teammate_cursors: bool,
+    /// `[VERA] TeammateCursorNameX=` and `TeammateCursorNameY=`: where a
+    /// teammate cursor's name box starts, in pixels right of and below the
+    /// pointed-at pixel at normal zoom, each within ±[`TEAMMATE_CURSOR_NAME_LIMIT`].
+    /// `VERA.INI` only.
+    teammate_cursor_name: [i32; 2],
     /// `[VERA] TerrainDeformation=`: the skirmish Game Options' Terrain Deformation
     /// box. Explosions dent open ground as in Tiberian Sun and a nuke leaves a
     /// crater (`docs/en/terrain-deformation.md`). Unlike the presentation boxes it
@@ -679,6 +695,8 @@ impl Default for RetailOptionsProfile {
             auto_repair: false,
             ra2_mode: false,
             minimap_beacons: false,
+            teammate_cursors: true,
+            teammate_cursor_name: [23, 17],
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
             fix_original_bugs: false,
@@ -756,7 +774,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 96 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1108,6 +1126,16 @@ impl RetailOptionsProfile {
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
             self.ra2_mode = vera.read_bool("RA2Mode", self.ra2_mode);
             self.minimap_beacons = vera.read_bool("MinimapBeacons", self.minimap_beacons);
+            self.teammate_cursors = vera.read_bool("TeammateCursors", self.teammate_cursors);
+            for (value, key) in self
+                .teammate_cursor_name
+                .iter_mut()
+                .zip(["TeammateCursorNameX", "TeammateCursorNameY"])
+            {
+                *value = vera
+                    .read_int(key, *value)
+                    .clamp(-TEAMMATE_CURSOR_NAME_LIMIT, TEAMMATE_CURSOR_NAME_LIMIT);
+            }
             self.autosave_minutes = vera
                 .read_int("AutosaveMinutes", i32::from(self.autosave_minutes))
                 .clamp(0, 60) as u8;
@@ -1585,6 +1613,18 @@ impl RetailOptionsProfile {
                     format_bool(self.minimap_beacons).to_string(),
                 ),
                 (
+                    "TeammateCursors",
+                    format_bool(self.teammate_cursors).to_string(),
+                ),
+                (
+                    "TeammateCursorNameX",
+                    self.teammate_cursor_name[0].to_string(),
+                ),
+                (
+                    "TeammateCursorNameY",
+                    self.teammate_cursor_name[1].to_string(),
+                ),
+                (
                     "ShowStringKeys",
                     format_bool(self.show_string_keys).to_string(),
                 ),
@@ -1954,6 +1994,14 @@ impl RetailOptionsProfile {
     }
     pub fn minimap_beacons(&self) -> bool {
         self.minimap_beacons
+    }
+
+    pub fn teammate_cursors(&self) -> bool {
+        self.teammate_cursors
+    }
+
+    pub fn teammate_cursor_name(&self) -> [i32; 2] {
+        self.teammate_cursor_name
     }
 
     /// The player's own rules for startup and an offline skirmish probe.
@@ -2348,6 +2396,7 @@ macro_rules! stored_box {
             C::ClassicTouch => $($borrow)+ $profile.classic_touch,
             C::RightClickOrders => $($borrow)+ $profile.right_click_orders,
             C::MinimapBeacons => $($borrow)+ $profile.minimap_beacons,
+            C::TeammateCursors => $($borrow)+ $profile.teammate_cursors,
             C::LockCursor => $($borrow)+ $profile.lock_cursor,
             C::VeraIcon => $($borrow)+ $profile.vera_icon,
             C::HdRadar => $($borrow)+ $profile.hd_radar,
@@ -3677,6 +3726,31 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
                 .right_click_orders
         );
         assert!(String::from_utf8_lossy(&written).contains("Unowned=keep"));
+    }
+
+    #[test]
+    fn teammate_cursor_name_position_loads_clamped_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        assert_eq!(load(b"").teammate_cursor_name(), [23, 17]);
+        let moved = load(b"[VERA]\nTeammateCursorNameX=-40\nTeammateCursorNameY=9999\n");
+        assert_eq!(moved.teammate_cursor_name(), [-40, 200]);
+        let written = moved.transform_settings(b"");
+        assert_eq!(load(&written).teammate_cursor_name(), [-40, 200]);
+    }
+
+    #[test]
+    fn teammate_cursors_preference_defaults_on_and_round_trips() {
+        let startup = RetailStartupOptions::default();
+        let mut profile = load_snapshot(&startup, b"").retained_profile;
+        assert!(profile.teammate_cursors());
+        profile.teammate_cursors = false;
+        let written = profile.transform_settings(b"");
+        assert!(
+            !load_snapshot(&startup, &written)
+                .retained_profile
+                .teammate_cursors()
+        );
     }
 
     #[test]
