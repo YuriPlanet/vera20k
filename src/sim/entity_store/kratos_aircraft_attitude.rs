@@ -74,14 +74,18 @@ impl EntityStore {
     }
 
     /// Replace `stable_id`'s Kratos aircraft attitude. Wakes
-    /// unconditionally through `prepare_actor_edit`, then boxes the
-    /// value. Absent ids do nothing.
+    /// unconditionally through `prepare_actor_edit`. A pitched aircraft
+    /// writes every tick, so only its first value is boxed. Absent ids
+    /// do nothing.
     pub fn set_kratos_aircraft_attitude(&mut self, id: u64, attitude: KratosAircraftAttitude) {
         let Some(slot) = self.slot(id) else {
             return;
         };
         self.prepare_actor_edit(id, slot);
-        self.cols.kratos_aircraft_attitude[slot] = Some(Box::new(attitude));
+        match &mut self.cols.kratos_aircraft_attitude[slot] {
+            Some(stored) => **stored = attitude,
+            empty => *empty = Some(Box::new(attitude)),
+        }
     }
 
     /// Clear `stable_id`'s Kratos aircraft attitude. Wakes

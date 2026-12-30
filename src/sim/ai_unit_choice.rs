@@ -495,6 +495,14 @@ fn commander_choice(
             plan.reserve
         };
         rules.type_array_at(category, index).is_some_and(|object| {
+            if let Some(house) = houses.get(&owner)
+                && house.ai_rules(rules).vera_brain_tuning().is_some_and(|t| t.next_gen)
+                && !crate::sim::commander_bridge::raider_room(
+                    rules, house, entities, interner, production, object,
+                )
+            {
+                return false;
+            }
             crate::sim::commander_bridge::player_can_build(
                 entities,
                 interner,

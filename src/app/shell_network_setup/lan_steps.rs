@@ -60,7 +60,7 @@ pub fn mod_order_mismatch_message(
             return None;
         }
         return Some(format!(
-            "Your Multi-Mod stack differs from the host's mod setup. Yours: {}.",
+            "Your mods differ from the host's. Yours: {}.",
             fmt_list(local_order),
         ));
     };
@@ -78,7 +78,7 @@ pub fn mod_order_mismatch_message(
     local_sorted.sort();
     if host_sorted == local_sorted {
         Some(format!(
-            "Mod load order differs from host. Host: {}. Yours: {}. Match the Multi-Mod order in Mods and restart.",
+            "Mod load order differs from host. Host: {}. Yours: {}. Match the order in Mods and restart.",
             fmt_list(host),
             fmt_list(local_order),
         ))
@@ -138,7 +138,10 @@ pub fn recheck_lan(
         let host_mod_order = service
             .received_options_for_current_scope()
             .and_then(|o| o.host_mod_order.as_deref());
-        let message = mod_order_mismatch_message(host_mod_order, mods.active_multi())
+        // The host names its mods only when it plays a mix. One mod against
+        // another is told by what their rules change.
+        let mine = if host_mod_order.is_some() { mods.order() } else { mods.mix() };
+        let message = mod_order_mismatch_message(host_mod_order, mine)
             .unwrap_or_else(|| agreement::rules_differ_text(mods, process_assets));
         // VERA: say what this game changes. The build is the same: the join
         // refuses another, and so does `options::admit_host_room`.
@@ -648,7 +651,7 @@ mod mod_order_notice_tests {
     fn single_mod_host_vs_multimod_guest_does_not_claim_host_none() {
         let local = vec!["mod-a".into(), "overlay".into()];
         let msg = mod_order_mismatch_message(None, &local).unwrap();
-        assert!(msg.contains("Your Multi-Mod stack differs from the host's mod setup"));
+        assert!(msg.contains("Your mods differ from the host's. Yours: mod-a -> overlay."));
         assert!(!msg.contains("Host: none"));
     }
 }

@@ -195,6 +195,22 @@ impl EntityStore {
         }
     }
 
+    /// Kratos `Stand.SameTilter`: replace stored tilt angles and zero
+    /// rates. Wakes and materialises like a direct write. Absent ids do
+    /// nothing.
+    pub fn sync_tilt_from(
+        &mut self,
+        id: u64,
+        sideways: NativeF32Bits,
+        forwards: NativeF32Bits,
+        stand_facing: u16,
+        master_facing: u16,
+    ) {
+        if let Some(state) = self.rocking_state_mut(id) {
+            state.sync_tilt_from(sideways, forwards, stand_facing, master_facing);
+        }
+    }
+
     /// CaptureManager overload: replace the sideways rate. Materialises
     /// on first write. Absent ids do nothing.
     pub fn set_vel_sideways_native(&mut self, id: u64, velocity: NativeF32Bits) {

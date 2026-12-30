@@ -489,7 +489,6 @@ fn match_cheat_b2_profile_independent_and_legacy_identity() {
     assert!(!legacy.land_vehicle_clones());
     assert_eq!(legacy.audit(),"v1:0:Player:2:500:3");
     let (_,rules,_,_)=match_cheat_b1_world(true);
-    // AStarCorridor v22 (11d9474d114) changes the digest for default rules.
     assert_eq!(rules.simulation_config_hash(),0x7b35853c98e81);
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     assert!(descriptor.approve_match_cheat(MatchCheatProfile::approve_with_land_vehicle_clones(

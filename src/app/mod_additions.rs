@@ -336,7 +336,7 @@ impl MapAdditions {
     }
 
     /// Read explicit addition INI files listed in `relative_files` in exact
-    /// order (used by Multi-Mod Mode when combining pure map-addition mods
+    /// order (used when combining pure map-addition mods
     /// with a full mod).
     pub fn read_explicit(dir: &Path, relative_files: &[String]) -> Result<Option<Self>, String> {
         if relative_files.is_empty() {

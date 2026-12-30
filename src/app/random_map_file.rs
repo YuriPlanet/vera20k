@@ -6,15 +6,16 @@
 //! `generate_map()` both end in [`generate`].
 //!
 //! What keeps it the same: the options are the code's alone, read without
-//! Ares, so Ares' Urban Areas (whose foot picks draw the process Main stream)
-//! never runs; the generator draws only streams seeded by the map's seed;
+//! Ares, so Ares' Urban Areas box (whose foot picks draw the process Main
+//! stream) never runs; VERA's own Urban Presence (`VeraUrban`) and Extras use
+//! streams seeded by the map's seed; the generator draws only those streams;
 //! and the preview's terrain variants, which the setup dialog draws from the
 //! process frontend Main stream, draw from a Main stream seeded by that seed.
 //! The game's own settings (VERA.INI's Ares setting and Options switches)
 //! are not read: the files of the game folder, and of a mod when one is
 //! chosen, decide.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use crate::map::rmg::RmgOptions;
@@ -48,9 +49,10 @@ pub(crate) struct RandomMapFile {
 }
 
 /// Read a share code (`VR1-…`, any case) or `.SED` text with a
-/// `[RandomMap]` section that names its `Seed`. The options a random-map
-/// room cannot carry yet are refused: a theater other than temperate (0) or
-/// snow (1), VERA's Urban Presence (`VeraUrban`) and the Extras.
+/// `[RandomMap]` section that names its `Seed`. Every option the Generate
+/// Map dialog offers is accepted: theaters 0 to 3 (temperate, snow, urban,
+/// desert), VERA's Urban Presence (`VeraUrban`, `UrbanPresence`), the
+/// Neutral sliders and the Extras.
 pub(crate) fn read_options(input: &str) -> Result<RmgOptions> {
     let text = input.trim();
     let options = if text
@@ -78,16 +80,10 @@ pub(crate) fn read_options(input: &str) -> Result<RmgOptions> {
         options
     };
     ensure!(
-        matches!(options.theater, 0 | 1),
-        "theater {} is not a random-map theater (0 temperate, 1 snow)",
+        matches!(options.theater, 0..=3),
+        "theater {} is not a random-map theater (0 temperate, 1 snow, 2 urban, 3 desert)",
         options.theater
     );
-    if options.urban_enabled {
-        bail!("random-map rooms do not take Urban Presence (VeraUrban) yet");
-    }
-    if options.extras != Default::default() {
-        bail!("random-map rooms do not take the Extras yet");
-    }
     Ok(options)
 }
 
@@ -264,6 +260,18 @@ mod tests {
     use super::*;
 
     const SMALL_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=4242\nMapType=1\nTheater=0\nVeraFair=yes";
+    /// Every dialog option except Base Room and Sea Access, with VERA's
+    /// Urban Presence and all town and neutral Extras on the urban theater.
+    const FULL_URBAN_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=2025\nMapType=1\n\
+        Theater=2\nTime=2\nRegionSize=45\nRuggedness=30\nAccessibility=60\nWaterAmount=25\n\
+        Tiberium=60\nTiberiumLayout=3\nVegetation=20\nUrbanPresence=40\nVeraUrban=yes\n\
+        Resources=2\nVeraFair=no\nVeraTechBuildings=20\nVeraDerelicts=15\nVeraDamage=25\n\
+        VeraCivilians=20\nVeraAnimals=10\nVeraWild=5\nVeraOreVariant=2\nVeraTownVariant=3\n\
+        VeraMood=4\nVeraRuins=1\nVeraCountryside=1\nVeraLandmark=1\nVeraFences=1\n\
+        VeraCentreGems=1\nVeraFairTech=1\nVeraRoads=1\nVeraTownStyle=1";
+    /// Desert and the two Extras that search the seeds, with Fair Starts.
+    const DESERT_SEARCH_SED: &str = "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=2\nSeed=909\nMapType=1\n\
+        Theater=3\nVeraFair=yes\nVeraBaseRoom=1\nVeraSeaAccess=1";
 
     #[test]
     fn a_sed_reads_as_its_share_code_and_its_last_line_counts() {
@@ -275,19 +283,82 @@ mod tests {
     }
 
     #[test]
-    fn options_a_room_cannot_carry_are_refused() {
+    fn every_random_map_option_is_read_and_survives_its_share_code() {
+        for theater in 0..=3 {
+            let sed = SMALL_SED.replace("Theater=0", &format!("Theater={theater}"));
+            let parsed = read_options(&sed).unwrap();
+            assert_eq!(parsed.theater, theater);
+            assert_eq!(read_options(&parsed.share_code(false)).unwrap(), parsed);
+        }
+
+        use crate::map::rmg::extras::Extra;
+        let sed = "[RandomMap]\n\
+            Width=1\nHeight=1\nNumPlayers=4\nSeed=1234\nMapType=2\nTheater=3\n\
+            Time=2\nRegionSize=42\nRuggedness=58\nAccessibility=67\nWaterAmount=24\n\
+            Tiberium=73\nTiberiumLayout=11\nVegetation=29\nResources=2\n\
+            UrbanPresence=64\nVeraUrban=yes\nVeraFair=yes\n\
+            VeraTechBuildings=17\nVeraDerelicts=22\nVeraDamage=33\n\
+            VeraCivilians=44\nVeraAnimals=55\nVeraWild=66\n\
+            VeraOreVariant=4\nVeraTownVariant=5\nVeraMood=3\nVeraRuins=2\n\
+            VeraCountryside=1\nVeraLandmark=1\nVeraFences=1\nVeraCentreGems=2\n\
+            VeraFairTech=1\nVeraRoads=1\nVeraBaseRoom=1\nVeraSeaAccess=1\nVeraTownStyle=1\n";
+        let options = read_options(sed).unwrap();
+        assert_eq!(options.width, 1);
+        assert_eq!(options.height, 1);
+        assert_eq!(options.num_players, 4);
+        assert_eq!(options.seed, 1234);
+        assert_eq!(options.map_type, 2);
+        assert_eq!(options.theater, 3);
+        assert_eq!(options.time, 2);
+        assert_eq!(options.region_size, 42);
+        assert_eq!(options.ruggedness, 58);
+        assert_eq!(options.accessibility, 67);
+        assert_eq!(options.water_amount, 24);
+        assert_eq!(options.tiberium, 73);
+        assert_eq!(options.tiberium_layout, 11);
+        assert_eq!(options.vegetation, 29);
+        assert_eq!(options.resources, 2);
+        assert_eq!(options.urban_presence, 64);
+        assert!(options.urban_enabled);
+        assert!(options.fair_starts);
+        assert_eq!(options.tech_building_amount, 17);
+        assert_eq!(options.derelict_amount, 22);
+        assert_eq!(options.damage_amount, 33);
+        assert_eq!(options.civilian_amount, 44);
+        assert_eq!(options.animal_amount, 55);
+        assert_eq!(options.wild_amount, 66);
+        for (extra, value) in [
+            (Extra::OreVariant, 4),
+            (Extra::TownVariant, 5),
+            (Extra::Mood, 3),
+            (Extra::Ruins, 2),
+            (Extra::Countryside, 1),
+            (Extra::Landmark, 1),
+            (Extra::Fences, 1),
+            (Extra::CentreGems, 2),
+            (Extra::FairTech, 1),
+            (Extra::Roads, 1),
+            (Extra::BaseRoom, 1),
+            (Extra::SeaAccess, 1),
+            (Extra::TownStyle, 1),
+        ] {
+            assert_eq!(options.extras.get(extra), value, "{}", extra.key());
+        }
+        let code = options.share_code(false);
+        assert_eq!(read_options(&code.to_lowercase()).unwrap(), options);
+    }
+
+    #[test]
+    fn unreadable_inputs_and_unsupported_theaters_are_refused() {
         let refused = |sed: &str| read_options(sed).unwrap_err().to_string();
-        assert!(refused(&SMALL_SED.replace("Theater=0", "Theater=2")).contains("theater 2"));
-        assert!(refused(&format!("{SMALL_SED}\nVeraUrban=yes")).contains("VeraUrban"));
-        assert!(refused(&format!("{SMALL_SED}\nVeraLandmark=1")).contains("Extras"));
         let unseeded = SMALL_SED.replace("Seed=4242\n", "");
-        assert!(
-            read_options(&unseeded)
-                .unwrap_err()
-                .to_string()
-                .contains("Seed")
-        );
+        assert!(refused(&unseeded).contains("Seed"));
         assert!(read_options("VR1-ABCDE").is_err());
+        assert!(refused("not a random map").contains("neither a share code"));
+        let unknown = SMALL_SED.replace("Theater=0", "Theater=4");
+        let error = refused(&unknown);
+        assert!(error.contains("theater 4"));
+        assert!(error.contains("0 temperate, 1 snow, 2 urban, 3 desert"));
     }
 
     /// The process sources of the retail install `RA2_DIR` names, loaded as
@@ -356,6 +427,14 @@ mod tests {
             (
                 "[RandomMap]\nWidth=0\nHeight=0\nNumPlayers=4\nSeed=7\nMapType=2\nTheater=0\nWaterAmount=50\n",
                 "a10ea7a50b230cdcc37a8e4e5715970a8d502ada912342621eb674c47a34e47e",
+            ),
+            (
+                FULL_URBAN_SED,
+                "12c4af6f05d6f5753ca6d7b4cd006d869627206fff14c21e8bfa93bbcfd42fa1",
+            ),
+            (
+                DESERT_SEARCH_SED,
+                "14b6b612f31cf810bd1eabc54a329d707e0d2117ff085235f8835e8c33ca6ebc",
             ),
         ] {
             let first = generate_in(&mut process, sed);
