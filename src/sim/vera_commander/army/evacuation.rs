@@ -222,6 +222,20 @@ pub(crate) fn prepare<'a>(
                     && !avoid.cell_blocks_ground_move(c, infantry)
                     && !hot(c)
             };
+            // The old trip alone cannot manufacture danger. Once a
+            // real threat is confirmed, keep an already-safe live move
+            // without issuing it again or switching to a nearer tile.
+            if u.mission == Some(MissionType::Move)
+                && let Some(o) = state.orders.get(&u.id).filter(|o| o.kind == EVACUATE)
+                && let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) =
+                    sim.entities().get(u.id).and_then(|e| e.navigation.nav_com())
+                && (rx, ry) == decode_cell_key(o.target) && legal((rx, ry))
+            {
+                used.insert((rx, ry));
+                assigned.insert(u.id);
+                trips.push((u.id, LastOrder { frame: view.frame, ..*o }));
+                continue;
+            }
             let Some(at) = escape(u.cell, bound, |c| !used.contains(&c) && legal(c))
                 .or_else(|| escape(u.cell, bound, legal))
             else {
@@ -464,8 +478,20 @@ fn only_hostile_airborne_rockets_clear_the_target_before_the_dive() {
     assert!(!impacts[0].descending);
     assert!(!impacts[0].threatens(&sim, shooter));
     assert!(check(&sim));
+    let mut moving = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    moving.own.iter_mut().find(|u| u.id == tank).unwrap().mission = Some(MissionType::Move);
+    let mut pending = ArmyState::default();
+    pending.orders.insert(tank, LastOrder {
+        kind: EVACUATE, target: cell_key((39, 46)), frame: moving.frame,
+    });
+    sim.entities_mut_for_test().get_mut(tank).unwrap().navigation.set_nav_com_for_test(
+        Some(crate::sim::components::NavTargetRef::Cell { rx: 39, ry: 46 }));
+    let response = prepare(&sim, rules, &profiles, &moving, &pending, true);
+    assert!(response.assigned.contains(&tank) && response.emergency.is_empty());
+    assert_eq!(response.trips[0].1.target, cell_key((39, 46)));
     sim.set_logic_order_for_test(vec![tank]);
     assert!(!check(&sim));
+    assert!(!prepare(&sim, rules, &profiles, &moving, &pending, true).assigned.contains(&tank));
 }
 
 #[test]
