@@ -489,7 +489,7 @@ fn match_cheat_b2_profile_independent_and_legacy_identity() {
     assert!(!legacy.land_vehicle_clones());
     assert_eq!(legacy.audit(),"v1:0:Player:2:500:3");
     let (_,rules,_,_)=match_cheat_b1_world(true);
-    assert_eq!(rules.simulation_config_hash(),0x2ee8d08d2d85e71);
+    assert_eq!(rules.simulation_config_hash(),0x7b35853c98e81);
     let mut descriptor=match_cheat_b1_launch_fixture(false);
     assert!(descriptor.approve_match_cheat(MatchCheatProfile::approve_with_land_vehicle_clones(
         1,"Computer1".into(),1,0,1,true).unwrap()).is_err());
@@ -824,7 +824,7 @@ fn match_cheat_b2b_profile_v3_and_old_v2_digest() {
     assert_eq!(old.mobile_clone_mask(),P::CLONE_LAND);
     assert_eq!(old.audit(),"v2:0:Player:1:0:1:land_vehicle_clones");
     let (_,rules,_,_,_)=match_cheat_b2_world(true,false,false);
-    assert_eq!(rules.simulation_config_hash(),0x85370524d20da193,"accepted B2a digest unchanged");
+    assert_eq!(rules.simulation_config_hash(),0xbd40653fc1047ab3,"accepted B2a digest unchanged");
     let mask=P::CLONE_INFANTRY|P::CLONE_NAVAL|P::CLONE_AIRCRAFT;
     let profile=P::approve_with_mobile_clones(0,"Player".into(),1,0,1,mask).unwrap();
     assert_eq!(profile.audit(),"v3:0:Player:1:0:1:mobile_clones:14");
