@@ -335,6 +335,7 @@ impl ExpiryListeners {
                         id,
                         expired,
                         spawn_managers,
+                        entities.pending_entry(id).get(),
                     )
                 }) {
                     reached.push((id, ObjectKind::Entity));
@@ -346,6 +347,7 @@ impl ExpiryListeners {
                                 entities.attack_target_at(slot),
                                 id,
                                 spawn_managers,
+                                entities.pending_entry(id).get(),
                                 |name| names.push(name),
                             )
                         })
@@ -400,6 +402,7 @@ impl ExpiryListeners {
                     id,
                     expired,
                     stores.spawn_managers,
+                    stores.entities.pending_entry(id).get(),
                 )
             })
             .into_iter()
@@ -466,6 +469,7 @@ impl ExpiryListeners {
                     entities.attack_target_at(slot),
                     id,
                     spawn_managers,
+                    entities.pending_entry(id).get(),
                     |name| names.push(name),
                 )
             })

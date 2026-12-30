@@ -726,7 +726,7 @@ impl NativeScene {
             "drive_track":drive.track().turn_index(), "drive_cursor":drive.track().cursor(),
             "mega_mission":if unit.seldom.mega_mission.is_attack_move() {29} else {-1},
             "unit_tether":u8::from(unit.seldom.tether.partner().is_some()), "bunker_tether":u8::from(bunker.seldom.tether.partner().is_some()),
-            "archive":self.nav(unit.archive_target().map(Into::into)), "pending_entry":self.name(unit.pending_entry()),
+            "archive":self.nav(unit.archive_target().map(Into::into)), "pending_entry":self.name(self.sim.substrate.entities.pending_entry(self.unit).get()),
             "second_nav":self.nav(second.navigation.nav_com()), "second_contact":self.name(second.seldom.radio_contacts.slot(0)),
             "unit_bunker":self.name(unit.bunker.link().installed_in()), "bunker_occupant":self.name(bunker.bunker.occupant()),
             "nav_aux":self.nav(unit.navigation.nav_com_aux()), "path":path,

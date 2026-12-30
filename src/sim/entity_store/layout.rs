@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{Columns, EntityStore, GameEntity, HotRow};
 use crate::sim::combat::BerserkState;
+use crate::sim::docking::building_dock_state::PendingEntry;
 use crate::sim::game_entity::voxel_recoil_state::VoxelRecoil;
 use crate::sim::game_entity_state::{GameEntityWire, GameEntityWireRef};
 use crate::sim::movement::state::LowBridgeTubeMovementState;
@@ -29,6 +30,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.pending_entry.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,6 +48,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        pending_entry: PendingEntry,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -68,6 +71,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.pending_entry, pending_entry);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -108,6 +112,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            PendingEntry::EMPTY,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -150,6 +155,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset pending entry before any compaction can shift the hole, so
+        // a deferred hole never resurrects a stored pending entry.
+        cols.pending_entry[slot] = PendingEntry::EMPTY;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -182,6 +190,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.pending_entry[dest] = std::mem::take(&mut cols.pending_entry[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -197,6 +206,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.pending_entry.truncate(kept);
     }
 }
 
@@ -223,6 +233,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.pending_entry_at(slot),
                 ),
             )?;
         }
@@ -246,6 +257,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                pending_entry,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -258,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                pending_entry,
             );
         }
         Ok(store)

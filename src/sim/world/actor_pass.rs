@@ -161,7 +161,7 @@ fn stationary_move(
         || entity.ai_frozen(status)
         || in_tube
         || entity.is_tethered()
-        || entity.pending_entry().is_some()
+        || entities.pending_entry_is_some_at(slot)
         || entity.is_falling_down()
         || entity.sinking().is_active()
         || entity.is_unit_follower()

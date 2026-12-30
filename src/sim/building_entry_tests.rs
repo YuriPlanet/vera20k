@@ -601,7 +601,7 @@ fn of_equidistant_absorbers_the_later_built_takes_the_foot() {
 
         assert!(seek(&mut sim, &rules, foot));
 
-        assert_eq!(entity(&sim, foot).pending_entry(), Some(reactors[1]));
+        assert_eq!(sim.substrate.entities.pending_entry(foot).get(), Some(reactors[1]));
     }
 }
 

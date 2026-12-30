@@ -726,7 +726,7 @@ fn native_depot_arrival_uses_the_original_terminal_handoff() {
             "unit_nav": nav(unit.navigation.nav_com()),
             "unit_nav_aux": nav(unit.navigation.nav_com_aux()),
             "unit_archive": target(unit.archive_target()),
-            "pending_entry": name(unit.pending_entry()),
+            "pending_entry": name(sim.substrate.entities.pending_entry(unit.stable_id()).get()),
             "unit_contacts": (0..unit.seldom.radio_contacts.capacity()).map(|n| name(unit.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
             "building_contacts": (0..building.seldom.radio_contacts.capacity()).map(|n| name(building.seldom.radio_contacts.slot(n))).collect::<Vec<_>>(),
             "unit_tether": u8::from(unit.seldom.tether.partner().is_some()),

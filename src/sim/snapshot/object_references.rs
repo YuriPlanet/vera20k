@@ -770,10 +770,10 @@ fn validate_temporal_references(
 fn validate_pending_entries(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    if let Some(pending) = entity.pending_entry() {
+    if let Some(pending) = entities.pending_entry(entity_id).get() {
         require_resolved_reference(
             entities.contains(pending),
             "EntityStore",

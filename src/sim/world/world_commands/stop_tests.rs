@@ -461,7 +461,7 @@ fn phobos_stop_forgets_the_post_and_the_waiting_place() {
             );
         }
         assert_eq!(
-            entity(tank).pending_entry(),
+            scene.sim.substrate.entities.pending_entry(tank).get(),
             (!phobos).then_some(depot),
             "phobos {phobos}"
         );

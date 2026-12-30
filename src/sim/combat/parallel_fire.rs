@@ -929,7 +929,7 @@ fn shared_foot_tail_is_pure(
         return false;
     }
     if !quiet
-        && ((!entity.is_warping_in() && entity.pending_entry().is_some())
+        && ((!entity.is_warping_in() && view.world.entities.pending_entry_is_some(entity.stable_id()))
             || entity.parasite().eater().is_some())
     {
         return false;

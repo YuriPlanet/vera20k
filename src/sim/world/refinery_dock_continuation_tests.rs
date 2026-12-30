@@ -323,8 +323,12 @@ fn compare(s: &Scene, native: &Value, context: &str) {
         s.sim.map.resolved_terrain.as_ref(),
     );
     let archive = e.archive_target().map(NavTargetRef::from);
-    let pending = e
-        .pending_entry()
+    let pending = s
+        .sim
+        .substrate
+        .entities
+        .pending_entry(s.miner)
+        .get()
         .map(|id| s.name(id))
         .unwrap_or(Value::Null);
     let storage = s.sim.miner_of(e).map_or_else(
@@ -878,7 +882,7 @@ fn independent_pending_entry_survives_save_load_and_changes_the_state_hash() {
         .unwrap()
         .sim;
     let unit = restored.substrate.entities.get(s.miner).unwrap();
-    assert_eq!(unit.pending_entry(), Some(s.other));
+    assert_eq!(restored.substrate.entities.pending_entry(s.miner).get(), Some(s.other));
     assert!(unit.seldom.radio_contacts.contains(s.refinery));
     let (building, building_hot) = restored
         .substrate

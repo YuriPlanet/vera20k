@@ -112,13 +112,13 @@ pub(crate) fn begin_megamission_retask(
             rules,
         );
     }
-    if let Some(entity) = substrate.entities.get_mut(id) {
+    if let Some((entity, pending)) = substrate.entities.get_mut_with_pending_entry(id) {
         if break_tether {
             // `0x004C7342`.
             entity.release_tether();
         }
         // `0x004C7353`.
-        entity.clear_pending_entry();
+        pending.clear();
     }
     // Native4C735D..4C7380: Foot membership removal without an idle
     // order, except Unload. The existing Team owner checks membership.

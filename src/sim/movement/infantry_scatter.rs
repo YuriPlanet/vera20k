@@ -1234,12 +1234,14 @@ impl Simulation {
             .get(target)
             .map(|target| (!target.seldom.radio_contacts.is_empty(), target.category()));
         if let Some((true, category)) = busy {
-            let Some(actor) = self.substrate.entities.get_mut(id) else {
+            let Some((actor, pending)) =
+                self.substrate.entities.get_mut_with_pending_entry(id)
+            else {
                 return EnterRadioArm::Continue;
             };
             if matches!(category, EntityCategory::Unit | EntityCategory::Structure) {
                 let note = actor.note_names();
-                actor.install_pending_entry(target, note);
+                pending.install(target, note);
                 actor.set_archive_target(None);
                 return EnterRadioArm::Queued;
             }

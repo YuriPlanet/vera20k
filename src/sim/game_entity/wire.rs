@@ -110,7 +110,7 @@ pub struct GameEntityWireRef<'a> {
     )]
     legacy_bomb_wire: legacy_bomb_wire::Slot,
     berserk: crate::sim::combat::BerserkState,
-    pending_entry: &'a crate::sim::docking::building_dock_state::PendingEntry,
+    pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
     mover_facts: crate::sim::world::mover_facts_state::MoverFacts,
     death: crate::sim::world::lifecycle_state::TerminalLifetime,
     move_sound: crate::sim::world::move_sound_state::MoveSoundState,
@@ -147,6 +147,7 @@ impl<'a> GameEntityWireRef<'a> {
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<&'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
+        pending_entry: crate::sim::docking::building_dock_state::PendingEntry,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -210,7 +211,7 @@ impl<'a> GameEntityWireRef<'a> {
             being_warped_out: Some(status.is_warped_out()),
             legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk,
-            pending_entry: &attachments.pending_entry,
+            pending_entry,
             mover_facts: hot.mover_facts(),
             death: status.death(),
             move_sound: hot.move_sound(),
@@ -424,6 +425,7 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        crate::sim::docking::building_dock_state::PendingEntry,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
@@ -489,7 +491,6 @@ impl GameEntityWire {
             || foot_air.is_some()
             || rare_links.is_stored()
             || self.passenger_role.is_stored()
-            || self.pending_entry.get().is_some()
             || self.cloak.is_some()
             || self.capture_manager.is_some()
             || !self.parasite.is_unlinked()
@@ -505,7 +506,6 @@ impl GameEntityWire {
                 foot_air,
                 rare_links,
                 passenger_role: self.passenger_role,
-                pending_entry: self.pending_entry,
                 cloak: self.cloak,
                 capture_manager: self.capture_manager,
                 parasite: self.parasite,
@@ -556,6 +556,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            self.pending_entry,
         )
     }
 }
@@ -567,9 +568,10 @@ mod tests {
 
     #[test]
     fn unloaded_controllers_need_no_storage_and_keep_wire_order() {
+        use crate::sim::docking::building_dock_state::PendingEntry;
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let hot = HotRow::constructed(0, 100);
-        let encode = |e: &GameEntity| {
+        let encode = |e: &GameEntity, pending_entry: PendingEntry| {
             save_codec::serialize(&GameEntityWireRef::from_parts(
                 e,
                 hot,
@@ -580,14 +582,16 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                pending_entry,
             ))
             .unwrap()
         };
-        let round_trip = |e: &GameEntity| {
-            let bytes = encode(e);
+        let round_trip = |e: &GameEntity, pending_entry: PendingEntry| {
+            let bytes = encode(e, pending_entry);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
-            assert_eq!(encode(&loaded), bytes);
+            let (loaded, _, _, _, _, _, _, _, _, loaded_pending) = restored.into_parts();
+            assert_eq!(loaded_pending, pending_entry);
+            assert_eq!(encode(&loaded, loaded_pending), bytes);
             loaded
         };
 
@@ -595,30 +599,32 @@ mod tests {
         entity.clear_capture_manager();
         entity.install_cloak(None);
         entity.set_emp_remaining_for_test(0);
-        entity.clear_pending_entry();
         assert!(entity.behind_anim().is_none());
         assert!(entity.attachments.is_none());
-        assert!(round_trip(&entity).attachments.is_none());
+        assert!(round_trip(&entity, PendingEntry::EMPTY).attachments.is_none());
 
-        entity.set_pending_entry(Some(u64::MAX));
+        // A pending entry alone is a store column: it round-trips by value.
+        let mut pending = PendingEntry::EMPTY;
+        pending.install(u64::MAX, crate::sim::authority_tokens::NameNote::fixture());
         entity.set_emp_remaining_for_test(23);
         entity.parasite_mut().arm_paralysis(8, 9);
         entity.parasite_mut().arm_launch_lock(22);
         entity.parasite_mut().mark_limbo_reselect();
         entity.parasite_mut().attach_eater(0);
         entity.parasite_mut().allocate_class(36);
-        let mut loaded = round_trip(&entity);
+        let loaded = round_trip(&entity, pending);
         assert!(loaded.parasite().class().is_some());
         assert_eq!(loaded.parasite().eater(), Some(0));
         assert!(loaded.parasite().is_paralyzed(9));
         assert_eq!(loaded.parasite().launch_lock(), entity.parasite().launch_lock());
         assert!(loaded.parasite().limbo_reselect());
         assert_eq!(loaded.emp_remaining(), 23);
-        loaded.expire_pending_entry(1);
-        assert_eq!(loaded.pending_entry(), Some(u64::MAX));
-        loaded.expire_pending_entry(u64::MAX);
-        assert_eq!(loaded.pending_entry(), None);
-        assert_eq!(entity.pending_entry(), Some(u64::MAX));
+        // The pure state keeps its match-only expire semantics.
+        let mut expired = pending;
+        expired.expire(1);
+        assert_eq!(expired.get(), Some(u64::MAX));
+        expired.expire(u64::MAX);
+        assert_eq!(expired.get(), None);
     }
 
     /// Encode `entity`, decode the bytes and check that the loaded object
@@ -636,12 +642,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                crate::sim::docking::building_dock_state::PendingEntry::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }

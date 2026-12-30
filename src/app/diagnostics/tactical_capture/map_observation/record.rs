@@ -104,7 +104,7 @@ impl TacticalCaptureSession {
                         // Immutable query of the sole Techno+2FC owner. A
                         // missing owner is null, never inferred full/empty.
                         "ammo_2fc": entity.ammo().map(|ammo| ammo.current()),
-                        "pending_entry_500": entity.pending_entry(),
+                        "pending_entry_500": sim.entities().pending_entry(id).get(),
                         "retarget_after_stop_688": entity.foot_retarget_after_stop(),
                         "firing_sequence_latch_68d": entity.mission_leaf.foot_firing_sequence_latch(),
                         "infantry_doing": entity.mission_leaf.as_infantry().map(|leaf| leaf.doing()),

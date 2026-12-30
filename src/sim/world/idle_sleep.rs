@@ -146,6 +146,8 @@ pub(super) struct SleepCheck {
         Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    /// The object's pending-entry column value the turn must leave.
+    expected_pending_entry: vera20k_sim_world::sim::docking::building_dock_state::PendingEntry,
     /// The state hash's parts with the visit counted, if asked.
     hash: Option<super::world_hash::StateHashOwners>,
     scenario_rng: u64,
@@ -484,6 +486,7 @@ impl Simulation {
                 .entities
                 .kratos_aircraft_attitude(id),
             expected_gattling,
+            expected_pending_entry: self.substrate.entities.pending_entry(id),
             hash,
             scenario_rng: self.scenario_rng.state(),
             main_rng: self.main_rng.state(),
@@ -544,6 +547,7 @@ pub(super) fn finish_sleep_check(
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
         check.expected_kratos_aircraft_attitude.as_ref(),
+        check.expected_pending_entry,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
     let after_gattling = crate::util::sparse::Sparse::from_value(*store.gattling_at(slot));
@@ -557,6 +561,7 @@ pub(super) fn finish_sleep_check(
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
         store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+        store.pending_entry_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.
     if serde_json::to_vec(&before).expect("an entity serializes")
@@ -798,7 +803,7 @@ fn building_sleep(
         && entity.drain.target().is_none()
         && !entity.building.repairing.is_on()
         && entity.parasite().eater().is_none()
-        && entity.pending_entry().is_none()
+        && !entities.pending_entry_is_some_at(slot)
         && !view.object_custom_sounds.contains_key(&id)
         && !crate::sim::combat::combat_weapon::is_armed(
             entity,
@@ -1051,6 +1056,6 @@ fn infantry_rests(
         && entity.cloak().is_none()
         && entities.stage_at(slot).rests()
         && entity.mission_leaf.foot_idle_entry_latch() == 0
-        && entity.pending_entry().is_none()
+        && !entities.pending_entry_is_some_at(slot)
         && entity.parasite().eater().is_none()
 }

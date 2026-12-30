@@ -243,7 +243,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
         assert!(linked(&sim, depot, tanks[0]));
         for tank in &tanks[1..] {
             assert_eq!(
-                sim.substrate.entities.get(*tank).unwrap().pending_entry(),
+                sim.substrate.entities.pending_entry(*tank).get(),
                 Some(depot)
             );
         }
@@ -275,7 +275,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
         );
         assert!(!linked(&sim, depot, waiter_order[1]));
         let admitted = sim.substrate.entities.get(waiter_order[0]).unwrap();
-        assert_eq!(admitted.pending_entry(), None);
+        assert_eq!(sim.substrate.entities.pending_entry(waiter_order[0]).get(), None);
         assert_eq!(
             sim.substrate
                 .entities
@@ -292,9 +292,8 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
         assert_eq!(
             sim.substrate
                 .entities
-                .get(waiter_order[1])
-                .unwrap()
-                .pending_entry(),
+                .pending_entry(waiter_order[1])
+                .get(),
             Some(depot)
         );
         let mut complete = false;
@@ -303,7 +302,7 @@ fn constructed_depot_waiters_take_the_freed_slot_in_live_logic_order() {
             if tanks.iter().all(|tank| {
                 let (unit, unit_core) = sim.substrate.entities.get_with_core(*tank).unwrap();
                 unit_core.health().current() == rules.object("MTNK").unwrap().strength
-                    && unit.pending_entry().is_none()
+                    && !sim.substrate.entities.pending_entry_is_some(*tank)
                     && !linked(&sim, depot, *tank)
                     && !((10..13).contains(&unit.position.rx())
                         && (10..13).contains(&unit.position.ry()))

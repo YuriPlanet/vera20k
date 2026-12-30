@@ -481,10 +481,7 @@ impl Simulation {
         }
         if repair {
             // `0x0041ABC4`.
-            if let Some(entity) = self.substrate.entities.get_mut(id) {
-                let note = entity.note_names();
-                entity.install_pending_entry(building, note);
-            }
+            self.substrate.entities.install_pending_entry(id, building);
             destination = None;
         }
         ControlFlow::Continue(destination)

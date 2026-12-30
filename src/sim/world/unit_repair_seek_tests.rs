@@ -626,7 +626,7 @@ fn queued(sim: &Simulation, id: u64) -> MissionId {
 fn heads_for(sim: &Simulation, id: u64, station: u64) -> bool {
     let unit = sim.substrate.entities.get(id).unwrap();
     unit.navigation.nav_com() == Some(NavTargetRef::object(station))
-        || unit.pending_entry() == Some(station)
+        || sim.substrate.entities.pending_entry(id).get() == Some(station)
         || unit.seldom.radio_contacts.slot(0) == Some(station)
 }
 

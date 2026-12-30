@@ -858,7 +858,7 @@ impl OracleTeam {
                     }
                     Some(target) => Some(NavTargetRef::object(self.members[slot(target)])),
                 };
-                assert_eq!(entity.pending_entry(), pending_entry, "{at}: pending entry");
+                assert_eq!(self.sim.entities().pending_entry(id).get(), pending_entry, "{at}: pending entry");
                 assert_eq!(
                     entity.navigation.nav_com(),
                     nav.filter(|_| pending_entry.is_none()),

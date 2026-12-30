@@ -1056,7 +1056,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 ("sim/game_entity/emp_entity.rs", 3),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity_state.rs", 7),
+                ("sim/game_entity_state.rs", 6),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
                 ("sim/game_entity/emp.rs", 6),
@@ -1307,6 +1307,58 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
                 "fn low_bridge_tube_state(",
                 "fn set_low_bridge_tube_state(",
                 "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Pending entry lives only in the `Columns` column
+/// (`sim/entity_store/pending_entry.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a pending-entry accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::pending_entry` is a delegate to the column. The pure
+/// `building_dock_state.rs` state methods keep their own signatures.
+#[test]
+fn pending_entry_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("pending_entry:") && !production.contains(".pending_entry"),
+                "{} still references Attachments.pending_entry",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::pending_entry` is a delegate to the column.
+        if file.rel.as_str() != "sim/entity_store/pending_entry.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/docking/building_dock_state.rs"
+            && file.rel.as_str() != "sim/aircraft/carryall.rs"
+            && file.rel.as_str() != "sim/world/aircraft_move.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn pending_entry(",
+                "fn pending_entry_at(",
+                "fn pending_entry_is_some(",
+                "fn pending_entry_is_some_at(",
+                "fn install_pending_entry(",
+                "fn clear_pending_entry(",
+                "fn expire_pending_entry(",
+                "fn get_mut_with_pending_entry(",
+                "fn set_pending_entry_for_test(",
             ] {
                 assert!(
                     !production.contains(accessor),

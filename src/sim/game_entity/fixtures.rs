@@ -152,17 +152,6 @@ impl GameEntity {
         self.advance_door(frame)
     }
 
-    /// A fixture's pending entry.
-    pub fn set_pending_entry(&mut self, target: Option<u64>) {
-        match target {
-            Some(building) => {
-                let note = self.note_names();
-                self.install_pending_entry(building, note);
-            }
-            None => self.clear_pending_entry(),
-        }
-    }
-
     /// The frame this entity was constructed at, used by [`EntityStore::insert`]
     /// when seeding default SoA hot columns for fixture-constructed entities.
     pub fn construction_frame_hint(&self) -> u32 {

@@ -51,6 +51,7 @@ mod indexes;
 mod kratos_aircraft_attitude;
 mod layout;
 mod low_bridge_tube;
+mod pending_entry;
 mod mut_views;
 mod records;
 mod rest;
@@ -196,6 +197,12 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// Pending entry (`Unit+0x500`), slot-aligned with `slots.ids()`. A
+    /// dense value column: `PendingEntry::EMPTY` is a real value, and an
+    /// entry naming a Techno is distinct from it. `insert` installs
+    /// `PendingEntry::EMPTY` and a load transfers the wire's value by
+    /// move.
+    pending_entry: Vec<crate::sim::docking::building_dock_state::PendingEntry>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

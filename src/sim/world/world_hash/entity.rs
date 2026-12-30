@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    pending_entry: vera20k_sim_world::sim::docking::building_dock_state::PendingEntry,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -233,7 +234,7 @@ pub(super) fn hash_entity(
     b"building-body-v277".hash(hasher);
     entity.hash_building_body(hasher);
     entity.hash_building_health_sample(hasher);
-    if let Some(pending) = entity.pending_entry() {
+    if let Some(pending) = pending_entry.get() {
         b"foot-pending-entry-500".hash(hasher);
         pending.hash(hasher);
     }

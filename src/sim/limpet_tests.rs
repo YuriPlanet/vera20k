@@ -243,7 +243,7 @@ fn a_service_depot_takes_a_limpeted_tank_at_full_health() {
         Some(&rules),
     ));
     tick(&mut sim, &rules, &grid);
-    let waits = sim.substrate.entities.get(tank).unwrap().pending_entry();
+    let waits = sim.substrate.entities.pending_entry(tank).get();
     assert_eq!(dock(&mut sim, tank, free), RadioResponse::Roger);
     let linked = dock(&mut sim, tank, free);
     assert_eq!((waits, linked), (Some(busy), RadioResponse::Roger));
