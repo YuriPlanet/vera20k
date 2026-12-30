@@ -99,10 +99,11 @@ fn read_bounded(
     header: Option<HeaderProbe>,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
+    // First: this refuses a link and never waits on a pipe.
+    let mut file = readable(path, file_system::regular_file(path))?;
     if crate::util::content_crypt::file_is_encrypted(path) {
         return read_decrypted(path, limit, remaining, header);
     }
-    let mut file = readable(path, file_system::regular_file(path))?;
     let length = readable(path, file.metadata())?.len();
     let mut bytes = Vec::new();
     if let Some(check) = header {
@@ -286,6 +287,9 @@ mod tests {
         let dll = resource_filename_patch::fixture(&[(0x00826260, b"config.ini\0")]);
         std::fs::write(real.join("names.dll"), dll).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        // Neither is a file to read names from.
+        std::os::unix::fs::symlink("/dev/null", real.join("linked.dll")).unwrap();
+        std::os::unix::net::UnixListener::bind(real.join("socket.dll")).unwrap();
         for dir in [&real, &link] {
             let mode = MediaArchiveMode::STOCK_DIGITAL;
             let names = filenames(dir, &ResourceDlls::All, mode).unwrap();
