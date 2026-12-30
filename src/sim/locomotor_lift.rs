@@ -63,7 +63,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::combat_aoe::AreaDamageReceiver;
 use crate::sim::combat::parasite::ParasiteRelease;
 use crate::sim::combat::{
-    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TerrainDamageEvent,
+    EntityDamageEvent, KillCallback, KillSource, ReceiverCallFlags, TargetKind, TerrainDamageEvent,
 };
 use crate::sim::components::{DriveCoord, NavTargetRef};
 use crate::sim::entity_store::EntityStore;
@@ -689,6 +689,30 @@ impl Simulation {
         }
     }
 
+    /// Phobos `0x6FCF3E`: a changed target drops what `firer` holds aloft
+    /// unless the new one is that object. Called before the store, only when
+    /// the target changes. The release stores a null target of its own, with
+    /// nothing held any more.
+    pub(crate) fn release_lift_for_target(
+        &mut self,
+        firer: u64,
+        target: Option<TargetKind>,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        let held = self
+            .substrate
+            .entities
+            .get(firer)
+            .and_then(|entity| entity.lift().target());
+        if rules.releases_lift_with_target()
+            && let Some(held) = held
+            && target != Some(TargetKind::Entity(held))
+        {
+            self.release_locomotor(firer, true, rules, None, effects);
+        }
+    }
+
     /// The listener's Magnetron fields in `TechnoClass::PointerExpired`:
     /// the drop credit forgets an expiring firer (`0x0070783B`, earlier in
     /// the body; nothing between reads it), then an expiring held object is
@@ -1104,3 +1128,7 @@ impl crate::sim::world::ObjectSubstrate {
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "locomotor_lift_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, tests_sim_h_o))]
+#[path = "locomotor_lift_release_tests.rs"]
+mod release_tests;

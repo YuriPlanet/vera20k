@@ -356,6 +356,7 @@ fn forced_gates_and_draw_match_original_hut_caller() {
             !sim.infantry_scatter_null(
                 1,
                 ScatterFlags::new(true, true),
+                true,
                 &rules,
                 None,
                 &mut crate::sim::world::FrameEffects::default()

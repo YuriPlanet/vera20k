@@ -45,6 +45,9 @@ Phobos 开启时，死亡武器还会在其主人所在位置爆炸（`0x0070D77
 地形选取，因此坠入水中的飞机使用弹头的 `SplashList=`，弹片也从该处射出。原版从不
 把死亡武器的弹体移离地图原点，地形和弹片起点都在原点读取。
 
+设有 `TargetCoordOffset=` 的建筑（原版规则里是三种船厂）被摧毁时，在该点爆炸，也就是
+炮弹击中它的位置，而不是在中心。停在那里的船会受到伤害。
+
 ## 原生位置
 
 Phobos 的 `TechnoClass_ReceiveDamage_Explodes` 位于 `0x702603`
@@ -60,6 +63,10 @@ Phobos 的 `TechnoClass_ReceiveDamage_Explodes` 位于 `0x702603`
 全局值是 `RulesExt::Explodes_KillPassengers` 和
 `RulesExt::Explodes_DuringBuildup`，在 `src/Ext/Rules/Body.cpp` 读取，
 并在 `src/Ext/Rules/Body.h` 中初始化为 true。
+
+Phobos 开启时，已经损失的单位在坠落或下沉途中不会再次被摧毁（`0x005F53AA`、
+`0x004D7431`）。在原版中，坠落的残骸或下沉的舰船每再挨一击都会重新执行一次死亡，
+包括爆炸、碎片、音效和死亡武器。
 
 ## VERA20K 的实现位置
 

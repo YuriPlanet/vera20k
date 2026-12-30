@@ -82,6 +82,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
 - [Platzierung von Signalen](phobos-beacon-placement.md)
+- Eine Einheit, die die Karte lebend verlässt, etwa ein Schiff im Griff eines Riesenkraken oder ein Flugzeug, das auf seinem Träger landet, gilt nur als außer Sicht (Hook `0x5F530B`): Einheiten desselben Hauses und solche, deren Haus dort Sensoren hat, behalten sie als Ziel
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
 - Rampenneigung: Fahrzeuge liegen auf den vier geraden Rampen flacher (21 statt 29 Grad), wie schon auf den gewöhnlichen Eckrampen. Ihre Mündungen sowie Gas, Trümmer und Geschosse, die von einer solchen Rampe abprallen, folgen demselben Winkel
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
@@ -97,6 +98,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
 - [Sprengkopf-Auslösebedingungen](phobos-warhead-trigger-conditions.md) (Gesundheitsgrenzen, Rang, neutrale Ziele und `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
+- Eine Einheit, die bereits abstürzt oder sinkt, tut das auch in dem Frame weiter, in dem ein direkter Strahlungstreffer ihr die letzte Gesundheit nimmt (Hook `0x4D7431`)
 - [Shields](phobos-shields.md) (Schadensabsorption, Schildleiste, Schildtönung, Bruch, Respawn und Selbstheilung)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animiertes Gelände und Zerstörungseffekte](phobos-terrain-animation.md) (`IsAnimated` für Nicht-Spawner, `AnimationLength`, `DestroyAnim` und `DestroySound`)
@@ -114,6 +116,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Sturzanfallschaden](phobos-falling-damage.md) (`FallingDownDamage` für Brückenstürze, mit Land-/Wasservarianten und EMP)
 - Explosionen an Brücken: Flächenschaden und das Schwanken, das er auslöst, treffen im Explosionsradius Einheiten auf und unter einer hohen Brücke. Das Original trifft nur die Seite, auf der das Geschoss explodierte
 - Explosionen und tief fliegende Einheiten: Eine Einheit, die gerade abhebt oder landet, nimmt von einer Explosion über dem Boden einmal Schaden. Das Original kann sie zweimal treffen, als Flieger und als Einheit in ihrer Zelle
+- Torpedos am Ufer: Ein Geschoss mit `Level=yes`, das das Wasser verlässt, explodiert einen Schritt später als im Original, also etwas weiter an Land (Hook `0x468C86`)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` für KI-GI-ähnliche Infanterie)
 - [Munition beim Entfalten und Einfalten eines SimpleDeployer-Fahrzeugs](phobos-ammo-add-on-deploy.md) (`Ammo.AddOnDeploy` ändert die Munition eines Fahrzeugtyps beim abgeschlossenen Entfalten oder Einfalten)
 - [Fallschirme pro Typ](phobos-drop-pod.md) (`DropPod.*` überschreibt Flug, Landung, Waffe und Aussehen, samt `HitLandOnly`)
@@ -185,6 +188,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Kippamplituden für Sprengköpfe](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` und `Rocker.AmplitudeOverride` pro Sprengkopf)
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md) (neun nullbare `Jumpjet*`-Tasten pro Sprengkopf, angewendet beim Jumpjet-Anheben der Magnetron-Art)
 - Ein Fahrzeug, das ein Magnetron anhebt, hört auf zu entladen und steht vom Moment des Anhebens bis zum ersten Frame seines Flugs nicht mehr auf seinem Feld und seiner Brücke (Hook `0x710352`). Dieser Frame setzt es wieder auf das Feld, bei einer Brücke unter sie, und beim Steigen verlässt es das Feld wie ohne Phobos
+- Ein Infanterist, der an der Tür eines Transporters oder eines Gebäudes mit `Tunnel=` abgewiesen wird, geht ab seinem nächsten Frame weg (Hook `0x51D45B`). Im Original geht er sofort los. Dabei kann er an der Tür stehen bleiben, und das Feld, zu dem er gehen sollte, bleibt als besetzt markiert
 - [Parasiten-Grapple und Partikel-Overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` und `Parasite.CullingTarget`, global und pro Sprengkopf)
 - [Temporal-Schaden und Psychedelic-Stapelung](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` und `Psychedelic.StackingMode`, global und pro Sprengkopf)
 - [Chrono-Legionäre in einer Kampffestung](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` reicht bis zum Rand eines Gebäudes statt bis zu seiner Mitte und lässt die Höhe außer Acht)

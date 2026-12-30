@@ -761,6 +761,94 @@ fn building_death_weapon_hits_victim(during_buildup: Option<bool>, mission: Miss
         .is_none_or(|health| health.current() <= 0)
 }
 
+/// A building with a `TargetCoordOffset=` two cells east of its centre, and a
+/// vehicle with the same key, both `Explodes=yes`.
+fn offset_death_weapon_rules(phobos: bool, shot: &str, warhead: &str) -> RuleSet {
+    let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "[BuildingTypes]\n0=BUILD\n[VehicleTypes]\n0=TANK\n1=BOMB\n\
+         [BUILD]\nStrength=1000\nArmor=concrete\nExplodes=yes\nDeathWeapon=BOOM\n\
+         TargetCoordOffset=512,0,0\n\
+         [BOMB]\nStrength=1000\nArmor=heavy\nExplodes=yes\nDeathWeapon=BOOM\n\
+         TargetCoordOffset=512,0,0\n\
+         [TANK]\nStrength=10000\nArmor=heavy\n\
+         [BOOM]\nDamage=1000\nWarhead=WH\nProjectile=SHOT\n\
+         [SHOT]\n{shot}\
+         [WH]\nCellSpread=1\nPercentAtMax=1\n{warhead}\
+         Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    ));
+    let mut rules = RuleSet::from_ini(&ini).expect("offset fixture parses");
+    rules.set_phobos_for_test(phobos);
+    rules
+}
+
+/// Phobos has a death weapon's bullet reach its owner like any shot
+/// (`0x0070D77F`), so a destroyed Shipyard goes off at the point where shots
+/// hit it, beside the ships in front of it, not at its centre.
+#[test]
+fn with_phobos_a_building_blows_up_at_its_target_offset() {
+    for (phobos, hit) in [(false, [true, false]), (true, [false, true])] {
+        let rules = offset_death_weapon_rules(phobos, "Inviso=yes\n", "");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
+        let building = sim
+            .spawn_object("BUILD", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        // One cell from the centre, and one from the point two cells east.
+        let tanks = [9, 13].map(|x| {
+            sim.spawn_object("TANK", "Russians", x, 10, 0, &rules)
+                .unwrap()
+        });
+        let warhead = sim.interner.intern("WH");
+        let blow = EntityDamageEvent::area(building, 5000, 0, tanks[0], None, warhead);
+        let effects = &mut crate::sim::world::FrameEffects::default();
+        sim.commit_noncombat_aoe_hits(&rules, None, &[blow], effects);
+        let hurt =
+            tanks.map(|tank| sim.substrate.entities.health(tank).unwrap().current() < 10_000);
+        assert_eq!(hurt, hit, "Phobos {phobos}");
+    }
+}
+
+/// `BulletClass::Explode` (`0x00468D80`) leaves the bullet where it is for an
+/// `Inaccurate=`, `Airburst=` or `Splits=` shot and an `EMEffect=` warhead,
+/// and only a building has the offset. Of these Phobos asks an `Inviso=` shot
+/// for `Inaccurate=` only (`0x00468E61`, `0x00468E9F`).
+#[test]
+fn a_death_weapon_takes_the_offset_only_where_any_shot_does() {
+    let moved = |phobos, kind: &str, shot: &str, warhead: &str| {
+        let rules = offset_death_weapon_rules(phobos, shot, warhead);
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 11);
+        let id = sim
+            .spawn_object(kind, "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let impact = crate::sim::combat::death_weapon_detonation(
+            &mut sim.interner,
+            &sim.substrate,
+            &sim.map.resolved_terrain,
+            id,
+            &rules,
+            None,
+        )
+        .unwrap()
+        .impact;
+        let at = |x| crate::sim::projectile::ProjectileCoord::new(x, 10 * 256 + 128, impact.z);
+        assert!([at(10 * 256 + 128), at(12 * 256 + 128)].contains(&impact));
+        impact == at(12 * 256 + 128)
+    };
+    assert!(moved(true, "BUILD", "", ""));
+    assert!(!moved(false, "BUILD", "", ""));
+    assert!(!moved(true, "BOMB", "", ""));
+    assert!(!moved(true, "BUILD", "Inaccurate=yes\n", ""));
+    assert!(!moved(true, "BUILD", "Inviso=yes\nInaccurate=yes\n", ""));
+    for (shot, warhead) in [
+        ("Airburst=yes\n", ""),
+        ("Splits=yes\n", ""),
+        ("", "EMEffect=yes\n"),
+    ] {
+        assert!(!moved(true, "BUILD", shot, warhead), "{shot}{warhead}");
+        let shot = format!("Inviso=yes\n{shot}");
+        assert!(moved(true, "BUILD", &shot, warhead), "{shot}{warhead}");
+    }
+}
+
 #[test]
 fn phobos_explodes_during_buildup_skips_the_death_weapon() {
     assert!(

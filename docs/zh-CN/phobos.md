@@ -67,6 +67,7 @@ lang: zh-CN
 - [按 IFV 模式类型选择](phobos-ifv-type-select.md)（`TypeSelectUseIFVMode` 全局与用户端开关，以及载具的 `WeaponGroupAsN`）
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
+- 活着离开地图的单位（例如被巨型乌贼抓住的船、降落到母舰上的飞机）只算看不见（钩子 `0x5F530B`）：同一所属方的单位，以及所属方在该处有探测范围的单位，仍把它当作目标
 - [自定义水面尾迹](phobos-custom-wake.md)
 - 坡道倾角：车辆在四种直坡上倾斜得更平缓（21 度，原为 29 度），与普通转角坡一致。车辆炮口，以及从这种坡面弹起的毒气、碎片和炮弹，也按同一角度计算
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
@@ -83,6 +84,7 @@ lang: zh-CN
 - [弹头动画](phobos-warhead-animation.md)
 - [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)
+- 已在坠落或沉没的单位，被辐射直接伤害打掉最后的生命值时，那一帧仍会继续坠落或下沉（钩子 `0x4D7431`）
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
@@ -108,6 +110,7 @@ lang: zh-CN
 - [坠落伤害](phobos-falling-damage.md)（桥梁坠落的 `FallingDownDamage`，含陆地/水面及 EMP 变体）
 - 桥梁附近的爆炸：范围伤害及其造成的车体摇晃在爆炸半径内会同时作用于高桥桥面和桥下的单位。原版只作用于弹药爆炸所在的一侧
 - 爆炸与低空单位：正在起飞或降落的单位，受到离地爆炸时只受一次伤害。原版可能伤害两次，一次按飞行单位，一次按其所在格子里的单位
+- 岸边的鱼雷：`Level=yes` 的弹离开水面后，比原版晚一步爆炸，落点略微靠里（钩子 `0x468C86`）
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)（`Ammo.AddOnDeploy` 在简单部署或收起完成时改变载具类型的弹药）
 - [按类型的空降仓](phobos-drop-pod.md)（`DropPod.*` 覆盖飞行、落地、武器与外观，含 `HitLandOnly`）
@@ -175,6 +178,7 @@ lang: zh-CN
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
 - [磁电拖拽弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)（每个弹头的九个可空 `Jumpjet*` 键，由磁电坦克类 Jumpjet 拖拽应用）
 - 磁电坦克吊起载具的瞬间，载具停止卸货，并且从这一刻到飞行的第一帧为止不占所在格，也不算在桥上（钩子 `0x710352`）。飞行第一帧会把它放回该格（原本在桥上的放到桥下），之后随升高离开，与没有 Phobos 时相同
+- 步兵走到运输工具或 `Tunnel=` 建筑门口却被拒绝时，从下一帧起走开（钩子 `0x51D45B`）。原版让他当场起步，结果他可能停在门口不动，而他要去的格子一直被标记为有人占用
 - [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
 - [Temporal 伤害与 Psychedelic 叠加](phobos-temporal-psychedelic.md)（全局和按弹头的 `Temporal.ApplyVersus`、`Temporal.ApplyMultiplier`、`Damage.Deployed` 与 `Psychedelic.StackingMode`）
 - [战斗要塞内的超时空军团兵](phobos-temporal-psychedelic.md)（`OpenToppedWarpDistance=` 量到建筑边缘而不是中心，也不计高度）

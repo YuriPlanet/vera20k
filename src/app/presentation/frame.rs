@@ -909,7 +909,7 @@ impl ObjectRecord {
                 )
             });
         if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
-            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty, at.rules);
         }
         let mut seen = Seen::of(entity, at, object);
         let details =

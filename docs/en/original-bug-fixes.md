@@ -155,7 +155,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A crashing Rocketeer or aircraft still fires and is fired at | GetFireError's check T19 (`0x006FC2D2`) asks only the falling flag, and the target checks have no crash check, so a Techno going down keeps firing and drawing fire until it lands. | A crashing Techno neither fires nor is a target. | NPatch plays the same fix (#2963). |
 | Anti-air fire that downs a landing aircraft flies into its airbase | When a projectile's target expires, `BulletClass::PointerExpired` (`0x00468517`) hands it the cell under the target; a dying or docked aircraft is low, so the missile goes on to that cell on the pad. | A projectile loses its aircraft target when the aircraft dies, or when it expires on the ground with a home pad. | NPatch plays the same fix (#2951). |
 | A ship stays paralysed for good after its Giant Squid dies with its owner | `FootClass::PointerExpired` (`0x004D998C..0x004D99A4`) drops a dead squid's link to the ship but leaves the ship's paralysis timer. | The timer ends with the link. | NPatch plays the same fix (#2959). |
-| Stop does not make a Magnetron put down what it holds | The IDLE event clears radio contact, destination and target (`0x004C75F8`) but not the lift, and a wave that decays releases nothing, so the victim stays in the air with no beam. | Stop, and a wave that decays (a new target, the range above), let the victim go. | NPatch plays the same fix (#2962). |
+| Stop does not make a Magnetron put down what it holds | The IDLE event clears radio contact, destination and target (`0x004C75F8`) but not the lift, and a wave that decays releases nothing, so the victim stays in the air with no beam. | Stop, and a wave that decays (a new target, the range above), let the victim go. | NPatch plays the same fix (#2962). With Phobos on, a changed target alone lets go (hook `0x6FCF3E`). |
 | A vehicle a Magnetron lifts flies at Jumpjet speed with its own engine sounds | The lift copies the victim's Jumpjet block (`0x0054AD5C`), so it flies at `JumpjetSpeed=`, and `FootClass::AI @ 0x004DA530` plays its move sounds (drawing a random number at `0x004DAACB`) and, when dropped, its crash voice and sound (the drop's crash latch, `0x004DEBD3..0x004DEC5F`). | A lifted vehicle flies at its own `Speed=`, plays no move sound and, dropped, no crash voice or sound. | NPatch plays the same fix (#2956). |
 | Radiation kills a dead soldier again | Foot radiation (`0x004DA554..0x004DA635`) has no health check, and `TechnoClass::ReceiveDamage` reports a soldier at 0 health dead again (`0x0070202E`), so one dying in radiation runs his death a second time. | Radiation skips a soldier already at 0 health. | NPatch plays the same fix (#2950). |
 | A wave weapon in another slot draws and damages as the primary | A wave reads `GetFLH(0)` (`0x00762AF0`, `0x00762CA9`) and its sonic damage weapon 0 (`0x0075F395`); the radiation beam's anchor reads index 0 too (`0x006FD620`). Retail: the Magnetron's `MagneShake` (`TELE` Secondary) and the IFV's `Weapon10`/`Weapon11`. | Each follows the weapon that fired. | NPatch plays the same fix (#2944). Ares reads its own wave slot (hooks `0x762B62`, `0x75F38F`) and the firing index for the beam (`0x6FD64A`), which an Ares game keeps. |
@@ -334,11 +334,12 @@ against `[AAGattling3]`'s 40).
 - Selling a vehicle that stands on a wall through the sell cursor (`0x00692AD6`, `0x004C6F55`)
   does not happen in VERA: its wall-selling cursor refuses a cell with an object on it, and a
   unit is sold only in an Ares game, at a building that takes it. There is nothing to fix.
-- Two or more infantrymen who reach a full transport together may leave an occupation mark
-  behind: the refused one scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor
-  again at once (`0x0051D45B..0x0051D478`). Phobos skips that run for this caller (hook
-  `0x51D45B`). VERA has not reproduced the leftover mark (three soldiers sent into one IFV), so
-  the switch leaves it.
+- An infantryman who finds a transport full as he takes his last step may leave an occupation
+  mark behind: he scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor again at
+  once (`0x0051D45B..0x0051D478`), inside the arrival that then ends the new walk
+  (`0x0075BE98..0x0075BF38`). He stays in the transport's cell, and the cell he was sent to stays
+  marked. With Phobos on, VERA skips that run for a refused man (hook `0x51D45B`), and he walks
+  away on his next frame; Fix Original Gameplay Bugs leaves it.
 - Phobos also skips a Teleport's final mark for a unit on its way into a transport (hook
   `0x7196BB`) and, together with it, refuses boarding on a bridge (hooks `0x73769E`, `0x70D842`,
   `0x70D910`). That is a change of design, not a repair, and the leak it guards against has not

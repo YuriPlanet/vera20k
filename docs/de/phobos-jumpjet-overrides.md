@@ -59,9 +59,15 @@ JumpjetDeviation=                   ; Ganzzahl in Lepton, erbt vom Zieltyp
   Felder des Jumpjet-Blocks des Ziels; nicht gesetzte Felder behalten die
   Werte des Zieltyps. Der Hook deckt alle neun Felder ab, auch `NoWobbles`
   und `Deviation` (`src/Ext/Unit/Hooks.Jumpjet.cpp`).
+- Ein Magnetron lässt sein Opfer fallen, sobald sich sein Ziel ändert: durch
+  ein neues Ziel, Stopp oder den Verlust des Ziels.
 - `JumpjetHeight` ist in Lepton angegeben. Ein Wert unterhalb der Zellhöhe
   (208 Lepton) wird beim Verknüpfen der Jumpjet-Flugparameter auf 208
   begrenzt; dieses Override unterliegt derselben Untergrenze.
+- Ein Fahrzeug mit `Crashable=yes`, etwa ein gelandeter Night Hawk oder
+  Belagerungshubschrauber, das zerstört wird, während ein Magnetron es hält,
+  stürzt ab und wird entfernt. Ohne Phobos landet sein Rumpf ohne
+  Trefferpunkte und bleibt auf der Karte stehen.
 - Das Override wirkt nur, wenn der installierte Locomotor tatsächlich Jumpjet
   ist; andere Locomotor-Arten ignorieren die Jumpjet-Tasten.
 - Ein Schwebefahrzeug, das ein Magnetron absetzt, schwebt, wenn es in diesem

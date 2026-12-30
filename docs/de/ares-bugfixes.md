@@ -84,7 +84,7 @@ Status: **portiert**; **Präsentation** (Zeichnungen, Sounds, UI-Text: nicht por
 | `0x6FCA30` | `1005D2B0` | DecloakToFire: Ein Passagier eines getarnten Transportmittels antwortet CLOAKED | portiert: `fire_error` T48 (kein Test) |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) behält CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |
 | `0x700E47` | `1005D1C0` | Eine fallende oder sich nach innen bewegende Einheit kann nicht aufgestellt werden | ported: `deploy::can_deploy_slash_unload` |
-| `0x707A47` | `1005D2E0` | LastTarget wird bei Ablauf gelöscht | n/a: VERA behält kein LastTarget |
+| `0x707A47` | `1005D2E0` | LastTarget wird bei Ablauf gelöscht | portiert: `pointer_expiry` vergisst ein zurückgestelltes Ziel, das verschwindet, bevor es die zurückgestellte Mission wiederherstellt |
 | `0x707B09` | `1005D300` | MindControlledBy wurde nach Ablauf des Controllers gelöscht | n/a: Wache mit baumelndem Zeiger; die Freigabe des Capture-Managers löscht VERAs ID-Link |
 | `0x70CBDA` | `1005D260` | Schäden an der Railgun-Linie benennen das Haus des Feuerwehrmanns | portiert: `railgun` (kein Test: Der Empfänger leitet es bereits vom Live-Schützen ab) |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | No-Init-Konstruktor und Palettenzeiger werden zurückgesetzt | n/a: Sanitärinstallationen speichern/laden |

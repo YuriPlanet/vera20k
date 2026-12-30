@@ -74,6 +74,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Extended aircraft missions](phobos-extended-aircraft-missions.md) (waypoints, water destinations, Guard/AreaGuard/Attack Move, loop patrol, FastScramble and the `ExtendedAircraftMissions.*` keys)
 - [Per-aircraft CurleyShuffle](phobos-aircraft-curley-shuffle.md) (an AircraftType's nullable `CurleyShuffle` overrides the global attack-pass shuffle)
 - [Beacon placement](phobos-beacon-placement.md)
+- A unit that leaves the map alive, such as a ship a Giant Squid grabs or a plane that lands on its carrier, is only out of sight (hook `0x5F530B`): units of its own house, and units whose house has sensors there, keep it as their target
 - [Custom water wakes](phobos-custom-wake.md)
 - Ramp tilt: vehicles lie flatter on the four straight ramps (21 degrees instead of 29), as they already do on the ordinary corner ramps. Their muzzles, and gas, debris and shells bouncing off such a ramp, follow the same angle
 - [Voxel debris limits and VoxelAnim water behaviour](phobos-voxel-debris.md)
@@ -90,6 +91,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead animations](phobos-warhead-animation.md)
 - [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
+- A unit that is already falling or sinking keeps doing so in the frame a direct radiation hit takes its last Health (hook `0x4D7431`)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
@@ -115,6 +117,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Falling damage](phobos-falling-damage.md) (`FallingDownDamage` for bridge falls, with land/water and EMP variants)
 - Blasts around bridges: area damage and the rocking it causes reach units on and under a high bridge alike, within the blast radius. The original only reaches the side the shot exploded on
 - Blasts and low flyers: a unit that is taking off or landing is hurt once by a blast above the ground. The original can hurt it twice, as an aircraft and as a unit in its cell
+- Torpedoes at the shore: a `Level=yes` shot that leaves the water bursts one step later than in the original, slightly further onto the land (hook `0x468C86`)
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md) (`InfantryAutoDeploy` for AI GI-like infantry)
 - [Ammo on a simple deployer's deploy and undeploy](phobos-ammo-add-on-deploy.md)
 - [Per-type drop pods](phobos-drop-pod.md) (`Ammo.AddOnDeploy` changes a VehicleType's ammo when a simple deploy or undeploy completes)
@@ -182,6 +185,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md) (nine nullable `Jumpjet*` keys per warhead, applied by Magnetron-style Jumpjet lifts)
 - A vehicle a Magnetron lifts stops unloading, and is off its cell and its bridge from the moment of the lift until the first frame of its flight (hook `0x710352`). That frame puts it back on the cell, below the bridge if it stood on one, and it leaves the cell as it rises, as without Phobos
+- An infantryman refused at the door of a transport or a `Tunnel=` building walks away from his next frame on (hook `0x51D45B`). In the original he starts at once, which can leave him standing at the door and the cell he was sent to marked as occupied
 - [Parasite grapple and particle overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and `Parasite.CullingTarget`, globally and per warhead)
 - [Temporal damage and Psychedelic stacking](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` and `Psychedelic.StackingMode`, globally and per warhead)
 - [Chrono Legionnaires in a Battle Fortress](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` runs to the edge of a building instead of its centre and ignores height)

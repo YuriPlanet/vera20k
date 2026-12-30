@@ -316,11 +316,14 @@ impl Simulation {
     ///
     /// [`null_start_direction`]: super::scatter_cell::null_start_direction
     ///
+    /// Without `process_now` the locomotor waits for the man's next turn.
+    ///
     /// Answers whether the immediate Process changed bridge state.
     pub(super) fn infantry_scatter_null(
         &mut self,
         id: u64,
         flags: ScatterFlags,
+        process_now: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -391,7 +394,7 @@ impl Simulation {
                 cell,
                 rules,
                 registry,
-                true,
+                process_now,
                 frame_effects,
             );
         }

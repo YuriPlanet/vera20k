@@ -1627,16 +1627,20 @@ fn receive_campaign_control(
                 match_state.live_network.is_some(),
                 match_state.match_diagnostics.is_replay_playback(),
             ) {
-                let from_host = lan_service::campaign_host_source(
-                    match_state.lan_service.as_ref(),
-                    &match_state.session,
-                ) == Some(source);
-                let is_host = match_state.session.host();
-                let playing = match_state.session.network_connected_source_indices();
-                match_state
+                let answer = match_state
                     .match_presentation
                     .effects_mut().narrative_sync_mut()
-                    .receive_signal(is_host, from_host, playing, source, record.signal);
+                    .receive_signal(source, record.signal);
+                if let Some(answer) = answer {
+                    // The player asks again, should this not get through.
+                    let _ = lan_service::send_campaign_control(
+                        match_state.lan_service.as_mut(),
+                        match_state.live_network.as_mut(),
+                        &match_state.session,
+                        &[source],
+                        answer,
+                    );
+                }
             }
         }
         Signal::StageVote(_)

@@ -107,7 +107,7 @@ as Ares in every game); **residual** (gameplay, but its host is unported);
 | `0x6FCA30` | `1005D2B0` | DecloakToFire: a passenger of a cloaked transport answers CLOAKED | ported: `fire_error` T48 (no test) |
 | `0x6FCF53` | `1005D320` | Assign_Target(NULL) keeps CurrentBurstIndex | ported: `concrete_effects::represented_assign_target_admitted` |
 | `0x700E47` | `1005D1C0` | A falling or warping-in unit cannot deploy | ported: `deploy::can_deploy_slash_unload` |
-| `0x707A47` | `1005D2E0` | LastTarget cleared on expiry | n/a: VERA keeps no LastTarget |
+| `0x707A47` | `1005D2E0` | LastTarget cleared on expiry | ported: `pointer_expiry` forgets a suspended target that is going away before it restores the suspended mission |
 | `0x707B09` | `1005D300` | MindControlledBy cleared on the controller's expiry | n/a: dangling-pointer guard; the capture manager's release clears VERA's id link |
 | `0x70CBDA` | `1005D260` | Railgun line damage names the firer's house | ported: `railgun` (no test: the receiver already derives it from the live firer) |
 | `0x7119D5`, `0x716D98`, `0x717823`, `0x717855` | `1005D350`, `1005D390`, `1005D3C0` | No-init constructor and palette pointer resets | n/a: save/load plumbing |
