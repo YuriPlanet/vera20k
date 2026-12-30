@@ -219,7 +219,11 @@ pub(crate) fn facing_update_at_slot(
 ) -> UnitFacingUpdate {
     if facing_update_halted(
         rules.phobos(),
-        entity.is_under_emp(entity_store.unit_death_counter_at(slot)),
+        GameEntity::under_emp(
+            entity_store.emp_at(slot).remaining(),
+            (entity.category().is_unit())
+                .then(|| entity_store.unit_death_counter_at(slot).get()),
+        ),
     ) {
         return UnitFacingUpdate {
             entity_id: entity.stable_id(),
@@ -821,11 +825,7 @@ mod halted_tests {
         use crate::sim::ext_state::{Modifier, ModifierOp, ModuleSource, Stat};
 
         let (mut sim, rules, id) = idle_tank(true);
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .set_emp_remaining_for_test(1_000);
+        sim.substrate.entities.set_emp_remaining_for_test(id, 1_000);
         let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
         for (limit, expected) in [(128, 0x4000), (32, 0x2000), (0, 0)] {
             sim.add_module_modifier(
@@ -870,10 +870,7 @@ mod halted_tests {
                     .deactivated_mut_for_test()
                     .set_for_test(struck);
             } else {
-                entities
-                    .get_mut(id)
-                    .unwrap()
-                    .set_emp_remaining_for_test(if struck { 10_000 } else { 0 });
+                entities.set_emp_remaining_for_test(id, if struck { 10_000 } else { 0 });
             }
         };
         let turret = |sim: &mut crate::sim::world::Simulation| {

@@ -211,6 +211,7 @@ pub(crate) fn retaliation_weapon_index(
         binary_frame as i32,
         rules,
         interner,
+        entities.emp_remaining(source.stable_id()),
     );
     what_weapon_should_i_use(
         rules,

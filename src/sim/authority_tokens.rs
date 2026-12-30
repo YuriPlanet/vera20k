@@ -60,7 +60,7 @@ impl AirMembershipAuthority {
     }
 }
 
-/// Authorizes storing an Anim in a field `GameEntity::held_anims` names, so
+/// Authorizes storing an Anim in a field `GameEntity::held_anims_except_emp` names, so
 /// the anim-holder index notes the holder.
 #[derive(Clone, Copy)]
 pub struct AnimHolderAuthority(());

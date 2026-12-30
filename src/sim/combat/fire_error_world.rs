@@ -441,7 +441,7 @@ impl<'a> FireSubject<'a> {
             let lift = firer.lift();
             let temporal = firer.temporal();
             (
-                firer.emp_remaining(),
+                self.entities.emp_remaining(firer.stable_id()),
                 berserk,
                 firer.is_falling_down(),
                 firer.sinking().is_active(),
@@ -1161,6 +1161,7 @@ impl FireQuery for WorldQuery<'_, '_> {
                     subject.session.binary_frame() as i32,
                     subject.rules,
                     subject.interner,
+                    subject.entities.emp_remaining(entity.stable_id()),
                 )
             })
             .or_else(|| {

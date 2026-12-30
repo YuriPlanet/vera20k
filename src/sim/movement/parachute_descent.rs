@@ -211,7 +211,7 @@ impl crate::sim::world::Simulation {
                     e.type_ref(),
                     e.position.rx(),
                     e.position.ry(),
-                    e.emp_remaining(),
+                    self.substrate.entities.emp_remaining(id),
                     e.infantry.is_some(),
                     e.category().is_unit(),
                     crate::sim::movement::foot_coordinate::current_coordinate(e),

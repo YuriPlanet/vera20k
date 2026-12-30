@@ -318,15 +318,9 @@ fn authored_power_flag_and_needs_engineer_use_distinct_latches_and_survive_save_
     );
     assert!(sim.go_building_offline(tech, &rules, &mut FrameEffects::default()));
     // GoOnline (`0x00452271`) refuses while the EMP counter `+0x504` runs.
-    sim.entities_mut_for_test()
-        .get_mut(tech)
-        .unwrap()
-        .set_emp_remaining_for_test(3);
+    sim.entities_mut_for_test().set_emp_remaining_for_test(tech, 3);
     assert!(!sim.go_building_online(tech, &rules, &mut FrameEffects::default()));
-    sim.entities_mut_for_test()
-        .get_mut(tech)
-        .unwrap()
-        .set_emp_remaining_for_test(0);
+    sim.entities_mut_for_test().set_emp_remaining_for_test(tech, 0);
     assert!(sim.go_building_online(tech, &rules, &mut FrameEffects::default()));
     assert!(
         sim.entities()

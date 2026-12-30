@@ -433,21 +433,29 @@ impl EntityStore {
         entity.infantry_sprite_pose(self.stage_at(slot))
     }
 
-    /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from `GameEntity`
-    /// and `unit_death_counter` from the dense hot column.
+    /// `vt+0x37C IsUnderEMP` for `stable_id`, reading `emp` from the emp
+    /// column and `unit_death_counter` from the dense hot column.
     #[inline]
     pub fn is_under_emp(&self, stable_id: u64) -> bool {
-        self.get_in_hot_slot(stable_id)
-            .is_some_and(|(slot, entity)| entity.is_under_emp(self.unit_death_counter_at(slot)))
+        self.get_in_hot_slot(stable_id).is_some_and(|(slot, entity)| {
+            GameEntity::under_emp(
+                self.emp_at(slot).remaining(),
+                (entity.category().is_unit())
+                    .then(|| self.unit_death_counter_at(slot).get()),
+            )
+        })
     }
 
     /// Firestorm 2.0 `Is_Immobilized` (`vt+0x2A4`) for `stable_id`.
     #[inline]
     pub fn is_immobilized(&self, stable_id: u64, frame: i32) -> bool {
-        self.get_in_hot_slot(stable_id)
-            .is_some_and(|(slot, entity)| {
-                entity.is_immobilized(frame, self.unit_death_counter_at(slot))
-            })
+        self.get_in_hot_slot(stable_id).is_some_and(|(slot, entity)| {
+            GameEntity::under_emp(
+                self.emp_at(slot).remaining(),
+                (entity.category().is_unit())
+                    .then(|| self.unit_death_counter_at(slot).get()),
+            ) || entity.is_webbed(frame)
+        })
     }
 
     #[inline]

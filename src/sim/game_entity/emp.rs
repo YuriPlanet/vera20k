@@ -444,7 +444,7 @@ mod receiver {
             }
             let delta = duration_delta(settings.duration(), kind.modifier());
             let threshold = kind.threshold();
-            let old = victim.attachments().emp().remaining();
+            let old = self.substrate.entities.emp_remaining(target);
             let remaining = capped_duration(old, delta, settings.cap());
             //10062625 first activation may select Type/General fallback;
             //1006256D refresh only supplies the explicit WH pointer. Preserve
@@ -461,13 +461,7 @@ mod receiver {
                 })
                 .map(str::to_owned);
             if remaining != old {
-                self.substrate
-                    .entities
-                    .get_mut(target)
-                    .expect("live EMP target")
-                    .attachments_mut()
-                    .emp_mut()
-                    .run_for(remaining);
+                self.substrate.entities.set_emp_remaining(target, remaining);
             }
             if old > 0 && remaining == 0 {
                 disable_ares_emp(
@@ -617,7 +611,7 @@ mod receiver {
             return false;
         };
         // Signed compare of the wrapped absolute value, as native.
-        if threshold == 0 || threshold.wrapping_abs() >= entity.attachments().emp().remaining() {
+        if threshold == 0 || threshold.wrapping_abs() >= entities.emp_remaining(target) {
             return false;
         }
         threshold > 0
@@ -691,11 +685,10 @@ mod receiver {
                     self.power_states.house_mut(owner).recheck_radar();
                 }
             }
-            if let Some((entity, mission)) = self.substrate.entities.get_mut_with_mission(target) {
-                entity
-                    .attachments_mut()
-                    .emp_mut()
-                    .save_last_mission(mission.current().raw());
+            if let Some(mission) = self.substrate.entities.mission(target) {
+                self.substrate
+                    .entities
+                    .save_emp_last_mission(target, mission.current().raw());
             }
             // After LastMission (TechnoExt+14): a Temporal warper lets go, a Magnetron
             // releases its held object, and a Foot leaves its team
@@ -1104,7 +1097,7 @@ mod receiver {
         };
         if !entity.category().is_structure()
             || !status.is_offline()
-            || entity.emp_remaining() > 0
+            || entities.emp_remaining(target) > 0
             || crate::sim::world::building_operational_state(
                 entities,
                 interner,
@@ -1211,7 +1204,7 @@ mod receiver {
         {
             //100628DF..10062911: "prevent unloading harvesters from being
             // irritated".
-            let saved = MissionId::from_raw(entity.emp_last_mission());
+            let saved = MissionId::from_raw(entities.emp_last_mission(target));
             if saved.known() == Some(MissionType::Guard) {
                 (MissionId::from_known(MissionType::Enter), 1)
             } else {
@@ -1246,14 +1239,18 @@ mod receiver {
             rules: &RuleSet,
             effects: &mut FrameEffects<'_>,
         ) {
-            let Some((entity, hot)) = self.substrate.entities.hot_slot_mut(target) else {
+            let Some((_entity, hot, emp)) = self
+                .substrate
+                .entities
+                .hot_slot_mut_with_emp(target)
+            else {
                 return;
             };
-            if entity.attachments().emp().remaining() == 0 {
+            if emp.remaining() == 0 {
                 return;
             }
-            let remaining = entity.attachments().emp().remaining().wrapping_sub(1);
-            entity.attachments_mut().emp_mut().run_for(remaining);
+            let remaining = emp.remaining().wrapping_sub(1);
+            emp.run_for(remaining);
             let mission = hot.mission();
             let delayed = !hot.status().is_offline() && advisable(mission);
             if remaining == 0 {
@@ -1288,10 +1285,7 @@ mod receiver {
                 // Installed10053E1A..3E: deferred deactivation saves rawAC then
                 // calls only Deactivate. First-hit House/Stuff writes and the
                 // Building Focus save/restore belong to10062B40, not this tail.
-                entity
-                    .attachments_mut()
-                    .emp_mut()
-                    .save_last_mission(mission.current().raw());
+                emp.save_last_mission(mission.current().raw());
                 self.techno_deactivate(target, rules, effects);
             }
         }
@@ -1325,11 +1319,11 @@ mod receiver {
         };
         // UpdateSparkle10062FE0 reads the live counter after tag callbacks.
         // A nested effect can replace the state used by the outer delivery.
-        if entity.attachments().emp().remaining() <= 0 {
+        if substrate.entities.emp_remaining(target) <= 0 {
             retire_ares_emp_sparkle(&mut substrate.entities, &mut substrate.anims, target);
             return;
         }
-        if entity.attachments().emp().sparkle().is_some() {
+        if substrate.entities.emp_sparkle(target).is_some() {
             return;
         }
         let Some(name) = name else {
@@ -1424,32 +1418,28 @@ mod receiver {
         let Some(source) = substrate.entities.get(building) else {
             return;
         };
-        let remaining = source.attachments().emp().remaining();
+        let remaining = substrate.entities.emp_remaining(building);
         let source_default = interner
             .object_type(source.type_ref(), rules)
             .and_then(|object| object.emp_rules())
             .and_then(|kind| kind.sparkles())
             .unwrap_or_else(|| rules.emp_sparkles());
-        let specific = source
-            .attachments()
-            .emp()
-            .sparkle()
+        let specific = substrate
+            .entities
+            .emp_sparkle(building)
             .and_then(|anim| substrate.anims.get(anim))
             .map(|anim| interner.resolve(anim.type_id()).to_owned())
             .filter(|held| {
                 source_default.is_none_or(|default| !default.eq_ignore_ascii_case(held))
             });
-        let Some(target) = substrate.entities.get_mut(unit) else {
-            return;
-        };
-        if remaining != 0 || target.attachments().emp().remaining() != 0 {
-            target.attachments_mut().emp_mut().run_for(remaining);
+        if remaining != 0 || substrate.entities.emp_remaining(unit) != 0 {
+            substrate.entities.set_emp_remaining(unit, remaining);
         }
+        let unit_type_ref = substrate.entities.get(unit).map(|entity| entity.type_ref());
         // getSparkleAnimType: the Type override, else General
         // EMPulseSparkles.
         let name = specific.or_else(|| {
-            interner
-                .object_type(target.type_ref(), rules)
+            unit_type_ref.and_then(|type_ref| interner.object_type(type_ref, rules))
                 .and_then(|object| object.emp_rules())
                 .and_then(|kind| kind.sparkles())
                 .unwrap_or_else(|| rules.emp_sparkles())
@@ -1481,11 +1471,7 @@ mod receiver {
     }
 
     fn retire_ares_emp_sparkle(entities: &mut EntityStore, anims: &mut AnimStore, target: u64) {
-        let anim = entities
-            .get_mut_if(target, |entity| {
-                entity.attachments().emp().sparkle().is_some()
-            })
-            .and_then(|entity| entity.attachments_mut().emp_mut().take_sparkle());
+        let anim = entities.retire_emp_sparkle(target);
         if let Some(anim) = anim.and_then(|id| anims.get_mut(id)) {
             anim.end_loops();
         }
@@ -1821,10 +1807,6 @@ mod receiver {
                         .entities
                         .hot_slot_mut_for_test(target)
                         .unwrap();
-                    victim
-                        .attachments_mut()
-                        .emp_mut()
-                        .save_last_mission(int(&before["saved_mission"]));
                     victim.set_archive_target(focus);
                     hot.mission_mut().apply_test_fixture(MissionTestFixture {
                         current: MissionId::from_raw(int(&before["current_mission"])),
@@ -1840,6 +1822,9 @@ mod receiver {
                         ),
                     });
                 }
+                sim.substrate
+                    .entities
+                    .save_emp_last_mission(target, int(&before["saved_mission"]));
                 // Match the native producer's supplied settled House prior; later
                 //ack_dirty is diagnostic input, not a simulated House scan.
                 let mut output = 1000;
@@ -1926,14 +1911,14 @@ mod receiver {
                     let victim_status = victim_hot.status();
                     let victim_mission = victim_hot.mission();
                     let label = format!("{} step{index}", row["name"]);
-                    assert_eq!(victim.emp_remaining(), int(&expected["counter"]), "{label}");
+                    assert_eq!(sim.substrate.entities.emp_remaining(target), int(&expected["counter"]), "{label}");
                     assert_eq!(
                         victim_status.is_offline(),
                         expected["deactivated"].as_bool().unwrap(),
                         "{label}"
                     );
                     assert_eq!(
-                        victim.attachments().emp().last_mission(),
+                        sim.substrate.entities.emp_last_mission(target),
                         int(&expected["saved_mission"]),
                         "{label}"
                     );
@@ -2147,15 +2132,11 @@ mod receiver {
                 // The native corpus substitutes Reactivate. Start this comparison
                 // at its declared post-Reactivate boundary: only the final Ares
                 // mission decision and actual QueueMission5B35E0 are compared.
-                let (victim, mut victim_hot) = sim
+                let (_victim, mut victim_hot) = sim
                     .substrate
                     .entities
                     .hot_slot_mut_for_test(target)
                     .unwrap();
-                victim
-                    .attachments_mut()
-                    .emp_mut()
-                    .run_for(int(&expected["counter"]));
                 victim_hot
                     .status_mut()
                     .deactivated_mut_for_test()
@@ -2175,6 +2156,9 @@ mod receiver {
                             int(&before["mission_timer"][2]),
                         ),
                     });
+                sim.substrate
+                    .entities
+                    .set_emp_remaining_for_test(target, int(&expected["counter"]));
                 let rng =
                     crate::sim::world::rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
                 recover_ares_emp_foot_mission(
@@ -2263,22 +2247,13 @@ mod receiver {
                 ),
                 EmpDelivery::Applied
             );
-            let sparkle = sim
-                .substrate
-                .entities
-                .get(target)
-                .unwrap()
-                .emp_sparkle()
-                .unwrap();
+            let sparkle = sim.substrate.entities.emp_sparkle(target).unwrap();
             assert!(sim.substrate.entities.is_offline(target));
             assert!(sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default()));
-            assert_eq!(
-                sim.substrate.entities.get(target).unwrap().emp_remaining(),
-                1
-            );
+            assert_eq!(sim.substrate.entities.emp_remaining(target), 1);
             assert!(sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default()));
             let (victim, victim_hot) = sim.substrate.entities.get_with_hot(target).unwrap();
-            assert_eq!(victim.emp_remaining(), 0);
+            assert_eq!(sim.substrate.entities.emp_remaining(target), 0);
             assert!(!victim_hot.status().is_offline());
             assert_eq!(
                 victim_hot.mission().current().raw(),
@@ -2286,7 +2261,7 @@ mod receiver {
                 "queue(false) must not Commence"
             );
             assert_eq!(victim_hot.mission().queued().raw(), 11);
-            assert!(victim.emp_sparkle().is_none());
+            assert!(sim.substrate.entities.emp_sparkle(target).is_none());
             assert_eq!(
                 sim.substrate
                     .anims
@@ -2393,7 +2368,7 @@ mod receiver {
                 .get_with_status(target)
                 .expect("pending Unload must not convert during EMP");
             assert!(mcv_status.is_object_alive());
-            assert_eq!(mcv.emp_remaining(), 2);
+            assert_eq!(sim.substrate.entities.emp_remaining(target), 2);
             assert!(
                 !sim.substrate
                     .entities
@@ -2412,21 +2387,21 @@ mod receiver {
                     .spawn_object_at_height("TANK", "Americans", 10, 10, 0, 0, &rules)
                     .unwrap();
                 {
-                    let (victim, victim_status) = sim
+                    let (_, victim_status) = sim
                         .substrate
                         .entities
                         .get_mut_with_status_for_test(target)
                         .unwrap();
-                    victim
-                        .attachments_mut()
-                        .emp_mut()
-                        .run_for(int(&row["fixture"]["old"]));
-                    victim.attachments_mut().emp_mut().save_last_mission(0); // Explicit prior in native fixture, not constructor.
+                    // emp fixture writes happen after the hand-out block below.
                     victim_status
                         .deactivated_mut_for_test()
                         .set_for_test(row["fixture"]["deactivated"].as_bool().unwrap_or(false));
                     sim.substrate.entities.set_selected_for_test(target, true);
                 }
+                sim.substrate
+                    .entities
+                    .set_emp_remaining_for_test(target, int(&row["fixture"]["old"]));
+                sim.substrate.entities.save_emp_last_mission(target, 0); // Explicit prior in native fixture, not constructor.
                 let rng = sim.scenario_rng.logical_state();
                 for (index, mission) in row["missions"].as_array().unwrap().iter().enumerate() {
                     sim.substrate
@@ -2442,13 +2417,13 @@ mod receiver {
                         sim.substrate.entities.get_with_status(target).unwrap();
                     let expected = &row["result"][index];
                     assert_eq!(
-                        actual.emp_remaining(),
+                        sim.substrate.entities.emp_remaining(target),
                         int(&expected["counter"]),
                         "{} visit{index}",
                         row["name"]
                     );
                     assert_eq!(
-                        actual.attachments().emp().last_mission(),
+                        sim.substrate.entities.emp_last_mission(target),
                         int(&expected["saved_mission"]),
                         "{} visit{index}",
                         row["name"]
@@ -2516,7 +2491,7 @@ mod receiver {
             let assert_state = |sim: &Simulation, phase: usize| {
                 let (victim, victim_status) =
                     sim.substrate.entities.get_with_status(target).unwrap();
-                assert_eq!(victim.emp_remaining(), int(&expected[phase]["counter"]));
+                assert_eq!(sim.substrate.entities.emp_remaining(target), int(&expected[phase]["counter"]));
                 assert_eq!(
                     victim_status.is_offline(),
                     expected[phase]["deactivated"].as_bool().unwrap()
@@ -2526,11 +2501,11 @@ mod receiver {
                     expected[phase]["selected"].as_bool().unwrap()
                 );
                 assert_eq!(
-                    victim.attachments().emp().last_mission(),
+                    sim.substrate.entities.emp_last_mission(target),
                     int(&expected[phase]["saved_mission"])
                 );
                 assert_eq!(
-                    victim.emp_sparkle().is_some(),
+                    sim.substrate.entities.emp_sparkle(target).is_some(),
                     expected[phase]["sparkle_present"].as_bool().unwrap()
                 );
             };
@@ -2544,13 +2519,7 @@ mod receiver {
                 target,
                 &rules
             ));
-            let held = sim
-                .substrate
-                .entities
-                .get(target)
-                .unwrap()
-                .emp_sparkle()
-                .unwrap();
+            let held = sim.substrate.entities.emp_sparkle(target).unwrap();
             assert_eq!(
                 sim.substrate
                     .anims
@@ -2574,10 +2543,12 @@ mod receiver {
                     held + 1
                 };
                 probe.notify_anim_pointer_expired(expired);
-                let victim = probe.substrate.entities.get(target).unwrap();
-                assert_eq!(victim.emp_remaining(), int(&row["result"]["counter"]));
                 assert_eq!(
-                    victim.emp_sparkle().is_some(),
+                    probe.substrate.entities.emp_remaining(target),
+                    int(&row["result"]["counter"])
+                );
+                assert_eq!(
+                    probe.substrate.entities.emp_sparkle(target).is_some(),
                     row["result"]["sparkle_present"].as_bool().unwrap()
                 );
                 assert_eq!(
@@ -2622,14 +2593,12 @@ mod receiver {
                 .entities
                 .hold_emp_sparkle(target, held)
                 .unwrap();
-            let victim = sim.substrate.entities.get_mut(target).unwrap();
-            victim.emp_anim_pointer_expired(held + 1);
-            assert_eq!(victim.emp_sparkle(), Some(held));
+            sim.substrate
+                .entities
+                .emp_anim_pointer_expired(target, held + 1);
+            assert_eq!(sim.substrate.entities.emp_sparkle(target), Some(held));
             sim.notify_anim_pointer_expired(held);
-            assert_eq!(
-                sim.substrate.entities.get(target).unwrap().emp_sparkle(),
-                None
-            );
+            assert_eq!(sim.substrate.entities.emp_sparkle(target), None);
         }
 
         /// Fly/Jumpjet fixtures for the airborne delivery: a Fly Aircraft and
@@ -2745,7 +2714,7 @@ mod receiver {
                 if !jumpjet_dies {
                     let (victim, victim_status) =
                         sim.substrate.entities.get_with_status(jumpjet).unwrap();
-                    assert_eq!(victim.emp_remaining(), 2);
+                    assert_eq!(sim.substrate.entities.emp_remaining(jumpjet), 2);
                     assert!(victim_status.is_offline());
                 }
             }
@@ -2822,10 +2791,7 @@ mod receiver {
             sim.tick_ares_emp(spawner, &rules, &mut FrameEffects::empty());
             assert_eq!(timer(&sim), (-1, 20));
             sim.tick_ares_emp(spawner, &rules, &mut FrameEffects::empty());
-            assert_eq!(
-                sim.substrate.entities.get(spawner).unwrap().emp_remaining(),
-                0
-            );
+            assert_eq!(sim.substrate.entities.emp_remaining(spawner), 0);
             assert_eq!(timer(&sim), (105, 20));
         }
     }

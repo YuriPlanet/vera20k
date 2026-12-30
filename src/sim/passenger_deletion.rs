@@ -97,7 +97,7 @@ pub(crate) fn eat_passengers(
     // and EMP unless UnderEMP says otherwise. A running clock's start moves
     // forward one frame per visit.
     let paused = status.in_limbo()
-        || (!settings.under_emp && (status.is_offline() || entity.emp_remaining() > 0));
+        || (!settings.under_emp && (status.is_offline() || entities.emp_remaining(id) > 0));
     if paused {
         if let Some(entity) = entities.get_mut(id) {
             let timer = entity.passenger_deletion_timer();

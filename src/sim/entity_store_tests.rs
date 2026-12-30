@@ -399,6 +399,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed emp.
+                    &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
                 ),
@@ -692,11 +694,11 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     }
     {
         let (entity, flashing) = store.get_mut_with_flashing(1).unwrap();
-        entity.set_emp_remaining_for_test(42);
         entity.begin_bomb_fall();
         entity.retain_behind_anim(777);
         flashing.start(5);
     }
+    store.set_emp_remaining_for_test(1, 42);
     {
         let (_, scan) = store.get_mut_with_passive_scan(3).unwrap();
         scan.arm_timer(30, 15);
@@ -708,7 +710,7 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     assert_eq!(store.ion_blast_lift_pixels(3), -6);
     assert_eq!(store.flashing(3).unwrap().frames(), 11);
     assert_eq!(store.flashing(1).unwrap().frames(), 5);
-    assert_eq!(store.get(1).unwrap().emp_remaining(), 42);
+    assert_eq!(store.emp_remaining(1), 42);
     assert!(store.get(1).unwrap().was_dropped_as_bomb());
     assert_eq!(store.get(1).unwrap().behind_anim(), Some(777));
     assert_eq!(store.get(1).unwrap().position.rx(), 19);
@@ -729,10 +731,10 @@ fn hot_soa_columns_track_insert_compact_and_wire_roundtrip() {
     let loaded: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
     assert_eq!(loaded.hot_of(1), Some(expected_1));
     assert_eq!(loaded.hot_of(3), Some(expected_3));
-    assert_eq!(loaded.get(1).unwrap().emp_remaining(), 42);
+    assert_eq!(loaded.emp_remaining(1), 42);
     assert!(loaded.get(1).unwrap().was_dropped_as_bomb());
     assert_eq!(loaded.get(1).unwrap().behind_anim(), Some(777));
-    assert_eq!(loaded.get(3).unwrap().emp_remaining(), 0);
+    assert_eq!(loaded.emp_remaining(3), 0);
     assert_eq!(loaded.get(3).unwrap().air_spatial_enter_order(), 3);
 }
 
@@ -3100,6 +3102,80 @@ fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
     assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
     assert!(!store.idle_decay_gattling(42, &table, false));
     assert!(!store.contains(42));
+}
+
+#[test]
+fn emp_column_reads_write_and_survive_remove_and_compact() {
+    let mut store = store_of([1, 2, 3]);
+    assert_eq!(store.emp_remaining(1), 0);
+    assert_eq!(store.emp_last_mission(1), -1);
+    assert_eq!(store.emp_sparkle(1), None);
+    assert!(!store.emp_is_stored(1));
+    assert_eq!(store.emp_remaining(42), 0, "absent ids read the default");
+
+    store.set_emp_remaining_for_test(1, 7);
+    store.set_emp_remaining_for_test(3, 2);
+    store.save_emp_last_mission(1, 11);
+    assert_eq!(store.emp_remaining(1), 7);
+    assert_eq!(store.emp_last_mission(1), 11);
+    assert!(store.emp_is_stored(1));
+    assert!(!store.emp_is_stored(2));
+
+    let slot = store.slot_of(1).unwrap();
+    assert_eq!(store.emp_at(slot).remaining(), 7);
+
+    // Middle-row remove + compact keeps the survivors' rows aligned.
+    store.remove(2);
+    store.compact();
+    assert_eq!(store.emp_remaining(1), 7);
+    assert_eq!(store.emp_last_mission(1), 11);
+    assert_eq!(store.emp_remaining(3), 2);
+    assert_eq!(store.emp_remaining(2), 0);
+}
+
+#[test]
+fn emp_writers_wake_only_as_their_handouts_did() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Peek-gated: same value wakes nothing.
+    store.set_emp_remaining(1, 0);
+    assert_eq!(store.hand_outs(), hand_outs);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    // Peek-gated: different value wakes exactly once.
+    store.set_emp_remaining(1, 3);
+    assert_eq!(store.sleeps_until(1), None);
+    // Ungated save_last_mission wakes even when the value is unchanged.
+    store.sleep_until(2, 50, 0);
+    store.save_emp_last_mission(2, -1);
+    assert_eq!(store.sleeps_until(2), None);
+    // Peek-gated retire: no sparkle wakes nothing.
+    store.sleep_until(1, 50, 0);
+    assert_eq!(store.retire_emp_sparkle(1), None);
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+    // Ungated pointer expiry wakes even when the sparkle does not match.
+    store.emp_anim_pointer_expired(1, 99);
+    assert_eq!(store.sleeps_until(1), None);
+    // Reads wake nothing.
+    store.sleep_until(1, 50, 0);
+    let _ = (store.emp_remaining(1), store.emp(1), store.emp_is_stored(1));
+    assert_eq!(store.sleeps_until(1), Some((50, 0)));
+}
+
+#[test]
+fn emp_wire_round_trip_keeps_stored_but_default_gate() {
+    let mut store = store_of([1, 2]);
+    store.set_emp_remaining_for_test(1, 42);
+    store.set_emp_remaining_for_test(2, 0);
+    let bytes = save(&store);
+    let loaded: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(loaded.emp_remaining(1), 42);
+    assert!(loaded.emp_is_stored(1));
+    assert_eq!(loaded.emp_remaining(2), 0);
+    assert!(!loaded.emp_is_stored(2), "a loaded default stores nothing");
+    // An emp-only load leaves the cold record without attachments.
+    assert!(!loaded.get(1).unwrap().has_attachments());
 }
 
 /// Phobos `0x412B40` reads each bucket of the square once, clamped to the

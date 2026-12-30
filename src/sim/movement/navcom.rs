@@ -55,6 +55,7 @@ pub(crate) fn set_walk_destination_coord(
     entity: &mut GameEntity,
     status: HotStatus,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    emp_remaining: i32,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
@@ -66,7 +67,7 @@ pub(crate) fn set_walk_destination_coord(
     };
     // Both Move_To slots (Walk 75ACBD, Mech 5B008A) check EMP and the
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
-    if entity.is_under_emp(unit_death_counter)
+    if GameEntity::under_emp(emp_remaining, Some(unit_death_counter.get()))
         || super::locomotor_owner::owner_is_warping(entity, status)
         || (kind == LocomotorKind::Mech && entity.parasite().is_paralyzed(binary_frame))
     {
@@ -407,6 +408,7 @@ pub(crate) fn set_destination_internal_cell(
         entity,
         HotStatus::default(),
         crate::sim::animation::UnitDeathCounter::default(),
+        0,
         NavTargetRef::cell(target.0, target.1),
         coord,
         resolved_terrain,
@@ -422,6 +424,7 @@ pub(crate) fn set_destination_internal_coord(
     entity: &mut GameEntity,
     status: HotStatus,
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
+    emp_remaining: i32,
     target: NavTargetRef,
     coord: DriveCoord,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -470,6 +473,7 @@ pub(crate) fn set_destination_internal_coord(
                 entity,
                 status,
                 unit_death_counter,
+                emp_remaining,
                 coord,
                 resolved_terrain,
                 binary_frame,
@@ -601,6 +605,7 @@ pub(super) fn ground_foot_move_to(
     coord: DriveCoord,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(id).unwrap_or_default();
+    let emp_remaining = entities.emp_remaining(id);
     let Some((actor, status)) = entities.get_mut_with_status(id) else {
         return false;
     };
@@ -608,6 +613,7 @@ pub(super) fn ground_foot_move_to(
         actor,
         *status,
         unit_death_counter,
+        emp_remaining,
         requested,
         coord,
         map.resolved_terrain.as_ref(),

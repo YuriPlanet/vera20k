@@ -411,12 +411,7 @@ pub(crate) fn tunnel_move_to(
         return;
     };
     if tunnel_runtime(&substrate.entities, id).is_none()
-        || actor.is_under_emp(
-            substrate
-                .entities
-                .unit_death_counter(id)
-                .unwrap_or_default(),
-        )
+        || substrate.entities.is_under_emp(id)
         || actor.parasite().is_paralyzed(frame)
         || status.is_warped_out()
         || actor.is_warping_in()

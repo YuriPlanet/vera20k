@@ -348,9 +348,7 @@ fn run_drop_case(
     if let Some(remaining) = emp_remaining {
         sim.substrate
             .entities
-            .get_mut(carrier)
-            .unwrap()
-            .set_emp_remaining_for_test(remaining);
+            .set_emp_remaining_for_test(carrier, remaining);
     }
     let owner = sim.substrate.entities.get(carrier).unwrap().owner();
     let landing_xy =

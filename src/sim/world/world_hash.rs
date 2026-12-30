@@ -544,6 +544,7 @@ impl Simulation {
                 slot.berserk(),
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
+                slot.emp_sparse(),
                 slot.kratos_aircraft_attitude(),
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
@@ -1598,6 +1599,7 @@ fn entity_digest(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    emp: &crate::util::sparse::Sparse<crate::sim::game_entity::emp_state::EmpState>,
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
@@ -1617,6 +1619,7 @@ fn entity_digest(
         berserk,
         low_bridge_tube_state,
         gattling,
+        emp,
         kratos_aircraft_attitude,
         slave_managers,
         spawn_managers,

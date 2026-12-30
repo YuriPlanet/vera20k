@@ -908,7 +908,7 @@ impl Simulation {
         }
         // `OnlineCheck`: Deactivated, EMP, and a building's power-online latch.
         let owner_active = !status.is_offline()
-            && entity.emp_remaining() <= 0
+            && self.substrate.entities.emp_remaining(id) <= 0
             && (!entity.category().is_structure()
                 || entity.building_online());
         let owner_house = entity.owner();
@@ -1393,7 +1393,7 @@ pub(crate) fn update_phobos_attach_effects_temporal(
         return;
     }
     let owner_active = !status.is_offline()
-        && entity.emp_remaining() <= 0
+        && owners.substrate.entities.emp_remaining(id) <= 0
         && (!entity.category().is_structure()
             || entity.building_online());
     let effects = rules.attach_effect_types().types();

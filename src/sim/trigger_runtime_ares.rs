@@ -79,7 +79,10 @@ pub(super) fn ares_has_occurred(
             raised
                 && actor().is_some_and(|actor| {
                     (!matches!(kind, 63 | 65) || source_house_is_value())
-                        && (actor.emp_remaining() > 0) == matches!(kind, 62 | 63)
+                        && (input
+                            .actor
+                            .map_or(false, |id| entities.emp_remaining(id) > 0))
+                            == matches!(kind, 62 | 63)
                 })
         }
         // In a spotlight: 0x101 whatever was raised.

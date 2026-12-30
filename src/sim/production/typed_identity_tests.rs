@@ -946,9 +946,7 @@ fn cloning_powered_false_still_enforces_non_power_operational_gates() {
             }
         }),
         ("EMP", |sim, vat| {
-            if let Some(entity) = sim.substrate.entities.get_mut(vat) {
-                entity.set_emp_remaining_for_test(500);
-            }
+            sim.substrate.entities.set_emp_remaining_for_test(vat, 500);
         }),
         ("Offline", |sim, vat| {
             if let Some(entity) = sim.substrate.entities.get_mut(vat) {

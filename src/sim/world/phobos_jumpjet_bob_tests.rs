@@ -69,11 +69,7 @@ fn bob_range(phobos: bool, power: Power) -> i32 {
             .deactivated_mut_for_test()
             .latch(power == Power::Offline);
         if power == Power::Emp {
-            sim.substrate
-                .entities
-                .get_mut(id)
-                .unwrap()
-                .set_emp_remaining_for_test(50);
+            sim.substrate.entities.set_emp_remaining_for_test(id, 50);
         }
     }
     assert!(heights.len() > 200, "it hovers");

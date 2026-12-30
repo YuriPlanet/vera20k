@@ -28,6 +28,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.emp.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
     }
 
@@ -44,6 +45,7 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     ) -> (usize, bool) {
@@ -54,9 +56,11 @@ impl Columns {
             && let Some(old) = &self.entities[i]
         {
             changed_owner = old.owner() != entity.owner();
-            self.indexes.remove(id, old);
+            // Read the old row's sparkle before the write below replaces it.
+            let old_emp_sparkle = self.emp[i].sparkle();
+            self.indexes.remove(id, old, old_emp_sparkle);
         }
-        self.indexes.add(id, &entity);
+        self.indexes.add(id, &entity, emp.sparkle());
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
@@ -67,6 +71,7 @@ impl Columns {
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
+        edit.write(&mut self.emp, emp);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
@@ -95,8 +100,8 @@ impl EntityStore {
         let stored = self.len();
         self.touched.note(id, stored);
         self.looks.note(id, stored);
-        // No construction installs gattling; a fresh actor reads
-        // the sparse default.
+        // No construction installs gattling or emp; a fresh actor reads
+        // the sparse default for both.
         let (index, changed_owner) = self.cols.put(
             id,
             entity,
@@ -106,6 +111,7 @@ impl EntityStore {
             None,
             BerserkState::CALM,
             None,
+            Sparse::EMPTY,
             Sparse::EMPTY,
             None,
         );
@@ -126,7 +132,10 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
-        cols.indexes.remove(stable_id, &removed);
+        // Read the sparkle before the reset below, so the index drops
+        // exactly the holder the row still names.
+        let emp_sparkle = cols.emp[slot].sparkle();
+        cols.indexes.remove(stable_id, &removed, emp_sparkle);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
         // A Sparse is not Copy: drop the taken row before any compaction
@@ -147,6 +156,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // Reset emp before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored value.
+        let _ = std::mem::replace(&mut cols.emp[slot], Sparse::EMPTY);
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
@@ -180,6 +192,7 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            cols.emp[dest] = std::mem::take(&mut cols.emp[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
         });
@@ -196,6 +209,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.emp.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
     }
 }
@@ -222,6 +236,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.emp_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                 ),
             )?;
@@ -245,6 +260,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                emp,
                 kratos_aircraft_attitude,
             ) = wire.into_parts();
             store.cols.put(
@@ -257,6 +273,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                emp,
                 kratos_aircraft_attitude,
             );
         }

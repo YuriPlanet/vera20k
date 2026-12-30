@@ -120,7 +120,7 @@ fn append_construction_options(
     // Ares 3.0 BuildingClass_UpdateConstructionOptions_ExcludeDisabled
     // (10053D80, hook 0x4456E5) adds IsUnderEMP (vt+0x37C, Building's is
     // Techno 0x0070EFD0: +0x504 > 0) to the limbo test.
-    let disabled = rules.ares_form() && building.emp_remaining() > 0;
+    let disabled = rules.ares_form() && entities.emp_remaining(building_id) > 0;
     if session.current_house() != Some(building.owner())
         || status.in_limbo()
         || disabled

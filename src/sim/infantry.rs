@@ -598,6 +598,7 @@ fn select_idle_action(
     rng: &mut crate::sim::rng::SimRng,
     frame: u32,
     ares: bool,
+    emp_remaining: i32,
 ) -> Result<IdleTurn, String> {
     use crate::sim::movement::infantry_action::{DO_IDLE1, DO_IDLE2};
     if !idle_action_ready(entity, frame)? {
@@ -621,7 +622,7 @@ fn select_idle_action(
     // in place of the ID, and under EMP takes no bias and leaves the roll
     // register (EDI) holding the frame it loaded at 0x0051CE10.
     let biased_type = if ares {
-        if entity.emp_remaining() > 0 {
+        if emp_remaining > 0 {
             roll = frame;
             false
         } else {
@@ -674,6 +675,7 @@ impl crate::sim::world::Simulation {
             .object_type(actor.type_ref(), rules)
             .ok_or("Infantry idle action requires its native type")?;
         let controlled_by_human = owner_is_human(&self.session, &self.houses, actor.owner());
+        let emp_remaining = self.substrate.entities.emp_remaining(id);
         let (actor, body_facing) = self
             .substrate
             .entities
@@ -688,6 +690,7 @@ impl crate::sim::world::Simulation {
             &mut self.scenario_rng,
             self.session.binary_frame(),
             rules.ares_form(),
+            emp_remaining,
         )?;
         match turn {
             IdleTurn::Refused => return Ok(false),

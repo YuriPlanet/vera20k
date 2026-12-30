@@ -241,10 +241,7 @@ fn limbo_emp_and_an_empty_selection_handle_the_clock() {
     );
     let mut sim = scene(&under_emp, &[(2, "Americans")]);
     eat(&mut sim, &under_emp, 0);
-    sim.entities_mut_for_test()
-        .get_mut(1)
-        .unwrap()
-        .set_emp_remaining_for_test(30);
+    sim.entities_mut_for_test().set_emp_remaining_for_test(1, 30);
     eat(&mut sim, &under_emp, 1);
     assert_eq!(timer(&sim).start_frame(), 0, "UnderEMP keeps the clock");
 

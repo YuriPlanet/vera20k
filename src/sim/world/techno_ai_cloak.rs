@@ -156,10 +156,7 @@ fn stock_cloak_tick_facts(
     // Firestorm 2.0 `Cloaking_AI` 0x0062EFA0 (`0x0062EFC7`) and vt+0x240
     // `0x0062F4A0` (`0x0062F523`) ask Is_Immobilized here, which also holds
     // a webbed infantryman (`0x004D5B10`).
-    let emp_active = entity.is_immobilized(
-        session.binary_frame() as i32,
-        entities.unit_death_counter_at(slot),
-    );
+    let emp_active = entities.is_immobilized(id, session.binary_frame() as i32);
     let paralyzed = entity.parasite().is_paralyzed(session.binary_frame());
     // Ares ShouldNotCloak10043A40 applies the same blockers to rank cloak
     // and raw ability, and rejects parachutes and deactivated self-cloakers.

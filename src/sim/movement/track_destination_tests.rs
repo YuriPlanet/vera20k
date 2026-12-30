@@ -1348,6 +1348,7 @@ fn paralyzed_track_move_to_retains_destination_but_foot_publishes_navcom() {
             &mut e,
             hot.status(),
             crate::sim::animation::UnitDeathCounter::default(),
+            0,
             target,
             requested,
             Some(&terrain),

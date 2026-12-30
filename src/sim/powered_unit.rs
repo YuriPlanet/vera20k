@@ -762,12 +762,7 @@ pub(crate) fn techno_reactivate(
     if rules.ares_form() {
         // vt+0x37C: Techno70EFD0 tests signed +504 > 0, Unit746C90 also
         // a running DeathFrames= counter.
-        if entity.is_under_emp(
-            substrate
-                .entities
-                .unit_death_counter(id)
-                .unwrap_or_default(),
-        ) {
+        if substrate.entities.is_under_emp(id) {
             return;
         }
         //100454F0: a PoweredUnit= center or the PoweredBy source.

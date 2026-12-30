@@ -101,6 +101,7 @@ pub(super) fn hash_entity(
     berserk: vera20k_sim_world::sim::combat::BerserkState,
     low_bridge_tube_state: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     gattling: &vera20k_sim_world::sim::combat::gattling_state::GattlingState,
+    emp: &crate::util::sparse::Sparse<crate::sim::game_entity::emp_state::EmpState>,
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
@@ -465,7 +466,10 @@ pub(super) fn hash_entity(
     if status.is_offline() {
         b"techno-deactivated-v1".hash(hasher);
     }
-    entity.hash_emp_state(hasher);
+    if emp.is_stored() && **emp != crate::sim::game_entity::emp_state::DEFAULT_EMP_STATE {
+        b"techno-emp-v1".hash(hasher);
+        emp.hash(hasher);
+    }
     if let Some(source) = entity.seldom.ares.powered_by {
         b"ares-powered-by-v1".hash(hasher);
         source.hash(hasher);

@@ -2664,10 +2664,7 @@ fn techno_controllable_for(
         || status.is_offline()
         // Firestorm 2.0 `Can_Player_Move` 0x00631E40 asks Is_Immobilized,
         // which also holds a webbed infantryman (`0x004D5B10`).
-        || actor.is_immobilized(
-            session.binary_frame() as i32,
-            entities.unit_death_counter_at(slot),
-        )
+        || entities.is_immobilized(id, session.binary_frame() as i32)
     {
         return false;
     }
@@ -2781,7 +2778,7 @@ fn techno_active_for(
     // Firestorm 2.0 `Can_Player_Fire` 0x00632160 asks Is_Immobilized,
     // which also refuses a webbed infantryman (`0x004D5B10`).
     !entities.status_at(slot).is_offline()
-        && !actor.is_immobilized(binary_frame as i32, entities.unit_death_counter_at(slot))
+        && !entities.is_immobilized(id, binary_frame as i32)
         && player_actor(actor.owner())
         && interner
             .object_type(actor.type_ref(), rules)

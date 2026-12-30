@@ -43,6 +43,7 @@ mod components;
 mod damage_fires;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
+mod emp;
 mod gattling;
 mod ground_motion;
 mod hot_status;
@@ -188,6 +189,10 @@ struct Columns {
     /// reads as the default; `insert` stores `Sparse::EMPTY` and a load
     /// transfers the wire's value by move.
     gattling: Vec<Sparse<GattlingState>>,
+    /// EMP counter, held sparkle and saved mission, slot-aligned with
+    /// `slots.ids()`. An absent row reads as the default; `insert` stores
+    /// `Sparse::EMPTY` and a load transfers the wire's value by move.
+    emp: Vec<Sparse<crate::sim::game_entity::emp_state::EmpState>>,
     /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
     /// `None` until a producer's first write materialises a `Box`;
     /// `Some` (even level pitch and target) is a real saved state,

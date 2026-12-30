@@ -175,7 +175,7 @@ pub(crate) fn set_building_online(
     };
     if !entity.category().is_structure()
         || entity.building_online()
-        || entity.emp_remaining() != 0
+        || substrate.entities.emp_remaining(id) != 0
     {
         return false;
     }

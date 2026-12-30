@@ -1563,8 +1563,8 @@ fn deploy_order_refuses_emp_disabled_unit_until_emp_clears() {
     let mut mcv = GameEntity::test_default(10, "AMCV", "Americans", 10, 10);
     mcv.set_owner_for_test(owner);
     mcv.set_type_ref_for_test(sim.interner.intern("AMCV"));
-    mcv.set_emp_remaining_for_test(15);
     sim.substrate.entities.insert(mcv);
+    sim.substrate.entities.set_emp_remaining_for_test(10, 15);
     let _ = sim.reveal_entity_with_rules(10, &rules);
 
     let mut effects = crate::sim::world::FrameEffects::default();
@@ -1573,11 +1573,7 @@ fn deploy_order_refuses_emp_disabled_unit_until_emp_clears() {
         "deploy order must be refused while the actor is disabled by EMP"
     );
 
-    sim.substrate
-        .entities
-        .get_mut(10)
-        .unwrap()
-        .set_emp_remaining_for_test(0);
+    sim.substrate.entities.set_emp_remaining_for_test(10, 0);
     assert!(
         crate::sim::deploy::issue_order(&mut sim, 10, &rules, &mut effects),
         "deploy order succeeds once EMP lock expires"
