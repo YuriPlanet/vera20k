@@ -1543,8 +1543,9 @@ pub(crate) fn think_keeping(
     // Keep a live bombardment through the fleet and salvo planners.
     // Recovery and immediate evasive orders have already had first choice.
     if tuning.next_gen && !tuning.turtle {
-        state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some()
-            && sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target));
+        state.torpedo_watch.retain(|&id,(target,_,_)| view.unit(id).is_some_and(|ship|
+            sim.entities().attack_target_of(id).and_then(|t|t.object_id()) == Some(*target)
+                || state.orders.get(&id).is_some_and(|o| strikes::changing_lane(o, ship, view.frame))));
         for ship in &naval {
             if strikes::reposition(sim, rules, view, profiles, state, orders, ship)
                 || counterbattery::firing(sim, rules, view, profiles, ship) {

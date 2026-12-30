@@ -75,6 +75,12 @@ pub(super) fn engage(
                 .or_insert((e.id, e.hp, view.frame));
             strikes::stalled_shot(history, e.id, e.hp, view.frame, w.rof)
         });
+        // An incidental shore shot must not restart a failed attack
+        // one tick after the fleet resumes assembly. Finish a live
+        // salvo and take nearby naval contacts even while forming.
+        let forming = state.naval_waves.iter().any(|wave| {
+            wave.stations.get(&ship.id).is_some_and(|&at| distance_sq(ship.cell, at) > 3 * 3)
+        });
         let best = view
             .contacts()
             .filter_map(|e| {
@@ -90,6 +96,7 @@ pub(super) fn engage(
                 let naval = e.kind == Kind::Naval;
                 if !naval
                     && (!ready
+                        || (forming && (ship.mission == Some(MissionType::Move) || aim != Some(e.id)))
                         || !(e.kind.building()
                             || matches!(e.kind, Kind::Vehicle | Kind::Infantry | Kind::Harvester)))
                 {
@@ -225,9 +232,22 @@ fn a_dual_role_hull_uses_torpedoes_in_passing_and_missiles_ashore() {
         state.orders.get(&id).map(|o| (o.kind, o.target))
     };
     assert_eq!(target(&view), Some((ATTACK, cruiser)));
+    let gathering = |view: &View| {
+        let mut state = ArmyState::default();
+        state.naval_waves.push(crate::sim::commander_state::NavalWave {
+            ships: vec![id],
+            stations: [(id, (34, 46))].into(),
+            ..Default::default()
+        });
+        let mut orders = Orders::new(view.owner, 0, view.frame);
+        engage(&sim, rules, view, &profiles, &mut state, &mut orders, &[&ship]);
+        state.orders.get(&id).map(|o| (o.kind, o.target))
+    };
+    assert_eq!(gathering(&view), Some((ATTACK, cruiser)));
     view.seen[0].cell = (33, 46);
     assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));
+    assert_eq!(gathering(&view), None);
     view.seen[0].cell = (53, 53);
     assert!(!in_range(&sim, rules, &ship, &view.seen[0]));
     assert_eq!(target(&view), Some((ATTACK, tank)));

@@ -8,7 +8,7 @@ use crate::sim::commander_state::NavalWave;
 /// A ship can fire from open water without entering the shore guns
 /// guarding its target. Never use a bombardment weapon's range for a
 /// torpedo shot or the engine's unlimited aircraft launch range.
-fn approach(
+pub(super) fn approach(
     sim: &Simulation,
     rules: &RuleSet,
     view: &View,

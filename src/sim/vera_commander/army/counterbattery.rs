@@ -225,6 +225,11 @@ pub(super) fn respond(
                 if berths.contains_key(&e.id) && grabs(s) {
                     return false;
                 }
+                if p.underwater && crate::sim::commander_bridge::anti_sub_patrol_radius(
+                    sim.entities(), sim.interner(), rules, s.id,
+                ).is_some_and(|r| d > r * r && strikes::local_gun_target(sim, rules, view, profiles, s)) {
+                    return false;
+                }
                 let r = gun.ground_range.clamp(1, 32);
                 // Bombardment ships may return fire, but should not cross
                 // the sea chasing a moving escort instead of hitting shore.
@@ -269,6 +274,11 @@ pub(super) fn respond(
         if ships.is_empty() {
             continue;
         }
+        // The target itself may be under shore guns. Require a safe
+        // firing position before sending an interceptor back toward it.
+        ships.retain(|s| contacts::in_range(sim, rules, s, e)
+            || profiles.get(s.type_id).is_some_and(|gun|
+                flotilla::approach(sim, rules, view, profiles, s, gun, e).is_some()));
         orders.attack(state, &ships, e);
         fleet.retain(|s| !ships.iter().any(|u| u.id == s.id));
     }

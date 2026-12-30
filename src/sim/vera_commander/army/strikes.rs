@@ -1063,7 +1063,10 @@ fn firing_arcs(view: &View, profiles: &Profiles, ship: &Profile, shore_only: boo
                     }
                 }
             }
-            (reach > 0).then_some((e.cell, reach.min(64) + 1))
+            // A picket must clear the same two-cell margin that its
+            // next patrol and home guard route will require.
+            let margin = if ship.hits_air() { 2 } else { 1 };
+            (reach > 0).then_some((e.cell, reach.min(64) + margin))
         })
         .collect()
 }
@@ -1156,6 +1159,41 @@ fn an_alternative_torpedo_must_be_clear_and_in_range() {
     assert!(open_torpedo((20,20),(25,20),5,water));
 }
 
+// Keep the target and the firing position together. The engine clears
+// the attack target on Move, so a new interception would otherwise
+// cancel the turn before the ship has even left its cell.
+pub(super) const TORPEDO_LANE: u8 = 51;
+
+pub(super) fn changing_lane(order: &LastOrder, ship: &Own, frame: u32) -> bool {
+    order.kind == TORPEDO_LANE && frame.saturating_sub(order.frame) < 180
+        && ship.mission == Some(MissionType::Move) && ship.cell != decode_cell_key(order.target)
+}
+
+fn finish_turn(
+    sim: &Simulation, rules: &RuleSet, view: &View, state: &ArmyState,
+    ship: &Own, guns: &[FireArc],
+) -> bool {
+    let Some(order) = state.orders.get(&ship.id).filter(|o| changing_lane(o, ship, view.frame))
+        else { return false };
+    let Some(&(id, hp, since)) = state.torpedo_watch.get(&ship.id) else { return false };
+    let Some(enemy) = view.contact(id) else { return false };
+    if since != order.frame || enemy.invulnerable || enemy.hp <= 0
+        || crate::sim::commander_bridge::strike_sheltered(sim, rules, id) {
+        return false;
+    }
+    let Some((range, true)) = naval_weapon(sim, rules, ship, enemy) else { return false };
+    let Some(map) = sim.resolved_terrain() else { return false };
+    let open = |(x, y)| map.cell(x, y).is_some_and(|c| map.tile_is_water_set(c.final_tile_index));
+    let at = decode_cell_key(order.target);
+    if !open_torpedo(at, enemy.cell, range, open) || !clear_water(at, guns)
+        || !safe_course(ship.cell, at, guns, |c| counterbattery::same_sea(sim, ship.cell, c)) {
+        return false;
+    }
+    // Take a shot if the fight has moved and our current bearing works.
+    !open_torpedo(ship.cell, enemy.cell, range, open)
+        || (enemy.hp >= hp && distance_sq(at, ship.cell) > 1)
+}
+
 // True if the caller should suppress its original attack.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn clear_shot(
@@ -1207,7 +1245,11 @@ pub(super) fn clear_shot(
             && clear_water(at, &guns)
             && safe_course(ship.cell, at, &guns, &wet)
     }) {
-        orders.move_to_exact(state, ship, dest);
+        if orders.issue(state, &[ship], TORPEDO_LANE, cell_key(dest), None, |entity_id|
+            Command::Move { entity_id, target_rx: dest.0, target_ry: dest.1 })
+        {
+            state.torpedo_watch.insert(ship.id, (enemy.id, enemy.hp, view.frame));
+        }
         return true;
     }
     // Do not pursue a second target. Switch only to a ship that the
@@ -1241,6 +1283,20 @@ pub(super) fn approach_cell(from: (u16, u16), target: (u16, u16), radius: i32) -
     } else {
         toward(target, from, (radius - 1).max(0))
     }
+}
+
+// A remote launch report should not pull a gun away from a surface
+// duel. A contact already within patrol radius can still be attacked.
+pub(super) fn local_gun_target(
+    sim: &Simulation, rules: &RuleSet, view: &View, profiles: &Profiles, ship: &Own,
+) -> bool {
+    let Some(enemy) = sim.entities().attack_target_of(ship.id)
+        .and_then(|t| t.object_id()).and_then(|id| view.contact(id)) else { return false };
+    enemy.kind == Kind::Naval && !enemy.invulnerable && enemy.hp > 0
+        && profiles.get(enemy.type_id).is_some_and(|p| !p.underwater)
+        && selected_weapon(sim, rules, ship, enemy).is_some_and(|w| !w.spawner && w.damage > 0)
+        && contacts::in_range(sim, rules, ship, enemy)
+        && !crate::sim::commander_bridge::strike_sheltered(sim, rules, enemy.id)
 }
 
 // Anti-submarine aircraft have their own launch and rearm cycle. Their
@@ -1361,6 +1417,9 @@ fn patrol_aircraft(
         return true;
     }
     if r > 0 && dist > r * r {
+        if local_gun_target(sim, rules, view, profiles, ship) {
+            return false;
+        }
         let at = approach_cell(ship.cell, enemy.cell, r);
         let urgent = counterbattery::urgency(enemy, view, profiles) >= 2;
         let guns = sea_arcs();
@@ -1410,6 +1469,9 @@ pub(super) fn reposition(
         orders.move_to_exact(state, ship, dest);
         return true;
     }
+    if finish_turn(sim, rules, view, state, ship, &guns) {
+        return true;
+    }
     if patrol_aircraft(sim,rules,view,profiles,state,orders,ship,hull) {
         return true;
     }
@@ -1440,7 +1502,7 @@ fn torpedoes_need_an_open_lane_even_in_one_connected_sea() {
 
 pub(super) fn shore_blocked(view:&View, profiles:&Profiles, hull:&Profile, from:(u16,u16),to:(u16,u16))->bool {
     let guns=firing_arcs(view,profiles,hull,true);
-    !guns.is_empty() && !safe_course(from,to,&guns,|_|true)
+    !guns.is_empty() && (!clear_water(to, &guns) || !safe_course(from,to,&guns,|_|true))
 }
 
 // A fleet tests thousands of overlapping rays from the same origin.
@@ -2548,6 +2610,7 @@ pub(super) fn torpedoes(
                     || bearings.contains_key(&u.id) || recovering_wing(sim, u.id)
                     || matches!(u.mission, Some(MissionType::Attack | MissionType::Enter))
                     || evading(state, u, view.frame)
+                    || state.orders.get(&u.id).is_some_and(|o| changing_lane(o, u, view.frame))
                 {
                     return None;
                 }
@@ -2604,4 +2667,47 @@ fn a_launch_report_is_a_water_search_not_a_target_lock() {
     assert_eq!(launch_cell(12 * 256 + 64, 30 * 256 + 180), Some((12, 30)));
     assert_eq!(launch_cell(-1, 30 * 256), None);
     assert_eq!(launch_cell(i32::MAX, 1), None);
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_live_torpedo_turn_survives_retargeting_but_not_a_lost_shot() {
+    use super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{flood, rival_arena_with_size};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    flood(&mut sim, rules, 96, (32..70).flat_map(|x|
+        (32..70).filter(move |&y| (x, y) != (49, 46)).map(move |y| (x, y))));
+    // flood changes navigation, but a level shot checks the theater's
+    // tile index. Give the headland a tile outside the water set.
+    let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
+    assert!(terrain.tile_is_water_set(terrain.cell(46,46).unwrap().final_tile_index));
+    terrain.cell_mut_for_test(49,46).unwrap().final_tile_index = 100;
+    let id = sim.spawn_object("SUB", "Russians", 46, 46, 0, rules).unwrap();
+    let target = sim.spawn_object("DEST", "Americans", 52, 46, 0, rules).unwrap();
+    let profiles = Profiles::new(sim.interner(),rules);
+    let key = |n| sim.interner().get(n).unwrap();
+    let mut ship = Own { type_id: key("SUB"), kind: Kind::Naval, hp: 600,
+        mission: Some(MissionType::Attack), ..engineer_at(id, (46,46)) };
+    let mut v = huts_view(1000, vec![ship.clone()], vec![]);
+    v.owner = key("Russians");
+    v.seen = vec![Seen { id: target, type_id: key("DEST"), kind: Kind::Naval, owner: key("Americans"),
+        hp: 600, cell: (52,46), cargo: vec![], invulnerable: false, on_bridge: false }];
+    let mut state = ArmyState::default();
+    let mut orders = Orders::new(v.owner, 0, v.frame);
+    assert!(clear_shot(&sim, rules, &v, &profiles, &mut state, &mut orders, &ship, &v.seen[0]));
+    assert_eq!(state.orders[&id].kind, TORPEDO_LANE);
+    let at = decode_cell_key(state.orders[&id].target);
+    ship.mission = Some(MissionType::Move);
+    v.frame += 30;
+    assert!(finish_turn(&sim, rules, &v, &state, &ship, &[]));
+    assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[(at, 3)]));
+    assert!(!finish_turn(&sim, rules, &v, &state, &Own {cell: at, ..ship.clone()}, &[]));
+    v.seen[0].cell = (67, 46);
+    assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
+    v.seen.clear();
+    assert!(!finish_turn(&sim, rules, &v, &state, &ship, &[]));
 }
