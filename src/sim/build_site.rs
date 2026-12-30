@@ -503,7 +503,7 @@ pub(crate) fn flush_for_placement(
             houses,
             cell,
             false,
-            true,
+            crate::sim::movement::CellScatter::Insist,
             rules,
         );
     }

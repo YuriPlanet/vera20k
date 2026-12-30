@@ -1995,7 +1995,7 @@ fn infantry_full_cell_scatter(
         cell,
         layer,
         None,
-        super::ScatterFlags::new(true, true),
+        super::CellScatter::Insist,
         rules,
     );
 }
