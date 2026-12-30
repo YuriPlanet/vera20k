@@ -523,6 +523,12 @@ pub fn mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
     mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
 }
 
+/// VERA's Mix Mods page, which stands where the Mods page stood.
+pub fn mix_mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
+    use crate::ui::mix_mods_shell::{compute_layout, compute_wide_layout};
+    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
+}
+
 /// VERA's Get Mods page, which stands where the Mods page stood.
 pub fn get_mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
     use crate::ui::get_mods_shell::{compute_layout, compute_wide_layout};

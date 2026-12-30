@@ -1,15 +1,13 @@
 //! VERA's Mods page, opened by the Mods button of Options; gamemd has none.
 //! A family page shaped like the movie list `0x129`: the mods in the `Mods`
-//! folder after the original game, the enabled ones first in load order, what
-//! the selected one says of itself, and Play Only This (Apply Order once the
-//! order has changed), Enable or Disable Mod, Delete Mod, Get Mods, Add Mod,
-//! Open Mods Folder and Back (docs/en/modding.md). Only what a player needs
-//! stands here: a mod that is enabled goes last, so the order needs no buttons
-//! of its own, and making a mod starts in Add Mod's box
-//! (`app::shell_mod_import`).
+//! folder after the original game, what the selected one says of itself, and
+//! Play Only This, Mix Mods, Delete Mod, Get Mods, Add Mod, Open Mods Folder
+//! and Back (docs/en/modding.md). Only what a player needs stands here: making
+//! a mod starts in Add Mod's box (`app::shell_mod_import`).
 //!
 //! The rows and the choice belong to `app::mods`; this is the page's shape,
-//! which Get Mods ([`crate::ui::get_mods_shell`]) shares.
+//! which Mix Mods ([`crate::ui::mix_mods_shell`]) and Get Mods
+//! ([`crate::ui::get_mods_shell`]) share.
 
 use crate::ui::shell::descriptor::DialogResourceId;
 use crate::ui::shell::geom::{RectPx, ShellAlign, right_panel_rects};
@@ -19,7 +17,7 @@ use vera20k_gui::{NodeKind, NodeSpec, Prop, Value};
 
 /// Not a retail dialog: their ids stop near `0xBC7`.
 pub const DIALOG: DialogResourceId = DialogResourceId(0x7E02);
-/// Play Only This, or Apply Order while the player has changed the order.
+/// Play Only This: the selected mod, or the original game.
 pub const USE: u16 = 0x7E31;
 pub const OPEN_FOLDER: u16 = 0x7E32;
 pub const BACK: u16 = 0x7E33;
@@ -35,9 +33,8 @@ pub const PIN: u16 = 0x7E38;
 /// Android: rename the selected mod's folder.
 #[cfg(target_os = "android")]
 pub const RENAME: u16 = 0x7E39;
-/// Enable the selected mod, last in load order, or disable it, without
-/// deleting files.
-pub const TOGGLE: u16 = 0x7E3A;
+/// Opens Mix Mods, where two or more mods are put together.
+pub const MIX: u16 = 0x7E3A;
 
 /// The Options button's caption and the page's heading.
 pub const TITLE_KEY: &str = "VERA:Mods";
@@ -56,7 +53,7 @@ pub const LIST_ID: i32 = 0x1_0001;
 pub const HINT_TEXT: u16 = 0x7E40;
 pub const DETAIL_TEXTS: [u16; 5] = [0x7E41, 0x7E42, 0x7E43, 0x7E44, 0x7E45];
 pub const PROMPT_TEXT: u16 = 0x7E46;
-/// Non-blocking top banner warning when 2+ enabled mods ship
+/// Mix Mods' non-blocking top banner warning when 2+ mods in the mix ship
 /// conflicting full-conversion rulesets. Hidden (empty text) otherwise.
 // Get Mods shares this layout and uses 0x7E48 for Download.
 pub const WARNING_TEXT: u16 = 0x7E4A;
@@ -73,15 +70,18 @@ pub const NAME_CLOSE: u16 = 0x7E64;
 
 /// The page's buttons, then its statics in the order they paint.
 pub fn nodes() -> NodeSpec {
-    let align = ShellAlign(ShellAlign::H_CENTER.0 | ShellAlign::V_CENTER.0);
-    let page = nodes_of(&PAGE, PROMPT_KEY).child(
-        NodeSpec::new(NodeKind::Text)
-            .id(WARNING_TEXT.into())
-            .with(Prop::Align, Value::Int(align.0.into())),
-    );
+    let page = nodes_of(&PAGE, PROMPT_KEY);
     #[cfg(target_os = "android")]
     let page = page.children(name_dialog_nodes());
     page
+}
+
+/// Mix Mods' [`WARNING_TEXT`].
+pub(super) fn warning_node() -> NodeSpec {
+    let align = ShellAlign(ShellAlign::H_CENTER.0 | ShellAlign::V_CENTER.0);
+    NodeSpec::new(NodeKind::Text)
+        .id(WARNING_TEXT.into())
+        .with(Prop::Align, Value::Int(align.0.into()))
 }
 
 /// [`nodes`] for `page`, with `prompt` as the caption over its list.
@@ -170,7 +170,7 @@ fn name_dialog_nodes() -> [NodeSpec; 3] {
 #[cfg(target_os = "android")]
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
-    MenuPageButtonSpec::new(TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MIX, 149, "VERA:MixMods", "VERA:MixModsHelp"),
     MenuPageButtonSpec::new(ADD, 176, "VERA:ModAdd", "VERA:ModAddHelp"),
     MenuPageButtonSpec::new(OPEN_FOLDER, 203, "VERA:ModExport", "VERA:ModExportHelp"),
     MenuPageButtonSpec::new(RENAME, 230, "VERA:ModRename", "VERA:ModRenameHelp"),
@@ -181,7 +181,7 @@ pub const ACTIONS: &[MenuPageButtonSpec] = &[
 #[cfg(not(target_os = "android"))]
 pub const ACTIONS: &[MenuPageButtonSpec] = &[
     MenuPageButtonSpec::new(USE, 122, "VERA:ModUse", "VERA:ModUseHelp"),
-    MenuPageButtonSpec::new(TOGGLE, 149, "VERA:ModEnable", "VERA:ModEnableHelp"),
+    MenuPageButtonSpec::new(MIX, 149, "VERA:MixMods", "VERA:MixModsHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     MenuPageButtonSpec::new(DELETE, 176, "VERA:ModDelete", "VERA:ModDeleteHelp"),
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

@@ -40,6 +40,8 @@ use crate::util::config::GameConfig;
 pub enum ModsAction {
     /// Slide the Mods page out, close it, and reopen launcher Options.
     BackToOptions,
+    /// Slide the Mods page out and open Mix Mods.
+    MixMods,
     /// Slide the Mods page out and open Get Mods.
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     GetMods,
@@ -51,16 +53,8 @@ pub(super) fn installed_mods(game_config: Option<&GameConfig>) -> Vec<crate::app
         .unwrap_or_default()
 }
 
-/// The installed mods as the Mods page needs them, with what its warning reads.
-fn page_mods(game_config: Option<&GameConfig>) -> Vec<crate::app::mods::Listed> {
-    game_config
-        .map(|config| crate::app::mods::installed_with_kinds(&config.paths))
-        .unwrap_or_default()
-}
-
-/// Open the Mods page with what `Mods` holds now, the enabled mods first in
-/// load order, and what this run plays selected, or the mod Get Mods has just
-/// added.
+/// Open the Mods page with what `Mods` holds now and what this run plays
+/// selected, or the mod Get Mods has just added.
 pub fn open_mods_page(
     game_config: Option<&GameConfig>,
     gpu: &GpuContext,
@@ -71,10 +65,7 @@ pub fn open_mods_page(
     shell_layout: &ShellLayout,
 ) {
     super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
-    let installed = page_mods(game_config);
-    mods.open_draft(&installed);
-    let rows = crate::app::mods::ordered_rows(&installed, mods.draft().unwrap_or_default());
-    mods.set_page(Some(rows));
+    mods.set_page(Some(installed_mods(game_config)));
     super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::Mods, mods_shell::DIALOG);
     mods_sync(gpu, mods, dialogs, shell_layout);
     if let Some(folder) = mods.library_mut().take_added() {
@@ -98,18 +89,18 @@ pub fn refresh_mods_page(
     if !on_mods_page {
         return;
     }
-    let installed = page_mods(game_config);
-    let mut draft = mods.draft().unwrap_or_default().to_vec();
-    draft.retain(|wanted| {
-        installed.iter().any(|row| {
-            row.folder
-                .as_deref()
-                .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
-        })
-    });
-    let rows = crate::app::mods::ordered_rows(&installed, &draft);
-    mods.set_draft(draft);
-    let selected = mods_selected(dialogs);
+    replace_rows(mods, dialogs, mods_shell::DIALOG, installed_mods(game_config));
+}
+
+/// `dialog`'s list shows `rows` now, with the same mod picked where it is
+/// still there.
+pub(super) fn replace_rows(
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+    dialog: DialogResourceId,
+    rows: Vec<crate::app::mods::Listed>,
+) {
+    let selected = family_list_selected(dialogs, dialog);
     let in_use = rows.iter().position(|row| mods.in_use(row));
     let Some(page) = mods.page_mut() else {
         return;
@@ -124,8 +115,9 @@ pub fn refresh_mods_page(
     let selected = picked
         .and_then(|folder| rows.iter().position(|row| row.folder == folder))
         .or(in_use);
+    let count = rows.len();
     *page = rows;
-    update_mods_list(mods, dialogs, selected, false);
+    update_list(dialogs, dialog, count, selected, false);
 }
 
 fn update_mods_list(
@@ -266,8 +258,6 @@ pub fn handle_mods_mouse(
     let layout = mods_sync(&renderer.gpu, mods, dialogs, shell_layout);
     let selected = mods_selected(dialogs);
     let picked_row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
-    let picked_folder_str = picked_row.and_then(|r| r.folder.as_deref());
-    let position = picked_folder_str.and_then(|f| mods.position_of(f));
     #[cfg(target_os = "android")]
     let (picked, naming) = (
         picked_folder(mods, dialogs).is_some(),
@@ -276,17 +266,12 @@ pub fn handle_mods_mouse(
     let enabled = [
         (
             mods_shell::USE,
-            mods.order_waits() || picked_row.is_some_and(|row| mods.can_switch_to(row)),
+            picked_row.is_some_and(|row| mods.can_switch_to(row)),
         ),
+        (mods_shell::MIX, mods.can_mix()),
         (
             mods_shell::DELETE,
             picked_row.is_some_and(|row| row.folder.is_some()),
-        ),
-        (
-            mods_shell::TOGGLE,
-            picked_row.is_some_and(|r| {
-                r.folder.is_some() && (position.is_some() || r.needs.is_none())
-            }),
         ),
         #[cfg(target_os = "android")]
         (mods_shell::RENAME, picked),
@@ -327,24 +312,24 @@ pub fn handle_mods_mouse(
             if mods.name_dialog().is_some()
                 && id != mods_shell::NAME_OK
                 && id != mods_shell::NAME_CLOSE => {}
-        Some(mods_shell::USE) => apply_order(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            main_menu,
-            mods,
-            dialogs,
-            process_assets,
-            strings,
-            settings,
-        ),
-        Some(mods_shell::TOGGLE) => {
-            if let Some(folder) = picked_folder_str.map(str::to_owned) {
-                mods.toggle(&folder);
-                reorder_rows(mods, dialogs, Some(&folder));
+        Some(mods_shell::USE) => {
+            if let Some(only) = picked_row.map(crate::app::mods::Listed::only) {
+                ask_play(
+                    platform,
+                    config,
+                    renderer,
+                    shell_art,
+                    main_menu,
+                    mods,
+                    dialogs,
+                    process_assets,
+                    strings,
+                    settings,
+                    only,
+                );
             }
         }
+        Some(mods_shell::MIX) => return Some(ModsAction::MixMods),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         Some(mods_shell::GET) => return Some(ModsAction::GetMods),
         #[cfg(any(
@@ -1524,7 +1509,7 @@ pub fn answer_mod_made(
     }
 }
 
-/// Close the Mods page, or Get Mods.
+/// Close the Mods page, Mix Mods or Get Mods.
 pub fn close_mods_page(
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
@@ -1538,33 +1523,9 @@ pub fn close_mods_page(
     chrome.set_shell_route(ShellRoute::MainMenu);
 }
 
-fn reorder_rows(
-    mods: &mut Mods,
-    dialogs: &mut DialogController,
-    keep_folder: Option<&str>,
-) {
-    let Some(draft) = mods.draft().map(<[String]>::to_vec) else {
-        return;
-    };
-    let Some(current) = mods.page().map(<[crate::app::mods::Listed]>::to_vec) else {
-        return;
-    };
-    let ordered = crate::app::mods::ordered_rows(&current, &draft);
-    let selected = ordered.iter().position(|row| {
-        match (row.folder.as_deref(), keep_folder) {
-            (Some(folder), Some(wanted)) => folder.eq_ignore_ascii_case(wanted),
-            (None, None) => true,
-            _ => false,
-        }
-    });
-    mods.set_page(Some(ordered));
-    update_mods_list(mods, dialogs, selected, true);
-}
-
-/// Apply Order, or Play Only This for the picked row while no order waits
-/// ([`Mods::order_waits`]): ask to restart with it, or only keep it where this run already
-/// plays it.
-fn apply_order(
+/// Ask to restart with `order`, or only keep it for the next start where this
+/// run already plays it.
+pub(super) fn ask_play(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1575,16 +1536,9 @@ fn apply_order(
     process_assets: &ProcessAssets,
     strings: &Strings,
     options_profile: &RetailOptionsProfile,
+    order: Vec<String>,
 ) {
-    let picked = mods_selected(dialogs)
-        .and_then(|row| mods.page()?.get(row))
-        .filter(|row| mods.can_switch_to(row));
-    let draft = match (mods.order_waits(), picked) {
-        (true, _) => mods.draft().unwrap_or_default().to_vec(),
-        (false, Some(row)) => row.only(),
-        (false, None) => return,
-    };
-    if mods.plays_order(&draft) {
+    if mods.plays_order(&order) {
         if keep_order(
             platform,
             config,
@@ -1596,15 +1550,13 @@ fn apply_order(
             process_assets,
             strings,
             options_profile,
-            &draft,
+            &order,
         ) {
-            let picked = picked_folder(mods, dialogs);
-            mods.set_draft(draft);
-            reorder_rows(mods, dialogs, picked.as_deref());
+            mods.set_draft(order);
         }
         return;
     }
-    let title = match draft.as_slice() {
+    let title = match order.as_slice() {
         [] => tr("VERA:ModRestartOriginal"),
         [folder] => tr_fill("VERA:ModRestartUse", &[("mod", &mods.title_of(folder))]),
         many => tr_fill(
@@ -1613,7 +1565,7 @@ fn apply_order(
         ),
     };
     let (restart, cancel) = (tr("VERA:ModRestart"), tr("VERA:Cancel"));
-    let purpose = ShellMessageBoxPurpose::ModRestart(draft);
+    let purpose = ShellMessageBoxPurpose::ModRestart(order);
     open_mods_box(
         &platform.window,
         renderer,

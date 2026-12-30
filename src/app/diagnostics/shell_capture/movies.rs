@@ -72,8 +72,8 @@ pub(super) enum ModsPress {
     Nothing,
     /// A row the run does not play, then Play Only This.
     Use,
-    /// That row, then Enable Mod.
-    Enable,
+    /// Mix Mods, then Add to Mix for two mods there.
+    Mix,
     /// That row, then Delete Mod.
     Delete,
     /// A mod the run plays, then Delete Mod.
@@ -90,7 +90,7 @@ pub(super) enum ModsPress {
 impl ModsPress {
     /// Whether a box is over the page once it is pressed.
     fn opens_box(self) -> bool {
-        !matches!(self, Self::Nothing | Self::Enable)
+        !matches!(self, Self::Nothing | Self::Mix)
     }
 }
 
@@ -264,6 +264,7 @@ enum Phase {
     PlayProfiles,
     Mods,
     GetMods,
+    MixMods,
     /// Until the Get Mods page shows what the capture is of.
     GetModsShown,
     Keyboard,
@@ -437,7 +438,6 @@ impl MoviesCapture {
                     .map(|visible| geometry.row(visible))
                     .context("the Mods list shows no row to pick")?;
                 let id = match press {
-                    ModsPress::Enable => mods_shell::TOGGLE,
                     ModsPress::Delete | ModsPress::DeleteInUse | ModsPress::DeleteAgreed => {
                         mods_shell::DELETE
                     }
@@ -1772,11 +1772,36 @@ impl MoviesCapture {
                 if matches!(self.target, MoviesTarget::GetMods(_)) =>
             {
                 if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
-                    get_mods::open(host)?;
+                    get_mods::open(host, crate::ui::mods_shell::GET)?;
                     self.route
                         .push(json!({"dialog": crate::ui::mods_shell::DIALOG.0,
                         "frame": frame, "action": "Get Mods through ordinary pointer handler"}));
                     self.phase = Phase::GetMods;
+                }
+            }
+            (Phase::Mods, PresentedShell::Mods)
+                if self.target
+                    == MoviesTarget::Mods {
+                        press: ModsPress::Mix,
+                    } =>
+            {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::Mods) {
+                    get_mods::open(host, crate::ui::mods_shell::MIX)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Mix Mods through ordinary pointer handler"}));
+                    self.phase = Phase::MixMods;
+                }
+            }
+            (Phase::MixMods, _) => {
+                if Self::slide_settled(&host.owners().frontend, ShellSlideKind::MixMods) {
+                    get_mods::mix_two(host)?;
+                    self.route
+                        .push(json!({"dialog": crate::ui::mix_mods_shell::DIALOG.0,
+                        "frame": frame, "action": "Add to Mix for two mods"}));
+                    let owners = host.owners_mut();
+                    Self::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+                    self.phase = Phase::Settling(SETTLE_FRAMES);
                 }
             }
             (Phase::GetMods, _) => {
@@ -2511,7 +2536,11 @@ impl MoviesCapture {
                 frontend.chrome.shell_route() == ShellRoute::PlayProfiles
             }
             MoviesTarget::Mods { press } => {
-                frontend.chrome.shell_route() == ShellRoute::Mods
+                let route = match press {
+                    ModsPress::Mix => ShellRoute::MixMods,
+                    _ => ShellRoute::Mods,
+                };
+                frontend.chrome.shell_route() == route
                     && frontend.mods.page().is_some()
                     && frontend.main_menu.shell_message_box().is_some() == press.opens_box()
             }

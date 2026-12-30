@@ -91,8 +91,8 @@ const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
 /// The same after a press on a row the run does not play and on Play Only
 /// This: the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
-/// The same after a press on that row and on Enable Mod: the changed order.
-const CHECKPOINT_MODS_ORDER_CHANGED: &str = "mods-order-changed";
+/// Mix Mods, opened from there, with two mods added.
+const CHECKPOINT_MIX_MODS: &str = "mix-mods";
 /// The same after a press on that row and on Delete Mod: the question.
 const CHECKPOINT_MODS_DELETE_QUESTION: &str = "mods-delete-question";
 /// Then a press on the button that agrees, which deletes the mod: run it from
@@ -352,8 +352,8 @@ pub enum ShellCaptureCheckpoint {
     ModsSteady,
     /// The Mods page's restart question, after a row and Play Only This.
     ModsRestartQuestion,
-    /// The Mods page after a mod was enabled, with Apply Order lit.
-    ModsOrderChanged,
+    /// Mix Mods with two mods added, and Play Mix lit.
+    MixMods,
     /// Delete Mod's question, its refusal for a mod in use, and its notice.
     ModsDeleteQuestion,
     ModsDeleteInUse,
@@ -797,7 +797,7 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
-            CHECKPOINT_MODS_ORDER_CHANGED => Ok(Self::ModsOrderChanged),
+            CHECKPOINT_MIX_MODS => Ok(Self::MixMods),
             CHECKPOINT_MODS_DELETE_QUESTION => Ok(Self::ModsDeleteQuestion),
             CHECKPOINT_MODS_DELETE_IN_USE => Ok(Self::ModsDeleteInUse),
             CHECKPOINT_MODS_DELETED => Ok(Self::ModsDeleted),
@@ -1010,7 +1010,7 @@ impl ShellCaptureCheckpoint {
             Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
-            Self::ModsOrderChanged => CHECKPOINT_MODS_ORDER_CHANGED,
+            Self::MixMods => CHECKPOINT_MIX_MODS,
             Self::ModsDeleteQuestion => CHECKPOINT_MODS_DELETE_QUESTION,
             Self::ModsDeleteInUse => CHECKPOINT_MODS_DELETE_IN_USE,
             Self::ModsDeleted => CHECKPOINT_MODS_DELETED,
@@ -1287,8 +1287,8 @@ impl ShellCaptureCheckpoint {
             Self::ModsRestartQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Use,
             },
-            Self::ModsOrderChanged => movies::MoviesTarget::Mods {
-                press: movies::ModsPress::Enable,
+            Self::MixMods => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Mix,
             },
             Self::ModsDeleteQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Delete,

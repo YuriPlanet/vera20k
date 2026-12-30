@@ -3235,11 +3235,11 @@ impl App {
                             PresentedShell::MovieList
                         })
                     }
-                    ScreenPage::Mods | ScreenPage::GetMods => {
-                        let (kind, presented) = if screen_page == ScreenPage::GetMods {
-                            (ShellSlideKind::GetMods, PresentedShell::Other)
-                        } else {
-                            (ShellSlideKind::Mods, PresentedShell::Mods)
+                    ScreenPage::Mods | ScreenPage::MixMods | ScreenPage::GetMods => {
+                        let (kind, presented) = match screen_page {
+                            ScreenPage::MixMods => (ShellSlideKind::MixMods, PresentedShell::Other),
+                            ScreenPage::GetMods => (ShellSlideKind::GetMods, PresentedShell::Other),
+                            _ => (ShellSlideKind::Mods, PresentedShell::Mods),
                         };
                         let exit_wave =
                             shell_transition::shell_exit_wave(&state.frontend.shell_exit, kind)

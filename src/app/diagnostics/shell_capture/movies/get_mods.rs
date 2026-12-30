@@ -37,7 +37,8 @@ pub const GET_MODS_CHECKPOINTS: &[(&str, GetModsTarget)] = &[
     ("get-mods-uninstalled", GetModsTarget::Uninstalled),
 ];
 
-/// A press and release at `rect`'s centre on the Mods page or Get Mods.
+/// A press and release at `rect`'s centre on the Mods page, Mix Mods or Get
+/// Mods.
 pub(super) fn press(host: &mut dyn ShellCaptureHost, rect: RectPx) {
     host.owners_mut()
         .match_state
@@ -47,20 +48,56 @@ pub(super) fn press(host: &mut dyn ShellCaptureHost, rect: RectPx) {
     entry::handle_mods_mouse(host, Some(false));
 }
 
-/// The settled Mods page's Get Mods button.
-pub(super) fn open(host: &mut dyn ShellCaptureHost) -> Result<()> {
+/// The settled Mods page's button that opens another page: Mix Mods or Get
+/// Mods.
+pub(super) fn open(host: &mut dyn ShellCaptureHost, button: u16) -> Result<()> {
     let rect = {
         let owners = host.owners();
         mods_layout(&owners.renderer.gpu, owners.shell_layout.wide())
             .page
-            .button_rect(mods_shell::GET)
-            .context("the Mods page lacks Get Mods")?
+            .button_rect(button)
+            .context("the Mods page lacks the button to press")?
     };
     press(host, rect);
     ensure!(
         host.owners().frontend.shell_exit.is_some(),
-        "Get Mods did not start the Mods page's teardown slide"
+        "the button did not start the Mods page's teardown slide"
     );
+    Ok(())
+}
+
+/// Add to Mix on the settled Mix Mods page, for mods outside the mix until it
+/// has two.
+pub(super) fn mix_two(host: &mut dyn ShellCaptureHost) -> Result<()> {
+    use crate::app::frontend::movies_credits_render::family_list_view;
+    use crate::ui::mix_mods_shell::{ADD, DIALOG};
+    while host.owners().frontend.mods.draft().map_or(0, <[_]>::len) < 2 {
+        let before = host.owners().frontend.mods.draft().map_or(0, <[_]>::len);
+        let (row, add) = {
+            let owners = host.owners();
+            let mods = owners.frontend.mods;
+            let (geometry, view) =
+                family_list_view(owners.dialogs, DIALOG).context("Mix Mods has no list")?;
+            let rows = mods.page().unwrap_or_default().iter().skip(view.top);
+            let row = rows
+                .take(geometry.visible_rows)
+                .position(|row| {
+                    let folder = row.folder.as_deref().unwrap_or_default();
+                    row.needs.is_none() && mods.position_of(folder).is_none()
+                })
+                .context("Mix Mods shows no mod to add")?;
+            let layout = crate::app::frontend::shell_layout::mix_mods_layout(
+                &owners.renderer.gpu,
+                owners.shell_layout.wide(),
+            );
+            let add = layout.page.button_rect(ADD).context("no Add to Mix")?;
+            (geometry.row(row), add)
+        };
+        press(host, row);
+        press(host, add);
+        let now = host.owners().frontend.mods.draft().map_or(0, <[_]>::len);
+        ensure!(now > before, "Add to Mix added nothing");
+    }
     Ok(())
 }
 

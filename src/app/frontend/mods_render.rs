@@ -1,5 +1,5 @@
-//! Render glue for VERA's Mods page (`ui::mods_shell`) and Get Mods
-//! (`ui::get_mods_shell`): the movie list's parts (`movies_credits_render`)
+//! Render glue for VERA's Mods page (`ui::mods_shell`), Mix Mods
+//! (`ui::mix_mods_shell`) and Get Mods (`ui::get_mods_shell`): the movie list's parts (`movies_credits_render`)
 //! and a second box under the list for what the selected mod says of itself.
 
 use std::borrow::Cow;
@@ -29,6 +29,7 @@ use crate::render::hud_paint::Material;
 use crate::render::movie_backdrop::WidePage;
 use crate::render::shell_paint::SHELL_TEXT_RGB_ENABLED;
 use crate::ui::get_mods_shell;
+use crate::ui::mix_mods_shell;
 use crate::ui::mods_shell::{self, ModsLayout, PAGE};
 use crate::ui::movies_credits_shell::{family_list_selected, find_family_list};
 use crate::ui::shell::controller::DialogController;
@@ -43,28 +44,13 @@ use vera20k_gui::{NodeId, NodeSpec, Prop, Value};
 const ROW_TEXT_INSET: i32 = 2;
 
 /// Bright warning amber-orange for the non-blocking conversion conflict
-/// banner at the top of the Mods page.
+/// banner at the top of Mix Mods.
 const WARNING_RGB: [f32; 3] = [1.0, 0.55, 0.2];
 
 /// What the box under the list says about `row`, a line each: its name,
-/// whether it is enabled or in use, or what it needs, who made it, what it is, and its
-/// terms ([`mods_shell::DETAIL_TEXTS`]).
-fn detail_lines(row: &Listed, position: Option<usize>, in_use: bool) -> [Option<String>; 5] {
-    let mod_state = || match (position, row.needs.as_ref()) {
-        (Some(position), _) => crate::i18n::tr_fill(
-            "VERA:ModEnabledAt",
-            &[("order", &(position + 1).to_string())],
-        ),
-        (None, Some(needs)) => crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]),
-        // Started with a switch, not from the saved order.
-        (None, None) if in_use => crate::i18n::tr("VERA:ModInUse"),
-        (None, None) => crate::i18n::tr("VERA:ModDisabledState"),
-    };
-    let state = match row.folder {
-        Some(_) => Some(mod_state()),
-        // The original game is not switched on or off.
-        None => in_use.then(|| crate::i18n::tr("VERA:ModInUse")),
-    };
+/// `state`, who made it, what it is, and its terms
+/// ([`mods_shell::DETAIL_TEXTS`]).
+fn detail_lines(row: &Listed, state: Option<String>) -> [Option<String>; 5] {
     let author = row
         .author
         .as_ref()
@@ -123,24 +109,12 @@ fn library_lines(offered: &LibraryMod, standing: Standing) -> [Option<String>; 5
     ]
 }
 
-/// The captions of the buttons that change with the selected row, by id.
-type ButtonLabels = [(u16, &'static str); 2];
-
-/// The top button's caption and help: the waiting order's, else the picked
-/// row's.
-fn use_button(mods: &Mods) -> (&'static str, &'static str) {
-    if mods.order_waits() {
-        ("VERA:ModApplyOrder", "VERA:ModApplyOrderHelp")
+/// Mix Mods' first button, for a mod that is in the mix or not.
+fn add_button(in_mix: bool) -> (&'static str, &'static str) {
+    if in_mix {
+        ("VERA:MixRemove", "VERA:MixRemoveHelp")
     } else {
-        ("VERA:ModUse", "VERA:ModUseHelp")
-    }
-}
-
-fn toggle_button(position: Option<usize>) -> (&'static str, &'static str) {
-    if position.is_some() {
-        ("VERA:ModDisable", "VERA:ModDisableHelp")
-    } else {
-        ("VERA:ModEnable", "VERA:ModEnableHelp")
+        ("VERA:MixAdd", "VERA:MixAddHelp")
     }
 }
 
@@ -153,75 +127,102 @@ fn library_button(standing: Option<Standing>) -> (&'static str, &'static str) {
     }
 }
 
-/// One of the two pages: the Mods page lists what is installed, Get Mods what
-/// the library offers.
+/// Which of the three pages: the Mods page lists what is installed, Mix Mods
+/// the mods to put together, Get Mods what the library offers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Installed,
+    Mix,
+    Library,
+}
+
 #[derive(Clone, Copy)]
 struct ModsPage<'a> {
     mods: &'a Mods,
-    library: bool,
+    shown: Shown,
 }
 
 impl ModsPage<'_> {
     fn spec(self) -> &'static MenuPageSpec {
-        if self.library {
-            &get_mods_shell::PAGE
-        } else {
-            &PAGE
+        match self.shown {
+            Shown::Installed => &PAGE,
+            Shown::Mix => &mix_mods_shell::PAGE,
+            Shown::Library => &get_mods_shell::PAGE,
         }
     }
 
     fn nodes(self) -> fn() -> NodeSpec {
-        if self.library {
-            get_mods_shell::nodes
-        } else {
-            mods_shell::nodes
+        match self.shown {
+            Shown::Installed => mods_shell::nodes,
+            Shown::Mix => mix_mods_shell::nodes,
+            Shown::Library => get_mods_shell::nodes,
+        }
+    }
+
+    fn prompt(self) -> &'static str {
+        match self.shown {
+            Shown::Installed => mods_shell::PROMPT_KEY,
+            Shown::Mix => mix_mods_shell::PROMPT_KEY,
+            Shown::Library => get_mods_shell::PROMPT_KEY,
         }
     }
 
     fn layout(self, gpu: &crate::render::gpu::GpuContext, wide: bool) -> ModsLayout {
-        use crate::app::frontend::shell_layout::{get_mods_layout, mods_layout};
-        if self.library {
-            get_mods_layout(gpu, wide)
-        } else {
-            mods_layout(gpu, wide)
+        use crate::app::frontend::shell_layout::{get_mods_layout, mix_mods_layout, mods_layout};
+        match self.shown {
+            Shown::Installed => mods_layout(gpu, wide),
+            Shown::Mix => mix_mods_layout(gpu, wide),
+            Shown::Library => get_mods_layout(gpu, wide),
         }
     }
 
     /// The buttons that are dark while they have nothing to do: Play Only This
-    /// for what is played already, Enable for a mod that cannot be played,
-    /// Delete for the original game, Download for a mod that cannot be played.
+    /// for what is played already, Mix Mods without two mods, Delete for the
+    /// original game, Play Mix without a new mix, Download for a mod that
+    /// cannot be played.
     fn enabled(self, dialogs: &DialogController, selected: Option<usize>) -> Vec<(u16, bool)> {
         let mods = self.mods;
-        if self.library {
-            let can = crate::app::shell_get_mods::can_act(mods, dialogs);
-            return vec![(get_mods_shell::DOWNLOAD, can)];
-        }
         let row = selected.and_then(|idx| mods.page().and_then(|rows| rows.get(idx)));
-        let position = self.position(row);
-        vec![
-            (
-                mods_shell::USE,
-                mods.order_waits() || row.is_some_and(|row| mods.can_switch_to(row)),
-            ),
-            (mods_shell::DELETE, row.is_some_and(|row| row.folder.is_some())),
-            (
-                mods_shell::TOGGLE,
-                row.is_some_and(|r| {
-                    r.folder.is_some() && (position.is_some() || r.needs.is_none())
-                }),
-            ),
-        ]
+        match self.shown {
+            Shown::Installed => vec![
+                (mods_shell::USE, row.is_some_and(|row| mods.can_switch_to(row))),
+                (mods_shell::MIX, mods.can_mix()),
+                (mods_shell::DELETE, row.is_some_and(|row| row.folder.is_some())),
+            ],
+            Shown::Mix => crate::app::shell_mix_mods::enabled(mods, row).to_vec(),
+            Shown::Library => {
+                let can = crate::app::shell_get_mods::can_act(mods, dialogs);
+                vec![(get_mods_shell::DOWNLOAD, can)]
+            }
+        }
     }
 
-    /// `row`'s place in the edited load order, from 0, if it is enabled.
+    /// `row`'s place in the mix, from 0.
     fn position(self, row: Option<&Listed>) -> Option<usize> {
         self.mods.position_of(row?.folder.as_deref()?)
     }
 
-    /// Warning banner text when two or more enabled mods ship conflicting
+    /// The line under `row`'s name.
+    fn state(self, row: &Listed) -> Option<String> {
+        if let Some(position) = self.position(Some(row)).filter(|_| self.shown == Shown::Mix) {
+            let order = (position + 1).to_string();
+            return Some(crate::i18n::tr_fill("VERA:MixNumber", &[("order", &order)]));
+        }
+        if let Some(needs) = &row.needs {
+            return Some(crate::i18n::tr_fill("VERA:ModNeeds", &[("needs", needs)]));
+        }
+        let key = match self.shown {
+            Shown::Mix => "VERA:MixOut",
+            _ if self.mods.in_use(row) => "VERA:ModInUse",
+            _ => row.folder.is_some().then_some("VERA:GetModsInstalled")?,
+        };
+        Some(crate::i18n::tr(key))
+    }
+
+    /// Mix Mods' warning when two or more mods of the mix ship conflicting
     /// full-conversion rulesets.
     fn conflict_warning(self) -> Option<String> {
-        if self.library {
+        if self.shown != Shown::Mix {
             return None;
         }
         let slots = self.mods.full_conversion_conflict_slots();
@@ -239,13 +240,18 @@ impl ModsPage<'_> {
         ))
     }
 
-    /// What stands in an empty list, and the lines about the selected row.
+    /// What stands in an empty list, the lines about the selected row, and the
+    /// button whose caption changes with it.
     fn texts(
         self,
         selected: Option<usize>,
-    ) -> (Option<String>, [Option<String>; 5], ButtonLabels) {
+    ) -> (
+        Option<String>,
+        [Option<String>; 5],
+        Option<(u16, &'static str)>,
+    ) {
         let installed = self.mods.page().unwrap_or_default();
-        if self.library {
+        if self.shown == Shown::Library {
             let library = self.mods.library();
             let offered = selected.and_then(|row| library.mods().get(row));
             let lines = offered.map(|offered| {
@@ -257,26 +263,25 @@ impl ModsPage<'_> {
             return (
                 library.empty_hint(),
                 lines.unwrap_or_default(),
-                [(get_mods_shell::DOWNLOAD, button); 2],
+                Some((get_mods_shell::DOWNLOAD, button)),
             );
         }
         let row = selected.and_then(|row| installed.get(row));
-        let position = self.position(row);
-        let lines = row.map(|row| detail_lines(row, position, self.mods.in_use(row)));
+        let lines = row.map(|row| detail_lines(row, self.state(row)));
+        let mix = self.shown == Shown::Mix;
         (
-            crate::app::mods::none_installed_hint(installed),
+            (!mix)
+                .then(|| crate::app::mods::none_installed_hint(installed))
+                .flatten(),
             lines.unwrap_or_default(),
-            [
-                (mods_shell::TOGGLE, toggle_button(position).0),
-                (mods_shell::USE, use_button(self.mods).0),
-            ],
+            mix.then(|| (mix_mods_shell::ADD, add_button(self.position(row).is_some()).0)),
         )
     }
 
     /// How many rows the list has, once the page is open.
     fn rows(self) -> Option<usize> {
         let installed = self.mods.page()?.len();
-        Some(if self.library {
+        Some(if self.shown == Shown::Library {
             self.mods.library().mods().len()
         } else {
             installed
@@ -286,7 +291,7 @@ impl ModsPage<'_> {
     /// Row `index`: the mod's name, and the mark at the row's right.
     fn row(self, index: usize) -> Option<(String, Option<String>)> {
         let installed = self.mods.page()?;
-        if self.library {
+        if self.shown == Shown::Library {
             let offered = self.mods.library().mods().get(index)?;
             let mark = match self.mods.library().standing(offered, installed) {
                 Standing::Installed => crate::i18n::tr("VERA:GetModsInstalled"),
@@ -299,22 +304,19 @@ impl ModsPage<'_> {
             return Some((library_title(offered), Some(mark)));
         }
         let listed = installed.get(index)?;
-        let mark = self.mods.in_use(listed).then(|| crate::i18n::tr("VERA:ModInUse"));
-        if listed.folder.is_none() {
-            return Some((listed.title().into_owned(), mark));
+        let title = listed.title().into_owned();
+        if self.shown == Shown::Installed {
+            let mark = self.mods.in_use(listed).then(|| crate::i18n::tr("VERA:ModInUse"));
+            return Some((title, mark));
         }
         let Some(position) = self.position(Some(listed)) else {
-            let off = mark.unwrap_or_else(|| crate::i18n::tr("VERA:ModDisabledState"));
-            return Some((listed.title().into_owned(), Some(off)));
+            return Some((title, None));
         };
         let label = crate::i18n::tr_fill(
             "VERA:ModOrderBadge",
-            &[
-                ("order", &(position + 1).to_string()),
-                ("title", &listed.title()),
-            ],
+            &[("order", &(position + 1).to_string()), ("title", &title)],
         );
-        Some((label, mark))
+        Some((label, Some(crate::i18n::tr("VERA:MixIn"))))
     }
 }
 
@@ -324,7 +326,7 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
     let Some(root) = dialogs.root_in(page.spec().dialog) else {
         return;
     };
-    let (mut hint, mut lines, labels) = page.texts(selected);
+    let (mut hint, mut lines, label) = page.texts(selected);
     let mut warning = page.conflict_warning();
     let gui = dialogs.gui_mut();
     let count = gui.tree().children(root).map_or(0, <[NodeId]>::len);
@@ -338,14 +340,14 @@ fn sync_texts(page: ModsPage, dialogs: &mut DialogController, selected: Option<u
             break;
         };
         let id = gui.id_of(child).and_then(|id| u16::try_from(id).ok());
-        if let Some((_, key)) = labels.iter().find(|(button, _)| id == Some(*button)) {
+        if let Some((_, key)) = label.filter(|(button, _)| id == Some(*button)) {
             // Buttons render `Prop::Label` ahead of `Prop::Text`, so update
             // `Prop::Label` with the string key to flip it cleanly.
             crate::ui::shell::page::set_if_changed(
                 gui,
                 child,
                 Prop::Label,
-                Value::Text((*key).to_owned()),
+                Value::Text(key.to_owned()),
             );
             continue;
         }
@@ -374,20 +376,15 @@ fn mods_status_key(
         return None;
     }
     if family_list_hovered(controller, spec.dialog) {
-        return Some(if page.library {
-            get_mods_shell::PROMPT_KEY
-        } else {
-            mods_shell::PROMPT_KEY
-        });
+        return Some(page.prompt());
     }
     let hovered = menu_page::hovered_id(controller, spec.dialog)?;
     let rows = page.mods.page().unwrap_or_default();
     match hovered {
-        mods_shell::TOGGLE => {
+        mix_mods_shell::ADD => {
             let row = selected.and_then(|row| rows.get(row));
-            return Some(toggle_button(page.position(row)).1);
+            return Some(add_button(page.position(row).is_some()).1);
         }
-        mods_shell::USE => return Some(use_button(page.mods).1),
         get_mods_shell::DOWNLOAD => {
             let library = page.mods.library();
             let offered = selected.and_then(|row| library.mods().get(row));
@@ -399,7 +396,7 @@ fn mods_status_key(
     spec.button(hovered).map(|button| button.tooltip_key)
 }
 
-/// Paint the Mods page, or Get Mods when that is `kind`. Returns `false` when
+/// Paint the Mods page, or Mix Mods or Get Mods when that is `kind`. Returns `false` when
 /// the shell chrome is missing.
 pub fn render_mods_page(
     platform: &mut PlatformState,
@@ -424,8 +421,12 @@ pub fn render_mods_page(
     if !family_art_ready(renderer, shell_art, process_assets, settings) {
         return Ok(false);
     }
-    let library = kind == ShellSlideKind::GetMods;
-    let page = ModsPage { mods, library };
+    let shown = match kind {
+        ShellSlideKind::MixMods => Shown::Mix,
+        ShellSlideKind::GetMods => Shown::Library,
+        _ => Shown::Installed,
+    };
+    let page = ModsPage { mods, shown };
     let spec = page.spec();
     let layout = page.layout(&renderer.gpu, shell_layout.wide());
     let (scale, dialog) = (layout.page.scale, spec.dialog);

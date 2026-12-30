@@ -199,9 +199,10 @@ pub struct Mods {
     kept: Vec<String>,
     /// The mods this run plays, in load order; none is the original game.
     order: Vec<String>,
-    /// The order being edited while the Mods page is open.
+    /// What is in the mix on Mix Mods, in load order, until the Mods page
+    /// closes.
     draft: Option<Vec<String>>,
-    /// The Mods page's rows while it or Get Mods is open
+    /// The Mods page's rows while it, Mix Mods or Get Mods is open
     /// (`App::open_mods_page`): what `Mods` held when it opened. Its list
     /// holds the row picked.
     page: Option<Vec<Listed>>,
@@ -242,11 +243,11 @@ impl Mods {
         &self.kept
     }
 
-    /// Start the Mods page's edit from the order VERA.INI asks for, dropping
-    /// folders that are no longer installed.
+    /// Start Mix Mods from the mix the player left there, else from the order
+    /// VERA.INI asks for, dropping folders that are no longer installed.
     pub fn open_draft(&mut self, rows: &[Listed]) {
         let mut draft = Vec::new();
-        for wanted in &self.kept {
+        for wanted in self.draft.as_ref().unwrap_or(&self.kept) {
             if let Some(actual) = rows.iter().find_map(|row| {
                 row.folder
                     .as_deref()
@@ -279,9 +280,9 @@ impl Mods {
             .position(|entry| entry.eq_ignore_ascii_case(folder))
     }
 
-    /// Toggle `folder` enabled, last in the order, or disabled in the draft.
-    /// Off and on again is how a player moves a mod. Returns the new
-    /// enabled state (`false` if refused because the mod needs a newer engine).
+    /// Put `folder` in the mix, last, or take it out: out and in again is how a
+    /// player moves a mod. Returns whether it is in the mix now (`false` too
+    /// when refused because the mod needs a newer engine).
     pub fn toggle(&mut self, folder: &str) -> bool {
         let needs_newer = self.page.as_deref().is_some_and(|rows| {
             rows.iter().any(|row| {
@@ -303,11 +304,16 @@ impl Mods {
         true
     }
 
-    /// Whether the page's order waits for Apply Order: the player has changed
-    /// it, or it is a saved mix that this run does not play (a start with a
-    /// switch, or one that skipped the mix). A saved folder that is gone is
-    /// not the player's change.
-    pub fn order_waits(&self) -> bool {
+    /// Whether there are two mods or more to put together.
+    pub fn can_mix(&self) -> bool {
+        let rows = self.page.iter().flatten();
+        rows.filter(|row| row.folder.is_some()).count() > 1
+    }
+
+    /// Whether Play Mix has something to do: two or more mods are in the mix,
+    /// and this run or the next start plays something else. A saved folder
+    /// that is gone is not the player's change.
+    pub fn mix_waits(&self) -> bool {
         let here = |folder: &&String| {
             self.page.as_deref().is_none_or(|rows| {
                 rows.iter().any(|row| {
@@ -319,7 +325,7 @@ impl Mods {
         };
         self.draft.as_deref().is_some_and(|draft| {
             let kept: Vec<String> = self.kept.iter().filter(here).cloned().collect();
-            !same_order(draft, &kept) || (draft.len() > 1 && !self.plays_order(draft))
+            draft.len() > 1 && !(self.plays_order(draft) && same_order(draft, &kept))
         })
     }
 
@@ -495,7 +501,7 @@ impl Mods {
         }
     }
 
-    /// `folder` was renamed `to`, or deleted: the edit on the Mods page
+    /// `folder` was renamed `to`, or deleted: the mix on Mix Mods
     /// follows, and the order to keep for the next start is returned where
     /// VERA.INI names it.
     pub fn replace_folder(&mut self, folder: &str, to: Option<&str>) -> Option<Vec<String>> {
@@ -900,7 +906,7 @@ pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
     std::iter::once(original).chain(mods).collect()
 }
 
-/// [`installed`] for the Mods page, which also warns about two full
+/// [`installed`] for Mix Mods, which also warns about two full
 /// conversions in one stack. Telling them apart reads every mod's rules
 /// and AI, so no other page asks.
 pub fn installed_with_kinds(paths: &PathsConfig) -> Vec<Listed> {
@@ -916,32 +922,22 @@ pub fn installed_with_kinds(paths: &PathsConfig) -> Vec<Listed> {
     rows
 }
 
-/// Order installed mods for the Mods page: the original game's row, the enabled
-/// mods in exact `draft` order, then the disabled ones in alphabetical title
-/// order.
-pub fn ordered_rows(installed: &[Listed], draft: &[String]) -> Vec<Listed> {
-    let mut enabled = Vec::with_capacity(draft.len());
-    for wanted in draft {
-        if let Some(row) = installed.iter().find(|row| {
-            row.folder
-                .as_deref()
-                .is_some_and(|f| f.eq_ignore_ascii_case(wanted))
-        }) {
-            enabled.push(row.clone());
-        }
-    }
-    let mut disabled: Vec<Listed> = installed
+/// The rows of Mix Mods: the mods of `mix` in load order, then the other
+/// `installed` ones by title. The original game is not a mod to mix.
+pub fn mix_rows(installed: &[Listed], mix: &[String]) -> Vec<Listed> {
+    let is = |row: &Listed, folder: &str| {
+        let here = row.folder.as_deref();
+        here.is_some_and(|here| here.eq_ignore_ascii_case(folder))
+    };
+    let mixed = mix
         .iter()
-        .filter(|row| {
-            row.folder.as_deref().is_some_and(|f| {
-                !draft.iter().any(|wanted| wanted.eq_ignore_ascii_case(f))
-            })
-        })
-        .cloned()
+        .filter_map(|folder| installed.iter().find(|row| is(row, folder)));
+    let mut others: Vec<&Listed> = installed
+        .iter()
+        .filter(|row| row.folder.is_some() && !mix.iter().any(|folder| is(row, folder)))
         .collect();
-    disabled.sort_by_cached_key(|row| row.title.to_lowercase());
-    let original = installed.iter().filter(|row| row.folder.is_none()).cloned();
-    original.chain(enabled).chain(disabled).collect()
+    others.sort_by_cached_key(|row| row.title.to_lowercase());
+    mixed.chain(others).cloned().collect()
 }
 
 /// What the Mods page says under its one row while `Mods` holds no mod: where
@@ -1996,34 +1992,42 @@ mod tests {
         };
         mods.open_draft(&installed);
         assert_eq!(mods.draft(), Some(&["Alpha".to_owned()][..]));
-        assert!(!mods.order_waits(), "a folder that is gone is no change");
+        assert!(!mods.mix_waits(), "one mod is no mix");
+        assert!(mods.can_mix());
 
         // Needs-newer mod refuses enable.
         assert!(!mods.toggle("Future"));
         assert_eq!(mods.position_of("Future"), None);
 
-        // Enable Zulu, then Alpha again so it loads last.
+        // Add Zulu, then Alpha again so it loads last.
         assert!(mods.toggle("Zulu"));
         assert_eq!(mods.position_of("Zulu"), Some(1));
-        assert!(mods.order_waits());
+        assert!(mods.mix_waits());
         assert!(!mods.toggle("Alpha"));
         assert!(mods.toggle("Alpha"));
         assert_eq!(mods.draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
-        let ordered = ordered_rows(&installed, mods.draft().unwrap());
+        let ordered = mix_rows(&installed, mods.draft().unwrap());
         let folders: Vec<Option<&str>> = ordered.iter().map(|r| r.folder.as_deref()).collect();
-        assert_eq!(folders, [None, Some("Zulu"), Some("Alpha"), Some("Future")]);
+        assert_eq!(folders, [Some("Zulu"), Some("Alpha"), Some("Future")]);
 
-        // Disable Zulu: the saved order is back.
+        // Back on the page, what the player left there is kept.
+        mods.open_draft(&installed);
+        assert_eq!(mods.draft(), Some(&["Zulu".to_owned(), "Alpha".to_owned()][..]));
+
+        // Take Zulu out: one mod is left, which is no mix.
         assert!(!mods.toggle("Zulu"));
         assert_eq!(mods.draft(), Some(&["Alpha".to_owned()][..]));
-        assert!(!mods.order_waits());
+        assert!(!mods.mix_waits());
 
         // A saved mix waits while this run plays something else.
         mods.kept = vec!["Alpha".into(), "Zulu".into()];
+        mods.clear_draft();
         mods.open_draft(&installed);
-        assert!(mods.order_waits());
+        assert!(mods.mix_waits());
         mods.order = mods.kept.clone();
-        assert!(!mods.order_waits());
+        assert!(!mods.mix_waits());
+        mods.kept.push("Gone".into());
+        assert!(!mods.mix_waits(), "a folder that is gone is no change");
     }
 
     #[test]

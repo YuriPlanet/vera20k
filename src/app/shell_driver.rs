@@ -2687,6 +2687,7 @@ impl App {
             | ScreenPage::MoviesAndCredits
             | ScreenPage::MovieList
             | ScreenPage::Mods
+            | ScreenPage::MixMods
             | ScreenPage::GetMods
             | ScreenPage::Campaign => true,
             ScreenPage::LoadSavedGame => {
@@ -2968,7 +2969,7 @@ impl App {
         polled.next
     }
 
-    // --- Mods and Get Mods page mouse driver ---
+    // --- Mods, Mix Mods and Get Mods page mouse driver ---
 
     pub(super) fn handle_mods_mouse(state: &mut AppState, down: Option<bool>) {
         let page = crate::app::input::precedence::route_page(
@@ -2981,6 +2982,30 @@ impl App {
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
+        if page == ScreenPage::MixMods {
+            if super::shell_mix_mods::handle_mix_mods_mouse(
+                &state.platform,
+                &state.config,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend.chrome,
+                &mut state.frontend.main_menu,
+                &mut state.frontend.mods,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.match_state.input,
+                rules,
+                &state.process_assets,
+                &state.strings,
+                &mut state.audio.sfx_player,
+                &state.settings,
+                down,
+            ) {
+                let then = ShellExitThen::CloseMixMods;
+                Self::leave_shell_dialog_then(state, ShellSlideKind::MixMods, then);
+            }
+            return;
+        }
         if page == ScreenPage::GetMods {
             if super::shell_get_mods::handle_get_mods_mouse(
                 &state.platform,
@@ -3024,6 +3049,7 @@ impl App {
             down,
         ) {
             Some(ModsAction::BackToOptions) => ShellExitThen::CloseMods,
+            Some(ModsAction::MixMods) => ShellExitThen::OpenMixMods,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             Some(ModsAction::GetMods) => ShellExitThen::OpenGetMods,
             None => return,
