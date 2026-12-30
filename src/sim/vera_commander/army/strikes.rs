@@ -1259,22 +1259,48 @@ fn patrol_aircraft(
             .is_some_and(|w| !w.never_use && w.damage>0)) {
         return false;
     }
-    // A returning wing has to catch the moving parent. Keep a safe
-    // rendezvous even if its last contact has vanished. Threatened
-    // ships still kite, and a docked wing can reload while sailing.
+    // Use the weapon that can actually hit this ship. A launcher
+    // may reach shore targets much farther away than its torpedoes.
+    let sea_arcs = || {
+        let mut guns = firing_arcs(view, profiles, hull, true);
+        for e in view.contacts().filter(|e| e.kind == Kind::Naval) {
+            let Some(gun) = profiles.get(e.type_id) else { continue };
+            if !gun.hits_ships || gun.rate_vs(hull) <= 0 { continue; }
+            let Some(w) = weapon_between(sim, rules, e.id, ship.id) else { continue };
+            if w.never_use || w.range_leptons <= 0 { continue; }
+            let r = ((w.range_leptons + 255) / 256).clamp(1, 64);
+            // A pursuer can close a cell before the next decision.
+            // In that case open enough space to recover the aircraft
+            // without a fresh one-cell dodge every turn.
+            let chasing = sim.entities().attack_target_of(e.id)
+                .and_then(|t| t.object_id()) == Some(ship.id);
+            let margin = if chasing && gun.speed > 0 { 3 } else { 1 };
+            guns.push((e.cell, r + margin));
+        }
+        guns
+    };
+    // An Attack can be a long pursuit. End it just like a move once
+    // the hull is clear. Keep shooting at targets already in reach.
     if manager.slots().iter().any(|s| s.state() == SpawnSlotState::ComingHome)
         && !manager.slots().iter().any(|s| s.state() == SpawnSlotState::ReadyDocked)
     {
-        let guns = firing_arcs(view, profiles, hull, false);
-        if guns.iter().all(|&(cell, r)| distance_sq(ship.cell, cell) > r*r) {
-            if matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove))
-                && !state.orders.get(&ship.id).is_some_and(|o| o.kind == ENTER)
-            {
+        let guns = sea_arcs();
+        if let Some(at) = escape(ship.cell, &guns, |at|
+            counterbattery::same_sea(sim, ship.cell, at))
+        {
+            orders.move_to_exact(state, ship, at);
+        } else {
+            let chasing = ship.mission == Some(MissionType::Attack)
+                && sim.entities().attack_target_of(ship.id).and_then(|t| t.object_id())
+                    .and_then(|id| view.contact(id)).is_none_or(|e|
+                        selected_weapon(sim, rules, ship, e).is_none_or(|w| w.spawner
+                            || distance_sq(ship.cell, e.cell) > (w.range_leptons / 256).clamp(0, 64).pow(2)));
+            if chasing || matches!(ship.mission, Some(MissionType::Move | MissionType::AttackMove)) {
                 orders.push([Command::Stop { entity_id: ship.id }]);
                 state.orders.remove(&ship.id);
             }
-            return true;
         }
+        return true;
     }
     let assigned = manager.current_target().and_then(|t| t.object_id())
         .or_else(|| state.orders.get(&ship.id).filter(|o|o.kind==ATTACK).map(|o|o.target));
@@ -1311,7 +1337,7 @@ fn patrol_aircraft(
         if assigned != Some(enemy.id) && dist > (r + 2) * (r + 2) {
             return false;
         }
-        let guns=firing_arcs(view,profiles,hull,false);
+        let guns=sea_arcs();
         if let Some(at)=escape(ship.cell,&guns,wet) {
             orders.move_to_exact(state,ship,at);
         } else if matches!(ship.mission,Some(MissionType::Move|MissionType::AttackMove))
@@ -1337,18 +1363,7 @@ fn patrol_aircraft(
     if r > 0 && dist > r * r {
         let at = approach_cell(ship.cell, enemy.cell, r);
         let urgent = counterbattery::urgency(enemy, view, profiles) >= 2;
-        let mut guns = firing_arcs(view, profiles, hull, false);
-        // The shore missile and the torpedo can have very different
-        // ranges. Check the weapon the submarine can turn on this hull.
-        if let Some(w) = weapon_between(sim, rules, enemy.id, ship.id)
-            && !w.never_use && w.range_leptons > 0
-        {
-            for (gun, reach) in &mut guns {
-                if *gun == enemy.cell {
-                    *reach = (*reach).min((w.range_leptons + 255) / 256 + 1);
-                }
-            }
-        }
+        let guns = sea_arcs();
         let safe = |cell| wet(cell) && guns.iter()
             .all(|&(gun, reach)| distance_sq(cell, gun) >= reach * reach)
             && safe_course(ship.cell, cell, &guns, |_| true);
@@ -2223,6 +2238,14 @@ fn anti_submarine_wing_launches_withdraws_and_reengages_after_reload() {
             matches!(o.payload, Command::Stop { entity_id } if entity_id == id));
         assert_eq!(stopped, wait);
     }
+    // A ship chasing a surface contact can outrun its returning aircraft.
+    sim.spawn_manager_mut_for_test(id).unwrap().slots_mut_for_test()[0]
+        .set_state_for_test(SpawnSlotState::ComingHome);
+    let pursuing = Own { mission: Some(MissionType::Attack), ..ship.clone() };
+    let mut incoming = Orders::new(v.owner, 0, v.frame);
+    assert!(reposition(&sim, rules, &v, &profiles, &mut state, &mut incoming, &pursuing));
+    assert!(incoming.into_groups().into_iter().flatten().any(|o|
+        matches!(o.payload, Command::Stop { entity_id } if entity_id == id)));
     v.seen[0].cell.0 = 50;
     sim.entities_mut_for_test().get_mut(sub).unwrap().position.set_rx_for_test(50);
     for (stage,ready) in [(SpawnSlotState::ReadyDocked,true),(SpawnSlotState::InFlight,false),

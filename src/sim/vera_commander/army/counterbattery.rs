@@ -545,30 +545,76 @@ pub(super) fn coastal_support(
         }
         // Leave attacks and formations intact. Only send idle reserves
         // to reachable firing cells, never give a land unit a sea waypoint.
-        let mut brought = 0;
+        // Underwater describes the hull. A surface gun can engage
+        // during a launch window, but never chase the cloaked hull.
+        if p.underwater && sim.entities().get(e.id).is_none_or(|ent|
+            ent.cloak().is_some_and(|c| c.state() != 0)) {
+            continue;
+        }
+        let mut posts = BTreeSet::new();
         for &u in ground {
-            let d=distance_sq(u.cell,e.cell);
-            if u.docked || orders.held(u.id) || d>18*18 || p.underwater
+            let d = distance_sq(u.cell, e.cell);
+            if u.docked || orders.held(u.id) || d > 22 * 22
                 || !matches!(u.mission, None | Some(MissionType::Guard | MissionType::AreaGuard))
-                || !profiles.get(u.type_id).is_some_and(|g| g.hits_ships && g.rate_vs(p)>0)
-            {continue;}
-            let Some(w) = strikes::selected_weapon(sim,rules,u,e) else {continue};
-            let range = (w.range_leptons / 256).clamp(0,24);
-            if range == 0 {continue;}
-            if d <= range*range {
-                orders.attack(state,&[u],e);
-            } else if brought<3 && !u.deployed && !state.wave.contains(&u.id)
-                && d <= (range+8).pow(2) && let Some(reach)=reach_of(sim,profiles,u)
-                && let Some(at)=strikes::firing_water(u.cell,e.cell,range,|at|
-                    distance_sq(u.cell,at)<=64 && reaches(sim,reach,at,0)
-                    && !orders.blocks_ground_cell(at,false)
-                    && sim.resolved_terrain().is_some_and(|m|m.cell(at.0,at.1)
-                        .is_some_and(|c| !m.tile_is_water_set(c.final_tile_index))))
+                || !profiles.get(u.type_id).is_some_and(|g| g.hits_ships
+                    && (g.rate_vs(p) > 0 || p.underwater && !g.only_submerged
+                        && g.vs_ground[p.armor] > 0))
+            { continue; }
+            let Some(w) = strikes::selected_weapon(sim, rules, u, e)
+                .filter(|w| !w.never_use && w.damage > 0
+                    && rules.weapon_warhead(w).is_some_and(|wh| wh.verses_f64[p.armor] > 0.0))
+            else { continue };
+            let range = (w.range_leptons / 256).clamp(0, 24);
+            if range == 0 { continue; }
+            if d <= range * range {
+                orders.attack(state, &[u], e);
+            } else if posts.len() < 3 && !u.deployed && !state.wave.contains(&u.id)
+                && d <= (range + 14).pow(2) && let Some(reach) = reach_of(sim, profiles, u)
+                && let Some(at) = strikes::firing_water(u.cell, e.cell, range, |at|
+                    !posts.contains(&at) && distance_sq(u.cell, at) <= 14 * 14
+                    && reaches(sim, reach, at, 0)
+                    && !orders.blocks_ground_cell(at, u.kind == Kind::Infantry)
+                    && sim.resolved_terrain().is_some_and(|m| m.cell(at.0, at.1)
+                        .is_some_and(|c| c.land_type != crate::rules::terrain_rules::LandType::Water.as_index())))
             {
-                orders.move_to_exact(state,u,at);
-                brought+=1;
-            } else {continue;}
+                orders.move_to_exact(state, u, at);
+                posts.insert(at);
+            } else { continue; }
             orders.hold(u.id);
         }
     }
+}
+
+#[test]
+fn shore_guns_can_engage_an_exposed_launcher_but_not_a_hidden_one() {
+    use super::tests::{engineer_at, huts_view};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    crate::sim::arena_fixture::flood(&mut sim, rules, 96,
+        (48..70).flat_map(|x| (30..65).map(move |y| (x,y))));
+    let id = sim.spawn_object("HTNK", "Russians", 46, 46, 0, rules).unwrap();
+    let sub = sim.spawn_object("BSUB", "Americans", 49, 46, 0, rules).unwrap();
+    let ps = Profiles::new(sim.interner(), rules);
+    let key = |name: &str| sim.interner().get(name).unwrap();
+    let tank = Own { type_id: key("HTNK"), kind: Kind::Vehicle, ..engineer_at(id, (46,46)) };
+    let mut v = huts_view(1000, vec![tank.clone()], vec![]);
+    v.owner = key("Russians");
+    v.base_center = tank.cell;
+    v.seen.push(Seen { id: sub, type_id: key("BSUB"), kind: Kind::Naval,
+        owner: key("Americans"), hp: 600, cell: (49,46), cargo: vec![],
+        invulnerable: false, on_bridge: false });
+    let order = |sim: &Simulation, unit: &Own| {
+        let mut state = ArmyState::default();
+        let mut orders = Orders::new(v.owner, 0, v.frame);
+        coastal_support(sim, rules, &v, &ps, &mut state, &mut orders, &[], &[unit]);
+        state.orders.get(&id).map(|o| (o.kind,o.target))
+    };
+    sim.entities_mut_for_test().install_cloak_record(sub, crate::sim::cloak_disguise::CloakRuntime::new(0));
+    assert_eq!(order(&sim, &tank), Some((ATTACK, sub)));
+    assert_eq!(order(&sim, &Own { cell: (38,46), ..tank.clone() }).unwrap().0, MOVE);
+    sim.entities_mut_for_test().install_cloak_state(sub, 1, true);
+    assert_eq!(order(&sim, &tank), None);
 }
