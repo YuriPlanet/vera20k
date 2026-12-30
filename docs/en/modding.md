@@ -702,6 +702,8 @@ left in it or another mix has the same mods in the same order.
 You can put up to 32 mods together in a mix, which you then play like a single mod:
 
 1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods.
+   To change an existing mix, select it and press **Edit Mix**: the same page
+   opens with its mods in order.
 2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
    with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
    button is **Remove from Mix**.

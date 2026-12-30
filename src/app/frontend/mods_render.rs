@@ -191,7 +191,10 @@ impl ModsPage<'_> {
         match self.shown {
             Shown::Installed => vec![
                 (mods_shell::USE, row.is_some_and(|row| mods.can_switch_to(row))),
-                (mods_shell::MIX, mods.can_mix()),
+                (
+                    mods_shell::MIX,
+                    row.is_some_and(|row| !row.mix.is_empty()) || mods.can_mix(),
+                ),
                 (mods_shell::DELETE, row.is_some_and(|row| !row.is_original())),
             ],
             Shown::Mix => crate::app::shell_mix_mods::enabled(mods, row).to_vec(),
@@ -278,12 +281,28 @@ impl ModsPage<'_> {
         let row = selected.and_then(|row| installed.get(row));
         let lines = row.map(|row| detail_lines(row, self.state(row)));
         let mix = self.shown == Shown::Mix;
+        let edit_mix = row.is_some_and(|row| !row.mix.is_empty());
+        let button = if mix {
+            Some((
+                mix_mods_shell::ADD,
+                add_button(self.position(row).is_some()).0,
+            ))
+        } else if self.shown == Shown::Installed {
+            let key = if edit_mix {
+                "VERA:MixEdit"
+            } else {
+                "VERA:MixMods"
+            };
+            Some((mods_shell::MIX, key))
+        } else {
+            None
+        };
         (
             (!mix)
                 .then(|| crate::app::mods::none_installed_hint(installed))
                 .flatten(),
             lines.unwrap_or_default(),
-            mix.then(|| (mix_mods_shell::ADD, add_button(self.position(row).is_some()).0)),
+            button,
         )
     }
 
@@ -397,6 +416,15 @@ fn mods_status_key(
         mix_mods_shell::ADD => {
             let row = selected.and_then(|row| rows.get(row));
             return Some(add_button(page.position(row).is_some()).1);
+        }
+        mods_shell::MIX => {
+            let row = selected.and_then(|row| rows.get(row));
+            let key = if row.is_some_and(|row| !row.mix.is_empty()) {
+                "VERA:MixEditHelp"
+            } else {
+                "VERA:MixModsHelp"
+            };
+            return Some(key);
         }
         get_mods_shell::DOWNLOAD => {
             let library = page.mods.library();
@@ -635,4 +663,44 @@ pub fn render_mods_page(
         destination,
     );
     Ok(true)
+}
+
+#[cfg(all(test, tests_app_frontend_render))]
+mod tests {
+    use super::*;
+    use crate::app::mods::Mods;
+
+    #[test]
+    fn the_mods_page_names_its_button_edit_mix_for_a_selected_mix() {
+        let mut mix_row = Listed::for_test("Favourites", "1.0");
+        mix_row.folder = None;
+        mix_row.mix = vec!["Gamma".into(), "Alpha".into()];
+        let mod_row = Listed::for_test("Alpha", "1.0");
+        let mut mods = Mods::default();
+        mods.set_page(Some(vec![mix_row, mod_row]));
+        let page = ModsPage {
+            mods: &mods,
+            shown: Shown::Installed,
+        };
+        assert_eq!(
+            page.texts(Some(0)).2,
+            Some((mods_shell::MIX, "VERA:MixEdit"))
+        );
+        assert_eq!(
+            page.texts(Some(1)).2,
+            Some((mods_shell::MIX, "VERA:MixMods"))
+        );
+        assert_eq!(
+            page.texts(None).2,
+            Some((mods_shell::MIX, "VERA:MixMods"))
+        );
+        let mix_page = ModsPage {
+            mods: &mods,
+            shown: Shown::Mix,
+        };
+        assert_eq!(
+            mix_page.texts(Some(1)).2,
+            Some((mix_mods_shell::ADD, "VERA:MixAdd"))
+        );
+    }
 }
