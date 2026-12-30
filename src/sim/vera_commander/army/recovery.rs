@@ -177,10 +177,21 @@ pub(in super::super) fn home_crew(view: &View, state: &ArmyState, m: &Own) -> bo
         && !state.boarding.values().any(|&(id, _)| id == m.id)
 }
 
-// Keep the original line on ties. A shorter queue can absorb overflow
-// without sending every patient to whichever bay is a tile closer.
+// The next repair can change which line is shorter. Charge one place
+// for changing a valid waiting line. An open bay, a free crew or danger
+// at the current site still takes precedence over this comparison.
 fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize, bool, i32, u64) {
-    (load, current != Some(id), distance, id)
+    let switching = current.is_some_and(|site| site != id);
+    (load.saturating_add(usize::from(switching)), switching, distance, id)
+}
+
+#[cfg(all(test, tests_sim_commander))]
+#[test]
+fn a_one_place_difference_does_not_reverse_a_waiting_patient() {
+    let existing = line_key(2, Some(10), 10, 144);
+    assert!(existing < line_key(1, Some(10), 11, 36));
+    assert!(existing > line_key(0, Some(10), 11, 400));
+    assert!(line_key(1, None, 11, 400) < line_key(2, None, 10, 36));
 }
 
 pub(super) const REVIEW_FRAMES: u32 = 100;
