@@ -4,7 +4,6 @@ import './features/socialDock.css';
 import {
   DEFAULT_AUDIO_CUE_EVENTS,
   DEFAULT_ENGINE_SETTINGS,
-  cancelQuickMatchQueue,
   configureDiscordRpc,
   detectInstall,
   fetchLobbyStats,
@@ -373,7 +372,7 @@ function leaveQuickMatchQueueIfActive(notifyServer: boolean): void {
   stopQuickMatchSearchTimer();
   state.online.qm.inQueue = false;
   if (notifyServer && wasQueued && isLiveOnline() && state.online.connected) {
-    void cancelQuickMatchQueue().catch(() => {});
+    onlineCtrl.cancelQuickMatch();
   }
 }
 
@@ -446,11 +445,14 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
     }
     const targetLower = action.roomName.toLowerCase();
     // Joining the room again would bring it back without its settings.
-    if (hasActiveRoom() && state.online.room.channelName.toLowerCase() === targetLower) {
+    if (onlineCtrl.staysIn(action.roomName)) {
+      leaveQuickMatchQueueIfActive(true);
       openActiveRoom();
       return;
     }
     const joined = () => {
+      // The page of a search begun since stays open, and the room may have closed.
+      if (state.qm.searching || !hasActiveRoom()) return;
       openActiveRoom();
       showToast(
         L(
@@ -606,7 +608,11 @@ const roomActions = createRoomActions({
   openWatchLaunchModal: (id) => authModals.openWatchLaunchModal(id),
   applyLobbyEvents: (ev) => onlineCtrl.applyLobbyEvents(ev),
   joinRoom: (name, key, joined) => onlineCtrl.joinRoom(name, key, joined),
-  returnFromFailedMove: (err) => onlineCtrl.returnFromFailedMove(err),
+  moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
+  newPicks: () => onlineCtrl.newPicks(),
+  outdatePicks: (heard) => onlineCtrl.outdatePicks(heard),
+  staysIn: (name) => onlineCtrl.staysIn(name),
+  failQuickMatch: (err) => onlineCtrl.failQuickMatch(err),
   publishHostOptions: (upload) => onlineCtrl.publishHostOptions(upload),
   sendGuestChoice: (obs) => onlineCtrl.sendGuestChoice(obs),
   isQuickMatchQueued,
@@ -639,7 +645,6 @@ const mapModals = createMapModals({
   syncAchievementsNow: (opts) => engineCtrl.syncAchievementsNow(opts),
   moveTo: (name, ask) => onlineCtrl.moveTo(name, ask),
   enterRoom: (r, asSpec) => roomActions.enterRoom(r, asSpec),
-  leaveQuickMatchQueueIfActive,
   openAccountModal: (tab?: SettingsTab) => commandModals.openAccountModal(tab),
   openOnlineAuthModal: (tab, prefill, inlineMsg, initialDeleteMode) =>
     authModals.openOnlineAuthModal(tab, prefill, inlineMsg, initialDeleteMode),

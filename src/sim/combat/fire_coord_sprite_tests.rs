@@ -91,21 +91,25 @@ fn launch_offset(
 /// zero half sizes add no lift or shift.
 #[test]
 fn a_sprite_vehicles_launch_offset_follows_its_slope() {
-    for phobos in ["Phobos=no", "Phobos=yes"] {
+    // Phobos builds the straight ramps at the corner ramps' shallow angle.
+    for (phobos, x_ramp, y_ramp, onto_ramp) in [
+        ("Phobos=no", [-14, 0, 26], [0, -14, 26], [0, -10, 28]),
+        ("Phobos=yes", [-10, 0, 27], [0, -10, 27], [0, -7, 29]),
+    ] {
         let rules = sprite_rules(phobos);
         for kind in [LocomotorKind::Drive, LocomotorKind::Ship] {
             for (slopes, expected) in [
                 ([0, 0], [0, 0, 30]),
-                ([1, 1], [-14, 0, 26]),
-                ([2, 2], [0, -14, 26]),
+                ([1, 1], x_ramp),
+                ([2, 2], y_ramp),
                 ([7, 7], [7, 7, 27]),
                 // Two of the three transition frames in.
-                ([0, 2], [0, -10, 28]),
+                ([0, 2], onto_ramp),
             ] {
                 assert_eq!(
                     launch_offset(&rules, kind, slopes, [0.0; 2]),
                     expected,
-                    "{kind:?} {slopes:?}"
+                    "{phobos} {kind:?} {slopes:?}"
                 );
             }
             assert_eq!(
@@ -121,8 +125,13 @@ fn a_sprite_vehicles_launch_offset_follows_its_slope() {
 /// slope tilts the muzzle to, downhill of the one level ground gives.
 #[test]
 fn a_sprite_vehicle_on_a_ramp_launches_from_the_tilted_point() {
-    let rules = sprite_rules("Phobos=no");
-    for (slope, expected) in [(0, [0, 0, 30]), (RAMP, [-14, 0, 26])] {
+    for (phobos, slope, expected) in [
+        ("Phobos=no", 0, [0, 0, 30]),
+        ("Phobos=no", RAMP, [-14, 0, 26]),
+        ("Phobos=yes", 0, [0, 0, 30]),
+        ("Phobos=yes", RAMP, [-10, 0, 27]),
+    ] {
+        let rules = sprite_rules(phobos);
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
         sim.map
             .resolved_terrain
@@ -168,7 +177,7 @@ fn a_sprite_vehicle_on_a_ramp_launches_from_the_tilted_point() {
         assert_eq!(
             [origin.x - from.x, origin.y - from.y, origin.z - from.z],
             expected,
-            "slope {slope}"
+            "{phobos} slope {slope}"
         );
     }
 }

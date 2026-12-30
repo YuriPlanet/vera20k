@@ -978,22 +978,10 @@ impl Profile {
         let armed = profile.hits_ground() || profile.hits_air();
         let takes_manual_passengers = object.passengers > 0 && !profile.no_manual_enter;
         if profile.capturable_tech && !profile.bridge_hut && !object.wall {
-            let paradrop = || {
-                object.super_weapon.iter()
-                    .chain(&object.super_weapon2)
-                    .chain(object.additional_super_weapons())
-                    .any(|name| rules.super_weapon(name).is_some_and(|weapon| {
-                        matches!(weapon.kind, SuperWeaponKind::ParaDrop | SuperWeaponKind::AmerParaDrop)
-                    }))
-            };
             if object.unit_repair && profile.hits_land && !profile.only_submerged && profile.hits_ground() {
                 profile.tech_site = Some(TechSite::Outpost);
             } else if object.produce_cash_amount > 0
-                || object.infantry_gain_self_heal > 0
-                || object.units_gain_self_heal > 0
-                || object.hospital
-                || object.unit_repair
-                || paradrop()
+                || crate::sim::commander_bridge::support_benefit(object, rules)
             {
                 profile.tech_site = Some(TechSite::Support);
             }

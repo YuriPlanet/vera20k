@@ -387,45 +387,6 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
     match_audio.push_local_eva(event);
 }
 
-/// The tab index the unit-tab key (R) selects. With the experimental six
-/// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
-/// Naval (5) after the current one, `back` (Shift) going the other way, or
-/// the first enabled one from any other tab. Otherwise the unit tab, 3.
-pub fn unit_tab_cycle_index(
-    match_state: PresentationMatch<'_>,
-    settings: &RetailOptionsProfile,
-    back: bool,
-) -> i32 {
-    const CYCLE: [(SidebarTab, i32); 3] = [
-        (SidebarTab::Vehicle, 3),
-        (SidebarTab::Aircraft, 4),
-        (SidebarTab::Naval, 5),
-    ];
-    if !settings.effective_six_tabs() {
-        return 3;
-    }
-    let projection = &match_state.match_presentation.sidebar().projection().model;
-    let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
-    let current = match_state.match_presentation.sidebar().active_tab();
-    let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
-        return CYCLE
-            .iter()
-            .find(|&&(tab, _)| enabled(tab))
-            .map_or(3, |&(_, index)| index);
-    };
-    (1..CYCLE.len())
-        .map(|step| {
-            let i = if back {
-                (at + CYCLE.len() - step) % CYCLE.len()
-            } else {
-                (at + step) % CYCLE.len()
-            };
-            CYCLE[i]
-        })
-        .find(|&(tab, _)| enabled(tab))
-        .map_or(CYCLE[at].1, |(_, index)| index)
-}
-
 /// One `Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute`
 /// (535D90/535E50/535F10/535FA0).
 ///
@@ -451,29 +412,8 @@ pub fn select_sidebar_tab_command(
     if match_state.is_input_locked() {
         return;
     }
-    // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
-    let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
-        let target = match index {
-            3 => SidebarTab::Vehicle,
-            4 => SidebarTab::Aircraft,
-            5 => SidebarTab::Naval,
-            _ => return,
-        };
-        let projection = &match_state.match_presentation.sidebar_mut().projection_mut().model;
-        if !projection.six_tab_has_entries(target) {
-            return;
-        }
-        target
-    } else {
-        let Some(tab) = match_state
-            .match_presentation
-            .sidebar_mut().projection_mut()
-            .model
-            .selectable_tab(index)
-        else {
-            return;
-        };
-        tab
+    let Some(tab) = match_state.match_presentation.sidebar().command_tab(index) else {
+        return;
     };
     match_state.match_presentation.sidebar_mut().set_active_tab(tab);
     if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {

@@ -1,5 +1,4 @@
 import {
-  cancelQuickMatchQueue,
   createLobbyRoom,
   isTauriRuntime,
   leaveLobbyRoom,
@@ -64,7 +63,11 @@ export interface RoomActionsDeps {
   openWatchLaunchModal: (id: string) => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
   joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
-  returnFromFailedMove: (err: unknown) => void;
+  moveTo: (name: string, ask: () => Promise<LobbyEventsPayload>) => Promise<void>;
+  newPicks: () => unknown[];
+  outdatePicks: (heard?: boolean) => void;
+  staysIn: (roomName: string) => boolean;
+  failQuickMatch: (err: unknown) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
   sendGuestChoice: (asSpectator?: boolean) => Promise<void>;
   isQuickMatchQueued: () => boolean;
@@ -83,7 +86,11 @@ export function createRoomActions(deps: RoomActionsDeps) {
     openWatchLaunchModal,
     applyLobbyEvents,
     joinRoom,
-    returnFromFailedMove,
+    moveTo,
+    newPicks,
+    outdatePicks,
+    staysIn,
+    failQuickMatch,
     publishHostOptions,
     sendGuestChoice,
     isQuickMatchQueued,
@@ -228,13 +235,16 @@ export function createRoomActions(deps: RoomActionsDeps) {
     renderAll();
 
     try {
-      const ev = await createLobbyRoom(roomName, 30, '', true, 0);
+      await moveTo(roomName, async () => {
+        const answer = await createLobbyRoom(roomName, 30, '', true, 0);
+        // One that outlasts its sign-in has nothing to say to the next.
+        return seq === botTakeoverSeq ? answer : { ...answer, events: [] };
+      });
       if (seq !== botTakeoverSeq) return;
       if (!state.online.connected || state.online.playerId !== startPlayerId) {
         if (!state.online.connected) rollbackOptimisticRoom();
         return;
       }
-      applyLobbyEvents(ev);
       if (!state.online.room.inRoom) {
         rollbackOptimisticRoom();
         return;
@@ -353,7 +363,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openOnlineAuthModal('signin');
         return;
       }
-      if (state.online.room.inRoom && state.online.room.channelId === r.id) {
+      if (staysIn(r.name)) {
+        leaveQuickMatchQueueIfActive(true);
         openActiveRoom();
         return;
       }
@@ -380,7 +391,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       // Joining the room again would bring it back without its settings.
-      if (state.online.room.inRoom && state.online.room.channelId === r.id) {
+      if (staysIn(r.name)) {
+        leaveQuickMatchQueueIfActive(true);
         openActiveRoom();
         void sendGuestChoice(true);
         return;
@@ -469,6 +481,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
     clearLiveRoomState();
     renderAll();
     if (wasLiveRoom) {
+      outdatePicks();
       void leaveLobbyRoom()
         .then((ev) => applyLobbyEvents(ev))
         .catch(() => {});
@@ -926,12 +939,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       if (isQuickMatchQueued()) {
-        stopQuickMatchSearchTimer();
-        state.online.qm.inQueue = false;
+        leaveQuickMatchQueueIfActive(true);
         renderAll();
-        void cancelQuickMatchQueue()
-          .then((ev) => applyLobbyEvents(ev))
-          .catch(() => {});
         return;
       }
       if (state.user.activeMod) {
@@ -950,6 +959,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
       stopQuickMatchSearchTimer();
       const startSeq = ++onlineSeqRuntime.qmQueueStartSeq;
       qm.elapsed = 0;
+      state.online.qm.paired = null;
+      state.online.qm.asked = false;
+      state.online.qm.cancelled = false;
       state.online.qm.statusLines = [
         L(
           'Joining Quick Match channel (Lob_40_0)…',
@@ -963,6 +975,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
       renderAll();
       const cou = countryLabelToIndex(qm.country);
       const col = qm.colorIdx;
+      outdatePicks(false);
       const enterQueue = (): void => {
         if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || !state.qm.searching) return;
         if (state.user.activeMod) {
@@ -971,25 +984,34 @@ export function createRoomActions(deps: RoomActionsDeps) {
           renderAll();
           return;
         }
+        const picks = newPicks();
+        if (picks.length > 0) {
+          // The player has picked a room while this search was waiting, but it may be full.
+          void Promise.all(picks).catch(enterQueue);
+          return;
+        }
+        outdatePicks();
+        state.online.qm.asked = true;
         void startQuickMatchQueue(cou, col)
           .then((ev) => {
             if (startSeq !== onlineSeqRuntime.qmQueueStartSeq) return;
             applyLobbyEvents(ev);
           })
           .catch((err) => {
-            if (startSeq !== onlineSeqRuntime.qmQueueStartSeq) return;
-            stopQuickMatchSearchTimer();
-            state.online.qm.inQueue = false;
-            showToast(String(err), 'warning');
-            returnFromFailedMove(err);
-            renderAll();
+            // A match means that only the matchbot's answer was lost.
+            if (startSeq !== onlineSeqRuntime.qmQueueStartSeq || state.online.qm.paired) return;
+            failQuickMatch(err);
           });
       };
-      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson) {
-        void ensureQuickMatchProbeReady().finally(enterQueue);
-      } else {
-        enterQueue();
-      }
+      const { cancelling } = state.online.qm;
+      const first = [
+        isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && ensureQuickMatchProbeReady(),
+        // If the last Cancel came after this search, it would take the player out of the queue again.
+        // A lost one goes out again within these 5 seconds.
+        cancelling && Promise.race([cancelling, new Promise((done) => setTimeout(done, 5000))]),
+      ].filter(Boolean);
+      if (first.length > 0) void Promise.allSettled(first).then(enterQueue);
+      else enterQueue();
       return;
     }
 

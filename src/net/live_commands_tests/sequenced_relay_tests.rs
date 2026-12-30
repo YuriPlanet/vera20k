@@ -3,6 +3,7 @@
 //! relay failures end or keep a match.
 
 use super::*;
+use crate::net::live_commands::NarrativeHold;
 
 /// The relay protocol server in these tests speaks IPv4; the transport around
 /// it is address-family neutral.
@@ -619,15 +620,29 @@ fn an_unanswered_start_ends_and_names_which_step_failed() {
 
 /// Three games on one relay, which has admitted them all.
 fn admitted_trio() -> (Vec<Boundary>, LoopbackRelay) {
+    admitted_games(3, 7)
+}
+
+/// The games of `players` on one relay, which has admitted them all. Their
+/// worlds start with `world_hash`.
+fn admitted_games(players: u8, world_hash: u64) -> (Vec<Boundary>, LoopbackRelay) {
     use crate::net::udp::test_support::{RelayServer, SecretKey};
     let key = SecretKey::new([21; 32]);
     let socket = relay_socket();
     let address = socket.local_addr().unwrap();
-    let games: Vec<_> = (0..3)
-        .map(|source| relay_game([source, 3], (&key, address), None, Default::default(), 7))
+    let games: Vec<_> = (0..players)
+        .map(|source| {
+            relay_game(
+                [source, players],
+                (&key, address),
+                None,
+                Default::default(),
+                world_hash,
+            )
+        })
         .collect();
     let mut relay = LoopbackRelay {
-        server: RelayServer::new(key, 3),
+        server: RelayServer::new(key, usize::from(players)),
         socket,
     };
     admitted_before_loading(&games, &mut relay);
@@ -663,6 +678,294 @@ fn a_loaded_game_of_three_waits_out_a_lost_connection_and_joins_late() {
         );
     }
     assert!(started(0));
+}
+
+/// Runs three games for `ms` more, `cut_off` out of the relay's reach.
+fn run_trio(
+    games: &[Boundary],
+    relay: &mut LoopbackRelay,
+    now: &mut u32,
+    ms: u32,
+    cut_off: Option<SocketAddr>,
+) {
+    let end = *now + ms;
+    while *now < end {
+        *now += 160;
+        for game in games {
+            game.live.borrow_mut().service_transport(*now >> 4);
+        }
+        match cut_off {
+            Some(address) => relay.pass_without(u64::from(*now), address),
+            None => relay.pass(u64::from(*now), |_| true),
+        }
+    }
+}
+
+/// Two of three games stop waiting for the third at the same time, half a
+/// minute after its last word, and wait for it again once it is back. The
+/// game that was cut off never stops waiting for the others.
+#[test]
+fn a_player_cut_off_from_the_relay_is_waited_for_half_a_minute() {
+    let (games, mut relay) = admitted_trio();
+    let mut now = 17_008;
+    run_trio(&games, &mut relay, &mut now, 6_000, None);
+    let gone = games[0].live.borrow().primary_addr().unwrap();
+    let absent = || {
+        [0, 1, 2].map(|game: usize| {
+            let live = games[game].live.borrow();
+            assert!(live.delivery_counters().unwrap().started);
+            (live.absent_sources(), live.ever_silent_sources())
+        })
+    };
+    assert_eq!(absent(), [(0, 0); 3]);
+    run_trio(&games, &mut relay, &mut now, 28_000, Some(gone));
+    assert_eq!(absent(), [(0, 0), (0, 0b001), (0, 0b001)]);
+    run_trio(&games, &mut relay, &mut now, 4_000, Some(gone));
+    assert_eq!(absent(), [(0, 0), (0b001, 0b001), (0b001, 0b001)]);
+    run_trio(&games, &mut relay, &mut now, 4_000, None);
+    assert_eq!(absent(), [(0, 0), (0, 0b001), (0, 0b001)]);
+}
+
+/// Three games whose worlds play on unless they stand at a hold.
+struct PlayingTrio {
+    worlds: [Simulation; 3],
+    rules: RuleSet,
+    games: Vec<Boundary>,
+    relay: LoopbackRelay,
+    now: u32,
+    holding: [bool; 3],
+    cut_off: Option<SocketAddr>,
+}
+
+impl PlayingTrio {
+    const PASS_MS: u32 = 64;
+
+    fn new() -> Self {
+        use std::num::NonZeroU8;
+        let (_, rules, _) = stop_scene();
+        let worlds = [(); 3].map(|()| {
+            let (mut world, _, _) = stop_scene();
+            world
+                .session_mut_for_test()
+                .set_game_mode(ScenarioGameMode::Wol);
+            let mut queues = world.network_command_queues();
+            queues.install_timing(0, NonZeroU8::new(1).unwrap(), [0, 1, 2]);
+            queues.configure_sequenced_clock(30);
+            world
+        });
+        let (games, relay) = admitted_games(3, worlds[0].state_hash());
+        Self {
+            worlds,
+            rules,
+            games,
+            relay,
+            now: 17_024,
+            holding: [false; 3],
+            cut_off: None,
+        }
+    }
+
+    fn run(&mut self, ms: u32) {
+        let end = self.now + ms;
+        while self.now < end {
+            self.now += Self::PASS_MS;
+            for (world, game) in self.worlds.iter_mut().zip(&self.games) {
+                game.now.set(self.now >> 4);
+                game.live
+                    .borrow_mut()
+                    .service_pending_commands(&mut world.network_command_queues(), self.now >> 4);
+            }
+            match self.cut_off {
+                Some(address) => self.relay.pass_without(u64::from(self.now), address),
+                None => self.relay.pass(u64::from(self.now), |_| true),
+            }
+            for (player, game) in self.games.iter().enumerate() {
+                let world = &mut self.worlds[player];
+                game.live.borrow_mut().service_transport(self.now >> 4);
+                for _ in 0..8 {
+                    // The app's own rule for when a frame may run.
+                    let frame = world.session().binary_frame();
+                    let ready = world.pending_network_wait()
+                        || frame == 0
+                        || frame <= game.live.borrow().committed_frontier();
+                    if self.holding[player]
+                        || !ready
+                        || !production_frame(world, &self.rules, game)
+                            .tick
+                            .frame_committed
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn hold(&mut self, hold: Option<NarrativeHold>, players: &[usize]) {
+        for &player in players {
+            self.holding[player] = hold.is_some();
+            let mut live = self.games[player].live.borrow_mut();
+            live.set_narrative_hold(hold);
+        }
+    }
+
+    /// Which games know that the match is paused.
+    fn paused(&self) -> [bool; 3] {
+        [0, 1, 2].map(|player: usize| {
+            let pause = self.games[player].live.borrow().multiplayer_pause();
+            assert!(pause.unwrap().available);
+            pause.unwrap().paused
+        })
+    }
+
+    fn frame(&self, player: usize) -> u32 {
+        self.worlds[player].session().binary_frame()
+    }
+
+    /// The relay's newest frame, as the third player's game knows it.
+    fn relay_frame(&self) -> u32 {
+        let live = self.games[2].live.borrow();
+        live.sequenced.as_ref().unwrap().head_frame()
+    }
+}
+
+/// Whoever leads at a hold stops the relay's clock at once. When nobody does,
+/// as the lead has just dropped out, another player does so a little later.
+/// Whoever is left lets it run on when the one who stopped it is gone. No
+/// player at a hold reads that somebody paused the match.
+#[test]
+fn a_holds_clock_stops_and_runs_on_without_a_host_who_dropped_out() {
+    // After a resume the relay takes no other pause for half a minute.
+    const PAUSABLE_MS: u32 = 31_000;
+    let mut game = PlayingTrio::new();
+    let host = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(6_000);
+    assert_eq!(game.paused(), [false; 3]);
+
+    // The host leads, stops the clock and drops out before the hold is over.
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.hold(Some(NarrativeHold::Player), &[1, 2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.cut_off = Some(host);
+    game.run(25_000);
+    game.hold(None, &[1, 2]);
+    game.run(2_000);
+    assert_eq!(game.paused(), [true; 3], "the host is still waited for");
+    let stopped = game.relay_frame();
+    game.run(6_000);
+    assert_eq!(game.paused(), [true, false, false]);
+    assert!(game.frame(1) > stopped && game.frame(2) > stopped);
+
+    // The next hold opens without the host, so the second player leads.
+    game.run(PAUSABLE_MS);
+    game.hold(Some(NarrativeHold::Lead), &[1]);
+    game.hold(Some(NarrativeHold::Player), &[2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.hold(None, &[1, 2]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true, false, false]);
+
+    // Nobody leads this one. The clock stops later than the waiting games
+    // can read, so they learn of it only as they go on.
+    game.run(PAUSABLE_MS);
+    let opened = game.frame(2);
+    game.hold(Some(NarrativeHold::Player), &[1, 2]);
+    game.run(6_000);
+    let stopped = game.relay_frame();
+    assert!(stopped > opened + 100, "it ran on for a while");
+    game.run(3_000);
+    assert_eq!(game.relay_frame(), stopped);
+    assert_eq!(game.paused(), [true, false, false]);
+    game.hold(None, &[1, 2]);
+    game.run(4_000);
+    assert_eq!(game.paused(), [true, false, false]);
+    assert!(game.frame(1) > stopped && game.frame(2) > stopped);
+    for player in [1, 2] {
+        let mut live = game.games[player].live.borrow_mut();
+        assert_eq!(live.take_pause_changes(), [], "nobody paused the match");
+    }
+}
+
+/// The relay takes no pause for half a minute after a resume, and the lead
+/// asks until it does. A lead who waits for the receipts of its word to go on
+/// would then stop the others while they play on.
+#[test]
+fn a_lead_who_told_the_others_to_go_on_does_not_stop_them() {
+    let mut game = PlayingTrio::new();
+    game.run(6_000);
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(1_000);
+    assert_eq!(game.paused(), [true; 3]);
+    game.hold(None, &[0]);
+    game.run(20_000);
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(2_000);
+    assert_eq!(game.paused(), [false; 3], "the relay takes none yet");
+    game.hold(Some(NarrativeHold::Over), &[0]);
+    game.run(15_000);
+    assert_eq!(game.paused(), [false; 3]);
+}
+
+/// A slow PC gets the time a hold gives it to catch up, however far behind it
+/// is when it comes there.
+#[test]
+fn a_lead_who_is_only_slow_stops_the_clock_at_once() {
+    let mut game = PlayingTrio::new();
+    game.run(6_000);
+    game.holding[0] = true;
+    game.run(10_000);
+    assert!(game.frame(0) + 200 < game.relay_frame(), "it is far behind");
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(1_000);
+    assert_eq!(game.paused()[1..], [true; 2]);
+}
+
+/// A lead who lost the connection, or for whom the others did not wait at the
+/// start, comes to holds they may have left long ago. While it still catches
+/// up it stops the clock no sooner than any other player would.
+#[test]
+fn a_lead_who_still_catches_up_does_not_stop_the_others_at_once() {
+    for (played_ms, away_ms) in [(6_000, 20_000), (0, 80_000)] {
+        let mut game = PlayingTrio::new();
+        let host = game.games[0].live.borrow().primary_addr().unwrap();
+        game.run(played_ms);
+        game.cut_off = Some(host);
+        game.run(away_ms);
+        game.cut_off = None;
+        // Its world stands still, or it would soon have caught up.
+        game.holding[0] = true;
+        game.run(6_000);
+        let running = game.relay_frame();
+        assert!(game.frame(0) + 300 < running, "away for {away_ms} ms");
+        game.hold(Some(NarrativeHold::Lead), &[0]);
+        game.run(4_000);
+        assert!(game.relay_frame() > running + 60, "the others play on");
+        game.run(3_000);
+        assert_eq!(game.paused()[1..], [true; 2], "it stops them as before");
+    }
+}
+
+/// A lead who was cut off for a moment is at once at a hold the others may
+/// have left meanwhile. It stops the clock only when it has been back for a
+/// while and nobody has told it to go on.
+#[test]
+fn a_lead_who_only_just_came_back_does_not_stop_the_others() {
+    let mut game = PlayingTrio::new();
+    let host = game.games[0].live.borrow().primary_addr().unwrap();
+    game.run(6_000);
+    game.cut_off = Some(host);
+    game.run(6_000);
+    game.cut_off = None;
+    game.run(1_500);
+    let running = game.relay_frame();
+    assert!(game.frame(0) + 100 > running, "it is not far behind");
+    game.hold(Some(NarrativeHold::Lead), &[0]);
+    game.run(2_000);
+    assert!(game.relay_frame() > running + 45, "the others play on");
+    game.run(4_000);
+    assert_eq!(game.paused()[1..], [true; 2], "it stops them as before");
 }
 
 /// A player who quits that wait leaves as during play, although the relay never
@@ -709,6 +1012,111 @@ fn a_player_who_quits_that_wait_leaves_when_the_connection_is_back() {
     }
     assert_eq!(place(&relay, BACK + 1_000), Some(("running", 0b110)));
     assert!(!quitter.relay_retirement_pending());
+}
+
+/// When a player closes the game in the two tests below: while the others wait
+/// at the start, and once they have begun, which they do three minutes after
+/// they were ready.
+const BEFORE: u32 = 60_000;
+const AFTER: u32 = 210_000;
+
+/// Run the relay and its games from `from` until `until`, of which game 0
+/// still loads. Returns what the relay says of the match: its phase and who is
+/// in it.
+fn run_loading(
+    games: &[Boundary],
+    relay: &mut LoopbackRelay,
+    (from, until, step): (u32, u32, usize),
+) -> (&'static str, u32) {
+    let mut status = None;
+    for now in (from..until).step_by(step) {
+        // The loading game's worker answers the relay meanwhile.
+        games[0].live.borrow_mut().transport.service(now >> 4);
+        for game in &games[1..] {
+            game.live.borrow_mut().service_transport(now >> 4);
+        }
+        relay.pass(u64::from(now), |_| true);
+        status = relay.server.local_match_status([17; 16], u64::from(now));
+    }
+    let status = status.unwrap();
+    (status.phase, status.active_sources)
+}
+
+/// A player closes the game while it still loads, for the first time or on the
+/// way back to the match. Those who wait at the start are out of it within a
+/// second. If they have begun without that player, only that player's place
+/// ends and they play on.
+#[test]
+fn a_game_closed_while_it_loads_ends_the_start_or_only_its_own_place() {
+    for (players, closed, returning) in [
+        (2, BEFORE, false),
+        (3, BEFORE, false),
+        (3, BEFORE, true),
+        (3, AFTER, false),
+        (3, AFTER, true),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let counters = |game: &Boundary| game.live.borrow().delivery_counters().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        for game in &games[1..] {
+            assert_eq!(counters(game).started, closed == AFTER, "{case}");
+            assert_eq!(counters(game).failure, None, "{case}");
+        }
+
+        if returning {
+            games[0].live.borrow_mut().transport.leave_relay();
+        } else {
+            games[0].live.borrow_mut().transport.abandon_start(b"gone");
+        }
+        let (place, failure) = if closed == BEFORE {
+            (("cancelled", 0), Some("start_cancelled"))
+        } else {
+            (("running", 0b110), None)
+        };
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is, place, "{case}");
+        for game in &games[1..] {
+            assert_eq!(counters(game).failure, failure, "{case}");
+        }
+        let closed = games[0].live.borrow();
+        assert!(!closed.transport.relay_retirement_pending(), "{case}");
+    }
+}
+
+/// A player whose game has loaded closes it while another one still loads. Who
+/// waits at the start as well hears it from the relay, and the player who loads
+/// from the closed game. Once the others play, or for a player who came back,
+/// that game leaves the other load alone.
+#[test]
+fn a_loaded_player_who_closes_the_game_ends_the_load_of_a_slower_one() {
+    for (players, closed, returning, phase) in [
+        (2, BEFORE, false, "cancelled"),
+        (3, BEFORE, false, "cancelled"),
+        (3, BEFORE, true, "starting"),
+        (3, AFTER, false, "running"),
+    ] {
+        let case = format!("{players} players, closed at {closed}, returning {returning}");
+        let (games, mut relay) = admitted_games(players, 7);
+        let (gone, others) = games[1..].split_last().unwrap();
+        run_loading(&games, &mut relay, (17_008, closed, 160));
+        if returning {
+            gone.live.borrow_mut().begin_match_restore();
+        }
+        gone.live.borrow_mut().abandon_start(b"gone");
+        let now_is = run_loading(&games, &mut relay, (closed, closed + 1_000, 16));
+        assert_eq!(now_is.0, phase, "{case}");
+
+        let ended = phase == "cancelled";
+        let heard = games[0].live.borrow_mut().transport.pop_global_received();
+        let heard = heard.map(|message| message.payload);
+        assert_eq!(heard, ended.then(|| b"gone".to_vec()), "{case}");
+        let failure = ended.then_some("start_cancelled");
+        for game in others {
+            let counters = game.live.borrow().delivery_counters().unwrap();
+            assert_eq!(counters.failure, failure, "{case}");
+        }
+    }
 }
 
 /// An outage does not count against the start, but a relay in reach that never
@@ -832,13 +1240,12 @@ fn pausable_sequenced_pair() -> (SequencedPair, u64) {
 
 #[test]
 fn ended_narrative_hold_stops_pause_retries_but_resumes_a_late_pause() {
-    use crate::net::live_commands::NarrativeHold;
     use vera20k_relay_protocol::envelope::{CONTROL, Direction, HEADER_LEN, HOP_TAG_LEN, peek};
 
     let ((mut worlds, rules, _, boundaries, mut relay), mut now) = pausable_sequenced_pair();
     let mut host = boundaries[0].live.borrow_mut();
     let host_endpoint = host.primary_addr().unwrap();
-    host.set_narrative_hold(Some(NarrativeHold::Host));
+    host.set_narrative_hold(Some(NarrativeHold::Lead));
     drop(host);
 
     now += 16;

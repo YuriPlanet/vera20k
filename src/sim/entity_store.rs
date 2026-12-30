@@ -48,8 +48,9 @@ mod ground_motion;
 mod hot_status;
 pub mod hot_status_state;
 mod indexes;
-mod lift;
+mod kratos_aircraft_attitude;
 mod layout;
+mod lift;
 mod low_bridge_tube;
 mod mut_views;
 mod records;
@@ -195,6 +196,14 @@ struct Columns {
     /// transfers the wire's value by move, so a lift-only load
     /// materialises no `Attachments`.
     lift: Vec<Sparse<LocomotorLift>>,
+    /// Kratos aircraft attitude, slot-aligned with `slots.ids()`.
+    /// `None` until a producer's first write materialises a `Box`;
+    /// `Some` (even level pitch and target) is a real saved state,
+    /// distinct from `None`. `insert` installs `None` and a load
+    /// transfers the wire's value by move.
+    kratos_aircraft_attitude: Vec<
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+    >,
 }
 
 /// Only the entity store decides which mutations affect each reader.

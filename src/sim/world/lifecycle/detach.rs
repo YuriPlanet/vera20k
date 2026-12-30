@@ -612,6 +612,9 @@ impl Simulation {
                     )
                 },
             );
+            if target_changed {
+                self.release_lift_for_target(stable_id, None, context.rules, context.effects());
+            }
             if let Some((entity, attack_target, passive_scan)) = self
                 .substrate
                 .entities

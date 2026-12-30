@@ -41,6 +41,7 @@ mod room;
 mod setup_rows;
 mod stage_result;
 mod start;
+pub use connections::CampaignQuorum;
 pub use cooperative_round::{
     CooperativeRoundEvent, CooperativeRoundOptions, CooperativeRoundState, CooperativeRoundStep,
 };
