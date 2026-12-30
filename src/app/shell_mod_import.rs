@@ -74,6 +74,8 @@ pub struct Selection {
     choosing_kind: bool,
     /// The selected installed mod when adding parts.
     append: Option<String>,
+    /// A mix is saved: a new mod is only added, so that the mix stays.
+    keeps_a_mix: bool,
     error: Option<String>,
 }
 
@@ -109,6 +111,7 @@ impl Selection {
             can_browse: mod_import_picker::available(),
             choosing_kind: false,
             append: None,
+            keeps_a_mix: false,
             error: None,
         }
     }
@@ -244,6 +247,8 @@ impl Selection {
             )
         } else if self.previewing() && self.append.is_some() {
             (tr("VERA:ModAppend"), String::new(), cancel)
+        } else if self.previewing() && self.keeps_a_mix {
+            (tr("VERA:ModImportOnly"), String::new(), cancel)
         } else if self.previewing() {
             (tr("VERA:ModImportPlay"), tr("VERA:ModImportOnly"), cancel)
         } else if self.can_browse {
@@ -721,6 +726,7 @@ pub fn open_add_mod(
     renderer: &RendererState,
     shell_art: &mut ShellArt,
     main_menu: &mut MainMenuOwner,
+    mods: &Mods,
     dialogs: &mut DialogController,
     process_assets: &ProcessAssets,
     options_profile: &RetailOptionsProfile,
@@ -733,7 +739,10 @@ pub fn open_add_mod(
         dialogs,
         process_assets,
         options_profile,
-        Selection::new(),
+        Selection {
+            keeps_a_mix: mods.keeps_a_mix(),
+            ..Selection::new()
+        },
     );
 }
 
@@ -1472,8 +1481,7 @@ pub fn poll_mod_import(
 }
 
 /// The library's mod is in `Mods`, as `folder`: ask whether to play it, or
-/// show an installed notice in Multi-Mod Mode so the player can enable and
-/// order it from the Mods screen without touching `[Paths] Mod`.
+/// while a mix is saved say where it can join the mix.
 fn mod_downloaded(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1493,7 +1501,7 @@ fn mod_downloaded(
         .find(|row| row.folder.as_ref() == Some(&folder))
         .map_or_else(|| folder.clone(), |row| row.title().into_owned());
     mods.library_mut().set_added(folder.clone());
-    if options_profile.effective_multi_mod_mode() {
+    if mods.keeps_a_mix() {
         mod_import_notice(
             &platform.window,
             renderer,
@@ -1503,7 +1511,7 @@ fn mod_downloaded(
             process_assets,
             strings,
             options_profile,
-            tr_fill("VERA:ModImported", &[("mod", &title)]),
+            tr_fill("VERA:ModImportedMix", &[("mod", &title)]),
         );
         return;
     }
@@ -1518,7 +1526,7 @@ fn mod_downloaded(
         tr_fill("VERA:GetModsAdded", &[("mod", &title)]),
         tr("VERA:ModRestart"),
         tr("VERA:Later"),
-        ShellMessageBoxPurpose::ModRestart(Some(folder)),
+        ShellMessageBoxPurpose::ModRestart(vec![folder]),
     );
 }
 
@@ -1552,7 +1560,10 @@ fn mod_imported(
         &folder,
     );
     let selected = super::shell_mods::mods_selected(dialogs);
-    if play && mods.switch_to(selected).is_some() {
+    let row = mods
+        .page()
+        .and_then(|rows| selected.and_then(|row| rows.get(row)));
+    if play && !mods.keeps_a_mix() && row.is_some_and(|row| mods.can_switch_to(row)) {
         return super::shell_mods::answer_mod_restart(
             platform,
             config,
@@ -1566,7 +1577,7 @@ fn mod_imported(
             strings,
             settings,
             exit,
-            Some(folder),
+            vec![folder],
             true,
         );
     }
@@ -1574,7 +1585,14 @@ fn mod_imported(
         .page()
         .and_then(|rows| selected.and_then(|row| rows.get(row)));
     let name = row.map_or_else(|| folder.clone(), |row| row.title().into_owned());
-    let added = tr_fill("VERA:ModImported", &[("mod", &name)]);
+    let can_join = mods.keeps_a_mix()
+        && !mods.kept().contains(&folder)
+        && row.is_some_and(|row| row.needs.is_none());
+    let added = if can_join {
+        tr_fill("VERA:ModImportedMix", &[("mod", &name)])
+    } else {
+        tr_fill("VERA:ModImported", &[("mod", &name)])
+    };
     let title = if let Some(needs) = row.and_then(|row| row.needs.as_ref()) {
         format!(
             "{added}\n\n{}",
@@ -1690,6 +1708,15 @@ mod tests {
         chosen.add([root.join("Part")]);
         assert!(chosen.previewing(), "{:?}", chosen.error);
         assert_eq!(chosen.shell_box().answer(MAKE_OWN), None);
+        // Install & Play would end a saved mix, so then there is only Install.
+        let (play, only) = (tr("VERA:ModImportPlay"), tr("VERA:ModImportOnly"));
+        let installs = |shell_box: ShellBox| -> Vec<String> {
+            let captions = shell_box.buttons.into_iter().map(|button| button.caption);
+            captions.filter(|caption| *caption == play || *caption == only).collect()
+        };
+        assert_eq!(installs(chosen.shell_box()).len(), 2);
+        chosen.keeps_a_mix = true;
+        assert_eq!(installs(chosen.shell_box()), [only.clone()]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

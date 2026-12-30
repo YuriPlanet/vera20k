@@ -24,6 +24,7 @@ pub mod field_layout;
 pub mod match_layout;
 mod match_layout_tree;
 pub mod messages;
+pub mod mix_mods_shell;
 pub mod mods_shell;
 pub mod movies_credits_shell;
 pub mod multiplayer_setup;

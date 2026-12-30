@@ -28,7 +28,7 @@ settings, logs, saves and replays in ~/.local/share/VERA20k. To use another
 game folder, change [Paths] GameDir in that VERA.INI.
 
 VERA20k EXTENDED (OPTIONAL MOD)
-In Options > Mods, choose VERA20k Extended and press Use This Mod. Select a
+In Options > Mods, choose VERA20k Extended and press Play Only This. Select a
 unit to open its command panel. Play an Allied skirmish to build a
 Treasury after an Airforce Command HQ and a Skywarden at your War Factory
 after a Battle Lab. Choose No mod to return to the original rules.

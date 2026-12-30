@@ -2410,8 +2410,8 @@ fn ammo_pip_frame_for(ra2: bool) -> u8 {
 /// - 1004E1AB..1004E1D5: a nonnegative `InsigniaFrame` replaces that frame.
 ///
 /// The caller keeps the stock offsets, PALETTE.PAL, E00 and Z -2 it draws
-/// with (1004E1D7..1004E228). Its TechnoTypeExt and RulesExt keys are read
-/// only the Ares way, so the caller asks [`RuleSet::ares_form`].
+/// with (1004E1D7..1004E228). Its TechnoTypeExt insignia keys are read in
+/// both rules modes; the leaf follows [`RuleSet::ares`].
 fn ares_insignia_draw<'a>(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
@@ -2741,8 +2741,9 @@ pub(crate) fn techno_extras_for_parent(
     let observer_id = local_owner_id;
     let disguised = observer_id.is_some() && entity.seen.disguised_to_observer;
     let character = entity.seen.visual_character;
-    // Ares replaces this leaf (hook 0x70A990) when the Rules were read the
-    // Ares way; Phobos's DrawInsignia replaces both while its switch is on.
+    // Ares replaces this leaf (hook 0x70A990) while Ares plays; its insignia
+    // keys are read in both modes, so the leaf follows the runtime switch.
+    // Phobos's DrawInsignia replaces both while its switch is on.
     let phobos = rules.is_some_and(|rules| rules.phobos());
     if phobos {
         if character != 5
@@ -2763,7 +2764,7 @@ pub(crate) fn techno_extras_for_parent(
             strip.rank_insignia = strip.rank.is_some().then_some(insignia).flatten();
         }
     } else {
-        if !ares_form && !disguised && character != 5 {
+        if !ares && !disguised && character != 5 {
             use crate::sim::combat::veterancy::{raw_is_elite, raw_is_negative, raw_is_veteran};
             //70A999's +88 getter is discarded (Unit741490, Building459EE0);
             // there is no Trainable gate.70A9B2/C2/D2 tests the raw accumulator,
@@ -2783,7 +2784,7 @@ pub(crate) fn techno_extras_for_parent(
                 strip.rank = rank(shape, frame, (sx, sy));
             }
         }
-        if ares_form
+        if ares
             && !disguised
             && character != 5
             && let (Some(rules), Some(object)) = (rules, object)

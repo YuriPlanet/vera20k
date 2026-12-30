@@ -290,6 +290,37 @@ fn music_and_zoom_leave_other_profile_bytes_intact() {
         b"; Hello\r\n[Audio]\r\nSoundVolume=0.735000\r\nScoreVolume=0.600000\r\n[VERA]\r\nZoom=150\r\n[Other]\r\nUnknown=\xe9\r\n");
 }
 
+/// The launcher's switch for the experimental features once decided whether
+/// a saved mix was played, so changing it must not change the mods.
+#[test]
+fn the_experimental_switch_changes_no_saved_mods() {
+    use crate::ui::main_menu_dialogs::options::LauncherCheckboxId::ExperimentalMaster;
+    for (was_on, saved) in [
+        (true, "[Paths]\nMod=A\n[MultiMod]\nFollowsMod=yes\n0=A\n1=B\n"),
+        (false, "[Paths]\nMod=Solo\n"),
+    ] {
+        let master = if was_on { "yes" } else { "no" };
+        let old = format!(
+            "[Paths]\nMod=Solo\n[VERA]\nExperimentalMaster={master}\nMultiModMode=yes\n\
+             [MultiMod]\n0=A\n1=B\n"
+        );
+        let before = read(old.as_bytes());
+        assert_eq!(patch_options(&before, &before, old.as_bytes()), old.as_bytes());
+        let mut after = before.clone();
+        after.tick_box(ExperimentalMaster, !was_on);
+        let output = patch_options(&before, &after, old.as_bytes());
+        assert_eq!(read(&output).box_ticked(ExperimentalMaster), !was_on);
+        // The next save, with the switch as it is now, finds nothing to settle.
+        assert_eq!(crate::util::config::settle_mod_order(&output), output);
+        let text = String::from_utf8(output).unwrap().replace("\r\n", "\n");
+        for line in saved.lines() {
+            assert!(text.lines().any(|kept| kept == line), "{line} in {text}");
+        }
+        assert_eq!(text.contains("[MultiMod]"), was_on, "{text}");
+        assert!(!text.contains("MultiModMode"), "{text}");
+    }
+}
+
 #[test]
 fn unexpected_keys_bad_ranges_and_runtime_actions_are_rejected() {
     for (id, value) in [

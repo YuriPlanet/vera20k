@@ -1,7 +1,11 @@
 //! Startup reads only its own keys. Other sections may contain native, non-UTF-8
 //! bytes. Do not decode or reserialize them when changing the game folder.
 use super::*;
-use crate::util::{case_insensitive_path::find, file_system as fs, ini_writer::set_ini_values};
+use crate::util::{
+    case_insensitive_path::find,
+    file_system as fs,
+    ini_writer::{self, set_ini_values},
+};
 
 pub const FILENAME: &str = "VERA.INI";
 
@@ -33,6 +37,59 @@ pub fn ini_value(value: &str) -> std::io::Result<String> {
             value.to_owned()
         },
     )
+}
+
+/// In `[MultiMod]`: the list goes with the mod in `[Paths] Mod`. Lists from
+/// when mixing mods was an experimental option lack it, and versions from then
+/// drop it when they save a list of their own.
+const FOLLOWS_MOD: &str = "FollowsMod";
+/// `[VERA]`'s switch of that option, beside `ExperimentalMaster`.
+const OLD_SWITCH: &str = "MultiModMode";
+
+/// `bytes` with `folders`, each written by [`ini_value`], as the mods to play
+/// next in load order; none is the original game. `[Paths] Mod` names the
+/// first, so an older version or a launcher finds a mod it can play, and
+/// `[MultiMod]` lists two or more.
+pub fn write_mod_order(bytes: &[u8], folders: &[String]) -> Vec<u8> {
+    let first = folders.first().map_or("", String::as_str);
+    let named = StartupIni::new(bytes).get("Paths", "Mod");
+    let same = named.is_ok_and(|named| {
+        ini_value(named.unwrap_or_default()).is_ok_and(|named| named == first)
+    });
+    let mut bytes = ini_writer::remove_ini_keys(bytes, "VERA", &[OLD_SWITCH]);
+    if !same {
+        bytes = set_ini_values(&bytes, "Paths", &[("Mod", first)]);
+    }
+    if folders.len() < 2 {
+        return ini_writer::remove_ini_sections(&bytes, |section| {
+            section.eq_ignore_ascii_case("MultiMod")
+        });
+    }
+    let indices: Vec<String> = (0..folders.len()).map(|index| index.to_string()).collect();
+    let mut list = vec![(FOLLOWS_MOD, "yes")];
+    list.extend(indices.iter().map(String::as_str).zip(folders.iter().map(String::as_str)));
+    ini_writer::replace_ini_section(&bytes, "MultiMod", &list)
+}
+
+/// `bytes` with a mix from the experimental option kept as mixes are kept now.
+/// Every save of the settings does this first: the same save may change
+/// `ExperimentalMaster`, which decided whether that mix was played.
+pub fn settle_mod_order(bytes: &[u8]) -> Vec<u8> {
+    let settings = StartupIni::new(bytes);
+    if matches!(settings.get("VERA", OLD_SWITCH), Ok(None)) {
+        return bytes.to_vec();
+    }
+    let order = settings.mod_order().and_then(|order| {
+        let values = order.iter().map(|folder| ini_value(folder));
+        Ok(values.collect::<std::io::Result<Vec<_>>>()?)
+    });
+    match order {
+        Ok(order) => write_mod_order(bytes, &order),
+        Err(error) => {
+            log::warn!("VERA.INI: the saved mods stay as they are: {error:#}");
+            bytes.to_vec()
+        }
+    }
 }
 
 pub(super) struct StartupIni<'a> {
@@ -103,10 +160,40 @@ impl<'a> StartupIni<'a> {
         self.decode_value(section, key, raw).map(Some)
     }
 
-    /// `[MultiMod]`'s mods in order. Without that section the list starts as
-    /// the mod `[Paths] Mod` names, so turning the mode on keeps it; an empty
-    /// list saved from the Mods page is `0=` and stays empty.
-    fn multi_mod_order(&self) -> Result<Vec<String>> {
+    /// The mods to play with, in load order. `[Paths] Mod` names the first and
+    /// `[MultiMod]` lists two or more. The list counts only while it starts
+    /// with that mod, so a `Mod=` that a player, a launcher or an older
+    /// version has written since wins. Versions from when mixing mods was an
+    /// experimental option kept the two apart. While their switches are on in
+    /// the settings ([`settle_mod_order`] takes them out), the list wins as it
+    /// did there, and an empty one (`0=`) is the original game. With them off,
+    /// a list without `FollowsMod` is one they did not play.
+    fn mod_order(&self) -> Result<Vec<String>> {
+        let first = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
+        // A value the Options page could not read was off there too.
+        let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
+        let listed = self.listed_mods();
+        let has = |section, key| self.get(section, key).map_or(true, |value| value.is_some());
+        let counts = |list: &[String]| {
+            if ticked("ExperimentalMaster") && ticked(OLD_SWITCH) {
+                return true;
+            }
+            if has("VERA", OLD_SWITCH) && !has("MultiMod", FOLLOWS_MOD) {
+                return false;
+            }
+            first.is_some_and(|first| {
+                list.first()
+                    .is_some_and(|listed| listed.eq_ignore_ascii_case(first))
+            })
+        };
+        Ok(match listed {
+            Some(list) if counts(&list) => list,
+            _ => first.map(str::to_owned).into_iter().collect(),
+        })
+    }
+
+    /// `[MultiMod]`'s mods in order; `None` without the section.
+    fn listed_mods(&self) -> Option<Vec<String>> {
         let mut by_index = std::collections::BTreeMap::<usize, (&'a str, &'a [u8])>::new();
         for &(section, key, raw) in &self.entries {
             if !section.eq_ignore_ascii_case("MultiMod") {
@@ -118,13 +205,12 @@ impl<'a> StartupIni<'a> {
             by_index.entry(index).or_insert((key, raw));
         }
         if by_index.is_empty() {
-            let single = self.get("Paths", "Mod")?.filter(|name| !name.is_empty());
-            return Ok(single.map(str::to_owned).into_iter().collect());
+            return None;
         }
         let mut order = Vec::new();
         for (_, (key, raw)) in by_index {
             // A folder name that is not text names no mod, and must not stop
-            // a game that may not even use the mode.
+            // the game from starting.
             let Ok(value) = self.decode_value("MultiMod", key, raw) else {
                 log::warn!("VERA.INI: [MultiMod] {key} is not readable text; skipped");
                 continue;
@@ -137,7 +223,7 @@ impl<'a> StartupIni<'a> {
                 break;
             }
         }
-        Ok(order)
+        Some(order)
     }
 
     pub(super) fn flag(&self, section: &str, key: &str, default: bool) -> Result<bool> {
@@ -199,11 +285,6 @@ impl<'a> StartupIni<'a> {
         };
         ini.validate().map_err(anyhow::Error::msg)?;
         let replay = ReplayConfig::default();
-        // A value the Options page cannot read is off there too, and must not
-        // stop the game from starting.
-        let ticked = |key| self.flag("VERA", key, false).unwrap_or(false);
-        let multi_mod_mode = ticked("ExperimentalMaster") && ticked("MultiModMode");
-        let multi_mod_order = self.multi_mod_order()?;
         Ok(GameConfig {
             ini,
             paths: PathsConfig {
@@ -212,8 +293,7 @@ impl<'a> StartupIni<'a> {
                 ra2_dir,
                 saved_game_dir: game.is_some(),
                 mod_name: self.get("Paths", "Mod")?.map(str::to_owned),
-                multi_mod_mode,
-                multi_mod_order,
+                mod_order: self.mod_order()?,
                 migration: None,
             },
             graphics: GraphicsConfig {
