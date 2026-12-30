@@ -58,6 +58,17 @@ Eingeschaltet kann ein frisch gebautes Erntefahrzeug seinen Sammelpunkt der
 Waffenfabrik ignorieren, weil der Scan nach dem Entladen das Ziel der Mission
 neu bestimmt.
 
+## Wartezelle an der Raffinerie
+
+Ein voller Sammler, der zu weit von seiner Raffinerie entfernt ist oder dessen
+Raffinerie besetzt ist, fährt zuerst zu einer Zelle nahe ihrer
+`QueueingCell=`. Das Original sucht eine Zelle für ein Räderfahrzeug, in
+irgendeinem Teil der Karte. So kann es eine Zelle wählen, die der Sammler
+nicht erreicht, oder eine übergehen, die er durch Überrollen befahren könnte.
+Mit Phobos sucht ein Sammler ohne `Teleporter=yes` mit seinem eigenen
+`SpeedType=` und `MovementZone=` innerhalb des für ihn erreichbaren Gebiets
+(`UnitClass_Mission_Harvest_PathfindingFix`, Hook `0x73ED66`).
+
 ## Gespeicherte Tiberiumart
 
 `Storage.TiberiumIndex=` lässt die Rohladung eines Fahrzeugs an einem Gebäude

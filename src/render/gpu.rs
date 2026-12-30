@@ -853,6 +853,7 @@ impl GpuContext {
         window: Arc<Window>,
         width: u32,
         height: u32,
+        color_vision: bool,
     ) -> Result<Option<ModalSurface>> {
         if self.capture_target.is_some() || self.web_present.is_some() {
             return Ok(None);
@@ -862,9 +863,15 @@ impl GpuContext {
             .create_surface(window.clone())
             .context("create startup dialog surface")?;
         let caps = surface.get_capabilities(&self.adapter);
+        // The colour correction pass takes a copy of the finished dialog.
+        // Keep render-only surfaces usable when the filter is off.
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if color_vision {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         if caps.formats.is_empty()
             || !caps.formats.contains(&self.surface_format)
-            || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            || !caps.usages.contains(usage)
         {
             return Ok(None);
         }
@@ -885,7 +892,7 @@ impl GpuContext {
             mode
         };
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage,
             format: self.surface_format,
             width: width.max(1),
             height: height.max(1),
@@ -927,7 +934,7 @@ impl GpuContext {
                         .context("recreate startup dialog surface")?;
                     let caps = surface.get_capabilities(&self.adapter);
                     if !caps.formats.contains(&modal.config.format)
-                        || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                        || !caps.usages.contains(modal.config.usage)
                         || !caps.alpha_modes.contains(&modal.config.alpha_mode)
                         || !caps.present_modes.contains(&modal.config.present_mode)
                     {

@@ -3517,8 +3517,60 @@ fn a_connected_loader_can_finish_late_but_cannot_leave_one_player_at_the_limit()
     }
 }
 
+/// A connected player's keepalive, which the relay counts as contact.
+fn ping(server: &mut RelayServer, player: &mut ClientSession, now_ms: u64) {
+    let mut bytes = Vec::new();
+    player.probe(&mut bytes).unwrap();
+    server
+        .process_at(endpoint(player), &bytes, unix(now_ms), now_ms)
+        .unwrap();
+}
+
+/// Runs the clock from `from_ms` to `until_ms`, in which `players` renew their
+/// short tickets and answer every 50 seconds.
+fn keep_in_touch(
+    server: &mut RelayServer,
+    players: &mut [&mut ClientSession],
+    from_ms: u64,
+    until_ms: u64,
+) {
+    for now_ms in (from_ms..until_ms).step_by(50_000).chain([until_ms]) {
+        for player in players.iter_mut() {
+            renew(server, player, now_ms);
+            ping(server, player, now_ms);
+        }
+        server.advance_clock(now_ms, unix(now_ms));
+    }
+}
+
+/// The departures the room still holds in memory, about the stream's last
+/// ninety seconds, as `(source, lost)`.
+fn departures(server: &RelayServer) -> Vec<(u8, bool)> {
+    ordering(server)
+        .history
+        .iter()
+        .filter(|entry| entry.bytes[0] == DEPARTURE_EVENT)
+        .map(|entry| (entry.bytes[13], entry.bytes[14..] == [1]))
+        .collect()
+}
+
+/// Three players of a single-relay match, all in contact at 0; the last
+/// one's game then crashes while it loads.
+fn crashed_loader(key: &SecretKey) -> (RelayServer, [ClientSession; 3], Vec<u8>) {
+    let mut server = RelayServer::new(key.clone(), 2);
+    let mut players = std::array::from_fn(|source| client(key, source as u8));
+    for player in &mut players {
+        connect(&mut server, player, 0);
+    }
+    (server, players, certificate(key, 0b111, 2000))
+}
+
+/// The others start at the loading limits without a player who crashed or is
+/// still loading. That player keeps the place a silent one has during play:
+/// ten minutes from its last packet, or three more than ten if it answers
+/// but never becomes ready.
 #[test]
-fn players_who_never_finish_loading_depart_in_the_first_frame() {
+fn players_who_never_finish_loading_keep_their_places_in_the_started_match() {
     let key = SecretKey::new([73; 32]);
     let mut server = RelayServer::new(key.clone(), 2);
     let mut players: Vec<_> = (0..4).map(|source| client(&key, source)).collect();
@@ -3530,40 +3582,336 @@ fn players_who_never_finish_loading_depart_in_the_first_frame() {
     // became ready: its silence counts from its last packet. The third
     // still answers but never becomes ready.
     let ready_at = 10_000;
-    let mut bytes = Vec::new();
     for now_ms in (ready_at..ready_at + LOADING_LIMIT_MS).step_by(10_000) {
-        players[2].probe(&mut bytes).unwrap();
-        server
-            .process_at(endpoint(&players[2]), &bytes, unix(now_ms), now_ms)
-            .unwrap();
+        ping(&mut server, &mut players[2], now_ms);
         configure(&mut server, &mut players[0], &cert, now_ms);
         configure(&mut server, &mut players[3], &cert, now_ms);
         server.advance_clock(now_ms, unix(now_ms));
         let expected = if now_ms < LOADING_SILENCE_MS {
-            0b1111
+            0
         } else {
-            0b1101
+            0b0010
         };
-        assert_eq!(ordering(&server).active, expected, "at {now_ms} ms");
+        assert_eq!(ordering(&server).missing(), expected, "at {now_ms} ms");
         assert!(ordering(&server).starts_at.is_none());
     }
     let limit = ready_at + LOADING_LIMIT_MS;
     server.advance_clock(limit, unix(limit));
+    assert_eq!(ordering(&server).missing(), 0b0110);
+    assert_eq!(ordering(&server).starts_at, Some(limit + START_DELAY_MS));
+    server.advance_clock(limit + 1000, unix(limit + 1000));
+    assert!(ordering(&server).head > 0);
+    assert_eq!(ordering(&server).active, 0b1111);
+    assert!(departures(&server).is_empty());
+    let counts = server.take_ordering_counts();
+    assert_eq!((counts.start_silence, counts.start_loading_limit), (0, 0));
+    // The others read of both, though one of them answers.
+    for player in &mut players[2..] {
+        ping(&mut server, player, limit + 1000);
+    }
+    let told = told_silent(&mut server, &mut players[0], limit + 1000);
+    assert_eq!(told, 0b0110);
+
+    let [first, _, loading, last] = &mut players[..] else {
+        unreachable!("four players");
+    };
+    let mut present = [first, loading, last];
+    keep_in_touch(&mut server, &mut present, limit + 1000, ABSENT_MS - 1);
+    assert_eq!(ordering(&server).active, 0b1111);
+    keep_in_touch(&mut server, &mut present, ABSENT_MS, ABSENT_MS + 1000);
+    assert_eq!(ordering(&server).active, 0b1101);
+    assert_eq!(departures(&server), [(1, true)]);
+
+    let last_chance = limit + MISSING_LIMIT_MS;
+    keep_in_touch(&mut server, &mut present, ABSENT_MS + 1000, last_chance - 1);
+    assert_eq!(ordering(&server).active, 0b1101);
+    keep_in_touch(&mut server, &mut present, last_chance, last_chance + 1000);
     assert_eq!(ordering(&server).active, 0b1001);
-    let first = pull(&mut server, &mut players[0], 1, limit + 1000);
-    let departed: Vec<_> = first
-        .iter()
-        .filter_map(|event| match event {
-            OrderEvent::Entry(OrderEntry::Departure {
-                frame: 1,
-                source,
-                lost: true,
+    assert_eq!(departures(&server), [(2, true)]);
+}
+
+/// A player whose game crashed while loading comes back to the match the
+/// others began, as one who drops out later does, up to the last of the ten
+/// minutes: a new process on a fresh ticket for the same seat loads the world,
+/// reads the whole stream from its first record and plays on.
+#[test]
+fn a_player_who_crashed_while_loading_returns_to_the_started_match() {
+    let directory = TestDirectory::new();
+    let key = SecretKey::new([73; 32]);
+    let mut server = RelayServer::with_journal(key.clone(), 2, &directory.0).unwrap();
+    let mut players: Vec<_> = (0..3).map(|source| client(&key, source)).collect();
+    for player in &mut players {
+        connect(&mut server, player, 0);
+    }
+    let cert = certificate(&key, 0b111, 2000);
+    let crashed = players.pop().unwrap();
+    for now_ms in [0, 30_000, LOADING_SILENCE_MS - 1] {
+        for player in &mut players {
+            configure(&mut server, player, &cert, now_ms);
+        }
+        server.advance_clock(now_ms, unix(now_ms));
+        assert!(ordering(&server).starts_at.is_none());
+    }
+    server.advance_clock(LOADING_SILENCE_MS, unix(LOADING_SILENCE_MS));
+    assert!(ordering(&server).starts_at.is_some());
+    let playing = LOADING_SILENCE_MS + 1000;
+    server.advance_clock(playing, unix(playing));
+    assert_eq!(told_silent(&mut server, &mut players[0], playing), 0b100);
+
+    // The seat's last millisecond. Its game then needs as long as a loading
+    // player may take.
+    let back_at = ABSENT_MS - 1;
+    let [first, second] = &mut players[..] else {
+        unreachable!("two players");
+    };
+    keep_in_touch(&mut server, &mut [first, second], playing, back_at);
+    let mut ticket = crashed.ticket;
+    ticket.expires = unix(back_at) + 200;
+    ticket.nonce = [9; 16];
+    let mut back = client_for(&key, ticket);
+    connect(&mut server, &mut back, back_at);
+    let ready_at = back_at + LOADING_LIMIT_MS;
+    keep_in_touch(
+        &mut server,
+        &mut [first, second, &mut back],
+        back_at,
+        ready_at,
+    );
+    assert_eq!(told_silent(&mut server, first, ready_at), 0b100);
+    assert_eq!(ordering(&server).missing(), 0b100);
+    let replies = configure(&mut server, &mut back, &cert, ready_at);
+    assert_eq!(told_silent(&mut server, first, ready_at), 0);
+    back.set_ordering_restore(true);
+    let [
+        OrderEvent::Ready {
+            ready_mask: 0b111, ..
+        },
+        OrderEvent::Status(status),
+    ] = &replies[..]
+    else {
+        panic!("ready");
+    };
+    assert!(status.started && status.head_frame > 0);
+    assert_eq!((status.oldest_seq, status.active_sources), (1, 0b111));
+
+    // The whole stream from the first frame, without a departure.
+    let edge = status.next_seq;
+    let mut cursor = 1;
+    let mut now_ms = ready_at;
+    while cursor < edge {
+        now_ms += 1000;
+        if now_ms % 50_000 < 1000 {
+            keep_in_touch(&mut server, &mut [first, second, &mut back], now_ms, now_ms);
+        }
+        for event in pull(&mut server, &mut back, cursor, now_ms) {
+            match event {
+                OrderEvent::Status(_) => {}
+                OrderEvent::Entry(OrderEntry::FrameEnd { sequence, .. }) => {
+                    assert_eq!(sequence, cursor);
+                    cursor += 1;
+                }
+                _ => panic!("frame ends only"),
+            }
+        }
+    }
+    back.set_ordering_restore(false);
+
+    // Its orders reach the others, and it stays past every limit.
+    let mut bytes = Vec::new();
+    back.test_submit(1, b"back again", &mut bytes).unwrap();
+    assert!(matches!(
+        events(&mut server, &mut back, &bytes, now_ms)[..],
+        [OrderEvent::Ack { batch_id: 1, .. }]
+    ));
+    let read_from = ordering(&server).next_seq;
+    now_ms += 1000;
+    server.advance_clock(now_ms, unix(now_ms));
+    assert!(
+        pull(&mut server, first, read_from, now_ms)
+            .iter()
+            .any(|event| matches!(
+                event,
+                OrderEvent::Entry(OrderEntry::Batch { source: 2, .. })
+            ))
+    );
+    let later = now_ms + ABSENT_MS;
+    assert!(later > LOADING_SILENCE_MS + MISSING_LIMIT_MS);
+    keep_in_touch(&mut server, &mut [first, second, &mut back], now_ms, later);
+    assert_eq!(ordering(&server).active, 0b111);
+}
+
+/// The start waits for a missing player no longer, even once its new game
+/// answers. If that one is ready before the others began, it counts among
+/// those who can start.
+#[test]
+fn a_missing_player_can_return_before_the_others_start() {
+    let key = SecretKey::new([73; 32]);
+    for returns_ready in [false, true] {
+        let (mut server, [mut first, mut second, mut missing], cert) = crashed_loader(&key);
+        for now_ms in (0..=LOADING_SILENCE_MS).step_by(20_000) {
+            configure(&mut server, &mut first, &cert, now_ms);
+            ping(&mut server, &mut second, now_ms);
+            server.advance_clock(now_ms, unix(now_ms));
+        }
+        assert_eq!(ordering(&server).missing(), 0b100);
+        ping(&mut server, &mut missing, 80_000);
+        configure(&mut server, &mut first, &cert, 80_000);
+        if returns_ready {
+            configure(&mut server, &mut missing, &cert, 80_000);
+            assert_eq!(ordering(&server).missing(), 0);
+            assert!(ordering(&server).starts_at.is_none(), "one still loads");
+            // The second player crashes as well: two can still start.
+            for now_ms in [100_000, 119_999] {
+                configure(&mut server, &mut first, &cert, now_ms);
+                configure(&mut server, &mut missing, &cert, now_ms);
+                server.advance_clock(now_ms, unix(now_ms));
+                assert!(ordering(&server).starts_at.is_none());
+            }
+            server.advance_clock(120_000, unix(120_000));
+            assert_eq!(ordering(&server).missing(), 0b010);
+        } else {
+            configure(&mut server, &mut second, &cert, 80_000);
+            assert_eq!(ordering(&server).missing(), 0b100);
+        }
+        assert!(ordering(&server).starts_at.is_some());
+        assert_eq!(ordering(&server).active, 0b111);
+    }
+}
+
+/// Nobody waits for a missing player, so its Leave, its next match or a
+/// different world from its new game ends no start but its own.
+#[test]
+fn a_missing_player_cannot_end_the_others_start() {
+    let key = SecretKey::new([73; 32]);
+    for ending in ["leave", "next match", "other world"] {
+        let (mut server, [mut first, mut second, mut missing], cert) = crashed_loader(&key);
+        let mut bytes = Vec::new();
+        for now_ms in (0..=LOADING_SILENCE_MS).step_by(20_000) {
+            configure(&mut server, &mut first, &cert, now_ms);
+            ping(&mut server, &mut second, now_ms);
+            server.advance_clock(now_ms, unix(now_ms));
+        }
+        assert_eq!(ordering(&server).missing(), 0b100);
+        let now_ms = 70_000;
+        match ending {
+            "leave" => {
+                missing
+                    .configure_ordering(&cert, [7; 32], &mut bytes)
+                    .unwrap();
+                missing.leave_ordering(&mut bytes).unwrap();
+                events(&mut server, &mut missing, &bytes, now_ms);
+            }
+            "next match" => {
+                let mut ticket = missing.ticket;
+                ticket.room = [6; 16];
+                ticket.generation = 2;
+                connect(&mut server, &mut client_for(&key, ticket), now_ms);
+            }
+            _ => {
+                missing
+                    .configure_ordering(&cert, [8; 32], &mut bytes)
+                    .unwrap();
+                assert!(matches!(
+                    events(&mut server, &mut missing, &bytes, now_ms)[..],
+                    [OrderEvent::Error {
+                        code: OrderError::AgreementMismatch,
+                        ..
+                    }]
+                ));
+            }
+        }
+        assert!(ordering(&server).starts_at.is_none());
+        configure(&mut server, &mut second, &cert, now_ms);
+        server.advance_clock(now_ms + 1000, unix(now_ms + 1000));
+        assert!(ordering(&server).head > 0, "{ending}");
+        let left = ending != "other world";
+        assert_eq!(ordering(&server).active, if left { 0b011 } else { 0b111 });
+        assert_eq!(
+            departures(&server),
+            if left { vec![(2, false)] } else { vec![] },
+            "{ending}"
+        );
+    }
+}
+
+/// The others pause, change the speed, slow the clock for one of them and
+/// compare their worlds as before; a missing player is asked for none of it.
+#[test]
+fn a_missing_player_holds_back_nothing_in_the_match_the_others_play() {
+    let key = SecretKey::new([73; 32]);
+    let (mut server, [mut first, mut second, mut missing], cert) = crashed_loader(&key);
+    for now_ms in [0, 40_000, LOADING_SILENCE_MS] {
+        configure(&mut server, &mut first, &cert, now_ms);
+        configure(&mut server, &mut second, &cert, now_ms);
+        server.advance_clock(now_ms, unix(now_ms));
+    }
+    let start = LOADING_SILENCE_MS + START_DELAY_MS;
+    assert_eq!(ordering(&server).starts_at, Some(start));
+
+    // A VO1C clock waits for every other player's first report.
+    let at = start + 1000;
+    server.advance_clock(at, unix(at));
+    pace_report(&mut server, &mut first, OrderPace::KeepingUp, 45, at);
+    pace_report(&mut server, &mut second, OrderPace::Behind, 40, at);
+    server.advance_clock(at + 1, unix(at + 1));
+    assert_eq!(ordering(&server).pace.rate, 30);
+
+    for player in [&mut first, &mut second] {
+        speed_control(&mut server, player, 0, 0, at + 1);
+        pause_control(&mut server, player, 0, 0, false, at + 1);
+    }
+    assert!(matches!(
+        speed_control(&mut server, &mut first, 1, 20, at + 1),
+        OrderEvent::SpeedStatus {
+            supported_sources: 0b111,
+            active_sources: 0b111,
+            refused: None,
+            ..
+        }
+    ));
+    assert_eq!(ordering(&server).pace.ceiling, 20);
+    assert!(matches!(
+        pause_control(&mut server, &mut first, 1, 0, true, at + 1),
+        OrderEvent::PauseStatus {
+            supported_sources: 0b111,
+            active_sources: 0b111,
+            paused: true,
+            ..
+        }
+    ));
+    pause_control(&mut server, &mut second, 1, 1, false, at + 2);
+
+    // The two agree on one frame. Back in the match, the third is compared
+    // with them, and then named.
+    report_checksums(&mut server, &mut first, &[(15, 7)], at + 2);
+    report_checksums(&mut server, &mut second, &[(15, 7)], at + 2);
+    assert!(desyncs(&server, &mut first).is_empty());
+    configure(&mut server, &mut missing, &cert, at + 2);
+    assert_eq!(ordering(&server).missing(), 0);
+    report_checksums(&mut server, &mut missing, &[(15, 8)], at + 3);
+    assert!(matches!(
+        desyncs(&server, &mut first)[..],
+        [(
+            _,
+            OrderEntry::Desync {
+                sample_frame: 15,
+                outlier: 2,
                 ..
-            }) => Some(*source),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(departed, [1, 2]);
+            }
+        )]
+    ));
+
+    // Without a third voice, two who differ name the later one.
+    let (mut server, [mut first, mut second, _], cert) = crashed_loader(&key);
+    for now_ms in [0, 40_000, LOADING_SILENCE_MS] {
+        configure(&mut server, &mut first, &cert, now_ms);
+        configure(&mut server, &mut second, &cert, now_ms);
+        server.advance_clock(now_ms, unix(now_ms));
+    }
+    server.advance_clock(at, unix(at));
+    report_checksums(&mut server, &mut first, &[(15, 7)], at);
+    report_checksums(&mut server, &mut second, &[(15, 9)], at);
+    assert_eq!(desyncs(&server, &mut first).len(), 1);
 }
 
 #[test]
@@ -3674,6 +4022,56 @@ fn a_leave_before_any_ready_keeps_the_start_closed_once_its_room_is_gone() {
             ..
         }]
     ));
+}
+
+/// A match that cannot load has no Ready to send: its player leaves with the
+/// admitted hop alone, and the start is off for the one who can play.
+#[test]
+fn a_player_leaves_a_start_it_was_never_ready_for() {
+    let key = SecretKey::new([73; 32]);
+    let cert = certificate(&key, 3, 2000);
+    for waits_already in [true, false] {
+        let mut server = RelayServer::new(key.clone(), 2);
+        let mut players = [client(&key, 0), client(&key, 1)];
+        let mut leave = Vec::new();
+        assert_eq!(
+            players[0].leave_ordering(&mut leave),
+            Err(RelayError::Unregistered),
+            "a hop the relay never let in has no place to leave"
+        );
+        for player in &mut players {
+            assert!(!player.is_admitted());
+            connect(&mut server, player, 0);
+            assert!(player.is_admitted());
+        }
+        let [leaver, other] = &mut players;
+        if waits_already {
+            configure(&mut server, other, &cert, 500);
+        }
+        leaver.leave_ordering(&mut leave).unwrap();
+        assert!(!leaver.ordering_is_configured());
+        // The first acknowledgement is lost, and the same datagram goes again.
+        server
+            .process_at(endpoint(leaver), &leave, unix(1000), 1000)
+            .unwrap();
+        let mut again = Vec::new();
+        leaver.leave_ordering(&mut again).unwrap();
+        assert_eq!(again, leave);
+        assert!(matches!(
+            events(&mut server, leaver, &again, 1256).as_slice(),
+            [OrderEvent::Left]
+        ));
+        assert!(
+            matches!(
+                configure(&mut server, other, &cert, 2000).as_slice(),
+                [OrderEvent::Error {
+                    code: OrderError::Inactive,
+                    ..
+                }]
+            ),
+            "waits_already {waits_already}"
+        );
+    }
 }
 
 #[test]

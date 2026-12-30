@@ -253,7 +253,7 @@ Layout `0xA335AD26` adds `ActionHeld::routines` to store engine-side Wasm micro
 routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
 earlier layout converts with an empty routine map.
 
-Layout `0xF3D264FE` adds the writing build's version (`build_version`) to the
+Layout `0xF88A2CE0` adds the writing build's version (`build_version`) to the
 snapshot and its header. Earlier saves convert with an empty version, so their
 list rows use the layout fallback until the next ordinary save.
 

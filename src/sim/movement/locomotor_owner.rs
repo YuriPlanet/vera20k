@@ -26,7 +26,9 @@ use crate::sim::movement::track_host::track_occupation_cleared;
 use crate::sim::movement::walk_head::release_walk_occupation_before_foot_limbo;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::pathfinding::PathGrid;
+use crate::sim::rng::SimRng;
 use crate::sim::world::ObjectSubstrate;
+use crate::sim::world::Simulation;
 use crate::sim::world::gated::LifecycleTestEvents;
 
 /// The Unit setter's Drive for a Teleporter (`0x007425E6..0x0074277E`): the
@@ -220,6 +222,68 @@ pub(crate) fn try_end_piggyback(
             id,
             rules,
         )
+}
+
+/// A landing can end in the ordinary movement update or earlier when a
+/// Change House trigger sends the unit idle. Whichever gets there first
+/// restores the unit's own locomotor and its power exactly once.
+/// Phobos (hook `0x0054DADC`) then powers the locomotor a Jumpjet hands back
+/// as its owner now is: on, or off for a Deactivated one or one under EMP.
+/// gamemd leaves the power it had when it was suspended, because an edge
+/// while aloft reaches the Jumpjet alone. An unpowered Hover settles, and no
+/// unpowered unit scatters. Fly's own Power_Off (`0x004CFD20`) adds nothing
+/// here: it acts on a moving Fly, and this one has just landed.
+pub(crate) fn foot_ai_end_piggyback(
+    scenario_rng: &mut SimRng,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    houses: &Houses,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    binary_frame: u32,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let Some(entity) = substrate.entities.get(id) else {
+        return false;
+    };
+    if !piggyback_end_admitted(entity) {
+        return false;
+    }
+    let jumpjet = entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
+    let restored = end_admitted_piggyback(
+        &substrate.occupancy,
+        &mut substrate.entities,
+        &substrate.miners,
+        interner,
+        houses,
+        resolved_terrain.as_ref(),
+        binary_frame,
+        id,
+        rules,
+    );
+    if !(restored && jumpjet && rules.phobos()) {
+        return restored;
+    }
+    let entities = &mut substrate.entities;
+    if entities.is_offline(id) || entities.is_under_emp(id) {
+        if !Simulation::hover_power_off(scenario_rng, substrate, resolved_terrain, id)
+            && let Some(locomotor) = substrate
+                .entities
+                .get_mut(id)
+                .and_then(|entity| entity.locomotor.as_mut())
+        {
+            locomotor.power_off();
+        }
+    } else if let Some(locomotor) = entities
+        .get_mut(id)
+        .and_then(|entity| entity.locomotor.as_mut())
+    {
+        locomotor.power_on();
+    }
+    restored
 }
 
 /// END of the active piggyback ([`end_piggyback`]) for a caller that has
@@ -434,3 +498,7 @@ pub(crate) fn owner_is_warping(
 #[cfg(all(test, tests_sim_movement))]
 #[path = "locomotor_owner_tests.rs"]
 mod tests;
+
+#[cfg(all(test, tests_sim_movement))]
+#[path = "locomotor_owner_lift_tests.rs"]
+mod lift_tests;

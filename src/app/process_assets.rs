@@ -412,6 +412,19 @@ impl ProcessAssets {
             });
     }
 
+    /// The declaration and root are enough for the lobby. Resolve and open
+    /// the module only when the player chooses to use it.
+    pub fn net_transport_module(
+        &self,
+    ) -> Option<(
+        crate::assets::mod_definition::NetTransportDecl,
+        std::path::PathBuf,
+    )> {
+        let decl = self.resources.net_transport.clone()?;
+        let dir = self.resources.mod_folder.as_deref()?;
+        Some((decl, dir.to_path_buf()))
+    }
+
     /// The launch's mod folder's files, or why they could not be read;
     /// `None` without a mod.
     fn mod_files(&self) -> Option<&Result<ModFiles, String>> {

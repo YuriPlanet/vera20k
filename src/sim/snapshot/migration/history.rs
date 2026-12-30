@@ -1366,11 +1366,25 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Nobody in an older save has begun to back out of a jam. A vehicle under
+    // way then is watched from its next order.
+    Writer {
+        layout: 0x9AF0_7497,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // No player in an older loadout phase has said that they still choose, so
+    // it waits for all of them until its countdown ends, as it did.
+    Writer {
+        layout: 0x9645_885F,
+        after: &[0x9AF0_7497],
+        adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
     // New saves record the VERA20K release that wrote them. Older saves have
     // no stored version and keep relying on their saved layout id.
     Writer {
-        layout: 0xF3D2_64FE,
-        after: &[0xBCC8_2534],
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
         adds: &[
             Fields("GameSnapshot", &["build_version"]),
             Fields("GameSnapshotHeader", &["build_version"]),

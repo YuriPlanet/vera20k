@@ -33,6 +33,8 @@
 //! forks carry it. A match without `StartingDropships` holds the default
 //! value and hashes as before.
 
+use std::hash::{Hash, Hasher};
+
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::general::DropshipDeliveryMode;
 use crate::rules::ruleset::{GeneralRules, RuleSet};
@@ -79,6 +81,12 @@ impl LoadoutType {
             .map_or(0, |object| rules.type_cost(object))
     }
 }
+
+/// VERA: a House whose players have said nothing for this long while they
+/// choose has lost them all (`DropshipLoadouts::choosing`). Their games say so
+/// every few seconds, and as long a silence ends the other waits of a match
+/// for them (docs/en/Networking.md, "Missing players").
+const DROPPED_OUT_MS: u32 = 30_000;
 
 /// One House's three dropships and `CurrentDropship`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -202,7 +210,7 @@ struct SenderRecords {
 }
 
 /// The scenario's loadout keys and every House's loadouts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DropshipLoadouts {
     /// Houses whose country sets its own `DropshipAllowableUnits`, with
     /// the resolved list and maximums.
@@ -233,6 +241,13 @@ pub struct DropshipLoadouts {
     /// arrived, and who confirmed the loadout.
     #[serde(default)]
     heard: Vec<SenderRecords>,
+    /// When a player of each House last said that they still choose, in the
+    /// phase's time and in House order. In relay-ordered play their games do
+    /// so every few seconds, so the others need not wait out the countdown
+    /// for a player who dropped out. Empty where no game says so: offline,
+    /// in direct play, and in recordings from before games did.
+    #[serde(default)]
+    choosing: Vec<(InternedId, u32)>,
     /// The closed phase's length in frames; 0 without one.
     #[serde(default)]
     phase_length: u32,
@@ -244,6 +259,34 @@ pub struct DropshipLoadouts {
     /// Houses whose country sets its own Phobos keys, with the result.
     house_settings: Vec<(InternedId, LoadoutSettings)>,
     houses: Vec<HouseLoadout>,
+}
+
+/// All of it, but `choosing` only once a game has said so: until then the
+/// checksum is the one older recordings hold.
+impl Hash for DropshipLoadouts {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        let Self {
+            house_lists,
+            presets,
+            carriers,
+            phase,
+            drafts,
+            heard,
+            choosing,
+            phase_length,
+            allowable,
+            maximums,
+            scenario,
+            house_settings,
+            houses,
+        } = self;
+        (house_lists, presets, carriers, phase, drafts, heard).hash(hasher);
+        (phase_length, allowable, maximums).hash(hasher);
+        (scenario, house_settings, houses).hash(hasher);
+        if !choosing.is_empty() {
+            choosing.hash(hasher);
+        }
+    }
 }
 
 /// What one House's loadout plays with.
@@ -470,6 +513,7 @@ impl DropshipLoadouts {
             houses: Vec::new(),
             phase: None,
             drafts: Vec::new(),
+            choosing: Vec::new(),
             heard: Vec::new(),
             phase_length: 0,
         }
@@ -770,6 +814,29 @@ impl DropshipLoadouts {
         let entry = &mut self.heard[index];
         entry.count += 1;
         entry.continued |= continued;
+    }
+
+    /// A player of `house` says that they still choose.
+    pub(crate) fn still_choosing(&mut self, house: InternedId) {
+        let Some(phase) = self.phase else {
+            return;
+        };
+        let index = self.choosing.partition_point(|(owner, _)| *owner < house);
+        match self.choosing.get_mut(index) {
+            Some(entry) if entry.0 == house => entry.1 = phase.elapsed_ms,
+            _ => self.choosing.insert(index, (house, phase.elapsed_ms)),
+        }
+    }
+
+    /// Whether `house`, whose players had not confirmed by `elapsed_ms` of
+    /// the phase, has lost them all.
+    fn dropped_out(&self, house: InternedId, elapsed_ms: u32) -> bool {
+        let last_ms = self
+            .choosing
+            .iter()
+            .find(|(owner, _)| *owner == house)
+            .map_or(0, |(_, at_ms)| *at_ms);
+        !self.choosing.is_empty() && elapsed_ms.saturating_sub(last_ms) >= DROPPED_OUT_MS
     }
 
     /// How many of `sender`'s loadout records have executed.
@@ -1201,7 +1268,8 @@ impl crate::sim::world::Simulation {
     /// or when `DropshipCountdown` runs out ([`Self::dropship_choosing_limited`]),
     /// which accepts the picks each of the others had made; the phase closes
     /// `DropshipStartCountdown` seconds later. The picks of a player who left
-    /// or lost the connection are accepted at once.
+    /// or lost the connection are accepted at once, and once the others are
+    /// ready those of players who dropped out ([`DROPPED_OUT_MS`]).
     pub(crate) fn step_dropship_phase(&mut self, rules: &RuleSet) {
         let Some(mut phase) = self.session.dropship_loadouts().phase else {
             return;
@@ -1217,7 +1285,12 @@ impl crate::sim::world::Simulation {
                 .into_iter()
                 .filter(|&house| !self.session.dropship_loadouts().has_committed(house))
                 .partition(|house| players.contains(house));
-            let ready = pending.is_empty() || left == Some(0);
+            let loadouts = self.session.dropship_loadouts();
+            let nobody_chooses = players.len() > pending.len()
+                && pending
+                    .iter()
+                    .all(|&house| loadouts.dropped_out(house, phase.elapsed_ms));
+            let ready = pending.is_empty() || left == Some(0) || nobody_chooses;
             let accepted = gone
                 .into_iter()
                 .chain(pending.into_iter().filter(|_| ready));
@@ -1239,6 +1312,7 @@ impl crate::sim::world::Simulation {
         loadouts.phase_length = phase.frames;
         loadouts.drafts.clear();
         loadouts.heard.clear();
+        loadouts.choosing.clear();
         // The world starts now: every timer the scenario started counts from
         // here, and [`ScenarioSession::battle_frame`] leaves the phase out.
         // RESIDUAL: ore/ice growth, fog regrowth and Wasm module timers

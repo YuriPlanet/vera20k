@@ -122,6 +122,11 @@ impl std::hash::Hash for PathBatch {
             b"formation-arrivals".hash(hasher);
             self.arrivals.hash(hasher);
         }
+        if !self.trips.is_empty() {
+            b"head-on-trips".hash(hasher);
+            self.trips.hash(hasher);
+            self.standing.hash(hasher);
+        }
     }
 }
 
@@ -662,6 +667,8 @@ mod tests {
             arrivals: BTreeMap<u64, super::super::formation_arrival::Arrival>,
             paced: BTreeMap<u64, super::super::group_pace::PaceMember>,
             files: BTreeMap<u64, super::super::vehicle_files::Entry>,
+            trips: BTreeMap<u64, super::super::back_out::Trip>,
+            standing: BTreeMap<u64, super::super::back_out::Stand>,
             pending: Vec<(u64, WaitingRequest)>,
             left_out_code2: BTreeMap<u64, u8>,
             left_out_recursions: BTreeMap<u64, WaitingRequest>,
@@ -677,6 +684,8 @@ mod tests {
             arrivals: Default::default(),
             paced: Default::default(),
             files: Default::default(),
+            trips: Default::default(),
+            standing: Default::default(),
             pending: vec![(3u64, urgent), (6, reentry), (4, NoQueue)],
             left_out_code2: BTreeMap::from([(3u64, 2u8)]),
             left_out_recursions: BTreeMap::from([(6u64, reentry)]),

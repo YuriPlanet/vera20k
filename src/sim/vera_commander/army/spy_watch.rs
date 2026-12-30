@@ -721,7 +721,7 @@ pub(crate) fn plan_with_cache(
         .filter(|unit| {
             matches!(unit.kind, Kind::Infantry | Kind::Vehicle)
                 && !unit.in_team
-                && !unit.docked
+                && super::super::supply::for_demand(sim, view, profiles, unit)
                 && Some(unit.id) != state.scout
                 && !out_with_attack(state, unit.id)
                 && !state
@@ -752,6 +752,10 @@ pub(crate) fn plan_with_cache(
                     .is_some_and(|manager| manager.is_full(manager.count()))
         })
         .collect();
+    // A detector still leaving the producer covers one vacancy,
+    // but must not receive a post or a chase order yet.
+    let mut arriving: Vec<_> = free.iter().copied().filter(|u| u.docked).collect();
+    free.retain(|u| !u.docked);
     // The detector the posts are laid out for: the cheapest it can build,
     // or else the cheapest it has.
     let detector = cheapest.map(|(_, type_id)| type_id).or_else(|| {
@@ -1229,7 +1233,11 @@ pub(crate) fn plan_with_cache(
                 && home.is_none_or(|reach| reach_cell(sim, reach, post.cell, 3).is_some())
                 && !*raid.get_or_insert_with(|| raided(view, profiles, tuning)) =>
             {
-                short.push(post.cell);
+                if let Some(index) = arriving.iter().position(|u| stand(u, post.cell).is_some()) {
+                    arriving.swap_remove(index);
+                } else {
+                    short.push(post.cell);
+                }
             }
             None => {}
         }
@@ -1248,23 +1256,14 @@ pub(crate) fn detector_with_roster(
     owner: InternedId,
     roster: Option<&crate::sim::commander_bridge::PlayerBuildRoster<'_>>,
 ) -> Option<InternedId> {
-    let building = sim
-        .production()
-        .factories()
-        .iter_insertion_ordered()
-        .into_iter()
-        .filter(|factory| factory.owner() == owner)
-        .any(|factory| {
-            factory
-                .object()
-                .and_then(|object| profiles.get(object.type_id))
-                .is_some_and(|profile| {
-                    profile.detect_disguise
-                        && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
-                        && !profile.flies
-                        && !profile.naval
-                })
-        });
+    let building = super::super::supply::orders(sim, owner).any(|(id, _)| {
+        profiles.get(id).is_some_and(|profile| {
+            profile.detect_disguise
+                && matches!(profile.kind, Kind::Infantry | Kind::Vehicle)
+                && !profile.flies
+                && !profile.naval
+        })
+    });
     if building {
         return None;
     }

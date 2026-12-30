@@ -1,0 +1,27 @@
+[package]
+name = "vera20k-wasm-net"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Transport-agnostic Wasm network transport plugin host (vera:net@1.0) for VERA20k mods"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+log = "0.4"
+wasmparser = "0.245"
+
+[target.'cfg(not(any(target_os = "wasi", target_os = "horizon", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies]
+getrandom = { version = "=0.3.4" }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+
+[dev-dependencies]
+wat = "1"
+
+[lints]
+workspace = true

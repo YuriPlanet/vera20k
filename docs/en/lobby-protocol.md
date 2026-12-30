@@ -76,12 +76,15 @@ caller's ([sign-in headers](#sign-in-headers)). A game in the lobby asks for the
 `kind=41` list, and `GET /v1/matches` with it, every 5 seconds (30 before), and for
 `kind=0` every 53.
 Clients poll at most once per second. Responses contain at most 256 events and
-256 KiB of UTF-8 JSON.
+256 KiB of UTF-8 JSON. A command's own events follow the unread ones, or wait for the next
+response when they do not fit. A refusal brings none: a client refused with a 409 such as
+`stale_revision` polls at once for what it missed.
 `GET /v1/events/stream?after=<cursor>` with a WebSocket upgrade and the bearer (400
 without an upgrade) pushes the same replies as text frames, from `after` on,
 as soon as a request, ack or expiry adds events. Frames continue from the stream's last
 frame, so one can repeat events a command reply already delivered or arrive behind it;
-the game keeps the newer cursor and drops events it has. Its only message is
+the game keeps the newer cursor and drops events it has. `revision` starts again in each
+room, so a client tells overtaken `options` by their `sequence`. The stream's only message is
 `{"ack":<cursor>}`, every 15 seconds (at most 60 a minute): it counts as a request for
 idle expiry and is answered with a frame, empty when nothing is new. A newer stream of
 the session closes the older with 4000 `replaced`; a stream whose request would now fail
@@ -154,7 +157,7 @@ Commands and their payloads:
 | `unban_watcher` | `{name}` (host lifts a spectator ban) |
 | `map_upload` | `{digest,byte_length,offset,data,resource?}` |
 | `chat` | `{text,to:[name],action,visit?}` |
-| `ping` | `{}` (accepted and ignored; only older games send it) |
+| `ping` | `{}` (changes nothing; the launcher sends it for its unread events) |
 | `locales` | `{names:[name]}` |
 | `set_locale` | `{locale}` |
 | `buddies` | `{}` |
@@ -287,6 +290,8 @@ Windows punctuation and fits the lobby's 256 UTF-8 bytes without control charact
 `launch.local_player_index` from the authenticated player; it never uses the host's.
 `slot` uses `SkirmishLocalSlot` serde. Options are authored only by the room owner;
 the service increments `revision` and clears guest readiness on a material change.
+A guest's `choices` clears that guest's readiness. Unchanged options reach nobody, so the
+launcher answers every choice with another `seed`; a match takes its seed from `game_started`.
 Starting requires at least two playing participants, counting the actual
 `launch.opponents` AI rows. A host can select an AI opponent and start alone;
 `ai_player_count` without an AI row is insufficient. AI players may play while observers
@@ -334,6 +339,11 @@ Event kinds and payloads:
 | `balance` | `{teams:[{name,team}]}` |
 | `start_prompt` | `{}` ([Start prompt](#start-prompt)) |
 | `error` | `{code,message}` |
+
+Joining or creating a channel leaves the last one: `channel_left` and the `joined` or
+`created` after it arrive together, unless a full response leaves the second to the next.
+So a client takes a player who left a room back to the public lobby only once it has read
+all events it was sent and none of the player's joins or creates is unanswered.
 
 A `chat` event's `sent_at` is the Unix time in seconds the service sent it. Games
 show it, in the player's local time, before each line of the chat lobby.
@@ -409,9 +419,10 @@ and the relay accepts no other FPS (`FRAME_RATES` in `services/relay-protocol`).
 The certificate lasts 24 hours;
 every UDP control still needs a live authenticated short-lived ticket. The relay
 binds the first matching startup agreement to this roster/clock and starts once
-every remaining signed source is ready. A source that never becomes ready leaves
-in the first frame after 60 seconds of silence, or 3 minutes after the first
-Ready; a match federated over several relays is cancelled instead. Renewals
+every signed source it still waits for is ready. It stops waiting for a source after
+60 seconds of silence, or 3 minutes after the first Ready, if two others remain; that
+source keeps its place and can still become ready (relay README "Missing players"). A
+match federated over several relays is cancelled instead. Renewals
 preserve the timeline and batch IDs.
 `federation`, present only in a federated match, is the same base64url roster
 in every grant: `VO1F`, room UUID16, relay count (2–6), then per relay IPv4,
@@ -659,7 +670,9 @@ error that ended the match on this game: `agreement_mismatch`, `start_cancelled`
 not load on this game, or loaded and could not begin, names the part that failed:
 `load_map`, `load_rules`, `load_assets` (the game's or the mod's archives),
 `load_graphics`, `load_sidebar`, `load_screen` (the loading screen), `load_network` (the
-connection, as when the relay fell silent meanwhile) or `load_other`. Nothing was played
+connection, as when the relay fell silent meanwhile) or `load_other`. One that stopped
+loading because another player's game gave the start up says `start_cancelled`, as a game
+does whose start the relay calls off. Nothing was played
 then, and the rest of that report says no more than `platform` and, for a game that was
 coming back to its match, that it had `started`. Later games can name other errors.
 `start_hash` is null once the
@@ -720,8 +733,8 @@ A malformed extension leaves the rest of the report usable on supporting lobbies
     when the system named none from 20 to 1000 Hz, and `vsync` the player's
     VSync setting.
 
-A start cancelled before the map has loaded, also by a player who left while others
-loaded, and a locally timed solo game have no network sample. A game that a launcher
+A start the lobby cancelled before the map has loaded, also because a player left the
+room meanwhile, and a locally timed solo game have no network sample. A game that a launcher
 started in a room of this lobby ([`[Relay] Room`](spawn.md#online-rooms)) sends its
 report the same way; one played through a launcher's own game service sends none. A game
 that came back to a running match reports what it played since it caught up, with the
@@ -1254,7 +1267,8 @@ Quick Match to play them.`, at most once every 5 minutes from each network.
 The host's game then leaves and `create`s the two-player game `<host>'s_game` with
 `tournament:1` and the `ex_info` of a Create; the guest's stays in `Lob_40_0`, lists `kind=41`
 up to 30 times, 100 ms apart, for that name (without case) and joins it, which leaves
-`Lob_40_0`. For 2 minutes a room the paired host creates is that pairing's: only the paired
+`Lob_40_0`. The desktop launcher looks for up to 45 seconds.
+For 2 minutes a room the paired host creates is that pairing's: only the paired
 guest sees it listed or may join it (anyone else `room_full`), until the guest has joined.
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),

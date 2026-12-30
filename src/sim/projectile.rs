@@ -1369,6 +1369,33 @@ impl Projectile {
         self.velocity
     }
 
+    /// Predict a vertical descent without advancing the projectile.
+    /// Reuse the flight ramp and integer projection used by Bullet AI.
+    pub fn vertical_descent(&self, ground: i32) -> Option<i32> {
+        let ProjectileTrajectory::Vertical { acceleration, max_speed, .. } = self.trajectory else {
+            return None;
+        };
+        let mut v = self.velocity;
+        let mut z = self.position.z;
+        for frames in 1..=96 {
+            v = vertical_velocity_ramp(v, acceleration, max_speed);
+            let step = v.integer_projection();
+            if step.z >= 0 || step.x != 0 || step.y != 0 {
+                return None;
+            }
+            z = z.checked_add(step.z)?;
+            if z < ground {
+                return Some(frames);
+            }
+        }
+        None
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_trajectory_for_test(&mut self, value: ProjectileTrajectory) {
+        self.trajectory = value;
+    }
+
     pub const fn trajectory(&self) -> ProjectileTrajectory {
         self.trajectory
     }
@@ -1551,7 +1578,8 @@ pub enum ProjectileDetonationReason {
     /// Phobos `BulletExt::Detonate` (an AttachEffect `ExpireWeapon`,
     /// `RevengeWeapon` or `ReflectDamage` shot): the bullet is created at the
     /// shot's coordinates and exploded at once, so it takes no cluster loop
-    /// but keeps its real impact coordinate.
+    /// but keeps its real impact coordinate. With Phobos on a death weapon's
+    /// bullet does the same (`0x0070D77F`).
     AttachEffectShot,
     /// A `NUKE` impact's wait ended: its anim is gone (`0x00466771`).
     AnimEnded,

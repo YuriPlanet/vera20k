@@ -37,8 +37,9 @@ concurrency:
 jobs:
   released-clients:
     runs-on: ubuntu-24.04
-    # Each client's match waits out the relay's 60 s loading silence.
-    timeout-minutes: 30
+    # Each client's match waits out the relay's 60 s loading silence, then the
+    # ten minutes after which it removes a silent player.
+    timeout-minutes: 45
     env:
       # One target for every tree, so released trees reuse the dependency builds.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target

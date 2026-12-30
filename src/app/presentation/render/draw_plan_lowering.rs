@@ -645,6 +645,19 @@ impl NativeDisplayOrder {
             policy,
         })
     }
+
+    pub(crate) fn anim_draw(&self, id: DrawId, surface_wake: bool) -> Option<ObjectDraw> {
+        let mut draw = self.object_draw(id, SpriteEncoding::Plain)?;
+        if surface_wake && draw.layer.0 == DisplayLayer::GROUND.index() {
+            // Hulls only read depth. Sailing up-screen can put an older ripple
+            // after the hull even with the wake's negative YSortAdjust. Draw
+            // it on Surface, using its absolute rank to keep wakes in order
+            // after existing Surface draws and before every Ground unit.
+            draw.display_order += self.starts[usize::from(draw.layer.0)] as u64;
+            draw.layer = TacticalLayer(DisplayLayer::SURFACE.index());
+        }
+        Some(draw)
+    }
 }
 
 /// Restore the Display draw order ([`NativeDisplayOrder`]) after the

@@ -1264,8 +1264,8 @@ pub enum LauncherCheckboxId {
     /// The music plays both editions' songs, Red Alert 2's and Yuri's
     /// Revenge's; off, each edition plays only its own. Takes effect at once.
     MixEditionPlaylists,
-    /// Far-off fights sound dull, blasts in sight carry further and the
-    /// battle gets quieter as the camera zooms out; off, the original's sound
+    /// Blasts in sight carry further and the battle gets quieter as the
+    /// camera zooms out; off, the original's sound
     /// (`audio::sfx::distance`). Takes effect at once.
     DistanceSound,
     /// Shift + left click on a mobile build cameo queues several copies.

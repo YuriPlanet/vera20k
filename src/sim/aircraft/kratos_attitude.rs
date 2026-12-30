@@ -97,9 +97,7 @@ pub(crate) fn eligible(entity: &GameEntity, rules: &RuleSet, interner: &StringIn
 }
 
 fn clear_attitude(entities: &mut EntityStore, id: u64) {
-    if let Some(entity) = entities.get_mut(id) {
-        entity.clear_kratos_aircraft_attitude();
-    }
+    entities.clear_kratos_aircraft_attitude(id);
 }
 
 /// Kratos `Status.cpp` `IsDeadOrInvisible(TechnoClass*)`: absent object,
@@ -410,9 +408,7 @@ pub(crate) fn on_update(
     let is_moving = motion_query::is_moving(entity) == Some(true);
 
     let mut att = entities
-        .get(id)
-        .and_then(|entity| entity.kratos_aircraft_attitude())
-        .copied()
+        .kratos_aircraft_attitude(id)
         .unwrap_or(KratosAircraftAttitude::setup(location, type_ref.index()));
     if att.type_ref != type_ref.index() {
         att = KratosAircraftAttitude::setup(location, type_ref.index());
@@ -473,12 +469,10 @@ pub(crate) fn on_update(
         }
     }
 
-    if let Some(entity) = entities.get_mut(id) {
-        if att.is_active() {
-            entity.set_kratos_aircraft_attitude(att);
-        } else {
-            entity.clear_kratos_aircraft_attitude();
-        }
+    if att.is_active() {
+        entities.set_kratos_aircraft_attitude(id, att);
+    } else {
+        entities.clear_kratos_aircraft_attitude(id);
     }
 }
 

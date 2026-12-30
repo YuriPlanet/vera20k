@@ -278,7 +278,7 @@ impl Simulation {
         // itself, so a live spawner's Limbo runs its SpawnManager's owner arm:
         // docked children UnInit with a zero regen timer, and airborne ones
         // turn kamikaze on the wing's target (`0x006B7100`).
-        self.notify_pointer_expired(stable_id, context.reborrow());
+        self.notify_limbo_expired(stable_id, context.reborrow());
 
         let unmarked = unmark_entity_remove(
             self.playfield_bounds(),

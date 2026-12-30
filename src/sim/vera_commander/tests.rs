@@ -4166,6 +4166,51 @@ fn wants_tech_engineer_skips_unreachable_and_shunned_tech() {
         "reachable safe tech building must trigger engineer production"
     );
 
+    // The second engineer should still be ordered for a second site, but
+    // the first one in production and the next in line already cover both.
+    let mut queued = sim.clone();
+    let ty = sim.interner().get("ENGINEER").unwrap();
+    let category = crate::sim::production::ProductionCategory::Infantry;
+    let requested = |sim: &Simulation| {
+        let mut state = CommanderState::default();
+        let options = BrainTuning {
+            next_gen: true,
+            smart_macro: true,
+            infantry_credits: 5_000,
+            ..Default::default()
+        };
+        let _ = think(
+            sim,
+            &rules,
+            &profiles,
+            &options,
+            owner,
+            &mut state,
+            Dice::new(1),
+            true,
+        );
+        state.plan.infantry.contains(&eng_idx)
+    };
+    assert!(requested(&queued));
+    assert!(
+        queued
+            .production_mut_for_test()
+            .factories_mut()
+            .test_enqueue_kernel(owner, category, ty, 1, 500)
+    );
+    assert_eq!(supply::orders(&queued, owner).count(), 1);
+    assert!(!requested(&queued));
+    queued
+        .spawn_object("CAOILD", "Russians", 25, 15, 0, &rules)
+        .unwrap();
+    assert!(requested(&queued));
+    queued
+        .production_mut_for_test()
+        .factories_mut()
+        .test_enqueue_kernel(owner, category, ty, 2, 500);
+    assert_eq!(supply::orders(&queued, owner).count(), 2);
+    assert!(!requested(&queued));
+
     // Once that tech building is shunned (hut_fails), engineer production stops again.
     state_reach.army.hut_fails.push((home_oil, 0));
     let _ = think(
@@ -6617,4 +6662,12 @@ fn expansion_defense_checks_weapon_power_and_spending_limits() {
     sim.spawn_object("TOWER", "Russians", 50, 20, 0, &rules)
         .unwrap();
     assert_ne!(decide(&mut sim, 2200, 60, true), Some(tower));
+}
+
+#[test]
+fn a_bridge_trip_does_not_staff_a_tech_capture() {
+    let sites = [(19, (12, 9))];
+    assert!(covers_tech(None, &sites));
+    assert!(covers_tech(Some(19), &sites));
+    assert!(!covers_tech(Some(23), &sites));
 }

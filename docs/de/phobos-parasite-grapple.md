@@ -84,6 +84,17 @@ Parasite.GrappleAnim=                 ; nullbare Animation; unset erbt global
   nicht registrierter Animation) wird keine Animation erzeugt; der Grapple
   beginnt und läuft trotzdem normal weiter.
 
+## Verfehlte Sprünge
+
+Eine Terrordrohne, ein Hund oder ein Riesenkalmar, dessen Opfer am Ende des
+Sprungs weg oder nicht mehr gültig ist, kehrt in die Zelle des Absprungs
+zurück. Steht dort inzwischen eine andere Einheit, löscht das Original den
+Springer. Mit Phobos landet er stattdessen, nach Norden gerichtet, auf der
+nächsten Zelle, auf der er stehen kann, und wird nur gelöscht, wenn es keine
+gibt (`ParasiteClass_TryInfect_MissBehaviorFix`, Hook `0x62AA32`). Anders als
+bei Phobos gilt er in VERA nur dann als auf einer Brücke stehend, wenn diese
+Zelle eine Fahrbahn hat.
+
 ## Native Stellen
 
 - gamemd `ParasiteClass_AI` (Start `0x629FD0`; Hook bei `0x62A0AA`, 5 Bytes):

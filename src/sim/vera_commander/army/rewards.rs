@@ -11,6 +11,56 @@ fn radar(human: bool, satellite: bool) -> Option<i64> {
     (human && !satellite).then_some(180)
 }
 
+/// A mobile gunner can raid a base immediately. A delayed charge alone
+/// is less useful than a cash raid. Do not assume the lab owner's country.
+fn lab(sim: &Simulation, rules: &RuleSet, owner: InternedId, ty: &ObjectType) -> Option<i64> {
+    let side = ty.ai_base_planning_side;
+    crate::sim::commander_bridge::lab_products(sim, rules, owner, side)
+        .filter_map(|unit| {
+            let gun = super::super::model::raid_weapon(unit, rules)?;
+            let wh = rules.weapon_warhead(gun)?;
+            let p = Profile::of(unit, rules);
+            if !p.hits_ground() || !p.hits_land || p.only_submerged {
+                return None;
+            }
+            Some(if wh.ivan_bomb {
+                200
+            } else if p.teleport_move && p.speed > 0 && gun.damage > 0 && !wh.mind_control && !wh.temporal {
+                440
+            } else {
+                340
+            })
+        })
+        .max()
+}
+
+/// After the first training raid, check again halfway through the
+/// recruitment cycle while another permanent reward is still available.
+pub(crate) fn follow_up(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    ty: &ObjectType,
+) -> bool {
+    let Some(us) = sim.houses().get(&owner) else { return false };
+    if !(us.veteran_infantry() || us.veteran_units())
+        || ty.radar || ty.power > 0 || (rules.ares_form() && ty.infiltration_rules().custom)
+    {
+        return false;
+    }
+    if rules.is_build_tech(&ty.id) {
+        return lab(sim, rules, owner, ty).is_some_and(|value| value >= 340);
+    }
+    if ty.storage > 0 || ty.super_weapon.as_deref().is_some_and(|w| rules.super_weapon(w).is_some()) {
+        return false;
+    }
+    match ty.factory_type() {
+        Some(FactoryType::UnitType) => !us.veteran_units(),
+        Some(FactoryType::InfantryType) => !us.veteran_infantry(),
+        _ => false,
+    }
+}
+
 pub(crate) fn score(
     sim: &Simulation,
     rules: &RuleSet,
@@ -27,7 +77,7 @@ pub(crate) fn score(
     } else if ty.power > 0 {
         if attacking { 500 } else { 280 }
     } else if rules.is_build_tech(&ty.id) {
-        (!us.has_lab_technology(ty.ai_base_planning_side)).then_some(440)?
+        lab(sim, rules, owner, ty)?
     } else if ty
         .super_weapon
         .as_deref()
@@ -44,12 +94,15 @@ pub(crate) fn score(
             _ => return None,
         }
     };
-    // Prefer a permanent reward over cash and cash over a radar reset.
+    // Compare only feasible targets. Training applies to a whole army.
+    // Within its tier a nearby barracks can beat a distant war factory.
     let tier = match weight {
-        500 => 4,
-        440 | 400 | 320 => 3,
+        400 | 320 => 6,
+        440 => 5,
+        340 => 4,
+        500 => 3,
         360 => 2,
-        280 | 300 => 1,
+        280 | 300 | 200 => 1,
         _ => 0,
     };
     Some(tier * 10000 + weight * 100 / (30 + i64::from(distance)))
@@ -85,9 +138,13 @@ fn spy_skips_earned_rewards_before_raiding_cash() {
     add_credits(sim.houses_mut_for_test(), human, 1);
     assert!(rank(&sim, "WAR") > rank(&sim, "BAR") && rank(&sim, "BAR") > rank(&sim, "REF"));
     assert!(rank(&sim, "REF") > rank(&sim, "RAD"));
-    let us = sim.houses_mut_for_test().get_mut(&ai).unwrap();
-    us.grant_veteran_infantry();
-    us.grant_veteran_units();
+    let retry = |s: &Simulation, name: &str| follow_up(s, &rules, ai, rules.object(name).unwrap());
+    assert!(!retry(&sim, "WAR"));
+    sim.houses_mut_for_test().get_mut(&ai).unwrap().grant_veteran_infantry();
+    assert!(retry(&sim, "WAR"));
+    assert!(!retry(&sim, "BAR") && !retry(&sim, "REF"));
+    sim.houses_mut_for_test().get_mut(&ai).unwrap().grant_veteran_units();
+    assert!(!retry(&sim, "WAR"));
     assert!(rank(&sim, "WAR").is_none() && rank(&sim, "BAR").is_none());
     assert!(rank(&sim, "RAD").is_some());
     sim.houses_mut_for_test()
