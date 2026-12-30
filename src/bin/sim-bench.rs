@@ -765,14 +765,15 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 .into(),
         );
     }
+    let packed = args.skirmish_replay.as_deref().is_some_and(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vrep"))
+    });
+    if packed && !args.live_vrep {
+        return Err("a .vrep recording needs --live-vrep, or use a .json path".into());
+    }
     if args.live_vrep
-        && (args.save_checkpoint.is_some()
-            || args.load_checkpoint.is_some()
-            || args
-                .skirmish_replay
-                .as_deref()
-                .and_then(std::path::Path::extension)
-                != Some(std::ffi::OsStr::new("vrep")))
+        && (!packed || args.save_checkpoint.is_some() || args.load_checkpoint.is_some())
     {
         return Err(
             "--live-vrep needs --record-skirmish-replay <new.vrep> without checkpoints".into(),
@@ -2249,9 +2250,12 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             drop(runtime);
             let recorded = vera20k_core::sim::replay::ReplayLog::load(output)
                 .map_err(|error| error.to_string())?;
-            let checked =
-                headless_scenario::verify_replay(&args.ra2_dir, &recorded, Some(&args.map))
-                    .map_err(|error| error.to_string())?;
+            let checked = headless_scenario::verify_replay(
+                &args.ra2_dir,
+                &recorded,
+                Some(recorded.embedded_map().unwrap_or(&args.map)),
+            )
+            .map_err(|error| error.to_string())?;
             if args.live_vrep {
                 println!(
                     "vrep_verified {}",
@@ -2825,6 +2829,8 @@ mod skirmish_roster_tests {
     fn live_vrep_requires_a_vrep_path_and_no_checkpoints() {
         let packed = ["--record-skirmish-replay", "match.vrep", "--live-vrep"];
         assert!(recording(&packed).unwrap().live_vrep);
+        assert!(recording(&packed[..2]).is_err());
+        assert!(recording(&["--record-skirmish-replay", "match.VREP", "--live-vrep"]).is_ok());
         assert!(recording(&["--live-vrep"]).is_err());
         assert!(recording(&[]).is_ok_and(|args| !args.live_vrep));
         for option in ["--load-checkpoint", "--save-checkpoint"] {
