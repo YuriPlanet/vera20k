@@ -3643,6 +3643,20 @@ fn unit_repair_terms(
     }
 }
 
+/// Budget a vehicle's remaining work using this bay's actual repair
+/// steps. A disabled service is distinct from one that costs nothing.
+pub fn vehicle_repair_estimate(
+    rules: &RuleSet,
+    building: &crate::rules::object_type::ObjectType,
+    recipient: &crate::rules::object_type::ObjectType,
+    hp: i32,
+) -> Option<i32> {
+    let terms = unit_repair_terms(rules, Some(building), false, recipient, true);
+    let missing = recipient.strength.saturating_sub(hp).max(0);
+    let pulses = missing / terms.heal + i32::from(missing % terms.heal != 0);
+    (!terms.disabled).then(|| pulses.saturating_mul(terms.cost.max(0)))
+}
+
 /// OVER_OUT, Techno case 3 (`0x006F4C50`): with both ends tethered it sends
 /// UNTETHER to the sender, then the Radio receiver drops the contact; ROGER.
 fn techno_over_out(

@@ -334,4 +334,152 @@ mod tests {
         assert!(!heals(&sim, &rules, swimmer));
         assert!(!heals(&sim, &rules, plain));
     }
+
+    #[test]
+    fn optional_repairs_yield_to_dependent_patients_and_preserve_cash() {
+        let rules=RuleSet::from_ini(&clear_ground_ini(
+            "[General]\nRepairRate=.016\nRepairStep=10\nRepairPercent=20%\n\
+             [AircraftTypes]\n0=JET\n[JET]\nStrength=300\nAirportBound=yes\nDock=PAD\n\
+             [VehicleTypes]\n0=REGEN\n1=REGULAR\n2=CREW\n\
+             [REGEN]\nStrength=300\nCost=3000\nSpeed=5\nArmor=heavy\nPrimary=Gun\nSelfHealing=yes\n\
+             [REGULAR]\nStrength=300\nCost=200\nSpeed=5\nArmor=heavy\nPrimary=Gun\n\
+             [CREW]\nStrength=200\nSpeed=8\nArmor=light\nPrimary=Tool\nSecondary=Gun\n\
+             [Tool]\nDamage=-20\nRange=2\nROF=10\nProjectile=Shell\nWarhead=AP\n\
+             [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [Gun]\nDamage=40\nRange=5\nROF=30\nProjectile=Shell\nWarhead=AP\n[Shell]\nAG=yes\n\
+             [BuildingTypes]\n0=BAY\n[BAY]\nStrength=500\nUnitRepair=yes\nNumberOfDocks=1\n"
+        )).unwrap();
+        let mut sim = rival_arena_with_size(&rules, 7, 64);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let profiles = Profiles::new(sim.interner(), &rules);
+        let owner = sim.interner().get("Russians").unwrap();
+        let mut add = |name: &str, x, hp| {
+            let id = sim
+                .spawn_object(name, "Russians", x, 22, 0, &rules)
+                .unwrap();
+            let type_id = sim.interner().get(name).unwrap();
+            let kind = profiles.get(type_id).unwrap().kind;
+            sim.entities_mut_for_test()
+                .health_mut_for_test(id)
+                .unwrap()
+                .set_for_test(hp);
+            Own {
+                kind,
+                type_id,
+                hp,
+                mission: Some(MissionType::Guard),
+                ..engineer_at(id, (x, 22))
+            }
+        };
+        let bay = add("BAY", 20, 500);
+        let regen = add("REGEN", 25, 40);
+        let crew = add("CREW", 26, 200);
+        let regular = add("REGULAR", 27, 190);
+        let mut jet = add("JET", 30, 140);
+        jet.kind = Kind::Air;
+        let diagnose = |sim: &Simulation, units: Vec<Own>, state: &mut ArmyState, frame: u32| {
+            let mut view = huts_view(frame, units, vec![]);
+            view.owner = owner;
+            view.base_center = (20, 22);
+            review(sim, &rules, &view, &profiles, state);
+            let mut o = Orders::new(owner, frame.into(), frame);
+            o.start_tasks(state, &view, false);
+            o.during(Duty::Service, |o| {
+                pull_back(sim, &rules, &view, &profiles, state, o)
+            });
+            o.finish_tasks(state, &mut vec![]);
+        };
+        for (credits, eligible) in [(100, false), (CASH_RESERVE + 1, false), (10000, true)] {
+            sim.houses_mut_for_test()
+                .get_mut(&owner)
+                .unwrap()
+                .economy_mut_for_test()
+                .set_credits_for_test(credits);
+            let mut s = ArmyState::default();
+            diagnose(&sim, vec![bay.clone(), regen.clone()], &mut s, 90);
+            assert_eq!(
+                s.orders
+                    .get(&regen.id)
+                    .is_some_and(|o| o.kind == ENTER && o.target == bay.id),
+                eligible,
+                "{credits}"
+            );
+            assert_eq!(s.repair_queue.contains_key(&regen.id), !eligible);
+        }
+        let mut s = ArmyState::default();
+        diagnose(
+            &sim,
+            vec![bay.clone(), regen.clone(), regular.clone()],
+            &mut s,
+            90,
+        );
+        assert_eq!(s.orders[&regular.id].target, bay.id);
+        assert_eq!(s.repair_queue[&regen.id].0, regen.id);
+        let mut s = ArmyState::default();
+        diagnose(
+            &sim,
+            vec![bay.clone(), regen.clone(), crew.clone()],
+            &mut s,
+            90,
+        );
+        assert_eq!(s.orders[&crew.id].target, regen.id);
+        assert!(!s.orders.contains_key(&regen.id));
+        // A new, less damaged patient needs this crew more, even after
+        // the old patient crosses the usual 80 percent cutoff.
+        let mut part = regen.clone();
+        part.hp = 265;
+        diagnose(
+            &sim,
+            vec![bay.clone(), part, crew.clone(), regular.clone()],
+            &mut s,
+            120,
+        );
+        assert_eq!(s.orders[&crew.id].target, regular.id);
+        assert_eq!(s.repair_queue[&regen.id].0, regen.id);
+        assert!(!s.orders.contains_key(&regen.id));
+        // The aircraft already waiting on its pad owns the next opening.
+        let mut queued = ArmyState::default();
+        queued.repair_queue.insert(jet.id, (bay.id, 60, (20, 21)));
+        diagnose(&sim, vec![bay.clone(), regen.clone(), jet], &mut queued, 90);
+        assert_eq!(queued.repair_queue[&regen.id].0, regen.id);
+        assert_eq!(queued.repair_queue.len(), 2);
+        assert!(!queued.orders.contains_key(&regen.id));
+        // A drop in cash cancels an optional approach, without placing
+        // this patient at the front of the regular queue.
+        let mut trip = ArmyState::default();
+        diagnose(&sim, vec![bay.clone(), regen.clone()], &mut trip, 90);
+        assert_eq!(trip.orders[&regen.id].kind, ENTER);
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut_for_test()
+            .set_credits_for_test(0);
+        let mut approaching = regen.clone();
+        approaching.mission = Some(MissionType::Enter);
+        diagnose(&sim, vec![bay.clone(), approaching], &mut trip, 120);
+        assert!(!trip.orders.contains_key(&regen.id));
+        assert_eq!(trip.repair_queue[&regen.id].0, regen.id);
+        let mut v = huts_view(
+            150,
+            vec![regen.clone(), crew.clone(), regular.clone()],
+            vec![],
+        );
+        v.owner = owner;
+        let mut state = ArmyState::default();
+        let mut o = Orders::new(owner, 150, 150);
+        repair_vehicles(
+            &sim,
+            &rules,
+            &v,
+            &profiles,
+            &mut state,
+            &mut o,
+            &v.army().collect::<Vec<_>>(),
+            &[],
+            true,
+            &mut vec![],
+        );
+        assert_eq!(state.orders[&crew.id].target, regular.id);
+    }
 }

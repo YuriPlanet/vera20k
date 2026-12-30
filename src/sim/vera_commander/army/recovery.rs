@@ -185,6 +185,7 @@ fn line_key(load: usize, current: Option<u64>, id: u64, distance: i32) -> (usize
 
 pub(super) const REVIEW_FRAMES: u32 = 100;
 const TRIP_FRAMES: u32 = 900;
+const CASH_RESERVE: i32 = 3000;
 
 // A borrowed unit never enters the wound response. Capture disposal
 // and real dock contacts have their own owners. No Stop is needed.
@@ -271,6 +272,18 @@ pub(super) fn pull_back(
             (actor.kind == Kind::Air).then(|| jet_repair::reserved_bay(o, view.frame)).flatten()
         })
         .collect();
+    let cash = crate::sim::credit_income::available_money(sim.houses(), view.owner);
+    let bill = |u: &Own, b: &Own| {
+        let ty = sim.interner().object_type(u.type_id, rules)?;
+        let site = sim.interner().object_type(b.type_id, rules)?;
+        crate::sim::radio::receive::vehicle_repair_estimate(rules, site, ty, u.hp)
+    };
+    let mut spare_cash = cash.saturating_sub(CASH_RESERVE).max(0);
+    // Only count a real line at this provider. A unit resting on its own
+    // never queues for a bay. Include aircraft waiting on their pads.
+    let waiting_bays: BTreeSet<_> = state.repair_queue.iter()
+        .filter_map(|(&id, &(bay, _, _))| (id != bay && view.unit(bay)?.kind.building()).then_some(bay))
+        .collect();
     let bays: Vec<_> = view
         .own
         .iter()
@@ -353,7 +366,12 @@ pub(super) fn pull_back(
         // leave it linked with no navigation target. Observe that case
         // too. A live approach farther away still owns its destination.
         let entering = u.mission == Some(MissionType::Enter);
-        if entering && !(u.docked
+        // A voluntary trip may lose its budget before reaching the pad.
+        // Use the normal safe exit, never break a physical tether.
+        let yield_bay = u.docked && u.hp < p.hp && !captive(sim, u.id)
+            && heals(sim, rules, u.id)
+            && (waiting_bays.contains(&id) || bill(u, bay).is_none_or(|cost| cost > spare_cash));
+        if entering && !yield_bay && !(u.docked
             && facility.seldom.radio_contacts.slot(0) == Some(u.id)
             && actor.navigation.nav_com().is_none_or(|n|
                 distance_sq(u.cell, bay.cell) <= 4 * 4
@@ -367,13 +385,13 @@ pub(super) fn pull_back(
             continue;
         }
         if (u.docked && !facility.seldom.radio_contacts.contains(u.id)) || orders.held(u.id)
-            || actor.seldom.tether.partner().is_some() || (!entering && actor.navigation.nav_com().is_some())
+            || actor.seldom.tether.partner().is_some() || (!yield_bay && !entering && actor.navigation.nav_com().is_some())
             || u.deploy_transitioning || u.deployed || p.flies || p.speed <= 0
-            || state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < 150)
+            || !yield_bay && state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) < 150)
         {
             continue;
         }
-        if entering {
+        if entering && !yield_bay {
             // Travel time is not time stuck. Observe the same patient
             // waiting on the same apron cell across multiple reviews.
             let since = state.repair_queue.get(&u.id)
@@ -388,7 +406,7 @@ pub(super) fn pull_back(
         // A long approach can also consume the entire retry interval.
         // The facility serves its first contact. A Guard building with
         // no pending Repair cannot resume a stale AreaGuard contact.
-        if u.docked && u.hp < p.hp && facility.seldom.radio_contacts.slot(0) == Some(u.id)
+        if !yield_bay && u.docked && u.hp < p.hp && facility.seldom.radio_contacts.slot(0) == Some(u.id)
             && sim.entities().mission(id).is_some_and(|m|
                 m.current().known() == Some(MissionType::Repair)
                     || m.queued().known() == Some(MissionType::Repair))
@@ -401,7 +419,7 @@ pub(super) fn pull_back(
         // An unsuccessful Enter must not renew this link forever. Clear
         // the approach and let the shared line make a fresh assignment.
         let failed = state.orders.get(&u.id).is_some_and(|o| o.kind == ENTER && o.target == id);
-        let (command, kind, target) = if u.docked && needs_repair(u.hp, p.hp) && !failed {
+        let (command, kind, target) = if !yield_bay && u.docked && needs_repair(u.hp, p.hp) && !failed {
             (Command::clicked_mission(u.id, MissionType::Enter, crate::sim::combat::TargetKind::Entity(id)), ENTER, id)
         } else {
             let reach = reach_of(sim, profiles, u);
@@ -424,7 +442,10 @@ pub(super) fn pull_back(
                 // Enter can end on a corner of the right cell, outside
                 // the repair radius. Save the exit as a waiting spot so
                 // a free mechanic or another bay can take over.
-                if failed && needs_repair(u.hp, p.hp)
+                if yield_bay {
+                    failed_entries.insert(u.id, (u.id, view.frame, at));
+                    orders.protect_patient(u.id);
+                } else if failed && needs_repair(u.hp, p.hp)
                     && crate::sim::movement::building_dock_cell(
                         sim.entities(), id, Some(u.id), sim.resolved_terrain(), rules, sim.interner(),
                     ) == Some(u.cell)
@@ -525,12 +546,18 @@ pub(super) fn pull_back(
             && let Some(order) = state.orders.get(&u.id)
             && order.kind == ENTER && view.frame.saturating_sub(order.frame) < TRIP_FRAMES
             && let Some(&(bay, sea, entity)) = bays.iter().find(|(b, _, _)| b.id == order.target)
+            && (!healers.contains(&u.id) || !waiting_bays.contains(&bay.id)
+                && bill(u, bay).is_some_and(|cost| cost <= spare_cash))
             && sea == (u.kind == Kind::Naval || p.naval)
             && entity.seldom.radio_contacts.has_free_or(u.id)
             && fire(bay.cell, p) == 0
             && reach_of(sim, profiles, u).is_none_or(|r| reaches(sim, r, bay.cell, 4))
             && used.insert(bay.id)
         {
+            // A second idle depot cannot spend this surplus again.
+            if let Some(cost) = bill(u, bay) {
+                spare_cash = spare_cash.saturating_sub(cost).max(0);
+            }
             trips.insert(u.id, bay.id);
         }
     }
@@ -549,7 +576,9 @@ pub(super) fn pull_back(
         let live = sim.entities().attack_target_of(m.id).and_then(|t| t.object_id());
         let assigned = state.orders.get(&m.id).filter(|o| o.kind == ATTACK).map(|o| o.target);
         for id in live.into_iter().chain(assigned) {
-            if let Some(u) = view.unit(id)
+            // A spare crew helping a self-healer stays available to a
+            // patient who actually depends on it, even between pulses.
+            if !healers.contains(&id) && let Some(u) = view.unit(id)
                 && matches!(u.kind, Kind::Vehicle | Kind::Naval) && distance_sq(m.cell,u.cell) <= 16 * 16
                 && profiles.get(u.type_id).is_some_and(|p|
                     kit.repair[p.armor] > 0 && u.hp < p.hp && fire(u.cell,p)==0
@@ -560,7 +589,7 @@ pub(super) fn pull_back(
             }
         }
     }
-    wounded.sort_by_key(|(u, p)| (!treating.contains_key(&u.id),
+    wounded.sort_by_key(|(u, p)| (healers.contains(&u.id), !treating.contains_key(&u.id),
         queue.get(&u.id).map_or(u32::MAX, |q| q.1),
         i64::from(u.hp) * 1000 / i64::from(p.hp.max(1)), u.id));
     for (u, p) in wounded {
@@ -790,16 +819,61 @@ pub(super) fn pull_back(
                 continue;
             }
         }
-        if healers.contains(&u.id) && !treating.contains_key(&u.id) {
+        if healers.contains(&u.id) {
             let Some(at) = rest::refuge(sim, view, profiles, u, p, orders,
                 resting_here.map(|q| q.2), |at| fire(at, p)) else { continue };
             if !orders.reserve(u.id, Duty::Service) { continue; }
             orders.protect_patient(u.id);
+            // Only accelerate recovery in place or at an idle local bay.
+            // Keep the self reservation so losing a helper cannot recall
+            // the patient, even after it passes the admission threshold.
+            let local = at == u.cell && incoming == 0 && !p.flies
+                && matches!(u.kind, Kind::Vehicle | Kind::Naval);
+            let crew = mechanics.iter().copied().filter(|&(m, kit)| {
+                if !local || m.id == u.id || orders.held(m.id) || treating.values().any(|&id| id == m.id)
+                    || loads.contains_key(&m.id) || kit.repair[p.armor] <= 0 || kit.repair_range < 1
+                    || p.underwater || p.organic
+                {
+                    return false;
+                }
+                let dist = distance_sq(m.cell, u.cell);
+                if naval {
+                    return !m.on_bridge && dist <= kit.repair_range.saturating_pow(2);
+                }
+                dist <= 9 && fire(u.cell, kit) == 0
+                    && reach_of(sim, profiles, m).is_some_and(|r| reaches(sim, r, u.cell, 0))
+            }).min_by_key(|(m, _)| (
+                state.orders.get(&m.id).is_none_or(|o| o.kind != ATTACK || o.target != u.id),
+                distance_sq(m.cell, u.cell), m.id,
+            ));
+            if let Some((m, _)) = crew {
+                orders.issue_attack(state, &[m], u.id);
+                orders.hold(m.id);
+                resting.insert(m.id);
+            } else if local && quiet && resting_here.is_none() && !interrupted
+                && needs_repair(u.hp, p.hp)
+                && let Some(reach) = reach_of(sim, profiles, u)
+                && let Some((bay, cost)) = bays.iter().filter(|(b, sea, e)| {
+                    *sea == naval && !used.contains(&b.id) && !waiting_bays.contains(&b.id)
+                        && !loads.contains_key(&b.id) && e.seldom.radio_contacts.iter_live().next().is_none()
+                        && distance_sq(b.cell, u.cell) <= 8 * 8 && fire(b.cell, p) == 0
+                        && reaches(sim, reach, b.cell, 4)
+                }).filter_map(|&(b, _, _)| Some((b, bill(u, b)?)))
+                    .filter(|&(_, cost)| cost <= spare_cash)
+                    .min_by_key(|&(b, cost)| (cost, distance_sq(u.cell, b.cell), b.id))
+            {
+                spare_cash -= cost;
+                orders.enter(state, &[u], bay.id);
+                used.insert(bay.id);
+                orders.hold(u.id);
+                resting.insert(u.id);
+                continue;
+            }
             state.repair_queue.insert(u.id, (u.id, resting_here.map_or(view.frame, |q| q.1), at));
             if at != u.cell {
                 orders.withdraw(state, u, at);
             } else if matches!(u.mission, Some(MissionType::Attack | MissionType::Move
-                | MissionType::AttackMove | MissionType::Harvest)) {
+                | MissionType::AttackMove | MissionType::Harvest)) || interrupted && u.mission == Some(MissionType::Enter) {
                 orders.push([Command::Stop { entity_id: u.id }]);
                 state.orders.remove(&u.id);
             }
@@ -818,9 +892,8 @@ pub(super) fn pull_back(
         });
         // Allow one safe patient to wait briefly for free service. Leave
         // ongoing trips alone and keep paid bays available for overflow.
-        let cash = crate::sim::credit_income::available_money(sim.houses(), view.owner);
         let save = !interrupted && quiet
-            && waiting.is_none_or(|(_, since, _)| view.frame.saturating_sub(since) < if cash < 3000 { TRIP_FRAMES / 2 } else { REVIEW_FRAMES });
+            && waiting.is_none_or(|(_, since, _)| view.frame.saturating_sub(since) < if cash < CASH_RESERVE { TRIP_FRAMES / 2 } else { REVIEW_FRAMES });
         let wait_for_mechanic = |b: &Own| save && b.kind == Kind::Vehicle
             && waiting.is_none_or(|q| q.0 == b.id)
             && loads.get(&b.id).copied().unwrap_or(0) <= 1

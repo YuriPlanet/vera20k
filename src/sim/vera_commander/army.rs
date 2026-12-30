@@ -2683,7 +2683,7 @@ pub(crate) fn think_keeping(
         .filter(|unit| !hunting.contains(&unit.id))
         .collect();
     // Repairers keep with the vehicles and mend them.
-    let repairers = orders.during(Duty::Support, |orders| repair_vehicles(sim, view, profiles, state, orders, &free, &main, tuning.next_gen, log));
+    let repairers = orders.during(Duty::Support, |orders| repair_vehicles(sim, rules, view, profiles, state, orders, &free, &main, tuning.next_gen, log));
     let main: Vec<&Own> = main
         .into_iter()
         .filter(|unit| !repairers.contains(&unit.id))
@@ -5640,6 +5640,7 @@ fn fill_carriers(
 )]
 fn repair_vehicles(
     sim: &Simulation,
+    rules: &RuleSet,
     view: &View,
     profiles: &Profiles,
     state: &mut ArmyState,
@@ -5717,6 +5718,7 @@ fn repair_vehicles(
             })
             .max_by_key(|&(worth, unit)| {
                 (
+                    !coordinated || !recovery::heals(sim, rules, unit.id),
                     current == Some(unit.id), worth,
                     std::cmp::Reverse(distance_sq(unit.cell, repairer.cell)),
                     unit.id,
