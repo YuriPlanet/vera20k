@@ -4043,6 +4043,7 @@ fn finish_simulation_frame(
                         .reopen_command_bar_at_match_end(match_decided);
                 }
                 LifecycleOutput::HouseHandedOver { owner, computer } => {
+                    state.match_state.sim_runtime.stop_copilot_of(owner);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.chrome.shell_route(),
                         state.frontend.chrome.screen(),

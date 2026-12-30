@@ -39,10 +39,10 @@ own, with their usual price and combat bonuses. Once no factory is left they sel
 everything and attack with all they have, as they do there, so hand over a base with one.
 
 You look on meanwhile. You see what your base and units see and can still select them,
-but they take no orders from you, and they leave any path you planned for them. The game
-speed, the options and leaving the match stay yours. Pick **You** on the same page to
-play again: the computer's teams break up, its unfinished builds are refunded, and you
-keep everything it built.
+but they take no orders from you, and they leave any path you planned for them. A
+co-pilot stops too. The game speed, the options and leaving the match stay yours. Pick
+**You** on the same page to play again: the computer's teams break up, its unfinished
+builds are refunded, and you keep everything it built.
 
 You can hand over only your own base, not an ally's or an enemy's, and only offline.
 
