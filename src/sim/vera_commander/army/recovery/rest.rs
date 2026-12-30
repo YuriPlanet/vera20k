@@ -115,6 +115,12 @@ pub(super) fn refuge(
                         .all(|o| o.entity_id == unit.id)
                 }))
     };
+    // Self-healing has no docking point. A unit that stops just off
+    // the marker can recover there instead of circling the same cell.
+    // Check live exposure first, including after a new threat arrives.
+    if initial == 0 && previous.is_some_and(|at| distance_sq(from, at) <= 4) {
+        return Some(from);
+    }
     if let Some(at) = previous.filter(|&at| risk(at) == 0 && free(at) && route_clear(at)) {
         return Some(at);
     }
@@ -294,6 +300,19 @@ mod tests {
         let plain = units[5].id;
         let mut view = huts_view(90, units, vec![]);
         view.owner = owner;
+        let flier = &view.own[3];
+        let hull = profiles.get(flier.type_id).unwrap();
+        let orders = Orders::new(owner, 90, 90);
+        let near = (flier.cell.0 + 1, flier.cell.1 + 1);
+        let far = (flier.cell.0 + 5, flier.cell.1);
+        for (marker, danger, expected) in [
+            (near, false, flier.cell),
+            (near, true, near),
+            (far, false, far),
+        ] {
+            assert_eq!(refuge(&sim, &view, &profiles, flier, hull, &orders,
+                Some(marker), |c| i64::from(danger && c == flier.cell)), Some(expected));
+        }
         let mut state = ArmyState::default();
         for (frame, hp) in [(90, 40), (120, 180), (150, 200)] {
             view.frame = frame;
