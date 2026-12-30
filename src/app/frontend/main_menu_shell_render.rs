@@ -1144,6 +1144,7 @@ fn build_shell_message_box_overlay(
         ))]
         ShellMessageBoxPurpose::ModImport(_)
         | ShellMessageBoxPurpose::ModAddChoice(_)
+        | ShellMessageBoxPurpose::UseCopilot(_)
         | ShellMessageBoxPurpose::ModNotice
         | ShellMessageBoxPurpose::ModDelete(_) => atlas.ra2_dialog_background,
         ShellMessageBoxPurpose::Notice

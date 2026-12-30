@@ -377,7 +377,8 @@ impl Download {
 
 #[derive(Debug)]
 enum Prepared {
-    Module(PreparedModule, String),
+    /// The module, its title and its file name.
+    Module(PreparedModule, String, String),
     New(PreparedModImport),
     Append {
         folder: String,
@@ -1216,7 +1217,7 @@ fn prepare_mod_import(
                         &staged.bytes()?,
                     )
                     .map_err(anyhow::Error::msg)?;
-                    Prepared::Module(staged, offered.title())
+                    Prepared::Module(staged, offered.title(), offered.file_name.clone())
                 }
             }
         })
@@ -1349,9 +1350,11 @@ pub fn poll_mod_import(
     #[cfg(target_os = "android")]
     crate::util::mod_actions::clear_picked();
     let kind = download.as_ref().map_or(PackageKind::Mod, |d| d.kind);
+    let mut module_file = String::new();
     let should_quit = match result.and_then(|prepared| match prepared {
-        Prepared::Module(files, title) => {
+        Prepared::Module(files, title, file) => {
             files.install()?;
+            module_file = file;
             Ok((title, None))
         }
         Prepared::New(files) => Ok((files.install()?, None)),
@@ -1383,11 +1386,22 @@ pub fn poll_mod_import(
         }
         Ok((title, None)) if kind != PackageKind::Mod => {
             super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
-            let key = if kind == PackageKind::Bot {
-                "VERA:GetBotAdded"
-            } else {
-                "VERA:GetCopilotAdded"
-            };
+            if kind == PackageKind::Copilot {
+                super::shell_mods::open_mods_box(
+                    &platform.window,
+                    renderer,
+                    shell_art,
+                    main_menu,
+                    dialogs,
+                    process_assets,
+                    settings,
+                    tr_fill("VERA:GetCopilotAdded", &[("name", &title)]),
+                    strings.label("TXT_YES", "Yes"),
+                    strings.label("TXT_NO", "No"),
+                    ShellMessageBoxPurpose::UseCopilot(module_file),
+                );
+                return (None, false);
+            }
             mod_import_notice(
                 &platform.window,
                 renderer,
@@ -1397,7 +1411,7 @@ pub fn poll_mod_import(
                 process_assets,
                 strings,
                 settings,
-                tr_fill(key, &[("name", &title)]),
+                tr_fill("VERA:GetBotAdded", &[("name", &title)]),
             );
             false
         }
