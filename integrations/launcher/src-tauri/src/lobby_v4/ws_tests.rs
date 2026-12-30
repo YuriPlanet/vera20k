@@ -173,6 +173,42 @@ fn a_host_hears_of_its_own_start_when_the_reply_leaves_it_out() {
 }
 
 #[test]
+fn a_player_hears_of_their_new_room_when_the_reply_leaves_it_out() {
+    let entered = |sequence, kind: &str, name: &str| {
+        let payload = json!({ "channel": { "name": name } });
+        json!({ "sequence": sequence, "kind": kind, "payload": payload })
+    };
+    let earlier = entered(5, "joined", "Boris's_game");
+    let chat = json!({ "sequence": 6, "kind": "chat", "payload": {} });
+    for (operation, channel, own) in [
+        ("join", json!("Yuri's_game"), "joined"),
+        ("create", json!({ "name": "Yuri's_game" }), "created"),
+    ] {
+        let own = entered(7, own, "Yuri's_game");
+        let (first, then) = ([earlier.clone(), chat.clone()], own.clone());
+        let lobby = lobby(
+            move |request| match request {
+                "get /v1/events?after=6 http/1.1" => {
+                    Some((200, json!({ "events": [then], "cursor": 7 })))
+                }
+                command if command == operation => {
+                    Some((200, json!({ "events": first, "cursor": 6 })))
+                }
+                other => panic!("{other}"),
+            },
+            Value::Null,
+        );
+        let launcher = signed_in(lobby, 4);
+
+        let payload = json!({ "channel": channel });
+        let answer = block_on(launcher.send_command(mock_app().handle(), operation, payload));
+        let answer = answer.unwrap();
+        assert_eq!(answer.events, [earlier.clone(), chat.clone(), own]);
+        assert_eq!(answer.cursor, 7);
+    }
+}
+
+#[test]
 fn nothing_follows_a_leave_that_could_undo_the_next_join() {
     for (starting, expected) in [
         (false, vec!["join"]),
@@ -326,11 +362,12 @@ fn a_request_without_an_answer_goes_out_again_as_the_same_one() {
             let mut failure = Some(failure);
             let lobby = lobby_reading(
                 move |(_, body)| {
+                    let done = json!({ "kind": "joined", "payload": body["payload"] });
                     asked.send(body).unwrap();
                     // News of the room arrives in between.
                     let mut session = block_on(hears_more.session.lock());
                     session.as_mut().unwrap().cursor = 5;
-                    let news = json!({ "events": [{ "kind": "game_started" }], "cursor": 6 });
+                    let news = json!({ "events": [done, { "kind": "game_started" }], "cursor": 6 });
                     failure.take().unwrap_or(Some((200, news)))
                 },
                 Value::Null,
@@ -519,25 +556,24 @@ fn a_guest_looks_for_its_room_until_it_opens_or_the_player_leaves() {
 fn leaving_gives_way_to_where_the_player_goes_next() {
     let app = mock_app();
     // A match that is only starting has to be called off first, which takes a second here.
-    let cases = [(false, false), (false, true), (true, true)];
+    let cases = [(false, false), (true, false), (false, true), (true, true)];
     block_on(join_all(cases.map(|(starting, searches)| {
         let app = app.handle().clone();
         async move {
             let (sent, requests) = mpsc::channel();
-            let mut failure = Some(if starting {
-                (409, json!({ "error": { "code": "match_active" } }))
-            } else {
-                (503, Value::Null)
-            });
+            let active = json!({ "error": { "code": "match_active" } });
+            let refused = starting.then_some((409, active));
+            let mut failures = refused.into_iter().chain([(503, Value::Null)]);
             let lobby = lobby_reading(
                 move |(request, body)| {
-                    if !request.starts_with("get") {
-                        sent.send(body).unwrap();
+                    if request.starts_with("get") {
+                        return Some((200, options(5, 8)));
                     }
+                    sent.send(body).unwrap();
                     if request == "leave" {
                         std::thread::sleep(Duration::from_secs(1));
                     }
-                    failure.take().or(Some((200, options(5, 8))))
+                    failures.next().or(Some((200, options(5, 8))))
                 },
                 Value::Null,
             );
@@ -553,9 +589,10 @@ fn leaving_gives_way_to_where_the_player_goes_next() {
             let (left, ()) = join(launcher.leave_room(&app), search).await;
             assert_eq!(left.is_err(), searches);
             let expected: &[&str] = match (starting, searches) {
-                (_, false) => &["join Lob_41_2"; 2],
-                (false, _) => &["join Lob_41_2", "join Lob_40_0", "chat "],
-                (true, _) => &["join Lob_41_2", "leave ", "join Lob_40_0", "chat "],
+                (false, false) => &["join Lob_41_2"; 2],
+                (true, false) => &["join Lob_41_2", "leave ", "leave ", "join Lob_41_2"],
+                (false, true) => &["join Lob_41_2", "join Lob_40_0", "chat "],
+                (true, true) => &["join Lob_41_2", "leave ", "join Lob_40_0", "chat "],
             };
             assert_eq!(asked(&requests), expected);
         }
@@ -676,7 +713,10 @@ fn a_search_reaches_the_matchbot_unless_the_player_cancels() {
             let (sent, requests) = mpsc::channel();
             let mut last = Value::Null;
             let lobby = lobby_reading(
-                move |(_, body)| {
+                move |(request, body)| {
+                    if request.starts_with("get") {
+                        return Some((200, options(5, 8)));
+                    }
                     let new = last != body["request_id"];
                     last = body["request_id"].clone();
                     sent.send(body).unwrap();

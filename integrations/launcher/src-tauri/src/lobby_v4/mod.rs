@@ -161,7 +161,7 @@ pub struct SessionStatusEvent {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LobbyEventsPayload {
     pub events: Vec<Value>,
@@ -272,11 +272,16 @@ struct Request {
     room: String,
 }
 
+/// The room that a request or an event is about.
+fn room_of(payload: &Value) -> Option<&str> {
+    let channel = &payload["channel"];
+    channel["name"].as_str().or(channel.as_str())
+}
+
 impl Requests {
     /// Numbers a request, which outdates those of its kind.
     fn add(&mut self, operation: &str, payload: &Value) -> Uuid {
-        let channel = &payload["channel"];
-        let room = channel["name"].as_str().or(channel.as_str());
+        let room = room_of(payload);
         match operation {
             "leave" => self.0.clear(),
             "join" if room == Some(PUBLIC_CHANNEL_NAME) => self.0.clear(),
@@ -789,7 +794,7 @@ impl LobbyManager {
         // wait behind it for ever.
         drop(tries);
         let answer = answer.map_err(|e| e.message)?;
-        self.handle_answer(app, operation, answer)
+        self.handle_answer(app, operation, payload, answer)
             .await
             .map_err(|e| e.message)
     }
@@ -839,7 +844,7 @@ impl LobbyManager {
             }
         };
         let outcome = match self.request_once(&self.http, id, operation, &payload).await {
-            Ok(answer) => self.handle_answer(app, operation, answer).await,
+            Ok(answer) => self.handle_answer(app, operation, &payload, answer).await,
             Err(failure) => Err(failure),
         };
         if outcome.is_err() {
@@ -901,6 +906,7 @@ impl LobbyManager {
         &self,
         app: &AppHandle<impl Runtime>,
         operation: &str,
+        payload: &Value,
         answer: Answer,
     ) -> Result<LobbyEventsPayload, CommandError> {
         let Answer {
@@ -956,7 +962,7 @@ impl LobbyManager {
             }
         }
 
-        let out = LobbyEventsPayload {
+        let mut out = LobbyEventsPayload {
             events,
             cursor: new_cursor,
         };
@@ -964,9 +970,21 @@ impl LobbyManager {
             let _ = app.emit("lobby-events", &out);
         }
         // A reply with other news can leave the command's own for the next
-        // answer. A host must not miss the match that its start opened.
-        if operation == "start" && out.events.iter().all(|ev| ev["kind"] != "game_started") {
-            let _ = self.poll_events_once(app).await;
+        // answer. A host must not miss the match that its start opened, and
+        // what a player chooses for a new room needs that room to be there.
+        let left_out = match operation {
+            "start" => out.events.iter().all(|ev| ev["kind"] != "game_started"),
+            "create" | "join" if !out.events.is_empty() => !out.events.iter().any(|ev| {
+                matches!(ev["kind"].as_str(), Some("created" | "joined"))
+                    && room_of(&ev["payload"]) == room_of(payload)
+            }),
+            _ => false,
+        };
+        if left_out {
+            if let Ok(news) = self.poll_events_once(app).await {
+                out.events.extend(news.events);
+                out.cursor = out.cursor.max(news.cursor);
+            }
         }
         Ok(out)
     }

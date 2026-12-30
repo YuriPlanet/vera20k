@@ -445,11 +445,12 @@ async function handleDeepLinkAction(action: DeepLinkAction, replayed = false): P
     }
     const targetLower = action.roomName.toLowerCase();
     // Joining the room again would bring it back without its settings.
-    if (hasActiveRoom() && state.online.room.channelName.toLowerCase() === targetLower) {
+    if (hasActiveRoom() && !state.online.qm.cancelling && state.online.room.channelName.toLowerCase() === targetLower) {
       openActiveRoom();
       return;
     }
     const joined = () => {
+      if (state.qm.searching) return; // Begun since, and its page stays open.
       openActiveRoom();
       showToast(
         L(

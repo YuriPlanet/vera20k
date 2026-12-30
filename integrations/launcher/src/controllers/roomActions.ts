@@ -288,6 +288,12 @@ export function createRoomActions(deps: RoomActionsDeps) {
     }
   }
 
+  /** Whether the player is in this room, and no Cancel on its way takes them out of it. */
+  function staysIn(id: string): boolean {
+    const { room, qm } = state.online;
+    return room.inRoom && room.channelId === id && !qm.cancelling;
+  }
+
   function triggerLobbyPrimary(id: string): void {
     const r = getDisplayLobbies().find((x) => x.id === id);
     if (!r) return;
@@ -361,7 +367,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openOnlineAuthModal('signin');
         return;
       }
-      if (state.online.room.inRoom && state.online.room.channelId === r.id) {
+      if (staysIn(r.id)) {
         openActiveRoom();
         return;
       }
@@ -388,7 +394,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         return;
       }
       // Joining the room again would bring it back without its settings.
-      if (state.online.room.inRoom && state.online.room.channelId === r.id) {
+      if (staysIn(r.id)) {
         openActiveRoom();
         void sendGuestChoice(true);
         return;
@@ -477,6 +483,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
     clearLiveRoomState();
     renderAll();
     if (wasLiveRoom) {
+      outdatePicks();
       void leaveLobbyRoom()
         .then((ev) => applyLobbyEvents(ev))
         .catch(() => {});
@@ -985,8 +992,6 @@ export function createRoomActions(deps: RoomActionsDeps) {
           void Promise.all(picks).catch(enterQueue);
           return;
         }
-        // Whatever is left of the last Cancel can from now on only end this search.
-        state.online.qm.cancelling = null;
         state.online.qm.asked = true;
         void startQuickMatchQueue(cou, col)
           .then((ev) => {

@@ -301,6 +301,20 @@ describe('Changing rooms', () => {
     expect(asked()).toEqual([['choices', expect.objectContaining({ observer: true })]]);
   });
 
+  it.each(['before', 'after'])('joins a room as a spectator, though they have begun a search and cancel it %s the room opens', async (when) => {
+    app.state.online.room.inRoom = false;
+    listRooms(next);
+    pick('next');
+    const { answer } = slow(mocks.joinLobbyRoom);
+    click('#cta-spectate-lobby');
+    searchSlowly();
+    if (when === 'before') app.toggleQuickMatch();
+    answer(joined(next));
+    await flushAsync();
+    if (when === 'after') app.toggleQuickMatch();
+    expect(asked()).toEqual([['choices', expect.objectContaining({ observer: true })]]);
+  });
+
   it.each(['the room list', 'Spectate', 'an invite', 'the queue'])('asks for the password of a room that has one, from %s', async (from) => {
     app.state.online.room.inRoom = false;
     listRooms(locked);
@@ -350,6 +364,31 @@ describe('Changing rooms', () => {
     await flushAsync();
     expect(document.querySelector('#jp-form')).toBeNull();
     expect(app.state.online.room.channelId).toBe('next');
+  });
+
+  it.each([
+    ['they have left it in between', () => app.applyLobbyEvents(reply(event('channel_left'))), 'Tanya'],
+    ['it has another host by now', () => {}, 'Yuri'],
+  ])('keeps the settings of a room the player has joined twice, unless %s', (_, meanwhile, host) => {
+    const rm = app.state.online.room, settings = { map_metadata: {} };
+    app.applyLobbyEvents(joined(next));
+    rm.hostOptions = settings;
+    app.state.subTab = 'lobbies';
+    app.applyLobbyEvents(joined(next));
+    expect(rm.hostOptions).toBe(settings);
+    expect(app.state.subTab).toBe('room');
+    meanwhile();
+    app.applyLobbyEvents(reply(event('joined', { channel: next, members: [{ name: host, flags: 1 }, { name: 'Boris', flags: 0 }] })));
+    expect(rm).toMatchObject({ hostOptions: null, hostName: host });
+  });
+
+  it('asks again for a room picked before the player left their last one', async () => {
+    slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    app.leaveActiveRoom();
+    slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(2);
   });
 
   it('forgets a queued room once the player is in it', () => {
@@ -459,8 +498,10 @@ describe('Changing rooms', () => {
     ['cancels the search begun on the way there', () => app.toggleQuickMatch(), 1],
     ['picks it again', () => void invite('Next room'), 2],
   ])('opens a room after all for a player who %s', async (_, meanwhile, joins) => {
+    listRooms(next);
+    pick('next');
     const { answer } = slow(mocks.joinLobbyRoom);
-    void invite('Next room');
+    click('#cta-primary-lobby');
     searchSlowly();
     if (joins > 1) slow(mocks.joinLobbyRoom);
     meanwhile();
@@ -543,10 +584,16 @@ describe('Changing rooms', () => {
     expect(app.state.online.room.inRoom).toBe(true);
   });
 
-  it('brings a player back from a room that closes, though an older Cancel is still unanswered', () => {
+  it.each(['', ', and a search since then has been cancelled too'])('brings a player back from a room that closes, though an older Cancel is still unanswered%s', (again) => {
     slow(mocks.cancelQuickMatchQueue);
     app.toggleQuickMatch();
     app.toggleQuickMatch();
+    slow(mocks.joinLobbyRoom);
+    void invite('Next room');
+    if (again) {
+      app.toggleQuickMatch();
+      app.toggleQuickMatch();
+    }
     app.applyLobbyEvents(joined(next));
     app.applyLobbyEvents(reply(event('channel_left')));
     expect(asked()).toEqual([backToLobby]);
@@ -564,6 +611,71 @@ describe('Changing rooms', () => {
     refuse('This room is full. (room_full)');
     await flushAsync();
     expect(asked()).toEqual([backToLobby]);
+  });
+
+  it.each([
+    ['from an invite', 'is still on the page'],
+    ['with Join', 'is still on the page'],
+    ['with Spectate', 'is still on the page'],
+    ['from an invite', 'has opened since the Cancel'],
+    ['from an invite', 'has yet to open for the first pick'],
+    ['from an invite', 'they had picked during that search'],
+  ])('brings a player back who cancels a search and picks their last room again %s, which %s', async (how, room) => {
+    const opens = () => app.applyLobbyEvents(joined(next)), again = {
+      'from an invite': () => void invite('Next room'),
+      'with Join': () => click('#cta-primary-lobby'),
+      'with Spectate': () => click('#cta-spectate-lobby'),
+    }[how]!;
+    const steps = [() => { slow(mocks.joinLobbyRoom); void invite('Next room'); }, () => {
+      slow(mocks.startQuickMatchQueue);
+      app.toggleQuickMatch();
+    }];
+    if (room.includes('during')) steps.reverse();
+    steps[0]();
+    if (room.includes('page')) opens();
+    steps[1]();
+    const { answer } = slow(mocks.cancelQuickMatchQueue);
+    app.toggleQuickMatch();
+    if (room.includes('since')) opens();
+    listRooms(next);
+    pick('next');
+    slow(mocks.joinLobbyRoom);
+    again();
+    expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(2);
+    if (room.includes('yet')) opens();
+    answer(reply(...[queue, { name: 'Lob_41_2', kind: 1 }].flatMap((channel) =>
+      [event('channel_left'), event('joined', { channel, members: [] })])));
+    await flushAsync();
+    expect(app.state.online.room.inRoom).toBe(false);
+    opens();
+    expect(app.state.online.room.channelId).toBe('next');
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+    // The Cancel is over now, so the room that they are in opens without another join.
+    pick('next');
+    again();
+    expect(app.state.subTab).toBe('room');
+    expect(mocks.joinLobbyRoom).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the room that the page still shows once a Cancel has failed', async () => {
+    slow(mocks.startQuickMatchQueue);
+    app.toggleQuickMatch();
+    mocks.cancelQuickMatchQueue.mockRejectedValueOnce('Lobby offline');
+    app.toggleQuickMatch();
+    await flushAsync();
+    await invite('Old room');
+    expect(mocks.joinLobbyRoom).not.toHaveBeenCalled();
+    expect(app.state.subTab).toBe('room');
+  });
+
+  it('leaves the queue again if it takes a player in only after they have gone to a room', async () => {
+    slow(mocks.startQuickMatchQueue);
+    app.toggleQuickMatch();
+    mocks.joinLobbyRoom.mockResolvedValueOnce(joined(next));
+    await invite('Next room');
+    app.applyLobbyEvents(reply(event('channel_left'), event('joined', { channel: queue, members: [] })));
+    expect(app.state.qm.searching).toBe(false);
+    expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
   });
 
   it('suggests a room name that is not taken', () => {

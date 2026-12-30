@@ -611,7 +611,11 @@ impl LobbyManager {
         }
     }
 
-    async fn deliver_polled_frame(&self, app: &AppHandle<impl Runtime>, parsed: Value) {
+    async fn deliver_polled_frame(
+        &self,
+        app: &AppHandle<impl Runtime>,
+        parsed: Value,
+    ) -> LobbyEventsPayload {
         let mut events = parsed
             .get("events")
             .and_then(|v| v.as_array())
@@ -630,21 +634,20 @@ impl LobbyManager {
                 update_session_from_events(sess, &events);
             }
         }
-        if !events.is_empty() {
-            let _ = app.emit(
-                "lobby-events",
-                &LobbyEventsPayload {
-                    events,
-                    cursor: new_cursor,
-                },
-            );
+        let news = LobbyEventsPayload {
+            events,
+            cursor: new_cursor,
+        };
+        if !news.events.is_empty() {
+            let _ = app.emit("lobby-events", &news);
         }
+        news
     }
 
     pub(super) async fn poll_events_once(
         &self,
         app: &AppHandle<impl Runtime>,
-    ) -> Result<(), String> {
+    ) -> Result<LobbyEventsPayload, String> {
         let (base, token, cursor, active_match_id) = {
             let guard = self.session.lock().await;
             let Some(sess) = guard.as_ref() else {
@@ -683,7 +686,7 @@ impl LobbyManager {
                         Err(e) if !e.temporary => {}
                         // Resumed, or the lobby is busy and the next poll asks again. It
                         // takes no logout during a match.
-                        _ => return Ok(()),
+                        _ => return Ok(LobbyEventsPayload::default()),
                     }
                 }
                 // Outside an active match, or match resume failed: sign out, so that
@@ -701,14 +704,14 @@ impl LobbyManager {
                 let txt = body.unwrap_or_default();
                 let err = extract_api_error(st, &txt);
                 emit_lobby_status_alert(app, st, &txt, &err);
-                return Ok(());
+                return Ok(LobbyEventsPayload::default());
             }
             if st.is_success() {
                 if let Some(parsed) = body.ok().and_then(|txt| serde_json::from_str(&txt).ok()) {
-                    self.deliver_polled_frame(app, parsed).await;
+                    return Ok(self.deliver_polled_frame(app, parsed).await);
                 }
             }
         }
-        Ok(())
+        Ok(LobbyEventsPayload::default())
     }
 }
