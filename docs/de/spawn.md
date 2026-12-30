@@ -92,11 +92,14 @@ Die Eingabe ist in beiden Fällen ein Freigabecode oder eine `.SED`-Datei, deren
 | `NumPlayers` | 2 bis 120; eine Karte für mehr als 30 Offline-Spiele |
 | `Seed` | 0 bis 65535; erforderlich |
 | `MapType` | 0 Archipel, 1 Kontinent, 2 Teamkontinent, 3 Binnenland, 4 Gebirgsland |
-| `Theater` | 0 gemäßigt, 1 Schnee |
+| `Theater` | 0 gemäßigt, 1 Schnee, 2 Stadt, 3 Wüste |
 | `VeraFair` | `yes` für Fair Starts |
 | `Ruggedness`, `WaterAmount`, `Tiberium`, `TiberiumLayout`, `Vegetation`, `Resources`, `Time`, `Accessibility`, `RegionSize` | optional, da die Schieberegler des Dialogs |
+| `VeraUrban`, `UrbanPresence` | `yes` und 0 bis 100 für Urban Presence (der Schieberegler „Gebäude“) |
+| `VeraTechBuildings`, `VeraDerelicts`, `VeraDamage`, `VeraCivilians`, `VeraAnimals`, `VeraWild` | optional, 0 bis 100, da die Schieberegler der Registerkarte „Neutral“ |
+| `VeraOreVariant`, `VeraTownVariant`, `VeraTownStyle`, `VeraCountryside`, `VeraLandmark`, `VeraFences`, `VeraRoads`, `VeraRuins`, `VeraBaseRoom`, `VeraSeaAccess`, `VeraFairTech`, `VeraCentreGems`, `VeraMood` | optional, da die [Extras](random-map-extras.md); weggelassen oder 0 ist aus oder Original |
 
-Außerhalb des Bereichs liegende Zahlen werden geklemmt, während der Dialog sie klemmt. Ein weiteres Theater, Urban Presence (`VeraUrban`) und das [Extras](random-map-extras.md) werden vorerst abgelehnt, ebenso wie eine Karte, auf der nicht jeder Spieler platziert werden kann. Die Generierung verwendet denselben Standardmodus und seine Regeln wie das Probe. Wenn dieser Modus keine zufälligen Zuordnungen zulässt, meldet die Generierung die Modus-ID und lehnt die Anfrage ab.
+Außerhalb des Bereichs liegende Zahlen werden geklemmt, während der Dialog sie klemmt. Ein Theater außerhalb von 0 bis 3 und eine Karte, auf der nicht jeder Spieler platziert werden kann, werden abgelehnt. Jede Option und jedes Extra, das der Dialog „Karte generieren“ bietet, wird mit der Bedeutung des Dialogs angenommen; das Urban-Areas-Kästchen von Ares wird nicht gelesen, da die Optionen ohne Ares aus dem Code stammen. Die Generierung verwendet denselben Standardmodus und seine Regeln wie das Probe. Wenn dieser Modus keine zufälligen Zuordnungen zulässt, meldet die Generierung die Modus-ID und lehnt die Anfrage ab.
 
 Es schreibt die Karte in `--output` und ersetzt diese Datei erst, wenn die neue vollständig ist: eine Multiplayer-Karte namens `Random Map <seed>` mit Vorschau und Startheader. Dann wird gedruckt
 
