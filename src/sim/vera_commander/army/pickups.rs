@@ -272,8 +272,17 @@ pub(super) fn dispatch_collectors<'a>(
             {
                 continue;
             }
-            if d == 0
-                || !can_step(sim, profiles, u.type_id, cell)
+            // A long approach can finish on the overlay without triggering
+            // its entry event. Let a stopped collector step off and cross
+            // again. The short exit restarts the timer, so a failed
+            // crossing cannot immediately send it back and forth.
+            if d == 0 && (!continuing || p.teleport_move || u.kind == Kind::Infantry
+                || !matches!(u.mission, Some(MissionType::Guard | MissionType::AreaGuard))
+                || !state.orders.get(&u.id).is_some_and(|o| view.frame.saturating_sub(o.frame) >= 150))
+            {
+                continue;
+            }
+            if !can_step(sim, profiles, u.type_id, cell)
                 || !reaches(sim, reach, cell, 0)
                 || orders.blocks_ground_cell(cell, u.kind == Kind::Infantry)
             {
@@ -379,6 +388,9 @@ pub(super) fn dispatch_collectors<'a>(
             } else {
                 None
             };
+            if u.cell == cell && exit.is_none() {
+                continue;
+            }
             let dest = exit.or(waypoint).unwrap_or(cell);
             orders.move_to_exact(state, u, dest);
             if let Some(o) = state.orders.get_mut(&u.id)
@@ -487,6 +499,20 @@ fn a_collector_needs_its_own_water_crossing_capability() {
         );
         assert_eq!(sent, [555], "missing crossing to {at:?}");
     }
+    let mut state = ArmyState::default();
+    let at = unit.cell;
+    let mut stopped = |frame, state: &mut ArmyState| {
+        view.frame = frame;
+        let mut orders = Orders::new(view.owner, u64::from(frame), frame);
+        dispatch_collectors(&sim, &view, &ps, state, &mut orders, [&unit].into_iter(), &[at], true);
+        orders.into_groups()
+    };
+    assert!(stopped(200, &mut state).is_empty());
+    state.orders.insert(unit.id, LastOrder { kind: MOVE, target: cell_key(at), frame: 1 });
+    let sent = stopped(201, &mut state);
+    assert!(matches!(sent[0][0].payload, Command::Move { target_rx, target_ry, .. }
+        if distance_sq(at, (target_rx, target_ry)) == 2));
+    assert!(stopped(231, &mut state).is_empty());
     let mut other = get("MTNK").clone();
     assert!(!amphibious_runner(&other));
     other.zone = get("ROBO").zone;
