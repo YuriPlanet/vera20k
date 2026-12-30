@@ -620,6 +620,7 @@ pub(super) fn resolve_defenses(
     incoming: i32,
     decided_incoming: Option<i32>,
     shield_remaining_zero: bool,
+    kratos_zero: bool,
     rules: &RuleSet,
     caller_damage: &mut ReceiverDamage,
 ) -> Option<ResolvedReceiveDamage> {
@@ -692,8 +693,8 @@ pub(super) fn resolve_defenses(
     };
     // A module's 0 suppresses the minimum as the shield's does.
     let skip_low_damage_check =
-        unkillable_clamp || decided_incoming == Some(0) || shield_remaining_zero;
-    let receiver_outcome = resolve_receive_damage_with_input(
+        unkillable_clamp || kratos_zero || decided_incoming == Some(0) || shield_remaining_zero;
+    let mut receiver_outcome = resolve_receive_damage_with_input(
         event,
         &ctx.substrate.entities,
         rules,
@@ -706,7 +707,138 @@ pub(super) fn resolve_defenses(
         receiver_input,
         skip_low_damage_check,
         receiver_ae_armor,
-    ); // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
+    );
+    // Kratos `CounterEffect` / `AmmoEffect` `OnReceiveDamageReal` hook
+    // (`TechnoExtHook.cpp` 0x701DFF, resumes 0x5F546A): the real damage
+    // packet is rewritten on `Shield` after consuming the pool.
+    if rules.kratos()
+        && let Some(warhead) = receiver_warhead
+        && let Some(resolved) = receiver_outcome.as_mut()
+        && resolved.outcome.apply_object_damage
+        && resolved.outcome.hp_delta != 0
+    {
+        let before = resolved.outcome.hp_delta;
+        let after = crate::sim::kratos_attach_effect::apply_damage_reaction(
+            &mut ctx.substrate.entities,
+            &mut ctx.interner,
+            rules,
+            target_id,
+            before,
+            &warhead.id,
+        );
+        if after != before {
+            resolved.outcome.hp_delta = after;
+            resolved.outcome.post_object_damage = Some(after);
+        }
+    }
+    // Kratos `Revenge`: real-damage allocation/reflection and triggered AE
+    // attachments, queued reflection hits go through the direct damage
+    // follow-up path without a source attacker.
+    let mut revenge_followups: Vec<crate::sim::kratos_attach_effect::RevengeReflection> =
+        Vec::new();
+    let mut revenge_shots: Vec<crate::sim::kratos_attach_effect::RevengeShot> = Vec::new();
+    if rules.kratos()
+        && let Some(warhead) = receiver_warhead
+        && let Some(resolved) = receiver_outcome.as_mut()
+        && resolved.outcome.apply_object_damage
+        && resolved.outcome.hp_delta > 0
+    {
+        let before = resolved.outcome.hp_delta;
+        let health_now = ctx
+            .substrate
+            .entities
+            .health(target_id)
+            .map(|health| health.current())
+            .unwrap_or(0);
+        let lethal = before >= health_now;
+        let (after, reflections, shots) = crate::sim::kratos_attach_effect::apply_revenge_on_damage(
+            &mut ctx.substrate.entities,
+            &mut ctx.interner,
+            &mut ctx.main_rng,
+            rules,
+            target_id,
+            before,
+            &warhead.id,
+            event.attacker_id,
+            event.receiver_flags.ignore_defenses,
+            lethal,
+            current_tick,
+            ctx.houses,
+            ctx.house_alliances,
+            ctx.map.resolved_terrain.as_ref(),
+            crate::sim::kratos_attach_effect::KratosAeGate {
+                houses: Some(ctx.houses),
+                frame: current_tick.min(i32::MAX as u64) as i32,
+            },
+        );
+        if after != before {
+            resolved.outcome.hp_delta = after;
+            resolved.outcome.post_object_damage = Some(after);
+        }
+        revenge_followups = reflections;
+        revenge_shots = shots;
+    }
+    for reflection in revenge_followups {
+        if reflection.damage <= 0 {
+            continue;
+        }
+        let crewed = ctx
+            .substrate
+            .entities
+            .get(reflection.target_id)
+            .and_then(|entity| ctx.interner.object_type(entity.type_ref(), rules))
+            .is_some_and(|object| object.crewed);
+        let warhead_ref = ctx.interner.intern(&rules.bridge_warheads.c4_name);
+        let event = EntityDamageEvent::direct_receiver(
+            reflection.target_id,
+            reflection.damage,
+            0,
+            RAD_NO_ATTACKER,
+            reflection.source_house,
+            warhead_ref,
+            ReceiverCallFlags {
+                ignore_defenses: true,
+                arg6: crewed,
+            },
+        );
+        ctx.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::Damage(
+                crate::sim::world::DamageNote::Object(event),
+            ));
+    }
+    for shot in revenge_shots {
+        ctx.substrate
+            .call_follow_ups
+            .push(crate::sim::world::CallFollowUp::KratosRevengeFire {
+                shooter: shot.shooter_id,
+                target: shot.target_id,
+                weapon_index: shot.weapon_index,
+                custom_weapon: shot.custom_weapon.clone(),
+            });
+    }
+    // Kratos `Vampire` (`OnReceiveDamageEnd`): heals the attacker from the
+    // real damage packet after the receiver's damage reaction rewrites it.
+    if rules.kratos()
+        && let Some(real_damage) = receiver_outcome.as_ref().and_then(|resolved| {
+            (resolved.outcome.apply_object_damage && resolved.outcome.hp_delta > 0)
+                .then_some(resolved.outcome.hp_delta)
+        })
+    {
+        crate::sim::kratos_attach_effect::apply_vampire_on_damage(
+            &mut ctx.substrate.entities,
+            &mut ctx.interner,
+            rules,
+            event.attacker_id,
+            target_id,
+            real_damage,
+            &mut ctx.main_rng,
+            ctx.houses,
+            ctx.house_alliances,
+            ctx.map.resolved_terrain.as_ref(),
+        );
+    }
+    // Techno701ADB..701B62 precedes bunker/warhead/Object gates, even
     // when those gates suppress the HP write. It also runs for healing
     // and IgnoreDefenses; only the earlier receiver exits skip it.
     if let Some(damage) = receiver_outcome.and_then(|resolved| resolved.outcome.readiness_damage)

@@ -312,6 +312,10 @@ pub fn install_gameplay(
             RetryTiming::lan_gameplay(|| transport.global().mean_response_time());
         transport.set_retry_timing(private, true);
         transport.global_mut().set_timing(global);
+    } else if session.network_authored_start().is_some() {
+        // VERA: nothing but a campaign's holds and votes waits for receipts.
+        let timing = transport.retry_timing().for_receipts();
+        transport.global_mut().set_timing(timing);
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.
@@ -364,6 +368,16 @@ pub fn return_transport(
     let report = crate::app::match_runtime::network_quality::close(network_quality);
     let online = session.active_mode(sim_runtime.runtime().map(|rt| rt.simulation.session()))
         == SessionMode::Wol;
+    // A player on the way back to a match has begun it before, even if this
+    // game never got as far.
+    let returning = super::online_restore(lan_service.as_ref());
+    if returning
+        || live_network
+            .as_ref()
+            .is_some_and(|live| !live.startup_pending())
+    {
+        session.note_match_begun();
+    }
     let Some(live) = live_network.take() else {
         return report;
     };
@@ -423,9 +437,20 @@ pub fn send_sources(
 #[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
+    use crate::app::match_bootstrap::PreparedCampaignStart;
+    use crate::app::match_protocol::campaign_room::CampaignRoom;
+    use crate::app::match_runtime::session::{
+        CampaignResume, NetworkReturnContext, NetworkRoomReturn,
+    };
+    use crate::map::campaign_manifest::CampaignManifest;
+    use crate::map::source::LoadedMapSource;
+    use crate::net::live_commands::StartupAgreement;
     use crate::net::udp::test_support::{SecretKey, derive_packet_key};
     use crate::net::udp::{OrderingCertificate, RelayTicket};
+    use crate::sim::scenario_bootstrap::AuthoredCampaignStart;
+    use crate::sim::world::{NetworkQueueContext, NetworkQueuePass, Simulation};
     use std::net::{Ipv4Addr, SocketAddr};
+    use std::num::NonZeroU32;
 
     /// Two players start together, so one whose connection is gone when the
     /// match has loaded cannot begin it. In a match of three the relay keeps
@@ -473,6 +498,111 @@ mod tests {
                 .unwrap();
             assert!(!transport.relay_ready());
             assert_eq!(relay_holds_place(Some(&service)), holds, "{players} players");
+        }
+    }
+
+    /// The host of an online campaign room while its game loads the mission.
+    fn loading_campaign() -> (MatchSession, CampaignRoom) {
+        let manifest =
+            CampaignManifest::read("campaign.ini", &b"[Stage First]\nMap=first.map\n"[..]).unwrap();
+        let stage = &manifest.stages[0];
+        let mut session = MatchSession::default();
+        session.enter_network(NetworkReturnContext::Wol);
+        session
+            .accept_network_setup(super::super::tests::launch(), true, None, false)
+            .unwrap();
+        let room = CampaignRoom::new(
+            "series".into(),
+            "First".into(),
+            manifest.digest.clone(),
+            "a".repeat(64),
+            "b".repeat(64),
+            1,
+            2,
+            1,
+            Vec::new(),
+            Default::default(),
+        )
+        .with_roster(session.campaign_launch_humans(), stage);
+        session.accept_campaign_room(Some(room.clone()), 3).unwrap();
+        session.prepare_wol_timing([0; 2], false).unwrap();
+        let start = PreparedCampaignStart {
+            authored: AuthoredCampaignStart::from_stage(stage, 0, 1, Default::default()).unwrap(),
+            primary_houses: vec!["Alpha".into(); 2],
+            map_source: LoadedMapSource::LegacyFallback {
+                label: stage.map.clone(),
+            },
+            map_name: stage.map.clone(),
+            map_effective_digest: room.effective_map_digest().to_owned(),
+            local_source: room.source("Host"),
+            game_speed: 3,
+        };
+        session.freeze_network_start(19, Some(start)).unwrap();
+        session.set_network_room_return(room_return(None));
+        (session, room)
+    }
+
+    fn room_return(campaign: Option<CampaignResume>) -> NetworkRoomReturn {
+        NetworkRoomReturn::Wol {
+            dropships: false,
+            cooperative: None,
+            campaign: campaign.map(Box::new),
+        }
+    }
+
+    /// The match's own connection tells whether it began, and so whether the
+    /// room comes back on its mission. A player on the way back to a match has
+    /// begun it before, even if this game never got as far.
+    #[test]
+    fn only_a_mission_that_nobody_began_stays_in_the_room() {
+        // A one-player match begins with the first frame it exchanges.
+        let live = |plays: bool| {
+            let transport = super::super::tests::service().transport.take().unwrap();
+            let rate = NonZeroU32::new(5).unwrap();
+            let agreement =
+                StartupAgreement::new([(0, 0)], [0], 1, 10, 30, rate, 0, 0, "", "").unwrap();
+            let mode = LiveCommandMode::Lan;
+            let mut live =
+                LiveCommandSession::new(agreement, transport, 0, 1, rate, mode, None).unwrap();
+            if plays {
+                let frame = NetworkQueueContext {
+                    frame: 0,
+                    checksum: 0,
+                };
+                let mut sim = Simulation::new();
+                let pass = live
+                    .poll(&mut sim.network_command_queues(), frame, 10, 100, 1600, 0)
+                    .unwrap();
+                assert_eq!(pass, NetworkQueuePass::SkipDispatch);
+            }
+            assert_eq!(live.startup_pending(), !plays);
+            live
+        };
+        for (case, mut live, returning, stays) in [
+            ("a load that failed", None, false, true),
+            ("a start nobody released", Some(live(false)), false, true),
+            ("a mission under way", Some(live(true)), false, false),
+            ("a way back that failed", None, true, false),
+        ] {
+            let (mut session, room) = loading_campaign();
+            let mut service = Some(super::super::tests::service());
+            if returning {
+                super::super::mark_online_restore(service.as_mut()).unwrap();
+            }
+            let _ = return_transport(
+                &SimHost::without_drivers_for_test(),
+                &mut live,
+                &mut NetworkQualityStats::default(),
+                &mut session,
+                &mut service,
+            );
+            session.return_to_network_lobby().unwrap();
+            let campaign = stays.then_some(CampaignResume { room, voted: false });
+            assert_eq!(
+                session.take_network_room_return(),
+                room_return(campaign),
+                "{case}"
+            );
         }
     }
 }

@@ -62,6 +62,10 @@ pub(crate) trait ReloadHost {
     fn contact(&mut self, slot: usize) -> Option<u64>;
     /// vt+0x278 `Transmit_Message(message, contact)` is answered ROGER.
     fn roger(&mut self, contact: u64, message: RadioMessage) -> bool;
+    /// QUERY_RELOADED is answered ROGER.
+    fn reloaded(&mut self, contact: u64) -> bool {
+        self.roger(contact, RadioMessage::QueryReloaded)
+    }
     /// The contact's Health (`+0x6C`) equals its type's Strength (`+0xA0`).
     fn full_strength(&mut self, contact: u64) -> bool;
     /// Whether the contact is strictly damaged (`Health < Strength`), used by
@@ -142,7 +146,7 @@ pub(crate) fn reload_visit(reload_rate: f64, host: &mut impl ReloadHost) -> i32 
     let mut slot = 0;
     while slot < host.capacity() {
         if let Some(contact) = host.contact(slot) {
-            let release = if host.roger(contact, RadioMessage::QueryReloaded)
+            let release = if host.reloaded(contact)
                 && (host.full_strength(contact)
                     || host.custom_repair_rate().is_some_and(|rate| rate < 0.0))
             {
@@ -203,7 +207,7 @@ pub(crate) fn ares_reload_visit(host: &mut impl AresReloadHost) -> i32 {
     let mut slot = 0;
     while slot < host.capacity() {
         if let Some(contact) = host.contact(slot) {
-            let mut release = host.roger(contact, RadioMessage::QueryReloaded)
+            let mut release = host.reloaded(contact)
                 && (host.full_strength(contact)
                     || host.custom_repair_rate().is_some_and(|rate| rate < 0.0));
             if !release {
@@ -380,6 +384,32 @@ impl ReloadHost for WorldReload<'_> {
             self.rules,
             &mut self.effects,
         ) == RadioResponse::Roger
+    }
+
+    /// Phobos `AircraftClass_ReceiveCommand_QueryPreparedness` (hook
+    /// `0x41915D`): an aircraft asleep with its team's focus as its Target is
+    /// ready with full Ammo, so the airfield releases it and its team can send
+    /// it out again. Only this arm meets such a contact; Guard's query reaches
+    /// none on the ground.
+    fn reloaded(&mut self, contact: u64) -> bool {
+        let entities = &self.sim.substrate.entities;
+        let waits_for_team = self.rules.phobos()
+            && entities
+                .mission(contact)
+                .is_some_and(|mission| mission.current().known() == Some(MissionType::Sleep))
+            && entities
+                .attack_target_of(contact)
+                .is_some_and(|target| self.sim.team_script_vm.member_team_focuses(contact, target));
+        if waits_for_team {
+            return entities.get(contact).is_some_and(|entity| {
+                self.sim
+                    .object_type(entity.type_ref(), self.rules)
+                    .is_some_and(|object| {
+                        entity.ammo().map_or(-1, |ammo| ammo.current()) == object.ammo
+                    })
+            });
+        }
+        self.roger(contact, RadioMessage::QueryReloaded)
     }
 
     fn full_strength(&mut self, contact: u64) -> bool {

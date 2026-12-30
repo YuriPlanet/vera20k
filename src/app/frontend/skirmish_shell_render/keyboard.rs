@@ -205,7 +205,6 @@ pub fn render_keyboard_shell(
             sim_runtime,
             match_presentation,
             rules,
-            settings,
             sidebar,
             &shell,
         )

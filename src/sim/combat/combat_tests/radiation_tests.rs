@@ -258,6 +258,9 @@ fn radiation_skips_only_objects_in_the_air() {
         let paratrooper = sim.substrate.entities.get_mut(id).unwrap();
         paratrooper.begin_parachute_fall(height);
         paratrooper.set_fall_rate_for_test(-3);
+        // Not the default Teleport, which would take a man radiation scatters
+        // to the ground at once.
+        paratrooper.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
     }
     sim.substrate.entities.get_mut(hover).unwrap().locomotor =
         Some(LocomotorState::for_test_kind(LocomotorKind::Hover));
@@ -701,6 +704,69 @@ fn a_lethal_direct_dose_stops_later_blasts_while_the_dog_plays_its_death() {
         sim.substrate.entities.health(neighbour).unwrap().current(),
         300
     );
+}
+
+/// Phobos (hook `0x004D7431`) answers a lethal hit on a unit that was already
+/// sinking, or falling with no Magnetron holding it, as one on a dead unit: its
+/// turn goes on, and so do the other fields of its cell. They do not kill it a
+/// second time (hook `0x005F53AA`).
+#[test]
+fn a_lethal_direct_dose_ends_no_turn_of_a_falling_or_sinking_unit() {
+    for crashing in [false, true] {
+        for lifted in [false, true] {
+            for sinking in [false, true] {
+                let mut rules = dog_rules(true);
+                rules.set_phobos_for_test(true);
+                let mut sim = radiation_scene(&rules);
+                let mut spawn = |x| {
+                    sim.spawn_object("E2", "Americans", x, 5, 0, &rules)
+                        .unwrap()
+                };
+                let (dog, neighbour) = (spawn(5), spawn(6));
+                let unit = sim.substrate.entities.get_mut(dog).unwrap();
+                unit.crash.set_crashing_for_test(crashing);
+                unit.lift_mut().set_swap_active_for_test(lifted);
+                unit.sinking_mut().set_active_for_test(sinking);
+                // Only the blast could reach the adjacent dog.
+                for field in ["OrderKiller", "ToxicField", "OrderBlast"] {
+                    irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some(field));
+                }
+
+                sim.session.set_binary_frame_for_test(16);
+                let dose = world_receiver::foot_radiation_dose(
+                    &sim.receiver_fixture,
+                    &sim.substrate,
+                    &mut sim.interner,
+                    &sim.terrain_objects,
+                    sim.map.resolved_terrain.as_ref(),
+                    &sim.radiation,
+                    16,
+                    &rules,
+                    dog,
+                )
+                .expect("the field reaches it");
+                let mut direct_hits = 0;
+                let ended = world_receiver::apply_radiation(
+                    &mut sim,
+                    &rules,
+                    dog,
+                    dose,
+                    None,
+                    &mut crate::sim::world::FrameEffects::default(),
+                    |_| direct_hits += 1,
+                );
+
+                let case = format!("crashing {crashing}, lifted {lifted}, sinking {sinking}");
+                assert!(!sim.substrate.entities.is_alive(dog), "{case}");
+                assert!(sim.substrate.entities.is_object_alive(dog), "{case}");
+                let goes_on = sinking || (crashing && !lifted);
+                assert_eq!(ended, !goes_on, "{case}");
+                assert_eq!(direct_hits, 1, "{case}: it dies once");
+                let hurt = sim.substrate.entities.health(neighbour).unwrap().current() < 300;
+                assert_eq!(hurt, goes_on, "{case}");
+            }
+        }
+    }
 }
 
 fn check_dog_radiation_step(

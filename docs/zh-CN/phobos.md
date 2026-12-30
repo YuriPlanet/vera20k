@@ -67,19 +67,24 @@ lang: zh-CN
 - [按 IFV 模式类型选择](phobos-ifv-type-select.md)（`TypeSelectUseIFVMode` 全局与用户端开关，以及载具的 `WeaponGroupAsN`）
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
+- 活着离开地图的单位（例如被巨型乌贼抓住的船、降落到母舰上的飞机）只算看不见（钩子 `0x5F530B`）：同一所属方的单位，以及所属方在该处有探测范围的单位，仍把它当作目标
 - [自定义水面尾迹](phobos-custom-wake.md)
+- 坡道倾角：车辆在四种直坡上倾斜得更平缓（21 度，原为 29 度），与普通转角坡一致。车辆炮口，以及从这种坡面弹起的毒气、碎片和炮弹，也按同一角度计算
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
+- 建筑内的步兵选目标时，只按 `OccupyWeaponRange=` 而不是枪的射程来评分，因此优先打更近的目标（钩子 `0x70CF6F`）；能打多远不变
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
+- Jumpjet 倾斜：降落后的 Jumpjet 车辆随所在坡面倾斜，受爆炸震动时会摇晃，射击的发出点也随之变化。被击落时仍只有设置了 `TiltCrashJumpjet=yes` 的单位会翻滚
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
 - [弹头动画](phobos-warhead-animation.md)
 - [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)
+- 已在坠落或沉没的单位，被辐射直接伤害打掉最后的生命值时，那一帧仍会继续坠落或下沉（钩子 `0x4D7431`）
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）
@@ -105,6 +110,7 @@ lang: zh-CN
 - [坠落伤害](phobos-falling-damage.md)（桥梁坠落的 `FallingDownDamage`，含陆地/水面及 EMP 变体）
 - 桥梁附近的爆炸：范围伤害及其造成的车体摇晃在爆炸半径内会同时作用于高桥桥面和桥下的单位。原版只作用于弹药爆炸所在的一侧
 - 爆炸与低空单位：正在起飞或降落的单位，受到离地爆炸时只受一次伤害。原版可能伤害两次，一次按飞行单位，一次按其所在格子里的单位
+- 岸边的鱼雷：`Level=yes` 的弹离开水面后，比原版晚一步爆炸，落点略微靠里（钩子 `0x468C86`）
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
 - [简单部署载具部署与收起时的弹药变化](phobos-ammo-add-on-deploy.md)（`Ammo.AddOnDeploy` 在简单部署或收起完成时改变载具类型的弹药）
 - [按类型的空降仓](phobos-drop-pod.md)（`DropPod.*` 覆盖飞行、落地、武器与外观，含 `HitLandOnly`）
@@ -116,6 +122,7 @@ lang: zh-CN
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
 - [任务结束移动判定](phobos-ready-to-next-mission-moving-check.md)（`ReadyToNextMission.MovingCheck` 允许移动中的单位接下一个任务）
+- [停止命令](phobos-stop-order.md)（停止会结束攻击移动、区域警戒和部署武器的发射，飞机与 Jumpjet 不再迟疑）
 - [建筑连发、路径点与克隆电力](phobos-building-firing-waypoints.md)（`IsAnimDelayedBurst`、`BuildingWaypoints` 与 `Cloning.Powered`）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）
@@ -139,6 +146,7 @@ lang: zh-CN
 - [被心控单位的命令](phobos-captive-orders.md)（被心控的单位会继续原来的攻击移动）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
+- 高桥旁的 V3 火箭发射车、无畏级战舰、雷鸣攻击潜艇和航空母舰：在桥边收到攻击命令时，会移到远离桥的格子再开火。原版会停在原地不动
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）
@@ -170,6 +178,7 @@ lang: zh-CN
 - [自定义掀翻幅度](phobos-rocker-amplitude.md)（每个弹头的 `Rocker.AmplitudeMultiplier` 和 `Rocker.AmplitudeOverride`）
 - [磁电拖拽弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)（每个弹头的九个可空 `Jumpjet*` 键，由磁电坦克类 Jumpjet 拖拽应用）
 - 磁电坦克吊起载具的瞬间，载具停止卸货，并且从这一刻到飞行的第一帧为止不占所在格，也不算在桥上（钩子 `0x710352`）。飞行第一帧会把它放回该格（原本在桥上的放到桥下），之后随升高离开，与没有 Phobos 时相同
+- 步兵走到运输工具或 `Tunnel=` 建筑门口却被拒绝时，从下一帧起走开（钩子 `0x51D45B`）。原版让他当场起步，结果他可能停在门口不动，而他要去的格子一直被标记为有人占用。使用喷气背包或瞬移的步兵在两种情况下都会留在门口
 - [自定义寄生与乌贼缠绕](phobos-parasite-grapple.md)（全局和按弹头的 `Parasite.GrappleAnim`、`Parasite.ParticleSystem`、`Parasite.DisableParticleSystem` 与 `Parasite.CullingTarget`）
 - [Temporal 伤害与 Psychedelic 叠加](phobos-temporal-psychedelic.md)（全局和按弹头的 `Temporal.ApplyVersus`、`Temporal.ApplyMultiplier`、`Damage.Deployed` 与 `Psychedelic.StackingMode`）
 - [战斗要塞内的超时空军团兵](phobos-temporal-psychedelic.md)（`OpenToppedWarpDistance=` 量到建筑边缘而不是中心，也不计高度）

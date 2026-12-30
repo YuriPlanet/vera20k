@@ -1267,7 +1267,8 @@ Quick Match to play them.`, at most once every 5 minutes from each network.
 The host's game then leaves and `create`s the two-player game `<host>'s_game` with
 `tournament:1` and the `ex_info` of a Create; the guest's stays in `Lob_40_0`, lists `kind=41`
 up to 30 times, 100 ms apart, for that name (without case) and joins it, which leaves
-`Lob_40_0`. For 2 minutes a room the paired host creates is that pairing's: only the paired
+`Lob_40_0`. The desktop launcher looks for up to 45 seconds.
+For 2 minutes a room the paired host creates is that pairing's: only the paired
 guest sees it listed or may join it (anyone else `room_full`), until the guest has joined.
 From there the v4 room flow runs. When the guest joins, the host's game publishes options
 built from `quick_match`: host row 0, guest row 1, automatic starts, the first mode (Battle),
@@ -1432,7 +1433,8 @@ catalog on opening. The client checks the length and SHA-256 before installing.
 Mods follow the Add Mod ZIP checks. Bots and co-pilots use separate directories
 beside `Mods`, with a maximum of 8 MiB per file. Each module is named
 `<name> <version>.wasm`. A new version installs alongside existing files without
-selecting a bot, changing automation permissions or switching the active mod.
+selecting a bot or switching the active mod. After a co-pilot download the game asks
+whether to use it. Only a **Yes** picks it and turns on Allow Automation.
 
 ## Survival leaderboard
 

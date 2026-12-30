@@ -9,35 +9,48 @@
 //! the atlases bind HD twins of their pages in place of the 1x ones, and the
 //! same instances read them: SHP frames from [`ShpHd`]'s pages (`sprite_source.wgsl`
 //! `shp_hd_color`), tiles and overlays from their atlases' twins
-//! (`render::hd_terrain::RgbaTwin`). The 1x index plane, palette row, light,
-//! Z and silhouette stay the 1x pixel's; only the colour comes from the art.
-//! Each twin has two levels (2x and 1x), so a zoom between 1 and 2 blends
-//! them. Nothing reaches `sim/`, a save, a replay or the network.
+//! (`render::hd_terrain::RgbaTwin`). Palette row, light and Z stay the 1x
+//! pixel's; the colour comes from the art, and an SHP frame's outline is its 1x
+//! one drawn smooth (`render::hd_outline`). Nothing reaches `sim/`, a save, a
+//! replay or the network.
 //!
 //! The art lives in a pack folder (`hd_art/pack` beside the executable, or
 //! `VERA20K_HD_ART_PACK`): `<hash>.png` per frame, 2x the frame's stored
 //! rectangle, RGB in the pack's `reference.pal` and alpha for coverage. The
 //! hash ([`frame_hash`]) is the FNV-1a of the frame's size and palette
 //! indices, so a frame finds its art whichever type, theater or mod draws it.
+//! A picture is right only for the palette it was made in: frames the game draws
+//! in another than the units' (explosions and smoke in ANIM.PAL) have theirs in
+//! a folder of the pack's `palettes`, with that palette for `reference.pal`
+//! ([`Reference`]).
 //! `VERA20K_HD_DUMP=<folder>` writes `<hash>.idx` (u16 width, u16 height,
-//! indices) for every building frame the pack lacks, for the offline upscaler
-//! (`hd_art/tools`).
+//! indices) for every SHP frame the pack lacks, in the folders its picture
+//! would go in, for the offline upscaler (`hd_art/tools`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use super::batch::{BatchRenderer, BatchTexture};
 use super::hd_loader::HdLoader;
+use super::hd_outline::{compose, pack_shadow};
+use super::hd_shelves::Shelves;
 use super::overlay_atlas::OverlayAtlas;
 use super::sprite_atlas::{ShpSpriteEntry, ShpSpriteKey, SpriteAtlas};
 use super::tile_atlas::TileAtlas;
+use crate::util::time::Instant;
 
 /// Native pixels per side of an SHP HD page at most; its twin is twice that.
 const SHP_PAGE: u32 = 2048;
 
-/// SHP HD pages at most: each holds a 2x twin of two levels (80 MiB at
-/// [`SHP_PAGE`]). Frames past them stay 1x.
-const MAX_SHP_PAGES: usize = 4;
+/// SHP HD pages at most, of frames with colours and of shadows: the first hold
+/// an index and a colour for each 2x texel (80 MiB at [`SHP_PAGE`]), the others
+/// only a cover (16 MiB). Full pages give room to a frame drawn now in the
+/// place of ones not drawn for a while (`render::hd_shelves`).
+const MAX_SHP_PAGES: [usize; 2] = [5, 5];
+
+/// How long frames that found no room draw 1x before they are tried again, in
+/// milliseconds.
+const RETRY_MS: u64 = 5_000;
 
 /// Pictures asked of the pack readers (`render::hd_loader`) and not yet
 /// back: a screen of new frames waits here instead of queueing every frame
@@ -52,10 +65,23 @@ const UPLOAD_BYTES_PER_FRAME: usize = 32 << 20;
 /// again by the next frame's draws.
 const KEYS_PER_FRAME: usize = 512;
 
-/// Levels of every HD twin: 2x and 1x. The world draws HD art only at 100%
-/// or zoomed in ([`HD_MIN_ZOOM`]), so a target pixel never spans more than
-/// one 1x texel.
-pub const TWIN_LEVELS: u32 = 2;
+/// How many frames of an animation past the one drawn are read before they are
+/// drawn: an explosion shows each of its frames for one or two of the screen's,
+/// and a picture asked for only then would come too late.
+const FRAMES_AHEAD: u16 = 64;
+
+/// Frames read ahead that one frame looks at, at most.
+const AHEAD_PER_FRAME: usize = 12;
+
+/// None is read ahead while the readers have this many pictures to read, so
+/// one drawn now does not wait behind them for long.
+const AHEAD_IN_FLIGHT: usize = 16;
+
+/// How far a frame's palette may be from a pack folder's `reference.pal`, as the
+/// mean distance between their entries, for its pictures to suit the frame:
+/// the snow units' palette is 32 from the other theaters', the ground's palettes
+/// 49 and more from each other, ANIM.PAL 171 from the units'.
+const NEAR_PALETTE: f32 = 40.0;
 
 /// FNV-1a 64 of a frame: width and height (u16 little-endian), then its
 /// palette indices row by row.
@@ -132,6 +158,14 @@ fn load_reference_palette(dir: &Path) -> Option<Vec<u8>> {
     Some(rgba)
 }
 
+/// The PAL file of an RGBA palette ([`load_reference_palette`] the other way).
+fn palette_file(rgba: &[u8]) -> Vec<u8> {
+    rgba.chunks_exact(4)
+        .flat_map(|entry| &entry[..3])
+        .map(|&c| (u32::from(c) * 63).div_ceil(255) as u8)
+        .collect()
+}
+
 /// `VERA20K_HD_ART=debug` (`hd_switch::env_override`): HD texels are tinted
 /// as they are put on their twins, `colour` at 35%.
 pub fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
@@ -142,7 +176,7 @@ pub fn debug_tint(rgb: [u8; 3], colour: [u8; 3]) -> [u8; 3] {
 }
 
 /// The colour the HD art of an indexed SHP frame tints with in debug.
-const SHP_DEBUG: [u8; 3] = [0, 255, 0];
+pub const SHP_DEBUG: [u8; 3] = [0, 255, 0];
 
 /// Whether this frame's world reads HD twins: HD art is on and the camera
 /// is at its own scale or zoomed in ([`HD_MIN_ZOOM`]). Not on the WebGL2
@@ -188,6 +222,7 @@ pub fn bind_hd_twins(
     hd_art_on: bool,
 ) {
     let on = twins_on(device, camera_zoom, hd_art_on);
+    batch.set_hd_edges(queue, on);
     let far = hd_art_on
         && camera_zoom > super::hd_terrain::FAR_MIN_ZOOM
         && !super::gpu::webgl_fallback(device);
@@ -211,161 +246,6 @@ pub fn bind_hd_twins(
 /// it reads all it needs before drawing it.
 pub fn read_at_once() -> bool {
     super::hd_switch::capture_zoom().is_some()
-}
-
-/// An HD twin texture of `size` texels (level 0): encoded colour
-/// premultiplied by coverage, [`TWIN_LEVELS`] levels, zeroed (no coverage)
-/// until written with [`write_twin`].
-pub fn create_twin_texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        texture_binding_view_dimension: None,
-        label: Some(label),
-        size: wgpu::Extent3d {
-            width: size[0],
-            height: size[1],
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: TWIN_LEVELS,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    })
-}
-
-/// Write `texels` (premultiplied RGBA, `size` texels, both sides even) at
-/// `origin` (even) of a twin's level 0, and their 2x2 averages at half that
-/// on level 1, so the levels stay one picture.
-pub fn write_twin(
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    origin: [u32; 2],
-    size: [u32; 2],
-    texels: &[u8],
-) {
-    let [width, height] = size;
-    if width == 0 || height == 0 || texels.len() != (width * height * 4) as usize {
-        return;
-    }
-    super::atlas_growth::write_texels(queue, texture, origin, size, 4, texels);
-    write_level_one(queue, texture, origin, size, &half_level(texels, size));
-}
-
-/// Write `half` at level 1 under the level-0 rectangle `origin`, `size`.
-fn write_level_one(
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    origin: [u32; 2],
-    [width, height]: [u32; 2],
-    half: &[u8],
-) {
-    let [w, h] = [width / 2, height / 2];
-    if w == 0 || h == 0 {
-        return;
-    }
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 1,
-            origin: wgpu::Origin3d {
-                x: origin[0] / 2,
-                y: origin[1] / 2,
-                z: 0,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        half,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * 4),
-            rows_per_image: Some(h),
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-}
-
-/// The next level of premultiplied `texels` (`size` texels): each texel the
-/// rounded average of the 2x2 it covers.
-fn half_level(texels: &[u8], [width, height]: [u32; 2]) -> Vec<u8> {
-    let [w, h] = [(width / 2) as usize, (height / 2) as usize];
-    let row = width as usize * 4;
-    let mut half = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        for x in 0..w {
-            let at = 2 * y * row + 2 * x * 4;
-            for c in 0..4 {
-                let sum = u32::from(texels[at + c])
-                    + u32::from(texels[at + 4 + c])
-                    + u32::from(texels[at + row + c])
-                    + u32::from(texels[at + row + 4 + c]);
-                half.push(((sum + 2) / 4) as u8);
-            }
-        }
-    }
-    half
-}
-
-/// The twin texels of an indexed SHP frame: `indices` (`size`, its 1x
-/// palette indices) and `art` (its pack picture, twice `size`, RGB in the
-/// pack's `reference` palette, alpha for coverage). Each 2x texel takes its
-/// 1x pixel's coverage (a 1x hole stays one, so the silhouette is the 1x
-/// one) and holds the art as `sprite_source.wgsl` `shp_hd_color` reads it:
-/// for house colours (16..31) the ratio of its brightest channel to the
-/// reference entry's, over 2.5 (the old redraw's correction, which keeps the
-/// owner's ramp); otherwise its difference from the reference entry, halved
-/// around 128 (so the row's theater colours come through). A texel the art
-/// leaves uncovered holds no difference: the 1x colour.
-pub fn compose_shp_twin(
-    indices: &[u8],
-    [width, height]: [u32; 2],
-    art: &[u8],
-    reference: &[u8],
-) -> Vec<u8> {
-    let (w2, h2) = (2 * width as usize, 2 * height as usize);
-    let mut texels = vec![0u8; w2 * h2 * 4];
-    if indices.len() != width as usize * height as usize
-        || art.len() != w2 * h2 * 4
-        || reference.len() < 1024
-    {
-        return texels;
-    }
-    for y in 0..h2 {
-        for x in 0..w2 {
-            let index = usize::from(indices[(y / 2) * width as usize + x / 2]);
-            if index == 0 {
-                continue;
-            }
-            let at = (y * w2 + x) * 4;
-            let base = &reference[index * 4..index * 4 + 3];
-            let covered = art[at + 3] >= 128;
-            let hd = debug_tint([art[at], art[at + 1], art[at + 2]], SHP_DEBUG);
-            let stored = if (16..32).contains(&index) {
-                let ratio = if covered {
-                    let peak = f32::from(hd[0].max(hd[1]).max(hd[2]));
-                    let reference_peak = f32::from(base[0].max(base[1]).max(base[2]));
-                    (peak / reference_peak.max(5.1)).clamp(0.0, 2.5)
-                } else {
-                    1.0
-                };
-                [(ratio / 2.5 * 255.0).round() as u8; 3]
-            } else if covered {
-                std::array::from_fn(|c| {
-                    let difference = i32::from(hd[c]) - i32::from(base[c]);
-                    (128 + difference.div_euclid(2) + difference.rem_euclid(2)).clamp(0, 255) as u8
-                })
-            } else {
-                [128; 3]
-            };
-            texels[at..at + 3].copy_from_slice(&stored);
-            texels[at + 3] = 255;
-        }
-    }
-    texels
 }
 
 /// The twin texels of an RGBA picture: `native` (`size`, encoded RGBA whose
@@ -433,75 +313,218 @@ impl TwinSwap {
     }
 }
 
-/// One SHP HD page: its 1x index plane and its 2x twin, which a page among
-/// the atlas's `pages` binds (`BatchRenderer::create_shp_hd_binding`).
+/// One SHP HD page: its two planes, of twice its size, which a page among the
+/// atlas's `pages` binds (`BatchRenderer::create_shp_hd_binding`).
 struct ShpHdPage {
     atlas_page: usize,
-    indices: wgpu::TextureView,
+    /// The palette indices; None on a page of shadows, whose index is 1.
+    indices: Option<wgpu::TextureView>,
+    /// The colours with their cover, or a shadow's cover alone.
     twin: wgpu::TextureView,
+}
+
+/// The HD pages of one kind of frame.
+struct ShpHdPages {
+    shelves: Shelves,
+    pages: Vec<ShpHdPage>,
+    /// What lies in each slot of the shelves, by its number: the frame
+    /// ([`ShpHd::frame_id`]), and the keys that draw it.
+    held: HashMap<usize, (u64, Vec<ShpSpriteKey>)>,
+}
+
+/// The kinds of HD pages.
+const COLOURS: usize = 0;
+const SHADOWS: usize = 1;
+
+/// A frame's place on the HD pages.
+#[derive(Clone, Copy)]
+struct Spot {
+    kind: usize,
+    /// Its page among the kind's, and its 1x origin there.
+    page: usize,
+    origin: [u32; 2],
+    slot: usize,
+}
+
+/// The pictures a pack has for frames drawn in one palette: the pack folder's own
+/// are for the unit palettes, those in each folder of its `palettes` for the
+/// palette beside them. A picture goes on its HD page as it differs from the
+/// reference palette's colour at each texel's index (`hd_outline::compose`), so
+/// the frame's own palette (a theater's, a house's) comes through; a picture
+/// made in a palette unlike the frame's is specks of any colour.
+struct Reference {
+    dir: PathBuf,
+    /// `reference.pal`, as RGBA.
+    palette: std::sync::Arc<Vec<u8>>,
+}
+
+impl Reference {
+    fn open(dir: PathBuf) -> Option<Self> {
+        let palette = std::sync::Arc::new(load_reference_palette(&dir)?);
+        Some(Self { dir, palette })
+    }
+
+    /// The pack `dir`'s own, then those of its `palettes`, by name.
+    fn all_of(dir: &Path) -> Option<Vec<Self>> {
+        let mut references = vec![Self::open(dir.to_path_buf())?];
+        let mut folders: Vec<PathBuf> = std::fs::read_dir(dir.join(PALETTES))
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default();
+        folders.sort();
+        references.extend(folders.into_iter().filter_map(Self::open));
+        Some(references)
+    }
+
+    /// Which of `references` has the pictures for frames drawn in the palette
+    /// `row` (RGBA): the closest one, None when none is near.
+    fn for_row(references: &[Self], row: &[u8]) -> Option<usize> {
+        references
+            .iter()
+            .map(|reference| palette_distance(&reference.palette, row))
+            .enumerate()
+            .filter(|(_, far)| *far < NEAR_PALETTE)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(at, _)| at)
+    }
+}
+
+/// The folder of a pack, and of a dump, whose folders each hold the pictures of
+/// one palette.
+const PALETTES: &str = "palettes";
+
+/// The colours of an RGBA palette, without the clear entry and the owner's,
+/// which differ by house.
+fn shared_colours(palette: &[u8]) -> Vec<[u8; 3]> {
+    palette
+        .chunks_exact(4)
+        .enumerate()
+        .filter(|(at, _)| *at != 0 && !super::hd_outline::HOUSE.contains(&(*at as u8)))
+        .map(|(_, entry)| [entry[0], entry[1], entry[2]])
+        .collect()
+}
+
+/// The mean distance between the [`shared_colours`] of two palettes.
+fn palette_distance(a: &[u8], b: &[u8]) -> f32 {
+    let (a, b) = (shared_colours(a), shared_colours(b));
+    if a.is_empty() || a.len() != b.len() {
+        return f32::MAX;
+    }
+    let sum: f32 = a
+        .iter()
+        .zip(&b)
+        .map(|(a, b)| super::hd_outline::distance(a.map(f32::from), b.map(f32::from)))
+        .sum();
+    sum / a.len() as f32
+}
+
+/// A frame the readers have the picture of.
+struct Waiting {
+    /// Its [`frame_hash`], 1x size and indices.
+    hash: u64,
+    size: [u32; 2],
+    indices: Vec<u8>,
+    /// The keys that asked for it, with their 1x entries.
+    keys: Vec<(ShpSpriteKey, ShpSpriteEntry)>,
+    /// Which [`Reference`] its picture is of, None when none is near its palette.
+    reference: Option<usize>,
+    /// That palette then, when there is a dump to write.
+    palette: Option<Vec<u8>>,
+}
+
+/// Whether a frame is a shadow: the second half of a building's or an
+/// animation's SHP holds its shadows, drawn as masks of index 1. They have no
+/// colours for a pack to redraw; on an HD page they gain the smooth outline.
+fn shadow_frame(indices: &[u8]) -> bool {
+    indices.iter().all(|&index| index <= 1) && indices.contains(&1)
 }
 
 /// VERA-only, experimental (`docs/en/zoom-one-pass.md`): the pack's art of the
 /// SHP frames the zoomed-in world has drawn, on HD pages of the sprite
-/// atlas. An HD page is an indexed page like the atlas's own: the frame's
-/// 1x indices at the same place, resolved through the same palette rows; its
-/// binding adds the 2x twin of [`compose_shp_twin`] texels. A frame's key
-/// then has an HD entry, the 1x entry on that page
+/// atlas. An HD page is an indexed page like the atlas's own, its frames'
+/// indices resolved through the same palette rows, at twice the scale: its
+/// two planes hold what `hd_outline::compose` makes of a frame and its
+/// picture. A frame's key then has an HD entry, the 1x entry on that page
 /// ([`SpriteAtlas::get`]). Frames are read only when asked for, by the pack
 /// readers (`render::hd_loader`, at most [`MAX_IN_FLIGHT`] at a time), go up
-/// when their picture is back ([`UPLOAD_BYTES_PER_FRAME`] a frame) and stay
-/// for the match: an entry handed out never goes stale. A frame draws 1x
-/// until then.
+/// when they are back ([`UPLOAD_BYTES_PER_FRAME`] a frame) and stay until
+/// others need the room and nothing has drawn them for a while: an entry handed
+/// out holds until the next [`Self::load`]. A frame draws 1x until then, and
+/// always when the pack has no pictures for its palette ([`Reference`]).
+/// A shadow frame needs no picture ([`shadow_frame`]) and has pages of its own.
 pub struct ShpHd {
-    dir: PathBuf,
     dump: Option<PathBuf>,
-    reference: Vec<u8>,
+    references: Vec<Reference>,
+    /// Palette row of the atlas -> which of `references` is for its frames.
+    rows: HashMap<u32, Option<usize>>,
     /// 1x pixels per side of an HD page.
     side: u32,
-    pages: Vec<ShpHdPage>,
-    /// Shelf cursor on the last page: x, y, row height.
-    shelf: [u32; 3],
-    /// Frame hash → its HD page (index into `pages`) and 1x origin there,
-    /// or None when the pack has no art for it or no page has room.
-    frames: HashMap<u64, Option<(usize, [u32; 2])>>,
-    /// Each key with art: its HD page entry.
-    entries: HashMap<ShpSpriteKey, ShpSpriteEntry>,
-    /// Keys looked at: with an entry, or none to have.
+    /// The pages of [`COLOURS`] and of [`SHADOWS`].
+    kinds: [ShpHdPages; 2],
+    /// Frame ([`Self::frame_id`]) → its place, or None when the pack has no
+    /// art for it or it found no room.
+    frames: HashMap<u64, Option<Spot>>,
+    /// Each key with art: its HD page entry, and its place.
+    entries: HashMap<ShpSpriteKey, (ShpSpriteEntry, Spot)>,
+    /// Keys looked at: with an entry, waiting for one, or with none to have.
     checked: HashSet<ShpSpriteKey>,
     /// Keys drawn this frame and not yet looked at ([`Self::entry`]).
     demand: std::sync::Mutex<HashSet<ShpSpriteKey>>,
-    /// Frame hash → its 1x size and indices while the readers have its
-    /// picture.
-    waiting: HashMap<u64, ([u32; 2], Vec<u8>)>,
+    /// Animations drawn whose next frames are read before they are: the last
+    /// key looked at, and how many are left.
+    ahead: VecDeque<(ShpSpriteKey, u16)>,
+    /// The frames whose picture the readers have ([`Self::frame_id`]).
+    waiting: HashMap<u64, Waiting>,
     /// The pack readers, started when the first picture is asked for.
     loader: Option<HdLoader>,
     active: bool,
-    /// No page is left: further frames stay 1x.
-    full: bool,
+    /// Frames that found no room, and when to try them again (0 before any).
+    turned_away: Vec<u64>,
+    retry_at: u64,
+    /// The clock [`Shelves`] go by, and what it showed at the last
+    /// [`Self::load`], in milliseconds.
+    clock: Instant,
+    now: u64,
 }
 
 impl ShpHd {
     /// The pack, or None without a pack folder with a reference palette.
     pub fn open(device: &wgpu::Device) -> Option<Self> {
         let dir = pack_dir()?;
-        let reference = load_reference_palette(&dir)?;
-        log::info!("HD art pack: {}", dir.display());
-        Some(Self {
-            dir,
+        let references = Reference::all_of(&dir)?;
+        log::info!(
+            "HD art pack: {} ({} palettes)",
+            dir.display(),
+            references.len()
+        );
+        let side = SHP_PAGE.min(device.limits().max_texture_dimension_2d / 2);
+        Some(Self::new(references, side))
+    }
+
+    /// The pack with `references`, for HD pages of `side` 1x pixels square.
+    fn new(references: Vec<Reference>, side: u32) -> Self {
+        Self {
             dump: std::env::var("VERA20K_HD_DUMP").ok().map(PathBuf::from),
-            reference,
-            side: SHP_PAGE.min(device.limits().max_texture_dimension_2d / 2),
-            pages: Vec::new(),
-            shelf: [0, 0, 0],
+            references,
+            rows: HashMap::new(),
+            side,
+            kinds: std::array::from_fn(|_| ShpHdPages {
+                shelves: Shelves::new(side),
+                pages: Vec::new(),
+                held: HashMap::new(),
+            }),
             frames: HashMap::new(),
             entries: HashMap::new(),
             checked: HashSet::new(),
             demand: std::sync::Mutex::new(HashSet::new()),
+            ahead: VecDeque::new(),
             waiting: HashMap::new(),
             loader: None,
             active: false,
-            full: false,
-        })
+            turned_away: Vec::new(),
+            retry_at: 0,
+            clock: Instant::now(),
+            now: 1,
+        }
     }
 
     pub fn set_active(&mut self, on: bool) {
@@ -514,7 +537,8 @@ impl ShpHd {
         if !self.active {
             return None;
         }
-        if let Some(entry) = self.entries.get(key) {
+        if let Some((entry, spot)) = self.entries.get(key) {
+            self.kinds[spot.kind].shelves.mark(spot.slot, self.now);
             return Some(entry);
         }
         if !self.checked.contains(key) {
@@ -528,7 +552,11 @@ impl ShpHd {
 
     /// Whether atlas page `page` is an HD page.
     pub fn is_page(&self, page: usize) -> bool {
-        self.pages.iter().any(|hd| hd.atlas_page == page)
+        self.all_pages().any(|hd| hd.atlas_page == page)
+    }
+
+    fn all_pages(&self) -> impl Iterator<Item = &ShpHdPage> {
+        self.kinds.iter().flat_map(|kind| &kind.pages)
     }
 
     /// Bind each HD page again with the atlas's grown `palette_rows`.
@@ -539,31 +567,62 @@ impl ShpHd {
         pages: &mut [BatchTexture],
         palette_rows: &wgpu::TextureView,
     ) {
-        for hd in &self.pages {
+        for hd in self.all_pages() {
             if let Some(page) = pages.get_mut(hd.atlas_page) {
+                let indices = hd.indices.as_ref();
                 page.bind_group =
-                    batch.create_shp_hd_binding(device, palette_rows, &hd.indices, &hd.twin);
+                    batch.create_shp_hd_binding(device, palette_rows, indices, &hd.twin);
             }
         }
     }
 
+    /// The key of the frame `hash` ([`frame_hash`]) with its picture from the
+    /// [`Reference`] `reference`: one frame may be drawn in two palettes and
+    /// have a picture for each.
+    fn frame_id(&self, hash: u64, reference: Option<usize>) -> u64 {
+        let which = reference.unwrap_or(self.references.len()) as u64;
+        hash ^ which.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+
     /// Put the pictures the readers finished on the HD pages, then look at
-    /// the keys asked for since the last call: `lookup` gives a key's 1x
-    /// entry and frame indices. A frame the pack has art for is put on an HD
-    /// page (`pages`, the atlas's, gains one when the last is full) once its
-    /// picture is back, and each of its keys then gets an HD entry; a key
-    /// whose picture is still being read is asked for again by a later
-    /// frame's draws.
+    /// the keys asked for since the last call, and at the frames that follow
+    /// those of animations ([`FRAMES_AHEAD`]): `lookup` gives a key's 1x entry,
+    /// None while the atlas has none, its frame's indices, none when it is not
+    /// an indexed one, and the RGBA palette they are drawn in. A frame the pack
+    /// has art for is put on an HD page (`pages`, the atlas's, gains one when
+    /// the last is full) once its picture is back, and each key that asked for
+    /// it then gets an HD entry.
     #[allow(clippy::too_many_arguments)]
-    pub fn load(
+    pub fn load<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         batch: &BatchRenderer,
         pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
-        lookup: impl Fn(&ShpSpriteKey) -> Option<(ShpSpriteEntry, Vec<u8>)>,
+        lookup: impl Fn(&ShpSpriteKey) -> Option<(ShpSpriteEntry, Vec<u8>, &'a [u8])>,
     ) {
+        self.now = 1 + self.clock.elapsed().as_millis() as u64;
+        self.load_now(device, queue, batch, pages, palette_rows, lookup);
+    }
+
+    /// [`Self::load`], with [`Self::now`] set.
+    #[allow(clippy::too_many_arguments)]
+    fn load_now<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        pages: &mut Vec<BatchTexture>,
+        palette_rows: &wgpu::TextureView,
+        lookup: impl Fn(&ShpSpriteKey) -> Option<(ShpSpriteEntry, Vec<u8>, &'a [u8])>,
+    ) {
+        if !self.turned_away.is_empty() && self.now >= self.retry_at {
+            for frame in self.turned_away.drain(..) {
+                self.frames.remove(&frame);
+            }
+            self.checked.retain(|key| self.entries.contains_key(key));
+        }
         let mut uploaded = 0;
         while uploaded < UPLOAD_BYTES_PER_FRAME {
             let Some(loaded) = self.loader.as_mut().and_then(HdLoader::take) else {
@@ -587,72 +646,173 @@ impl ShpHd {
         );
         let at_once = read_at_once();
         let keys = if at_once { usize::MAX } else { KEYS_PER_FRAME };
+        let mut look_at = |hd: &mut Self, key: &ShpSpriteKey| {
+            hd.look_at(device, queue, batch, pages, palette_rows, key, &lookup)
+        };
+        // A capture draws a moment after what asked for its pictures.
+        let frames = if at_once { 4 } else { FRAMES_AHEAD };
         for key in demand.into_iter().take(keys) {
-            if self.checked.contains(&key) {
-                continue;
+            look_at(self, &key);
+            if key.is_animation() && !self.reads_ahead_of(&key) {
+                self.ahead.push_back((key, frames));
             }
-            let Some((entry, indices)) = lookup(&key) else {
-                self.checked.insert(key);
-                continue;
-            };
-            let size = entry.pixel_size.map(|side| side as u32);
-            if !super::sprite_atlas::source_palette_indexed(entry.source_palette)
-                || size.contains(&0)
-                || indices.len() != (size[0] * size[1]) as usize
-            {
-                self.checked.insert(key);
-                continue;
+        }
+        // One frame of each animation in turn, so none waits for a long one.
+        let mut left = if at_once { usize::MAX } else { AHEAD_PER_FRAME };
+        while left > 0
+            && self.in_flight() < AHEAD_IN_FLIGHT
+            && let Some((mut key, frames)) = self.ahead.pop_front()
+        {
+            key.frame = key.frame.saturating_add(1);
+            left -= usize::from(look_at(self, &key));
+            if frames > 1 {
+                self.ahead.push_back((key, frames - 1));
             }
-            let hash = frame_hash(size[0], size[1], &indices);
-            if !self.frames.contains_key(&hash) {
-                if self.waiting.contains_key(&hash) {
-                    // Asked for again by a later frame's draws.
-                    continue;
-                }
-                if size[0] >= self.side || size[1] >= self.side {
-                    self.frames.insert(hash, None);
-                } else {
-                    let path = self.dir.join(format!("{hash:016x}.png"));
-                    let art_size = size.map(|side| side * 2);
-                    if at_once {
-                        let art = super::hd_loader::read_picture(&path, art_size);
-                        self.waiting.insert(hash, (size, indices));
-                        self.finish(device, queue, batch, pages, palette_rows, hash, art);
-                    } else {
-                        let loader = self
-                            .loader
-                            .get_or_insert_with(|| HdLoader::new("HD art reader"));
-                        if loader.in_flight() < MAX_IN_FLIGHT {
-                            loader.request(hash, path, art_size);
-                            self.waiting.insert(hash, (size, indices));
-                        }
-                        continue;
-                    }
-                }
-            }
-            if let Some(Some((page, origin))) = self.frames.get(&hash).copied()
-                && let Some(hd) = self.pages.get(page)
-                && let Ok(page_byte) = u8::try_from(hd.atlas_page)
-            {
-                let side = self.side as f32;
-                self.entries.insert(
-                    key.clone(),
-                    ShpSpriteEntry {
-                        custom_palette: false,
-                        uv_origin: origin.map(|v| v as f32 / side),
-                        uv_size: size.map(|v| v as f32 / side),
-                        page: page_byte,
-                        ..entry
-                    },
-                );
-            }
-            self.checked.insert(key);
         }
     }
 
-    /// Put the finished picture `art` of the frame `hash` on an HD page, or
-    /// note that it has none: the pack lacks it (the frame is dumped then) or
-    /// no page has room. Returns the picture's RGBA bytes put up.
+    /// Pictures the readers were asked for and have not brought back.
+    fn in_flight(&self) -> usize {
+        self.loader.as_ref().map_or(0, HdLoader::in_flight)
+    }
+
+    /// Whether the frame of `key` and those after it are being read already.
+    fn reads_ahead_of(&self, key: &ShpSpriteKey) -> bool {
+        self.ahead.iter().any(|(at, frames)| {
+            at.type_id == key.type_id
+                && at.palette_context == key.palette_context
+                && at.house_color == key.house_color
+                && at.facing == key.facing
+                && at.frame <= key.frame
+                && key.frame - at.frame < *frames
+        })
+    }
+
+    /// Ask for the picture of `key`'s frame, or give the key its entry when the
+    /// frame is on an HD page already. Whether that took any work: a key looked
+    /// at before took none, nor one the atlas has no frame for.
+    #[allow(clippy::too_many_arguments)]
+    fn look_at<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        pages: &mut Vec<BatchTexture>,
+        palette_rows: &wgpu::TextureView,
+        key: &ShpSpriteKey,
+        lookup: &impl Fn(&ShpSpriteKey) -> Option<(ShpSpriteEntry, Vec<u8>, &'a [u8])>,
+    ) -> bool {
+        if self.checked.contains(key) {
+            return false;
+        }
+        // A type first drawn now may still be on its way to the atlas: its key
+        // is looked at again when it is drawn again.
+        let Some((entry, indices, palette)) = lookup(key) else {
+            return false;
+        };
+        let size = entry.pixel_size.map(|side| side as u32);
+        if !super::sprite_atlas::source_palette_indexed(entry.source_palette)
+            || size.contains(&0)
+            || indices.len() != (size[0] * size[1]) as usize
+        {
+            self.checked.insert(key.clone());
+            return true;
+        }
+        let hash = frame_hash(size[0], size[1], &indices);
+        let references = &self.references;
+        let reference = *self
+            .rows
+            .entry(entry.source_palette)
+            .or_insert_with(|| Reference::for_row(references, palette));
+        let frame = self.frame_id(hash, reference);
+        if let Some(waiting) = self.waiting.get_mut(&frame) {
+            waiting.keys.push((key.clone(), entry));
+        } else if let Some(spot) = self.frames.get(&frame) {
+            if let Some(spot) = *spot {
+                self.enter(key.clone(), entry, spot);
+            }
+        } else if size[0] >= self.side || size[1] >= self.side {
+            self.frames.insert(frame, None);
+        } else {
+            if self.in_flight() >= MAX_IN_FLIGHT {
+                // Asked for again by the next frame's draws.
+                return true;
+            }
+            // No path, no picture.
+            let path = reference.map_or_else(PathBuf::new, |at| {
+                self.references[at].dir.join(format!("{hash:016x}.png"))
+            });
+            let art_size = size.map(|side| side * 2);
+            let prepare = self.prepare(&indices, size, reference);
+            let waiting = Waiting {
+                hash,
+                size,
+                indices,
+                keys: vec![(key.clone(), entry)],
+                reference,
+                palette: (reference.is_none() && self.dump.is_some()).then(|| palette.to_vec()),
+            };
+            self.waiting.insert(frame, waiting);
+            if read_at_once() {
+                let prepared = prepare(super::hd_loader::read_picture(&path, art_size));
+                self.finish(device, queue, batch, pages, palette_rows, frame, prepared);
+            } else {
+                self.loader
+                    .get_or_insert_with(|| HdLoader::new("HD art reader"))
+                    .request_prepared(frame, path, art_size, prepare);
+            }
+        }
+        self.checked.insert(key.clone());
+        true
+    }
+
+    /// Give `key`, whose 1x entry is `entry`, its frame's place on an HD page.
+    fn enter(&mut self, key: ShpSpriteKey, entry: ShpSpriteEntry, spot: Spot) {
+        let kind = &mut self.kinds[spot.kind];
+        let Some(page) = kind
+            .pages
+            .get(spot.page)
+            .and_then(|hd| u8::try_from(hd.atlas_page).ok())
+        else {
+            return;
+        };
+        let side = self.side as f32;
+        let entry = ShpSpriteEntry {
+            custom_palette: false,
+            uv_origin: spot.origin.map(|v| v as f32 / side),
+            uv_size: entry.pixel_size.map(|v| v / side),
+            page,
+            ..entry
+        };
+        if let Some((_, keys)) = kind.held.get_mut(&spot.slot) {
+            keys.push(key.clone());
+        }
+        self.entries.insert(key, (entry, spot));
+    }
+
+    /// What a reader does with the picture of the frame `indices` (`size` 1x
+    /// pixels), which is of the [`Reference`] `reference`: the frame as its HD
+    /// page holds it (`HdFrame::pack`), a shadow's cover alone
+    /// (`pack_shadow`), or None when the pack has no picture and the frame
+    /// needs one.
+    fn prepare(
+        &self,
+        indices: &[u8],
+        size: [u32; 2],
+        reference: Option<usize>,
+    ) -> super::hd_loader::Prepare {
+        let palette = reference.map(|at| self.references[at].palette.clone());
+        let indices = indices.to_vec();
+        Box::new(move |art| match art.zip(palette) {
+            Some((art, palette)) => Some(compose(&indices, size, Some(&art), &palette).pack(size)),
+            None => shadow_frame(&indices).then(|| pack_shadow(&indices, size)),
+        })
+    }
+
+    /// Put the frame `frame` as a reader prepared it ([`Self::prepare`]) on an
+    /// HD page, or note that it has no place on one: the pack lacks its picture
+    /// (the frame is dumped then) or nothing gives it room. Returns the bytes
+    /// put up.
     #[allow(clippy::too_many_arguments)]
     fn finish(
         &mut self,
@@ -661,156 +821,520 @@ impl ShpHd {
         batch: &BatchRenderer,
         pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
-        hash: u64,
-        art: Option<Vec<u8>>,
+        frame: u64,
+        prepared: Option<Vec<u8>>,
     ) -> usize {
-        let Some(([width, height], indices)) = self.waiting.remove(&hash) else {
+        let Some(waiting) = self.waiting.remove(&frame) else {
             return 0;
         };
-        let Some(art) = art else {
-            if let Some(dump) = &self.dump {
-                let mut bytes = Vec::with_capacity(4 + indices.len());
-                bytes.extend_from_slice(&(width as u16).to_le_bytes());
-                bytes.extend_from_slice(&(height as u16).to_le_bytes());
-                bytes.extend_from_slice(&indices);
-                let _ = std::fs::create_dir_all(dump);
-                let _ = std::fs::write(dump.join(format!("{hash:016x}.idx")), bytes);
+        let [width, height] = waiting.size;
+        let Some(packed) = prepared else {
+            self.dump(&waiting);
+            self.frames.insert(frame, None);
+            return 0;
+        };
+        // With the clear texel round it, over whatever lay there before.
+        let size = [2 * width + 2, 2 * height + 2];
+        let texels = (size[0] * size[1]) as usize;
+        let kind = if packed.len() == texels {
+            SHADOWS
+        } else {
+            COLOURS
+        };
+        let spot = self.place(device, batch, pages, palette_rows, kind, [width, height]);
+        if let Some(spot) = spot {
+            let hd = &self.kinds[kind].pages[spot.page];
+            let origin = spot.origin.map(|v| 2 * v - 1);
+            let put = |plane: &wgpu::TextureView, bytes, texels: &[u8]| {
+                let texture = plane.texture();
+                super::atlas_growth::write_texels(queue, texture, origin, size, bytes, texels);
+            };
+            match &hd.indices {
+                Some(indices) => {
+                    let (index, colour) = packed.split_at(texels);
+                    put(indices, 1, index);
+                    put(&hd.twin, 4, colour);
+                }
+                None => put(&hd.twin, 1, &packed),
             }
-            self.frames.insert(hash, None);
-            return 0;
-        };
-        let place = self.place(device, batch, pages, palette_rows, width, height);
-        if let Some((page, origin)) = place {
-            let hd = &self.pages[page];
-            super::atlas_growth::write_texels(
-                queue,
-                hd.indices.texture(),
-                origin,
-                [width, height],
-                1,
-                &indices,
-            );
-            let texels = compose_shp_twin(&indices, [width, height], &art, &self.reference);
-            write_twin(
-                queue,
-                hd.twin.texture(),
-                origin.map(|v| v * 2),
-                [width * 2, height * 2],
-                &texels,
-            );
+            self.kinds[kind].held.insert(spot.slot, (frame, Vec::new()));
+        } else {
+            if self.retry_at == 0 {
+                log::info!("HD art: every HD page is being drawn from; some frames draw 1x");
+            }
+            if self.turned_away.is_empty() {
+                self.retry_at = self.now + RETRY_MS;
+            }
+            self.turned_away.push(frame);
         }
-        self.frames.insert(hash, place);
-        art.len()
+        self.frames.insert(frame, spot);
+        if let Some(spot) = spot {
+            for (key, entry) in waiting.keys {
+                self.enter(key, entry, spot);
+            }
+        }
+        packed.len()
     }
 
-    /// Shelf placement, one 1x pixel apart, on the last HD page or a new
-    /// one: None when no page is left.
+    /// Write a frame the pack has no picture of to `VERA20K_HD_DUMP`, in the
+    /// folder that its [`Reference`] is of the pack. One drawn in a palette
+    /// the pack has none for goes to a new folder of [`PALETTES`], named by
+    /// that palette's colours, beside the palette.
+    fn dump(&self, frame: &Waiting) {
+        let Some(dump) = &self.dump else {
+            return;
+        };
+        let mut dir = dump.clone();
+        if let Some(palette) = &frame.palette {
+            let colours = shared_colours(palette).concat();
+            let name = frame_hash(colours.len() as u32, 1, &colours);
+            dir = dir.join(PALETTES).join(format!("{name:016x}"));
+        } else if let Some(at) = frame.reference
+            && let Ok(within) = self.references[at]
+                .dir
+                .strip_prefix(&self.references[0].dir)
+        {
+            dir = dir.join(within);
+        }
+        let mut bytes = Vec::with_capacity(4 + frame.indices.len());
+        for side in frame.size {
+            bytes.extend_from_slice(&(side as u16).to_le_bytes());
+        }
+        bytes.extend_from_slice(&frame.indices);
+        let _ = std::fs::create_dir_all(&dir);
+        if let Some(palette) = &frame.palette {
+            let _ = std::fs::write(dir.join("reference.pal"), palette_file(palette));
+        }
+        let _ = std::fs::write(dir.join(format!("{:016x}.idx", frame.hash)), bytes);
+    }
+
+    /// Room for a frame of `size` 1x pixels on a page of `kind`, with a new page
+    /// made or other frames forgotten for it; None when there is none.
     fn place(
         &mut self,
         device: &wgpu::Device,
         batch: &BatchRenderer,
         pages: &mut Vec<BatchTexture>,
         palette_rows: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-    ) -> Option<(usize, [u32; 2])> {
-        if !self.pages.is_empty() && !self.full {
-            let [x, y, row] = &mut self.shelf;
-            if *x + width > self.side {
-                *y += *row + 1;
-                *x = 0;
-                *row = 0;
+        kind: usize,
+        size: [u32; 2],
+    ) -> Option<Spot> {
+        let hd = &mut self.kinds[kind];
+        let most = if u8::try_from(pages.len()).is_ok() {
+            MAX_SHP_PAGES[kind]
+        } else {
+            hd.pages.len()
+        };
+        let place = hd.shelves.place(size, self.now, most)?;
+        for slot in &place.emptied {
+            let Some((frame, keys)) = hd.held.remove(slot) else {
+                continue;
+            };
+            self.frames.remove(&frame);
+            for key in keys {
+                self.entries.remove(&key);
+                self.checked.remove(&key);
             }
-            if *y + height <= self.side {
-                let origin = [*x, *y];
-                *x += width + 1;
-                *row = (*row).max(height);
-                return Some((self.pages.len() - 1, origin));
-            }
         }
-        if self.full {
-            return None;
+        if place.page == hd.pages.len() {
+            // New textures are clear: no cover until a frame is written.
+            let side = self.side;
+            let plane = |label, format| {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
+                        label: Some(label),
+                        size: wgpu::Extent3d {
+                            width: side * 2,
+                            height: side * 2,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default())
+            };
+            let (indices, twin) = if kind == SHADOWS {
+                (None, plane("HD art shadows", wgpu::TextureFormat::R8Unorm))
+            } else {
+                (
+                    Some(plane("HD art indices", wgpu::TextureFormat::R8Uint)),
+                    plane("HD art colours", wgpu::TextureFormat::Rgba8Unorm),
+                )
+            };
+            let index_view = indices.as_ref().unwrap_or(batch.lone_index()).clone();
+            pages.push(BatchTexture {
+                bind_group: batch.create_shp_hd_binding(
+                    device,
+                    palette_rows,
+                    indices.as_ref(),
+                    &twin,
+                ),
+                view: index_view.clone(),
+                source_indices: index_view,
+                width: side,
+                height: side,
+                own_cover: false,
+            });
+            log::info!(
+                "HD art page {} of {} (sprite atlas page {}, {side}x{side})",
+                hd.pages.len() + 1,
+                ["frames", "shadows"][kind],
+                pages.len() - 1,
+            );
+            hd.pages.push(ShpHdPage {
+                atlas_page: pages.len() - 1,
+                indices,
+                twin,
+            });
         }
-        if self.pages.len() >= MAX_SHP_PAGES || u8::try_from(pages.len()).is_err() {
-            log::info!("HD art: no HD page left; further frames stay 1x");
-            self.full = true;
-            return None;
-        }
-        let indices = device
-            .create_texture(&wgpu::TextureDescriptor {
-                texture_binding_view_dimension: None,
-                label: Some("HD art 1x indices"),
-                size: wgpu::Extent3d {
-                    width: self.side,
-                    height: self.side,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
-        let twin = create_twin_texture(device, "HD art twin", [self.side * 2; 2])
-            .create_view(&Default::default());
-        let atlas_page = pages.len();
-        pages.push(BatchTexture {
-            bind_group: batch.create_shp_hd_binding(device, palette_rows, &indices, &twin),
-            view: indices.clone(),
-            source_indices: indices.clone(),
-            width: self.side,
-            height: self.side,
-            own_cover: false,
-        });
-        log::info!(
-            "HD art page {} (sprite atlas page {atlas_page}, {}x{})",
-            self.pages.len(),
-            self.side,
-            self.side
-        );
-        self.pages.push(ShpHdPage {
-            atlas_page,
-            indices,
-            twin,
-        });
-        self.shelf = [width + 1, 0, height];
-        Some((self.pages.len() - 1, [0, 0]))
+        Some(Spot {
+            kind,
+            page: place.page,
+            origin: place.origin,
+            slot: place.slot,
+        })
     }
 }
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
     use super::*;
+    use crate::render::sprite_atlas::ShpPaletteContext;
 
-    /// An SHP twin texel without art, or art the same as the reference,
-    /// is the 1x colour exactly (`shp_hd_color`: own + 0, own * 1), and a 1x
-    /// hole stays one.
+    fn key(type_id: &str, frame: u16) -> ShpSpriteKey {
+        ShpSpriteKey {
+            palette_context: ShpPaletteContext::SelectedScheme,
+            type_id: type_id.into(),
+            facing: 0,
+            frame,
+            house_color: crate::rules::house_colors::HouseColorIndex(0),
+        }
+    }
+
+    /// The 1x entry of a frame `side` pixels square in palette row `row`.
+    fn low_entry(side: u32, row: u32) -> ShpSpriteEntry {
+        ShpSpriteEntry {
+            uv_origin: [0.0; 2],
+            uv_size: [1.0; 2],
+            pixel_size: [side as f32; 2],
+            offset_x: 0.0,
+            offset_y: 0.0,
+            canvas_rect: [0.0; 4],
+            extended: false,
+            page: 0,
+            source_palette: row,
+            custom_palette: false,
+        }
+    }
+
+    /// Full pages give a frame drawn now the room of one that nothing draws:
+    /// the old one's key draws 1x again and is asked for, the new one's texels
+    /// replace all of the old ones, and every other entry stays as it was.
     #[test]
-    fn shp_twin_without_art_differences_reads_the_1x_colour() {
-        let mut reference = vec![0u8; 1024];
-        reference[5 * 4..5 * 4 + 4].copy_from_slice(&[40, 80, 120, 255]);
-        reference[20 * 4..20 * 4 + 4].copy_from_slice(&[200, 0, 0, 255]);
-        let mut art = vec![0u8; 4 * 2 * 4];
-        // Index 5's texels as the reference; index 20's at half its peak.
-        for at in [0, 1, 4, 5] {
-            art[at * 4..at * 4 + 4].copy_from_slice(&[40, 80, 120, 255]);
-        }
-        for at in [2, 3, 6, 7] {
-            art[at * 4..at * 4 + 4].copy_from_slice(&[100, 0, 0, 255]);
-        }
-        let twin = compose_shp_twin(&[5, 20], [2, 1], &art, &reference);
-        assert_eq!(&twin[..4], &[128, 128, 128, 255]);
-        assert_eq!(&twin[2 * 4..3 * 4], &[51, 51, 51, 255]);
-        assert_eq!(
-            &compose_shp_twin(&[0, 5], [2, 1], &art, &reference)[..4],
-            &[0; 4]
+    #[ignore = "requires a GPU; frames changing places on the HD pages"]
+    fn full_pages_give_the_room_of_undrawn_frames_away() {
+        use crate::render::terrain_draw_gpu_tests::Gpu;
+        const SIDE: u32 = 30;
+        let gpu = Gpu::new();
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let palette = batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0; 4], 1, 1, None);
+        // Two frames fill a page of 64, so ten the five pages of shadows.
+        let full = 2 * MAX_SHP_PAGES[SHADOWS] as u16;
+        let mut hd = ShpHd::new(Vec::new(), 64);
+        hd.set_active(true);
+        let mut pages = Vec::new();
+        let key = |frame| key("SHADOW", frame);
+        // Each frame a disc of its own size.
+        let indices = |frame: u16| -> Vec<u8> {
+            (0..SIDE * SIDE)
+                .map(|at| {
+                    let (x, y) = (at % SIDE, at / SIDE);
+                    let far = (x as i32 - 15).pow(2) + (y as i32 - 15).pow(2);
+                    u8::from(far < (i32::from(frame) + 4).pow(2))
+                })
+                .collect()
+        };
+        let entry = low_entry(SIDE, 1);
+        let mut draw = |hd: &mut ShpHd, now: u64, frames: &[u16]| -> Vec<Option<ShpSpriteEntry>> {
+            hd.now = now;
+            for _ in 0..500 {
+                for &frame in frames {
+                    let _ = hd.entry(&key(frame));
+                }
+                hd.load_now(
+                    &gpu.device,
+                    &gpu.queue,
+                    &batch,
+                    &mut pages,
+                    &palette.view,
+                    |key| Some((entry, indices(key.frame), &[0; 1024][..])),
+                );
+                let settled = frames.iter().all(|&frame| hd.checked.contains(&key(frame)));
+                if settled && hd.waiting.is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            frames
+                .iter()
+                .map(|&frame| hd.entry(&key(frame)).copied())
+                .collect()
+        };
+        let place = |entry: &Option<ShpSpriteEntry>| {
+            let entry = entry.expect("on an HD page");
+            (entry.page, entry.uv_origin.map(|at| (at * 64.0) as u32))
+        };
+        let all: Vec<u16> = (0..full).collect();
+        let first = draw(&mut hd, 1, &all);
+        assert!(first.iter().all(Option::is_some));
+        assert!(
+            draw(&mut hd, 2, &[full])[0].is_none(),
+            "no room for another"
         );
-        assert_eq!(
-            half_level(&twin, [4, 2]),
-            vec![128, 128, 128, 255, 51, 51, 51, 255]
+        // All but the third are still drawn when the pages are looked at again.
+        let kept: Vec<u16> = all.iter().copied().filter(|&frame| frame != 2).collect();
+        for now in [6_000, 12_000] {
+            let still = draw(&mut hd, now, &kept);
+            for (entry, &frame) in still.iter().zip(&kept) {
+                assert_eq!(place(entry), place(&first[frame as usize]));
+            }
+        }
+        let new = draw(&mut hd, 18_000, &[full]);
+        assert_eq!(place(&new[0]), place(&first[2]));
+        assert!(hd.entry(&key(2)).is_none(), "its room is taken");
+        assert!(hd.demand.lock().unwrap().contains(&key(2)));
+        for (entry, &frame) in draw(&mut hd, 18_001, &kept).iter().zip(&kept) {
+            assert_eq!(place(entry), place(&first[frame as usize]));
+        }
+        let (page, [x, y]) = place(&new[0]);
+        let twin = &hd.kinds[SHADOWS].pages[page as usize].twin;
+        let texels = gpu.read_float_texels(twin, [2 * x - 1, 2 * y - 1], [2 * SIDE + 2; 2]);
+        let covers: Vec<u8> = texels
+            .iter()
+            .map(|texel| (texel[0] * 255.0).round() as u8)
+            .collect();
+        assert_eq!(covers, pack_shadow(&indices(full), [SIDE; 2]));
+    }
+
+    /// An RGBA palette whose entry `at` is `colour(at)`.
+    fn palette(colour: impl Fn(u8) -> [u8; 3]) -> Vec<u8> {
+        (0..=255)
+            .flat_map(|at| {
+                let [r, g, b] = colour(at);
+                [r, g, b, 255]
+            })
+            .collect()
+    }
+
+    /// A frame takes its picture from the folder of the pack made in the
+    /// palette nearest its own, and none when all are far from it.
+    #[test]
+    fn a_frame_takes_the_pictures_of_the_nearest_palette() {
+        let references: Vec<Reference> = [[0; 3], [100, 0, 0], [100, 90, 0]]
+            .into_iter()
+            .map(|colour| Reference {
+                dir: PathBuf::new(),
+                palette: std::sync::Arc::new(palette(|_| colour)),
+            })
+            .collect();
+        let of = |row: &[u8]| Reference::for_row(&references, row);
+        // Another house's colours do not count.
+        let house = palette(|at| {
+            if (16..32).contains(&at) {
+                [0, 255, 255]
+            } else {
+                [20, 10, 0]
+            }
+        });
+        assert_eq!(of(&house), Some(0));
+        assert_eq!(of(&palette(|_| [90, 20, 0])), Some(1));
+        assert_eq!(of(&palette(|_| [90, 60, 0])), Some(2));
+        assert_eq!(of(&palette(|_| [0, 0, 200])), None);
+        // A row of another length is no palette.
+        assert_eq!(of(&[0; 4]), None);
+    }
+
+    /// The reference palette a dump writes reads back as the row it was.
+    #[test]
+    fn a_dumped_palette_reads_back() {
+        let dir = std::env::temp_dir().join(format!("vera-hd-dump-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let six_bit: Vec<u8> = (0..768u32).map(|at| (at % 64) as u8).collect();
+        std::fs::write(dir.join("reference.pal"), &six_bit).unwrap();
+        let rgba = load_reference_palette(&dir).unwrap();
+        assert_eq!(palette_file(&rgba), six_bit);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One frame drawn in two palettes has a picture for each, from the pack's
+    /// folder and from the folder of that palette; drawn in one the pack has
+    /// nothing for it draws 1x, and a dump names all it lacks.
+    #[test]
+    #[ignore = "requires a GPU; pictures by palette on the HD pages"]
+    fn each_palette_has_its_own_pictures() {
+        use crate::render::terrain_draw_gpu_tests::Gpu;
+        const SIDE: u32 = 8;
+        let gpu = Gpu::new();
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let view = batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0; 4], 1, 1, None);
+        let root = std::env::temp_dir().join(format!("vera-hd-palettes-{}", std::process::id()));
+        let effects = root.join(PALETTES).join("effects");
+        std::fs::create_dir_all(&effects).unwrap();
+        // Rows 1 to 3: the units', the effects', and one without pictures.
+        let rows = [[80, 80, 80], [255, 200, 90], [0, 0, 255]].map(|colour| palette(|_| colour));
+        let indices = |frame: u16| vec![7 + frame as u8; (SIDE * SIDE) as usize];
+        for (dir, row, rgba) in [
+            (&root, &rows[0], [90, 70, 60, 255]),
+            (&effects, &rows[1], [240, 180, 130, 255]),
+        ] {
+            std::fs::write(dir.join("reference.pal"), palette_file(row)).unwrap();
+            let name = format!("{:016x}.png", frame_hash(SIDE, SIDE, &indices(0)));
+            image::RgbaImage::from_pixel(SIDE * 2, SIDE * 2, image::Rgba(rgba))
+                .save(dir.join(name))
+                .unwrap();
+        }
+        let mut hd = ShpHd::new(Reference::all_of(&root).unwrap(), 64);
+        hd.dump = Some(root.join("dump"));
+        hd.set_active(true);
+        let mut pages = Vec::new();
+        // The type's name says the row, its frame which picture.
+        let keys: Vec<ShpSpriteKey> = ["1", "2", "3"]
+            .into_iter()
+            .flat_map(|row| [key(row, 0), key(row, 1)])
+            .collect();
+        for _ in 0..500 {
+            for key in &keys {
+                let _ = hd.entry(key);
+            }
+            hd.load_now(
+                &gpu.device,
+                &gpu.queue,
+                &batch,
+                &mut pages,
+                &view.view,
+                |key| {
+                    let row: u32 = key.type_id.parse().unwrap();
+                    let entry = low_entry(SIDE, row);
+                    Some((entry, indices(key.frame), &rows[row as usize - 1][..]))
+                },
+            );
+            if keys.iter().all(|key| hd.checked.contains(key)) && hd.waiting.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let shown: Vec<Option<[i32; 3]>> = keys
+            .iter()
+            .map(|key| {
+                let entry = hd.entry(key)?;
+                let twin = &hd.kinds[COLOURS].pages[0].twin;
+                let middle = entry.uv_origin.map(|at| (at * 128.0) as u32 + SIDE);
+                let texel = gpu.read_float_texels(twin, middle, [1, 1])[0];
+                let row = &rows[entry.source_palette as usize - 1];
+                Some(std::array::from_fn(|c| {
+                    let stored = (texel[c] * 255.0).round() as i32;
+                    i32::from(row[7 * 4 + c]) + 2 * (stored - 128)
+                }))
+            })
+            .collect();
+        let expected = [
+            Some([90, 70, 60]),
+            None,
+            Some([240, 180, 130]),
+            None,
+            None,
+            None,
+        ];
+        for (shown, expected) in shown.iter().zip(expected) {
+            let near = shown.zip(expected).is_none_or(|(shown, expected)| {
+                shown.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 3)
+            });
+            assert!(near && shown.is_some() == expected.is_some(), "{shown:?}");
+        }
+        let missing = |dir: &str, frame: u16| {
+            let name = format!("{:016x}.idx", frame_hash(SIDE, SIDE, &indices(frame)));
+            root.join("dump").join(dir).join(name).is_file()
+        };
+        assert!(!missing("", 0) && missing("", 1));
+        assert!(!missing("palettes/effects", 0) && missing("palettes/effects", 1));
+        let colours = shared_colours(&rows[2]).concat();
+        let new = format!("palettes/{:016x}", frame_hash(717, 1, &colours));
+        assert!(missing(&new, 0) && missing(&new, 1));
+        let palette = std::fs::read(root.join("dump").join(new).join("reference.pal")).unwrap();
+        assert_eq!(palette, palette_file(&rows[2]));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The frames that follow one drawn of an animation are read before they are
+    /// drawn, those of an object are not; and a key the atlas has no frame for
+    /// yet gets its picture once it has.
+    #[test]
+    #[ignore = "requires a GPU; frames read ahead onto the HD pages"]
+    fn an_animations_next_frames_are_read_ahead() {
+        use crate::render::terrain_draw_gpu_tests::Gpu;
+        const SIDE: u32 = 6;
+        let gpu = Gpu::new();
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, format);
+        let view = batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0; 4], 1, 1, None);
+        let mut hd = ShpHd::new(Vec::new(), 64);
+        hd.set_active(true);
+        let mut pages = Vec::new();
+        let boom = |frame| ShpSpriteKey {
+            palette_context: ShpPaletteContext::GlobalAnim,
+            ..key("BOOM", frame)
+        };
+        // Shadows, which need no picture. The animation has frames 0 to 6 but
+        // for an empty one; frame 0 of the object is late.
+        let lookup = |late: bool, key: &ShpSpriteKey| {
+            let there = match key.type_id.as_str() {
+                "BOOM" => key.frame < 7 && key.frame != 3,
+                _ => key.frame > 0 || !late,
+            };
+            there.then(|| {
+                let mut indices = vec![1u8; (SIDE * SIDE) as usize];
+                indices[key.frame as usize] = 0;
+                (low_entry(SIDE, 1), indices, &[0u8; 1024][..])
+            })
+        };
+        let mut run = |hd: &mut ShpHd, late: bool, drawn: &[&ShpSpriteKey]| {
+            for _ in 0..200 {
+                for key in drawn {
+                    let _ = hd.entry(key);
+                }
+                hd.load_now(
+                    &gpu.device,
+                    &gpu.queue,
+                    &batch,
+                    &mut pages,
+                    &view.view,
+                    |key| lookup(late, key),
+                );
+                if hd.in_flight() == 0 && hd.ahead.is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        run(&mut hd, true, &[&boom(1), &key("OBJECT", 0)]);
+        for frame in [1, 2, 4, 5, 6] {
+            assert!(hd.entry(&boom(frame)).is_some(), "frame {frame}");
+        }
+        assert!(hd.entry(&boom(0)).is_none(), "only those that follow");
+        assert!(
+            hd.entry(&key("OBJECT", 0)).is_none(),
+            "not in the atlas yet"
         );
+        run(&mut hd, false, &[&key("OBJECT", 0)]);
+        assert!(hd.entry(&key("OBJECT", 0)).is_some());
+        assert!(hd.entry(&key("OBJECT", 1)).is_none(), "no animation");
     }
 
     /// The offline upscaler (`hd_art/tools`) names files by the same hash;

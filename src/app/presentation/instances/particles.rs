@@ -427,6 +427,7 @@ pub(super) fn build_ares_particle_draws(
     context: &ParticleDrawContext,
     objects: &mut PlannedObjects,
     mut stats: Option<&mut ParticleBuildStats>,
+    effect_sight: Option<super::MatchEffectSight<'_>>,
 ) {
     use crate::render::tactical_compat::{
         PreparedSparkPoint, adjust_for_z, project_spark_point, z_candidate,
@@ -482,6 +483,13 @@ pub(super) fn build_ares_particle_draws(
         let Some(ext) = system.ares() else {
             continue;
         };
+        // These draws use synthetic ids, so the ordinary particle lookup
+        // cannot recover their owner and location later in the draw plan.
+        let hidden = |x, y| {
+            effect_sight.is_some_and(|sight| {
+                !sight.shows_particle(input.frame, system.owner_entity(), x, y)
+            })
+        };
         let held = input.rules.particle_type(ext.held_type());
         for record in ext.particles() {
             let coord = record.coords();
@@ -490,7 +498,7 @@ pub(super) fn build_ares_particle_draws(
             let Ok(screen) = project_spark_point(coord, viewport) else {
                 continue;
             };
-            if !viewport.clip.contains(screen) {
+            if !viewport.clip.contains(screen) || hidden(coord.x, coord.y) {
                 continue;
             }
             if let (Some(viewer), Some(cells)) = (fog_viewer, cells.as_ref())
@@ -543,7 +551,9 @@ pub(super) fn build_ares_particle_draws(
             };
             let coord = smoke.location();
             let point = absolute_leptons_to_screen(coord.x, coord.y, coord.z);
-            if !context.admission.contains_world_point([point.0, point.1]) {
+            if !context.admission.contains_world_point([point.0, point.1])
+                || hidden(coord.x, coord.y)
+            {
                 continue;
             }
             // 100266CE..100266F7: 25, 50 and (unsigned) 75 or more select

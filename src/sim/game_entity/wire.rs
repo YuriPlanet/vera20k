@@ -145,6 +145,9 @@ impl<'a> GameEntityWireRef<'a> {
         berserk: crate::sim::combat::BerserkState,
         low_bridge_tube_state: Option<&'a LowBridgeTubeMovementState>,
         gattling: &'a Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        kratos_aircraft_attitude: Option<
+            &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -228,8 +231,8 @@ impl<'a> GameEntityWireRef<'a> {
             parasite: &attachments.parasite,
             turret_anim_frame: hot.turret_anim_frame(),
             cached_spatial_threat: hot.cached_spatial_threat(),
-seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
-            kratos_aircraft_attitude: entity.kratos_aircraft_attitude(),
+            seldom: save_order::SavedCold(&entity.seldom, hot.rearm_timer(), hot.is_selected()),
+            kratos_aircraft_attitude,
         }
     }
 }
@@ -421,11 +424,14 @@ impl GameEntityWire {
         crate::sim::combat::BerserkState,
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     ) {
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
-            locomotor.as_mut().and_then(|loco| loco.warp_teleport_mut())
+            locomotor
+                .as_mut()
+                .and_then(|loco| loco.warp_teleport_mut())
                 .and_then(|teleport| teleport.chrono_mut())
                 .is_some_and(|warp| warp.take_legacy_warp_out())
                 || self.temporal.chain_head().is_some()
@@ -495,8 +501,7 @@ impl GameEntityWire {
             || !self.sinking.is_default()
             || self.fall.is_stored()
             || self.lift.is_stored()
-            || self.temporal.is_stored()
-            || self.kratos_aircraft_attitude.is_some();
+            || self.temporal.is_stored();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
@@ -513,7 +518,6 @@ impl GameEntityWire {
                 fall: self.fall,
                 lift: self.lift,
                 temporal: self.temporal,
-                kratos_aircraft_attitude: self.kratos_aircraft_attitude,
             })
         });
         let entity = GameEntity {
@@ -540,7 +544,7 @@ impl GameEntityWire {
             mission_leaf: self.mission_leaf,
             drain: self.drain,
             names_unread: NamesUnread::default(),
-_kratos_aircraft_attitude: Default::default(),
+            _kratos_aircraft_attitude: Default::default(),
             seldom: self.seldom.0,
             door: self.door,
             module_modifiers: None,
@@ -554,6 +558,7 @@ _kratos_aircraft_attitude: Default::default(),
             self.berserk,
             self.low_bridge_tube_state,
             self.gattling,
+            self.kratos_aircraft_attitude,
         )
     }
 }
@@ -577,13 +582,14 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                None,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -608,7 +614,10 @@ mod tests {
         assert!(loaded.parasite().class().is_some());
         assert_eq!(loaded.parasite().eater(), Some(0));
         assert!(loaded.parasite().is_paralyzed(9));
-        assert_eq!(loaded.parasite().launch_lock(), entity.parasite().launch_lock());
+        assert_eq!(
+            loaded.parasite().launch_lock(),
+            entity.parasite().launch_lock()
+        );
         assert!(loaded.parasite().limbo_reselect());
         assert_eq!(loaded.emp_remaining(), 23);
         loaded.expire_pending_entry(1);
@@ -632,12 +641,13 @@ mod tests {
                 crate::sim::combat::BerserkState::CALM,
                 None,
                 &Sparse::EMPTY,
+                None,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -707,7 +717,9 @@ mod tests {
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
-            ("temporal", |e| e.set_temporal(TemporalState::warped_by_for_test(5))),
+            ("temporal", |e| {
+                e.set_temporal(TemporalState::warped_by_for_test(5))
+            }),
         ];
         for (name, write) in cases {
             let mut entity = plain.clone();
@@ -715,11 +727,15 @@ mod tests {
             assert!(entity.attachments.is_some(), "{name} is stored");
             let (bytes, loaded) = round_trip_bytes(&entity);
             assert_ne!(bytes, plain_bytes, "{name} reaches the wire");
-            assert!(loaded.attachments.is_some(), "{name} is stored after a load");
+            assert!(
+                loaded.attachments.is_some(),
+                "{name} is stored after a load"
+            );
         }
     }
 
     #[test]
+
     fn threat_avoidance_coefficient_round_trips_through_nav_overflow() {
         use crate::sim::components::NavigationState;
         use crate::util::native_x87::NativeF64Bits;
@@ -800,19 +816,25 @@ mod tests {
     }
 
     #[test]
-    fn kratos_aircraft_attitude_round_trips_in_the_optional_attachment_state() {
+    fn kratos_aircraft_attitude_round_trips_through_the_entity_store_column() {
         use crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
+        use crate::sim::entity_store::EntityStore;
 
-        let mut entity = GameEntity::test_default(17, "ORCA", "Americans", 8, 8);
-        assert!(entity.attachments.is_none());
-        assert!(entity.kratos_aircraft_attitude().is_none());
+        let mut store = EntityStore::new();
+        store.insert(GameEntity::test_default(17, "ORCA", "Americans", 8, 8));
+        assert!(store.kratos_aircraft_attitude(17).is_none());
+        assert!(!store.get(17).unwrap().has_attachments());
 
         let attitude = KratosAircraftAttitude::from_radians(0.25, -0.5, [11, 22, 33], 4);
-        entity.set_kratos_aircraft_attitude(attitude);
-        let (_, loaded) = round_trip_bytes(&entity);
-        assert_eq!(loaded.kratos_aircraft_attitude(), Some(&attitude));
+        store.set_kratos_aircraft_attitude(17, attitude);
+        let bytes = save_codec::serialize(&store).unwrap();
+        let restored: EntityStore = save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(restored.kratos_aircraft_attitude(17), Some(attitude));
+        // A kratos-only load materialises no `Attachments` box.
+        assert!(!restored.get(17).unwrap().has_attachments());
+        assert_eq!(save_codec::serialize(&restored).unwrap(), bytes);
 
-        entity.clear_kratos_aircraft_attitude();
-        assert!(entity.kratos_aircraft_attitude().is_none());
+        store.clear_kratos_aircraft_attitude(17);
+        assert!(store.kratos_aircraft_attitude(17).is_none());
     }
 }

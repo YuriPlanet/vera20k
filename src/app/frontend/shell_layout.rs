@@ -519,17 +519,14 @@ pub fn replays_layout(
 /// the pointer alike. `wide` is [`ShellLayout::wide`]; the page goes
 /// wide with Options.
 pub fn mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
-    mods_layout_for(gpu, wide, false)
+    use crate::ui::mods_shell::{compute_layout, compute_wide_layout};
+    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
 }
 
-pub fn mods_layout_for(gpu: &GpuContext, wide: bool, multi_mod: bool) -> ModsLayout {
-    use crate::ui::mods_shell::{compute_layout_for, compute_wide_layout_for};
-    mods_page_layout(
-        gpu,
-        wide,
-        |w, h| compute_wide_layout_for(w, h, multi_mod),
-        |w, h| compute_layout_for(w, h, multi_mod),
-    )
+/// VERA's Mix Mods page, which stands where the Mods page stood.
+pub fn mix_mods_layout(gpu: &GpuContext, wide: bool) -> ModsLayout {
+    use crate::ui::mix_mods_shell::{compute_layout, compute_wide_layout};
+    mods_page_layout(gpu, wide, compute_wide_layout, compute_layout)
 }
 
 /// VERA's Get Mods page, which stands where the Mods page stood.

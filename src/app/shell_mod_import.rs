@@ -377,7 +377,8 @@ impl Download {
 
 #[derive(Debug)]
 enum Prepared {
-    Module(PreparedModule, String),
+    /// The module, its title and its file name.
+    Module(PreparedModule, String, String),
     New(PreparedModImport),
     Append {
         folder: String,
@@ -1216,7 +1217,7 @@ fn prepare_mod_import(
                         &staged.bytes()?,
                     )
                     .map_err(anyhow::Error::msg)?;
-                    Prepared::Module(staged, offered.title())
+                    Prepared::Module(staged, offered.title(), offered.file_name.clone())
                 }
             }
         })
@@ -1349,9 +1350,11 @@ pub fn poll_mod_import(
     #[cfg(target_os = "android")]
     crate::util::mod_actions::clear_picked();
     let kind = download.as_ref().map_or(PackageKind::Mod, |d| d.kind);
+    let mut module_file = String::new();
     let should_quit = match result.and_then(|prepared| match prepared {
-        Prepared::Module(files, title) => {
+        Prepared::Module(files, title, file) => {
             files.install()?;
+            module_file = file;
             Ok((title, None))
         }
         Prepared::New(files) => Ok((files.install()?, None)),
@@ -1383,11 +1386,22 @@ pub fn poll_mod_import(
         }
         Ok((title, None)) if kind != PackageKind::Mod => {
             super::shell_get_mods::refresh_get_mods_page(config.game_config(), mods);
-            let key = if kind == PackageKind::Bot {
-                "VERA:GetBotAdded"
-            } else {
-                "VERA:GetCopilotAdded"
-            };
+            if kind == PackageKind::Copilot {
+                super::shell_mods::open_mods_box(
+                    &platform.window,
+                    renderer,
+                    shell_art,
+                    main_menu,
+                    dialogs,
+                    process_assets,
+                    settings,
+                    tr_fill("VERA:GetCopilotAdded", &[("name", &title)]),
+                    strings.label("TXT_YES", "Yes"),
+                    strings.label("TXT_NO", "No"),
+                    ShellMessageBoxPurpose::UseCopilot(module_file),
+                );
+                return (None, false);
+            }
             mod_import_notice(
                 &platform.window,
                 renderer,
@@ -1397,7 +1411,7 @@ pub fn poll_mod_import(
                 process_assets,
                 strings,
                 settings,
-                tr_fill(key, &[("name", &title)]),
+                tr_fill("VERA:GetBotAdded", &[("name", &title)]),
             );
             false
         }
@@ -1457,9 +1471,7 @@ pub fn poll_mod_import(
     (None, should_quit)
 }
 
-/// The library's mod is in `Mods`, as `folder`: ask whether to play it, or
-/// show an installed notice in Multi-Mod Mode so the player can enable and
-/// order it from the Mods screen without touching `[Paths] Mod`.
+/// The library's mod is in `Mods`, as `folder`: ask whether to play it.
 fn mod_downloaded(
     platform: &PlatformState,
     config: &crate::app::config::Config,
@@ -1479,20 +1491,6 @@ fn mod_downloaded(
         .find(|row| row.folder.as_ref() == Some(&folder))
         .map_or_else(|| folder.clone(), |row| row.title().into_owned());
     mods.library_mut().set_added(folder.clone());
-    if options_profile.effective_multi_mod_mode() {
-        mod_import_notice(
-            &platform.window,
-            renderer,
-            shell_art,
-            main_menu,
-            dialogs,
-            process_assets,
-            strings,
-            options_profile,
-            tr_fill("VERA:ModImported", &[("mod", &title)]),
-        );
-        return;
-    }
     super::shell_mods::open_mods_box(
         &platform.window,
         renderer,
@@ -1504,7 +1502,7 @@ fn mod_downloaded(
         tr_fill("VERA:GetModsAdded", &[("mod", &title)]),
         tr("VERA:ModRestart"),
         tr("VERA:Later"),
-        ShellMessageBoxPurpose::ModRestart(Some(folder)),
+        ShellMessageBoxPurpose::ModRestart(vec![folder]),
     );
 }
 
@@ -1538,7 +1536,10 @@ fn mod_imported(
         &folder,
     );
     let selected = super::shell_mods::mods_selected(dialogs);
-    if play && mods.switch_to(selected).is_some() {
+    let row = mods
+        .page()
+        .and_then(|rows| selected.and_then(|row| rows.get(row)));
+    if play && row.is_some_and(|row| mods.can_switch_to(row)) {
         return super::shell_mods::answer_mod_restart(
             platform,
             config,
@@ -1552,7 +1553,7 @@ fn mod_imported(
             strings,
             settings,
             exit,
-            Some(folder),
+            vec![folder],
             true,
         );
     }

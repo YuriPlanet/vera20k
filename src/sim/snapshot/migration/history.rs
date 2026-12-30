@@ -17,6 +17,7 @@
 use std::sync::OnceLock;
 
 use super::save_codec::PreviousLayout;
+use super::{KRATOS_AE_CATALOG_DEFAULT, KRATOS_AE_STATE_DEFAULT};
 
 /// A layout that some writer gave its saves.
 struct Writer {
@@ -1268,6 +1269,23 @@ const HISTORY: &[Writer] = &[
             Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
         ],
     },
+    // Kratos AttachEffect state: per-object instances and folded status,
+    // animation visibility/translucency, and the processed AE type catalog.
+    // Older saves lack all four fields and convert with empty identity state.
+    Writer {
+        layout: 0x8702_DB0C,
+        after: &[0x8FD1_415D],
+        adds: &[
+            Filled("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+            Filled("AnimObject", "kratos_visibility", &[0]),
+            Filled("AnimDrawRuntime", "kratos_translucent", &[0]),
+            Filled(
+                "NativeRulesRegistryState",
+                "kratos_attach_effect_types",
+                KRATOS_AE_CATALOG_DEFAULT,
+            ),
+        ],
+    },
     // Coordinated assaults. Older armies have no groups in assembly and
     // can consider their first pair of objectives immediately.
     Writer {
@@ -1334,7 +1352,10 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC301_EB3F,
         after: &[0x8C1D_CCA7],
-        adds: &[Fields("ArmyState", &["insertions", "spy_goals", "insertion_retry"])],
+        adds: &[Fields(
+            "ArmyState",
+            &["insertions", "spy_goals", "insertion_retry"],
+        )],
     },
     // Older commanders have no pending sales.
     Writer {
@@ -1406,6 +1427,26 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xF4AB_A963,
         after: &[0x9531_59D7, 0x9AF0_7497],
+        adds: &[],
+    },
+    // No player in an older loadout phase has said that they still choose, so
+    // it waits for all of them until its countdown ends, as it did.
+    Writer {
+        layout: 0x9645_885F,
+        after: &[0x9AF0_7497],
+        adds: &[Fields("DropshipLoadouts", &["choosing"])],
+    },
+    // Kratos AttachEffect state and the current main branch were added on
+    // separate branches.
+    Writer {
+        layout: 0xAF2F_5E5F,
+        after: &[0x9645_885F, 0x8702_DB0C],
+        adds: &[],
+    },
+    // Preserve naval formations alongside current loadout and extension state.
+    Writer {
+        layout: 0xDDA8_436F,
+        after: &[0xF4AB_A963, 0xAF2F_5E5F],
         adds: &[],
     },
 ];

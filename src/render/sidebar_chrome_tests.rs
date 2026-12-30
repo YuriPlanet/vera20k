@@ -753,6 +753,11 @@ fn six_tab_bay_geometry_tracks_stock_phobos_and_custom_layouts() {
         super::six_tab_bay_geometry(custom, SidebarTheme::Soviet),
         Some((14, 45, 30)),
     );
+    assert_eq!(
+        super::six_tab_art_geometry(custom, MatchLayout::original(false), SidebarTheme::Soviet),
+        super::six_tab_bay_geometry_full(custom, SidebarTheme::Soviet),
+        "a layout that holds six tabs keeps its own bay"
+    );
     let mut custom_spec = SidebarChromeLayoutSpec::for_theme(SidebarTheme::Soviet);
     custom.apply_to_sidebar(&mut custom_spec);
     let custom_rects = custom_spec.six_tab_rects(
@@ -813,6 +818,15 @@ fn six_tab_bay_geometry_tracks_stock_phobos_and_custom_layouts() {
             None,
             "{name}: six_tab_bay_geometry_full must return None"
         );
+        // Its art still exists, for a match that plays under another layout:
+        // by the side's own table, whichever theme its pictures are.
+        for (gdi_positions, expected) in [(false, (20, 39, 32)), (true, (26, 39, 29))] {
+            let original = MatchLayout::original(gdi_positions);
+            for theme in [SidebarTheme::Allied, SidebarTheme::Soviet] {
+                let art = super::six_tab_art_geometry(bad_layout, original, theme).expect(name);
+                assert_eq!((art.tab_x, art.tab_y, art.pitch), expected, "{name}");
+            }
+        }
     }
 
     // Negative combined Tabs+Buildings coordinates fall back safely (never clamped to 0),

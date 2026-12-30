@@ -50,7 +50,8 @@
 //! (`+0x16A9/+0x16AA/+0x16AB`) queues Repair without Commence from two arms:
 //! at status 1 for a contact in Enter under 64 leptons that answers
 //! NEED_TO_MOVE with ROGER, returning 1 with no draw (`0x00449817..
-//! 0x00449950`), and, for a UnitReload type only, from any status when its
+//! 0x00449950`; with Phobos a UnitReload type also takes any aircraft on the
+//! ground), and, for a UnitReload type only, from any status when its
 //! first contact refuses QUERY_RELOADED and answers NEED_TO_MOVE with ROGER,
 //! before the Rate tail's draw (`0x00449970..0x004499B5`). Neither writes
 //! `+0x6DD`: UpdateAnimation sets it on every frame its stage does not step
@@ -869,6 +870,10 @@ fn mission_factory_unload(
             let _ = sim.set_building_anim_slot(id, 8, damaged, false, 0, rules);
             //Draw-dirty and activation sound remain presentation dependencies.
         }
+        1 if phobos_skips_exit_bib(&sim.substrate.entities, &sim.interner, id, rules) => {
+            let mission = sim.substrate.entities.mission_mut(id).unwrap();
+            mission.set_handler_state(2);
+        }
         1 => {
             let busy = clear_factory_exit_bib(
                 &sim.substrate.occupancy,
@@ -988,6 +993,9 @@ fn mission_factory_unload(
                 mission.set_handler_state(4);
             }
         }
+        3 if tethered && rules.phobos() => {
+            restart_stopped_product(sim, id, contact, track, rules, &mut ctx.effects);
+        }
         3 if !tethered => {
             let (entity, mission) = sim.substrate.entities.get_mut_with_mission(id).unwrap();
             entity.close_door(ticks, now);
@@ -1011,6 +1019,9 @@ fn mission_factory_unload(
                 false,
                 rules,
             );
+            if rules.phobos() {
+                unload_stuck_vehicle(sim, id, rules, &mut ctx.effects);
+            }
         }
         _ => {}
     }
@@ -1060,11 +1071,171 @@ fn clear_factory_exit_bib(
         cell,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         None,
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
     true
+}
+
+/// Phobos `0x0044955D`, before [`clear_factory_exit_bib`] in each of its
+/// callers: the bib counts as clear, and nothing on it scatters, unless the
+/// producer's first contact is there to drive over it. A `JumpJet=` type with
+/// `BalloonHover=` flies out.
+fn phobos_skips_exit_bib(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    producer: u64,
+    rules: &RuleSet,
+) -> bool {
+    rules.phobos()
+        && entities
+            .get(producer)
+            .and_then(|producer| producer.seldom.radio_contacts.slot(0))
+            .and_then(|product| entities.get(product))
+            .is_none_or(|product| {
+                interner
+                    .object_type(product.type_ref(), rules)
+                    .is_some_and(|ty| ty.jumpjet && ty.balloon_hover)
+            })
+}
+
+/// Phobos `0x0044E202`, on each Unload visit while the product is still
+/// tethered: one whose locomotor has no destination is sent on, after
+/// another clear of the bib. It gets the door Cell, or the Cell beyond it if
+/// the door Cell already is its NavCom, since a hover vehicle may stop one
+/// Cell short.
+fn restart_stopped_product(
+    sim: &mut Simulation,
+    producer: u64,
+    product: Option<u64>,
+    track: crate::sim::components::DriveCoord,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    use crate::sim::components::NavTargetRef;
+    let Some(product) = product.filter(|&product| {
+        sim.substrate
+            .entities
+            .get(product)
+            .is_some_and(|unit| unit.category().is_unit() && has_no_destination(unit))
+    }) else {
+        return;
+    };
+    if !phobos_skips_exit_bib(&sim.substrate.entities, &sim.interner, producer, rules) {
+        clear_factory_exit_bib(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.interner,
+            &sim.houses,
+            producer,
+            track,
+            rules,
+        );
+        sim.apply_call_follow_ups(rules, effects);
+    }
+    let (x, y) = ((track.x / 256) as u16, (track.y / 256) as u16);
+    let door = NavTargetRef::cell(x, y);
+    let at_door = sim
+        .substrate
+        .entities
+        .get(product)
+        .is_some_and(|unit| unit.navigation.nav_com() == Some(door));
+    let destination = if at_door {
+        NavTargetRef::cell(x.wrapping_add(1), y)
+    } else {
+        door
+    };
+    sim.set_unit_destination(product, destination, rules, true, effects);
+}
+
+/// Phobos `KickOutStuckUnits` (`0x0044E260`), once an Unload has ended: the
+/// first own vehicle standing between the door and the exit Cell, from the
+/// door inward, is linked again and the factory queues another Unload for
+/// it. One vehicle at a time; whether the link was accepted does not matter.
+fn unload_stuck_vehicle(
+    sim: &mut Simulation,
+    id: u64,
+    rules: &RuleSet,
+    effects: &mut crate::sim::world::FrameEffects<'_>,
+) {
+    use crate::sim::radio::{RadioMessage, RadioPayload};
+    let Some(unit) = stuck_vehicle(
+        &sim.substrate,
+        &sim.interner,
+        sim.map.resolved_terrain.as_ref(),
+        id,
+        rules,
+    ) else {
+        return;
+    };
+    crate::sim::radio::transmit(
+        sim,
+        id,
+        unit,
+        RadioMessage::Hello,
+        RadioPayload::default(),
+        rules,
+        effects,
+    );
+    let now = sim.session.binary_frame();
+    let _ = sim.mission_queue_exact(
+        id,
+        MissionId::from_known(MissionType::Unload),
+        0,
+        now,
+        &LiveReadyInputProvider { rules },
+    );
+}
+
+/// The vehicle [`unload_stuck_vehicle`] takes: on the row of the exit Cell,
+/// from two Cells inside the foundation's far edge back to the exit Cell, the
+/// first own Unit in Cell order without a locomotor destination, zero to one
+/// level above the ground.
+fn stuck_vehicle(
+    substrate: &ObjectSubstrate,
+    interner: &StringInterner,
+    terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    use crate::sim::movement::{self, ground_pose};
+    let (factory, status) = substrate.entities.get_with_status(id)?;
+    let ty = interner.object_type(factory.type_ref(), rules)?;
+    let location = ground_pose::position_world_coord(&factory.position);
+    let exit = movement::building_exit_coordinate(location, ty, || {
+        ground_pose::object_get_coords(factory, status.on_bridge(), terrain)
+    });
+    let (exit_x, y) = movement::coord_cell(exit);
+    let door_x = location.x / 256 + crate::sim::ai_base_site::foundation_size(ty).0 - 2;
+    let is_stuck = |&unit: &u64| {
+        let Some((unit, status)) = substrate.entities.get_with_status(unit) else {
+            return false;
+        };
+        let height = movement::air_movement::current_fly_height(unit, status.on_bridge(), terrain);
+        unit.category().is_unit()
+            && unit.owner() == factory.owner()
+            && has_no_destination(unit)
+            && (0..=crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS).contains(&height)
+    };
+    // The door's Cell is read even where the exit lies beyond it.
+    let row = i32::from(exit_x).min(door_x)..=door_x;
+    row.rev().find_map(|x| {
+        let cell = substrate
+            .occupancy
+            .get(u16::try_from(x).ok()?, u16::try_from(y).ok()?)?;
+        cell.iter_layer(movement::locomotor::MovementLayer::Ground)
+            .map(|entry| entry.entity_id)
+            .find(is_stuck)
+    })
+}
+
+/// Whether the locomotor's `Destination` (ILocomotion+14) is null. A Teleport
+/// one at rest answers its own place, so a resting Chrono Miner never counts.
+fn has_no_destination(unit: &crate::sim::game_entity::GameEntity) -> bool {
+    crate::sim::movement::motion_query::destination(unit)
+        .is_some_and(|to| (to.x, to.y, to.z) == (0, 0, 0))
 }
 
 /// The bib clear's test of one Cell (`0x0044956B`, `0x0044963A`): its
@@ -1124,7 +1295,7 @@ pub(crate) fn scatter_exit_bib_neighbour(
         neighbour,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         Some(centre),
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     true
@@ -1309,7 +1480,21 @@ pub fn mission_guard(
                 continue;
             };
             let unit_status = unit_hot.status();
-            if unit_hot.mission().effective() != MissionId::from_known(MissionType::Enter) {
+            // Phobos `BuildingClass_Mission_Guard_UnitReload` (hook
+            // `0x44985B`): an aircraft on the ground skips the Enter and
+            // distance checks, so NEED_MOVE alone decides for it.
+            let grounded_aircraft = rules.phobos()
+                && obj.unit_reload
+                && unit.category().is_aircraft()
+                && !crate::sim::movement::air_movement::is_high_flying(
+                    unit,
+                    unit_status,
+                    map.resolved_terrain.as_ref(),
+                    Some((rules, interner)),
+                );
+            if !grounded_aircraft
+                && unit_hot.mission().effective() != MissionId::from_known(MissionType::Enter)
+            {
                 continue;
             }
             let Some((depot, depot_status)) = substrate.entities.get_with_status(id) else {
@@ -1325,10 +1510,11 @@ pub fn mission_guard(
                 unit_status.on_bridge(),
                 map.resolved_terrain.as_ref(),
             );
-            if crate::util::native_x87::distance_3d_leptons(
-                [center.x, center.z, center.y],
-                [position.x, position.z, position.y],
-            ) >= 64
+            if !grounded_aircraft
+                && crate::util::native_x87::distance_3d_leptons(
+                    [center.x, center.z, center.y],
+                    [position.x, position.z, position.y],
+                ) >= 64
             {
                 continue;
             }
@@ -1376,6 +1562,7 @@ pub fn mission_guard(
         && let Some(entity) = substrate.entities.get(id)
         && let Some(object) = interner.object_type(entity.type_ref(), rules)
         && object.weapons_factory
+        && !phobos_skips_exit_bib(&substrate.entities, interner, id, rules)
     {
         let location = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
         let track = crate::sim::movement::factory_exit_track_coordinate(location, object);
@@ -3122,3 +3309,7 @@ mod factory_unload_tests;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "../../docking/building_repair_service_oracle_tests.rs"]
 mod repair_service_oracle_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "airfield_guard_tests.rs"]
+mod airfield_guard_tests;

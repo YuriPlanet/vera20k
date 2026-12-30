@@ -290,6 +290,27 @@ pub(crate) fn death_weapon_detonation(
 ) -> Option<ProjectileDetonation> {
     let (entity, status) = substrate.entities.get_with_status(id)?;
     let object = interner.object_type(entity.type_ref(), rules)?;
+    // Kratos `TechnoClass_Fire_DeathWeapon_OverrideWeapon_Stand` (`0x70D773`):
+    // a Stand's death weapon is owned by its trainable master (or
+    // `ExperienceToSpawnOwner` recipient), so the kill credits that object.
+    let source_id = if rules.kratos() {
+        crate::sim::kratos_attach_effect::kratos_stand_master_or_spawn_owner(
+            &substrate.entities,
+            interner,
+            rules,
+            id,
+        )
+        .filter(|&recipient| {
+            substrate
+                .entities
+                .get(recipient)
+                .and_then(|entity| interner.object_type(entity.type_ref(), rules))
+                .is_some_and(|object| object.trainable)
+        })
+        .unwrap_or(id)
+    } else {
+        id
+    };
     let current_weapon =
         combat_weapon::current_weapon(entity, object, &substrate.entities, rules, interner);
     let impact = crate::sim::movement::ground_pose::object_get_coords(
@@ -306,11 +327,17 @@ pub(crate) fn death_weapon_detonation(
         Some(weapon) => death_weapon_payload_of(weapon, object, interner)?,
         None => fire_death_weapon_payload(rules, object, current_weapon, interner)?,
     };
+    let impact = ProjectileCoord::new(impact.x, impact.y, impact.z);
+    let impact = if rules.phobos() {
+        explode_at_owner(object, impact, warhead, weapon, rules, interner)
+    } else {
+        impact
+    };
     Some(ProjectileDetonation {
         projectile_id: id,
-        source_id: id,
+        source_id,
         target: ProjectileTarget::Entity(id),
-        impact: ProjectileCoord::new(impact.x, impact.y, impact.z),
+        impact,
         payload: ProjectilePayload::new(
             damage,
             warhead,
@@ -318,15 +345,72 @@ pub(crate) fn death_weapon_detonation(
             weapon.bright,
         )
         .with_installed_weapon(Some(weapon_ref)),
-        // Phobos `TechnoClass_FireDeathWeapon_ProjectileFix` (`0x0070D77F`)
-        // moves the bullet to its firer's GetCoords and calls Explode, which
-        // the original's unplaced bullet never does.
+        // The original's bullet is never placed on the map.
         reason: if rules.phobos() {
             ProjectileDetonationReason::AttachEffectShot
         } else {
             ProjectileDetonationReason::DeathWeapon
         },
     })
+}
+
+/// Where Phobos has a death weapon go off: `TechnoClass_FireDeathWeapon_ProjectileFix`
+/// (`0x0070D77F`) moves the bullet to `at`, its owner's GetCoords, and calls
+/// `Explode(true)` instead of `DetonateAtCoord`. The bullet's Target is the
+/// owner too (`0x0070D753`), so [`resolve_impact_coord`] takes a building's
+/// `TargetCoordOffset=` point, as for any shot that reaches it. For an
+/// `Inviso=` one Phobos drops the `Airburst=` and `EMEffect=` tests (`0x00468E61`,
+/// `0x00468E9F`).
+fn explode_at_owner(
+    object: &ObjectType,
+    at: ProjectileCoord,
+    warhead: InternedId,
+    weapon: &WeaponType,
+    rules: &RuleSet,
+    interner: &StringInterner,
+) -> ProjectileCoord {
+    use crate::sim::projectile::{
+        ImpactLadderBullet, ImpactLadderTarget, ImpactLadderWorld, resolve_impact_coord,
+    };
+    let projectile = weapon
+        .projectile
+        .as_deref()
+        .and_then(|id| rules.projectile(id));
+    let inviso = projectile.is_some_and(|projectile| projectile.inviso);
+    // Zero for anything but a building.
+    let offset = object.target_coord_offset();
+    let target = ImpactLadderTarget {
+        coords: at,
+        aim: at,
+        offset_coords: ProjectileCoord::new(
+            at.x.wrapping_add(offset[0]),
+            at.y.wrapping_add(offset[1]),
+            at.z.wrapping_add(offset[2]),
+        ),
+        // Every arm but a building's offset answers `at`.
+        in_air: false,
+        ground_layer: true,
+        distance: 0,
+        building_offset: offset != [0; 3],
+    };
+    resolve_impact_coord(
+        &ImpactLadderBullet {
+            location: at,
+            reference: ProjectileCoord::new(0, 0, 0),
+            impact_flag: true,
+            inaccurate: projectile.is_some_and(|projectile| projectile.inaccurate),
+            airburst: !inviso && projectile.is_some_and(|projectile| projectile.airburst_arm(true)),
+            arcing: false,
+            homing: false,
+        },
+        &ImpactLadderWorld {
+            target: Some(target),
+            em_effect: !inviso
+                && interner
+                    .warhead_type(warhead, rules)
+                    .is_some_and(|warhead| warhead.em_effect),
+        },
+    )
 }
 
 /// World-owned lifecycle work at the concrete receiver's native boundaries.

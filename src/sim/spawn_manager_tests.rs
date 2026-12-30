@@ -1742,6 +1742,244 @@ fn moving_spawn_targets_must_stay_in_the_carriers_range() {
     }
 }
 
+/// The spawner fixture with Phobos on or off.
+fn spawner_rules_text_with(phobos: bool) -> String {
+    if phobos {
+        phobos_spawner_rules_text()
+    } else {
+        spawner_rules_text().to_string()
+    }
+}
+
+/// Lays high bridge deck over the cells of `columns` and `rows`.
+fn lay_deck(
+    sim: &mut Simulation,
+    columns: std::ops::RangeInclusive<u16>,
+    rows: std::ops::RangeInclusive<u16>,
+) {
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
+    for (x, y) in columns.flat_map(|x| rows.clone().map(move |y| (x, y))) {
+        if let Some(cell) = terrain.cell_mut_for_test(x, y) {
+            cell.bridge_facts.raw_flags = crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+                | crate::map::bridge_facts::BRIDGE_FLAG_DIRECTION_ZERO;
+        }
+    }
+    sim.install_resolved_terrain_for_new_map(terrain);
+}
+
+/// Phobos puts any target of a carrier beside a bridge out of its range. That
+/// does not call back a wing that is already out: only the distance does, and
+/// only with the original's bugs fixed.
+#[test]
+fn a_carrier_that_stops_beside_a_bridge_keeps_its_wing_out() {
+    for (phobos, fixed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &spawner_rules_text_with(phobos),
+        ))
+        .unwrap();
+        rules.general.fix_original_bugs = fixed;
+        for (distance, in_range) in [(6401, true), (6656, false)] {
+            let mut sim = flat_sim();
+            let ship = sim
+                .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+                .unwrap();
+            let tank = sim
+                .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+                .unwrap();
+            let target = TargetKind::Entity(tank);
+            sim.substrate.update_spawn_manager(ship, |manager| {
+                manager.set_target(Some(target));
+            });
+            // Clear of the bridge when the wing is sent out, beside it later.
+            for beside in [false, true] {
+                if beside {
+                    lay_deck(&mut sim, 8..=12, 9..=9);
+                    move_target_to_x_distance(&mut sim, tank, distance);
+                }
+                sim.substrate.update_spawn_manager(ship, |manager| {
+                    manager.set_update_timer_for_test(CdTimer::default());
+                });
+                spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+                let manager = sim.substrate.spawn_manager(ship).unwrap();
+                assert!(beside || manager.mode() != SpawnManagerMode::Idle);
+                assert_eq!(
+                    manager.current_target(),
+                    (!beside || in_range || !fixed).then_some(target),
+                    "Phobos {phobos}, fixed {fixed}, beside {beside}, {distance}"
+                );
+            }
+        }
+    }
+}
+
+/// The same range check decides whether a carrier's aircraft set out at all:
+/// with Phobos not from beside a bridge.
+#[test]
+fn a_carrier_beside_a_bridge_does_not_send_its_wing_out_with_phobos() {
+    for phobos in [false, true] {
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &spawner_rules_text_with(phobos),
+        ))
+        .unwrap();
+        let mut sim = flat_sim();
+        lay_deck(&mut sim, 8..=12, 9..=9);
+        let ship = sim
+            .spawn_object("CARRIER", "Americans", 10, 10, 0, &rules)
+            .unwrap();
+        let tank = sim
+            .spawn_object("MOBILE", "Yuri", 20, 10, 0, &rules)
+            .unwrap();
+        sim.substrate.update_spawn_manager(ship, |manager| {
+            manager.set_target(Some(TargetKind::Entity(tank)));
+            manager.set_update_timer_for_test(CdTimer::default());
+        });
+        spawn_manager_ai(&mut sim, &rules, ship, &mut FrameEffects::default());
+        let manager = sim.substrate.spawn_manager(ship).unwrap();
+        assert_eq!(manager.mode() == SpawnManagerMode::Idle, phobos);
+    }
+}
+
+/// A V3 at (6, 10) with a high bridge's deck along row 9 and its target
+/// fourteen cells east. The retail V3 has `Range=18`.
+fn v3_beside_a_bridge(phobos: bool, range: &str) -> (Simulation, RuleSet, u64, u64) {
+    let text = spawner_rules_text_with(phobos).replace(
+        "[V3Launcher]\nDamage=1\nROF=150\nRange=18\n",
+        &format!("[V3Launcher]\nDamage=1\nROF=150\nRange={range}\n"),
+    );
+    let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap();
+    assert_eq!(rules.phobos(), phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6F7647);
+    lay_deck(&mut sim, 4..=8, 9..=9);
+    let v3 = sim
+        .spawn_object_at_height("V3", "Americans", 6, 10, 64, 0, &rules)
+        .expect("V3");
+    let target = sim
+        .spawn_object_at_height("TARGET", "Russians", 20, 10, 0, 0, &rules)
+        .expect("target");
+    crate::sim::arena_fixture::discover(&mut sim, target);
+    (sim, rules, v3, target)
+}
+
+/// Ordered to attack from beside a high bridge, the original's V3 stays there
+/// and never fires. With Phobos it leaves the bridge and launches.
+#[test]
+fn a_v3_beside_a_bridge_moves_away_and_launches_with_phobos() {
+    for (phobos, range, moves) in [
+        (false, "18", false),
+        (true, "18", true),
+        // A Destroyer's anti-submarine aircraft: always in range, so nothing
+        // moves the ship, and still refused beside the bridge.
+        (false, "-2", false),
+        (true, "-2", false),
+    ] {
+        let (mut sim, rules, v3, target) = v3_beside_a_bridge(phobos, range);
+        let missile = sim.substrate.spawn_manager(v3).unwrap().slots()[0]
+            .spawn()
+            .expect("a missile on the rack");
+        assert!(sim.apply_command(
+            "Americans",
+            &crate::sim::command::Command::Attack {
+                attacker_id: v3,
+                target_id: target,
+            },
+            Some(&rules),
+        ));
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let mut launched = None;
+        for _ in 0..600 {
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            if !sim.substrate.entities.in_limbo(missile) {
+                let position = &sim.substrate.entities.get(v3).unwrap().position;
+                launched = Some((position.rx(), position.ry()));
+                break;
+            }
+        }
+        let position = &sim.substrate.entities.get(v3).unwrap().position;
+        let at = (position.rx(), position.ry());
+        if moves {
+            let (x, y) = launched.expect("the V3 launches");
+            assert!(
+                !((4..=8).contains(&x) && (8..=10).contains(&y)),
+                "from a cell away from the bridge: {x}, {y}"
+            );
+        } else {
+            assert_eq!((launched, at), (None, (6, 10)));
+        }
+    }
+}
+
+/// With no cell in range that is clear of a bridge, the V3 gives up its order
+/// and stays. It does not drive back and forth.
+#[test]
+fn a_v3_with_bridges_all_around_gives_up_its_order_with_phobos() {
+    let (mut sim, rules, v3, target) = v3_beside_a_bridge(true, "18");
+    lay_deck(&mut sim, 0..=39, 0..=39);
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Attack {
+            attacker_id: v3,
+            target_id: target,
+        },
+        Some(&rules),
+    ));
+    let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+    for _ in 0..300 {
+        let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+        let unit = sim.substrate.entities.get(v3).unwrap();
+        assert_eq!((unit.position.rx(), unit.position.ry()), (6, 10));
+    }
+    assert_eq!(sim.substrate.entities.attack_target_of(v3), None);
+}
+
+/// `0x006F7647` asks about the firing point, not the unit's own cell, and only
+/// for a ground unit that carries aircraft or missiles.
+#[test]
+fn only_a_grounded_spawners_firing_point_must_be_clear_of_bridges() {
+    use crate::sim::combat::in_range::compute_in_range;
+    use crate::sim::combat::line_of_fire::LineOfFireInputs;
+
+    for phobos in [false, true] {
+        let (mut sim, rules, v3, target) = v3_beside_a_bridge(phobos, "18");
+        let other = sim
+            .spawn_object_at_height("MOBILE", "Americans", 7, 12, 0, 0, &rules)
+            .expect("a unit without missiles");
+        let in_range = |sim: &Simulation, firer: u64, at: (i64, i64)| {
+            compute_in_range(
+                sim.substrate.entities.get(firer).unwrap(),
+                (at.0 * 256 + 128, at.1 * 256 + 128, 0),
+                &TargetKind::Entity(target),
+                rules.weapon("V3Launcher").unwrap(),
+                &rules,
+                &sim.interner,
+                &sim.substrate.entities,
+                &sim.terrain_objects,
+                sim.map.resolved_terrain.as_ref().unwrap(),
+                &LineOfFireInputs::default(),
+            )
+        };
+        // Beside the deck, under it, and two cells off.
+        assert_eq!(in_range(&sim, v3, (6, 10)), !phobos);
+        assert_eq!(in_range(&sim, v3, (6, 9)), !phobos);
+        assert!(in_range(&sim, v3, (6, 11)));
+        assert!(in_range(&sim, other, (6, 10)));
+
+        sim.substrate
+            .entities
+            .status_mut_for_test(v3)
+            .unwrap()
+            .set_on_bridge_for_test(true);
+        assert!(in_range(&sim, v3, (6, 10)), "standing on the deck");
+        sim.substrate
+            .entities
+            .status_mut_for_test(v3)
+            .unwrap()
+            .set_on_bridge_for_test(false);
+        let position = &mut sim.substrate.entities.get_mut(v3).unwrap().position;
+        position.set_exact_z_leptons_for_test(Some(1000));
+        assert!(in_range(&sim, v3, (6, 10)), "in the air");
+    }
+}
+
 /// The rocket deals the damage. An armed AI building hit by a missile
 /// turns its turret using one scenario draw. If the launcher caused the hit,
 /// the building would try to target it and make no draw at this distance.

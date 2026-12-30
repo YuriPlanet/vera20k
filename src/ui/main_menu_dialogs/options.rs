@@ -1377,10 +1377,6 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
-    /// Experimental: combine multiple installed mods in a chosen load order
-    /// from the Mods screen without altering mod folders on disk
-    /// (`[VERA] MultiModMode=`), under `ExperimentalMaster`, default off.
-    MultiModMode,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1409,7 +1405,6 @@ impl LauncherCheckboxId {
                 | Self::BuildPerimeter
                 | Self::ChatBox
                 | Self::PlacementPreview
-                | Self::MultiModMode
         )
     }
 
@@ -1456,10 +1451,9 @@ impl Setting {
     }
 
     /// Whether this build exposes it in Options and desktop settings: the browser
-    /// build has no VSync, High Refresh Rate or HD Map Previews, only Windows has
-    /// a Graphics API to pick, and co-pilot/automation controls stay hidden from
-    /// the UI while Wasm and VERA.INI support remain active in the backend. The
-    /// [`LauncherCheckboxId::ini_only`] boxes are hidden the same way.
+    /// build has no VSync, High Refresh Rate or HD Map Previews, and only Windows
+    /// has a Graphics API to pick. The [`LauncherCheckboxId::ini_only`] boxes
+    /// stay hidden while VERA.INI still reads them.
     pub const fn available(self) -> bool {
         match self {
             Self::Checkbox(
@@ -1468,8 +1462,6 @@ impl Setting {
             Self::List(LauncherComboId::GraphicsApi) => HAS_GRAPHICS_API,
             Self::List(LauncherComboId::AudioOutput) => HAS_AUDIO_OUTPUT,
             Self::Checkbox(LauncherCheckboxId::HdMapPreviews) => HAS_HD_MAP_PREVIEWS,
-            Self::List(LauncherComboId::Copilot)
-            | Self::Checkbox(LauncherCheckboxId::AutomationAllowed) => false,
             Self::Checkbox(id) => !id.ini_only(),
             _ => true,
         }
@@ -1557,7 +1549,7 @@ pub const ROWS: &[Row] = {
         row!(Extensions, List(Phobos), "PhobosSetting"),
         row!(Extensions, List(Copilot), "Copilot"),
         row!(
-            Gameplay,
+            Extensions,
             Checkbox(AutomationAllowed),
             "VERA:AllowAutomation",
             "VERA:AllowAutomationHelp"
@@ -1688,7 +1680,6 @@ pub const ROWS: &[Row] = {
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
         row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
-        row!(Experimental, Checkbox(MultiModMode), "MultiModMode"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1880,8 +1871,7 @@ pub enum LauncherParentResult {
     Back,
     Keyboard,
     /// VERA's own: the Mods page, a child of the dialog as Keyboard is. The
-    /// profile is written before it opens, since Use This Mod leaves the game
-    /// from there.
+    /// profile is written before it opens, since Play leaves the game from there.
     Mods,
     /// VERA's own: the Play Profiles page, a child of the dialog as Mods is.
     Profiles,
@@ -2241,6 +2231,11 @@ impl OptionsDialogState {
     pub fn set_copilots(&mut self, copilots: Vec<String>, selected: String) {
         self.copilots = copilots;
         self.copilot = selected;
+    }
+
+    /// Whether a co-pilot is installed or still picked.
+    pub fn has_copilot(&self) -> bool {
+        !self.copilots.is_empty() || !self.copilot.is_empty()
     }
 
     /// The Co-pilot list's rows: Off (empty), discovered `.wasm` files, and
@@ -2976,26 +2971,25 @@ mod tests {
             .collect();
         let count = |kind: fn(&Setting) -> bool| placed.iter().filter(|s| kind(s)).count();
         let boxes = LauncherCheckboxId::COUNT
-            // AutomationAllowed stays in LauncherCheckboxId for VERA.INI persistence
-            // while remaining hidden from the Options UI, as do the three end-game
-            // switches and Commander Clips.
-            - 1
+            // The three end-game switches and Commander Clips stay in
+            // LauncherCheckboxId for VERA.INI while hidden from the Options UI.
             - 4
+            // Allow Automation is on Extensions, which only the main menu has.
+            - 1
             - 2 * usize::from(!HAS_VSYNC)
             - usize::from(!HAS_HD_MAP_PREVIEWS);
         assert_eq!(count(|s| matches!(s, Setting::Checkbox(_))), boxes);
-        assert!(!placed.contains(&Setting::Checkbox(LauncherCheckboxId::AutomationAllowed)));
         assert!(
             !placed
                 .iter()
                 .any(|s| matches!(s, Setting::Checkbox(id) if id.ini_only()))
         );
-        assert!(!placed.contains(&Setting::List(LauncherComboId::Copilot)));
-        assert!(
-            !Category::Extensions
-                .settings()
-                .contains(&Setting::List(LauncherComboId::Copilot))
-        );
+        for setting in [
+            Setting::List(LauncherComboId::Copilot),
+            Setting::Checkbox(LauncherCheckboxId::AutomationAllowed),
+        ] {
+            assert!(Category::Extensions.settings().contains(&setting));
+        }
         // Every slider but Game Speed and Sidebar Columns, whose slider only
         // the launcher's Enhancements page shows (`shell::launcher_pages`);
         // these pages keep its list.

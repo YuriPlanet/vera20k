@@ -24,6 +24,13 @@ Speed=6
 0=FLAK
 1=POWR
 2=REF
+3=RIG
+[RIG]
+Capturable=yes
+NeedsEngineer=yes
+ProduceCashAmount=20
+Strength=200
+Cost=3000
 [REF]
 Refinery=yes
 Strength=1000
@@ -231,6 +238,9 @@ impl Arena {
             Some(&dangers),
             &mut Vec::new(),
         );
+        if tuning.next_gen {
+            bridges::protect_recapture(&self.sim,&self.rules,&self.view,&self.profiles,state,&mut orders);
+        }
         orders
             .into_groups()
             .into_iter()
@@ -1033,4 +1043,32 @@ fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
     v.seen.pop();
     v.seen.remove(1);
     assert_eq!(decide(&v).2, Some(50));
+}
+
+#[test]
+fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
+    for air_routes in [false, true] {
+        let mut a=arena(&[(1,(40,40))]);
+        a.sees(50,"RIG",(50,50));
+        let tuning=BrainTuning {next_gen:true,air_lessons:true,air_routes,..Default::default()};
+        let mut state=ArmyState::default();
+        let trip=crate::sim::commander_state::TechRide {carrier:12,engineer:13,target:50,since:300,loaded:true,returning:false};
+        state.tech_ride=Some(trip);
+        assert!(a.strike(&tuning,&mut state).is_empty());
+        state.tech_ride=None;
+        a.strike(&tuning,&mut state);
+        assert_eq!(state.orders[&1].target,50);
+        a.next_think(|jet| {
+            jet.cell=(45,45);
+            jet.airborne=true;
+            jet.mission=Some(MissionType::Attack);
+        });
+        state.tech_ride=Some(trip);
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.is_empty() && moves(&recall).is_some(),"{recall:?}");
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+        a.next_think(|jet| jet.mission=Some(MissionType::Move));
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+    }
 }

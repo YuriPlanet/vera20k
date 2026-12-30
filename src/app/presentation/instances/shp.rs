@@ -1088,7 +1088,7 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 crate::app::presentation::lighting::TechnoDraw::Shape,
             )
         };
-        let colour_word = if disable_tint {
+        let mut colour_word = if disable_tint {
             0
         } else {
             match rules {
@@ -1106,6 +1106,27 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
                 }
                 _ => 0,
             }
+        };
+        let palette_light = if disable_tint {
+            palette_light
+        } else if let Some(rules) = rules {
+            if let Some(word) = crate::app::presentation::lighting::paintball_colour_word(
+                entity,
+                sim,
+                rules,
+                Some(input.house_colors),
+            ) {
+                colour_word = word;
+            }
+            crate::app::presentation::lighting::apply_paintball_light(
+                entity,
+                sim,
+                rules,
+                Some(input.house_colors),
+                palette_light,
+            )
+        } else {
+            palette_light
         };
         // Direct SHP and infantry keep native Ground parent order. Infantry
         // does not use the Unit composite bridge split at 0x73B140.
@@ -1662,6 +1683,24 @@ pub(crate) fn shp_visitor_with_smooth<'a>(
         if entity.category().is_structure()
             && let (ShpDraw::Member(objects), Some(parent)) = (&mut draw, parent)
         {
+            for body in 0..building_pieces.len() {
+                let PlannedBuildingPieceInstance {
+                    policy,
+                    target,
+                    instance,
+                    ..
+                } = building_pieces[body];
+                if let Some(instance) =
+                    super::helpers::soft_edge(atlas, target, policy.render_z, &instance)
+                {
+                    building_pieces.push(PlannedBuildingPieceInstance {
+                        kind: BuildingPieceKind::SoftEdge,
+                        policy: BlitPolicy::z_read(policy.encoding),
+                        target,
+                        instance,
+                    });
+                }
+            }
             objects.building(parent, building_pieces.drain(..));
         }
     }
@@ -3428,8 +3467,10 @@ impl<'r> ShpUnitLayout<'r> {
             entity.body_frame_counter.get(),
             entity.unit_firing_counter.get(),
             entity.unit_death_counter.get(),
-            // The draw asks the locomotor's Is_Moving (vt+0x10 at `0x0073C696`).
-            entity.place.moving == Some(true),
+            // The draw asks the locomotor's Is_Moving (vt+0x10 at `0x0073C696`);
+            // Kratos `UnitExtHook.cpp:434` (`0x73C69D`) bypasses that gate
+            // with `TechnoStatus::StandIsMoving`.
+            entity.place.moving == Some(true) || entity.place.stand_is_moving,
             entity.foot_occupation_enabled,
         )
     }
