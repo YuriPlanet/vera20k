@@ -820,3 +820,208 @@ fn stop_when_in_range_does_not_stop_a_mover_in_limbo() {
     let actor = sim.substrate.entities.get(tank).unwrap();
     assert_eq!(actor.navigation.nav_com(), Some(NavTargetRef::cell(10, 8)));
 }
+
+/// Banks at level 4 on both sides of a river (columns 9 to 14, level 0) with
+/// a high bridge along row 10. A TANK stands on the bank cell before the
+/// bridge, its Drive head on the first deck cell, and holds an enemy on the
+/// far bank as its Target, out of range.
+fn tank_entering_a_bridge(fixed: bool) -> (Simulation, RuleSet, u64, u64) {
+    use crate::map::bridge_facts::{
+        BRIDGE_FLAG_DIRECTION_ZERO, BRIDGE_FLAG_STRUCTURAL, BRIDGE_FLAG_TRANSITION,
+    };
+    use crate::sim::bridge_state::BridgeRuntimeState;
+    use crate::sim::movement::track_process::TrackFamily;
+
+    let mut rules = tank_rules();
+    rules.general.fix_original_bugs = fixed;
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4D63D0);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        &rules,
+        32,
+        (0..32).flat_map(|y| (9..15).map(move |x| (x, y))),
+    );
+    let mut terrain = sim.map.resolved_terrain.take().unwrap();
+    terrain.test_set_high_bridge_set_starts(Some(100), None);
+    for y in 0..32 {
+        for x in 0..32 {
+            let cell = terrain.cell_mut_for_test(x, y).unwrap();
+            let river = (9..15).contains(&x);
+            cell.level = if river { 0 } else { 4 };
+            if y == 10 && (8..16).contains(&x) {
+                cell.bridge_facts.raw_flags = BRIDGE_FLAG_TRANSITION;
+                cell.bridge_transition = true;
+                cell.bridge_walkable = true;
+                cell.bridge_deck_level = 4;
+                if river {
+                    cell.bridge_facts.raw_flags |=
+                        BRIDGE_FLAG_STRUCTURAL | BRIDGE_FLAG_DIRECTION_ZERO;
+                    cell.has_bridge_deck = true;
+                } else {
+                    cell.final_tile_index = 106;
+                    cell.final_sub_tile = 4;
+                }
+            }
+        }
+    }
+    let bridges = BridgeRuntimeState::from_resolved_terrain(&terrain, true, 300);
+    let [record] = bridges.endpoint_records() else {
+        panic!("one bridge: {:?}", bridges.endpoint_records());
+    };
+    assert!(record.active);
+    assert_eq!((record.endpoint_a, record.endpoint_b), ((8, 10), (15, 10)));
+    sim.install_resolved_terrain_for_new_map(terrain);
+    sim.map.bridge_state = Some(bridges);
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    let tank = sim
+        .spawn_object_at_height("TANK", "Americans", 8, 10, 64, 4, &rules)
+        .expect("tank");
+    let enemy = sim
+        .spawn_object_at_height("TANK", "Russians", 24, 10, 0, 4, &rules)
+        .expect("enemy");
+    let deck = DriveCoord::cell(9, 10, 416);
+    let actor = sim.substrate.entities.get_mut(tank).unwrap();
+    let locomotor = actor.locomotor.as_mut().unwrap();
+    assert!(locomotor.ensure_installed_track_state());
+    assert!(locomotor.store_track_head(TrackFamily::Drive, Some(deck)));
+    assert!(locomotor.store_track_valid(TrackFamily::Drive, true));
+    sim.substrate
+        .entities
+        .attack_target_mut_for_test(tank)
+        .unwrap()
+        .set_for_test(Some(combat::TargetKind::Entity(enemy)));
+    sim.substrate
+        .entities
+        .mission_mut_for_test(tank)
+        .unwrap()
+        .set_current_for_test(MissionId::from_known(MissionType::Attack), 0);
+    let head = foot_navigation_coordinate(
+        &sim.substrate.entities,
+        sim.map.resolved_terrain.as_ref(),
+        tank,
+    )
+    .unwrap();
+    assert_eq!(coord_cell(head), (9, 10));
+    assert!(!sim.substrate.entities.status(tank).unwrap().on_bridge());
+    (sim, rules, tank, enemy)
+}
+
+/// The search of a tank about to drive onto a bridge. Natively its source
+/// zone is the river's (`0x004D63D0`), so it drops the Target; with the fix it
+/// is the deck's and the tank takes a firing cell on the far bank.
+#[test]
+fn a_tank_entering_a_bridge_keeps_its_target_with_the_fix() {
+    for (fixed, batch) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut sim, rules, tank, enemy) = tank_entering_a_bridge(fixed);
+        if batch {
+            sim.batch_path_searches();
+            answer_batched_approaches(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &sim.substrate.raw_cell_occupation,
+                &sim.substrate.entities,
+                &sim.substrate.voxel_anims,
+                &sim.interner,
+                &sim.terrain_objects,
+                &sim.session,
+                &sim.house_alliances,
+                &*sim.team_script_vm,
+                &sim.houses,
+                &sim.map,
+                &sim.trigger_runtime,
+                sim.path_batch.is_some(),
+                &mut sim.approach_threat_memos,
+                &mut sim.approach_batch,
+                &rules,
+                None,
+                &[tank],
+                &[0],
+            );
+            assert!(!sim.approach_batch.is_empty(), "the batch answers the tank");
+        }
+        // Only this entry takes a batched answer.
+        sim.approach_target(tank, &rules, None, &mut FrameEffects::default());
+        let target = sim.substrate.entities.attack_target_of(tank);
+        let nav = sim
+            .substrate
+            .entities
+            .get(tank)
+            .unwrap()
+            .navigation
+            .nav_com();
+        let what = format!("fixed {fixed}, batch {batch}: {target:?}, {nav:?}");
+        if fixed {
+            let Some(NavTargetRef::Cell { rx, .. }) = nav else {
+                panic!("{what}");
+            };
+            assert!((15..24).contains(&rx), "{what}");
+            assert_eq!(target, Some(combat::TargetKind::Entity(enemy)), "{what}");
+        } else {
+            assert_eq!(target, None, "{what}");
+        }
+    }
+}
+
+/// A tank ordered to attack chases an enemy that drives away along the far
+/// bank. The enemy gets far enough from the firing cell for the tank to search
+/// again on its way; a search made while it drives onto the deck loses the
+/// enemy, except in the fixed game. Several departures cover the mission's
+/// drawn cadence.
+#[test]
+fn a_tank_chases_a_moving_target_over_a_bridge_with_the_fix() {
+    use crate::sim::command::Command;
+    let lost = |fixed: bool, departure: u32| {
+        let (mut sim, rules, tank, enemy) = tank_entering_a_bridge(fixed);
+        for id in [tank, enemy] {
+            sim.uninit_with_context(id, crate::sim::world::UninitContext::new(&rules));
+        }
+        let tank = sim
+            .spawn_object_at_height("TANK", "Americans", 3, 10, 64, 4, &rules)
+            .expect("tank");
+        let enemy = sim
+            .spawn_object_at_height("TANK", "Russians", 19, 10, 0, 4, &rules)
+            .expect("enemy");
+        crate::sim::arena_fixture::discover(&mut sim, enemy);
+        assert!(sim.apply_command(
+            "Americans",
+            &Command::Attack {
+                attacker_id: tank,
+                target_id: enemy,
+            },
+            Some(&rules),
+        ));
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        for tick in 0..600u32 {
+            if tick == departure {
+                assert!(sim.apply_command(
+                    "Russians",
+                    &Command::Move {
+                        entity_id: enemy,
+                        target_rx: 30,
+                        target_ry: 12,
+                    },
+                    Some(&rules),
+                ));
+            }
+            let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
+            if sim.substrate.entities.attack_target_of(tank).is_none() {
+                return true;
+            }
+            // Well onto the deck, out of the bank's reach.
+            if sim.substrate.entities.get(tank).unwrap().position.rx() >= 12 {
+                return false;
+            }
+        }
+        panic!("the tank never crossed: fixed {fixed}, departure {departure}");
+    };
+    let departures = [5, 10, 20, 30, 40];
+    let count = |fixed| departures.iter().filter(|&&at| lost(fixed, at)).count();
+    assert_eq!(
+        count(false),
+        departures.len(),
+        "the original loses the target"
+    );
+    assert_eq!(count(true), 0, "the fixed game keeps it");
+}

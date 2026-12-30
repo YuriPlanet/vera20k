@@ -1,7 +1,6 @@
 //! Rally-point admission and object selection: `takes_rally_point`, selection
 //! snapshots and the native Select/Unselect owners.
 
-use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::SelectionKind;
 use crate::sim::entity_store::EntityStore;
@@ -68,7 +67,7 @@ pub fn takes_rally_point(
     rules: &RuleSet,
 ) -> bool {
     entities.get(stable_id).is_some_and(|entity| {
-        entity.category() == crate::map::entities::EntityCategory::Structure
+        entity.category().is_structure()
             && owner.eq_ignore_ascii_case(interner.resolve(entity.owner()))
     }) && techno_player_controllable(
         entities,
@@ -170,7 +169,7 @@ pub fn local_takes_rally_point_with(
         );
     }
     entities.get(stable_id).is_some_and(|entity| {
-        entity.category() == EntityCategory::Structure
+        entity.category().is_structure()
             && local_techno_controllable_with(
                 entities,
                 spawn_managers,
@@ -400,7 +399,7 @@ pub fn object_is_selectable(
     let Some(entity) = entities.get(stable_id) else {
         return false;
     };
-    if entity.category() != crate::map::entities::EntityCategory::Structure
+    if !entity.category().is_structure()
         && entity.lift().swap_active()
     {
         return false;
@@ -423,7 +422,7 @@ pub fn object_is_selectable(
     // Stock's ObjectClass::CanBeSelected reads only Selectable=;
     // TechnoClass::IsControllable already refuses its orders.
     if (rules.npatch_fixes() || rules.general.unselectable_spawned_aircraft)
-        && entity.category() == crate::map::entities::EntityCategory::Aircraft
+        && entity.category().is_aircraft()
         && object.spawned
     {
         return false;

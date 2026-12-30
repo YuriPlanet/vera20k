@@ -39,6 +39,7 @@ use crate::app::renderer_state::RendererState;
 use crate::map::entities::EntityCategory;
 use crate::map::lighting;
 use crate::map::terrain::{TILE_HEIGHT, TILE_WIDTH};
+use crate::map::voxel_slope::ramp_row;
 use crate::render::batch::SpriteInstance;
 use crate::render::draw_state::DrawState;
 use crate::render::native_z::{ZGradient, pack_voxel_z_gradient, pack_z_gradient};
@@ -63,6 +64,10 @@ use std::borrow::Cow;
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "hover_draw_tests.rs"]
 mod hover_draw_tests;
+
+#[cfg(all(test, tests_app_presentation_instances))]
+#[path = "jumpjet_draw_tests.rs"]
+mod jumpjet_draw_tests;
 
 #[cfg(all(test, tests_app_presentation_instances))]
 #[path = "naval_draw_tests.rs"]
@@ -137,6 +142,26 @@ enum UnitRenderSlopeState {
         phase_num: i32,
         phase_den: u8,
     },
+}
+
+impl UnitRenderSlopeState {
+    /// The ramp table rows these slopes are drawn from (`voxel_slope::ramp_row`).
+    fn on_ramp_rows(self, phobos: bool) -> Self {
+        match self {
+            Self::Stable(slope) => Self::Stable(ramp_row(slope, phobos)),
+            Self::Transition {
+                from_slope,
+                to_slope,
+                phase_num,
+                phase_den,
+            } => Self::Transition {
+                from_slope: ramp_row(from_slope, phobos),
+                to_slope: ramp_row(to_slope, phobos),
+                phase_num,
+                phase_den,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,14 +441,15 @@ fn unit_render_slope_state(
     if let Some(slope_state) = locomotor_render_slope_state(entity) {
         return slope_state;
     }
-    if entity.on_bridge() || entity.category() == EntityCategory::Aircraft {
+    if entity.on_bridge() || entity.category().is_aircraft() {
         return UnitRenderSlopeState::Stable(0);
     }
     let kind = entity.locomotor;
     // `JumpjetLocomotionClass` Draw_Matrix (`0x0054DCC0`) is the facing matrix
     // of `LocomotionClass::Draw_Matrix @ 0x0055A730`, tilted only by its
     // `TiltCrashJumpjet=` arm: a Jumpjet body never takes a cell slope, landed
-    // or airborne.
+    // or airborne. Phobos gives a landed one its cell's slope, through the
+    // pose's phase above.
     // A body that has left the floor has no cell slope to sit on, so it never
     // enters the drive-track tilt transition. Upper-layer bodies therefore
     // keep their stable atlas shape. Teleport and Walk keep the base
@@ -515,7 +541,7 @@ fn aircraft_body_offset_y(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     object: Option<&crate::rules::object_type::ObjectType>,
 ) -> f32 {
-    if entity.category() != EntityCategory::Aircraft {
+    if !entity.category().is_aircraft() {
         return 0.0;
     }
     let Some(Motion::Fly {
@@ -593,7 +619,7 @@ impl VehicleGeometry {
             (EntityCategory::Aircraft, Some(LocomotorKind::Fly))
                 | (EntityCategory::Unit, Some(LocomotorKind::Jumpjet))
         );
-        let surface_vehicle = entity.category() == EntityCategory::Unit
+        let surface_vehicle = entity.category().is_unit()
             && matches!(kind, Some(LocomotorKind::Ship | LocomotorKind::Hover));
         let native_air = AirPose {
             body_offset_y: aircraft_body_offset_y(frame, entity, rules, object),
@@ -605,6 +631,7 @@ impl VehicleGeometry {
             tilt: match native_tilt {
                 Some(PoseTilt::FlyNormal { pitch, roll, .. }) => [pitch, roll],
                 Some(PoseTilt::Jumpjet(angles)) => angles,
+                Some(PoseTilt::Fly { angles, .. }) if native.phobos_jumpjet.is_some() => angles,
                 _ if surface_vehicle => native.angles,
                 _ => [0.0; 2],
             },
@@ -669,8 +696,10 @@ impl VehicleGeometry {
                 };
                 result.tilt = if pitch == 0.0 && roll == 0.0 && aircraft_pitch == 0.0 {
                     None
-                } else if kind == Some(LocomotorKind::Fly) {
-                    if matches!(native_tilt, Some(PoseTilt::Fly { .. })) {
+                } else if kind == Some(LocomotorKind::Fly) || native.phobos_jumpjet.is_some() {
+                    if native.phobos_jumpjet.is_some()
+                        || matches!(native_tilt, Some(PoseTilt::Fly { .. }))
+                    {
                         Some(PoseTilt::Fly {
                             angles: drawn.tilt,
                             aircraft_pitch,
@@ -987,7 +1016,7 @@ pub(crate) fn unit_visitor<'a>(
                             carried: Option<CarriedDraw>,
                             pieces: &mut Vec<ObjectPieceInstance>|
              -> Option<DrawnBody> {
-                if entity.category() != EntityCategory::Unit && !entity.is_voxel() {
+                if !entity.category().is_unit() && !entity.is_voxel() {
                     return None;
                 }
                 let band = carried.map_or(member_band, |carried| carried.band);
@@ -1000,7 +1029,7 @@ pub(crate) fn unit_visitor<'a>(
                 // aircraft span also contains its ground shadow; the slack
                 // covers a complete compatible step even on a descending turn.
                 if carried.is_none() {
-                    let distant = if entity.category() == EntityCategory::Unit {
+                    let distant = if entity.category().is_unit() {
                         !admission.contains_world_point(entity.pose.screen)
                             && !motion
                                 .painted_anchor(entity.stable_id())
@@ -1047,7 +1076,12 @@ pub(crate) fn unit_visitor<'a>(
                             })
                     },
                 );
-                let aircraft_shadow = aircraft_draw_shadow(entity, object_type, terrain, &geometry);
+                let phobos = rules.is_some_and(|rules| rules.phobos());
+                let mut aircraft_shadow =
+                    aircraft_draw_shadow(entity, object_type, terrain, &geometry);
+                if let Some(shadow) = &mut aircraft_shadow {
+                    shadow.slope = ramp_row(shadow.slope, phobos);
+                }
                 let mut render_pose = geometry.pose;
                 // The array and its field share one bearing, independent of the hull.
                 let array = object_type
@@ -1171,12 +1205,14 @@ pub(crate) fn unit_visitor<'a>(
                             band,
                             render_pose.angles,
                         )
-                    });
+                    })
+                    .on_ramp_rows(phobos);
                 // Lifted shadows read their own slope at the projected point.
                 let shadow_slope = if no_shadow || shadows::has_lifted_unit_shadow(entity) {
                     0
                 } else {
-                    unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz)
+                    let slope = unit_shadow_slope(cells.as_ref(), entity.on_bridge(), geometry.xyz);
+                    ramp_row(slope, phobos)
                 };
                 let interp_z = pos.z();
                 let draw_state = draw_decision.state;
@@ -1509,7 +1545,14 @@ pub(crate) fn unit_visitor<'a>(
                             return None;
                         }
                         let xyz = light_at.map_or(geometry.xyz, |c| [c.x, c.y, c.z]);
-                        shadows::carried_shadow_pose(entity, terrain?, xyz, [center_x, center_y])
+                        let mut shadow = shadows::carried_shadow_pose(
+                            entity,
+                            terrain?,
+                            xyz,
+                            [center_x, center_y],
+                        )?;
+                        shadow.slope = ramp_row(shadow.slope, phobos);
+                        Some(shadow)
                     })
                 } else if declared_model.is_none() {
                     let flat_level = depth_pages
@@ -2028,7 +2071,7 @@ pub(crate) fn unit_visitor<'a>(
                     }
                 }
             }
-            same_rules && entity.category() == EntityCategory::Unit
+            same_rules && entity.category().is_unit()
         },
     )
 }
@@ -2235,7 +2278,7 @@ pub fn drawn_model_id<'a>(
     let drawn = entity.module_image().unwrap_or(entity.type_ref());
     let base_type = interner.resolve(drawn);
     let object = drawn_base_object(entity, interner, rules);
-    if entity.category() == EntityCategory::Unit
+    if entity.category().is_unit()
         && entity.is_fully_deployed()
         && let Some(unloading_type) = object.and_then(|object| object.unloading_class.as_deref())
     {
@@ -2283,7 +2326,7 @@ fn unit_body_draw<'a>(
     observer: crate::render::draw_state::ObserverDrawContext,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<(Cow<'a, str>, BodyDraw)> {
-    if entity.category() == EntityCategory::Unit && entity.unit_deploying() {
+    if entity.category().is_unit() && entity.unit_deploying() {
         return None;
     }
     let model = drawn_model_id(entity, interner, rules, binary_frame, observer);
@@ -2320,7 +2363,7 @@ pub(super) fn water_image_type<'a>(
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
 ) -> Option<&'a str> {
     let rules = rules.filter(|rules| rules.ares())?;
-    if entity.category() != EntityCategory::Unit || entity.on_bridge() {
+    if !entity.category().is_unit() || entity.on_bridge() {
         return None;
     }
     let type_ref = entity
@@ -2395,7 +2438,8 @@ fn body_draw(
 /// (`TechnoClass+0x328`/`+0x32C`) while it is airborne (`0x004CF6A3`): every
 /// airborne Fly body is in the Top band (`In_Which_Layer @ 0x004CFCF0`).
 /// Jumpjet Draw_Matrix tilts a `TiltCrashJumpjet=` type whenever either angle
-/// passes its gate (`0x0054DCDA..0x0054DD13`), crashing or not. Rocket
+/// passes its gate (`0x0054DCDA..0x0054DD13`), crashing or not; Phobos' tilts
+/// any type. Rocket
 /// Draw_Matrix (`0x00663470`) pitches the body whenever CurrentPitch is not
 /// zero; at zero it is the plain facing matrix.
 fn body_pose(
@@ -2496,6 +2540,15 @@ fn body_pose_with_angles(
                 aircraft_pitch: entity.pose.aircraft_pitch,
             })
         }
+        // Phobos rocks an airborne Jumpjet about its own origin, as a crashing
+        // Fly, and a landed one as a ground vehicle (`ground_pose_with_angles`).
+        LocomotorKind::Jumpjet if let Some(landed) = entity.pose.phobos_jumpjet => {
+            let rocks = !landed && crate::map::voxel_pose::voxel_tilt_applies(angles);
+            rocks.then_some(PoseTilt::Fly {
+                angles,
+                aircraft_pitch: 0.0,
+            })
+        }
         LocomotorKind::Jumpjet
             if tilt_crash_jumpjet && crate::map::voxel_pose::voxel_tilt_applies(angles) =>
         {
@@ -2523,10 +2576,16 @@ fn ground_pose_with_angles(
 ) -> Option<crate::render::vxl_raster::GroundPose> {
     use crate::rules::locomotor_type::LocomotorKind;
     let kind = entity.locomotor?;
-    if !matches!(
-        kind,
-        LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover | LocomotorKind::Tunnel
-    ) {
+    let landed_jumpjet = entity.pose.phobos_jumpjet == Some(true);
+    if !landed_jumpjet
+        && !matches!(
+            kind,
+            LocomotorKind::Drive
+                | LocomotorKind::Ship
+                | LocomotorKind::Hover
+                | LocomotorKind::Tunnel
+        )
+    {
         return None;
     }
     // `TunnelLocomotionClass::Draw_Matrix` (`0x00729B40`) tilts the body about
@@ -2889,7 +2948,7 @@ fn unit_draw_anchor(
 ) -> Option<[f32; 2]> {
     // Unit draw admission precedes stateful +3CA capture. A smaller visual
     // cull delays that first capture and changes later visible clipping.
-    let admitted = if entity.category() == EntityCategory::Unit {
+    let admitted = if entity.category().is_unit() {
         admission.contains_world_point([x, y])
     } else {
         let [cam_x, cam_y, width, height] = render_view;
@@ -2992,7 +3051,7 @@ impl UnitScene<'_> {
         bounds: CompositeDrawBounds,
     ) -> DrawState {
         state.fx_params[3] = self.clip_height;
-        if entity.category() == EntityCategory::Unit {
+        if entity.category().is_unit() {
             let clip = self.presentation.unit_waterline(
                 entity.stable_id(),
                 entity.sinking,
@@ -3288,7 +3347,7 @@ const fn voxel_body_z_gradient(
     bit_blit: bool,
     bridge_split: bool,
 ) -> u32 {
-    if matches!(category, EntityCategory::Unit) || bit_blit {
+    if category.is_unit() || bit_blit {
         pack_voxel_z_gradient(ZGradient::Vertical, bridge_split)
     } else {
         VOXEL_Z_GRADIENT
@@ -3376,8 +3435,7 @@ mod tests {
                 continue;
             }
             let mut unit = GameEntity::test_default(1, "HTNK", "Russians", 10, 10);
-            unit.berserk_mut()
-                .set_active_for_test(row["berzerk"].as_bool().unwrap());
+            let berserk = row["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
@@ -3390,12 +3448,13 @@ mod tests {
                     CdTimer::from_raw(int(&row["tint"][0]), int(&row["tint"][1])),
                 ),
             ));
-            let record = ObjectRecord::of_test_in_with_hot(
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
+                berserk,
             )
             .with_flashing_frames_for_test(int(&row["flash"]));
             let intensity = int(&row["intensity"]);
@@ -3467,7 +3526,11 @@ mod tests {
                         0,
                         0,
                         crate::render::locomotor_visual::HighTerrainLift::Native,
-                        false,
+                        // No store behind this bare test entity; the test
+                        // reads only `.body`.
+                        0.0,
+                        ([0.0; 2], false),
+                        [0.0; 2],
                     )
                     .body
                 ) * 8,
@@ -3531,6 +3594,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Phobos tilts a body less on the four straight ramps, standing on one
+    /// or driving on to it, and nowhere else.
+    #[test]
+    fn phobos_draws_vehicles_flatter_on_straight_ramps() {
+        use crate::map::voxel_pose::compute_slope_rotation;
+        let tilt = |state: UnitRenderSlopeState| {
+            let slope = stable_slope_for_key(state);
+            let up = compute_slope_rotation(slope).transform_vector3(glam::Vec3::Z);
+            up.z.acos().to_degrees().round() as i32
+        };
+        for (slope, stock, phobos) in [
+            (0, 0, 0),
+            (1, 29, 21),
+            (4, 29, 21),
+            (5, 21, 21),
+            (13, 29, 29),
+        ] {
+            let state = UnitRenderSlopeState::Stable(slope);
+            assert_eq!(state.on_ramp_rows(false), state);
+            assert_eq!(tilt(state), stock, "slope {slope}");
+            assert_eq!(tilt(state.on_ramp_rows(true)), phobos, "slope {slope}");
+        }
+        let onto = |to_slope| UnitRenderSlopeState::Transition {
+            from_slope: 0,
+            to_slope,
+            phase_num: 1,
+            phase_den: 3,
+        };
+        assert_eq!(onto(2).on_ramp_rows(false), onto(2));
+        assert_eq!(onto(2).on_ramp_rows(true), onto(22));
+        assert!(slope_blend_for_render_state(onto(22)).is_some());
     }
 
     #[test]

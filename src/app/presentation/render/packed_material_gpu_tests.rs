@@ -537,8 +537,7 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
             assert_eq!(row["z_unchanged"], true);
             assert_eq!(row["a_unchanged"], true);
             let mut unit = GameEntity::test_default(1, "MTNK", "Computer1", 50, 48);
-            unit.berserk_mut()
-                .set_active_for_test(arm["berzerk"].as_bool().unwrap());
+            let berserk = arm["berzerk"].as_bool().unwrap();
             let mut status = crate::sim::entity_store::HotStatus::default();
             status
                 .deactivated_mut_for_test()
@@ -549,12 +548,13 @@ fn retained_stock_grizzly_berserk_material_matches_original_pixels() {
                 arm["stage"].as_u64().unwrap() as u8,
                 CdTimer::from_raw(int(&arm["tint"][0]), int(&arm["tint"][1])),
             )));
-            let record = ObjectRecord::of_test_in_with_hot(
+            let record = ObjectRecord::of_test_in_with_hot_and_berserk(
                 &unit,
                 crate::sim::movement::FacingClass::default(),
                 status,
                 None,
                 crate::rules::ruleset::RuleSet::empty_for_test(),
+                berserk,
             )
             .with_flashing_frames_for_test(int(&arm["flash"]));
             sim.session_mut_for_test()

@@ -264,7 +264,7 @@ impl Reader<'_> {
                     .map(|cargo| i64::from(cargo.capacity()) - i64::from(cargo.total_size()));
                 let garrison = || {
                     let occupants = object()
-                        .filter(|_| entity.category() == EntityCategory::Structure)
+                        .filter(|_| entity.category().is_structure())
                         .map_or(0, |o| o.max_number_occupants);
                     i64::from(occupants) - i64::from(role.occupants().count().max(0))
                 };
@@ -343,7 +343,7 @@ impl Reader<'_> {
             // The deck layer of a high bridge; a low bridge is ground.
             "OnBridge" => i64::from(status.on_bridge()),
             "UnderConstruction" => i64::from(
-                entity.category() == EntityCategory::Structure && entity.in_construction_bstate(),
+                entity.category().is_structure() && entity.in_construction_bstate(),
             ),
             "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
             "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
@@ -389,7 +389,7 @@ impl Reader<'_> {
                 }
                 i64::from(entity.door_phase() != crate::sim::door::DoorPhase::ClosedStable)
             }
-            "Animating" if entity.category() == EntityCategory::Structure => {
+            "Animating" if entity.category().is_structure() => {
                 i64::from(entity.in_active_bstate())
             }
             "Animating" => return (0, Status::Unsupported),
@@ -654,21 +654,14 @@ impl Reader<'_> {
     /// production plus the entries queued behind it. 0 for each without a
     /// factory.
     pub(super) fn factory_property(&self, house: InternedId, name: &str) -> (i64, Status) {
-        use crate::sim::production::{PRODUCTION_STEPS, ProductionCategory};
         let Some((kind, field)) = name
             .strip_prefix("Factory.")
             .and_then(|rest| rest.split_once('.'))
         else {
             return (0, Status::Unsupported);
         };
-        let category = match kind {
-            "Building" => ProductionCategory::Building,
-            "Defense" => ProductionCategory::Defense,
-            "Infantry" => ProductionCategory::Infantry,
-            "Vehicle" => ProductionCategory::Vehicle,
-            "Naval" => ProductionCategory::Ship,
-            "Aircraft" => ProductionCategory::Aircraft,
-            _ => return (0, Status::Unsupported),
+        let Some(category) = factory_category(kind) else {
+            return (0, Status::Unsupported);
         };
         if !matches!(field, "Type" | "Progress" | "Ready" | "Queued") {
             return (0, Status::Unsupported);
@@ -676,6 +669,17 @@ impl Reader<'_> {
         let Some(factory) = self.production.factories().owner_view(house, category) else {
             return (0, Status::Ok);
         };
+        self.factory_field(&factory, field)
+    }
+
+    /// `Type`, `Progress`, `Ready` or, for any other name, `Queued` of one
+    /// factory.
+    pub(super) fn factory_field(
+        &self,
+        factory: &crate::sim::production::FactoryView<'_>,
+        field: &str,
+    ) -> (i64, Status) {
+        use crate::sim::production::PRODUCTION_STEPS;
         let value = match field {
             "Type" => match factory.object {
                 None => 0,
@@ -694,6 +698,20 @@ impl Reader<'_> {
         };
         (value, Status::Ok)
     }
+}
+
+/// A `Factory.<Kind>` name's category.
+pub(super) fn factory_category(kind: &str) -> Option<crate::sim::production::ProductionCategory> {
+    use crate::sim::production::ProductionCategory;
+    Some(match kind {
+        "Building" => ProductionCategory::Building,
+        "Defense" => ProductionCategory::Defense,
+        "Infantry" => ProductionCategory::Infantry,
+        "Vehicle" => ProductionCategory::Vehicle,
+        "Naval" => ProductionCategory::Ship,
+        "Aircraft" => ProductionCategory::Aircraft,
+        _ => return None,
+    })
 }
 
 /// `Category` values (appendix 8.3, enum 10) of a TechnoType.

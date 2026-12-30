@@ -746,7 +746,7 @@ impl Handoff {
     ) -> io::Result<Handoff> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
-            .name("decoder-handoff-in".into())
+            .name("handoff".into())
             .spawn(move || {
                 let _ = tx.send(Handoff::read_from(&mut input));
             })?;
@@ -819,7 +819,7 @@ pub fn finish_pass_to_child(
         .handoff()
         .ok_or_else(|| invalid("missing decoder handoff"))?;
     let (done, completion) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("decoder-handoff".into()).spawn(move || {
+    std::thread::Builder::new().name("handoff".into()).spawn(move || {
         let result = handoff.write_to(&mut stdin);
         drop(stdin);
         if let Err(error) = &result {

@@ -561,7 +561,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 overlay_atlas.and_then(|atlas| atlas.zshape_bind_group().cloned()),
                 atlases
                     .bridge_atlas()
-                    .map(|atlas| atlas.texture.bind_group.clone()),
+                    .map(|atlas| atlas.texture.for_shadow().bind_group.clone()),
             ],
             twin_art: [
                 atlases
@@ -779,7 +779,7 @@ pub(super) fn dispatch_draw_passes<S>(
                 .match_presentation
                 .atlases()
                 .bridge_atlas()
-                .map(|atlas| &atlas.texture),
+                .map(|atlas| atlas.texture.for_shadow()),
         );
     }
 
@@ -1097,6 +1097,21 @@ pub(super) fn dispatch_draw_passes<S>(
         );
     }
 
+    if let Some((buffer, count)) = pool.get("ice_charge_clocks")
+        && count > 0
+        && let Some(strip) = match_state
+            .match_presentation
+            .atlases()
+            .selection_overlay()
+            .and_then(|overlay| overlay.bomb_clock())
+    {
+        renderer.batch_renderer.draw_with_buffer_passthrough(
+            &mut pass,
+            strip.texture(),
+            buffer,
+            count,
+        );
+    }
     // BeaconManager Draw 430AC0 (6D46B6) precedes BandBox. Its flags 600
     // bypass A and Z; each House row has its own Convert strip.
     if let Some(art) = match_state.match_presentation.atlases().beacon_art() {
@@ -2294,7 +2309,7 @@ pub(crate) fn draw_pooled_cell_bodies<'a>(
                 )
             }),
             CellBodyAtlas::Bridge => {
-                bridge_atlas.map(|atlas| (&atlas.texture, batch.default_zshape_bind_group()))
+                bridge_atlas.map(|atlas| (atlas.texture.for_draw(), batch.default_zshape_bind_group()))
             }
         };
         let Some((texture, zshape)) = texture else {

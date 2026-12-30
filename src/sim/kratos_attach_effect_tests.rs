@@ -5202,39 +5202,30 @@ fn stand_same_tilter_copies_master_tilt_and_rotates_by_facing() {
         if let Some(barrel) = entity.barrel_facing.as_mut() {
             barrel.snap(east, frame);
         }
-        entity
-            .rocking_mut()
-            .set_angles_native_for_test([0.25, -0.5]);
     }
+    let mut master_rocking = crate::sim::rocking::RockingState::default();
+    master_rocking.set_angles_native_for_test([0.25, -0.5]);
+    sim.entities_mut_for_test()
+        .set_rocking_for_test(master, Some(master_rocking));
     if let Some((entity, body)) = sim.substrate.entities.get_mut_with_body_facing(stand) {
         body.snap(east, frame);
         if let Some(barrel) = entity.barrel_facing.as_mut() {
             barrel.snap(east, frame);
         }
-        let rocking = entity.rocking_mut();
-        rocking.set_angles_native_for_test([9.0, 9.0]);
-        rocking.set_vel_sideways_native(crate::util::native_x87::NativeF32Bits::from_bits(
-            1.0f32.to_bits(),
-        ));
-        rocking.set_vel_forwards_native(crate::util::native_x87::NativeF32Bits::from_bits(
-            2.0f32.to_bits(),
-        ));
     }
+    let mut stand_rocking = crate::sim::rocking::RockingState::default();
+    stand_rocking.set_angles_native_for_test([9.0, 9.0]);
+    stand_rocking.set_vel_sideways_native(crate::util::native_x87::NativeF32Bits::from_bits(
+        1.0f32.to_bits(),
+    ));
+    stand_rocking.set_vel_forwards_native(crate::util::native_x87::NativeF32Bits::from_bits(
+        2.0f32.to_bits(),
+    ));
+    sim.entities_mut_for_test()
+        .set_rocking_for_test(stand, Some(stand_rocking));
     sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
-    let master_bits = sim
-        .entities()
-        .get(master)
-        .unwrap()
-        .rocking()
-        .unwrap()
-        .native_bits();
-    let stand_bits = sim
-        .entities()
-        .get(stand)
-        .unwrap()
-        .rocking()
-        .unwrap()
-        .native_bits();
+    let master_bits = sim.entities().rocking(master).unwrap().native_bits();
+    let stand_bits = sim.entities().rocking(stand).unwrap().native_bits();
     assert_eq!(
         &stand_bits[0..2],
         &master_bits[0..2],
@@ -5250,13 +5241,7 @@ fn stand_same_tilter_copies_master_tilt_and_rotates_by_facing() {
         body.snap(east.wrapping_add(0x4000), frame);
     }
     sim.update_kratos_attach_effects(master, &rules, &mut FrameEffects::empty());
-    let [sideways, forwards] = sim
-        .entities()
-        .get(stand)
-        .unwrap()
-        .rocking()
-        .unwrap()
-        .angles_native();
+    let [sideways, forwards] = sim.entities().rocking(stand).unwrap().angles_native();
     assert!(
         (forwards - 0.25).abs() < 0.01 && (sideways - 0.5).abs() < 0.01,
         "a quarter-turn facing difference rotates the tilt: sideways={sideways} forwards={forwards}"

@@ -161,7 +161,7 @@ impl Simulation {
                 // foundation marks and survivors. True Cargo is independent:
                 // DestructionEffects441F27 kills it after SpawnSurvivors.
                 // Native execution: tools/spatial_oracle/building_garrison_fatal.json.
-                if category != EntityCategory::Structure {
+                if !category.is_structure() {
                     return;
                 }
                 // 442625 gates SellBuilding(0,0) at 44263B on CanBeOccupied.
@@ -192,7 +192,7 @@ impl Simulation {
                 }
                 // `BuildingClass::AfterDestruction @ 0x00441F60` follows the
                 // dying building's UnInit and reads its type and Location.
-                let destroyed_building = (category == EntityCategory::Structure)
+                let destroyed_building = (category.is_structure())
                     .then(|| self.substrate.entities.get(stable_id))
                     .flatten()
                     .map(|building| {
@@ -879,17 +879,16 @@ impl Simulation {
                 }
 
                 // Native loads current->NextObject only after its callback.
-                // If UnInit removed the current object, its represented
-                // list link is gone and this walk terminates.
-                current = wave_cell_objects(
-                    &self.substrate.occupancy,
-                    &self.terrain_objects,
-                    (rx, ry),
+                // If UnInit unlinked the current object, its represented
+                // list link is gone and this walk terminates; a casualty its
+                // predecessor links past keeps it.
+                current = self.substrate.occupancy.next_member(
+                    rx,
+                    ry,
                     layer,
-                )
-                .into_iter()
-                .skip_while(|&item| item != object)
-                .nth(1);
+                    self.terrain_objects.members_at((rx, ry)),
+                    object,
+                );
             }
 
             // ChainReaction's Wave-tail callee (75F44A..75F45F) is a bare

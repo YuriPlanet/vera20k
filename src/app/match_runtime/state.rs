@@ -89,6 +89,8 @@ pub(crate) struct MatchState {
     /// Floating offline Cheat Panel UI state (`app::cheat_panel`). Never
     /// serialized or admitted in online play.
     pub(crate) cheat_panel: crate::app::cheat_panel::CheatPanelState,
+    /// Loopback JSON-RPC server toggled from the Cheat Panel, stopped with the match.
+    pub(crate) cheat_rpc: crate::app::cheat_rpc::CheatRpcOwner,
 }
 
 /// Closed owner for the active map's `[Basic]` and `[Ranking]` sections, source,
@@ -371,6 +373,7 @@ impl MatchState {
         &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
+        &mut crate::app::cheat_rpc::CheatRpcOwner,
     ) {
         let (house_colors, sidebar_gadgets) =
             self.match_presentation.house_colors_and_gadgets_mut();
@@ -382,6 +385,7 @@ impl MatchState {
             sidebar_gadgets,
             self.control.sandbox_full_visibility_mut(),
             &mut self.cheat_panel,
+            &mut self.cheat_rpc,
         )
     }
 
@@ -441,6 +445,14 @@ impl MatchState {
         self.control.debug_pause() || self.paused_excluding_debug_pause()
     }
 
+    /// Whether anything but an open menu pauses the match. An online match
+    /// runs on behind a menu.
+    pub(crate) fn paused_besides_menus(&self) -> bool {
+        self.control.debug_pause()
+            || self.local_pause_with_menu(false)
+            || self.multiplayer_paused()
+    }
+
     pub(crate) fn local_paused(&self) -> bool {
         self.control.debug_pause() || self.local_paused_excluding_debug_pause()
     }
@@ -451,10 +463,7 @@ impl MatchState {
     /// Sidebar clocks and every other reader still see the menu's pause.
     pub(crate) fn frame_pause_inputs(&self) -> (bool, bool) {
         if !self.session_mode().is_network() && self.dropship_phase_under_screen() {
-            let paused = self.control.debug_pause()
-                || self.local_pause_with_menu(false)
-                || self.multiplayer_paused();
-            (paused, false)
+            (self.paused_besides_menus(), false)
         } else {
             (self.paused(), self.menus.is_open())
         }

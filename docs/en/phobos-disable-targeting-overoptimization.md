@@ -32,6 +32,12 @@ targeting calls find no target at all — while it does change play. Only the
 native `Greatest_Threat` ring walk has a band to remove: the flat walks
 (Hunt, the quarry masks, Phobos' own attack script actions) never take it.
 
+A related fix needs only Phobos on, not this key. The original looks for
+airborne objects in a 20 x 20 grid of map sectors and, at longer ranges, skips
+some sectors near the corners of the search area. Phobos (hook `0x412B40`)
+reads every sector the area touches, so target scans and area damage no longer
+miss aircraft there.
+
 ## Native sites
 
 - `TechnoClass::Greatest_Threat @ 0x006F8DF0`, after each ring:

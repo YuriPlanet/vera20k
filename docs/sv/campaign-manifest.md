@@ -113,7 +113,7 @@ Internetrum kräver en WOL-lobby som annonserar `campaign_rooms` och vidarebefor
 
 En roll kan få taktisk behörighet över andra fraktioner. En författare kan lägga en skrivskyddad briefing och rollöversikt på knappen **Diplomati** i spelet. Kolumnen **Roll** är för spelare. Skådare på anslutningsnivå har ingen roll och räknas inte mot uppdragets kapacitet. Om värden har placerat åskådare i de vanliga lobbyraderna rensar du dessa rader före kampanjstart. Använd lobbyns åtgärd **Bevaka** där den finns.
 
-Ett mellanspel i spelet kan hålla matchen tills spelarna når samma punkt. På resultatskärmen startar **Försök igen** uppdraget från dess inträdespost. **Annan väg** cyklar genom de tillgängliga målen. **Fortsätt** röstar på det visade målet och överför det utgående uppdragets valda tillstånd. Varje spelare i resultatomröstningen måste välja samma åtgärd. Skådare får lämna under omröstningen.
+Ett mellanspel i spelet kan hålla matchen tills spelarna når samma punkt. Online fortsätter de andra efter ungefär en halv minut utan en spelare som tappat anslutningen, och den spelaren kommer ikapp när hen är tillbaka. På resultatskärmen startar **Försök igen** uppdraget från dess inträdespost. **Annan väg** cyklar genom de tillgängliga målen. **Fortsätt** röstar på det visade målet och överför det utgående uppdragets valda tillstånd. Varje spelare i resultatomröstningen måste välja samma åtgärd. Online väntar omröstningen inte på en spelare som tappat anslutningen. Skådare får lämna under omröstningen.
 
 ## Spela upp ett spelat uppdrag
 

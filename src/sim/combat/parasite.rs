@@ -80,7 +80,9 @@ use crate::sim::components::{AnimClassSpawnDescriptor, DriveCoord};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::ModuleEvent;
 use crate::sim::ext_modules::module_target_before;
-use crate::sim::find_nearby_cell::techno_nearby_location;
+use crate::sim::find_nearby_cell::{
+    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell, techno_nearby_location,
+};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternedId, StringInterner};
@@ -144,7 +146,7 @@ pub(crate) fn type_allocates_parasite(
     category: EntityCategory,
     veterancy: u16,
 ) -> bool {
-    category != EntityCategory::Structure
+    !category.is_structure()
         && weapon_zero(rules, object, veterancy)
             .and_then(|weapon| rules.weapon_warhead(weapon))
             .is_some_and(|warhead| warhead.parasite)
@@ -374,41 +376,62 @@ impl Simulation {
         // which snaps the body to the direction (`0x006F6DAA`).
         let bracket = matches!(cause, ParasiteRelease::VictimExpired(_))
             .then(|| self.object_placement_scope.open());
-        let placed = place
-            .coords
-            .and_then(|coords| {
-                parasite_unlimbo_request(
-                    self.playfield_bounds(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
-                    &self.substrate.slave_managers,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.object_placement_scope,
-                    &mut self.scenario_rng,
-                    &self.fog,
-                    &self.house_alliances,
-                    &*self.team_script_vm,
-                    &self.houses,
-                    &self.map,
-                    &self.ares_firestorm,
-                    owner,
-                    coords,
-                    rules,
-                )
-            })
-            .is_some_and(|request| {
-                let context = UninitContext::new(rules)
-                    .with_effects(effects)
-                    .with_unlimbo_facing(Some(place.facing));
-                matches!(
-                    self.try_reveal_entity_with_context(owner, request, context),
-                    RevealOutcome::Revealed { .. }
-                )
-            });
+        let mut coords = place.coords;
+        // Phobos ParasiteClass_TryInfect_MissBehaviorFix (hook 0x62AA32): a
+        // refused jumper gets one more Unlimbo, at the nearest cell that takes
+        // its type.
+        let mut retry = cause == ParasiteRelease::Refused && rules.phobos();
+        let placed = loop {
+            let placed = coords
+                .and_then(|coords| {
+                    parasite_unlimbo_request(
+                        self.playfield_bounds(),
+                        &self.substrate.occupancy,
+                        &self.substrate.raw_cell_occupation,
+                        &mut self.substrate.entities,
+                        &self.substrate.slave_managers,
+                        &self.interner,
+                        &self.terrain_objects,
+                        &self.session,
+                        &self.debug_tools,
+                        &self.object_placement_scope,
+                        &mut self.scenario_rng,
+                        &self.fog,
+                        &self.house_alliances,
+                        &*self.team_script_vm,
+                        &self.houses,
+                        &self.map,
+                        &self.ares_firestorm,
+                        owner,
+                        coords,
+                        rules,
+                    )
+                })
+                .is_some_and(|request| {
+                    let context = UninitContext::new(rules)
+                        .with_effects(effects)
+                        .with_unlimbo_facing(Some(place.facing));
+                    matches!(
+                        self.try_reveal_entity_with_context(owner, request, context),
+                        RevealOutcome::Revealed { .. }
+                    )
+                });
+            if placed || !retry {
+                break placed;
+            }
+            retry = false;
+            coords = plan_missed_jump_retry(
+                self.playfield_bounds(),
+                self.playfield_size_height(),
+                &mut self.substrate,
+                &self.interner,
+                &self.terrain_objects,
+                &self.map,
+                frame,
+                owner,
+                rules,
+            );
+        };
         if let Some(bracket) = bracket {
             self.object_placement_scope.close(bracket);
         }
@@ -539,6 +562,65 @@ fn plan_refusal(entities: &EntityStore, map: &WorldMap, owner: u64) -> Option<Re
         facing: 0,
         air_eject: false,
         exit: None,
+    })
+}
+
+/// Phobos' second place for an owner whose launch cell refuses it (hook
+/// `0x62AA32`): `Find_Nearby_Passable_Cell` from that cell for the owner's
+/// own speed type and movement zone, in any zone. The search skips occupied
+/// cells, so its answer is normally free. Phobos hands Unlimbo a height of 0,
+/// which it raises to the cell's ground. On raised ground that height keeps a
+/// soldier from taking one of the cell's spots: he stands at its centre.
+///
+/// Of a cell with a deck the search tests the deck, of any other the ground,
+/// whichever the owner jumped from. OnBridge follows the cell, which Phobos
+/// leaves alone: kept off the deck it drops the owner at the next cell without
+/// one (`0x004D8D44..0x004D8D53`). It is stored before the Unlimbo, whose Mark
+/// picks the cell's list by it.
+fn plan_missed_jump_retry(
+    playfield_bounds: Option<PlayfieldBounds>,
+    playfield_size_height: Option<i32>,
+    substrate: &mut ObjectSubstrate,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    map: &WorldMap,
+    frame: u32,
+    owner: u64,
+    rules: &RuleSet,
+) -> Option<DriveCoord> {
+    let entity = substrate.entities.get(owner)?;
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    let (x, y) = entity.navigation.neighbor_state().cell();
+    let (x, y) = nearby_passable_cell(
+        playfield_bounds,
+        playfield_size_height,
+        &substrate.occupancy,
+        &substrate.raw_cell_occupation,
+        &substrate.entities,
+        terrain_objects,
+        map.zone_grid.as_ref(),
+        map.path_grid.as_deref(),
+        map.resolved_terrain.as_ref(),
+        map.overlay_grid.as_ref(),
+        frame,
+        (i32::from(x), i32::from(y)),
+        NearbyArgs::plain(
+            PassabilityArgs {
+                speed_type: object.speed_type,
+                required_zone_id: None,
+                movement_zone: object.movement_zone,
+                bridge_aware_zone: false,
+            },
+            NearbyFootprint::SINGLE,
+        ),
+    )?;
+    let cell = (x as i16, y as i16);
+    let on_bridge = cell_has_bridge(map.resolved_terrain.as_ref(), cell);
+    let status = substrate.entities.status_mut(owner)?;
+    status.on_bridge_mut().store(on_bridge);
+    Some(DriveCoord {
+        z: 0,
+        ..cell_coords(map, cell)
     })
 }
 
@@ -853,7 +935,7 @@ fn parasite_release_coords(
     let owner_is_unit = substrate
         .entities
         .get(owner)
-        .is_some_and(|o| o.category() == EntityCategory::Unit);
+        .is_some_and(|o| o.category().is_unit());
     let victim_on_bridge = substrate.entities.status_at(victim_slot).on_bridge();
     let terrain = resolved_terrain.as_ref();
     let cells = terrain.map(NativeCellQuery::canonical);
@@ -1017,7 +1099,7 @@ fn parasite_can_place_at_victim(
         None => {
             let naval = owner_object.is_some_and(|o| o.naval);
             if !naval {
-                if owner_entity.is_some_and(|o| o.category() == EntityCategory::Unit)
+                if owner_entity.is_some_and(|o| o.category().is_unit())
                     && terrain_objects
                         .cell_index()
                         .contains_key(&(cell.0 as u16, cell.1 as u16))
@@ -1232,7 +1314,7 @@ pub(crate) fn prepare_limbo_launch(
     };
     let target_entity = target_id.and_then(|id| entities.get(id));
     let target_infantry =
-        target_entity.is_some_and(|target| target.category() == EntityCategory::Infantry);
+        target_entity.is_some_and(|target| target.category().is_infantry());
     // 0x006FF763..0x006FF79C: ReselectIfLimboed memo for a selected firer
     // of a human player's house (IsHumanPlayer 0x0050B6F0, 0x006FF786)
     // jumping an Infantry target.
@@ -1426,7 +1508,7 @@ impl Bite {
             .parasite_mut()
             .arm_paralysis(frame, visit.warhead.paralyzes);
         let category = victim.category();
-        let strange_building = category == EntityCategory::Structure
+        let strange_building = category.is_structure()
             && interner
                 .type_handle(victim.type_ref(), rules)
                 .is_some_and(|handle| rules.object_by_handle(handle).is_1x1_with_undeploy());
@@ -1526,10 +1608,7 @@ fn rock_bitten(
         no_dampen: false,
         has_loaded_voxel: rules.object_has_loaded_voxel(handle),
     };
-    entities
-        .get_mut(victim)
-        .unwrap()
-        .with_rocking_slot(|slot| crate::sim::rocking::apply_rocker_impulse(slot, impulse));
+    entities.apply_rocker_impulse(victim, impulse);
 }
 
 impl Simulation {
@@ -1875,10 +1954,8 @@ pub(crate) fn parasite_force_release(
 /// Victim-side reset of an ExitUnit: ParalysisTimer {Frame, 0},
 /// Foot+694 = 0, Parasite.Victim = 0 (`0x0062A862..0x0062A88F`).
 fn detach_parasite_victim(entities: &mut EntityStore, owner: u64, victim: u64, frame: u32) {
+    entities.set_angle_sideways_if_stored(victim, crate::util::fixed_math::SimFixed::ZERO);
     if let Some(entity) = entities.get_mut(victim) {
-        if let Some(rocking) = entity.rocking_if_stored_mut() {
-            rocking.set_angle_sideways(crate::util::fixed_math::SimFixed::ZERO);
-        }
         let parasite = entity.parasite_mut();
         parasite.end_paralysis(frame);
         if parasite.eater() == Some(owner) {

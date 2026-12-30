@@ -151,7 +151,8 @@ everywhere, including online matches. Skirmish rule settings apply to offline Sk
 the shared `[VERA]` rule keys (`SuperweaponLimit`, `TerrainDeformation`,
 `BuildingProductionQueue`, `FixOriginalBugs`, and `UnitRebalance`) also seed the initial defaults when
 you host a LAN or custom online room (where the host can adjust them in Room Game
-Options). Quick Match always uses standardized rules.
+Options). `DropshipLoadout` does not: Dropships start off in every new room. Quick Match
+always uses standardized rules.
 
 ## Files and share codes
 

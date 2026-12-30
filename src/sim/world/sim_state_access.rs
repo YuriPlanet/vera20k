@@ -1776,7 +1776,7 @@ impl Simulation {
     pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
         super::ice::solidify_ice(
             self.playfield_bounds,
-            &self.substrate.entities,
+            &self.substrate,
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
@@ -2022,6 +2022,7 @@ impl Simulation {
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
         self.approach_threat_memos.clear();
+        self.map.ice_charges.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

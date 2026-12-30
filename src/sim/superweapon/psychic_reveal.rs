@@ -167,11 +167,7 @@ pub(crate) fn launch(
     }
     // `0x006CD717..0x006CD737`, `0x006CD7A1..0x006CD7BF`: the cue plays at
     // the cell's GetCoords, the reveal's own centre.
-    sounds.emit(SimSoundEvent::SuperWeaponLaunched {
-        owner,
-        sw_type,
-        world: ground.into(),
-    });
+    sounds.emit(super_weapons.launched_event(owner, sw_type, ground.into()));
     true
 }
 

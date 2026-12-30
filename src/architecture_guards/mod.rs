@@ -257,7 +257,7 @@ fn raw_ini_walks_have_pinned_production_callers() {
             "registry_ids",
             &[
                 ("rules/ini_parser.rs", 1), // the definition
-                ("rules/ruleset/general.rs", 1),
+                ("rules/ruleset/general/from_ini.rs", 1),
                 // Includes parse_registry copying already resolved stored IDs.
                 ("rules/ruleset/loading.rs", 2),
                 // Finds registered SuperWeaponType sections for NPatch Action=.
@@ -535,22 +535,32 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             "clock",
             &[
                 // Saved-seed names, map cache ages, network transport and
-                // logs.
+                // logs. Crash reports, event queries, diagnostic exports
+                // and the watchdog's stall clock never feed simulation state.
                 "map/rmg/saved_seeds.rs",
                 "map/source/cache.rs",
                 "net/live_commands/sequenced.rs",
                 "net/relay_probes.rs",
                 "net/udp.rs",
                 "net/web_socket.rs",
+                "util/crash/mod.rs",
+                "util/crash/breadcrumbs.rs",
+                "util/crash/unix.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
                 "util/logging_telemetry.rs",
+"util/observability.rs",
+                // The age of a note on an online match a game went away from.
+                "util/match_exit.rs",
                 // Only the local launcher's reconnect offer uses this file's
                 // heartbeat and expiry. Neither enters simulation or checksums.
                 "util/match_rejoin.rs",
                 // The browser file system's modification times.
                 "util/file_system.rs",
                 // A mod append checks directory modification times to detect
-                // an edit while it stages the new files.
+                // an edit while it stages the new files, and a download clears
+                // what an install left a day ago.
                 "util/mod_package.rs",
                 // Opt-in frame timing that no hash reads; path budgets count
                 // search steps, not time.
@@ -562,6 +572,11 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Player save-file timestamps and conversion backup ids; never
                 // read by simulation state, hashes or multiplayer checksums.
                 "sim/snapshot/repository.rs",
+                // An off-thread guest's timings for its log line, and how long
+                // the bridge waits on its program. An answer reaches the
+                // match only as an order the game thread checks and queues.
+                "sim/ext_modules/offline_async.rs",
+                "sim/ext_modules/offline_async/external_bridge.rs",
             ],
         ),
         (
@@ -573,6 +588,13 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "util/config.rs",
                 // One-shot startup launcher sign-in ticket for the online lobby.
                 "util/launch_ticket.rs",
+                // Crash/event metadata, diagnostic export metadata and the
+                // diagnostic-mode switch; none reaches simulation state.
+                "util/crash/mod.rs",
+                "util/crash/windows.rs",
+                "util/diagnostics/events.rs",
+                "util/diagnostics/export.rs",
+                "util/diagnostics/mode.rs",
                 "util/logging.rs",
                 // Switches that only remove debug assertions.
                 "util/debug_checks.rs",
@@ -589,7 +611,8 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // The listing owner. Archives and loose files register in NTFS
                 // or byte order.
                 "util/file_system.rs",
-                "assets/asset_manager.rs",
+                "assets/asset_manager/loose.rs",
+                "assets/asset_manager/mounting.rs",
                 "util/case_insensitive_path.rs",
                 // DLL filenames merge by resource slot in any order. Conflicts
                 // cancel the slot and exceeding the read budget rejects the scan.
@@ -598,8 +621,16 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 "map/rmg/saved_seeds.rs",
                 "map/scenario_sources.rs",
                 "map/source/cache.rs",
-                // Old log archives are pruned by sorted name.
+                // Old log archives are pruned by sorted name; crash reports and
+                // diagnostic exports also sort their own directory listings.
+                "util/crash/mod.rs",
+                "util/crash/analysis.rs",
+                "util/crash/history.rs",
+                "util/diagnostics/export.rs",
                 "util/logging.rs",
+                // Notes on online matches games went away from, told to the
+                // lobby newest first.
+                "util/match_exit.rs",
                 // Mod package staging: the game-root check asks whether any
                 // entry is an asset, parts are sorted by name before they
                 // merge, and copies land at their own names.
@@ -620,6 +651,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
             &[
                 // Results keep item order whatever the thread count.
                 "sim/parallel.rs",
+                // Log lines include the emitting thread's name; panic logs
+                // detect the main thread for fatal-dialog routing only.
+                "util/logging.rs",
             ],
         ),
     ];
@@ -788,6 +822,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 // Telemetry reports mark seated observers passive so dashboard
                 // tables exclude them from combatant party rows.
                 ("sim/telemetry.rs", 1),
+                // Phobos action 506's random player is never an observer's
+                // House; each peer holds the same observer list from the room.
+                ("sim/trigger_runtime/actions.rs", 1),
                 // The third is `only_ai_play`: it asks of every House,
                 // and each peer holds the same observer list from the room.
                 ("sim/world/house_defeat.rs", 3),
@@ -1014,12 +1051,11 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 19),
+                ("sim/game_entity/attachments.rs", 10),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
-                ("sim/game_entity/voxel_recoil.rs", 1),
                 ("sim/game_entity_state.rs", 7),
                 // Ares EMP (`game_entity::emp`): every use writes Techno+504
                 // or the held sparkle after deciding to change it.
@@ -1068,6 +1104,271 @@ fn allocating_attachment_handouts_have_pinned_callers() {
          owners, or a pin is stale. Read through the non-allocating getter \
          unless the caller writes, then pin it here."
     );
+}
+
+/// Voxel recoil lives only in the `Columns` column
+/// (`sim/entity_store/voxel_recoil.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a `voxel_recoil*` accessor:
+/// readers and writers go through the store.
+#[test]
+fn voxel_recoil_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("voxel_recoil:")
+                    && !production.contains(".voxel_recoil")
+                    && !production.contains("voxel_recoil::"),
+                "{} still references Attachments.voxel_recoil",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        if file.rel.as_str() != "sim/entity_store/voxel_recoil.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn voxel_recoil",
+                "fn fire_voxel_recoil",
+                "fn record_phobos_voxel_recoil",
+                "fn update_voxel_recoil",
+                "fn initialize_voxel_recoil",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Rocking lives only in the `Columns` column
+/// (`sim/entity_store/rocking.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a rocking accessor:
+/// readers and writers go through the store. The pure
+/// `impulse`/`ion_blast` owners and the `rocking_state` state methods
+/// keep their own signatures; the store module is their only
+/// production caller.
+#[test]
+fn rocking_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("rocking:")
+                    && !production.contains(".rocking")
+                    && !production.contains("rocking::"),
+                "{} still references Attachments.rocking",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::rocking` is a delegate to the column.
+        if file.rel.as_str() != "sim/entity_store/rocking.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn rocking(",
+                "fn rocking_mut(",
+                "fn rocking_if_stored_mut(",
+                "fn set_rocking(",
+                "fn with_rocking_slot(",
+                "fn update_rocking(",
+                "fn rocking_updates(",
+                "fn rocking_angles_native(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Berserk lives only in the `Columns` column
+/// (`sim/entity_store/berserk.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a berserk accessor:
+/// readers and writers go through the store. The pure `BerserkState`
+/// state methods in `combat/state.rs` keep their own signatures; the
+/// store module is their only production caller.
+#[test]
+fn berserk_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("berserk:") && !production.contains(".berserk"),
+                "{} still references Attachments.berserk",
+                file.rel
+            );
+            assert!(
+                !production.contains("gattling:")
+                    && !production.contains(".gattling")
+                    && !production.contains("gattling::"),
+                "{} still references Attachments.gattling",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::berserk` is a delegate to the column.
+        // `combat/state.rs` owns the pure `BerserkState` transitions.
+        // `gattling_state.rs` state methods and `combat/gattling.rs`
+        // pure owners keep their own signatures.
+        if file.rel.as_str() != "sim/entity_store/berserk.rs"
+            && file.rel.as_str() != "sim/entity_store/gattling.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/combat/state.rs"
+            && file.rel.as_str() != "sim/combat/gattling_state.rs"
+            && file.rel.as_str() != "sim/combat/gattling.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn berserk(",
+                "fn berserk_mut(",
+                "fn berserk_if_stored_mut(",
+                "fn count_down_berserk(",
+                "fn gattling(",
+                "fn gattling_at(",
+                "fn gattling_is_stored(",
+                "fn gattling_mut(",
+                "fn gattling_stored_mut(",
+                "fn gattling_sparse_at(",
+                "fn gattling_if_stored_mut(",
+                "fn set_gattling(",
+                "fn clear_gattling_stage",
+                "fn resume_gattling_report_loop(",
+                "fn idle_decay_gattling(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Low-bridge tube state lives only in the `Columns` column
+/// (`sim/entity_store/low_bridge_tube.rs`). `Attachments` no longer
+/// carries it, and no other production file defines a tube accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::low_bridge_tube_state` is a delegate to the column. The
+/// pure `movement/state.rs` state methods and the `tube_movement`
+/// owner keep their own signatures; the store module is their only
+/// production caller. The legacy `active_tube` funnel
+/// (`tube_movement_entity.rs`) has been deleted with its consumers.
+#[test]
+fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("low_bridge_tube_state:")
+                    && !production.contains(".low_bridge_tube_state"),
+                "{} still references Attachments.low_bridge_tube_state",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::low_bridge_tube_state` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/low_bridge_tube.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "sim/movement/state.rs"
+            && file.rel.as_str() != "sim/movement/tube_movement.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+        {
+            for accessor in [
+                "fn low_bridge_tube_state(",
+                "fn set_low_bridge_tube_state(",
+                "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Kratos aircraft attitude lives only in the `Columns` column
+/// (`sim/entity_store/kratos_aircraft_attitude.rs`). `Attachments`
+/// no longer carries it, and no other production file defines a
+/// kratos-attitude accessor: readers and writers go through the
+/// store. `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a
+/// delegate to the column. The `KratosAircraftAttitude` state
+/// methods and the `kratos_attitude` owner keep their own signatures;
+/// the store module is their only production caller for the column.
+#[test]
+fn kratos_aircraft_attitude_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                // The value-less `_kratos_aircraft_attitude` ghost tag
+                // (leading underscore) is pinned and stays; only the
+                // bare `Attachments` field is forbidden.
+                !production.contains("\n    kratos_aircraft_attitude:")
+                    && !production.contains(".kratos_aircraft_attitude"),
+                "{} still references Attachments.kratos_aircraft_attitude",
+                file.rel
+            );
+        }
+        // This guard's own test name contains the scanned substrings.
+        // `walks.rs` `LiveSlot::kratos_aircraft_attitude` is a delegate.
+        if file.rel.as_str() != "sim/entity_store/kratos_aircraft_attitude.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            // `ObjectType::kratos_aircraft_attitude` is the INI data
+            // accessor (`KratosAircraftAttitudeData`), not the column.
+            && file.rel.as_str() != "rules/object_type/queries.rs"
+        {
+            for accessor in [
+                "fn kratos_aircraft_attitude(",
+                "fn set_kratos_aircraft_attitude(",
+                "fn clear_kratos_aircraft_attitude(",
+                "fn kratos_aircraft_pitch(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
 }
 
 /// Occurrences of `ident` as a whole identifier.
@@ -1724,6 +2025,7 @@ fn app_state_contains_only_named_owners() {
         "loading",
         "random",
         "startup",
+        "startup_popup",
         "exit",
         "device_loss",
         "maps",
@@ -1739,7 +2041,7 @@ fn app_state_contains_only_named_owners() {
          new per-match fact belongs in MatchState (or one of its owners); a new \
          process fact belongs in the platform/config/renderer/diagnostics/frontend/\
          process-assets/strings/shell-rules/audio/persistence/settings/external-launch/\
-         loading/random/startup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
+         loading/random/startup/startup-popup/exit/device-loss/maps/movie-player/movies/dialogs/shell-layout/\
          shell-art owner it is scoped to."
     );
 }
@@ -1806,7 +2108,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed reduces this count.
 /// Review growth separately from the per-function ownership checks.
-const KNOT_COUNT: usize = 475;
+const KNOT_COUNT: usize = 487;
 /// Reference count for the less frequent operations in COLD_WORLD_ORCHESTRATORS.
 const COLD_KNOT_COUNT: usize = 141;
 
@@ -3656,6 +3958,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             COMMANDER_MEMORY,
         ),
         ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
+        ("map/resolved_terrain/terrain_cells.rs", "all_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
         (
@@ -3712,11 +4015,25 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("sim/anim_class/store.rs", "get_mut", ANIM_OBJECT),
         (
-            "sim/game_entity/attachments.rs",
+            "sim/entity_store/damage_fires.rs",
             "damage_fires_mut",
-            "DamageFires' fields are private to the `sim::anim_class` module, whose parts are \
-             separate files: `pub(super)` reaches only that module, so the handout opens \
-             nothing outside it",
+            "the entity store owns the damage-fire column; the hand-out wakes and touches \
+             through prepare_actor_edit, and DamageFires' fields are private to the \
+             `sim::anim_class` module",
+        ),
+        (
+            "sim/entity_store/damage_fires.rs",
+            "damage_fires_stored_mut",
+            "same column hand-out, lent only when already stored so a clear allocates \
+             nothing; wake and touch go through prepare_actor_edit",
+        ),
+        (
+            "sim/entity_store/kratos_aircraft_attitude.rs",
+            "get_mut_with_kratos_aircraft_attitude",
+            "the entity store owns the Kratos attitude column; the type-change reset \
+             takes one prepare_actor_edit hand-out and clears the column inside the \
+             same borrow as the type write and refresh_after_type_store, so a \
+             separate clear would double-wake",
         ),
         ("sim/command.rs", "payload_mut", PAYLOAD),
         ("sim/cell_map.rs", "get_mut", CELL_MAP),
@@ -3757,6 +4074,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         ("util/synced.rs", "deref_mut", SHARED),
         ("util/synced.rs", "get_mut", SHARED),
+        (
+            "util/synced.rs",
+            "writable",
+            "only the block owner holds the vector. A terrain block detaches before a write",
+        ),
         ("util/synced.rs", "iter_mut", SHARED),
         ("util/synced.rs", "index_mut", SHARED),
         (
@@ -3877,6 +4199,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_unit_rebalance",
             "VERA's own switch with no native member: the skirmish and multiplayer Game Options' \
              Unit Rebalance box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_dropship_loadout",
+            "VERA's own switch with no native member: the skirmish and multiplayer Game Options' \
+             Dropships box, which the app passes in for the rules the next scenario reads",
         ),
         (
             "rules/personal_rules.rs",
@@ -4248,6 +4576,42 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         })
         .collect();
     assert!(stale.is_empty(), "stale pinned entr(ies): {stale:?}");
+}
+
+#[test]
+fn damage_fires_live_only_in_the_entity_store_column() {
+    let files = source_files(src_root());
+    let production = |rel: &str| -> &str {
+        files
+            .iter()
+            .find(|file| file.rel == rel)
+            .and_then(|file| file.production.as_deref())
+            .unwrap_or_else(|| panic!("{rel} has no production source"))
+    };
+    assert!(
+        !production("sim/game_entity_state.rs").contains("damage_fires"),
+        "Attachments must not carry a damage_fires field; the store owns the column"
+    );
+    assert!(
+        !production("sim/game_entity/attachments.rs").contains("damage_fires"),
+        "GameEntity must not expose damage_fires accessors; use EntityStore::damage_fires*"
+    );
+    let stray: Vec<_> = files
+        .iter()
+        .filter(|file| file.rel != "sim/entity_store/damage_fires.rs")
+        // This guard's own test name contains the scanned substring.
+        .filter(|file| file.rel != "architecture_guards/mod.rs")
+        .filter(|file| {
+            file.production
+                .as_deref()
+                .is_some_and(|code| code.contains("fn damage_fires"))
+        })
+        .map(|file| file.rel.clone())
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "damage_fires accessors live only in sim/entity_store/damage_fires.rs: {stray:?}"
+    );
 }
 
 #[test]

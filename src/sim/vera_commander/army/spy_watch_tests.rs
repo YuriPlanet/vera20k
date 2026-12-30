@@ -703,6 +703,39 @@ fn a_mind_controller_holding_all_it_may_is_no_watcher() {
     assert!(view.army().any(|unit| unit.id == full));
 }
 
+#[test]
+fn an_emerging_detector_covers_one_vacancy_without_receiving_orders() {
+    let rules = rules("Americans");
+    let (mut sim, owner) = arena(&rules);
+    let (_, before) = watch(&sim, &rules, owner, 1);
+    let barracks = before
+        .own
+        .iter()
+        .find(|u| sim.interner().resolve(u.type_id) == "NAHAND")
+        .unwrap()
+        .id;
+    let dog = sim
+        .spawn_object("DOG", "Russians", 10, 11, 0, &rules)
+        .unwrap();
+    sim.entity_mut_for_test(dog)
+        .unwrap()
+        .set_tether_for_test(Some(barracks));
+    let (one, _) = watch(&sim, &rules, owner, 1);
+    assert!(one.watchers.is_empty());
+    assert!(!one.short());
+    // Extra entrances are only staffed above SpyWatchCredits.
+    sim.houses_mut_for_test()
+        .get_mut(&owner)
+        .unwrap()
+        .economy_mut()
+        .add_credits(2000);
+    assert!(watch(&sim, &rules, owner, 2).0.short());
+    sim.entity_mut_for_test(dog)
+        .unwrap()
+        .set_tether_for_test(None);
+    assert_eq!(watch(&sim, &rules, owner, 1).0.watchers, vec![dog]);
+}
+
 /// While the watch is short of watchers the barracks' plan puts the
 /// cheapest detector first, among the choices the house needs; once the
 /// watch is full it does not.

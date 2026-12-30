@@ -24,6 +24,13 @@ Speed=6
 0=FLAK
 1=POWR
 2=REF
+3=RIG
+[RIG]
+Capturable=yes
+NeedsEngineer=yes
+ProduceCashAmount=20
+Strength=200
+Cost=3000
 [REF]
 Refinery=yes
 Strength=1000
@@ -231,6 +238,9 @@ impl Arena {
             Some(&dangers),
             &mut Vec::new(),
         );
+        if tuning.next_gen {
+            bridges::protect_recapture(&self.sim,&self.rules,&self.view,&self.profiles,state,&mut orders);
+        }
         orders
             .into_groups()
             .into_iter()
@@ -401,6 +411,22 @@ fn a_strike_leaves_a_target_whose_flak_costs_more_than_it_breaks() {
     arena.sees(51, "TANK", (20, 60));
     arena.strike(&air_routes(), &mut state);
     assert_eq!(state.strike_target, Some(51));
+}
+
+/// With flak on the straight line, a next-gen strike goes around it.
+#[test]
+fn next_gen_routes_to_a_tank_around_another_opponents_flak() {
+    let mut a = arena(&[(1, (10, 10)), (2, (11, 10))]);
+    a.sees(50, "TANK", (70, 70));
+    let other = a.sim.intern("Other");
+    for (id, cell) in [(60, (30, 30)), (61, (40, 40)), (62, (50, 50))] {
+        a.flak(id, cell);
+        a.memory.objects.get_mut(&id).unwrap().owner = other;
+    }
+    let mut state = ArmyState::default();
+    let sent = a.strike(&BrainTuning { next_gen: true, ..air_routes() }, &mut state);
+    assert_eq!(state.strike_target, Some(50));
+    assert_eq!(moves(&sent).unwrap().len(), 2);
 }
 
 /// A unit moves: the jets are sent at it straight away, as the engine
@@ -866,5 +892,183 @@ fn a_partial_strike_prefers_damage_that_sticks_for_the_second_trip() {
         a.next_think(|_| {});
         a.strike(&tuning, &mut state);
         assert_eq!(state.strike_target, Some(11));
+    }
+}
+
+#[test]
+fn spy_cover_waits_for_one_live_guard_and_enters_only_after_clearance() {
+    use super::super::tests::{engineer_at, huts_view};
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    let mut ini = clear_ground_ini(RULES);
+    ini.merge(&IniFile::from_str("[Countries]\n0=Americans\n1=Russians\n\
+        [InfantryTypes]\n1=SCOUT\n2=PATROL\n\
+        [SCOUT]\nStrength=90\nSpeed=5\nAgent=yes\nInfiltrate=yes\nCanDisguise=yes\n\
+        [PATROL]\nGuardRange=5\nStrength=100\nSpeed=6\nCost=100\nDetectDisguise=yes\nPrimary=Maverick\n\
+        [BuildingTypes]\n3=FACTORY\n[FACTORY]\nCost=2000\nStrength=900\nSpyable=yes\nFactory=UnitType\n"));
+    let rules = RuleSet::from_ini(&ini).unwrap();
+    let mut sim = rival_arena_with_size(&rules, 3, 64);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let p = Profiles::new(sim.interner(), &rules);
+    let id = |name| sim.interner().get(name).unwrap();
+    let spy = Own {
+        kind: Kind::Infantry,
+        type_id: id("SCOUT"),
+        disguised_as_enemy: true,
+        ..engineer_at(2, (22, 30))
+    };
+    let jet = Own {
+        type_id: id("JET"),
+        cell: (12, 30),
+        ..arena(&[(1, (12, 30))]).view.own[0].clone()
+    };
+    let mut v = huts_view(300, vec![jet, spy], vec![]);
+    v.owner = id("Americans");
+    v.map_size = (64, 64);
+    v.enemies = vec![id("Russians")];
+    let factory = Seen {
+        id: 50,
+        cell: (36, 30),
+        owner: id("Russians"),
+        kind: Kind::Building,
+        type_id: id("FACTORY"),
+        hp: 900,
+        cargo: vec![],
+        invulnerable: false,
+        on_bridge: false,
+    };
+    let sentry = Seen {
+        id: 51,
+        cell: (34, 30),
+        kind: Kind::Infantry,
+        type_id: id("PATROL"),
+        hp: 100,
+        ..factory.clone()
+    };
+    v.seen = vec![
+        factory.clone(),
+        sentry.clone(),
+        Seen {
+            id: 52,
+            cell: (17, 20),
+            kind: Kind::Vehicle,
+            type_id: id("TANK"),
+            hp: 200,
+            ..factory.clone()
+        },
+    ];
+    let t = BrainTuning {
+        next_gen: true,
+        multi_tactics: true,
+        routes: true,
+        air_routes: true,
+        ..Default::default()
+    };
+    let run = |view: &View, mut s: ArmyState| {
+        let mut o = Orders::new(view.owner, 300, 300);
+        let mem = Memory::default();
+        tactics::manage_spies(
+            &sim,
+            &rules,
+            view,
+            &mem,
+            &p,
+            &t,
+            &mut s,
+            &mut o,
+            &[(50, factory.cell, factory.type_id)],
+            &mut vec![],
+        );
+        let request = o.spy_cover.get(&51) == Some(&1);
+        let danger = Dangers::new(view, &mem, &p, &[]);
+        strike_air(
+            &sim,
+            &rules,
+            view,
+            &mem,
+            &p,
+            &t,
+            &mut s,
+            &mut o,
+            &[&view.own[0]],
+            &[],
+            Some(&danger),
+            &mut vec![],
+        );
+        let result = (
+            request,
+            s.orders.get(&1).map(|x| x.target),
+            o.groups()
+                .iter()
+                .flatten()
+                .find_map(|cmd| match cmd.payload {
+                    Command::CaptureBuilding {
+                        engineer_id: 2,
+                        target_building_id,
+                    } => Some(target_building_id),
+                    _ => None,
+                }),
+        );
+        (result,s)
+    };
+    let decide=|v:&View|run(v,ArmyState::default()).0;
+    assert_eq!(decide(&v), (true, Some(51), None));
+    v.own[1].cell = (13, 30);
+    let (first,s)=run(&v,ArmyState::default());
+    assert_eq!(first,(false,None,None));
+    let post=s.orders[&2].target;
+    v.own[0].ammo_full=false;
+    v.frame+=30;
+    let (_,s)=run(&v,s);
+    assert_eq!(s.orders[&2].target,post);
+    v.own[0].ammo_full=true;
+    v.own[1].cell = (22, 30);
+    v.own[0].ammo_full = false;
+    assert!(!decide(&v).0);
+    v.own[0].ammo_full = true;
+    v.seen.push(Seen {
+        id: 54,
+        cell: (34, 32),
+        kind: Kind::Defense,
+        type_id: id("FLAK"),
+        ..factory.clone()
+    });
+    assert!(!decide(&v).0);
+    v.seen.pop();
+    v.seen[1].hp = 1000;
+    assert!(!decide(&v).0);
+    v.seen[1].hp = 100;
+    v.seen.push(Seen { id: 53, ..sentry });
+    assert!(!decide(&v).0);
+    v.seen.pop();
+    v.seen.remove(1);
+    assert_eq!(decide(&v).2, Some(50));
+}
+
+#[test]
+fn a_reserved_site_recalls_the_flight_without_a_second_stop() {
+    for air_routes in [false, true] {
+        let mut a=arena(&[(1,(40,40))]);
+        a.sees(50,"RIG",(50,50));
+        let tuning=BrainTuning {next_gen:true,air_lessons:true,air_routes,..Default::default()};
+        let mut state=ArmyState::default();
+        let trip=crate::sim::commander_state::TechRide {carrier:12,engineer:13,target:50,since:300,loaded:true,returning:false};
+        state.tech_ride=Some(trip);
+        assert!(a.strike(&tuning,&mut state).is_empty());
+        state.tech_ride=None;
+        a.strike(&tuning,&mut state);
+        assert_eq!(state.orders[&1].target,50);
+        a.next_think(|jet| {
+            jet.cell=(45,45);
+            jet.airborne=true;
+            jet.mission=Some(MissionType::Attack);
+        });
+        state.tech_ride=Some(trip);
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.is_empty() && moves(&recall).is_some(),"{recall:?}");
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
+        a.next_think(|jet| jet.mission=Some(MissionType::Move));
+        let recall=a.strike(&tuning,&mut state);
+        assert!(!recall.iter().any(|command|matches!(command,Command::Stop{..})));
     }
 }

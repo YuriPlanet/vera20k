@@ -1,13 +1,14 @@
 //! Ground, lifted and aircraft shadows emitted in body draw order.
 use super::super::{foot_depth, model_units};
 use super::{
-    DrawState, EntityCategory, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
+    DrawState, EntityDrawBand, LocomotorKind, ObjectPieceInstance, ObjectRecord,
     ObjectTexture, SpriteInstance, UnitRenderSlopeState, UnitScene, UnitSpriteEntry, UnitSpriteKey,
     UnitTextureSource, VehicleGeometry, VoxelDrawer, VxlLayer, VxlPoseFrameCache,
     atlas_get_with_frame_fallback, body_sort_depth, canonical_unit_facing, compute_sprite_depth,
     push_unit_sprite, voxel_shadow_z_gradient,
 };
 use crate::map::lighting;
+use crate::map::voxel_slope::ramp_row;
 use crate::render::draw_state::FX_SHADOW;
 use crate::render::unit_atlas::UnitShadowPart;
 use crate::render::voxel_image_cache::VoxelImageCache;
@@ -91,7 +92,7 @@ pub(super) fn unit_shadow_admitted(
     no_shadow: bool,
     band: EntityDrawBand,
 ) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && !entity.sinking
         && (band == EntityDrawBand::Ground || has_lifted_unit_shadow(entity))
         // Foot4DB0D0 asks the locomotor's Is_To_Have_Shadow (0x004DB0FB):
@@ -157,7 +158,7 @@ pub(super) fn carried_shadow_pose(
 /// once their slope is stable. Carried units also project from flight height,
 /// using the carrier's draw point and the terrain under it.
 pub(super) fn has_lifted_unit_shadow(entity: &ObjectRecord) -> bool {
-    entity.category() == EntityCategory::Unit
+    entity.category().is_unit()
         && (entity.on_carryall
             || entity.is_falling_down()
             || matches!(
@@ -591,12 +592,15 @@ pub(super) fn admitted_lifted_shadow(
     if !has_lifted_unit_shadow(entity) || !unit_shadow_admitted(entity, no_shadow, band) {
         return None;
     }
-    lifted_shadow_at(
+    let mut shadow = lifted_shadow_at(
         entity,
         scene.runtime.view().resolved_terrain()?,
         geometry,
         flat_level,
-    )
+    )?;
+    let phobos = scene.rules.is_some_and(|rules| rules.phobos());
+    shadow.slope = ramp_row(shadow.slope, phobos);
+    Some(shadow)
 }
 
 /// The original Unit suffix follows stable, split-gun and posed bodies alike.
@@ -745,7 +749,7 @@ pub(super) fn model_shadow_draw(
     let considered_aircraft = types
         .into_iter()
         .find_map(|type_id| crate::render::unit_atlas::voxel_shadow_viewer(rules, type_id))?;
-    if entity.category() == EntityCategory::Aircraft {
+    if entity.category().is_aircraft() {
         let pose = aircraft_shadow?;
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
@@ -769,7 +773,10 @@ pub(super) fn model_shadow_draw(
         let pose = if entity.on_carryall {
             cargo_shadow?
         } else {
-            lifted_unit_shadow_pose(entity, scene.runtime.view().resolved_terrain()?, geometry)?
+            let terrain = scene.runtime.view().resolved_terrain()?;
+            let mut pose = lifted_unit_shadow_pose(entity, terrain, geometry)?;
+            pose.slope = ramp_row(pose.slope, rules.phobos());
+            pose
         };
         return Some(ModelShadowDraw {
             anchor: pose.anchor,
@@ -801,7 +808,7 @@ pub(super) fn aircraft_draw_shadow(
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     geometry: &VehicleGeometry,
 ) -> Option<crate::render::aircraft_shadow::AircraftShadowPose> {
-    if entity.category() != EntityCategory::Aircraft || entity.sinking {
+    if !entity.category().is_aircraft() || entity.sinking {
         return None;
     }
     let object = object?;

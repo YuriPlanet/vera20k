@@ -88,6 +88,36 @@ impl<'a> LiveSlot<'a> {
     pub fn rearm_timer(&self) -> RearmTimer {
         self.store.rearm_timer_at(self.slot)
     }
+
+    /// The object's body-rocking state, once a producer has created it.
+    #[inline]
+    pub fn rocking(&self) -> Option<&crate::sim::rocking::rocking_state::RockingState> {
+        self.store.rocking_at(self.slot)
+    }
+
+    /// The object's berserk status and countdown.
+    #[inline]
+    pub fn berserk(&self) -> crate::sim::combat::BerserkState {
+        self.store.berserk_at(self.slot)
+    }
+
+    /// The object's raw low-bridge tube state, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn low_bridge_tube_state(
+        &self,
+    ) -> Option<crate::sim::movement::state::LowBridgeTubeMovementState> {
+        self.store.low_bridge_tube_state_at(self.slot)
+    }
+
+    /// The object's raw Kratos aircraft attitude, by value, once a
+    /// producer has created it.
+    #[inline]
+    pub fn kratos_aircraft_attitude(
+        &self,
+    ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
+        self.store.kratos_aircraft_attitude_at(self.slot)
+    }
 }
 
 impl EntityStore {

@@ -181,7 +181,7 @@ impl DisguiseRuntime {
     /// arm drop only the flag. An undisguised object is left as it is.
     pub fn clear(&mut self, category: crate::map::entities::EntityCategory) {
         if self.disguised {
-            if category == crate::map::entities::EntityCategory::Unit {
+            if category.is_unit() {
                 self.clear_unit();
             } else {
                 self.disguised = false;

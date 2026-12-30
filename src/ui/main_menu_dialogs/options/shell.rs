@@ -979,9 +979,18 @@ impl LauncherOptionsLayout {
                     });
                     mix_row += LIST_PITCH;
                 }
-                let mix = Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists);
-                if mix.available() {
-                    controls.push((Control::Setting(mix), px(dlu_rect(230, mix_row, 120, 10))));
+                for (row, id) in [
+                    LauncherCheckboxId::MixEditionPlaylists,
+                    LauncherCheckboxId::DistanceSound,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let check = Setting::Checkbox(id);
+                    if check.available() {
+                        let y = mix_row + BOX_PITCH * row as i32;
+                        controls.push((Control::Setting(check), px(dlu_rect(230, y, 120, 10))));
+                    }
                 }
             }
             return layout;
@@ -1541,12 +1550,17 @@ impl OptionsDialogState {
                 |m| m.label(),
                 E::ColorVisionModeSelected,
             ),
-            LauncherComboId::HdLook if !v.hd_look_available => LauncherList::new(
-                super::HdLook::choices_without_pack(),
-                &super::HdLook::Off,
-                |look| look.label(),
-                E::HdLookSelected,
-            ),
+            // Without a pack Off is all there is, and picking it is no choice:
+            // saved, it would keep a later pack off.
+            LauncherComboId::HdLook if !v.hd_look_available => {
+                let off = super::HdLook::Off.label();
+                LauncherList {
+                    rows: vec![off.clone()],
+                    shown: Some(0),
+                    face: off,
+                    picks: Vec::new(),
+                }
+            }
             LauncherComboId::HdLook => LauncherList::new(
                 super::HdLook::choices(),
                 &v.hd_look,
@@ -2522,6 +2536,29 @@ mod tests {
                 assert_eq!(dialog.drain_output().events.len(), 1);
             }
         }
+    }
+
+    /// Without an HD art pack the list holds Off alone, and picking it changes
+    /// nothing: saved, it would keep a later pack off.
+    #[test]
+    fn picking_off_without_an_hd_art_pack_is_no_choice() {
+        let id = LauncherComboId::HdLook;
+        let layout = LauncherOptionsLayout::responsive(800, 600, Category::Extensions);
+        let face = layout.combo_rect(id).unwrap();
+        let mut dialog = state();
+        dialog.select_category(Category::Extensions);
+        assert!(!dialog.values.hd_look_available);
+        let list = dialog.shell_list(id, &layout);
+        assert_eq!(list.rows, [super::super::HdLook::Off.label()]);
+        assert_eq!((list.shown, &list.face), (Some(0), &list.rows[0]));
+
+        dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
+        let popup = dialog.shell_popup(&layout).unwrap();
+        assert_eq!(popup.combo, id);
+        let off = popup.row_rect(0);
+        dialog.shell_mouse_down(off.x + 2, off.y + 2, &layout);
+        assert!(dialog.shell_popup(&layout).is_none());
+        assert!(dialog.drain_output().events.is_empty());
     }
 
     #[test]
@@ -3680,6 +3717,60 @@ mod tests {
     }
 
     #[test]
+    fn experimental_multi_mod_mode_fits_and_gates_on_master() {
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            let multi = layout
+                .checkbox_rect(LauncherCheckboxId::MultiModMode)
+                .unwrap();
+            let master = layout
+                .checkbox_rect(LauncherCheckboxId::ExperimentalMaster)
+                .unwrap();
+            let six_tabs = layout
+                .checkbox_rect(LauncherCheckboxId::SidebarSixTabs)
+                .unwrap();
+            let per_factory = layout
+                .checkbox_rect(LauncherCheckboxId::PerFactoryQueues)
+                .unwrap();
+            let chat = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
+            let perimeter = layout
+                .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
+                .unwrap();
+            let preview = layout
+                .checkbox_rect(LauncherCheckboxId::PlacementPreview)
+                .unwrap();
+            for other in [master, six_tabs, per_factory, chat, perimeter, preview] {
+                assert!(disjoint(multi, other), "{multi:?} overlaps {other:?}");
+            }
+            assert!(multi.y + multi.h <= layout.status_help.y);
+
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
+            assert!(!dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
+            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+            assert!(dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
+            dialog.shell_mouse_down(multi.x + 5, multi.y + multi.h / 2, &layout);
+            dialog.shell_mouse_up(multi.x + 5, multi.y + multi.h / 2, &layout);
+            assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
+            assert!(
+                dialog
+                    .drain_output()
+                    .events
+                    .contains(&LauncherOptionsEvent::Toggled(
+                        LauncherCheckboxId::MultiModMode,
+                        true,
+                    ))
+            );
+            assert!(dialog.shell_popup(&layout).is_none());
+        }
+    }
+
+    #[test]
     fn launcher_main_slide_column_matches_top_button_count() {
         let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
         let top_count = layout
@@ -4339,17 +4430,20 @@ mod tests {
     }
 
     #[test]
-    fn offline_in_game_general_exposes_mix_edition_playlists() {
+    fn offline_in_game_general_exposes_the_sound_boxes() {
         for size in [(640, 480), (1920, 1080)] {
             let layout = in_game(size, Category::General, false);
-            assert!(
-                layout
-                    .settings()
-                    .any(|(setting, _)| {
-                        setting == Setting::Checkbox(LauncherCheckboxId::MixEditionPlaylists)
-                    }),
-                "MixEditionPlaylists must be reachable in offline in-game pause options at {size:?}"
-            );
+            for id in [
+                LauncherCheckboxId::MixEditionPlaylists,
+                LauncherCheckboxId::DistanceSound,
+            ] {
+                assert!(
+                    layout
+                        .settings()
+                        .any(|(setting, _)| setting == Setting::Checkbox(id)),
+                    "{id:?} must be reachable in offline in-game pause options at {size:?}"
+                );
+            }
         }
     }
 

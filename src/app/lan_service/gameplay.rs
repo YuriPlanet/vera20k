@@ -8,10 +8,18 @@ use crate::app::process_assets::ProcessAssets;
 use crate::net::global::GlobalDestination;
 use crate::net::live_commands::{LiveCommandMode, LiveCommandSession};
 use crate::net::reliable::RetryTiming;
-use crate::net::udp::LanUdpTransport;
 use crate::util::config::GameConfig;
 
 use super::{LanService, direct, gameplay_connections};
+
+/// Whether a game that has loaded can enter its online match: the relay has
+/// answered lately, or keeps this game's place, and the match waits for the
+/// connection at its first frame. A LAN start has no relay.
+pub fn relay_holds_place(service: Option<&LanService>) -> bool {
+    service
+        .and_then(|service| service.transport.as_ref())
+        .is_some_and(|transport| transport.relay_ready() || transport.relay_keeps_place())
+}
 
 /// Session697B70 binds source nodes to the actual constructed House table.
 /// The same physical transport used for discovery/loading enters the command
@@ -35,10 +43,7 @@ pub fn install_gameplay(
     }
     if session_mode == SessionMode::Wol {
         anyhow::ensure!(
-            lan_service
-                .as_ref()
-                .and_then(|service| service.transport.as_ref())
-                .is_some_and(LanUdpTransport::relay_ready),
+            relay_holds_place(lan_service.as_ref()),
             "online startup requires a connected relay"
         );
     }
@@ -221,7 +226,10 @@ pub fn install_gameplay(
             .configure_sequenced_clock(clock.tick_hz);
     }
     let publisher = sim.network_timing_host_house();
-    let agreement = crate::net::live_commands::StartupAgreement::new(
+    let (automation_policy,selected_automation_guest)=if session_mode==SessionMode::Lan {
+        lan_service.as_mut().ok_or_else(super::closed_visit)?.take_automation_launch(session,&full_houses)?
+    } else { (None,None) };
+    let mut agreement = crate::net::live_commands::StartupAgreement::new(
         full_houses,
         active_rows,
         seed,
@@ -238,6 +246,15 @@ pub fn install_gameplay(
         &multiplayer.version,
         &multiplayer.rules_digest,
     )?;
+    if let Some(policy)=automation_policy {
+        if policy.sender==local_house {
+            let bytes=selected_automation_guest.as_ref().ok_or_else(||anyhow::anyhow!("Authority Guest was not selected in the Lobby"))?;
+            anyhow::ensure!(crate::util::sha256::sha256_bytes(bytes)==policy.guest_sha256,"Selected Guest digest changed");
+        }
+        agreement=agreement.with_automation(policy)?;
+        log::info!(target:"copilot","local explicit LAN consent consumed: revision={} row={} sender={} Move only",
+            policy.room_revision,policy.authority_row,policy.sender);
+    }
     // The lobby keeps a report of at most 64 start parts (`start_hash` in
     // docs/en/lobby-protocol.md) and drops a longer one whole.
     const _: () = {
@@ -281,12 +298,12 @@ pub fn install_gameplay(
             .ok_or_else(|| anyhow::anyhow!("LAN gameplay lost its transport"))?
             .set_lan_scope(scope)?;
     }
-    let mut transport = lan_service
+    let owner = &mut lan_service
         .as_mut()
         .ok_or_else(super::closed_visit)?
-        .transport
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("LAN startup transport is already owned by a match"))?;
+        .transport;
+    let taken = || anyhow::anyhow!("LAN startup transport is already owned by a match");
+    let transport = owner.as_mut().ok_or_else(taken)?;
     *transport.connections_mut() = connections;
     // MainPrepareSession52EA18/52EA4F selects these after CreateConnections.
     // Keep validation above transactional: a failed binding retains the socket.
@@ -295,10 +312,14 @@ pub fn install_gameplay(
             RetryTiming::lan_gameplay(|| transport.global().mean_response_time());
         transport.set_retry_timing(private, true);
         transport.global_mut().set_timing(global);
+    } else if session.network_authored_start().is_some() {
+        // VERA: nothing but a campaign's holds and votes waits for receipts.
+        let timing = transport.retry_timing().for_receipts();
+        transport.global_mut().set_timing(timing);
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.
-    let mut live = LiveCommandSession::new(
+    let begin = LiveCommandSession::prepare(
         agreement,
         transport,
         local_house,
@@ -307,6 +328,10 @@ pub fn install_gameplay(
         mode,
         ordering_clock,
     )?;
+    let mut live = owner.take().map(begin).ok_or_else(taken)?;
+    if let Some(bytes)=selected_automation_guest {
+        live.install_local_automation_guest(bytes).map_err(|e|anyhow::anyhow!("Local automation guest: {e:?}"))?;
+    }
     if lan_service
         .as_ref()
         .is_some_and(|service| service.online_restore)
@@ -395,6 +420,63 @@ pub fn send_sources(
                 direct(endpoint),
                 true,
             );
+        }
+    }
+}
+
+#[cfg(all(test, tests_app_services))]
+mod tests {
+    use super::*;
+    use crate::net::udp::test_support::{SecretKey, derive_packet_key};
+    use crate::net::udp::{OrderingCertificate, RelayTicket};
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    /// Two players start together, so one whose connection is gone when the
+    /// match has loaded cannot begin it. In a match of three the relay keeps
+    /// the place, and the game waits at its first frame.
+    #[test]
+    fn a_lost_connection_ends_only_a_start_that_waits_for_everyone() {
+        assert!(!relay_holds_place(None));
+        for (players, holds) in [(2, false), (3, true)] {
+            let (mut service, ..) = super::super::loading_test_pair();
+            assert!(!relay_holds_place(Some(&service)), "a LAN start");
+            let key = SecretKey::new([42; 32]); //Local fixture key, never a deployment credential.
+            let room = [11; 16];
+            let ticket = RelayTicket {
+                room,
+                player: [1; 16],
+                source: 0,
+                generation: 1,
+                expires: u64::MAX,
+                nonce: [1; 16],
+            }
+            .sign(&key)
+            .unwrap();
+            let certificate = OrderingCertificate {
+                room,
+                sources_mask: (1 << players) - 1,
+                tick_hz: 30,
+                expires: u64::MAX,
+                pacing: Default::default(),
+                ordered_alone: false,
+            }
+            .sign(&key)
+            .unwrap();
+            let transport = service.transport.as_mut().unwrap();
+            transport.clear_lan_scope();
+            transport
+                .enable_relay(
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+                    &ticket,
+                    *derive_packet_key(&key, &ticket).expose_for_https(),
+                    [55; 32],
+                )
+                .unwrap();
+            transport
+                .set_ordering_certificate(certificate.to_vec())
+                .unwrap();
+            assert!(!transport.relay_ready());
+            assert_eq!(relay_holds_place(Some(&service)), holds, "{players} players");
         }
     }
 }

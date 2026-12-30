@@ -10,7 +10,6 @@
 //! active-object order. Only the owner sees which units are in the blast
 //! after earlier impacts have killed, moved or spawned units.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
@@ -176,7 +175,7 @@ fn compute_bullet_one(view: &ParallelBulletView<'_>, id: u64) -> BulletPlan {
         ProjectileTarget::Entity(target) => view
             .entities
             .get(target)
-            .is_some_and(|entity| entity.category() == EntityCategory::Aircraft),
+            .is_some_and(|entity| entity.category().is_aircraft()),
         _ => false,
     };
 

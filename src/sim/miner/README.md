@@ -61,9 +61,9 @@ The [ordinary map profile](../../../tools/map_observation.war-miner-attack.examp
 deploys an MCV, builds power and a refinery, obtains its free War Miner, then
 ForceAttacks a stationary friendly conscript. It observes real terrain and
 actor missions through the synchronized command scheduler. Run it with the
-existing [map observation tool](../../../tools/map_observation.md). Its numeric
-type/actor handles belong to the saved launch; verify them if the population
-changes. Runtime observation is separate from a native comparison.
+existing [map observation tool](../../../tools/map_observation.md). It names
+its types and the miner; only the conscript is numbered, so verify that number if
+the population changes. Runtime observation is separate from a native comparison.
 
 The validation receipt (`tools/spatial_oracle/harvest_attack_return.validation.json`, in git at 1b1a8b43e)
 binds the final Rust source, native output, test logs and release binary. In the

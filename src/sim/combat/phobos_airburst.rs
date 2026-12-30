@@ -1009,7 +1009,7 @@ fn cell_spread_entries(
             let Some((entity, status)) = entities.get_with_status(id) else {
                 continue;
             };
-            let distance_squared = if entity.category() == crate::map::entities::EntityCategory::Structure {
+            let distance_squared = if entity.category().is_structure() {
                 let Some(object) = interner.object_type(entity.type_ref(), rules) else {
                     continue;
                 };
@@ -1082,6 +1082,7 @@ fn cell_spread_entries(
                 &cell_ref,
                 spread_cells as i32,
                 (session.map_width(), session.map_height()),
+                true,
             )
             .collect(),
         _ => Vec::new(),
@@ -1104,7 +1105,7 @@ fn cell_spread_entries(
         }
         let location = ProjectileCoord::new(location.x, location.y, location.z);
         let mut distance_squared = location.distance_from_squared(coords);
-        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+        if entity.category().is_aircraft() {
             distance_squared *= 0.25;
         }
         if distance_squared <= spread_squared {
@@ -1428,8 +1429,7 @@ fn allowed_splits_target(
         native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
-    let is_strange_building = entity.category() == crate::map::entities::EntityCategory::Structure
-        && object.is_1x1_with_undeploy();
+    let is_strange_building = entity.category().is_structure() && object.is_1x1_with_undeploy();
     if !super::crit::cell_eligible(
         land,
         targeting.can_target,
@@ -1569,9 +1569,7 @@ fn admit_firing_effects(
         let owner_is_building = substrate
             .entities
             .get(context.source_id)
-            .is_some_and(|entity| {
-                entity.category() == crate::map::entities::EntityCategory::Structure
-            });
+            .is_some_and(|entity| entity.category().is_structure());
         super::electric_bolt::create_effect(
             substrate,
             &*interner,

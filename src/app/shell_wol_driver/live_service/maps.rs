@@ -52,34 +52,45 @@ pub(super) fn poll(
     service: &mut LiveService,
 ) {
     let mut transfers = service.take_maps();
-    if let Err(error) = poll_inner(
-        &mut transfers,
-        frontend,
-        dialogs,
-        shell_layout,
-        maps,
-        platform,
-        config,
-        match_state,
-        process_assets,
-        strings,
-        renderer,
-        service,
-    ) {
-        log::warn!("Online room file transfer failed: {error:#}");
-        fail_transfers(
+    // The room's rules are checked before its map. A step that ends on this
+    // computer leads straight to the next, so a guest that holds both reports
+    // on the map only once both are checked.
+    loop {
+        match poll_inner(
             &mut transfers,
             frontend,
             dialogs,
             shell_layout,
-            &platform.window,
+            maps,
+            platform,
+            config,
             match_state,
+            process_assets,
+            strings,
             renderer,
-        );
+            service,
+        ) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                log::warn!("Online room file transfer failed: {error:#}");
+                fail_transfers(
+                    &mut transfers,
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    &platform.window,
+                    match_state,
+                    renderer,
+                );
+                break;
+            }
+        }
     }
     service.put_maps(transfers);
 }
 
+/// One step of the room's files. True when it ended here and another waits.
 fn poll_inner(
     transfers: &mut Transfers,
     frontend: &mut FrontendState,
@@ -93,7 +104,7 @@ fn poll_inner(
     strings: &Strings,
     renderer: &RendererState,
     service: &mut LiveService,
-) -> Result<()> {
+) -> Result<bool> {
     let current_room = lobby::current_channel(frontend.wol.as_ref()).map(|channel| channel.name);
     let download_agreed = crate::app::shell_network_setup::missing_map_download_agreed(
         frontend.multiplayer_setup.as_ref(),
@@ -122,7 +133,7 @@ fn poll_inner(
                     None,
                 );
             }
-            return Ok(());
+            return Ok(false);
         }
         MapPollPrepared::CampaignRulesReady {
             dismiss_offer,
@@ -140,7 +151,7 @@ fn poll_inner(
                         == Some(true);
                 protocol.finish_campaign_rules(verified, watching);
             }
-            return Ok(());
+            return Ok(false);
         }
         MapPollPrepared::BeginResource {
             dismiss_offer,
@@ -202,7 +213,7 @@ fn poll_inner(
                         )? {
                             session.accept_external_network_map_source(loaded.source, effective)?;
                             transfers.deactivate();
-                            return Ok(());
+                            return Ok(false);
                         }
                         shared_maps::install_authored_preview(
                             &mut frontend.network_setup_protocol,
@@ -280,7 +291,7 @@ fn poll_inner(
             Some(progress),
         );
     }
-    Ok(())
+    Ok(transfers.next_step_ready())
 }
 
 fn fail_transfers(

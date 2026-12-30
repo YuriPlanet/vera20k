@@ -24,7 +24,9 @@ The original picks the refinery's animation from its stored ore: at `0x445FE4`
 storage total by `Storage=` and opens `ActiveAnim`..`ActiveAnimFour` for that
 tier, and `0x450DAA` (`BuildingClass::UpdateAnimations @ 0x00450CBD`) swaps the
 slot whenever the tier changes. Other buildings instead fill `IdleAnim` and all
-four `ActiveAnim` slots at once (`0x446183`).
+four `ActiveAnim` slots at once (`0x446183`). A refinery the map places also
+starts with all of them (`0x4477DB..0x447A5E`), and a tier change still replaces
+only that tier's slot.
 
 With the key, both Phobos hooks jump past the refinery block — `0x445FE4` to
 `0x446183` and `0x450DAA` to `0x450F9E` — so a refinery opens like any other

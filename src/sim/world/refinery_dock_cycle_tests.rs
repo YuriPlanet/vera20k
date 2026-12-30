@@ -523,6 +523,93 @@ fn selling_the_refinery_mid_unload_hands_the_miner_to_harvest() {
     assert_eq!(after.ore, 40);
 }
 
+/// The ore cell the orders below click, away from both refineries.
+const CLICKED_ORE: (u16, u16) = (15, 14);
+
+fn click_order(s: &Scene, mission: MissionType) -> crate::sim::command::Command {
+    let cell = crate::sim::combat::TargetKind::Cell(CLICKED_ORE.0, CLICKED_ORE.1);
+    crate::sim::command::Command::clicked_mission(s.miner, mission, cell)
+}
+
+/// `mission` ordered on the ore cell in the frame after the unload's first
+/// pass. The samples from the order's frame on, until the miner leaves the pad.
+fn ordered_as_the_unload_starts(mission: MissionType) -> Vec<Sample> {
+    let mut s = returning_scene();
+    crate::sim::tiberium::test_support::place_tiberium_on_map(
+        &mut s.sim,
+        CLICKED_ORE,
+        ResourceType::Ore,
+        11,
+    );
+    run_until_unloading(&mut s);
+    let pad = sample(&s, s.miner).cell;
+    let owner = s.sim.substrate.entities.get(s.miner).unwrap().owner();
+    let order = crate::sim::command::CommandEnvelope::new(
+        owner,
+        s.sim.session.tick() + 1,
+        click_order(&s, mission),
+    );
+    frame_with_effects(
+        &mut s,
+        &[order],
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let mut samples = vec![sample(&s, s.miner)];
+    while samples.last().unwrap().cell == pad {
+        assert!(samples.len() < 200, "the ordered miner must leave");
+        assert_eq!(frame(&mut s), 0, "nothing is paid");
+        samples.push(sample(&s, s.miner));
+    }
+    samples
+}
+
+/// Clicking ore as the unload starts: like a Move order, it waits out the
+/// delay Mission_Unload's first pass returned (`[Unload] Rate=.016`, 14 to 16
+/// frames), as the unload latch refuses Ready (`0x007442AB`). The next
+/// dispatch finds the contact gone, drops the latch and commences the order
+/// (`0x0073DEEB..0x0073DF43`). The load stays aboard.
+#[test]
+fn an_ore_click_as_the_unload_starts_waits_like_a_move() {
+    let harvest = ordered_as_the_unload_starts(MissionType::Harvest);
+    let waited = harvest.iter().take_while(|x| x.unloading).count();
+    assert!((13..=15).contains(&waited), "waited {waited} frames");
+    for x in &harvest[..waited] {
+        assert_eq!(x.mission, MissionId::from_known(MissionType::Unload));
+        assert_eq!(x.contact, None, "the order broke the contact at once");
+    }
+    for x in &harvest[waited..] {
+        assert_eq!(x.mission, MissionId::from_known(MissionType::Harvest));
+    }
+    assert!(harvest.iter().all(|x| x.ore == 40), "nothing is dumped");
+
+    let moved = ordered_as_the_unload_starts(MissionType::Move);
+    assert_eq!(moved.iter().take_while(|x| x.unloading).count(), waited);
+    assert_eq!(moved.len(), harvest.len(), "both leave the pad together");
+}
+
+/// The order itself: MEGAMISSION (`0x004C72E8..0x004C73B9`) breaks the contact
+/// and queues Harvest, but writes neither the latch nor the unloading model.
+#[test]
+fn a_harvest_order_leaves_the_unload_latch_up() {
+    let mut s = returning_scene();
+    run_until_unloading(&mut s);
+    let image = |s: &Scene| {
+        let miner = s.sim.substrate.entities.get(s.miner).unwrap();
+        miner.seldom.display_type_override.image()
+    };
+    let unloading_model = image(&s);
+    assert!(unloading_model.is_some());
+    let order = click_order(&s, MissionType::Harvest);
+    assert!(s.sim.apply_command("Americans", &order, Some(&s.rules)));
+    let after = sample(&s, s.miner);
+    assert!(after.unloading);
+    assert_eq!(image(&s), unloading_model);
+    assert_eq!((after.contact, after.tethered), (None, false));
+    let mission = s.sim.substrate.entities.mission(s.miner).unwrap();
+    assert_eq!(mission.current().known(), Some(MissionType::Unload));
+    assert_eq!(mission.queued().known(), Some(MissionType::Harvest));
+}
+
 /// A refinery captured under an unloading miner: `BuildingClass::ChangeOwner`
 /// takes along only contacts at their dock coordinate
 /// (`0x00448559..0x004486C8`), and a refinery's is the cell beside the pad

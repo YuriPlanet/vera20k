@@ -21,8 +21,6 @@ mod scenario_vera_ai_retail_tests;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 
-#[cfg(test)]
-use crate::map::entities::EntityCategory;
 use crate::map::houses::HouseRoster;
 #[cfg(test)]
 use crate::map::map_file::MapFile;

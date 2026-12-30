@@ -206,9 +206,32 @@ impl RocketRuntime {
         self.mission_state
     }
 
+    /// Frames until the rocket reaches its aim in a straight line at its
+    /// current speed. A rocket that has not picked up speed has no limit.
+    pub fn frames_to_impact(&self, from: DriveCoord) -> i32 {
+        let speed = f64::from_bits(self.current_speed);
+        if !(speed > 0.0) {
+            return i32::MAX;
+        }
+        let gap = |a: i32, b: i32| f64::from(a) - f64::from(b);
+        let to = self.destination;
+        let (x, y, z) = (gap(from.x, to.x), gap(from.y, to.y), gap(from.z, to.z));
+        ((x * x + y * y + z * z).sqrt() / speed) as i32
+    }
+
+    /// Rank already sampled by the flight logic for this payload.
+    pub fn spawner_is_elite(&self) -> bool {
+        self.spawner_is_elite
+    }
+
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.
     pub fn destination(&self) -> DriveCoord {
         self.destination
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_current_speed_for_test(&mut self, speed: f64) {
+        self.current_speed = speed.to_bits();
     }
 
     #[cfg(any(test, feature = "test-support"))]

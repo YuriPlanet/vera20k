@@ -1,0 +1,65 @@
+name: Nightly tests
+
+# All library tests on main once a day, on every platform a release ships
+# (release.yml runs the same ones), so a broken test shows up within a day and
+# not in the middle of a release. It builds no installers and publishes
+# nothing: nightly.yml is the workflow that can publish a dev build.
+#
+# The release skill (.agents/skills/release/SKILL.md) reads the newest result
+# before it starts a build. Runs on main also refresh the Linux dependency cache
+# that pr-fast.yml reuses.
+on:
+  schedule:
+    # 20:43 UTC, away from the busy start of the hour. GitHub starts scheduled
+    # runs late, here mostly by six to nine hours, so this one runs in the night
+    # and has its result by the morning. On a bad day it can take much longer.
+    - cron: '43 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-tests-${{ github.ref }}
+
+jobs:
+  # A quiet day costs one short job. Only an earlier pass of the same commit
+  # skips the tests, so a green run always means that its commit passed, and a
+  # commit that failed is tested again.
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.earlier.outputs.skip }}
+    steps:
+      - name: Look for an earlier pass of this commit
+        id: earlier
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Without an answer from GitHub, test.
+          passed="$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-tests.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f status=success -f per_page=1 --jq .total_count)" || passed=0
+          if [ "$passed" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Earlier passes of ${GITHUB_SHA:0:7}: $passed" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: plan
+    # A run started by hand always tests.
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The platforms of release.yml's `test` job.
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    uses: ./.github/workflows/test.yml
+    with:
+      os: ${{ matrix.os }}

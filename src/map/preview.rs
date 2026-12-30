@@ -393,6 +393,16 @@ pub fn decode_preview_image_from_ini(
     decode_preview_pack(&pack_text, width, height).map(Some)
 }
 
+/// The thumbnail displayed while a detailed map picture is unavailable.
+/// Map loading, export and HD placement use the original pixels.
+pub fn decode_menu_preview(ini: &IniFile) -> Result<Option<DecodedPreview>, PreviewDecodeError> {
+    let mut image = decode_preview_image_from_ini(ini)?;
+    if let Some(preview) = image.as_mut() {
+        super::installed::shade_preview(ini, preview);
+    }
+    Ok(image)
+}
+
 #[cfg(all(test, tests_map))]
 mod tests {
     use super::*;

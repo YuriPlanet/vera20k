@@ -610,7 +610,7 @@ enum GuiScreen {
     LoadSavedGame,
     /// The in-game saved-game browser, likewise.
     InGameSavedGame,
-    /// The Mods page's name dialog (New Mod, Rename Mod), which focuses its
+    /// The Mods page's name dialog (a new mod, Rename Mod), which focuses its
     /// edit when it opens.
     #[cfg(target_os = "android")]
     ModName,

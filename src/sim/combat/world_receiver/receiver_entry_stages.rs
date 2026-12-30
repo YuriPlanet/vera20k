@@ -48,7 +48,7 @@ pub(super) fn resolve_receiver_target<'r>(
     let target_id = event.target_id;
     let attacker_id = event.attacker_id;
     let target_category = entities.category_of(target_id);
-    let target_is_structure = target_category == Some(EntityCategory::Structure);
+    let target_is_structure = target_category.is_some_and(|c| c.is_structure());
     // Every copy of the event below keeps this warhead (the heads only
     // rewrite its damage), and the rules entry a name resolves to never
     // changes during the call, so the call resolves it once.
@@ -209,7 +209,7 @@ pub(super) fn prepare_infantry_web(
     target: &ReceiverTarget<'_>,
     rules: &RuleSet,
 ) -> InfantryWebOutcome {
-    let prepared_event = if target.target_category == Some(EntityCategory::Infantry) {
+    let prepared_event = if target.target_category.is_some_and(|c| c.is_infantry()) {
         prepare_infantry_receiver(
             &target.event,
             &ctx.substrate.entities,

@@ -65,7 +65,7 @@ pub(super) fn fill_base_plan_from_successful_building_unlimbo(
     let _ = lifecycle_test_events;
     let Some((owner, type_index, packed_cell, has_undeploy_target)) =
         entities.get(stable_id).and_then(|entity| {
-            (entity.category() == EntityCategory::Structure
+            (entity.category().is_structure()
                 && entity.seldom.type_facts.base_plan_type_index() >= 0)
                 .then_some((
                     entity.owner(),
@@ -116,7 +116,7 @@ impl Simulation {
                 .entities
                 .get_with_status(stable_id)
                 .and_then(|(entity, status)| {
-                    (entity.category() == EntityCategory::Structure
+                    (entity.category().is_structure()
                         && entity.seldom.type_facts.base_plan_type_index() >= 0)
                         .then_some((
                             entity.owner(),
@@ -222,7 +222,7 @@ pub(crate) fn begin_mark_entity_put(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return MarkPut::Done(false);
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return MarkPut::Done(foot_mark_put(
             playfield_bounds,
             object_placement_scope.depth(),
@@ -366,7 +366,7 @@ pub(crate) fn mark_entity_put_leaving_discovery(
     let Some(entity) = substrate.entities.get(stable_id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return foot_mark_put(
             playfield_bounds,
             object_placement_scope_depth,
@@ -818,7 +818,7 @@ fn base_reservation_writer(
     // Ares IsBaseNormal (10011810, hooks 0x00440C08 Unlimbo and
     // 0x00456370 the neighbour repair): a delivered building marked
     // NoBaseNormal reserves no base space.
-    (entity.category() == EntityCategory::Structure
+    (entity.category().is_structure()
         && entity.unit_delivery_provides_base_space()
         && status.is_object_alive()
         && !status.in_limbo()
@@ -861,7 +861,7 @@ pub(super) fn clear_building_base_reservation_and_repair(
     };
     // Ares IsBaseNormal at Limbo's test (hook 0x00445A72): NoBaseNormal
     // skips the clear.
-    if entity.category() != EntityCategory::Structure
+    if !entity.category().is_structure()
         || !entity.unit_delivery_provides_base_space()
         || !status.cell_marked()
         || cell_list_layer_for_entity(entity, status, resolved_terrain.as_ref())
@@ -983,7 +983,7 @@ pub(crate) fn unmark_entity_remove(
     let Some((entity, status)) = substrate.entities.get_mut_with_status(stable_id) else {
         return false;
     };
-    if entity.category() != EntityCategory::Structure {
+    if !entity.category().is_structure() {
         return foot_mark_remove(
             playfield_bounds,
             substrate,

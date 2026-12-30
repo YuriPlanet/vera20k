@@ -17,7 +17,6 @@
 //!
 //! Ledger: no RNG draws, no DetachAll; the only timer is LastScan.
 
-use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
@@ -76,7 +75,7 @@ pub(crate) fn update_ares_radar_jammer(
     let buildings: Vec<u64> = entities
         .iter_sorted()
         .filter(|&(_, target)| {
-            target.category() == EntityCategory::Structure
+            target.category().is_structure()
                 // IsEligible: the jammer's house is not allied with the
                 // building's, which provides Radar or SpySat.
                 && !crate::sim::combat::combat_weapon::is_ally_by_object(
@@ -159,7 +158,7 @@ pub(crate) fn unjam_all(entities: &mut EntityStore, power_states: &mut PowerStat
     }
     // Unjam neither adds nor removes an object nor changes a category, so
     // the Structures listed first are the ones the walk would reach.
-    let buildings = entities.ids_of_categories(|category| category == EntityCategory::Structure);
+    let buildings = entities.ids_of_categories(|category| category.is_structure());
     for building in buildings {
         unjam(entities, power_states, jammer, building);
     }

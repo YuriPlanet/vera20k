@@ -318,7 +318,6 @@ fn drain_options_page(menus: &mut MatchMenusState) -> Option<OptionsPageOutput> 
                 | LauncherOptionsEvent::Toggled(
                     LauncherCheckboxId::OriginalShape
                         | LauncherCheckboxId::HdRadar
-                        | LauncherCheckboxId::SmoothSidebar
                         | LauncherCheckboxId::ExperimentalMaster
                         | LauncherCheckboxId::SidebarSixTabs
                         | LauncherCheckboxId::LeftSupportPowerBar

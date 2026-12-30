@@ -7671,8 +7671,7 @@ impl Simulation {
                     let master_bits = self
                         .substrate
                         .entities
-                        .get(action.host)
-                        .and_then(|entity| entity.rocking())
+                        .rocking(action.host)
                         .map(|rocking| rocking.native_bits())
                         .unwrap_or([0; 4]);
                     let master_facing = self
@@ -7689,13 +7688,10 @@ impl Simulation {
                         .unwrap_or(master_facing);
                     let needs_state = master_bits[0] != 0
                         || master_bits[1] != 0
-                        || self
-                            .substrate
-                            .entities
-                            .get(stand_id)
-                            .is_some_and(|entity| entity.rocking().is_some());
-                    if needs_state && let Some(entity) = self.substrate.entities.get_mut(stand_id) {
-                        entity.rocking_mut().sync_tilt_from(
+                        || self.substrate.entities.rocking(stand_id).is_some();
+                    if needs_state {
+                        self.substrate.entities.sync_tilt_from(
+                            stand_id,
                             crate::util::native_x87::NativeF32Bits::from_bits(master_bits[0]),
                             crate::util::native_x87::NativeF32Bits::from_bits(master_bits[1]),
                             stand_facing,

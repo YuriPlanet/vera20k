@@ -22,7 +22,8 @@ fn ore_rules() -> RuleSet {
          [GAWEAP]\nStrength=1000\nCost=2000\nOwner=Americans,Russians\nPrerequisite=GACNST\nFactory=UnitType\nAIBuildThis=yes\nTechLevel=1\nFoundation=3x3\n{}",
         tiberium_rules_text()
     );
-    RuleSet::from_ini(&clear_ground_ini(&text)).unwrap()
+    let ini = clear_ground_ini(&text);
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, &ini).unwrap()
 }
 
 /// A 64-cell arena where the Russians, playing `profile` at Hard, hold a
@@ -76,6 +77,7 @@ fn ore_site(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(i16
         owner,
         rules.object("GAREFN").unwrap(),
         super::SITE_MIN_VALUE,
+        None,
     )
 }
 
@@ -153,6 +155,171 @@ fn without_ore_in_reach_or_for_other_ais_the_base_places_the_refinery() {
         None,
         "a historical commander places it as before"
     );
+}
+
+#[test]
+fn completed_outpost_refinery_waits_for_its_yard_or_yields_the_queue() {
+    use crate::sim::ai_base_building::{BuildingExit, exit_building};
+    use crate::sim::commander_state::OutpostRefinery;
+    let rules = ore_rules();
+    let goal = (49, 26);
+    let (mut arena, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(31, 31), goal]);
+    let sim = &mut arena;
+    let yard = sim
+        .substrate
+        .entities
+        .iter_sorted()
+        .find(|(_, entity)| sim.interner.resolve(entity.type_ref()) == "GACNST")
+        .map(|(id, _)| id)
+        .unwrap();
+    let product = sim
+        .construct_object_limbo_at_height(
+            "GAREFN",
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let exit = |sim: &mut Simulation| {
+        exit_building(
+            sim,
+            &rules,
+            yard,
+            product,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+    };
+    let set = |sim: &mut Simulation, wanted| {
+        let state = sim
+            .houses
+            .get_mut(&owner)
+            .unwrap()
+            .vera_commander_mut()
+            .unwrap();
+        state.outpost_refinery = Some(OutpostRefinery {
+            goal,
+            product: Some(product),
+            since: 0,
+        });
+        state.wanted_building = wanted;
+    };
+    set(sim, None);
+    let mut timed = sim.clone();
+    // A replay has no live reservation. It must still wait and then give
+    // up on the same frames as the yard that recorded these decisions.
+    let mut viewer = sim.clone();
+    timed.begin_action_capture().unwrap();
+    viewer.play_computer_inputs().unwrap();
+    assert!(viewer.houses[&owner].vera_commander().is_none());
+    for (frame, expected) in [(1199, BuildingExit::TryLater), (1200, BuildingExit::Failed)] {
+        timed.session.set_binary_frame_for_test(frame);
+        viewer.session.set_binary_frame_for_test(frame);
+        assert_eq!(exit(&mut timed), expected);
+        let tape = timed.take_frame_actions().computers;
+        assert!(!tape.is_empty());
+        viewer.queue_computer_inputs(&tape).unwrap();
+        assert_eq!(exit(&mut viewer), expected);
+        viewer.check_computer_inputs().unwrap();
+    }
+    // An out-of-map destination from a saved trip cannot overflow the distance check.
+    timed
+        .vera_commander_mut(owner)
+        .unwrap()
+        .outpost_refinery
+        .as_mut()
+        .unwrap()
+        .goal = (u16::MAX, u16::MAX);
+    assert_eq!(exit(&mut timed), BuildingExit::Failed);
+    assert_eq!(exit(sim), BuildingExit::TryLater);
+    set(sim, rules.building_type_index("GAWEAP"));
+    assert_eq!(exit(sim), BuildingExit::Failed);
+    set(sim, None);
+    // The 3x3 yard must clear the ore starting at x = 47.
+    sim.spawn_object("GACNST", "Russians", 44, 25, 0, &rules)
+        .unwrap();
+    assert_eq!(exit(sim), BuildingExit::Placed);
+    let pos = &sim.substrate.entities.get(product).unwrap().position;
+    assert!(distance_sq(middle((pos.rx() as i16, pos.ry() as i16)), goal) <= 100);
+}
+
+#[test]
+fn the_outpost_refinery_has_its_own_candidate_budget() {
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[]);
+    sim.spawn_object("GACNST", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    sim.spawn_object("GACNST", "Russians", 47, 49, 0, &rules)
+        .unwrap();
+    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    // Ore generators around the two home yards outscore the lone one at
+    // the new yard. The ordinary shortlist contains only the rich sites.
+    let mut spawners = std::collections::BTreeSet::new();
+    for x in (2..=33).step_by(3) {
+        for y in (2..=45).step_by(3) {
+            spawners.insert((x, y));
+        }
+    }
+    spawners.insert((54, 50));
+    let sites = super::OreSites::read(
+        &super::OreWorld {
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain,
+            overlays: sim.map.overlay_grid.as_ref(),
+            spawners: &spawners,
+            rules: &rules,
+            harvest_zones: None,
+        },
+        owner,
+    )
+    .unwrap();
+    let candidates = |goal| sites.candidates(terrain, (3, 3), super::SITE_MIN_VALUE, goal);
+    let global = candidates(None);
+    assert_eq!(global.len(), super::MOST_TRIES);
+    assert!(global.iter().all(|c| c.value > super::SPAWNER_VALUE));
+    let goal = (47, 49);
+    assert!(global.iter().all(|c| distance_sq(c.site, goal) > 144));
+    let local = candidates(Some(goal));
+    assert!(local.iter().any(|c| c.value == super::SPAWNER_VALUE));
+    assert!(local.iter().all(|c| distance_sq(c.site, goal) <= 144));
+    assert!(candidates(Some((u16::MAX, u16::MAX))).is_empty());
+}
+
+#[test]
+fn a_deferred_placement_cannot_delay_a_war_factory_in_playback() {
+    use crate::sim::computer_inputs::HOLD_SITE;
+    let rules = ore_rules();
+    let (mut live, owner) = ore_arena(&rules, AiProfile::Adaptive, &[]);
+    let product = live
+        .construct_object_limbo_at_height(
+            "GAWEAP",
+            "Russians",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    let mut viewer = live.clone();
+    viewer.play_computer_inputs().unwrap();
+    live.begin_action_capture().unwrap();
+    live.computer_site(&rules, owner, product, |_| Some(HOLD_SITE));
+    viewer
+        .queue_computer_inputs(&live.take_frame_actions().computers)
+        .unwrap();
+    assert!(
+        viewer
+            .computer_site(&rules, owner, product, |_| panic!())
+            .is_none()
+    );
+    assert!(viewer.check_computer_inputs().is_err());
 }
 
 /// The refinery a house's yard finished goes up at the site
@@ -278,4 +445,66 @@ fn an_outpost_covering_one_field_does_not_cancel_a_separate_expansion() {
     assert!(refinery_serves_ore(&[(50, 32)], (57, 32)));
     assert!(!refinery_serves_ore(&[(50, 32)], (58, 32)));
     assert!(!refinery_serves_ore(&[(50, 32)], remote));
+}
+
+#[test]
+fn an_outpost_above_a_field_can_host_a_refinery_on_the_lower_ground() {
+    use crate::sim::commander_bridge::{refinery_field_site, refinery_serves_ore};
+    let field = (54, 32);
+    for (anchor, provides_space) in [("OIL", true), ("OUTPOST", true), ("OIL", false)] {
+        let mut rules = ore_rules();
+        assert_eq!(rules.object("GAREFN").unwrap().foundation.dimensions(), (3, 3));
+        assert_eq!(rules.object(anchor).unwrap().foundation.dimensions(), (2, 2));
+        rules.object_mut_for_test(anchor).unwrap().base_normal = provides_space;
+        let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[field]);
+        let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+        for y in 32..=33 {
+            for x in 47..=48 {
+                terrain.cell_mut_for_test(x, y).unwrap().level = 4;
+            }
+        }
+        terrain.refresh_hot_cells();
+        sim.spawn_object(anchor, "Russians", 47, 32, 0, &rules).unwrap();
+
+        // The production and MCV planners must see the site that placement uses.
+        let mut centers = Vec::new();
+        let value = refinery_field_site(
+            &sim,
+            &rules,
+            owner,
+            rules.object("GAREFN").unwrap(),
+            4_000,
+            Some(&mut centers),
+        );
+        assert_eq!(value.is_some(), provides_space, "{anchor}");
+        assert_eq!(refinery_serves_ore(&centers, field), provides_space);
+        if provides_space {
+            let at = built_refinery_middle(&mut sim, &rules);
+            assert_eq!(centers[0], (at.0 as u16, at.1 as u16));
+            assert!(distance_sq(at, field) <= 7 * 7);
+        } else {
+            assert!(ore_site(&sim, &rules, owner).is_none());
+        }
+    }
+}
+
+#[test]
+fn arriving_refinery_keeps_its_space_while_a_factory_finishes() {
+    use crate::sim::ai_base_building::near_pending_refinery;
+    use crate::sim::commander_state::OutpostRefinery;
+    let rules = ore_rules();
+    let (mut sim, owner) = ore_arena(&rules, AiProfile::Adaptive, &[(49, 26)]);
+    let state = sim.houses.get_mut(&owner).unwrap().vera_commander_mut().unwrap();
+    state.outpost_refinery = Some(OutpostRefinery {
+        goal: (49, 26),
+        product: None,
+        since: 100,
+    });
+    let reserved = |frame, ty, at| near_pending_refinery(
+        &sim.houses, owner, frame, &rules, rules.object(ty).unwrap(), at,
+    );
+    assert!(reserved(160, "GAWEAP", (50, 30)));
+    assert!(!reserved(160, "GAWEAP", (22, 30)));
+    assert!(!reserved(160, "GAREFN", (50, 30)));
+    assert!(!reserved(280, "GAWEAP", (50, 30)));
 }

@@ -141,7 +141,7 @@ pub struct ObjectRecord {
     pub(crate) crashing: bool,
     pub(crate) sinking: bool,
     pub(crate) inside_transport: bool,
-    /// Whether it rocks (`GameEntity::rocking`); its angles are the pose's.
+    /// Whether it rocks (`EntityStore::rocking`); its angles are the pose's.
     pub(crate) rocking: Option<()>,
     pub(crate) mission: Mission,
     pub(crate) tethered: bool,
@@ -244,8 +244,8 @@ impl ObjectDetails {
         // attack line of a `TargetLaser=` Unit, selected or not, are drawn
         // (`target_lines`, `target_laser_draws`).
         let draws_action_line = psychically_detected
-            || (hot.is_selected() && entity.category() != EntityCategory::Structure)
-            || (entity.category() == EntityCategory::Unit
+            || (hot.is_selected() && !entity.category().is_structure())
+            || (entity.category().is_unit()
                 && hot.attack_target().target().is_some()
                 && object.is_some_and(|object| object.target_laser));
         // The first write allocates the record. Check each decoration before
@@ -261,7 +261,7 @@ impl ObjectDetails {
         if let Some(motion) = Motion::read(entity, at) {
             details.motion = Some(motion);
         }
-        if entity.category() == EntityCategory::Aircraft
+        if entity.category().is_aircraft()
             && let Some(id) = sim.carryall_drawn_cargo(entity.stable_id(), at.rules)
         {
             details.drawn_cargo = Some(id);
@@ -629,7 +629,7 @@ impl StructureArt {
         at: &Capture<'_>,
     ) -> Option<Self> {
         use crate::sim::building_art;
-        if entity.category() != EntityCategory::Structure {
+        if !entity.category().is_structure() {
             return None;
         }
         let rules = at.rules;
@@ -712,7 +712,7 @@ impl Place {
         // non-building target too. The marker is authoritative when Phobos is
         // on; a converted old Structure keeps its native Techno+294 link. A
         // nonnull link itself is the native marker, not a manager-target query.
-        let airstrike_owner = if entity.category() == EntityCategory::Structure {
+        let airstrike_owner = if entity.category().is_structure() {
             if at.rules.phobos() {
                 entity
                     .airstrike_marker()
@@ -731,8 +731,7 @@ impl Place {
                 status.on_bridge(),
                 at.cells.as_ref(),
             ),
-            on_drop_pod: entity.category() == EntityCategory::Infantry
-                && entity.ares_drop_pod().is_some(),
+            on_drop_pod: entity.category().is_infantry() && entity.ares_drop_pod().is_some(),
             landing_base: crate::sim::movement::air_movement::aircraft_landing_base(
                 entity,
                 sim.entities(),
@@ -762,8 +761,7 @@ impl Place {
             ),
             jumpjet_target_facing: attack_target
                 .filter(|_| {
-                    entity.category() == EntityCategory::Infantry
-                        && locomotor == Some(LocomotorKind::Jumpjet)
+                    entity.category().is_infantry() && locomotor == Some(LocomotorKind::Jumpjet)
                 })
                 .and_then(|target| {
                     crate::sim::movement::turret::facing_toward_target(
@@ -879,6 +877,9 @@ impl ObjectRecord {
     ) -> Self {
         let status = hot.status();
         let primary_facing = hot.body_facing().current(at.binary_frame);
+        // Freeze the recoil fact here, from the live store column, so the
+        // record never reads it again: `par_map` runs this capture in
+        // parallel, and `voxel_recoil` is a read-only column read.
         let mut pose = RenderPose::read(
             entity,
             primary_facing,
@@ -886,8 +887,25 @@ impl ObjectRecord {
             hot.ion_blast_lift_pixels(),
             at.binary_frame,
             at.options.high_terrain_lift,
-            at.rules.kratos(),
+            if at.rules.kratos() {
+                at.sim.entities().kratos_aircraft_pitch(entity.stable_id())
+            } else {
+                0.0
+            },
+            at.sim.entities().voxel_recoil(entity.stable_id()),
+            at.sim.entities().rocking_angles_native(entity.stable_id()),
         );
+        if at.rules.phobos()
+            && entity.is_voxel()
+            && let Some(stance) = crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                at.cells.as_ref(),
+                primary_facing,
+                at.binary_frame,
+            )
+        {
+            pose.stand_jumpjet(stance);
+        }
         let answers = Answers::of(
             entity,
             status,
@@ -916,7 +934,7 @@ impl ObjectRecord {
         };
         // Ground units already have their height in this frame. Aircraft
         // can have a flight override even before clearing the height limit.
-        let high_flying = (entity.category() == EntityCategory::Aircraft
+        let high_flying = (entity.category().is_aircraft()
             || place.flight_height >= crate::util::lepton::HIGH_FLIGHT_THRESHOLD_LEPTONS as i32)
             && at.cells.as_ref().is_some_and(|cells| {
                 crate::sim::movement::air_movement::is_high_flying_in_query(
@@ -927,7 +945,7 @@ impl ObjectRecord {
                 )
             });
         if let Some(ty) = object.filter(|ty| ty.flight_weapons.is_some()) {
-            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty);
+            pose.flight_tilt = at.sim.flight_tilt(entity.stable_id(), ty, at.rules);
         }
         let mut seen = Seen::of(entity, at, object);
         let details =
@@ -970,7 +988,12 @@ impl ObjectRecord {
             offline: status.is_offline(),
             repairing: entity.building.repairing.is_on(),
             lifecycle: status.lifecycle(),
-            in_tube: entity.low_bridge_tube_state().is_some(),
+            // Raw presence from the store column, not the gated fact.
+            in_tube: at
+                .sim
+                .entities()
+                .low_bridge_tube_state(entity.stable_id())
+                .is_some(),
             locomotor: entity.locomotor.as_ref().map(|l| l.active_kind()),
             has_destination: destination.is_some(),
             radar_destination,
@@ -983,7 +1006,9 @@ impl ObjectRecord {
             building_art: entity.building_art.clone(),
             animation: hot.animation(),
             miner: at.sim.miner(entity.stable_id()).map(|miner| Miner {
+                // A miner can keep its harvest flag while stopped on the way to the next ore cell.
                 harvesting_at_rest: miner.harvesting()
+                    && crate::sim::movement::motion_query::is_moving(entity) == Some(false)
                     && !crate::sim::movement::motion_query::is_moving_now(
                         entity,
                         hot.body_facing(),
@@ -993,15 +1018,16 @@ impl ObjectRecord {
                             at.sim.houses(),
                         ),
                         at.binary_frame.wrapping_sub(1),
-                    ),
+                    )
+                    && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
             warped: entity.temporal().is_warped(),
-            berserk: entity.berserk().is_active(),
+            berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),
             sinking: entity.sinking().is_active(),
             inside_transport: entity.passenger_role().is_inside_transport(),
-            rocking: entity.rocking().map(|_| ()),
+            rocking: at.sim.entities().rocking(entity.stable_id()).map(|_| ()),
             mission: Mission::of(&hot.mission()),
             tethered: entity.is_tethered(),
             selected: hot.is_selected(),
@@ -1010,17 +1036,22 @@ impl ObjectRecord {
             seen,
             hud,
             details,
-            radar: crate::render::radar::RadarFacts::capture(
-                entity,
-                crate::sim::movement::ground_pose::entity_navigation_cell_words(
+            radar: {
+                let active_tube = at.sim.entities().active_tube(entity.stable_id());
+                crate::render::radar::RadarFacts::capture(
                     entity,
-                    at.cells.as_ref().map(|cells| cells.terrain()),
-                    Some((at.rules, at.sim.interner())),
+                    active_tube,
+                    crate::sim::movement::ground_pose::entity_navigation_cell_words(
+                        entity,
+                        active_tube,
+                        at.cells.as_ref().map(|cells| cells.terrain()),
+                        Some((at.rules, at.sim.interner())),
+                    )
+                    .ok(),
+                    at.cells.as_ref(),
+                    at.binary_frame,
                 )
-                .ok(),
-                at.cells.as_ref(),
-                at.binary_frame,
-            ),
+            },
             pose,
             shp_body_facing: if at.rules.ares() {
                 hot.body_facing().current_ares(at.binary_frame)
@@ -1369,7 +1400,7 @@ pub(crate) struct Miner {
 }
 
 impl Miner {
-    /// The ore-gathering overlay reads Is_Moving_Now at the display frame (0x0073D114).
+    /// The miner is at rest on its resource layer in this frame.
     pub(crate) fn is_harvesting_at_rest(self) -> bool {
         self.harvesting_at_rest
     }
@@ -1813,6 +1844,17 @@ impl ObjectRecord {
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
         rules: &crate::rules::ruleset::RuleSet,
     ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |_, _| {})
+    }
+
+    fn capture_with_test_effect(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        install: impl FnOnce(&mut crate::sim::entity_store::EntityStore, u64),
+    ) -> Self {
         let mut sim = Simulation::new();
         *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
         // A fixture may have interned the entity's names elsewhere: give the
@@ -1825,6 +1867,7 @@ impl ObjectRecord {
         }
         *sim.resolved_terrain_mut_for_test() = terrain.cloned();
         sim.entities_mut_for_test().insert(entity.clone());
+        install(sim.entities_mut_for_test(), entity.stable_id());
         *sim.entities_mut_for_test()
             .body_facing_mut_for_test(entity.stable_id())
             .unwrap() = body_facing;
@@ -1835,6 +1878,85 @@ impl ObjectRecord {
             .object(entity.stable_id())
             .cloned()
             .expect("the inserted entity has a record")
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `rocking` installed in the
+    /// store column (insert-first, then `set_rocking_for_test`) before
+    /// presentation capture freezes its angles and presence.
+    pub(crate) fn of_test_in_with_hot_and_rocking(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        rocking: crate::sim::rocking::RockingState,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            assert!(store.set_rocking_for_test(id, Some(rocking)));
+        })
+    }
+
+    /// [`Self::of_test`] with `rocking` installed in the store column
+    /// before presentation capture, as in
+    /// [`Self::of_test_in_with_hot_and_rocking`].
+    pub(crate) fn of_test_with_rocking(
+        entity: &GameEntity,
+        rocking: crate::sim::rocking::RockingState,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_rocking(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            rocking,
+        )
+    }
+
+    /// [`Self::of_test_in_with_hot`] with `berserk` installed in the store
+    /// column (insert-first, then `set_berserk_for_test`) before
+    /// presentation capture freezes it.
+    pub(crate) fn of_test_in_with_hot_and_berserk(
+        entity: &GameEntity,
+        body_facing: crate::sim::movement::FacingClass,
+        status: crate::sim::entity_store::HotStatus,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+    ) -> Self {
+        Self::capture_with_test_effect(entity, body_facing, status, terrain, rules, |store, id| {
+            let state = crate::sim::combat::BerserkState::for_test(berserk, 0);
+            assert!(store.set_berserk_for_test(id, state));
+        })
+    }
+
+    /// [`Self::of_test_in`] with `berserk` installed in the store column
+    /// before presentation capture.
+    pub(crate) fn of_test_in_with_berserk(
+        entity: &GameEntity,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        rules: &crate::rules::ruleset::RuleSet,
+        berserk: bool,
+    ) -> Self {
+        Self::of_test_in_with_hot_and_berserk(
+            entity,
+            crate::sim::movement::FacingClass::default(),
+            crate::sim::entity_store::HotStatus::default(),
+            terrain,
+            rules,
+            berserk,
+        )
+    }
+
+    /// [`Self::of_test`] with `berserk` installed in the store column
+    /// before presentation capture.
+    pub(crate) fn of_test_with_berserk(entity: &GameEntity, berserk: bool) -> Self {
+        Self::of_test_in_with_berserk(
+            entity,
+            None,
+            crate::rules::ruleset::RuleSet::empty_for_test(),
+            berserk,
+        )
     }
 
     /// [`Self::of_test_in`] with an explicit [`crate::sim::entity_store::HotRow`]

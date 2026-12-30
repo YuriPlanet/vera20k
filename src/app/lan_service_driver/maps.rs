@@ -1,6 +1,6 @@
 //! Setup-dialog driver for [`crate::app::lan_service::maps::Transfers`] (`Layer::Entry`).
 
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 use anyhow::{Result, anyhow};
 
@@ -228,7 +228,7 @@ pub(super) fn receive(
     game_config: Option<&crate::util::config::GameConfig>,
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
-    source: SocketAddrV4,
+    source: SocketAddr,
     bytes: &[u8],
 ) -> Result<()> {
     let (scope, admitted_host, mut maps) = {
@@ -275,6 +275,11 @@ fn lan_transfer_failure_message(
     mods: &crate::app::mods::Mods,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) -> Option<String> {
+    if let Some(notice) = error.chain().find_map(|cause| {
+        cause.downcast_ref::<crate::app::shell_network_setup::LanAgreementMismatchNotice>()
+    }) {
+        return Some(notice.0.clone());
+    }
     if error
         .chain()
         .any(|cause| cause.is::<crate::rules::room_inis::GameplayIniRootsMismatch>())

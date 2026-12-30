@@ -38,15 +38,21 @@ mod tests;
 /// Walk75BD70 completes a retained subcell head within 17 world leptons: the
 /// owner's XY less the head's, `dx² + dy²` through `Sqrt_Approx` and
 /// `Math::ftol` (`0x0075BD33..0x0075BD70`).
+///
+/// Phobos (`WalkLocomotionClass_ProcessMoving_SlowdownDistance`, hooks
+/// `0x0075BD70` and `0x005B11DD`) completes it within the mover's
+/// GetCurrentSpeed instead, which `current_speed` then carries.
 pub fn completed_walk_head(
     position: &Position,
     locomotor: &Option<LocomotorState>,
+    current_speed: Option<i32>,
 ) -> Option<crate::sim::components::DriveCoord> {
     let loco = locomotor.as_ref()?;
     // Walk 75BD70 accepts distance through 16; Mech 5B11DD through 15.
-    let threshold = match loco.active_kind() {
-        LocomotorKind::Walk => 17,
-        LocomotorKind::Mech => 16,
+    let threshold = match (loco.active_kind(), current_speed) {
+        (LocomotorKind::Walk | LocomotorKind::Mech, Some(speed)) => speed,
+        (LocomotorKind::Walk, None) => 17,
+        (LocomotorKind::Mech, None) => 16,
         _ => return None,
     };
     let head = loco.step_head()?;

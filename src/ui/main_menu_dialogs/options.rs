@@ -676,9 +676,9 @@ impl HealthBarMode {
     }
 }
 
-/// The HD art list (`render::hd_switch`, `[VERA] HdArt=`): Off, the original
-/// picture, or On, the HD art over the world and the HD sidebar. The HD art
-/// key (Page Up) flips the same setting in a match. Presentation only.
+/// The HD art list (`render::hd_switch`, `[VERA] HdArtWithPack=`): Off, the
+/// original picture, or On, the HD art over the world and the HD sidebar. The
+/// HD art key (Page Up) flips the same setting in a match. Presentation only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdLook {
     #[default]
@@ -689,7 +689,7 @@ pub enum HdLook {
 impl HdLook {
     const ALL: [Self; 2] = [Self::Off, Self::On];
 
-    /// The list's rows, top to bottom; the first is the default.
+    /// The list's rows, top to bottom.
     pub fn choices() -> Vec<Self> {
         Self::ALL.to_vec()
     }
@@ -709,11 +709,6 @@ impl HdLook {
             Self::Off => "VERA:HdLookOff",
             Self::On => "VERA:HdLookOn",
         })
-    }
-
-    /// The rows while no HD art pack runs: Off alone.
-    pub fn choices_without_pack() -> Vec<Self> {
-        vec![Self::Off]
     }
 }
 
@@ -1024,7 +1019,7 @@ pub enum LauncherComboId {
     HealthBars,
     /// The whole-viewport colour filter.
     ColorVision,
-    /// HD art, Off or On (`[VERA] HdArt=`).
+    /// HD art, Off or On (`[VERA] HdArtWithPack=`).
     HdLook,
     /// VERA's interface language. Its rows are each language's own name for
     /// itself, so they need no translation.
@@ -1269,6 +1264,10 @@ pub enum LauncherCheckboxId {
     /// The music plays both editions' songs, Red Alert 2's and Yuri's
     /// Revenge's; off, each edition plays only its own. Takes effect at once.
     MixEditionPlaylists,
+    /// Blasts in sight carry further and the battle gets quieter as the
+    /// camera zooms out; off, the original's sound
+    /// (`audio::sfx::distance`). Takes effect at once.
+    DistanceSound,
     /// Shift + left click on a mobile build cameo queues several copies.
     ShiftQueue,
     /// The player's damaged buildings are sent the Repair order by themselves.
@@ -1301,8 +1300,6 @@ pub enum LauncherCheckboxId {
     VeraIcon,
     /// A sidebar drawn at a whole multiple draws its radar at that multiple.
     HdRadar,
-    /// A sidebar drawn at a whole multiple draws from smoothed xBR copies.
-    SmoothSidebar,
     /// The online client's enlarged art draws lightly smoothed.
     SmoothOnlineMenus,
     /// The main menu, Single Player, Movies & Credits, Skirmish and Options
@@ -1380,6 +1377,10 @@ pub enum LauncherCheckboxId {
     /// Experimental: draw a translucent preview of the selected building while
     /// placing (`[VERA] PlacementPreview=`), default off.
     PlacementPreview,
+    /// Experimental: combine multiple installed mods in a chosen load order
+    /// from the Mods screen without altering mod folders on disk
+    /// (`[VERA] MultiModMode=`), under `ExperimentalMaster`, default off.
+    MultiModMode,
     /// `[VERA] SkirmishCheats=`: allow offline cheat codes and the in-game
     /// Cheat Panel in offline Skirmish and Campaign. Default off; never
     /// admitted in online matches or replays.
@@ -1408,6 +1409,7 @@ impl LauncherCheckboxId {
                 | Self::BuildPerimeter
                 | Self::ChatBox
                 | Self::PlacementPreview
+                | Self::MultiModMode
         )
     }
 
@@ -1577,7 +1579,6 @@ pub const ROWS: &[Row] = {
         row!(Interface, List(Sidebar), "Sidebar"),
         row!(Interface, List(SidebarColumns), "SidebarColumns"),
         row!(Interface, Checkbox(HdRadar), "HdRadar"),
-        row!(Interface, Checkbox(SmoothSidebar), "SmoothSidebar"),
         row!(Interface, List(HealthBars), "HealthBars"),
         row!(
             Interface,
@@ -1634,6 +1635,7 @@ pub const ROWS: &[Row] = {
             "STT:MainOptSliderVoice"
         ),
         row!(Audio, Checkbox(MixEditionPlaylists), "MixEditionPlaylists"),
+        row!(Audio, Checkbox(DistanceSound), "DistanceSound"),
         row!(
             Controls,
             Slider(Scroll),
@@ -1686,6 +1688,7 @@ pub const ROWS: &[Row] = {
         ),
         row!(Experimental, Checkbox(BuildPerimeter), "BuildPerimeter"),
         row!(Experimental, Checkbox(PlacementPreview), "PlacementPreview"),
+        row!(Experimental, Checkbox(MultiModMode), "MultiModMode"),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
         row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
@@ -1938,6 +1941,7 @@ impl Default for LauncherOptionsValues {
             C::HdMapPreviews,
             C::CommanderFeedback,
             C::BuildPerimeter,
+            C::DistanceSound,
             #[cfg(target_os = "android")]
             C::TouchControls,
             #[cfg(target_os = "android")]
@@ -2921,10 +2925,7 @@ mod tests {
             state.shell_checkbox_checked(C::SidebarSixTabs),
             "the tick stays"
         );
-        assert!(
-            state.checkbox_enabled(C::SmoothSidebar),
-            "other boxes stay live"
-        );
+        assert!(state.checkbox_enabled(C::HdRadar), "other boxes stay live");
         // Left Support Powers bar follows the master switch, and its sub-controls
         // require both the master switch and the left bar box.
         assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));

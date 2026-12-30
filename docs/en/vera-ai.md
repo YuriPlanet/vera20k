@@ -145,12 +145,10 @@ in RA2 Mode `TiberiumFarScan=`, or the harvester's Ares `Harvester.LongScan=`)
 of each of its refineries and harvesters, for ore a harvester could drive to
 and enter. This also works when it has no harvesters left. Once it finds
 some, for example after the ore grows back or a new refinery stands by a
-fresh field, it builds harvesters again, and its idle harvesters that have
-ore within their own long scan go back to it. A harvester still looks for ore
-only around itself, so one parked far from that ore stops again and the
-computer stops building harvesters until its next look. It does not destroy
-walls or expand to other islands to reach ore: ore behind a wall or across
-water counts once a way leads to it. Original AI keeps the original game's
+fresh field, it builds harvesters again. Its parked harvesters look for
+local ore first. If that fails, they can travel to a field near a refinery
+where they can unload. They still need a route to the field. They do not
+destroy walls or cross water to reach it. Original AI keeps the original game's
 behavior, unless [Fix Original Gameplay Bugs](original-bug-fixes.md#ai-fixes)
 is on. With that option every computer ignores the factory miss and looks
 for ore again in the same way.
@@ -282,23 +280,30 @@ In a LAN game, turns between command frames run at the next one.
   house can pay for them. Historical profiles keep early expansion disabled.
   VERA AI
   (`RefineryAtOre=yes` in `vera_ai_adaptive.ini`; the
-  historical commanders keep it off) puts a new refinery by the ore: at the
-  site off the ore, its middle within 20 cells across and down of the middle
-  of one of its construction yards and within 10 of one of its buildings,
-  where it may build, with the most ore within 7 cells of its middle that no
-  refinery of it already serves (ore within 6 cells of a refinery's middle);
-  the ore's worth as it lies now and each ore mine or gem drill there counted
-  as 2000. With no site worth 1500, the original search places it. Yuri's
-  slave miners deploy where they dig, as before. With `RefineriesPerField=yes`
-  as well (also on only in `vera_ai_adaptive.ini`), the commander still builds
-  one more refinery every 6000 frames past its first two (up to 4), and past
-  its first two, while such a site holds 4000 of ore that no refinery of it
-  serves, it builds one more ahead of its radar, battle lab and economy
-  multipliers, up to 6 standing. With `RefineryNeedsOre=yes` as well (also
-  on only in `vera_ai_adaptive.ini`), a refinery the clock adds past its
-  first two waits until such a site holds 1500 of ore that no refinery of it
-  serves, and ore counts for a site only where a harvester gets to it from
-  one of its construction yards, not behind a wall or a broken bridge. VERA AI (`TechSiting=yes`
+  historical commanders keep it off) looks for clear ground near ore. The
+  site must be within 20 cells on each axis of a construction yard or a
+  captured tech building that extends the base, and within 10 cells of one of
+  its buildings. A captured building on a cliff can support a refinery on
+  legal ground below it. The AI prefers the site with the most unserved ore
+  within 7 cells of its middle (ore within 6 cells of an existing refinery's
+  middle already counts as served). It uses the ore's current value and
+  counts each ore mine or gem drill as 2000. With no site worth 1500, the
+  original search places it. Yuri's slave miners deploy where they dig, as
+  before.
+
+  The normal schedule adds a refinery every 6000 frames after the first
+  two, up to four or up to five with base expansion and multiple yards.
+  With `RefineriesPerField=yes`, a new field worth at least 4000 can move
+  the next refinery ahead of radar, the battle lab and economy multipliers,
+  up to six standing refineries. With `RefineryNeedsOre=yes`, only ore in
+  harvester zones around a yard or an eligible outpost counts. A scheduled
+  refinery after the first two needs at least 1500 in unserved ore. When both
+  `NextGen=yes` and `RefineryNeedsOre=yes` are active, the commander raises
+  the minimum after the first two refineries to 4000 plus 1500 for each
+  harvester beyond one per refinery. The same minimum applies to refineries
+  requested on the regular schedule.
+
+  VERA AI (`TechSiting=yes`
   in `vera_ai_adaptive.ini`; the historical commanders keep it off) puts a
   tech building, one that neither makes units nor defends, nor gathers, nor
   serves units (radar, battle lab, ore purifier, industrial plant, spy
@@ -349,7 +354,9 @@ In a LAN game, turns between command frames run at the next one.
   building near its base, and mends
   a broken bridge near it, since a bridge can be the way to ore or to the
   enemy (`MendBridges=`), or on the way to the enemy, where the mended
-  bridge may be a shorter way in (`MendWays=`). An engineer that comes no
+  bridge may be a shorter way in (`MendWays=`). Its armies plan their ways
+  over a high bridge as soon as anyone's engineer has repaired it. An
+  engineer that comes no
   nearer to a bridge's repair hut for 1800 frames gives that hut up, and its
   engineers leave it for 9000 frames. VERA AI (`MendRoutes=yes` in
   `vera_ai_adaptive.ini`; the historical commanders keep it off) mends
@@ -538,8 +545,17 @@ In a LAN game, turns between command frames run at the next one.
   holds each kind of base defense to a small count the threat it has seen
   sets. Those that hit aircraft (Patriot missiles, flak and gattling
   cannons): one per 1500 of the enemy aircraft that threaten its buildings,
-  at least one and at most four, and none while two of them reach every
-  building those aircraft threaten. Those that cost 1500 or more and draw
+  normally one to four. Two guns in reach of every threatened building
+  are usually enough. When a naval missile launcher approaches, the AI
+  counts its full salvo even if the ship is damaged. It can request one
+  more gun than the number of incoming missiles, up to six in total.
+  A building exposed to three or more missiles at once needs three guns.
+  Only working guns that can acquire and damage the approaching missiles
+  count as cover. The commander checks for a legal site on the incoming
+  side and the available power. Only its chosen interceptor can use the
+  extra slots. Ordinary defenses keep their usual limits.
+
+  Those that cost 1500 or more and draw
   power (prism towers, tesla coils, psychic towers, grand cannons): one per
   5000 of the raid its home guard is sized by (`Guard=`, the biggest
   lately), for 5400 frames after it saw that raid, one to three. The rest
@@ -618,8 +634,9 @@ In a LAN game, turns between command frames run at the next one.
 
 Its values are in `[VeraAIBrain]` of `src/rules/vera_ai.ini`, with a comment on
 each key. It writes its reasoning to the `vera_ai` log target
-(`RUST_LOG=vera_ai=info`): what it builds and why, each attack with its odds,
-each retreat, and a report every 900 frames.
+(`RUST_LOG=vera_ai=debug`): what it builds and why, each attack with its odds,
+each retreat, and a report every 900 frames. Team posture changes stay at
+`info` as low-frequency milestones.
 
 ### How VERA AI chooses a strategy
 
@@ -727,17 +744,32 @@ objective nearby.
 
 ### VERA AI drops its paratroopers
 
-VERA AI (`ParaDrops=yes` in `vera_ai_adaptive.ini`; the historical
-commanders keep it off) drops a free paradrop the moment it is ready: a drop
-held back wastes its recharge. With `MultiTactics=` or `AirDrops=` it drops
-on a clear chance in the enemy's base: the target of an attack under way
-whose army is within 20 cells of it, or an enemy refinery with no base
-defense it knows of in reach and enemy units worth less than 1,000 near it;
-either with no anti-aircraft it knows of within 10 cells. The paratroopers
-that land there go for that building and the ones near it, then rejoin the
-army. Otherwise it drops them at home, by the building nearest an enemy
-raiding its base, else where its army gathers. A paid or draining paradrop,
-or one Ares aims with its own AI targeting, stays with the House AI.
+With `ParaDrops=yes`, VERA AI uses a free paradrop as soon as it is ready
+so the next one can start charging. The historical commanders leave this
+option off. Paid drops, draining drops and those with Ares AI targeting
+stay with the House AI.
+
+With `MultiTactics=yes` or `AirDrops=yes`, an attacking commander first
+tries to support an attack when part of its force is within 20 cells of the
+target. It avoids known anti-aircraft units and buildings within 10 cells.
+
+With `NextGen=no`, the fallback is the nearest exposed enemy refinery.
+An exposed site is clear of known anti-aircraft fire within 10 cells and
+has less than 1,000 credits of enemy infantry and vehicles within 8 cells.
+The commander also leaves a one-cell margin beyond the ground range of
+known base defenses.
+
+With `NextGen=yes`, the commander checks every target for these threats,
+including the target of an attack. It also checks longer anti-aircraft
+ranges up to 64 cells, the ground range of any armed building and known
+occupied firing positions within 10 cells. It only chooses land buildings.
+If it cannot support an attack, it compares exposed refineries, construction
+yards, factories, power plants and tech buildings. It favors valuable targets,
+especially construction yards, with few guards.
+
+Paratroopers raid nearby enemy buildings after landing, then rejoin the army.
+If there is no suitable target, or the commander uses `Turtle=yes`, it drops
+at home near a raid or at the army's rally point.
 
 ### VERA AI keeps spare power
 
@@ -756,6 +788,16 @@ plant also goes ahead of the refinery for an open ore field
 Floating Disc drains one of its plants.
 It only holds back power-hungry defenses still waiting in its plan; a
 defense already in its factory is not paused.
+With `FillBioReactors=yes` (`vera_ai_adaptive.ini`; the historical
+commanders keep it off) idle infantry at home goes into the free seats of
+its Bio Reactors before such a plant, the cheapest first: each adds the
+reactor's `ExtraPower=` at its health. Only infantry that costs no more than
+that power would cost as a new reactor goes in (an Initiate or a GI, not a
+Brute or a Yuri), and never spies, engineers or C4 carriers. Infantry on its
+way counts toward the spare power and leaves the army for up to 900 frames.
+With a free barracks and no urgent infantry task, it can train an Initiate
+for a cost-effective seat. A working Cloning Vat can supply a second seat.
+It still wants a plant when a single batch cannot cover the shortfall.
 
 ### VERA AI’s last stand
 
@@ -989,5 +1031,7 @@ All eight undecided games against the previous VERA AI were played as Yuri.
   House AI from dropping them too.
 - `src/sim/vera_commander/power_margin.rs`: the spare power VERA AI keeps
   (`PowerMargin=`); `need` says when a power plant goes first.
+  `army/bio_reactors.rs` covers that need with idle infantry in its Bio
+  Reactors first (`FillBioReactors=`).
 - `src/sim/vera_commander/team.rs`: alliance-level team coordinator above 2+
   mutually allied VERA AI commanders (`TeamCommand=`).

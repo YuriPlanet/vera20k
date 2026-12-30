@@ -15,9 +15,10 @@ deck. Over uneven ground it does not:
 - a vehicle crossing a dip sinks below the drawn bridge;
 - a slope under the span tilts the vehicle;
 - move rings and order lines land on the ground under the deck;
-- a high-bridge piece on a sloped cell is refused when the map loads
-  (the slope gate in Overlay Mark, `0x005FC5CD`), which leaves a hole in the
-  bridge.
+- a destroyed high-bridge piece over a steep slope is refused when the bridge
+  is rebuilt (the slope gate in Overlay Mark, `0x005FC5CD`), which leaves a
+  hole in the bridge. The gate refuses no high-bridge piece the map itself
+  places, because the original places those before it knows the slopes.
 
 Mapmakers therefore keep the ground under a high bridge flat.
 
@@ -35,7 +36,7 @@ heights and ranges, the bridge's picture and shadow, clicks on the bridge,
 order lines and move rings all read it. A vehicle on the span stays level.
 Units under the span follow the ground as before.
 
-A span may stand over a slope that the original would refuse.
+A span over a steep slope can be rebuilt, which the original would refuse.
 
 The level is recorded when the bridge is placed and kept after that: if the
 ground under a standing bridge changes later, the deck stays where it was. A

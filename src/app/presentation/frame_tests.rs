@@ -149,7 +149,7 @@ fn a_frame_lists_its_buildings_in_id_order() {
     use crate::render::snapshot::SnapshotObject;
     for record in frame.objects() {
         let actor = sim.entities().get(record.stable_id()).unwrap();
-        let size = (actor.category() == EntityCategory::Structure)
+        let size = (actor.category().is_structure())
             .then(|| actor.seldom.type_facts.foundation().dimensions())
             .map(|(w, h)| (u32::from(w), u32::from(h)));
         assert_eq!(record.radar_foundation(), size);
