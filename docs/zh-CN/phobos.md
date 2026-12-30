@@ -80,6 +80,7 @@ lang: zh-CN
 - [弹头动画](phobos-warhead-animation.md)
 - [弹头生效条件](phobos-warhead-trigger-conditions.md)（生命值阈值、等级、中立目标与 `EffectsRequireVerses`）
 - [Custom radiation types](phobos-custom-radiation.md)
+- 已在坠落或沉没的单位，被辐射直接伤害打掉最后的生命值时，那一帧仍会继续坠落或下沉（钩子 `0x4D7431`）
 - [Shields](phobos-shields.md)（伤害吸收、护盾条、护盾色调、破坏、重生和自我修复）
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [地形动画扩展与地形摧毁特效](phobos-terrain-animation.md)（非生成器的 `IsAnimated`、`AnimationLength`、`DestroyAnim` 与 `DestroySound`）

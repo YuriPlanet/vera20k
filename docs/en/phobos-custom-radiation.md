@@ -74,7 +74,8 @@ shared global gate. An unlisted `RadSiteWarhead` is allocated as Phobos'
 constructor-default warhead (`Damage=0`, no effects), so a typo never inherits
 the real `[Radiation]` warhead and the site still resolves a valid type handle.
 
-A direct radiation hit that kills a unit ends its movement for that frame.
+A direct radiation hit that kills a unit ends its movement for that frame,
+unless the unit was already sinking, or falling with no Magnetron holding it.
 An attack dog or other `NotHuman=yes` infantry can stay active while its death
 animation plays. If a `RadSiteWarhead.Detonate=yes` blast kills it, it still
 takes that step, even if it survived a direct hit earlier in the same frame.

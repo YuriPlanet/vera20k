@@ -87,6 +87,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Warhead animations](phobos-warhead-animation.md)
 - [Warhead trigger conditions](phobos-warhead-trigger-conditions.md) (health thresholds, veterancy, neutral targets and `EffectsRequireVerses`)
 - [Custom radiation types](phobos-custom-radiation.md)
+- A unit that is already falling or sinking keeps doing so in the frame a direct radiation hit takes its last Health (hook `0x4D7431`)
 - [Shields](phobos-shields.md) (damage absorption, shield bar, shield tint, break, respawn and self-healing)
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Animated terrain and destruction effects](phobos-terrain-animation.md) (`IsAnimated` for non-spawners, `AnimationLength`, `DestroyAnim` and `DestroySound`)
