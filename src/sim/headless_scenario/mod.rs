@@ -621,6 +621,15 @@ pub fn record_authored_match(
     launch: crate::sim::replay::ReplayLaunchInput<'_>,
     frames: u32,
 ) -> anyhow::Result<crate::sim::replay::ReplayLog> {
+    let log = begin_authored_match(scene, launch)?;
+    record_frames(&mut scene.runtime, log, frames, &[])
+}
+
+/// Capture the start before calling `record_match` with a live minute index.
+pub fn begin_authored_match(
+    scene: &mut HeadlessScenario,
+    launch: crate::sim::replay::ReplayLaunchInput<'_>,
+) -> anyhow::Result<crate::sim::replay::ReplayLog> {
     let sim = &mut scene.runtime.simulation;
     crate::sim::replay::prepare_authored_replay_world(sim);
     sim.hash_state_every(std::num::NonZeroU64::MIN);
@@ -647,7 +656,7 @@ pub fn record_authored_match(
             ..Default::default()
         },
     )?));
-    record_frames(&mut scene.runtime, log, frames, &[])
+    Ok(log)
 }
 
 /// Record a continuation without rebuilding the map or launching the match again.
