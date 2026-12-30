@@ -1779,6 +1779,12 @@ fn what_one_player_clicks_never_changes_a_kratos_roll() {
             DEATH,
         ),
         (
+            "a random gift's chance",
+            "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=8\nGiftBox.RandomType=yes\nGiftBox.Chances=0.5\n",
+            false,
+            DEATH,
+        ),
+        (
             "a gift's cell",
             "GiftBox.OpenWhenDestroyed=yes\nGiftBox.Types=GIFT\nGiftBox.Nums=1\nGiftBox.RandomRange=3\n",
             false,
@@ -1791,7 +1797,9 @@ fn what_one_player_clicks_never_changes_a_kratos_roll() {
             DEATH,
         ),
     ];
-    let outcome = |keys: &str, attacker_carries: bool, hits: &[i32], clicks: u32| {
+    // The match's hash, and what the rolls decided. The hash also holds the
+    // shared generator, so only the second part can show that it decides.
+    let outcome = |keys: &str, attacker_carries: bool, hits: &[i32], clicks: u32, shared: u32| {
         let (mut sim, rules, firer, target) = scene("", &format!("[Luck]\nDuration=-1\n{keys}"));
         // The hash tells names apart by the order they were first used in.
         for name in ["BOOM", "FLASH"] {
@@ -1813,20 +1821,132 @@ fn what_one_player_clicks_never_changes_a_kratos_roll() {
         for _ in 0..clicks {
             sim.main_rng.next_u32();
         }
+        for _ in 0..shared {
+            sim.scenario_rng.next_u32();
+        }
         for &damage in hits {
             detonate_with_damage(&mut sim, &rules, firer, target, damage);
         }
-        sim.state_hash()
+        let units: Vec<_> = sim
+            .entities()
+            .iter_sorted()
+            .map(|(id, unit)| {
+                let health = sim.entities().health(id).map(|health| health.current());
+                (
+                    unit.type_ref(),
+                    unit.position.rx(),
+                    unit.position.ry(),
+                    health,
+                )
+            })
+            .collect();
+        let anims: Vec<_> = sim.anims().map(|(_, anim)| anim.type_id()).collect();
+        (sim.state_hash(), (units, anims))
     };
-    let changed: Vec<&str> = rolls
-        .into_iter()
-        .filter(|&(_, keys, attacker_carries, hits)| {
-            let untouched = outcome(keys, attacker_carries, hits, 0);
-            (1..=8).any(|clicks| outcome(keys, attacker_carries, hits, clicks) != untouched)
-        })
-        .map(|(rolled, ..)| rolled)
-        .collect();
-    assert!(changed.is_empty(), "{changed:?}");
+    let (mut by_clicks, mut not_by_shared) = (Vec::new(), Vec::new());
+    for (rolled, keys, attacker_carries, hits) in rolls {
+        let play = |clicks, shared| outcome(keys, attacker_carries, hits, clicks, shared);
+        let (hash, decided) = play(0, 0);
+        if (1..=8).any(|clicks| play(clicks, 0).0 != hash) {
+            by_clicks.push(rolled);
+        }
+        if (1..=8).all(|shared| play(0, shared).1 == decided) {
+            not_by_shared.push(rolled);
+        }
+    }
+    assert!(by_clicks.is_empty(), "a click changes {by_clicks:?}");
+    assert!(
+        not_by_shared.is_empty(),
+        "the shared generator does not decide {not_by_shared:?}"
+    );
+}
+
+/// A unit at rest skips most of its turn, except on the machine where one of
+/// its voice lines waits to be played. Kratos effects count their carrier's
+/// turns, so a carrier must not rest: its effects would stand still, and in an
+/// online match they would run on for one player alone.
+#[test]
+fn kratos_effects_run_on_while_their_carrier_has_nothing_to_do() {
+    let rules = rules_with(
+        "",
+        "AttachEffectTypes=Brief\n\
+         [Brief]\nDuration=20\n\
+         [InfantryTypes]\n0=SOLDIER\n\
+         [SOLDIER]\nStrength=125\nArmor=none\nSpeed=4\nSpeedType=Foot\nMovementZone=Infantry\n",
+    );
+    // The frame each carrier's effect ended on, and the match's hash per frame.
+    let play = |rests: bool, voices_wait: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_20);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.session_mut_for_test()
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.sleep_idle_objects(rests);
+        let spawn = |sim: &mut Simulation, name: &str, house: &str, cell: u16| {
+            sim.spawn_object(name, house, cell, cell, 0, &rules)
+                .expect(name)
+        };
+        // A house without a building loses on the first frame.
+        spawn(&mut sim, "BOXHOST", "Russians", 28);
+        let mut carriers = vec![
+            spawn(&mut sim, "GIFT", "Americans", 6),
+            spawn(&mut sim, "SOLDIER", "Americans", 10),
+            spawn(&mut sim, "BOXHOST", "Americans", 14),
+        ];
+        let frame = |sim: &mut Simulation| {
+            sim.advance_app_frame(
+                &[],
+                &rules,
+                33,
+                crate::sim::world::TickLane::Ordinary,
+                &mut FrameEffects::default(),
+            )
+            .expect("an ordinary frame");
+        };
+        let mut rested = vec![false; carriers.len()];
+        for _ in 0..90 {
+            frame(&mut sim);
+            for (rested, &id) in rested.iter_mut().zip(&carriers) {
+                *rested |=
+                    sim.substrate.entities.sleeps_until(id).is_some() || sim.steady_for_test(id);
+            }
+        }
+        assert_eq!(rested, vec![rests; carriers.len()], "without an effect");
+        for &id in &carriers {
+            sim.kratos_ae_attach_one(
+                id,
+                "Brief",
+                crate::sim::kratos_attach_effect::KratosAeAttachContext::default(),
+                &rules,
+            );
+        }
+        // This one has the effect by its type, from its first turn on.
+        carriers.push(spawn(&mut sim, "TARGET", "Americans", 20));
+        let mut started = vec![false; carriers.len()];
+        let mut ended = vec![None; carriers.len()];
+        let mut hashes = Vec::new();
+        for n in 1..=40 {
+            if voices_wait {
+                sim.prepare_unit_voice_visits(carriers.iter().copied().collect());
+            }
+            frame(&mut sim);
+            for (at, &id) in carriers.iter().enumerate() {
+                let carries = ae_count(&sim, id) > 0;
+                started[at] |= carries;
+                if started[at] && !carries && ended[at].is_none() {
+                    ended[at] = Some(n);
+                }
+            }
+            hashes.push(sim.state_hash());
+        }
+        (ended, hashes)
+    };
+    let awake = play(false, false);
+    assert!(awake.0.iter().all(Option::is_some), "{:?}", awake.0);
+    let (at_rest, voices_wait) = (play(true, false), play(true, true));
+    assert_eq!([&at_rest.0, &voices_wait.0], [&awake.0, &awake.0]);
+    assert!(at_rest.1 == awake.1, "the match differs while they rest");
+    assert!(voices_wait.1 == awake.1, "the match differs with a voice");
 }
 
 #[test]
