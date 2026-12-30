@@ -1649,23 +1649,29 @@ this feature, host on LAN with the same installed series and matching builds.
 
 Campaign controls share the existing global channel. Each record
 carries a stage attempt and either the LAN room scope or the authenticated WOL
-match identity. Stage and narrative aborts are sent directly over that route
-before teardown. These final UDP notifications are best effort. A stage
-abort that arrives during the outcome is retained for the result. Narrative
-readiness also carries the boundary ordinal and
-simulation tick. The host releases the hold when the playing sources have
+match identity. A stage abort is sent directly over that route before teardown.
+This final UDP notification is best effort. A stage abort that arrives during
+the outcome is retained for the result. Narrative readiness also carries the
+boundary ordinal and simulation tick. The host releases the hold when the playing sources have
 reported readiness for that boundary. The simulation records the resulting
 scenario service inputs at the same point for diagnostic replay. Playing
 clients exclude the hold from lag reporting. On an ordered WOL match that
 supports shared pause, the host requests a relay pause and resumes the clock
-after all playing peers acknowledge the release. The host leaves an existing
-player pause in place. The relay stops sealing at its acknowledged frontier
+after all playing peers acknowledge the release, or after 3 seconds. The host
+leaves an existing player pause in place. The relay stops sealing at its acknowledged frontier
 and continues from there without counting the stopped wall time. A connection
 watcher reconstructs the scenario services locally, without playing the clips
 or sending readiness, and follows the relay's sealed frontier. Frames already
 sealed before the pause remain available to watchers. If the relay cannot
 pause (for example, with an older relay among several or during its pause
 cooldown), the frontier can advance while the players are held.
+
+When a game leaves a hold changes how long its world stands still at that tick,
+never the world: a chrono effect, which does change it, always runs to its end.
+So the games need not agree on the moment, and they wait for each other only as
+long as it helps the players. A player who is there, however slow their PC, has
+180 seconds from the time each other game is ready; after that the others go
+on. Nobody is sent back to the menu.
 
 `MatchSession::NetworkPhase` owns the result vote and stage handoff. **Retry**
 reuses the current stage’s entry record. A route uses the carry-over captured
@@ -1683,8 +1689,57 @@ that receives Begin late still has time to send and retry its receipt. The
 reopened room publishes the chosen
 stage and carry-over. It auto-starts only if its playing roster still
 matches the voted roster. A LAN successor uses the connected playing sources
-and must meet the target stage’s player limits. Departure during the vote or
+and must meet the target stage’s player limits. Departure during a LAN vote or
 an expired handoff aborts it. Watcher departure leaves the quorum alone.
+
+#### Missing players
+
+`session::CampaignQuorum` decides for holds and the result vote whom the games
+wait for and who leads. On an ordered match a playing source is absent once it
+has left, or once the relay's Status has named it silent for 20 seconds without
+a break ([Missing players and silence](https://github.com/YuriPlanet/vera20k/blob/main/services/relay/README.md#missing-players)).
+The relay names a player 10 seconds after their last packet, so the others wait
+about half a minute. The network thread of a slow PC goes on answering the
+relay through a long frame or loading step, so being slow alone does not get a
+PC named. Three cases do: a game stuck in one step for more than a minute, a
+browser page that stands still, since it has no such thread, and a player the
+others already started the match without, until their game has loaded. A
+game that was itself cut off starts counting again when it hears the relay
+again. A player heard again is waited for again. A direct LAN match has no
+relay to say so and keeps its own reconnect dialog.
+
+The host leads while it is not absent; otherwise the first remaining playing
+source does, and sends what the host would have sent. The ready games repeat
+their readiness and their vote every few seconds, so one who starts to lead
+learns what the others said earlier. Whoever leads also stops the relay's clock
+at a hold. Another player's game does so when nobody has within 5 seconds, and
+lifts the pause of a hold whose maker is absent. The others may have left a hold
+long before a returning or late player comes to it. So a game stops no clock
+while its connection is gone or back for less than 5 seconds, nor once it has
+told the others to go on. A lead who is back or joined late, and still more than
+5 seconds behind, waits like any other player.
+
+A returning player replays the match from where they lost it. Each game that had
+stopped waiting for them tells them the last hold that is over, again and again
+until the message has arrived, and one that is asked about a hold that is over
+answers the same. The returning game then passes every hold up to that one
+without playing its clips.
+
+Online the vote and the handoff go on without an absent player, whoever leads.
+Each step is repeated every 3 seconds to those who have not answered it, and
+nobody takes back what they said, so a new lead goes on where the last one
+stopped, and a player who comes back in the middle answers from where they are.
+A player who was cut off earlier in the match and has not voted when the 120
+seconds of the vote are over is left out too, even while they are back and
+catching up. A player the relay never lost touch with ends the campaign for
+everyone by choosing **Leave** or by not voting in that time. One it did lose
+touch with leaves alone, and the others go on. The next stage's recipe still
+names everyone who played the last one to its end: the reopened room is where
+its host sees to who plays on, and it starts by itself only once they are all
+back. The lobby opens the room again when the last player has finished the
+match, so the others can wait there for the absent one until they are back or
+the lobby lets them go after 10 minutes of silence
+([lobby protocol](lobby-protocol.md)).
 
 #### Releases and rollback
 
@@ -1741,7 +1796,11 @@ command stream above is an intentional adaptation.
   conditional primary-global response-time reads and signed versus unsigned
   arithmetic. Guest GO completion gives the primary global channel its separate
   timing. After gameplay peers are installed, `52EA18`/`52EA4F` select independent
-  private and primary-global retry intervals.
+  private and primary-global retry intervals. An online match takes both from its
+  players' pings, so between players close to each other a message can be given up
+  before its receipt is back. A campaign's holds and votes wait for receipts. So
+  there a primary-global message is sent again after a quarter of a second at the
+  earliest, and given up after about 10 seconds at the earliest.
 - The initial successful player barrier resets response history through the
   shared `48BAA0` owner. This preserves pending traffic, original send timestamps,
   sequence counters and receive history. WOL's periodic reset scheduling and its

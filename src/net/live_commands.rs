@@ -604,8 +604,27 @@ impl LiveCommandSession {
             .is_some_and(|session| session.request_speed(frames_per_second))
     }
 
+    /// VERA: a bit for each participant of a relay match whom the others
+    /// wait for no longer where the games themselves wait: a player who left,
+    /// or whom the relay has not heard from for half a minute. A direct LAN
+    /// match has no relay to say so.
+    pub fn absent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.absent_sources())
+    }
+
+    /// VERA: a bit for each participant the relay lost touch with at some
+    /// time in this match, back since or not.
+    pub fn ever_silent_sources(&self) -> u32 {
+        self.sequenced
+            .as_ref()
+            .map_or(0, |session| session.ever_silent_sources())
+    }
+
     /// Authored presentation is a deliberate local hold on every player.
-    /// Only the host controls the shared relay clock for this boundary.
+    /// Whoever leads there stops the shared relay clock for it. Should they
+    /// not, having dropped out, another player does.
     pub fn set_narrative_hold(&mut self, hold: Option<NarrativeHold>) {
         if let Some(session) = &mut self.sequenced {
             session.set_narrative_hold(hold);

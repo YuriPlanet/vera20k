@@ -651,7 +651,9 @@ them, and pauses and speed changes count them as able to follow, because their
 Ready must name the others' build. Before the start, their Leave or a different
 startup agreement ends only their own part in it, not the others' start. Where the
 games themselves wait for every player, as at a cutscene of an online campaign,
-they wait for this one as for any silent player.
+they go on without this one as without any silent player: once Status has named
+them for 20 seconds. Older games wait for them there for 3 minutes and then end
+the mission for everyone.
 
 A slow PC that joins late reports its backlog as after a long outage, so the clock
 can slow for everyone until it has caught up (Pace, above). A new process reports
