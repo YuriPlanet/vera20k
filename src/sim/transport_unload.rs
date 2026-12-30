@@ -1559,9 +1559,18 @@ pub(crate) fn unit_mission_unload(
                     //73D86C dispatches the active ILocomotion+4C owner.
                     // Jumpjet's (`0x0054B6E0`) snaps the body. VERA
                     // `[JumpjetControls] SmoothFacing=` (off by default)
-                    // turns it at its ROT instead.
+                    // turns it at its ROT instead. So does Phobos
+                    // `JumpjetLocomotionClass_DoTurn` (vtable slot
+                    // `0x7ECDB4`), with the locomotor's own heading beside it.
                     let desired = (face_octant as u16) << 13;
                     if smooth_jumpjet_turn {
+                        hot.body_facing_mut().set(desired, now);
+                    } else if rules.phobos()
+                        && entity
+                            .locomotor
+                            .as_mut()
+                            .is_some_and(|locomotor| locomotor.aim_jumpjet_facing(desired, now))
+                    {
                         hot.body_facing_mut().set(desired, now);
                     } else {
                         crate::sim::movement::locomotor_do_turn(

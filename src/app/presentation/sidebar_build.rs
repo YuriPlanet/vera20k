@@ -94,14 +94,19 @@ pub(crate) fn build_sidebar_chrome_instances(
             draw_sidebar_chrome_with_six_tabs(
                 &mut frame,
                 &|part: SidebarPart, key: ArtKey, index: usize| {
-                    if spec.six_tabs
-                        && part == SidebarPart::Middle
-                        && key == ArtKey::Art
-                        && index == 0
-                    {
-                        atlas
-                            .six_tabs_middle()
-                            .or_else(|| atlas.art(part, key, index))
+                    if spec.six_tabs && key == ArtKey::Art {
+                        match part {
+                            SidebarPart::Middle if index == 0 => atlas
+                                .six_tabs_middle()
+                                .or_else(|| atlas.art(part, key, index)),
+                            SidebarPart::Repair => atlas
+                                .six_tabs_repair(index)
+                                .or_else(|| atlas.art(part, key, index)),
+                            SidebarPart::Sell => atlas
+                                .six_tabs_sell(index)
+                                .or_else(|| atlas.art(part, key, index)),
+                            _ => atlas.art(part, key, index),
+                        }
                     } else {
                         atlas.art(part, key, index)
                     }

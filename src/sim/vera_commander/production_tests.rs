@@ -1323,3 +1323,126 @@ fn specialist_uses_ares_enemy_and_relative_damage_rules() {
         true
     ));
 }
+
+#[test]
+fn a_spy_can_request_a_compatible_lift_across_water_before_one_exists() {
+    let (rules, mut sim, owner) = arena_with(
+        12000,
+        "[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n[InfantryTypes]\n1=RIDER\n2=MECHANIC\n3=SMALLER\n[SMALLER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n[RIDER]\nAgent=yes\nCanDisguise=yes\nInfiltrate=yes\nSize=2\nStrength=100\nSpeed=4\nCost=1000\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [MECHANIC]\nEngineer=yes\nSize=1\nStrength=100\nSpeed=4\nCost=500\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\n\
+         [GAWEAP]\nSpyable=yes\nCapturable=yes\n\
+         [VehicleTypes]\n6=SMALL\n7=ROOMY\n8=VAN\n\
+         [VAN]\nStrength=200\nCost=300\nSpeed=8\nPassengers=1\nSizeLimit=2\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [SMALL]\nStrength=300\nCost=300\nSpeed=8\nPassengers=2\nSizeLimit=1\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n\
+         [ROOMY]\nStrength=300\nCost=700\nSpeed=8\nPassengers=3\nSizeLimit=3\nJumpJet=yes\nMovementZone=Fly\nOwner=Russians\nTechLevel=1\nPrerequisite=GAWEAP\n",
+    );
+    for (x, name) in [(5, "GAPILE"), (10, "GAWEAP"), (12, "SMALL")] {
+        sim.spawn_object(name, "Russians", x, 7, 0, &rules).unwrap();
+    }
+    sim.spawn_object("GAWEAP", "Americans", 26, 15, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let request = |sim: &Simulation, spy| {
+        let mut view = View::read(sim, &rules, &profiles, owner, true, true).unwrap();
+        view.base_center = (6, 7);
+        view.map_size = (32, 32);
+        let factories = Factories::of(&view, &profiles, &rules, sim);
+        let roster = PlayerBuildRoster::of(sim, &rules, owner);
+        let id = crate::sim::vera_commander::army::insertion::request_carrier(
+            sim,
+            &rules,
+            &view,
+            &profiles,
+            &Default::default(),
+            &roster,
+            spy,
+        )?;
+        let situation = Situation {
+            raid_carrier: Some(id),
+            ..Default::default()
+        };
+        let tuning = BrainTuning {
+            next_gen: true,
+            multi_tactics: true,
+            ..Default::default()
+        };
+        let result = plan(
+            sim, &rules, &view, &profiles, &factories, &situation, &tuning,
+        )
+        .0;
+        assert_eq!(
+            result.unit.first(),
+            Some(&index(
+                &rules,
+                ObjectCategory::Vehicle,
+                sim.interner().resolve(id)
+            ))
+        );
+        Some(sim.interner().resolve(id).to_string())
+    };
+    assert_eq!(request(&sim, true), None);
+    assert_eq!(request(&sim, false).as_deref(), Some("VAN"));
+    sim.spawn_object("VAN", "Russians", 9, 9, 0, &rules).unwrap();
+    let guard = sim.spawn_object("CHEAP","Americans",15,10,0,&rules).unwrap();
+    assert_eq!(request(&sim,true).as_deref(),Some("ROOMY"));
+    sim.despawn_entity_for_test(guard);
+    crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (16, y)));
+    assert_eq!(request(&sim, false), None);
+    assert_eq!(request(&sim, true).as_deref(), Some("ROOMY"));
+    sim.spawn_object("ROOMY", "Russians", 12, 9, 0, &rules)
+        .unwrap();
+    assert_eq!(request(&sim, true), None);
+}
+
+#[test]
+fn spy_prefers_training_then_the_lab_that_unlocks_a_buildable_raider() {
+    use super::super::army::rewards::{follow_up, score};
+    let (rules, mut sim, owner) = arena_with(18000,
+        "[SKY]\nAA=yes\nAG=no\n[AirGun]\nDamage=80\nROF=5\nRange=6\nProjectile=SKY\nWarhead=SA\n[GAPILE]\nOwner=Russians\n[AI]\nBuildTech=ALPHA,BETA,GAMMA\n\
+         [BuildingTypes]\n3=ALPHA\n4=BETA\n5=GAMMA\n\
+         [ALPHA]\nAIBasePlanningSide=0\n[BETA]\nAIBasePlanningSide=1\n[GAMMA]\nAIBasePlanningSide=2\n\
+         [InfantryTypes]\n1=RAIDER\n2=WALKER\n3=FOREIGN\n4=DISABLED\n\
+         [RAIDER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=AirGun\nSecondary=Rifle\nRequiresStolenSovietTech=yes\nTeleporter=yes\nLocomotor={4A582747-9839-11d1-B709-00A024DDAFD1}\n\
+         [WALKER]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenAlliedTech=yes\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [FOREIGN]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=1\nOwner=Americans\nRequiredHouses=Americans\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n\
+         [DISABLED]\nStrength=125\nCost=200\nSpeed=4\nTechLevel=-1\nOwner=Russians\nPrerequisite=GAPILE\nPrimary=Rifle\nRequiresStolenThirdTech=yes\n");
+    let rival = sim.interner().get("Americans").unwrap();
+    let rank = |s: &Simulation, name: &str, d| {
+        score(s, &rules, owner, rival, rules.object(name).unwrap(), false, d)
+    };
+    assert_eq!(rank(&sim,"BETA",0), None);
+    sim.spawn_object("GAPILE","Russians",10,12,0,&rules).unwrap();
+    let raid = rank(&sim,"BETA",0).unwrap();
+    assert!(rank(&sim,"GAWEAP",100).unwrap() > raid);
+    assert!(rank(&sim,"GAPILE",100).unwrap() > raid);
+    assert!(rank(&sim,"BETA",100).unwrap() > rank(&sim,"ALPHA",1).unwrap());
+    assert_eq!(rank(&sim,"GAMMA",1),None);
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.grant_veteran_infantry();
+    house.grant_veteran_units();
+    assert_eq!(rank(&sim,"GAPILE",1),None);
+    assert_eq!(rank(&sim,"GAWEAP",1),None);
+    assert!(follow_up(&sim,&rules,owner,rules.object("BETA").unwrap()));
+    assert_eq!(rank(&sim,"BETA",0),Some(raid));
+}
+
+#[test]
+fn spy_retail_lab_rewards_follow_the_unlocked_weapon() {
+    use super::super::army::rewards::score;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("amazon.mmx") else {return};
+    let rules = &retail.rules;
+    let mut sim = rival_arena(rules, 42);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let victim = sim.interner().get("Russians").unwrap();
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
+    house.set_difficulty_for_test(HouseDifficulty::Hard);
+    house.play_ai_profile(AiProfile::Adaptive,rules,0,0);
+    sim.spawn_object("GAPILE","Americans",8,8,0,rules).unwrap();
+    let rank = |id: &str| score(&sim,rules,owner,victim,rules.object(id).unwrap(),false,25);
+    let raid = rank("GATECH").unwrap();
+    assert!(rank("GAPILE").unwrap()>raid && rank("GAWEAP").unwrap()>raid);
+    assert!(raid>rank("YATECH").unwrap());
+    assert!(rank("YATECH").unwrap()>rank("NATECH").unwrap());
+}

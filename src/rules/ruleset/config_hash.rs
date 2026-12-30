@@ -3264,7 +3264,7 @@ impl RuleSet {
         }
         // Routes and the number of re-paths answered in a frame can change.
         if self.general.astar_corridor {
-            let tag: &[u8] = b"astar-corridor-v21";
+            let tag: &[u8] = b"astar-corridor-v22";
             tag.hash(&mut hasher);
         }
         // VERA improvement: on by default; hash only when switched off so stock

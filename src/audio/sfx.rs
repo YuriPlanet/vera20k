@@ -108,7 +108,7 @@ mod observation;
 mod playback;
 mod sample_queue;
 use clip_cache::ClipCache;
-use distance::shape;
+use distance::loudness;
 pub use distance::{CameraHeight, Distance, blast_carries, blast_gain};
 use playback::{PlaybackControl, PlaylistCursor, RingSource};
 use sample_queue::SampleQueue;
@@ -402,8 +402,8 @@ pub fn calc_volume_and_pan(
 /// Both operands come out of the listener in the world-pixel frame, so the
 /// falloff distance and the pan stay in one unit at every zoom.
 ///
-/// With Distance Sound on, a sound the original does not play everywhere also
-/// says how far past the view it is ([`distance`]).
+/// With Distance Sound on, a sound the original does not play everywhere is
+/// marked as one it shapes ([`distance`]).
 pub fn spatial_gain(
     source: SpatialSource,
     screen_x: f32,
@@ -415,7 +415,7 @@ pub fn spatial_gain(
     let (view_w, view_h) = listener.view_extent();
     let mut gain = calc_volume_and_pan(client_x, client_y, view_w, view_h, source, shrouded)?;
     if listener.distance_sound && source.type_flags & sound_type::GLOBAL == 0 {
-        gain.distance = Some(Distance::of((client_x, client_y), (view_w, view_h)));
+        gain.distance = Some(Distance::default());
     }
     Some(gain)
 }
@@ -863,7 +863,6 @@ impl SfxOutputGain {
     }
 
     fn effective(self, scales: SfxOutputScales) -> f32 {
-        let (loudness, _) = shape(scales.camera, self.distance);
         // With the setting off, a rumble is the original's sound again.
         let gain = if scales.camera.is_some() {
             self
@@ -872,7 +871,7 @@ impl SfxOutputGain {
         };
         let amplitude = native_volume_amplitude(gain.combined_linear(scales))
             * scales.focus_output_scale
-            * loudness;
+            * loudness(scales.camera, self.distance);
         // Zooming in may raise a sound, but never past a full-volume one.
         amplitude.min(1.0)
     }
@@ -964,10 +963,6 @@ impl LiveSfxOutput {
 
     fn apply_scales(&self, scales: SfxOutputScales) {
         self.player.set_volume(self.gain.effective(scales));
-        if let Some(control) = &self.control {
-            let (_, octaves) = shape(scales.camera, self.gain.distance);
-            control.set_muffle(octaves);
-        }
     }
 
     /// One output cancellation owner. The boundary gate closes future Main
@@ -2795,8 +2790,6 @@ impl SfxPlayer {
         let mut output = LiveSfxOutput::new(player, gain, gain.effective(self.output_scales()));
         output.token = Some(token);
         if let Some((source, control)) = pending.source.take() {
-            let (_, octaves) = shape(self.camera, gain.distance);
-            control.set_muffle(octaves);
             output.control = Some(control);
             output.player.append(source);
         } else if let Some(resolved) = pending.prepared.take() {

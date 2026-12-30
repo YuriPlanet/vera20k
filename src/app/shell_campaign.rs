@@ -749,6 +749,7 @@ mod tests {
                     campaigns: Some(vec![]),
                     theme: Default::default(),
                     default_option_code: vec![],
+                    superweapon_disabled_code: None,
                 }
                 .into(),
             ),

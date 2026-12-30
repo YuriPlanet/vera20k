@@ -50,7 +50,8 @@
 //! (`+0x16A9/+0x16AA/+0x16AB`) queues Repair without Commence from two arms:
 //! at status 1 for a contact in Enter under 64 leptons that answers
 //! NEED_TO_MOVE with ROGER, returning 1 with no draw (`0x00449817..
-//! 0x00449950`), and, for a UnitReload type only, from any status when its
+//! 0x00449950`; with Phobos a UnitReload type also takes any aircraft on the
+//! ground), and, for a UnitReload type only, from any status when its
 //! first contact refuses QUERY_RELOADED and answers NEED_TO_MOVE with ROGER,
 //! before the Rate tail's draw (`0x00449970..0x004499B5`). Neither writes
 //! `+0x6DD`: UpdateAnimation sets it on every frame its stage does not step
@@ -1060,7 +1061,7 @@ fn clear_factory_exit_bib(
         cell,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         None,
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     call_follow_ups.push(crate::sim::world::CallFollowUp::ExitBibNeighbours { producer, cell });
@@ -1124,7 +1125,7 @@ pub(crate) fn scatter_exit_bib_neighbour(
         neighbour,
         crate::sim::movement::locomotor::MovementLayer::Ground,
         Some(centre),
-        crate::sim::movement::ScatterFlags::new(true, true),
+        crate::sim::movement::CellScatter::Insist,
         rules,
     );
     true
@@ -1309,7 +1310,21 @@ pub fn mission_guard(
                 continue;
             };
             let unit_status = unit_hot.status();
-            if unit_hot.mission().effective() != MissionId::from_known(MissionType::Enter) {
+            // Phobos `BuildingClass_Mission_Guard_UnitReload` (hook
+            // `0x44985B`): an aircraft on the ground skips the Enter and
+            // distance checks, so NEED_MOVE alone decides for it.
+            let grounded_aircraft = rules.phobos()
+                && obj.unit_reload
+                && unit.category().is_aircraft()
+                && !crate::sim::movement::air_movement::is_high_flying(
+                    unit,
+                    unit_status,
+                    map.resolved_terrain.as_ref(),
+                    Some((rules, interner)),
+                );
+            if !grounded_aircraft
+                && unit_hot.mission().effective() != MissionId::from_known(MissionType::Enter)
+            {
                 continue;
             }
             let Some((depot, depot_status)) = substrate.entities.get_with_status(id) else {
@@ -1325,10 +1340,11 @@ pub fn mission_guard(
                 unit_status.on_bridge(),
                 map.resolved_terrain.as_ref(),
             );
-            if crate::util::native_x87::distance_3d_leptons(
-                [center.x, center.z, center.y],
-                [position.x, position.z, position.y],
-            ) >= 64
+            if !grounded_aircraft
+                && crate::util::native_x87::distance_3d_leptons(
+                    [center.x, center.z, center.y],
+                    [position.x, position.z, position.y],
+                ) >= 64
             {
                 continue;
             }
@@ -3122,3 +3138,7 @@ mod factory_unload_tests;
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "../../docking/building_repair_service_oracle_tests.rs"]
 mod repair_service_oracle_tests;
+
+#[cfg(all(test, tests_sim_world_techno))]
+#[path = "airfield_guard_tests.rs"]
+mod airfield_guard_tests;

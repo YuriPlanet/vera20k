@@ -382,6 +382,9 @@ pub struct WolVisit {
     /// [`ShellLayout::wide`], for the layouts that see the visit alone.
     wide_menus: bool,
     live_service: Option<live_service::LiveService>,
+    /// VERA: the report of a match that failed while the poll starting it had
+    /// the service out ([`keep_network_report`]).
+    start_report: Option<serde_json::Value>,
     requests: Vec<WolServiceRequest>,
     /// Latest account form submission, including one still queued for the next poll.
     account_attempt: u64,
@@ -500,6 +503,7 @@ impl WolVisit {
             legacy_ui: false,
             wide_menus: false,
             live_service: None,
+            start_report: None,
             requests: Vec::new(),
             account_attempt: 0,
             credentials: Vec::new(),
@@ -724,7 +728,13 @@ impl WolVisit {
     }
 
     pub fn take_live_service(&mut self) -> Option<live_service::LiveService> {
+        self.start_report = None;
         self.live_service.take()
+    }
+
+    /// The report of a start that failed since the service was taken.
+    pub fn take_start_report(&mut self) -> Option<serde_json::Value> {
+        self.start_report.take()
     }
 
     pub fn set_live_service(&mut self, service: live_service::LiveService) {
@@ -828,15 +838,20 @@ pub fn relay_pass_lapsed(wol: Option<&WolVisit>, now_ms: u32) -> bool {
 }
 
 /// The report of the online match whose transport just returned, for that
-/// match's `finish` (docs/en/lobby-protocol.md).
+/// match's `finish` (docs/en/lobby-protocol.md). The poll that starts a match
+/// has the service out and holds the match only afterwards: a start that
+/// fails there leaves its report to [`WolVisit::take_start_report`].
 pub fn keep_network_report(
     wol: Option<&mut WolVisit>,
     report: &crate::app::match_runtime::network_quality::NetworkQualityReport,
 ) {
-    if let Some(service) = wol.and_then(|visit| visit.live_service.as_mut())
+    if let Some(visit) = wol
         && let Ok(report) = serde_json::to_value(report)
     {
-        service.keep_network_report(report);
+        match visit.live_service.as_mut() {
+            Some(service) => service.keep_network_report(report),
+            None => visit.start_report = Some(report),
+        }
     }
 }
 

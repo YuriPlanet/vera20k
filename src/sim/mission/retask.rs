@@ -454,8 +454,11 @@ pub fn queue_order_mission(
 /// store to `+0x2B8` or `+0x5A8`. Clearing there would leave a unit parked
 /// after a Stop where retail resumes its archived move on the next Restore.
 ///
-/// A Harvest order also uses this funnel, retaining its unload-latch reset
-/// after radio Break. Event9 DEPLOY orders (including the VERA-only
+/// The event leaves a miner's unload latch (`Unit+0x6D1`) up: the order waits
+/// (Ready, `0x007442AB`) for the next Mission_Unload dispatch, which finds no
+/// contact and drops it (`0x0073DEF8`).
+///
+/// Event9 DEPLOY orders (including the VERA-only
 /// bunker-eject record, #3675) and dormant aircraft passenger Unload
 /// still bypass the prefix. These pre-existing command routes can Restore
 /// a cancelled archive; their complete DTO/mission migration is separate
@@ -509,11 +512,6 @@ pub(crate) fn queue_megamission(
         destination,
         rules,
     );
-    // Retain the existing miner adapter after radio Break, before Queue.
-    // Both ordinary and planned Harvest use this same event prefix.
-    if mission == MissionType::Harvest {
-        crate::sim::miner::clear_unload_latch(&mut *substrate, id);
-    }
     queue_order_mission(
         &substrate.occupancy,
         &mut substrate.entities,

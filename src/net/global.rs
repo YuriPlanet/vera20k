@@ -580,6 +580,25 @@ impl GlobalChannel {
         before - self.receive.len()
     }
 
+    /// A virtual address can also be a real address on this LAN. When
+    /// its route changes, retire only that range, keeping the sequence
+    /// counter and the other peers' duplicate and retry history.
+    pub(super) fn retire_virtual_route(&mut self) {
+        use super::udp::is_virtual_net_addr;
+        self.send.cancel(|destination| {
+            matches!(destination, GlobalDestination::Direct { endpoint, .. } if is_virtual_net_addr(endpoint))
+        });
+        self.receive.retain(|entry| !is_virtual_net_addr(entry.source));
+        for entry in &mut self.seen {
+            if is_virtual_net_addr(entry.source) {
+                *entry = SeenMessage {
+                    source: SocketAddr::from((Ipv4Addr::BROADCAST, u16::MAX)),
+                    sequence: u32::MAX,
+                };
+            }
+        }
+    }
+
     /// Cancels the unacknowledged direct sends to `endpoint`, override
     /// applied; like global `0x00540340`, an ACKed send stays to be retired.
     /// VERA adaptation: native matches host and override only, but several

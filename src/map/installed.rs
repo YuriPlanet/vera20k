@@ -1,5 +1,6 @@
 //! Install editable Arctic Circle scenarios in the player's Maps folder.
 mod crossings;
+pub(super) use crossings::shade_preview;
 
 use crate::assets::asset_manager::AssetManager;
 use crate::util::{case_insensitive_path, file_system as fs};
@@ -8,8 +9,10 @@ use std::path::Path;
 
 pub const ARCTIC_MAP: &str = "Arctic_Circle_16_Ice_Passages.map";
 pub(super) const ICE_CROSSINGS: &str = "8_Arctic_Circle_Ice_Crossings.yrm";
+pub(super) const SPLIT_ICE: &str = "8_Arctic_Circle_Split_Ice.yrm";
 const RECEIPT: &str = ".Arctic_Circle_16_Ice_Passages.installed";
 const CROSSINGS_RECEIPT: &str = ".8_Arctic_Circle_Ice_Crossings.installed";
+const SPLIT_RECEIPT: &str = ".8_Arctic_Circle_Split_Ice.installed";
 
 /// Record the first installation even if the player already had a copy.
 /// Subsequent launches respect edits and deletions.
@@ -21,9 +24,17 @@ pub fn install_arctic_map(
 }
 
 pub(super) fn install_ice_crossings(maps_dir: &Path, assets: &AssetManager) -> io::Result<()> {
-    install_once(maps_dir, ICE_CROSSINGS, CROSSINGS_RECEIPT, || {
-        crossings::from_install(assets).map_err(io::Error::other)
-    })
+    use crossings::Layout;
+    let install = |name, receipt, layout| {
+        install_once(maps_dir, name, receipt, || {
+            crossings::from_install(assets, layout).map_err(io::Error::other)
+        })
+    };
+    // Each layout has its own installation history, including player edits
+    // and deletions made before Split Ice was available.
+    let original = install(ICE_CROSSINGS, CROSSINGS_RECEIPT, Layout::Crossings);
+    let split = install(SPLIT_ICE, SPLIT_RECEIPT, Layout::Split);
+    original.and(split)
 }
 
 fn install_once(
@@ -98,6 +109,8 @@ mod tests {
             install_ice_crossings(&dir, &assets).unwrap();
             assert!(!dir.join(ICE_CROSSINGS).exists());
             assert!(!dir.join(CROSSINGS_RECEIPT).exists());
+            assert!(!dir.join(SPLIT_ICE).exists());
+            assert!(!dir.join(SPLIT_RECEIPT).exists());
         }
     }
 
@@ -110,6 +123,7 @@ mod tests {
         install_ice_crossings(root.path(), &assets).unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"player edit");
         assert!(root.path().join(CROSSINGS_RECEIPT).is_file());
+        assert!(!root.path().join(SPLIT_RECEIPT).exists());
         assert!(!root.path().join(RECEIPT).exists());
     }
 

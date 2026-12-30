@@ -1474,3 +1474,61 @@ fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_h
         );
     }
 }
+
+/// A broken high bridge over a river that also has a ford: both banks already
+/// share a zone, so the repair requests no base connectivity (0x56C510).
+#[cfg(tests_sim_world_a_b)]
+#[test]
+fn a_repaired_deck_joins_its_banks_when_a_ford_already_does() {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::movement::locomotor::MovementLayer;
+    use crate::sim::pathfinding::zone_map::ZoneGrid;
+    use crate::sim::world::entry_test_fixture::{FORD_BRIDGE_ROW, broken_bridge_beside_a_ford};
+    use crate::util::save_codec;
+
+    let (mut sim, rules, engineer) = broken_bridge_beside_a_ford();
+    let zone = |zones: &ZoneGrid, x, layer| {
+        zones
+            .map_for(MovementZone::Normal)
+            .unwrap()
+            .zone_at(x, FORD_BRIDGE_ROW, layer)
+    };
+    let zones = sim.map.zone_grid.as_ref().unwrap();
+    let bank = zone(zones, 17, MovementLayer::Ground);
+    assert_ne!(bank, 0);
+    assert_eq!(
+        zone(zones, 22, MovementLayer::Ground),
+        bank,
+        "the ford joins the banks"
+    );
+
+    assert!(
+        repair_from_engineer(&mut sim, &rules, engineer, &mut FrameEffects::default()).unwrap()
+    );
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+
+    let live = sim.map.zone_grid.as_ref().unwrap();
+    for x in 18..=21 {
+        assert_eq!(zone(live, x, MovementLayer::Ground), 0, "water at {x}");
+        assert_eq!(zone(live, x, MovementLayer::Bridge), bank, "deck at {x}");
+    }
+    // A loaded game builds the same table from the saved bridge.
+    let bytes = save_codec::serialize::<ZoneGrid>(live).unwrap();
+    let mut loaded: ZoneGrid = save_codec::deserialize(&bytes).unwrap();
+    loaded
+        .finish_native_load(
+            sim.map.path_grid.as_deref().unwrap(),
+            sim.map.resolved_terrain.as_ref().unwrap(),
+            sim.map.bridge_state.as_ref().unwrap().endpoint_records(),
+            sim.playfield_bounds,
+        )
+        .unwrap();
+    let deck = |zones: &ZoneGrid| {
+        zones
+            .map_for(MovementZone::Normal)
+            .unwrap()
+            .bridge_redirect_for_test()
+            .cloned()
+    };
+    assert_eq!(deck(live), deck(&loaded));
+}

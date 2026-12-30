@@ -31,7 +31,7 @@ fn guard(profiles: &Profiles, id: InternedId) -> bool {
     })
 }
 
-fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
+pub(super) fn available(view: &View, state: &ArmyState, unit: &Own) -> bool {
     !unit.docked
         && !unit.in_team
         && !unit.deploy_transitioning

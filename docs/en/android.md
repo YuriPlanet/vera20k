@@ -203,9 +203,10 @@ therefore lives in a process of its own.
    starting an activity pauses the game's own and winit drops its surface and
    audio, so a picture froze the menus for the seconds it took.
 3. The service loads `libvera20k_android.so`. Its JNI entry takes the service's
-   files directory, adopts it as the data folder, logs to
-   `files/logs/map-picture.log`, and calls `app::run_map_picture_helper` on an
-   8 MiB thread. That takes the request's edition and mod as a desktop run
+   files directory, adopts it as the data folder, logs to a per-run
+   `files/logs/map-picture-<UTC>-<pid>.log`, and calls
+   `app::run_map_picture_helper` on an 8 MiB thread. That takes the request's
+   edition and mod as a desktop run
    takes its arguments, ends itself after the same time limit
    (`map_picture::watch_lifetime`), and runs the same session — real
    renderer, the map's own preview place, start markers — into an offscreen GPU

@@ -30,6 +30,7 @@ fn live_column_digests_match_individual_reads_with_holes_and_live_mission_clocks
                 store.berserk(id),
                 store.low_bridge_tube_state(id),
                 store.gattling(id),
+                store.kratos_aircraft_attitude(id),
                 &sim.substrate.slave_managers,
                 &sim.substrate.spawn_managers,
                 &sim.substrate.miners,
@@ -968,6 +969,45 @@ mod mission_authority_hash_tests {
         let mut sim = Simulation::new();
         sim.substrate.entities.insert(entity);
         sim.state_hash()
+    }
+
+    fn hash_with_kratos_attitude(
+        attitude: Option<
+            vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
+        >,
+    ) -> u64 {
+        let mut sim = Simulation::new();
+        sim.substrate
+            .entities
+            .insert(GameEntity::test_default(1, "ORCA", "Americans", 5, 5));
+        if let Some(attitude) = attitude {
+            sim.substrate.entities.set_kratos_aircraft_attitude(1, attitude);
+        }
+        sim.state_hash()
+    }
+
+    #[test]
+    fn kratos_aircraft_attitude_folds_only_when_active() {
+        use vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude;
+        let absent = hash_with_kratos_attitude(None);
+        // Level pitch and target are `Some` but inactive: fold nothing.
+        assert_eq!(
+            absent,
+            hash_with_kratos_attitude(Some(KratosAircraftAttitude::setup([1, 2, 3], 4))),
+            "level attitude folds nothing"
+        );
+        let active = hash_with_kratos_attitude(Some(
+            KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 4),
+        ));
+        assert_ne!(absent, active, "active attitude folds 0x3a71");
+        // A different type_ref folds differently.
+        assert_ne!(
+            active,
+            hash_with_kratos_attitude(Some(
+                KratosAircraftAttitude::from_radians(-0.2, -0.3, [1, 2, 3], 7)
+            )),
+            "type_ref reaches the fold"
+        );
     }
 
     fn hash_mission(fixture: MissionTestFixture) -> u64 {

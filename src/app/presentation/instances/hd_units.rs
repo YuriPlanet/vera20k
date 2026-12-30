@@ -425,6 +425,7 @@ mod tests {
         assert_eq!(requests.get(), 1);
         assert_eq!(picture_tilts(3, None), [standing, level, level, level]);
         assert_eq!(picture_tilts(11, None)[0], Tilt::Slope(7));
+        assert_eq!(picture_tilts(23, None)[0], Tilt::Slope(23));
         // Nearest first, whichever of them are ready: from one slope to the
         // opposite one, level ground lies between.
         let across = VxlSlopeBlend {

@@ -88,6 +88,7 @@ impl MapAdditions {
         assets: &crate::assets::asset_manager::AssetManager,
         map: &str,
         mode: &crate::skirmish_launch::SkirmishLaunchMode,
+        super_weapons: bool,
     ) -> Result<Option<Self>, String> {
         let Some(client) = assets.client_install() else {
             return Ok(None);
@@ -116,7 +117,7 @@ impl MapAdditions {
         else {
             return Ok(None);
         };
-        Self::for_catalog_entry(assets, client, map, mode)
+        Self::for_catalog_entry(assets, client, map, mode, super_weapons)
     }
 
     /// An absolute launch path becomes a bare filename in the journal and the
@@ -127,6 +128,7 @@ impl MapAdditions {
         assets: &crate::assets::asset_manager::AssetManager,
         name: &str,
         mode: &crate::skirmish_launch::SkirmishLaunchMode,
+        super_weapons: bool,
         original: &IniFile,
         later: Option<&Self>,
         expected: u64,
@@ -150,20 +152,34 @@ impl MapAdditions {
         if matches(None) {
             return None;
         }
-        client
-            .maps
-            .iter()
-            .filter(|entry| {
-                entry
-                    .file_name
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|leaf| leaf.eq_ignore_ascii_case(name))
-            })
-            .find_map(|entry| {
-                let code = Self::for_catalog_entry(assets, client, entry, mode).ok()??;
-                matches(Some(&code)).then_some(code)
-            })
+        // A relative catalog path survives in the journal. Preserve its
+        // directory and try the legacy digest for it too.
+        let name = name.replace('\\', "/");
+        let qualified = name.contains('/');
+        let lookup = |super_weapons: bool| {
+            client
+                .maps
+                .iter()
+                .filter(|entry| {
+                    if qualified {
+                        entry.file_name.eq_ignore_ascii_case(&name)
+                    } else {
+                        entry.file_name.rsplit('/').next()
+                            .is_some_and(|leaf| leaf.eq_ignore_ascii_case(&name))
+                    }
+                })
+                .find_map(|entry| {
+                    let code =
+                        Self::for_catalog_entry(assets, client, entry, mode, super_weapons).ok()??;
+                    matches(Some(&code)).then_some(code)
+                })
+        };
+        if let Some(code) = lookup(super_weapons) {
+            return Some(code);
+        }
+        // Replays recorded before the client Superweapons dropdown was applied
+        // still carry the map digest without its disabling item.
+        (!super_weapons).then(|| lookup(true)).flatten()
     }
 
     fn for_catalog_entry(
@@ -171,6 +187,7 @@ impl MapAdditions {
         client: &crate::assets::client_install::ClientInstall,
         map: &crate::assets::client_install::ClientMap,
         mode: &crate::skirmish_launch::SkirmishLaunchMode,
+        super_weapons: bool,
     ) -> Result<Option<Self>, String> {
         let supports_mode = |mode_name: &str| {
             map.game_modes
@@ -221,6 +238,12 @@ impl MapAdditions {
             if !paths.contains(&option_path) {
                 paths.push(option_path);
             }
+        }
+        if !super_weapons
+            && let Some(option_path) = client.superweapon_disabled_code.as_deref()
+            && !paths.contains(&option_path)
+        {
+            paths.push(option_path);
         }
         if paths.is_empty() {
             return Ok(None);
@@ -359,6 +382,11 @@ impl MapAdditions {
 /// Whether `dir` is a pure map-addition mod folder (contains at least one
 /// addition INI and no game-readable files outside notes/metadata).
 pub fn is_pure_addition_mod(dir: &Path, roots: &[String]) -> bool {
+    if crate::assets::mod_definition::ModDefinition::read(dir)
+        .is_ok_and(|def| def.net_transport.is_some())
+    {
+        return false;
+    }
     let Ok(listing) = crate::util::case_insensitive_path::native_listing(dir) else {
         return false;
     };
@@ -507,7 +535,7 @@ mod tests {
         ));
         let mut mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(&modes[0]);
         mode.map_filter.clear(); // A replay blueprint only carries the native mode identity.
-        let code = MapAdditions::client_mode(&assets, &map.file_name, &mode)
+        let code = MapAdditions::client_mode(&assets, &map.file_name, &mode, true)
             .unwrap()
             .unwrap();
         assert!(
@@ -523,13 +551,13 @@ mod tests {
         let abs_map = mod_dir.path().join(&map.file_name);
         let absolute = abs_map.to_str().unwrap();
         for path in [absolute, &absolute.replace('/', "\\"), r"Maps\Standard\delta.map"] {
-            let code = MapAdditions::client_mode(&assets, path, &mode).unwrap().unwrap();
+            let code = MapAdditions::client_mode(&assets, path, &mode, true).unwrap().unwrap();
             assert_eq!(code.files().len(), 2);
             assert!(code.files()[1].section_or_empty("GACNST").read_bool("Spyable", false));
         }
         let external = install.path().join("delta.map");
         std::fs::write(&external, "[Map]\n").unwrap();
-        assert!(MapAdditions::client_mode(&assets, external.to_str().unwrap(), &mode).unwrap().is_none());
+        assert!(MapAdditions::client_mode(&assets, external.to_str().unwrap(), &mode, true).unwrap().is_none());
         // A packed replay of the absolute launch has just the basename and
         // the original bytes. Its parsed hash distinguishes an external map.
         let bytes = std::fs::read(&abs_map).unwrap();
@@ -541,7 +569,7 @@ mod tests {
             .ini
             .content_hash();
         let recover = |name, hash| {
-            MapAdditions::replay_client_mode(&assets, name, &mode, &original.ini, None, hash)
+            MapAdditions::replay_client_mode(&assets, name, &mode, true, &original.ini, None, hash)
         };
         let restored = recover("DELTA.map", expected).unwrap();
         assert_eq!(restored.digest(), code.digest());
@@ -562,13 +590,147 @@ mod tests {
             &assets,
             "delta.map",
             &mode,
+            true,
             &original.ini,
             Some(&extra),
             combined.ini.content_hash(),
         );
         assert_eq!(recovered.unwrap().digest(), code.digest());
         mode.map_filter = "clientonly".to_string();
-        assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode).is_err());
+        assert!(MapAdditions::client_mode(&assets, &map.file_name, &mode, true).is_err());
+    }
+
+    #[test]
+    fn client_superweapons_option_applies_its_disabling_map_code_only_when_off() {
+        let install = audio_test_install("asset-client-superweapons");
+        let mod_dir = TestDirectory::new("extracted-client-superweapons");
+        for dir in [
+            "Resources",
+            "INI/Map Code",
+            "INI/Game Options",
+            "Maps/Standard",
+        ] {
+            std::fs::create_dir_all(mod_dir.path().join(dir)).unwrap();
+        }
+        for (file, data) in [
+            (
+                "Resources/ClientDefinitions.ini",
+                "[Settings]\nMPMapsPath=INI\\maps.ini\n",
+            ),
+            (
+                "Resources/GameOptions.ini",
+                "[SkirmishLobby]\nDropDowns=cmbSuperweapons\n\
+                 [cmbSuperweapons]\nOptionName=Superweapons\nDataWriteMode=MapCode\n\
+                 DefaultIndex=0\nItems=INI\\Game Options\\Super All.ini,INI\\Game Options\\Super None.ini\n",
+            ),
+            (
+                "INI/Game Options/Super All.ini",
+                "[SuperBuilding]\nTechLevel=10\n",
+            ),
+            (
+                "INI/Game Options/Super None.ini",
+                "[SuperBuilding]\nTechLevel=11\n",
+            ),
+            (
+                "INI/maps.ini",
+                "[GameModes]\n0=Standard\n[Standard]\nCustomIniPath=INI\\Standard.ini\n\
+                 [MultiMaps]\n0=Maps\\Standard\\delta\n\
+                 [Maps\\Standard\\delta]\nDescription=(2) River Delta\nGameModes=Standard\nMaxPlayers=2\n",
+            ),
+            ("INI/Map Code/Standard.ini", "[General]\nTeamRetaliate=no\n"),
+            (
+                "Maps/Standard/delta.map",
+                "[Map]\nSize=0,0,25,25\nLocalSize=1,4,23,18\nTheater=TEMPERATE\n\
+                 [Waypoints]\n0=10005\n1=20015\n2=15007\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n",
+            ),
+            (
+                "MPModesMD.ini",
+                "[Battle]\n1=GUI:Battle,STT:ModeBattle,MPBattleMD.ini,standard,true\n",
+            ),
+            ("Ares.dll", ""),
+            ("Ares.dll.inj", ""),
+        ] {
+            mod_dir.write(file, data.as_bytes());
+        }
+        let assets = crate::asset_tools::root::open_mod_manager(
+            install.path(),
+            mod_dir.path(),
+            false,
+            Some(&IniRootConfig::default()),
+            AresSetting::Auto,
+        )
+        .unwrap();
+        let modes = crate::skirmish_modes::skirmish_modes_from_assets(&assets).unwrap();
+        let mode = crate::skirmish_launch::SkirmishLaunchMode::from_game_mode(&modes[0]);
+        let map = "Maps/Standard/delta.map";
+
+        let enabled = MapAdditions::client_mode(&assets, map, &mode, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(enabled.files().len(), 2);
+        assert_eq!(
+            enabled.files()[1]
+                .section_or_empty("SuperBuilding")
+                .read_int("TechLevel", 0),
+            10
+        );
+
+        let disabled = MapAdditions::client_mode(&assets, map, &mode, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(disabled.files().len(), 3);
+        assert_eq!(
+            disabled.files()[2]
+                .section_or_empty("SuperBuilding")
+                .read_int("TechLevel", 0),
+            11
+        );
+
+        let bytes = std::fs::read(mod_dir.path().join(map)).unwrap();
+        let original = crate::map::map_file::MapFile::from_bytes(&bytes).unwrap();
+        let expected = crate::map::map_file::MapFile::from_bytes(&bytes)
+            .unwrap()
+            .with_additions(disabled.files())
+            .unwrap()
+            .ini
+            .content_hash();
+        let restored = MapAdditions::replay_client_mode(
+            &assets,
+            "delta.map",
+            &mode,
+            false,
+            &original.ini,
+            None,
+            expected,
+        )
+        .unwrap();
+        assert_eq!(restored.digest(), disabled.digest());
+        assert!(
+            MapAdditions::replay_client_mode(
+                &assets,
+                "delta.map",
+                &mode,
+                true,
+                &original.ini,
+                None,
+                expected
+            )
+            .is_none()
+        );
+        let expected_enabled = crate::map::map_file::MapFile::from_bytes(&bytes)
+            .unwrap()
+            .with_additions(enabled.files())
+            .unwrap()
+            .ini
+            .content_hash();
+        let recover = |name, hash| MapAdditions::replay_client_mode(
+            &assets, name, &mode, false, &original.ini, None, hash,
+        );
+        for name in ["delta.map", map, r"maps\standard\delta.map"] {
+            assert_eq!(recover(name, expected_enabled).unwrap().digest(), enabled.digest());
+            assert_eq!(recover(name, expected).unwrap().digest(), disabled.digest());
+        }
+        assert!(recover("Maps/Other/delta.map", expected).is_none());
     }
 
     #[test]

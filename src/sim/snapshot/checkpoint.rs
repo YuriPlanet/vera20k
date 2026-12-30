@@ -181,7 +181,13 @@ impl Simulation {
                 .map(|id| self.houses[id].recorded_commander())
                 .collect(),
         };
-        let extras = save_codec::serialize(&extra)?;
+        let mut extras = save_codec::serialize(&extra)?;
+        if let Some(counts) = self.raw_cell_occupation().replay_infantry_counts() {
+            extras.extend_from_slice(b"IC01");
+            for count in counts {
+                extras.extend_from_slice(&count.to_le_bytes());
+            }
+        }
         ensure!(
             extras.len() <= Self::MAX_CHECKPOINT_BYTES,
             "replay extras too large"
@@ -216,6 +222,19 @@ impl SimRuntime {
         )
     }
 
+    /// An older minute may lack information needed for a later clear even
+    /// though the hash at the jump itself matches. Let seek retry from an
+    /// exact point. An authored start has no earlier journal to replay.
+    pub fn restore_indexed_minute(
+        &self,
+        world: &[u8],
+        extra: &[u8],
+        tick: u64,
+        hash: u64,
+    ) -> Result<Self> {
+        self.restore_boundary(world, extra, tick, hash, true)
+    }
+
     /// A minute is admitted against a prepared viewer. Only the original
     /// runtime supplies module code, drivers, rules and terrain.
     pub fn restore_replay_payload(
@@ -225,18 +244,54 @@ impl SimRuntime {
         tick: u64,
         hash: u64,
     ) -> Result<Self> {
+        self.restore_boundary(world, extra, tick, hash, false)
+    }
+
+    fn restore_boundary(
+        &self,
+        world: &[u8],
+        extra: &[u8],
+        tick: u64,
+        hash: u64,
+        indexed: bool,
+    ) -> Result<Self> {
         ensure!(
             world.len() <= Simulation::MAX_CHECKPOINT_BYTES
                 && extra.len() <= Simulation::MAX_CHECKPOINT_BYTES,
             "replay boundary too large"
         );
         let (state, rest): (ViewerExtras, _) = save_codec::deserialize_with_remainder(extra)?;
-        ensure!(rest.is_empty(), "trailing replay cache data");
+        let counts = rest.strip_prefix(b"IC01");
+        let required = self.resources.rules.counts_cell_infantry_for_owner_reset();
+        ensure!(
+            rest.is_empty() || (required && counts.is_some()),
+            "trailing replay cache data"
+        );
+        ensure!(
+            !indexed || !required || counts.is_some(),
+            "legacy minute lacks infantry counts"
+        );
         ensure!(
             state.bot_seats == self.simulation.ext_modules.recorded_bots().seats(),
             "replay cache bot seats differ"
         );
-        self.restore_checkpoint(world, tick, hash, Some(state))
+        let mut runtime = self.restore_checkpoint(world, tick, hash, Some(state))?;
+        if let Some(bytes) = counts {
+            let grid = &mut runtime.simulation.substrate.raw_cell_occupation;
+            ensure!(
+                bytes.len() == (grid.entry_count() + 1) * 4,
+                "invalid replay infantry counts"
+            );
+            let counts: Vec<_> = bytes
+                .chunks_exact(4)
+                .map(|chunk| i32::from_le_bytes(chunk.try_into().unwrap()))
+                .collect();
+            ensure!(
+                grid.resume_infantry_counts(&counts),
+                "infantry grid differs"
+            );
+        }
+        Ok(runtime)
     }
 
     fn restore_checkpoint(
@@ -464,6 +519,74 @@ mod tests {
             viewer.simulation.set_replay_observer(observer);
             let restored = viewer.restore_replay_point(&point).unwrap();
             assert_eq!(restored.simulation.session().replay_observer(), observer);
+        }
+    }
+
+    #[test]
+    fn a_later_clear_after_seeking_uses_the_recorded_balance() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        use crate::sim::movement::locomotor::MovementLayer;
+        use crate::sim::occupancy::RawCellKey;
+        use crate::sim::runtime::SimResources;
+
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str("[General]\nFixOriginalBugs=yes\n"),
+        )
+        .unwrap();
+        let mut sim = Simulation::with_seed(197);
+        let owner = sim.intern("Commander");
+        sim.houses
+            .register(HouseState::new(owner, 0, Some(owner), false, 1000, 10));
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+        sim.session.publish_started();
+        sim.play_computer_inputs().unwrap();
+        sim.install_resolved_terrain_for_new_map(test_grid(20, 20, test_flat_cell));
+        *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
+        sim.rebuild_zone_grid(&crate::sim::pathfinding::PathGrid::new(20, 20));
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        sim.prepare_authored_replay_world();
+        let grid = &mut sim.substrate.raw_cell_occupation;
+        grid.mark_ground(10, 10, 0x10);
+        grid.mark_ground_infantry_for_test(10, 10, 4, owner);
+        grid.mark_ground_infantry_for_test(10, 10, 8, owner);
+        let (world, extras) = sim.replay_payload().unwrap();
+        let tick = sim.session().tick();
+        let hash = sim.state_hash();
+        let mut viewer = SimRuntime::from_simulation(sim);
+        viewer.resources = std::sync::Arc::new(SimResources::new(rules));
+        let (_, tail) = save_codec::deserialize_with_remainder::<ViewerExtras>(&extras).unwrap();
+        let legacy = &extras[..extras.len() - tail.len()];
+        assert!(
+            viewer
+                .restore_indexed_minute(&world, legacy, tick, hash)
+                .is_err()
+        );
+        assert!(
+            viewer
+                .restore_indexed_minute(&world, &extras[..extras.len() - 1], tick, hash)
+                .is_err()
+        );
+        let mut loaded = viewer
+            .restore_indexed_minute(&world, &extras, tick, hash)
+            .unwrap();
+        for (mask, expected) in [(4, Some(owner)), (8, None)] {
+            for rt in [&mut viewer, &mut loaded] {
+                let grid = &mut rt.simulation.substrate.raw_cell_occupation;
+                grid.write_occupant(
+                    RawCellKey::Real(10, 10),
+                    MovementLayer::Ground,
+                    mask,
+                    Some(owner),
+                    false,
+                );
+                assert_eq!(grid.ground_infantry_owner(10, 10), expected);
+            }
+            assert_eq!(
+                viewer.simulation.state_hash(),
+                loaded.simulation.state_hash()
+            );
         }
     }
 }

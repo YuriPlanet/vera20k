@@ -31,7 +31,7 @@ const STRIKE_NEAR: i32 = 10;
 /// The frames an airfield aircraft is counted to take to cross a tile of
 /// the danger grid (4 cells at the 4.5 frames a cell Harriers and Black
 /// Eagles were measured to fly home at), and to stay over its target.
-const JET_TILE_FRAMES: i64 = 18;
+pub(super) const JET_TILE_FRAMES: i64 = 18;
 const DWELL_FRAMES: i64 = 90;
 /// The most targets one plan finds ways to, ranked first by likely kills, then by gain.
 const PLAN_TARGETS: usize = 10;

@@ -138,8 +138,8 @@ pub(crate) fn route(state: &mut AppState, input: LanInput<'_>) -> Option<Instant
         blocked: shell_transition::blocks_shell_input(&state.frontend.slide_context(), &state.exit),
     };
     let frontend = &mut state.frontend;
-    let output = shell_lan::input(
-        &state.platform,
+    let output = shell_lan::input_with_clipboard(
+        &mut state.platform,
         &state.renderer,
         ChatTargets {
             route: frontend.chrome.shell_route(),

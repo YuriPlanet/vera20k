@@ -62,6 +62,7 @@ js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 
 [dev-dependencies]
+vera20k-relay-protocol = { path = "../../services/relay-protocol", features = ["test-support"] }
 vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
 vera20k-map = { path = "../map", features = ["test-support"] }

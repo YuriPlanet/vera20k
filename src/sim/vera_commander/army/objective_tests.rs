@@ -25,10 +25,10 @@ impl Field {
              [SCREEN]\nStrength=400\nCost=900\nSpeed=6\nNaval=yes\nMovementZone=Water\nSpeedType=Float\nPrimary=Gun\n\
              [ARTYTRUCK]\nStrength=200\nCost=800\nSpeed=5\nPrimary=Arty\n\
              [SCHP]\nStrength=300\nCost=1100\nSpeed=12\nConsideredAircraft=yes\nIsSimpleDeployer=yes\nDeployFire=yes\nPrimary=Gun\nSecondary=Arty\n\
-             [TANK]\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
+             [TANK]\nCrusher=yes\nStrength=300\nCost=900\nSpeed=7\nPrimary=Gun\n\
              [SCOUT]\nStrength=300\nCost=100\nSpeed=9\nPrimary=Flak\n\
              [MINER]\nStrength=700\nCost=1400\nSpeed=5\nHarvester=yes\nResourceGatherer=yes\n\
-             [InfantryTypes]\n0=RIFLE\n[RIFLE]\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
+             [InfantryTypes]\n0=RIFLE\n1=JET\n[JET]\nStrength=150\nCost=600\nSpeed=8\nConsideredAircraft=yes\nMovementZone=Fly\nCrushable=yes\nPrimary=Gun\n[RIFLE]\nCrushable=yes\nOccupier=yes\nOccupyWeapon=Gun\nStrength=100\nCost=200\nSpeed=5\nPrimary=Gun\n\
              [BuildingTypes]\n0=REF\n1=FACTORY\n2=PLANT\n3=TOWER\n4=SHED\n5=POST\n[POST]\nStrength=500\nCanBeOccupied=yes\nCanOccupyFire=yes\nMaxNumberOccupants=4\n\
              [REF]\nRefinery=yes\nCost=2000\nStrength=1000\n\
              [FACTORY]\nFactory=UnitType\nCost=2000\nStrength=1000\n\
@@ -1802,4 +1802,81 @@ fn two_escorts_share_one_formation_move() {
         })
         .collect();
     assert_eq!(units, vec![2, 3]);
+}
+
+#[test]
+fn local_intercepts_use_live_crush_immunity_and_respect_existing_duties() {
+    let mut f = Field::new();
+    let id = f.sim.spawn_object("RIFLE", "Russians", 11, 10, 0, &f.rules).unwrap();
+    let flyer = f.sim.spawn_object("JET", "Russians", 10, 12, 0, &f.rules).unwrap();
+    let tank = f.sim.spawn_object("TANK", "Americans", 10, 10, 0, &f.rules).unwrap();
+    let miner = f.sim.spawn_object("MINER", "Russians", 13, 10, 0, &f.rules).unwrap();
+    let other = f.sim.spawn_object("MINER", "Russians", 21, 10, 0, &f.rules).unwrap();
+    let mut v = huts_view(900, vec![f.tank(tank)], vec![]);
+    v.enemies = vec![f.key("Russians")];
+    v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
+    let decide = |v: &View, held: bool| {
+        let mut s = ArmyState::default();
+        let mut o = Orders::new(v.owner, 900, 900);
+        if held { o.hold(tank); }
+        intercept::local(&f.sim, &f.rules, v, &f.profiles, &mut s, &mut o, &[&v.own[0]]);
+        s.orders.get(&tank).map(|x| (x.kind, x.target))
+    };
+    assert_eq!(decide(&v, false), Some((MOVE, cell_key((11,10)))));
+    assert_eq!(decide(&v, true), None);
+    v.seen = vec![f.enemy(flyer, "JET", (10, 12), 150)];
+    assert_eq!(decide(&v, false), None, "a flying infantry profile is not a ground victim");
+    v.seen = vec![f.enemy(id, "RIFLE", (11, 10), 100)];
+    v.seen[0].invulnerable = true;
+    assert_eq!(decide(&v, false), None);
+    v.seen[0].invulnerable = false;
+    v.seen.push(f.enemy(1000, "TOWER", (14, 10), 500));
+    assert_eq!(decide(&v, false), None);
+    v.seen = vec![f.enemy(miner, "MINER", (13, 10), 700)];
+    assert_eq!(decide(&v, false), Some((ATTACK, miner)));
+    v.seen[0] = f.enemy(other, "MINER", (21, 10), 700);
+    assert_eq!(decide(&v, false), None);
+    v.own.push(Own { type_id: f.key("REF"), kind: Kind::Building, ..engineer_at(2,(17, 10)) });
+    assert_eq!(decide(&v, false), Some((ATTACK_MOVE, cell_key((21,10)))));
+}
+
+#[test]
+fn local_intercepts_count_every_patrol_and_do_not_chase_into_a_building() {
+    for blocked in [false, true] {
+        let mut f = Field::new();
+        let mut tanks = Vec::new();
+        for y in 9..=12 {
+            let id = f.sim.spawn_object("TANK", "Americans", 10, y, 0, &f.rules).unwrap();
+            tanks.push(Own { cell: (10, y), ..f.tank(id) });
+        }
+        // Model a sighting at a blocked cell without putting the miner
+        // and building on top of one another in the live occupancy grid.
+        let x = if blocked { 22 } else { 21 };
+        let miner = f.sim.spawn_object("MINER", "Russians", x, 10, 0, &f.rules).unwrap();
+        let mut v = huts_view(900, tanks, vec![]);
+        v.owner = f.key("Americans");
+        v.enemies = vec![f.key("Russians")];
+        v.seen = vec![f.enemy(miner, "MINER", (21, 10), 700)];
+        v.own.push(Own {
+            type_id: f.key("REF"),
+            kind: Kind::Building,
+            ..engineer_at(100, (17, 10))
+        });
+        if blocked {
+            // The reported cell now has a friendly building on it.
+            f.sim.spawn_object("SHED", "Americans", 21, 10, 0, &f.rules).unwrap();
+        }
+        let avoid = StructureAvoidance::new(&f.sim, &f.rules, &v, &f.profiles);
+        let mut orders = Orders::new(v.owner, 900, 900).with_structure_avoidance(avoid);
+        assert_eq!(orders.blocks_ground_cell((21, 10), false), blocked);
+        let spare: Vec<_> = v.own[..4].iter().collect();
+        let mut state = ArmyState::default();
+        let sent = intercept::local(
+            &f.sim, &f.rules, &v, &f.profiles, &mut state, &mut orders, &spare,
+        );
+        let issued = orders.groups().iter().flatten().count();
+        assert_eq!(issued, if blocked { 0 } else { 2 });
+        assert_eq!(sent.len(), issued);
+        assert!(sent.iter().all(|unit| orders.held(unit.id)));
+    }
 }

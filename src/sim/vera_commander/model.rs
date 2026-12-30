@@ -96,6 +96,8 @@ pub(crate) struct Profile {
     /// For an aircraft that reloads at an airfield: the damage one full
     /// load deals a ground object of each armor.
     pub sortie: [i32; ARMORS],
+    /// Direct load on one target without incidental damage to neighbours.
+    pub direct_load: [i32; ARMORS],
     /// Its weapon latches onto a vehicle and keeps hurting it from inside
     /// (a terror drone, `Parasite=`), out of reach of the victim's friends.
     pub parasite: bool,
@@ -345,6 +347,25 @@ fn reach_of(weapon: &crate::rules::weapon_type::WeaponType, rules: &RuleSet) -> 
         .map_or((false, true), |projectile| (projectile.aa, projectile.ag))
 }
 
+/// Keep the projectile, effect and reach from the same mobile weapon.
+/// Some units force slot two on land or have an anti-air primary.
+pub(crate) fn raid_weapon<'a>(
+    unit: &ObjectType,
+    rules: &'a RuleSet,
+) -> Option<&'a crate::rules::weapon_type::WeaponType> {
+    if unit.land_targeting == 1 || unit.is_gattling || unit.uses_multi_weapon(rules.phobos()) {
+        return None;
+    }
+    unit.weapon_list.iter().take(2)
+        .skip(usize::from(unit.land_targeting == 2))
+        .filter_map(|name| rules.weapon(name.as_deref()?))
+        .find(|w| !w.never_use && !w.suicide && !w.spawner && w.range_leptons > 0
+            && w.minimum_range_leptons <= 0 && reach_of(w, rules).1
+            && rules.weapon_warhead(w).is_some_and(|wh|
+                wh.verses_f64.iter().any(|&v| v > 0.0)
+                    && (w.damage > 0 || wh.mind_control || wh.ivan_bomb)))
+}
+
 impl Profile {
     /// Remaining value of this part, before adding any passengers.
     pub(crate) fn value(&self, hp: i32) -> i64 {
@@ -581,6 +602,7 @@ impl Profile {
                 || object.category == ObjectCategory::Building,
             vs_air: [0; ARMORS],
             sortie: [0; ARMORS],
+            direct_load: [0; ARMORS],
             parasite: false,
             crusher: object.category == ObjectCategory::Vehicle
                 && !object.naval
@@ -897,7 +919,10 @@ impl Profile {
                         profile.vs_plain[armor] = profile.vs_plain[armor].max(ground);
                     }
                     if profile.airport_bound {
-                        let sortie = (load * percent / 100).max(0) * splash / 100;
+                        let direct = (load * percent / 100).max(0);
+                        profile.direct_load[armor] = profile.direct_load[armor]
+                            .max(i32::try_from(direct).unwrap_or(i32::MAX));
+                        let sortie = direct * splash / 100;
                         profile.sortie[armor] =
                             profile.sortie[armor].max(i32::try_from(sortie).unwrap_or(i32::MAX));
                     }
