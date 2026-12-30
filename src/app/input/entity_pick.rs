@@ -13,7 +13,7 @@ use crate::app::match_runtime::tactical_queries;
 use crate::app::types::{HoverTargetKind, PaintedAnchors, RadarContact, ScreenSpan};
 use crate::map::entities::EntityCategory;
 use crate::render::locomotor_visual::HighTerrainLift;
-use crate::rules::ruleset::RuleSet;
+use crate::rules::ruleset::{BuildingTypeSelectAdmission, RuleSet};
 use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::InternedId;
 use crate::sim::occupancy::CellObjectMember;
@@ -1287,13 +1287,26 @@ fn type_select_candidates(
             {
                 return None;
             }
-            let dynamic = selection_dynamic_prefix(entity, entities, rules, interner)
-                && type_is_selectable(type_id, rules);
-            // The ID match's independent building arm (732C61..732C83)
-            // admits UndeploysInto even when the dynamic virtual refuses it.
-            let structure_admission = entity.category().is_structure()
-                && rules.is_some_and(|rules| rules.structure_type_selectable(type_id));
-            (dynamic || structure_admission).then_some(*id)
+            // The native ID match admits a structure through CanBeSelectedNow
+            // (its type query, then the TechnoClass checks) or through the
+            // independent UndeploysInto arm; RA2's ID-only match has neither
+            // check.
+            let admitted = if entity.category().is_structure()
+                && let Some(rules) = rules
+            {
+                match rules.building_type_select_admission(type_id) {
+                    BuildingTypeSelectAdmission::Unconditional => true,
+                    BuildingTypeSelectAdmission::CanBeSelectedNow => {
+                        selection_techno_prefix(entity, entities, Some(rules))
+                            && type_is_selectable(type_id, Some(rules))
+                    }
+                    BuildingTypeSelectAdmission::Refused => false,
+                }
+            } else {
+                selection_dynamic_prefix(entity, entities, rules, interner)
+                    && type_is_selectable(type_id, rules)
+            };
+            admitted.then_some(*id)
         })
         .collect()
 }
@@ -1757,6 +1770,16 @@ pub fn selection_dynamic_prefix(
     {
         return false;
     }
+    selection_techno_prefix(entity, entities, rules)
+}
+
+/// The TechnoClass checks shared by click, band and type selection
+/// (`0x006FC030`), after any building type query (`0x00465D40`).
+fn selection_techno_prefix(
+    entity: &crate::sim::game_entity::GameEntity,
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+) -> bool {
     // Kratos Deselect (`TechnoClass::Select` hook `OnSelect_Deselect`): an
     // active `Select.Disable` refuses every selection admission.
     if entity.kratos_ae_stats().deselect {
@@ -1765,6 +1788,7 @@ pub fn selection_dynamic_prefix(
     if entity.seldom.slave.owner().is_some() || entities.is_offline(entity.stable_id()) {
         return false;
     }
+    let building = entity.category().is_structure();
     let bunker_linked = if building {
         entity.bunker.occupant().is_some()
     } else {
