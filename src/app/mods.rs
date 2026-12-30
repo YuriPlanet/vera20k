@@ -353,13 +353,22 @@ impl Mods {
         self.given_name(folders).map_or_else(|| self.name_for(folders), str::to_owned)
     }
 
-    /// The player's mixes that `folder` is in, by title.
-    pub fn mixes_with(&self, folder: &str) -> Vec<String> {
-        let mixes = self.mixes.iter().map(|mix| &mix.folders);
-        mixes
-            .filter(|folders| folders.iter().any(|mixed| mixed.eq_ignore_ascii_case(folder)))
-            .map(|folders| self.mix_title(folders))
-            .collect()
+    /// The player's mixes that `folder` is in, by title, for a question about
+    /// it: those it has room for, and how many more there are.
+    pub fn mixes_with(&self, folder: &str) -> Option<String> {
+        const ROOM: usize = 90;
+        let holds = |mix: &&ModMix| mix.folders.iter().any(|f| f.eq_ignore_ascii_case(folder));
+        let mut titles = self.mixes.iter().filter(holds).map(|mix| self.mix_title(&mix.folders));
+        let mut named = titles.next()?;
+        let mut more = 0;
+        for title in titles {
+            if more == 0 && named.chars().count() + title.chars().count() <= ROOM {
+                named = format!("{named}, {title}");
+            } else {
+                more += 1;
+            }
+        }
+        Some(if more == 0 { named } else { format!("{named}, +{more}") })
     }
 
     /// Keep the mix of `folders` as `name`, or give the one there is that name.
@@ -367,7 +376,7 @@ impl Mods {
     pub fn keep_mix(&mut self, paths: &PathsConfig, name: &str, folders: Vec<String>) -> std::io::Result<()> {
         let name = name.chars().filter(|c| !c.is_control()).collect();
         let mix = ModMix { name, folders: folders.clone() };
-        self.save(paths, Some(MixChange::Keep(mix)), None)?;
+        self.save(paths, Some(MixChange::Keep(mix)), |order| order)?;
         self.made = Some(folders);
         self.draft = None;
         Ok(())
@@ -376,8 +385,9 @@ impl Mods {
     /// Forget the mix of `folders`; its mods stay. The next start plays the
     /// original game where it was to play this.
     pub fn drop_mix(&mut self, paths: &PathsConfig, folders: &[String]) -> std::io::Result<()> {
-        let next = if same_order(&self.kept, folders) { Vec::new() } else { self.kept.clone() };
-        self.save(paths, Some(MixChange::Drop(folders.to_vec())), Some(&next))
+        self.save(paths, Some(MixChange::Drop(folders.to_vec())), |order| {
+            if same_order(&order, folders) { Vec::new() } else { order }
+        })
     }
 
     /// The row of the mix just made, once.
@@ -579,12 +589,11 @@ impl Mods {
         if !holds(&self.kept) && !self.mixes.iter().any(|mix| holds(&mix.folders)) {
             return Ok(());
         }
-        let next = replace_folder(&self.kept, folder, to);
         let change = MixChange::Replace {
             folder: folder.to_owned(),
             to: to.map(str::to_owned),
         };
-        self.save(paths, Some(change), Some(&next))
+        self.save(paths, Some(change), |order| replace_folder(&order, folder, to))
     }
 
     /// Whether Play has something to do for `row`: this version can play it,
@@ -1272,37 +1281,38 @@ impl Mods {
     /// Keep `folders` as the load order for the next start, in the VERA.INI
     /// this process reads; none is the original game.
     pub fn keep_order(&mut self, paths: &PathsConfig, folders: &[String]) -> std::io::Result<()> {
-        self.save(paths, None, Some(folders))
+        let folders = &folders[..folders.len().min(crate::util::multi_mod_manifest::MAX_MOD_LAYERS)];
+        self.save(paths, None, |_| folders.to_vec())
     }
 
-    /// Write `change` to the player's mixes and `next` as what the next start
-    /// plays, to VERA.INI as it is now: another copy of the game may have saved
-    /// there since. A mix that only the order named stays one.
+    /// Write `change` to the player's mixes and what the next start plays, which
+    /// `next` answers from what it was to play, to VERA.INI as it is now:
+    /// another copy of the game may have saved there since. A mix that only the
+    /// order named stays one.
     fn save(
         &mut self,
         paths: &PathsConfig,
         change: Option<MixChange>,
-        next: Option<&[String]>,
+        next: impl FnOnce(Vec<String>) -> Vec<String>,
     ) -> std::io::Result<()> {
-        use crate::util::config::{change_mod_mixes, ini_value, read_mod_mixes, write_mod_order};
-        let next = next.map(|next| &next[..next.len().min(crate::util::multi_mod_manifest::MAX_MOD_LAYERS)]);
-        let values = next
-            .map(|next| next.iter().map(|folder| ini_value(folder)).collect::<std::io::Result<Vec<_>>>())
-            .transpose()?;
-        let mut saved = Ok(Vec::new());
+        use crate::util::config::{
+            change_mod_mixes, ini_value, read_mod_mixes, read_mod_order, write_mod_order,
+        };
+        let changed = |bytes: &[u8]| -> std::io::Result<(Vec<u8>, Vec<String>)> {
+            let next = next(read_mod_order(bytes));
+            let values: Vec<String> =
+                next.iter().map(|folder| ini_value(folder)).collect::<std::io::Result<_>>()?;
+            let bytes = change_mod_mixes(bytes, change.as_ref())?;
+            Ok((write_mod_order(&bytes, &values), next))
+        };
+        let mut saved = Ok((Vec::new(), Vec::new()));
         crate::app::persistence::profile_file::update(paths.settings_dir(), |bytes| {
-            let changed = change_mod_mixes(bytes, change.as_ref()).map(|bytes| match &values {
-                Some(values) => write_mod_order(&bytes, values),
-                None => bytes,
-            });
-            let written = changed.as_ref().map_or_else(|_| bytes.to_vec(), Vec::clone);
-            saved = changed.map(|bytes| read_mod_mixes(&bytes));
-            written
+            saved = changed(bytes);
+            saved.as_ref().map_or_else(|_| bytes.to_vec(), |(written, _)| written.clone())
         })?;
-        self.mixes = saved?;
-        if let Some(next) = next {
-            self.kept = next.to_vec();
-        }
+        let (written, next) = saved?;
+        self.mixes = read_mod_mixes(&written);
+        self.kept = next;
         Ok(())
     }
 }
@@ -2158,8 +2168,12 @@ mod tests {
         assert!(!mods.can_switch_to(&rows[3]));
 
         let listing = Mods { page: Some(rows), ..mods };
-        assert_eq!(listing.mixes_with("BETA"), ["Favourites", "Alpha + Beta (+1)"]);
-        assert!(listing.mixes_with("Other").is_empty());
+        assert_eq!(listing.mixes_with("BETA").unwrap(), "Favourites, Alpha + Beta (+1)");
+        assert_eq!(listing.mixes_with("Other"), None);
+        let long = |n: usize| mix(&format!("{n}{}", "x".repeat(40)), &["Alpha", &format!("B{n}")]);
+        let many = Mods { mixes: (0..5).map(long).collect(), ..Mods::default() };
+        let named = many.mixes_with("alpha").unwrap();
+        assert!(named.starts_with("0x") && named.contains(", 1x") && named.ends_with(", +3"));
         assert_eq!(listing.mix_title(&order(&["Beta", "Alpha"])), "Favourites");
         assert_eq!(listing.given_name(&order(&["Alpha", "Future"])), None);
         assert!(Mods::default().rows(Vec::new()).is_empty());
@@ -2240,6 +2254,12 @@ mod tests {
         other.keep_order(&paths, &order(&["Alpha"])).unwrap();
         assert_eq!(read().mod_mixes(), &two);
         assert_eq!(other.mixes, two);
+        // Nor does naming or deleting a mix here undo what that one plays next.
+        mods.keep_mix(&paths, "Third", order(&["Alpha", "Gamma"])).unwrap();
+        assert_eq!(read().mod_order(), ["Alpha"]);
+        mods.drop_mix(&paths, &order(&["Alpha", "Gamma"])).unwrap();
+        assert_eq!(read().mod_order(), ["Alpha"]);
+        assert_eq!(mods.kept(), ["Alpha"]);
 
         // The same mods in the same order are the same mix, by a new name, also
         // where that is spelled otherwise.

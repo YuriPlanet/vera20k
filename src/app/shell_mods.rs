@@ -283,15 +283,8 @@ pub fn handle_mods_mouse(
         #[cfg(target_os = "android")]
         (mods_shell::NAME_CLOSE, naming),
     ];
-    #[cfg(target_os = "android")]
-    let names = name_dialog_parts(renderer, shell_art, layout.page.scale);
-    let rect_of = |id| {
-        #[cfg(target_os = "android")]
-        if let Some(rect) = names.rect_of(id) {
-            return Some(rect);
-        }
-        layout.rect_of(id)
-    };
+    let naming = open_name_dialog_parts(renderer, shell_art, mods, layout.page.scale);
+    let rect_of = |id| page_rect(&layout, naming.as_ref(), id);
     let mut sounds = UiSounds::default();
     let pressed = super::shell_main_menu::screen_page_pointer(
         chrome,
@@ -572,12 +565,11 @@ pub(super) fn ask_removal(
         );
         return;
     }
-    if let Place::Folder(folder) = &removal.place {
-        let mixes = mods.mixes_with(folder);
-        if !mixes.is_empty() {
-            question += "\n\n";
-            question += &tr_fill("VERA:ModDeleteMixes", &[("mixes", &mixes.join(", "))]);
-        }
+    if let Place::Folder(folder) = &removal.place
+        && let Some(mixes) = mods.mixes_with(folder)
+    {
+        question += "\n\n";
+        question += &tr_fill("VERA:ModDeleteMixes", &[("mixes", &mixes)]);
     }
     open_mods_box(
         &platform.window,
@@ -834,7 +826,7 @@ pub(super) fn open_mods_box(
     if main_menu.shell_message_box().is_some() {
         super::shell_main_menu::close_shell_message_box_from_controller(main_menu, dialogs);
     }
-    let shell_box = ShellBox::message(text, confirm, cancel, String::new());
+    let shell_box = ShellBox::readable_question(text, confirm, cancel);
     super::shell_main_menu::open_shell_message_box(
         window,
         renderer,
@@ -993,7 +985,12 @@ pub fn open_name_dialog(
     let gui = dialogs.gui_mut();
     let _ = gui.set(nodes.edit, Prop::Visible, Value::Bool(true));
     let _ = gui.set(nodes.edit, Prop::MaxLen, Value::Int(if mix { MIX_NAME_LEN } else { 0 }));
+    // From the name's start, with the caret after it: the last one may have
+    // been scrolled.
+    let end = i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
     let _ = gui.set(nodes.edit, Prop::Text, Value::Text(text));
+    let _ = gui.set(nodes.edit, Prop::Caret, Value::Int(end));
+    let _ = gui.set(nodes.edit, Prop::Top, Value::Int(0));
     let _ = gui.set_focus(Some(nodes.edit));
     let _ = gui.set(nodes.edit, Prop::AllSelected, Value::Bool(whole));
 }
@@ -1022,6 +1019,26 @@ pub fn name_dialog_parts(
         aspect,
         (line, name_field_inset(scale)),
     )
+}
+
+/// [`name_dialog_parts`] while the dialog is open.
+pub(super) fn open_name_dialog_parts(
+    renderer: &RendererState,
+    shell_art: &ShellArt,
+    mods: &Mods,
+    scale: crate::ui::shell::geom::ShellScale,
+) -> Option<mods_shell::NameDialogRects> {
+    mods.name_dialog().map(|_| name_dialog_parts(renderer, shell_art, scale))
+}
+
+/// Control `id`'s window. The name dialog's controls have one only while it is
+/// open (`naming`): with one they would take the pointer from the list.
+pub(super) fn page_rect(
+    layout: &ModsLayout,
+    naming: Option<&mods_shell::NameDialogRects>,
+    id: u16,
+) -> Option<crate::ui::shell::geom::RectPx> {
+    naming.and_then(|naming| naming.rect_of(id)).or_else(|| layout.rect_of(id))
 }
 
 fn name_field_inset(scale: crate::ui::shell::geom::ShellScale) -> i32 {

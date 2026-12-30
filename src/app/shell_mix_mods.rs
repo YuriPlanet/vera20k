@@ -13,8 +13,8 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
 use crate::app::shell_mods::{
-    answer_name_dialog, name_dialog_parts, open_name_dialog, replace_rows, sync_list, update_list,
-    wheel_list,
+    answer_name_dialog, open_name_dialog, open_name_dialog_parts, page_rect, replace_rows,
+    sync_list, update_list, wheel_list,
 };
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
@@ -150,12 +150,15 @@ pub fn handle_mix_mods_mouse(
         .and_then(|row| mods.page()?.get(row))
         .cloned();
     let enabled = enabled(mods, picked.as_ref());
-    let naming = name_dialog_parts(renderer, shell_art, layout.page.scale);
+    let naming = open_name_dialog_parts(renderer, shell_art, mods, layout.page.scale);
     // The name dialog keeps the page under it, and its own focus, from a press
     // beside its field and buttons.
     let (x, y) = input.cursor_px();
-    let mut own = [naming.field, naming.ok, naming.close].into_iter();
-    if mods.name_dialog().is_some() && down == Some(true) && !own.any(|rect| rect.contains(x, y)) {
+    let beside = naming.is_some_and(|naming| {
+        let own = [naming.field, naming.ok, naming.close];
+        !own.iter().any(|rect| rect.contains(x, y))
+    });
+    if beside && down == Some(true) {
         return false;
     }
     let mut sounds = UiSounds::default();
@@ -166,7 +169,7 @@ pub fn handle_mix_mods_mouse(
         &mut sounds,
         DIALOG,
         nodes,
-        |id| naming.rect_of(id).or_else(|| layout.rect_of(id)),
+        |id| page_rect(&layout, naming.as_ref(), id),
         &enabled,
         down,
     );
@@ -246,5 +249,40 @@ mod tests {
         // Another page has nothing to name.
         mods.set_page(None);
         assert!(mods.name_dialog().is_none());
+    }
+
+    #[test]
+    fn the_name_dialog_takes_no_click_from_the_list_unless_it_is_open() {
+        use crate::ui::mods_shell::{NAME_EDIT, NameDialogRects};
+        use crate::ui::shell::{geom::RectPx, page};
+        use vera20k_gui::{Gui, NodeKind};
+        let layout = crate::ui::mix_mods_shell::compute_layout(800, 600);
+        let list = layout.list;
+        let button = |y| RectPx::new(list.x + 300, list.y + y, 100, 20);
+        let naming = NameDialogRects::new(
+            RectPx::new(list.x + 20, list.y, 451, 326),
+            RectPx::new(list.x + 40, list.y + 60, 300, 80),
+            button(110),
+            button(140),
+            None,
+            (17, 2),
+        );
+        let mut gui = Gui::new(64);
+        let root = gui.create(NodeKind::Dialog, None).unwrap();
+        page::ensure_built(&mut gui, root, nodes);
+        let mut hits = |open: bool| -> Vec<i32> {
+            page::sync_rects(&mut gui, root, |id| page_rect(&layout, open.then_some(&naming), id));
+            let mut ids: Vec<i32> = (list.y..list.y + list.h)
+                .flat_map(|y| (list.x..list.x + list.w).step_by(10).map(move |x| (x, y)))
+                .filter_map(|(x, y)| gui.id_of(gui.hit_at(root, x, y, true)?))
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
+        let own = [NAME_EDIT, NAME_OK, NAME_CLOSE].map(i32::from);
+        for open in [false, true, false] {
+            assert_eq!(hits(open), if open { &own[..] } else { &[] });
+        }
     }
 }

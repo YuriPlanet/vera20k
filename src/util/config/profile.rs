@@ -89,6 +89,12 @@ pub fn read_mod_mixes(bytes: &[u8]) -> Vec<ModMix> {
     settings.mod_mixes(&order)
 }
 
+/// The mods `bytes` asks the next start to play, in load order; none is the
+/// original game.
+pub fn read_mod_order(bytes: &[u8]) -> Vec<String> {
+    StartupIni::new(bytes).mod_order().unwrap_or_default()
+}
+
 /// `bytes` with `change` made to the player's mixes, and with the mix that only
 /// `[MultiMod]` names as one of them. Which one is played is not said here
 /// ([`write_mod_order`]). Every other mix stays as it was written, also one
@@ -177,8 +183,10 @@ pub fn settle_mod_order(bytes: &[u8]) -> Vec<u8> {
         let values = order.iter().map(|folder| ini_value(folder));
         Ok(values.collect::<std::io::Result<Vec<_>>>()?)
     });
-    match order {
-        Ok(order) => write_mod_order(bytes, &order),
+    // The mix first: with one mod to play, the order no longer lists it.
+    let settled = order.and_then(|order| Ok(write_mod_order(&change_mod_mixes(bytes, None)?, &order)));
+    match settled {
+        Ok(settled) => settled,
         Err(error) => {
             log::warn!("VERA.INI: the saved mods stay as they are: {error:#}");
             bytes.to_vec()

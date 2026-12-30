@@ -20,7 +20,7 @@ mod legacy;
 mod profile;
 pub use profile::{
     FILENAME, change_mod_mixes, ini_value, needs_import, profile_for_game, profile_path,
-    read_mod_mixes, replace_folder, settle_mod_order, write_mod_order,
+    read_mod_mixes, read_mod_order, replace_folder, settle_mod_order, write_mod_order,
 };
 use profile::{StartupIni, read_optional};
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -2164,6 +2164,13 @@ mod tests {
             let kept = write_mod_order(&kept, &["Z".into()]);
             assert_eq!(read_mod_mixes(&kept), [mix("", &["X", "Y"])]);
         }
+        // Saving the settings keeps it too, which a version from the
+        // experimental days had put its switch back into.
+        let old = format!("{aside}[VERA]\nMultiModMode=no\n");
+        let settled = settle_mod_order(old.as_bytes());
+        assert_eq!(read_mod_mixes(&settled), [mix("", &["X", "Y"])]);
+        assert_eq!(read_mod_order(&settled), ["Solo"]);
+        assert_eq!(settle_mod_order(&settled), settled);
         // A list from when mixing was an option that was off was never played.
         assert!(ini("[Paths]\nMod=Solo\n[MultiMod]\n0=A\n1=B\n").is_empty());
     }
