@@ -3931,6 +3931,12 @@ impl Simulation {
         self.raise_module_event(rules, frame_effects, deployed);
         let birth = ModuleEvent::birth(new_sid, Some(stable_id));
         self.raise_module_event(rules, frame_effects, birth);
+        if rules.deployed_vehicles_drop_their_target() {
+            self.stun(
+                stable_id,
+                super::UninitContext::new(rules).with_effects(frame_effects),
+            );
+        }
         // Phobos `ShieldClass::SyncShieldToAnother` moves the MCV's shield
         // onto the yard before the source unit is uninitialized.
         self.sync_shield_to_another(

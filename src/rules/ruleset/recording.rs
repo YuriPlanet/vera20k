@@ -783,4 +783,12 @@ impl RuleSet {
     pub fn warping_turret_turns_once_more(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether a vehicle that has deployed into a building drops its target and
+    /// orders before it is deleted, as `0x007399E8` has it. Otherwise it still
+    /// counts as aiming when its target dies in the same frame, which draws a
+    /// random number more.
+    pub fn deployed_vehicles_drop_their_target(&self) -> bool {
+        self.recording.is_some()
+    }
 }

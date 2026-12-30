@@ -678,3 +678,35 @@ fn ai_auto_deploy_mcv_skips_the_guard_unload_with_a_yard() {
         "with the Phobos switch off the key does nothing"
     );
 }
+
+/// An MCV keeps its target until it is deleted, except in a recording. One
+/// that cannot deploy yet keeps it anyway.
+#[test]
+fn a_recorded_mcv_drops_its_target_when_it_deploys() {
+    use crate::sim::combat::TargetKind;
+
+    for (recorded, facing, converted) in [(true, 128, true), (false, 128, true), (true, 0, false)] {
+        let (mut sim, mut rules, id) = fixture("AMCV", facing, 5, 4);
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let enemy = sim
+            .spawn_object("AMCV", "Russians", 30, 30, 0, &rules)
+            .unwrap();
+        let target = TargetKind::Entity(enemy);
+        sim.substrate
+            .entities
+            .attack_target_mut_for_test(id)
+            .unwrap()
+            .set_for_test(Some(target));
+        assert!(sim.deploy_mcv(id, &rules, None, &mut FrameEffects::default()));
+        assert_eq!(yards(&sim), usize::from(converted));
+        assert_eq!(
+            sim.substrate.entities.attack_target_of(id),
+            (!(recorded && converted)).then_some(target),
+            "{recorded} {facing}"
+        );
+    }
+}
