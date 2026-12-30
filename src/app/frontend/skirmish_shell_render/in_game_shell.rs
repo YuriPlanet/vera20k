@@ -194,7 +194,6 @@ impl<'a> InGamePaint<'a> {
                 sim_runtime,
                 match_presentation,
                 rules,
-                settings,
                 atlas,
                 &shell,
             ),
@@ -500,7 +499,6 @@ pub fn background_instances(
     sim_runtime: &SimHost,
     match_presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
-    settings: &RetailOptionsProfile,
     atlas: &SidebarChromeAtlas,
     shell: &InGameShellGeometry,
 ) -> Vec<SpriteInstance> {
@@ -514,15 +512,13 @@ pub fn background_instances(
         shell,
     )
     .is_some();
-    let spec = match_presentation.sidebar_layout_spec();
-    let six_tabs = settings.effective_six_tabs() && spec.has_horizontal_tabs();
     shell_art_instances(
         atlas,
         shell.layout,
         shell.width,
         shell.height,
         pictured,
-        six_tabs,
+        match_presentation.sidebar_layout_spec().six_tabs,
     )
 }
 

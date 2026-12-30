@@ -539,9 +539,6 @@ impl SidebarChromeSet {
             &self.missing,
         ) {
             let (archive, yuri) = stock_theme_source(theme);
-            let layout = self.layouts[theme as usize]
-                .as_ref()
-                .unwrap_or(MatchLayout::original(self.gdi_positions[theme as usize]));
             match build_theme_atlas(
                 gpu,
                 batch,
@@ -550,7 +547,8 @@ impl SidebarChromeSet {
                 archive,
                 SidebarArtNames::for_yuri(yuri),
                 false,
-                layout,
+                self.layouts[theme as usize].as_ref(),
+                self.gdi_positions[theme as usize],
             ) {
                 Some(atlas) => self.atlases.push((stock_theme_side(theme), atlas)),
                 None => self.missing.push(theme),
@@ -827,9 +825,8 @@ pub fn build_sidebar_chrome_set(
             primary,
             SidebarArtNames::for_yuri(yuri_names),
             true,
-            layout
-                .as_ref()
-                .unwrap_or(MatchLayout::original(gdi_pos)),
+            layout.as_ref(),
+            gdi_pos,
         )
         .ok_or_else(|| crate::assets::error::AssetError::AssetNotFound {
             name: format!("required sidebar shapes or palettes for side {side_index} in {primary}"),
@@ -1098,8 +1095,11 @@ fn build_theme_atlas(
     mix_name: &str,
     names: SidebarArtNames,
     ares: bool,
-    layout: &MatchLayout,
+    layout: Option<&MatchLayout>,
+    gdi_positions: bool,
 ) -> Option<SidebarChromeAtlas> {
+    let original = MatchLayout::original(gdi_positions);
+    let layout = layout.unwrap_or(original);
     let (radar_name, palette_name) = names.radar(theme);
     let mix = asset_manager.archive(mix_name)?;
     let theme_route = SidebarThemeRoute {
@@ -1292,7 +1292,7 @@ fn build_theme_atlas(
                 .map_or(&[], |(_, _, frames)| frames.as_slice())
         };
         let b0 = part_frames(SidebarPart::Buildings);
-        if let Some(bay_geom) = six_tab_bay_geometry_full(layout, theme) {
+        if let Some(bay_geom) = six_tab_art_geometry(layout, original, theme) {
             let (tab_x, tab_y, pitch) = (bay_geom.tab_x, bay_geom.tab_y, bay_geom.pitch);
             let side1 = part_frames(SidebarPart::Middle)
                 .first()
@@ -1534,6 +1534,20 @@ fn six_tab_bay_geometry_full(
         repair_origin: non_negative_origin(spec.place(SidebarPart::Repair)),
         sell_origin: non_negative_origin(spec.place(SidebarPart::Sell)),
     })
+}
+
+/// The bay the six-tab art is drawn for: `layout`'s, or that of the side's
+/// `original` table when `layout` cannot hold six tabs. The match may play under another layout
+/// than the mod's (the touch HUD's, or the player's own over it), and
+/// `sidebar_render::sidebar_layout_spec` decides by that one whether the six
+/// tabs show.
+fn six_tab_art_geometry(
+    layout: &MatchLayout,
+    original: &MatchLayout,
+    theme: SidebarTheme,
+) -> Option<SixTabBayGeometry> {
+    six_tab_bay_geometry_full(layout, theme)
+        .or_else(|| six_tab_bay_geometry_full(original, theme))
 }
 
 #[cfg(test)]

@@ -2540,13 +2540,14 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     );
     let shift = is_shift_held(&state.match_state.input);
     let tab = state.match_state.match_presentation.sidebar().active_tab();
+    let six_tabs = state.match_state.match_presentation.sidebar_layout_spec().six_tabs;
     if let Some(action) = state.match_state.match_presentation.sidebar_mut().per_factory_bar_mut().press(
         cursor,
         button == MouseButton::Left,
         pressed,
         shift,
         tab,
-        state.settings.effective_six_tabs(),
+        six_tabs,
         crate::app::match_runtime::frame_pacer::wall_clock_ms(),
     ) {
         if let Some(action) = action {
