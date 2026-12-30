@@ -15,7 +15,6 @@ use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options::audio::{AudioVolume, apply_volume, set_volume};
 use crate::app::persistence::options::launcher::moved;
-#[cfg(target_os = "android")]
 use crate::app::persistence::options::persist_options_profile;
 use crate::app::persistence::options::persist_options_profile_mut;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
