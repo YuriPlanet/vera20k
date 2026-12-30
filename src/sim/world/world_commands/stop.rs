@@ -62,8 +62,11 @@ impl Simulation {
             return;
         };
         entity.clear_pending_entry();
-        // Every Foot forgets its post. A building keeps the field.
-        if !entity.category().is_structure() {
+        // Every Foot forgets its post, but in a CnCNet recording an aircraft
+        // does not. A building keeps the field.
+        let keeps = entity.category().is_structure()
+            || entity.category().is_aircraft() && !rules.stopped_aircraft_forget_their_post();
+        if !keeps {
             entity.set_archive_target(None);
         }
         // An airstrike's plane and one sent for a single mission take the

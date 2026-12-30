@@ -945,6 +945,23 @@ fn only_a_match_without_a_recording_hurts_low_flyers_once() {
     }
 }
 
+/// Stop reaches an aircraft's guarded area in Phobos after 0.4.0.2: it needs
+/// the switch and no recording.
+#[test]
+fn only_a_match_without_a_recording_clears_a_stopped_aircrafts_post() {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::recording_rules::RecordingRules;
+    for (setting, phobos) in [(PhobosSetting::On, true), (PhobosSetting::Off, false)] {
+        let mut rules = rules_with_phobos("", setting);
+        assert_eq!(rules.stopped_aircraft_forget_their_post(), phobos);
+        for client in [CncnetClient::V9_5_3, CncnetClient::V9_5_4] {
+            rules.set_recording_for_test(Some(RecordingRules::new(client)));
+            let forgets = rules.stopped_aircraft_forget_their_post();
+            assert!(!forgets, "{phobos} {client:?}");
+        }
+    }
+}
+
 /// Rules of recordings that both clients have, and which extension each needs.
 #[test]
 fn both_clients_recordings_have_these_rules() {

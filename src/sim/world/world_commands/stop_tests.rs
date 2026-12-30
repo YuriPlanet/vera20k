@@ -496,6 +496,48 @@ fn phobos_stop_takes_an_aircraft_off_its_guarded_area() {
     }
 }
 
+/// The clients' older Phobos leaves a stopped aircraft its guarded area, so in
+/// a recording it goes on to it. A tank forgets its own there too.
+#[test]
+fn a_recorded_stop_leaves_an_aircraft_its_guarded_area() {
+    use crate::rules::cncnet_client::CncnetClient::{V9_5_3, V9_5_4};
+    use crate::rules::recording_rules::RecordingRules;
+    let text = RULES.replace("[General]", "[General]\nExtendedAircraftMissions=yes");
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&text)).unwrap();
+    rules.set_phobos_for_test(true);
+    for client in [None, Some(V9_5_3), Some(V9_5_4)] {
+        rules.set_recording_for_test(client.map(RecordingRules::new));
+        let mut scene = Scene::with_rules(rules.clone());
+        let tank = scene.spawn("TANK", "Americans", (6, 20));
+        let plane = scene.spawn("HELI", "Americans", (4, 16));
+        for id in [tank, plane] {
+            scene.order(Command::Guard {
+                entity_id: id,
+                target: Some(TargetKind::Cell(26, 16)),
+            });
+        }
+        assert!((0..300).any(|_| {
+            scene.frame();
+            scene.cell(plane).0 >= 10
+        }));
+        scene.stop(tank);
+        scene.stop(plane);
+        let post = |id| {
+            scene
+                .sim
+                .substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .archive_target()
+        };
+        let kept = [tank, plane].map(|id| post(id).is_some());
+        assert_eq!(kept, [false, client.is_some()], "{client:?}");
+        scene.frames(600);
+        assert_eq!(scene.cell(plane).0 > 20, client.is_some(), "{client:?}");
+    }
+}
+
 /// Which aircraft pick their next mission at once and which lose their
 /// destination: a spent one linked to its dock is left alone, a spent one
 /// without the link only goes idle, and an `AirportBound=` one with ammo does

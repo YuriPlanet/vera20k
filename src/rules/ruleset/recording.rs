@@ -43,6 +43,12 @@ impl RuleSet {
         self.newer_phobos()
     }
 
+    /// Whether Stop makes an aircraft forget the area it guards, as it does
+    /// other units. Phobos has it since after 0.4.0.2.
+    pub fn stopped_aircraft_forget_their_post(&self) -> bool {
+        self.newer_phobos()
+    }
+
     /// Whether a vehicle that is Deactivated (a Robot Tank without its Control
     /// Center) or under EMP gives its turret no new direction, as the clients'
     /// Phobos has it (hook at `0x00736990`). Later Phobos asks for EMP alone.
