@@ -206,6 +206,18 @@ impl RocketRuntime {
         self.mission_state
     }
 
+    /// Only count a rocket as terminal while diving close to its aim.
+    pub fn terminal_dive(&self, from: DriveCoord, frames: i32) -> bool {
+        if self.mission_state != STATE_DIVE || self.draw_pitch() >= 0.0 {
+            return false;
+        }
+        let distance = |a: i32, b: i32| (f64::from(a) - f64::from(b)).abs();
+        let to = self.destination;
+        let remaining = distance(from.x, to.x) + distance(from.y, to.y) + distance(from.z, to.z);
+        let speed = f64::from_bits(self.current_speed);
+        remaining <= speed * f64::from(frames)
+    }
+
     /// Rank already sampled by the flight logic for this payload.
     pub fn spawner_is_elite(&self) -> bool {
         self.spawner_is_elite

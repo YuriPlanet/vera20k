@@ -1664,7 +1664,7 @@ pub enum ImpactProfile {
     Nuclear,
     Rocket,
     Falling { frames: i32 },
-    Shell { frames: i32 },
+    Shell { frames: i32, snap: i32 },
 }
 
 impl ImpactProfile {
@@ -1678,6 +1678,9 @@ impl ImpactProfile {
         let from = bullet.position();
         let to = bullet.launch_target();
         let v = bullet.velocity();
+        if matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Vertical { .. }) {
+            return bullet.vertical_descent(to.z).map(|frames| Self::Falling { frames });
+        }
         if c.dropping {
             let fall = -f64::from_bits(v.z.bits());
             if !(fall > 0.0) || from.z <= to.z {
@@ -1698,7 +1701,18 @@ impl ImpactProfile {
         let dx = f64::from(to.x) - f64::from(from.x);
         let dy = f64::from(to.y) - f64::from(from.y);
         let frames = ((dx * vx + dy * vy) / (vx * vx + vy * vy)) as i32;
-        (frames > 0).then_some(Self::Shell { frames })
+        // A proximity fuse can snap unconditionally to the live target.
+        // Near-target rounds also snap within three times the base radius.
+        let snap = if bullet.target().object_id().is_some() {
+            if bullet.ranged_fuse() {
+                return None;
+            }
+            (crate::sim::projectile::projectile_velocity_magnitude(v) * 6.0)
+                .max(384.0).ceil() as i32
+        } else {
+            0
+        };
+        (frames > 0).then_some(Self::Shell { frames, snap })
     }
 }
 
@@ -1713,6 +1727,10 @@ pub struct IncomingImpact<'r> {
     source: u64,
     house: Option<crate::sim::intern::InternedId>,
 }
+
+// Give the building a chance to survive interception or repairs. Only
+// combine rounds in the same short terminal window for an irreversible sale.
+const TERMINAL_FRAMES: i32 = 18;
 
 pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<IncomingImpact<'r>> {
     use crate::sim::combat::world_receiver::NUKE_PAYLOAD_WEAPON;
@@ -1748,7 +1766,9 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
             (rules.warhead(block.warhead_for(elite))?, block.damage_for(elite))
         };
         let to = flight.destination();
-        air(to.x, to.y, ImpactProfile::Rocket, flight.draw_pitch() < 0.0, wh, damage, e.stable_id(), Some(e.owner()))
+        let from = crate::sim::movement::ground_pose::position_world_coord(&e.position);
+        air(to.x, to.y, ImpactProfile::Rocket, flight.terminal_dive(from, TERMINAL_FRAMES),
+            wh, damage, e.stable_id(), Some(e.owner()))
     });
     sim.projectiles()
         .iter()
@@ -1768,7 +1788,13 @@ pub fn incoming_impacts<'r>(sim: &Simulation, rules: &'r RuleSet) -> Vec<Incomin
                 let profile = ImpactProfile::flight(rules, bullet)?;
                 let to = bullet.launch_target();
                 // A shell can collide with an obstacle. Never sell on that prediction.
-                return air(to.x, to.y, profile, matches!(profile, ImpactProfile::Falling { .. }),
+                let terminal = matches!(profile, ImpactProfile::Falling { frames } if frames <= TERMINAL_FRAMES);
+                let at = if matches!(bullet.trajectory(), crate::sim::projectile::ProjectileTrajectory::Vertical { .. }) {
+                    bullet.position()
+                } else {
+                    to
+                };
+                return air(at.x, at.y, profile, terminal,
                     wh, payload.area_damage(), bullet.source_id(),
                     sim.entities().get(bullet.source_id()).map(|e| e.owner()).or(bullet.firer_house()));
             }

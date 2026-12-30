@@ -17,12 +17,13 @@ type Cell = (u16, u16);
 // Allow time for the order and the start of movement. Only spend
 // a firing opportunity if the mover can clear the damaging radius.
 fn time_to_dodge(profile: ImpactProfile, speed: i32, radius: i32, distance: i32) -> bool {
-    let frames = match profile {
-        ImpactProfile::Falling { frames } | ImpactProfile::Shell { frames } => frames,
+    let (frames, snap) = match profile {
+        ImpactProfile::Falling { frames } => (frames, 0),
+        ImpactProfile::Shell { frames, snap } => (frames, snap),
         _ => return true,
     };
     let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
-    let gap = (radius - distance).max(0) * 256 + 128;
+    let gap = ((radius - distance).max(0) * 256 + 128).max(snap.saturating_add(1));
     frames.saturating_sub(2).saturating_mul(step) >= gap
 }
 
@@ -127,7 +128,8 @@ pub(crate) fn prepare<'a>(
                 && outside(decode_cell_key(o.target), &blasts)
                 && !hot(decode_cell_key(o.target))
                 && (exposed || blasts.iter().any(|b|
-                    distance_sq(u.cell, b.cell) <= (b.radius + 3).pow(2)))
+                    matches!(b.profile, ImpactProfile::Nuclear)
+                        && distance_sq(u.cell, b.cell) <= (b.radius + 3).pow(2)))
         });
         if let Some(o) = trip
             && ((!exposed && outside(u.cell, &blasts))
@@ -468,9 +470,10 @@ fn only_hostile_airborne_rockets_clear_the_target_before_the_dive() {
 
 #[test]
 fn a_fast_scout_can_dodge_a_shell_that_a_heavy_tank_cannot() {
-    let shell = ImpactProfile::Shell { frames: 9 };
+    let shell = ImpactProfile::Shell { frames: 9, snap: 0 };
     assert!(!time_to_dodge(shell, 6, 0, 0));
     assert!(time_to_dodge(shell, 12, 0, 0));
+    assert!(!time_to_dodge(ImpactProfile::Shell { frames: 9, snap: 384 }, 12, 0, 0));
     assert!(!time_to_dodge(shell, 12, 2, 0));
     assert!(time_to_dodge(ImpactProfile::Falling { frames: 32 }, 6, 1, 0));
     assert!(!time_to_dodge(ImpactProfile::Falling { frames: 4 }, 6, 1, 0));
@@ -501,11 +504,42 @@ fn a_projectile_gains_and_loses_a_predictable_impact_with_its_flight_profile() {
     assert!(incoming_impacts(&sim, &rules).is_empty());
     set(&mut sim, true, false, false);
     let impacts = incoming_impacts(&sim, &rules);
-    assert!(matches!(impacts[0].profile, ImpactProfile::Shell { frames: 20 }));
+    assert!(matches!(impacts[0].profile, ImpactProfile::Shell { frames: 20, snap: 384 }));
     assert!(!impacts[0].descending);
     set(&mut sim, false, true, false);
     let impacts = incoming_impacts(&sim, &rules);
     assert!(matches!(impacts[0].profile, ImpactProfile::Falling { frames } if frames > 0));
     set(&mut sim, false, true, true);
     assert!(incoming_impacts(&sim, &rules).is_empty());
+}
+
+#[test]
+fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
+    use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget, ProjectileTrajectory, ProjectileVelocity};
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena(rules, 3);
+    let kind = rules.projectile("BlimpBombP").unwrap();
+    assert!(kind.vertical && !kind.dropping && !kind.arcing);
+    let weapon = rules.weapon("BlimpBomb").unwrap();
+    let wh = sim.interner_mut_for_test().intern(&rules.weapon_warhead(weapon).unwrap().id);
+    let payload = ProjectilePayload::new(weapon.damage, wh, None, false);
+    sim.projectiles_mut_for_test().construct(88, 88, 1, 0, ProjectileTarget::Entity(9), payload);
+    sim.set_logic_order_for_test(vec![88]);
+    let set = |sim: &mut Simulation, height, vz| {
+        let shot = sim.projectiles_mut_for_test().get_mut(88).unwrap();
+        shot.set_position_for_test(ProjectileCoord::new(2048, 4096, height));
+        shot.set_velocity_for_test(ProjectileVelocity::new(0, 0, vz));
+        shot.set_trajectory_for_test(ProjectileTrajectory::Vertical {
+            acceleration: kind.acceleration, max_speed: 60, detonation_altitude: 20000,
+        });
+    };
+    set(&mut sim, 1200, 10);
+    assert!(incoming_impacts(&sim, rules).is_empty());
+    set(&mut sim, 1200, -10);
+    let far = incoming_impacts(&sim, rules);
+    assert_eq!(far[0].cell, (8,16));
+    assert!(!far[0].descending);
+    set(&mut sim, 100, -10);
+    assert!(incoming_impacts(&sim, rules)[0].descending);
 }
