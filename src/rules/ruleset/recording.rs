@@ -736,4 +736,11 @@ impl RuleSet {
     pub fn sinking_hover_counts_as_powered(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether a building that a chrono weapon erases takes its animations along
+    /// at once, as a destroyed one does. The recordings show it, without a
+    /// known cause: the original keeps them until it deletes the building.
+    pub fn erased_buildings_take_their_anims(&self) -> bool {
+        self.recording.is_some()
+    }
 }

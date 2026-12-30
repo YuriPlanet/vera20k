@@ -2318,3 +2318,53 @@ fn a_battle_fortress_rider_warps_a_construction_yard_from_its_edge_with_phobos()
         }
     }
 }
+
+/// A building that a chrono weapon erases ends its animations at once in a
+/// recording, unlike another one removed in good health.
+#[test]
+fn a_recorded_erase_takes_the_buildings_anims_along() {
+    use crate::sim::world::{FrameEffects, UninitContext};
+    for (recorded, erase, kept) in [
+        (false, true, 2),
+        (true, true, 0),
+        (true, false, 2),
+        (false, false, 2),
+    ] {
+        let mut rules = rules_from(
+            RULES,
+            &ART.replace(
+                "[GAPOWR]\n",
+                "[GAPOWR]\nActiveAnim=CHRONOSK\nProductionAnim=CHRONOSK\n",
+            ),
+        );
+        rules.set_phobos_for_test(true);
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let (mut sim, _) = arena(3, &rules);
+        let plant = spawn(&mut sim, &rules, "GAPOWR", "Americans", 10, 10);
+        let cleg = spawn(&mut sim, &rules, "CLEG", "Russians", 13, 10);
+        for slot in [3, 8] {
+            sim.set_building_anim_slot(plant, slot, false, false, 0, &rules)
+                .unwrap();
+        }
+        let anims = entity(&sim, plant).building_art.anim_slots();
+        let made: Vec<_> = anims.iter().flatten().copied().collect();
+        assert_eq!(made.len(), 2);
+        if erase {
+            chain(&mut sim, &rules, plant, &[cleg], 0);
+            sim.temporal_update_head(cleg, &rules, None, &mut FrameEffects::default());
+        } else {
+            sim.uninit_with_context(plant, UninitContext::new(&rules));
+        }
+        assert!(erased(&sim, plant));
+        let left = entity(&sim, plant).building_art.anim_slots();
+        assert_eq!(left.iter().flatten().count(), kept, "{recorded} {erase}");
+        let ended = made
+            .iter()
+            .filter(|&&anim| sim.substrate.pending_delete.contains_object(&anim));
+        assert_eq!(ended.count(), 2 - kept, "{recorded} {erase}");
+    }
+}

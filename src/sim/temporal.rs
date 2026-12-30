@@ -1468,6 +1468,18 @@ impl Simulation {
         let target_owner = self.substrate.entities.get(target).map(GameEntity::owner);
         // vtable +0xF8 UnInit: no death effects, no survivors.
         self.uninit_with_context(target, UninitContext::new(rules).with_effects(effects));
+        if category.is_structure() && rules.erased_buildings_take_their_anims() {
+            for slot in 0..21 {
+                if let Some(building) = self.substrate.entities.get(target)
+                    && let Some(anim) = building.building_art.anim_slots()[usize::from(slot)]
+                {
+                    self.destroy_anim_with_context(anim, rules);
+                    if let Some(building) = self.substrate.entities.get_mut(target) {
+                        building.building_art.take_anim_slot(slot);
+                    }
+                }
+            }
+        }
         //71AA5A..71AA60 requests the owner's House tail; the actual late
         //Building destructor separately calls hold/revoke43BEF0.
         if category.is_structure()
