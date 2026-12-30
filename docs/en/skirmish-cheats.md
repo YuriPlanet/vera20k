@@ -77,10 +77,20 @@ you used.
 ## TikFinity gift presets
 
 In **Skirmish → Game Options**, turn on **Viewer Gifts**. Start an offline
-desktop skirmish and click the antenna on the bottom command bar. You can
-leave **Allow cheat codes** off. That option adds a separate wrench button
-for the Cheat Panel (Ctrl+Alt+C). If the bar is closed or full, the icons
-move just above the bottom corner of the map.
+desktop skirmish. A separate **Viewer Gifts** window opens automatically.
+Press **Ctrl+Alt+V** in the game to bring it back. You can leave **Allow
+cheat codes** off. Enabling cheats adds a wrench button for the Cheat Panel.
+
+In OBS, choose **Window Capture** and select **VERA20K**. On a Mac use
+**macOS Screen Capture → Window Capture**. Keep Viewer Gifts open over the
+game while checking the OBS preview. Capturing the entire display or all
+windows of the application can expose the controls.
+
+Only gifts with saved presets trigger reinforcements. The defaults send
+five GIs to the streamer for a Rose, five Conscripts to AI 1 for TikTok,
+two Rhino tanks to the streamer for a Finger Heart and three Kirov Airships
+to AI 1 for a Lion. Share the active presets with your viewers. Chat, likes
+and follows have no effect. Gifts cannot launch superweapons.
 
 You can try the presets before starting a stream.
 **Test spawn** and live spawns place real units and end replay recording for
@@ -96,20 +106,22 @@ the match.
    those settings active. Check the player colours and waypoints when you
    change maps. An unavailable destination won't redirect units to you.
 4. Start [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi) on the
-   same computer, connect it to your stream and choose **Connect** in the
-   game. VERA20k listens to its local gift feed on port 21213. You can close
-   the panel and keep playing. **Use last** fills in the latest gift.
+   same computer, connect it to your stream and choose **Connect** in
+   **Viewer Gifts**. VERA20k listens to its local gift feed on port 21213.
+   Closing the window keeps the connection active. **Use last** fills in
+   the latest gift.
 5. **Pause** discards queued gifts and ignores new arrivals until **Resume**.
-   The button beside the antenna also pauses or resumes incoming gifts.
+   Press **Ctrl+Alt+P** to pause or resume gifts from the game.
    **Disconnect** or leaving the match stops the connection.
    Reconnect explicitly for the next match. If the connection drops,
    the skipped counter includes undelivered groups. They do not carry
    over to a new connection.
 
 **Connected** confirms the link to TikFinity Desktop. Check your LIVE
-connection in TikFinity itself. Each spawn shows a brief result while the
-panel is closed. Open **Activity** to see the ten latest attempts, including
-tests and failed placements.
+connection in TikFinity itself. Viewers see a brief announcement for each
+successful live delivery. The gift controls, connection status and last ten
+attempts (including tests and failed placements) stay in the separate window.
+Open **Activity** to review them.
 
 The game acts on the final count of a gift streak. A group has a maximum of
 50 units and the game places up to two groups per second. Excess or stale

@@ -30,6 +30,13 @@ impl App {
         {
             return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.shell_capture.is_none() && self.hidden_run.is_none()
+            && let Some(state) = self.state.as_mut()
+            && (state.streamer_window.is_some() || state.match_state.cheat_panel().gifts_enabled())
+        {
+            crate::app::streamer_window::drive(state, event_loop);
+        }
         let shell_scroll_wake = match self.about_to_wait_services(event_loop) {
             ServiceWake::Return => return,
             ServiceWake::Wake(wake) => wake,

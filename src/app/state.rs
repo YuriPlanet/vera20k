@@ -64,6 +64,9 @@ pub(crate) struct AppState {
     /// the game window with the same GPU device; absent on mobile/browser.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     pub(crate) startup_popup: crate::app::startup_popup::StartupPopup,
+    /// Native Viewer Gifts controls are separate from the game surface.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) streamer_window: Option<crate::app::streamer_window::Dashboard>,
     /// The process's exit while it waits on the network.
     pub(crate) exit: crate::app::process_exit::ProcessExit,
     /// What the process does about a lost graphics device.
@@ -172,7 +175,7 @@ pub(crate) fn focus_freeze_active(
 ) -> bool {
     focus_freeze_from_flags(
         platform.focus.pauses_on_focus_loss(),
-        platform.focus.window_active(),
+        platform.focus.window_active() || match_state.cheat_panel().dashboard_focused(),
         Some(match_state.session_mode()),
     )
 }

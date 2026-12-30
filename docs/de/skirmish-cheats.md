@@ -29,8 +29,15 @@ Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `
 ## TikFinity im Scharmützel
 
 Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
-Im Offline-Scharmützel auf dem PC öffnet die Antenne in der unteren Leiste
-die Vorlagen. Die Cheatcodes können ausgeschaltet bleiben. Der Schraubenschlüssel
+Im Offline-Scharmützel auf dem PC öffnet sich ein eigenes Fenster.
+**Strg+Alt+V** holt es zurück. Wählen Sie in OBS die Fensteraufnahme für
+**VERA20K**. Prüfen Sie die Vorschau mit geöffnetem Geschenkfenster.
+Wer den Bildschirm oder alle Fenster der Anwendung aufnimmt, kann die
+Einstellungen zeigen. Im Spiel erscheint bei erfolgreichen Live-Geschenken
+eine kurze Meldung. Nur gespeicherte Geschenkvorlagen senden Einheiten.
+Chat, Likes und neue Follower lösen nichts aus. Geschenke können keine
+Superwaffen starten.
+Die Cheatcodes können ausgeschaltet bleiben. Der Schraubenschlüssel
 öffnet das separate Cheatmenü, wenn die Codes aktiviert sind.
 **Aktivität** zeigt die letzten zehn Einsätze und Fehlversuche.
 Sie können die Vorlagen auch ohne Livestream testen.
@@ -47,9 +54,10 @@ beenden die Replay-Aufnahme für das laufende Spiel.
    aktiviert die Regel. Prüfen Sie auf jeder Karte Spielerfarben und Ziele.
 4. Starten Sie [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi)
    auf demselben Computer und verbinden Sie es mit Ihrem Stream. Klicken Sie
-   im Spiel auf **Verbinden**. Sie können die Konsole jetzt schließen.
+   im Geschenkfenster auf **Verbinden**. Die Verbindung bleibt beim Schließen aktiv.
    **Übernehmen** trägt das zuletzt empfangene Geschenk ins Feld ein.
 5. **Pause** leert die Warteschlange und ignoriert Geschenke bis **Weiter**.
+   Mit **Strg+Alt+P** pausieren Sie Geschenke oder setzen sie fort.
    **Trennen** und das Ende der Partie trennen
    die Verbindung. Verbinden Sie sich für jede Partie neu.
 

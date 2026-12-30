@@ -1596,6 +1596,8 @@ impl App {
                     startup: crate::app::startup::Startup::new(startup_files, startup_splash),
                     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
                     startup_popup: Default::default(),
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    streamer_window: None,
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),

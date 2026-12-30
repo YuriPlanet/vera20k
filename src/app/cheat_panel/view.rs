@@ -8,6 +8,7 @@
 
 mod dock;
 mod streamer;
+pub use streamer::dashboard_draws;
 
 use vera20k_gui::{Layer, Origin, Rect, Rgba};
 
@@ -554,7 +555,6 @@ fn build_view(
         return;
     }
 
-    let gifts = state.tab == CheatTab::Streamer;
     let panel = layout.panel;
     // Drop shadow + layered RA2/YR armored console frame.
     view.fill(
@@ -605,33 +605,14 @@ fn build_view(
     view.text_at(
         font,
         title_rect,
-        &if gifts {
-            tr("VERA:ViewerGifts")
-        } else {
-            state.snapshot.theme.title()
-        },
+        &state.snapshot.theme.title(),
         RA2_YELLOW,
         false,
     );
 
     // Sunken RA2 credits readout meter.
     view.sunken_crt(layout.credits_meter, None, &pal);
-    let credits_str = if gifts {
-        let model = &state.streamer;
-        let queued = model.queued_units();
-        if queued > 0 {
-            format!("{}  +{queued}", tr("VERA:StreamUnits"))
-        } else {
-            format!(
-                "{}  {}/{}",
-                tr("VERA:StreamPresets"),
-                model.rows.len(),
-                super::streamer::MAX_PRESETS
-            )
-        }
-    } else {
-        format!("${}", format_credits(state.snapshot.credits))
-    };
+    let credits_str = format!("${}", format_credits(state.snapshot.credits));
     view.text_at(
         font,
         layout.credits_meter.inset(4.0 * s, 1.0 * s),
@@ -652,7 +633,7 @@ fn build_view(
     );
 
     // Tabs row (RA2 beveled metallic tabs).
-    for &(tab, rect) in layout.tabs.iter().filter(|_| !gifts) {
+    for &(tab, rect) in &layout.tabs {
         let active = state.tab == tab;
         let hovered = state.hovered == Some(HitTarget::Tab(tab));
         let pressed = state.pressed == Some(HitTarget::Tab(tab));
@@ -697,7 +678,6 @@ fn build_view(
         CheatTab::Superweapons => draw_superweapons_tab(view, state, layout, font, &pal),
         CheatTab::Spawn => draw_spawn_tab(view, state, layout, font, &pal),
         CheatTab::Ai => draw_ai_tab(view, state, layout, font, &pal),
-        CheatTab::Streamer => streamer::draw(view, state, layout, font, &pal),
     }
 
     // Active map-spawn banner (visible across all tabs while armed).
@@ -732,29 +712,16 @@ fn build_view(
     let status_box = PanelRect::new(
         layout.footer.x + 6.0 * s,
         layout.footer.y + 4.0 * s,
-        if gifts {
-            layout.footer.w - 12.0 * s
-        } else {
-            (layout.reset_btn.x - layout.footer.x - 14.0 * s).max(20.0)
-        },
+        (layout.reset_btn.x - layout.footer.x - 14.0 * s).max(20.0),
         layout.footer.h - 8.0 * s,
     );
     view.sunken_crt(status_box, None, &pal);
     let hint;
-    let message = if gifts {
-        &state.streamer.message
-    } else {
-        &state.status_message
-    };
-    let status = if message.is_empty() {
-        hint = tr(if state.tab == CheatTab::Streamer {
-            "VERA:StreamLimit"
-        } else {
-            "VERA:CheatHint"
-        });
+    let status = if state.status_message.is_empty() {
+        hint = tr("VERA:CheatHint");
         &hint
     } else {
-        message
+        &state.status_message
     };
     view.text_at(
         font,
@@ -763,9 +730,6 @@ fn build_view(
         RA2_GOLD,
         false,
     );
-    if gifts {
-        return;
-    }
     draw_button(
         view,
         font,
@@ -1721,9 +1685,20 @@ fn draw_button(
     pal: &ConsolePalette,
     tone: ButtonTone,
 ) {
+    button_face(view, font, rect, label, state.hovered == Some(target), state.pressed == Some(target), pal, tone);
+}
+
+fn button_face(
+    view: &mut CheatPanelView,
+    font: &BitFont,
+    rect: PanelRect,
+    label: &str,
+    hovered: bool,
+    pressed: bool,
+    pal: &ConsolePalette,
+    tone: ButtonTone,
+) {
     let s = view.scale;
-    let hovered = state.hovered == Some(target);
-    let pressed = state.pressed == Some(target);
     let (bg, hi, lo, text_color) = match tone {
         ButtonTone::Normal => (
             if pressed {
@@ -1860,9 +1835,20 @@ fn draw_text_field(
     state: &CheatPanelData,
     pal: &ConsolePalette,
 ) {
+    field_face(view, font, rect, value, placeholder, state.focused_field == Some(id), state.hovered == Some(HitTarget::TextField(id)), pal);
+}
+
+fn field_face(
+    view: &mut CheatPanelView,
+    font: &BitFont,
+    rect: PanelRect,
+    value: &str,
+    placeholder: &str,
+    focused: bool,
+    hovered: bool,
+    pal: &ConsolePalette,
+) {
     let s = view.scale;
-    let focused = state.focused_field == Some(id);
-    let hovered = state.hovered == Some(HitTarget::TextField(id));
     let border = if focused {
         Some(RA2_YELLOW)
     } else if hovered {

@@ -200,6 +200,8 @@ pub(crate) use vera20k_app_leaf::app::startup_timing;
 mod state;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub(crate) mod startup_popup;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod streamer_window;
 pub(crate) use vera20k_app_leaf::app::strings;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use vera20k_app_leaf::app::system_dialog;

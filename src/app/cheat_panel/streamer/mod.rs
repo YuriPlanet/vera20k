@@ -1,17 +1,18 @@
 //! Offline skirmish gift presets. The background reader can only supply gifts.
 //! Only saved rules can turn them into a bounded, validated trainer request.
+mod dashboard;
 mod feed;
 mod layout;
 mod presets;
 
 use super::{
-    CheatPanelAction, CheatPanelData, CheatPanelState, CheatTab, SpawnCatalogEntry, SpawnFilter,
+    CheatPanelAction, CheatPanelData, CheatPanelState, SpawnCatalogEntry, SpawnFilter,
     SpawnHouseEntry,
 };
 use crate::app::os_clipboard::OsClipboard;
 use crate::i18n::{tr, tr_fill};
 use crate::util::time::{Duration, Instant};
-pub(super) use layout::Layout;
+pub(super) use layout::{Layout, Target};
 pub(super) use presets::MAX_PRESETS;
 use presets::Preset;
 use std::collections::VecDeque;
@@ -172,8 +173,8 @@ pub(super) struct Streamer {
     pub available: bool,
     pub activity_open: bool,
     pub activity: VecDeque<Notice>,
-    pub toast_until: Option<Instant>,
-    pub connection_alert: Option<String>,
+    pub dashboard: dashboard::Input,
+    pub announcement: Option<Announcement>,
     pub message: String,
     initialized: bool,
     path: Option<PathBuf>,
@@ -194,6 +195,14 @@ pub(super) struct Streamer {
     pub dropped: u32,
     pending: VecDeque<(Instant, Spawn)>,
     next_spawn: Option<Instant>,
+}
+
+/// The only gift data drawn on the battlefield. History and errors stay private.
+pub(super) struct Announcement {
+    pub gift: String,
+    pub result: String,
+    pub color: Option<[u8; 3]>,
+    expires: Instant,
 }
 
 pub(super) struct Notice {
@@ -374,8 +383,7 @@ impl Streamer {
         self.flush(false);
     }
 
-    fn notice(&mut self, gift: String, result: String, success: bool, now: Instant) {
-        self.connection_alert = None;
+    fn notice(&mut self, gift: String, result: String, success: bool) {
         self.message = format!("{gift}   •   {result}");
         self.activity.push_front(Notice {
             gift,
@@ -383,7 +391,6 @@ impl Streamer {
             success,
         });
         self.activity.truncate(10);
-        self.toast_until = Some(now + Duration::from_secs(4));
     }
 
     fn poll(&mut self, now: Instant, game_paused: bool) -> (bool, Option<Spawn>) {
@@ -417,16 +424,6 @@ impl Streamer {
             } else {
                 "VERA:StreamFailed"
             });
-            self.connection_alert = Some(if self.dropped > 0 {
-                format!(
-                    "{}  {}",
-                    tr_fill("VERA:StreamDropped", &[("n", &self.dropped)]),
-                    self.message
-                )
-            } else {
-                self.message.clone()
-            });
-            self.toast_until = Some(now + Duration::from_secs(6));
             self.disconnect();
             return (true, None);
         }
@@ -464,7 +461,7 @@ impl Streamer {
                 order.gift = gift.label();
                 self.pending.push_back((gift.received, order));
             } else {
-                self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false, now);
+                self.notice(gift.label(), tr("VERA:StreamNoPlayer"), false);
             }
         }
         if self.next_spawn.is_none_or(|deadline| now >= deadline)
@@ -490,8 +487,6 @@ impl CheatPanelData {
                 stream.activity_open = button == Button::Activity;
             }
             Button::Connect if !stream.running() => {
-                stream.connection_alert = None;
-                stream.toast_until = None;
                 stream.feed = feed::connect();
                 stream.last_gift = None;
                 stream.dropped = 0;
@@ -512,7 +507,7 @@ impl CheatPanelData {
             Button::Scroll(d) => stream.scroll(d),
             Button::New => {
                 stream.select(None);
-                self.focused_field = Some(super::TextFieldId::Stream(Field::Gift));
+                stream.dashboard.field = Some(Field::Gift);
             }
             Button::Copy | Button::Paste => stream.clipboard = Some(button),
             Button::Delete if stream.selected.is_some() && !confirm => {
@@ -570,21 +565,24 @@ impl CheatPanelState {
             available: enabled,
             ..Streamer::default()
         };
+        self.data.streamer.dashboard.request_open = enabled;
         if !enabled {
             self.data
                 .pending_actions
                 .retain(|a| !matches!(a, CheatPanelAction::StreamSpawn(_)));
-            if self.data.tab == CheatTab::Streamer {
-                self.data.tab = self.data.last_cheat_tab;
-                self.data.set_open(false);
-                self.data.cancel_gesture();
-            }
         }
         self.data.touch();
     }
 
     pub fn gifts_enabled(&self) -> bool {
         self.data.admitted && self.data.streamer.available
+    }
+
+    /// While the dashboard is closed, live spawns still validate against
+    /// the simulation. No need to rebuild the editor's house list every frame.
+    pub fn needs_gift_editor(&self) -> bool {
+        let input = &self.data.streamer.dashboard;
+        self.gifts_enabled() && (input.request_open || input.open)
     }
 
     pub fn report_gift(&mut self, spawn: &Spawn, result: Result<u16, String>) {
@@ -602,12 +600,30 @@ impl CheatPanelState {
         };
         let player = Streamer::seat_label(spawn.player);
         let success = matches!(result, Ok(n) if n > 0);
-        let detail = match result {
-            Ok(n) if n == spawn.count => format!("{player}   +{n} {unit}"),
+        let detail = match &result {
+            Ok(n) if *n == spawn.count => format!("{player}   +{n} {unit}"),
             Ok(n) => format!("{player}   {n}/{} {unit}", spawn.count),
-            Err(message) => message,
+            Err(message) => message.clone(),
         };
-        stream.notice(gift, detail, success, Instant::now());
+        if !spawn.test
+            && let Ok(n) = result.as_ref()
+            && *n > 0
+        {
+            let recipient = if spawn.player == 0 {
+                tr("VERA:StreamHost")
+            } else {
+                player
+            };
+            stream.announcement = Some(Announcement {
+                gift: gift.clone(),
+                result: format!("{recipient}   +{n} {unit}"),
+                color: stream
+                    .player(spawn.player, &self.data.snapshot.houses)
+                    .map(|h| h.color_rgb),
+                expires: Instant::now() + Duration::from_secs(4),
+            });
+        }
+        stream.notice(gift, detail, success);
         self.data.touch();
     }
 
@@ -619,7 +635,7 @@ impl CheatPanelState {
         valid_waypoint: impl Fn(u32) -> bool,
     ) {
         let stream = &mut self.data.streamer;
-        if !stream.available || self.data.tab != CheatTab::Streamer {
+        if !stream.available {
             return;
         }
         if !stream.initialized {
@@ -680,9 +696,14 @@ impl CheatPanelState {
 
     pub fn poll_streamer(&mut self, game_paused: bool) {
         let now = Instant::now();
-        if self.data.streamer.toast_until.is_some_and(|t| now >= t) {
-            self.data.streamer.toast_until = None;
-            self.data.streamer.connection_alert = None;
+        if self
+            .data
+            .streamer
+            .announcement
+            .as_ref()
+            .is_some_and(|notice| now >= notice.expires)
+        {
+            self.data.streamer.announcement = None;
             self.data.touch();
         }
         let (changed, order) = self.data.streamer.poll(now, game_paused);

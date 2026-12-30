@@ -1,4 +1,4 @@
-use super::super::{HitTarget, PanelButton, PanelRect};
+use super::super::{HitTarget, PanelRect};
 use super::feed::{Feed, Gift};
 use super::*;
 use winit::event::MouseButton;
@@ -105,33 +105,34 @@ fn viewer_gifts_saved_rules_round_trip_without_names_or_session_data() {
 }
 
 #[test]
-fn viewer_gifts_dock_and_console_slots_are_disjoint_and_help_is_independent() {
+fn viewer_gifts_window_owns_all_gift_controls_and_leaves_the_wrench_independent() {
     let mut panel = CheatPanelState::new();
     panel.set_admitted(true);
     panel.allow_streamer(true);
+    assert!(panel.take_dashboard_request());
+    panel.allow_streamer(true);
+    assert!(!panel.take_dashboard_request());
     let viewport = PanelRect::new(0., 0., 856., 736.);
-    for strip in [Some(PanelRect::new(340., 736., 156., 32.)), None] {
+    for strip in [Some(PanelRect::new(340., 736., 50., 32.)), None] {
         panel.set_console_strip(strip, viewport, 1.);
-        let dock = panel.layout().dock.unwrap();
-        for (rect, expected) in [
-            (dock.gifts, HitTarget::ViewerGifts),
-            (dock.tools, HitTarget::Tools),
-        ] {
-            let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
-            assert_eq!(panel.data.hit_test(x, y), Some(expected));
-            assert!(panel.pointer_button(x, y, MouseButton::Left, true).0);
-            assert!(panel.pointer_button(x, y, MouseButton::Left, false).0);
-            assert!(panel.is_open());
-            assert_eq!(
-                panel.active_tab() == CheatTab::Streamer,
-                expected == HitTarget::ViewerGifts
-            );
-            assert!(panel.key_escape());
-        }
+        let tools = panel.layout().dock.unwrap().tools;
+        let (x, y) = (tools.x + tools.w * 0.5, tools.y + tools.h * 0.5);
+        assert_eq!(panel.data.hit_test(x, y), Some(HitTarget::Tools));
+        assert!(panel.pointer_button(x, y, MouseButton::Left, true).0);
+        assert!(panel.pointer_button(x, y, MouseButton::Left, false).0);
+        assert!(panel.is_open());
+        assert!(panel.key_escape());
+        panel.enable_cheats(false);
+        panel.set_console_strip(strip, viewport, 1.);
+        assert_eq!(panel.layout().dock.unwrap().tools, PanelRect::default());
+        assert_eq!(panel.data.hit_test(x, y), None);
+        assert!(!panel.pointer_button(x, y, MouseButton::Left, true).0);
+        assert!(!panel.toggle_open());
+        panel.set_open(true);
+        assert!(!panel.is_open());
+        panel.enable_cheats(true);
     }
     panel.enable_cheats(false);
-    assert!(!panel.toggle_open());
-    panel.data.activate(HitTarget::ViewerGifts);
     let mut clip = OsClipboard::default();
     let dir = tempfile::tempdir().unwrap();
     panel.prepare_streamer(
@@ -140,31 +141,95 @@ fn viewer_gifts_dock_and_console_slots_are_disjoint_and_help_is_independent() {
         || vec!["Soviet".into()],
         |n| n <= 1,
     );
-    let layout = panel.layout();
-    let ui = Layout::new(&layout);
-    let click = |panel: &mut CheatPanelState, b| {
-        let rect = ui.button(b);
-        let t = panel.data.hit_test(rect.x + 4., rect.y + 4.).unwrap();
-        assert_eq!(t, HitTarget::Button(PanelButton::Stream(b)));
-        panel.data.activate(t)
-    };
-    click(&mut panel, Button::Activity);
-    let field = ui.field(Field::Gift);
-    assert!(panel.data.hit_test(field.x + 3., field.y + 3.).is_none());
-    click(&mut panel, Button::Presets);
-    click(&mut panel, Button::New);
-    assert!(panel.is_typing());
-    assert!(panel.data.insert_text("Rose"));
-    assert_eq!(panel.data.streamer.edit.gift, "Rose");
+    for size in [(400, 476), (444, 528), (624, 640), (910, 1420)] {
+        let ui = Layout::new(size);
+        let click = |panel: &mut CheatPanelState, b| {
+            let rect = ui.button(b);
+            let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+            assert!(panel.data.hit_test(x, y).is_none());
+            panel.dashboard_pointer(size, x, y);
+            assert_eq!(
+                panel.data.streamer.dashboard.hovered,
+                Some(Target::Button(b))
+            );
+            panel.dashboard_click(true);
+            panel.dashboard_click(false);
+        };
+        click(&mut panel, Button::Activity);
+        let field = ui.field(Field::Gift);
+        assert!(
+            ui.hit(&panel.data.streamer, field.x + 3., field.y + 3.)
+                .is_none()
+        );
+        click(&mut panel, Button::Presets);
+        click(&mut panel, Button::New);
+        assert!(!panel.is_typing());
+        assert_eq!(panel.dashboard_ime_rect(size), Some(field));
+        panel.dashboard_text("Rose");
+        assert_eq!(panel.data.streamer.edit.gift, "Rose");
+        let esc = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
+        assert!(!panel.dashboard_key(&esc, None));
+        assert!(panel.dashboard_key(&esc, None));
+        assert!(!panel.is_open());
+    }
+}
+
+#[test]
+fn dashboard_focus_and_pause_do_not_drop_the_feed_or_leak_held_clicks() {
+    let mut panel = CheatPanelState::new();
+    panel.set_admitted(true);
     panel.data.streamer = example();
     panel.data.streamer.connected = true;
-    let pause = panel.layout().dock.unwrap().pause;
-    let hit = panel.data.hit_test(pause.x + 5., pause.y + 5.).unwrap();
-    assert_eq!(hit, HitTarget::QuickPause(false));
-    panel.data.activate(hit);
+    let size = (488, 550);
+    let pause = Layout::new(size).button(Button::Pause);
+    panel.dashboard_opened();
+    assert!(panel.needs_gift_editor());
+    panel.dashboard_focus(true);
+    panel.dashboard_pointer(size, pause.x + 4., pause.y + 4.);
+    panel.dashboard_click(true);
+    panel.dashboard_focus(false);
+    panel.dashboard_click(false);
+    assert!(!panel.data.streamer.paused);
+    assert!(panel.data.streamer.running() && !panel.dashboard_focused());
+    panel.dashboard_closed();
+    assert!(!panel.needs_gift_editor());
+    assert!(panel.data.streamer.running());
+    panel.request_dashboard();
+    assert!(panel.take_dashboard_request());
+    panel.toggle_gifts_paused();
     assert!(panel.data.streamer.paused);
+    panel.toggle_gifts_paused();
+    assert!(!panel.data.streamer.paused);
     panel.reset_for_new_match();
     assert!(!panel.gifts_enabled() && !panel.data.streamer.running());
+    panel.request_dashboard();
+    assert!(!panel.take_dashboard_request());
+}
+
+#[test]
+fn only_successful_live_gifts_can_change_the_battlefield_announcement() {
+    let mut panel = CheatPanelState::new();
+    panel.data.streamer = example();
+    let stream = &panel.data.streamer;
+    let mut spawn = stream.order(&stream.rows[0], 1).unwrap();
+    spawn.test = true;
+    panel.report_gift(&spawn, Ok(5));
+    spawn.test = false;
+    panel.report_gift(&spawn, Err("private details".into()));
+    panel.report_gift(&spawn, Ok(0));
+    assert!(panel.data.streamer.announcement.is_none());
+    assert_eq!(panel.data.streamer.activity.len(), 3);
+    panel.report_gift(&spawn, Ok(2));
+    panel.report_gift(&spawn, Err("private details".into()));
+    let published = panel.data.streamer.announcement.as_mut().unwrap();
+    assert_eq!(published.gift, "Rose");
+    assert!(published.result.starts_with(&tr("VERA:StreamHost")));
+    assert!(published.result.contains("+2 E1"));
+    assert!(!published.result.contains("private"));
+    published.expires = Instant::now();
+    panel.poll_streamer(false);
+    assert!(panel.data.streamer.announcement.is_none());
+    assert_eq!(panel.data.streamer.activity.len(), 5);
 }
 
 #[test]
@@ -206,7 +271,7 @@ fn viewer_gifts_defaults_follow_bases_and_the_last_ten_results_report_actual_cou
     let s = &panel.data.streamer;
     assert_eq!(s.activity.len(), 10);
     assert!(s.activity[0].result.contains("3/5"));
-    assert!(s.toast_until.is_some());
+    assert!(s.announcement.is_some());
     let s = &mut panel.data.streamer;
     s.players.clear();
     let now = Instant::now();
@@ -255,7 +320,8 @@ fn lost_feed_accounts_for_matching_inbox_and_pending_orders_without_delivering_a
     assert!(s.poll(now + GAP, false).1.is_none());
     assert_eq!(s.dropped, 4);
     assert!(!s.running());
-    assert!(s.connection_alert.is_some());
+    assert_eq!(s.message, tr("VERA:StreamLost"));
+    assert!(s.announcement.is_none());
     assert_eq!(s.queued_units(), 0);
     assert!(s.poll(now + GAP + GAP, false).1.is_none());
 }

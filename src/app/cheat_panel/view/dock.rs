@@ -18,34 +18,6 @@ const TOOLS: &[&str] = &[
     " ## ##          ",
     "  ###           ",
 ];
-const ANTENNA: &[&str] = &[
-    "  #         #  ",
-    " #  #     #  # ",
-    "#  #   #   #  #",
-    "#  #  ###  #  #",
-    "#  #   #   #  #",
-    " #  #  #  #  # ",
-    "  #   ###   #  ",
-    "      # #      ",
-    "     #   #     ",
-    "     #####     ",
-    "    #     #    ",
-    "    #     #    ",
-    "   #########   ",
-];
-const RESUME: &[&str] = &[
-    "#        ",
-    "###      ",
-    "#####    ",
-    "#######  ",
-    "#########",
-    "#######  ",
-    "#####    ",
-    "###      ",
-    "#        ",
-];
-const PAUSE: &[&str] = &["###   ###"; 10];
-
 fn icon(view: &mut CheatPanelView, tile: PanelRect, art: &[&str], color: Rgba, pressed: bool) {
     let size = (tile.h / 18.).min(tile.w / 19.);
     let shift = if pressed { size } else { 0. };
@@ -74,50 +46,13 @@ pub(super) fn draw(
     font: &BitFont,
     pal: &ConsolePalette,
 ) {
-    let stream = &state.streamer;
-    let light = if stream.paused || (stream.running() && !stream.connected) {
-        RA2_GOLD
-    } else if stream.connected {
-        LED_ON
-    } else {
-        TEXT_MUTED
-    };
-    let pause = HitTarget::QuickPause(stream.paused);
     let s = view.scale;
-    let mut tooltip = None;
-    for (target, rect, art, label, active) in [
-        (
-            HitTarget::Tools,
-            dock.tools,
-            TOOLS,
-            "VERA:CheatPanel",
-            state.tab != CheatTab::Streamer,
-        ),
-        (
-            HitTarget::ViewerGifts,
-            dock.gifts,
-            ANTENNA,
-            "VERA:ViewerGifts",
-            state.tab == CheatTab::Streamer,
-        ),
-        (
-            pause,
-            dock.pause,
-            if stream.paused { RESUME } else { PAUSE },
-            if stream.paused {
-                "VERA:StreamResume"
-            } else {
-                "VERA:StreamPause"
-            },
-            false,
-        ),
-    ] {
-        if rect.w == 0. || (target == pause && !stream.connected) {
-            continue;
-        }
+    let rect = dock.tools;
+    if state.cheats && rect.w > 0. {
+        let target = HitTarget::Tools;
         let hovered = state.hovered == Some(target);
         let pressed = state.pressed == Some(target);
-        let selected = state.open && active;
+        let selected = state.open;
         let color = if hovered || selected {
             RA2_YELLOW
         } else {
@@ -141,26 +76,19 @@ pub(super) fn draw(
             pal.bevel_lo,
             pressed,
         );
-        icon(view, tile, art, color, pressed);
-        let indicator = match target {
-            HitTarget::ViewerGifts => Some(light),
-            HitTarget::Tools if state.active_toggle_count() != 0 => Some(LED_ON),
-            _ => None,
-        };
-        if let Some(led) = indicator {
+        icon(view, tile, TOOLS, color, pressed);
+        if state.active_toggle_count() != 0 {
             let d = (tile.h * 0.16).round().max(3.);
             view.fill(
                 PanelRect::new(tile.right() - d - 3., tile.y + 3., d, d),
-                led,
+                LED_ON,
             );
-        }
-        if hovered {
-            tooltip = Some((rect, label));
         }
     }
     let vp = state.snapshot.viewport;
-    if let Some((tile, key)) = tooltip {
-        let text = tr(key);
+    if state.cheats && state.hovered == Some(HitTarget::Tools) {
+        let tile = dock.tools;
+        let text = tr("VERA:CheatPanel");
         let w = ((font.text_width(&text) as f32 + 16.) * s).min(vp.w);
         let x = (tile.x + (tile.w - w) * 0.5).clamp(vp.x, (vp.right() - w).max(vp.x));
         let tip = PanelRect::new(x, tile.y - 26. * s, w, 24. * s);
@@ -169,35 +97,33 @@ pub(super) fn draw(
             view.outline(tip, pal.accent_trim, s);
             view.text_at(font, tip.inset(4. * s, 0.), &text, RA2_YELLOW, true);
         }
-    } else if !state.open
-        && let Some(alert) = &stream.connection_alert
+    }
+    // Only actual, successful live reinforcements belong in the game capture.
+    if !state.open
+        && let Some(notice) = &state.streamer.announcement
     {
-        let w = (420. * s).min(vp.w);
-        let toast = PanelRect::new(vp.x + (vp.w - w) * 0.5, vp.bottom() - 44. * s, w, 32. * s);
-        view.fill(toast, CRT_BG);
-        view.outline(toast, RA2_GOLD, s);
-        view.text_at(font, toast.inset(6. * s, 0.), alert, RA2_GOLD, true);
-    } else if !state.open
-        && stream.toast_until.is_some()
-        && let Some(notice) = stream.activity.front()
-    {
-        let w = (330. * s).min(vp.w);
+        let w = (360. * s).min(vp.w);
         let x = vp.x + (vp.w - w) * 0.5;
         let toast = PanelRect::new(x, vp.bottom() - 44. * s, w, 32. * s);
-        let accent = if notice.success { LED_ON } else { RA2_GOLD };
+        let accent = LED_ON;
         view.fill(toast, CRT_BG);
         view.outline(toast, pal.accent_trim, s);
-        view.fill(PanelRect::new(x, toast.y, 4. * s, toast.h), accent);
+        view.fill(
+            PanelRect::new(x, toast.y, 4. * s, toast.h),
+            notice
+                .color
+                .map_or(pal.accent_trim, |[r, g, b]| Rgba(r, g, b, 255)),
+        );
         view.text_at(
             font,
-            PanelRect::new(x + 10. * s, toast.y, w * 0.43 - 12. * s, toast.h),
+            PanelRect::new(x + 10. * s, toast.y, w * 0.35 - 12. * s, toast.h),
             &notice.gift,
             TEXT_BRIGHT,
             false,
         );
         view.text_at(
             font,
-            PanelRect::new(x + w * 0.43, toast.y, w * 0.57 - 8. * s, toast.h),
+            PanelRect::new(x + w * 0.35, toast.y, w * 0.65 - 8. * s, toast.h),
             &notice.result,
             accent,
             true,

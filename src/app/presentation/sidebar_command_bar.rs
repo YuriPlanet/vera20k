@@ -41,7 +41,7 @@ pub fn layout_and_slots(
     let multiplayer = !match_state.session_mode().is_single_player();
     let mut slots = art.slots[usize::from(multiplayer)].clone();
     // Both the unit panel and production queues start after the used
-    // command slots. Leave the consoles' buttons free of their hit regions.
+    // command slots. Keep the cheat button clear of their hit regions.
     let reserved = console_tiles(match_state, settings, layout, slots.len());
     slots.resize(slots.len() + reserved, None);
     Some((layout, slots))
@@ -68,8 +68,7 @@ fn console_tiles(
     {
         return 0;
     }
-    let gifts = game.session_mode() == SessionMode::Skirmish && settings.viewer_gifts();
-    let needed = usize::from(settings.skirmish_cheats()) + 2 * usize::from(gifts);
+    let needed = usize::from(settings.skirmish_cheats());
     if layout.tile_count.saturating_sub(used) >= needed {
         needed
     } else {
@@ -86,7 +85,7 @@ pub fn console_strip(
     game: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
 ) -> Option<[i32; 4]> {
-    if !settings.skirmish_cheats() && !settings.viewer_gifts() {
+    if !settings.skirmish_cheats() {
         return None;
     }
     let art = &current_sidebar_chrome(game, game.sim_runtime.rules())?.command_bar;

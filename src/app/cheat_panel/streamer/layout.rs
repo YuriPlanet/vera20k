@@ -1,28 +1,36 @@
-//! Shared hit regions and drawing geometry, in the 420 x 380 desktop console body.
-use super::super::{HitTarget, PanelButton, PanelLayout, PanelRect, TextFieldId};
+//! The native dashboard uses the same geometry for painting and hit testing.
+use super::super::PanelRect;
 use super::{Button, Field, ROWS, Streamer};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::cheat_panel) enum Target {
+    Button(Button),
+    Field(Field),
+}
 
 pub(in crate::app::cheat_panel) struct Layout {
     x: f32,
     y: f32,
-    s: f32,
+    pub scale: f32,
 }
 
 impl Layout {
-    pub fn new(layout: &PanelLayout) -> Self {
+    pub fn new((width, height): (u32, u32)) -> Self {
+        let (w, h) = (width as f32, height as f32);
+        let scale = (w / 444.).min(h / 528.);
         Self {
-            x: layout.panel.x + 12.0 * layout.scale,
-            y: layout.panel.y + 72.0 * layout.scale,
-            s: layout.scale,
+            x: (w - 420. * scale) * 0.5,
+            y: (h - 528. * scale) * 0.5 + 78. * scale,
+            scale,
         }
     }
 
     pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> PanelRect {
         PanelRect::new(
-            self.x + x * self.s,
-            self.y + y * self.s,
-            w * self.s,
-            h * self.s,
+            self.x + x * self.scale,
+            self.y + y * self.scale,
+            w * self.scale,
+            h * self.scale,
         )
     }
 
@@ -60,24 +68,24 @@ impl Layout {
         }
     }
 
-    pub fn hit(&self, stream: &Streamer, x: f32, y: f32) -> Option<HitTarget> {
+    pub fn hit(&self, stream: &Streamer, x: f32, y: f32) -> Option<Target> {
         for b in [Button::Presets, Button::Activity] {
             if self.button(b).contains(x, y) {
-                return Some(HitTarget::Button(PanelButton::Stream(b)));
+                return Some(Target::Button(b));
             }
         }
-        if stream.activity_open && y >= self.y + 55. * self.s {
+        if stream.activity_open && y >= self.y + 55. * self.scale {
             return None;
         }
         for field in [Field::Gift, Field::Unit, Field::Count] {
             if self.field(field).contains(x, y) {
-                return Some(HitTarget::TextField(TextFieldId::Stream(field)));
+                return Some(Target::Field(field));
             }
         }
         for slot in 0..ROWS {
             let i = slot + stream.first;
             if i < stream.rows.len() && self.row(slot).contains(x, y) {
-                return Some(HitTarget::Button(PanelButton::Stream(Button::Row(i))));
+                return Some(Target::Button(Button::Row(i)));
             }
         }
         let mut buttons = [
@@ -108,7 +116,7 @@ impl Layout {
         buttons
             .into_iter()
             .find(|&b| self.button(b).contains(x, y) && stream.visible(b))
-            .map(|b| HitTarget::Button(PanelButton::Stream(b)))
+            .map(Target::Button)
     }
 }
 

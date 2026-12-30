@@ -1,23 +1,136 @@
-//! Gift preset list and editor, using the console's existing faction skin.
+//! Native dashboard drawing. These instances go only to the second window.
 use super::*;
-use crate::app::cheat_panel::streamer::{Button, Field, Layout, ROWS, Streamer};
+use crate::app::cheat_panel::streamer::{
+    Button, Field, Layout, MAX_PRESETS, ROWS, Streamer, Target,
+};
+use crate::app::frontend::shell_pass::TexturedDraw;
+use crate::app::renderer_state::RendererState;
 
-pub(super) fn draw(
+pub fn dashboard_draws<'a>(
+    view: &mut CheatPanelView,
+    panel: &CheatPanelState,
+    renderer: &'a RendererState,
+    size: (u32, u32),
+) -> [TexturedDraw<'a>; 2] {
+    let state = &panel.data;
+    let font = &renderer.bit_font;
+    let model = &state.streamer;
+    let ui = Layout::new(size);
+    let s = ui.scale;
+    let pal = palette_for(state.snapshot.theme);
+    view.begin(s);
+    view.fill(PanelRect::new(0., 0., size.0 as f32, size.1 as f32), CRT_BG);
+    view.fill(ui.rect(-12., -78., 444., 528.), pal.body_bg);
+    view.fill(ui.rect(-12., -78., 444., 35.), pal.header_bg);
+    view.fill(ui.rect(-12., -45., 444., 2.), pal.accent_trim);
+    view.fill(ui.rect(0., -69., 3., 16.), RA2_GOLD);
+    view.text_at(
+        font,
+        ui.rect(10., -76., 209., 30.),
+        &tr("VERA:ViewerGifts"),
+        RA2_YELLOW,
+        false,
+    );
+    let queued = model.queued_units();
+    let counts = if queued > 0 {
+        format!("{}  +{queued}", tr("VERA:StreamUnits"))
+    } else {
+        format!(
+            "{}   {} / {MAX_PRESETS}",
+            tr("VERA:StreamPresets"),
+            model.rows.len()
+        )
+    };
+    view.text_at(
+        font,
+        ui.rect(244., -76., 176., 30.),
+        &counts,
+        pal.section_text,
+        true,
+    );
+
+    draw(view, state, &ui, font, &pal);
+
+    let status = if model.message.is_empty() {
+        tr("VERA:StreamLimit")
+    } else {
+        model.message.clone()
+    };
+    view.sunken_crt(ui.rect(0., 381., 420., 24.), None, &pal);
+    view.text_at(font, ui.rect(6., 381., 408., 24.), &status, RA2_GOLD, false);
+    view.text_at(
+        font,
+        ui.rect(0., 407., 420., 21.),
+        &tr("VERA:StreamCapture"),
+        pal.section_text,
+        true,
+    );
+    let pause = if model.paused {
+        "VERA:StreamResume"
+    } else {
+        "VERA:StreamPause"
+    };
+    let shortcuts = format!(
+        "Ctrl+Alt+V   {}      Ctrl+Alt+P   {}",
+        tr("VERA:ViewerGifts"),
+        tr(pause)
+    );
+    view.text_at(
+        font,
+        ui.rect(0., 428., 420., 18.),
+        &shortcuts,
+        TEXT_MUTED,
+        true,
+    );
+    let paint = view.finish_paint(font);
+    let mut draws = [
+        TexturedDraw {
+            texture: renderer.status_screen_fill(),
+            instances: Vec::new(),
+        },
+        TexturedDraw {
+            texture: font.atlas(),
+            instances: Vec::new(),
+        },
+    ];
+    for (material, range) in paint.runs() {
+        let i = match material {
+            Material::Solid => SOLIDS,
+            Material::Glyphs => TEXTS,
+            _ => continue,
+        };
+        draws[i]
+            .instances
+            .extend_from_slice(&paint.instances()[range.start as usize..range.end as usize]);
+    }
+    draws
+}
+
+fn draw(
     view: &mut CheatPanelView,
     state: &CheatPanelData,
-    layout: &PanelLayout,
+    ui: &Layout,
     font: &BitFont,
     pal: &ConsolePalette,
 ) {
     use ButtonTone::{Danger, Normal, Primary};
     let model = &state.streamer;
-    let ui = Layout::new(layout);
-    let s = layout.scale;
+    let input = &model.dashboard;
+    let s = ui.scale;
     let rect = |x, y, w, h| ui.rect(x, y, w, h);
-    let hit = |b| HitTarget::Button(PanelButton::Stream(b));
+    let hit = Target::Button;
     let btn = |v: &mut CheatPanelView, b, label: &str, tone| {
         if model.visible(b) {
-            draw_button(v, font, ui.button(b), label, hit(b), state, pal, tone);
+            button_face(
+                v,
+                font,
+                ui.button(b),
+                label,
+                input.hovered == Some(hit(b)),
+                input.pressed == Some(hit(b)),
+                pal,
+                tone,
+            );
         }
     };
 
@@ -27,7 +140,7 @@ pub(super) fn draw(
     ] {
         let tab = ui.button(b);
         let active = model.activity_open == (b == Button::Activity);
-        let hover = state.hovered == Some(hit(b));
+        let hover = input.hovered == Some(hit(b));
         let color = if active { RA2_YELLOW } else { TEXT_BRIGHT };
         let fill = if active {
             pal.tab_active
@@ -42,7 +155,7 @@ pub(super) fn draw(
             Some(pal.btn_sheen),
             pal.bevel_hi,
             pal.bevel_lo,
-            state.pressed == Some(hit(b)),
+            input.pressed == Some(hit(b)),
         );
         if active {
             view.fill(
@@ -210,7 +323,7 @@ pub(super) fn draw(
         if selected {
             view.fill(row, pal.row_selected);
             view.fill(PanelRect::new(row.x, row.y, 3. * s, row.h), color);
-        } else if state.hovered == Some(hit(Button::Row(index))) {
+        } else if input.hovered == Some(hit(Button::Row(index))) {
             view.fill(row, pal.row_hover);
         }
         let y = 79. + slot as f32 * 23.;
@@ -295,14 +408,14 @@ pub(super) fn draw(
         (Field::Unit, &edit.unit, "E1"),
         (Field::Count, &edit.count, "1-50"),
     ] {
-        draw_text_field(
+        field_face(
             view,
             font,
             ui.field(field),
             value,
             placeholder,
-            TextFieldId::Stream(field),
-            state,
+            input.field == Some(field),
+            input.hovered == Some(Target::Field(field)),
             pal,
         );
     }

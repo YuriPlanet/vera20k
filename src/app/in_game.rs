@@ -414,7 +414,7 @@ impl App {
         // The browser build has no tapped output.
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         let keep_mixing = false;
-        crate::audio::speaker_gate::set_window_active(active);
+        crate::audio::speaker_gate::set_window_active(active || match_state.cheat_panel().dashboard_focused());
         let audible = active || keep_mixing;
         // The score's gate is the audio runtime's
         // ([`AppAudioRuntime::apply_score_output_gate`]): it also answers the

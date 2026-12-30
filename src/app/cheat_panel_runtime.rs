@@ -362,7 +362,7 @@ pub fn service(
         return;
     };
 
-    if panel.active_tab() == CheatTab::Streamer {
+    if panel.gifts_enabled() {
         let sim = &rt.simulation;
         panel.prepare_streamer(
             settings_dir,
@@ -463,7 +463,7 @@ pub fn service(
         });
 
     let flags = rt.simulation.cheat_flags();
-    if !panel.is_open() {
+    if !panel.is_open() && !panel.needs_gift_editor() {
         panel.sync_collapsed_snapshot(
             theme,
             flags,
@@ -477,10 +477,11 @@ pub fn service(
     }
 
     let current_owner = rt.simulation.session().current_house();
-    let credits = current_owner
+    let console_owner = current_owner.filter(|_| panel.is_open());
+    let credits = console_owner
         .and_then(|owner| rt.simulation.houses().get(&owner))
         .map_or(0, |house| house.economy().credits());
-    let selected_units = current_owner.map_or(0, |owner| {
+    let selected_units = console_owner.map_or(0, |owner| {
         let entities = rt.simulation.entities();
         entities
             .selected_ids()
@@ -2133,6 +2134,10 @@ mod tests {
         let before = host.world_generation();
         panel.queue_action(CheatPanelAction::ToggleRpc);
         panel.queue_action(CheatPanelAction::SetCredits(123456));
+        panel.queue_action(CheatPanelAction::StreamSpawn(Spawn {
+            unit: "NukeSpecial".into(),
+            ..valid.clone()
+        }));
         panel.queue_action(CheatPanelAction::StreamSpawn(Spawn {
             waypoint: Some(2),
             ..valid.clone()
