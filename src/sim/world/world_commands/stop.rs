@@ -58,10 +58,12 @@ impl Simulation {
             self.substrate.foot_clear_all_tarcom(id);
         }
         let _ = self.assign_target_represented(id, None, rules, effects);
-        let Some(entity) = self.substrate.entities.get_mut(id) else {
+        let Some((entity, pending)) =
+            self.substrate.entities.get_mut_with_pending_entry(id)
+        else {
             return;
         };
-        entity.clear_pending_entry();
+        pending.clear();
         // Every Foot forgets its post. A building keeps the field.
         if !entity.category().is_structure() {
             entity.set_archive_target(None);
