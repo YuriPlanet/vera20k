@@ -624,7 +624,7 @@ impl Simulation {
             return Err(String::from("Scatter Process requires navigation"));
         }
         let outcome = self
-            .process_active_locomotor(
+            .process_active_locomotor_now(
                 id,
                 rules,
                 &mut crate::sim::world::ObjectAiCtx {
