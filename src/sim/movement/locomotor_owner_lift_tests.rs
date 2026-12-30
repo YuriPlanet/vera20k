@@ -269,10 +269,12 @@ fn change_house_at_touchdown_returns_an_emp_struck_hover_unit_unpowered() {
         sim.install_authored_cell_trigger_tags_for_test(&map);
         sim.attach_object_trigger_tag_for_test(victim, Some("TRANSFER_TAG"));
         sim.classify_map_triggers(rules);
-        let entity = sim.substrate.entities.get_mut(victim).unwrap();
-        assert!(entity.lift().swap_active());
-        assert_ne!(entity.owner(), americans);
-        entity.set_emp_remaining_for_test(1_000);
+        {
+            let entity = sim.substrate.entities.get_mut(victim).unwrap();
+            assert!(entity.lift().swap_active());
+            assert_ne!(entity.owner(), americans);
+        }
+        sim.substrate.entities.set_emp_remaining_for_test(victim, 1_000);
         sim.queue_command(CommandEnvelope::new(
             americans,
             sim.session.tick() + 1,
@@ -308,16 +310,20 @@ fn only_one_hover_shove_when_idle_returns_the_stunned_unit() {
     for phobos in [false, true] {
         let mut scene = Scene::new(lift_rules(phobos));
         let sim = &mut scene.sim;
-        let victim = sim.substrate.entities.get_mut(scene.victim).unwrap();
-        assert!(
-            victim
-                .locomotor
-                .as_mut()
-                .unwrap()
-                .begin_piggyback(LocomotorKind::Jumpjet, 0)
-        );
-        victim.mission_leaf.set_foot_idle_entry_latch(0);
-        victim.set_emp_remaining_for_test(1_000);
+        {
+            let victim = sim.substrate.entities.get_mut(scene.victim).unwrap();
+            assert!(
+                victim
+                    .locomotor
+                    .as_mut()
+                    .unwrap()
+                    .begin_piggyback(LocomotorKind::Jumpjet, 0)
+            );
+            victim.mission_leaf.set_foot_idle_entry_latch(0);
+        }
+        sim.substrate
+            .entities
+            .set_emp_remaining_for_test(scene.victim, 1_000);
         let mut expected = sim.scenario_rng.clone();
         if phobos {
             expected.next_range_i32_inclusive(20, 30);
