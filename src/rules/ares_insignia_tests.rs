@@ -85,6 +85,11 @@ fn ares_insignia_keys_are_read_in_both_rules_modes() {
         key_only.ares(),
         "EnemyInsignia=no turns Ares on without ares.mix"
     );
+    assert!(
+        !key_only.ares_enemy_insignia(),
+        "the key that turned Ares on also hides enemy insignia"
+    );
+    assert!(shared.ares_enemy_insignia(), "an absent key shows them");
     assert_eq!(
         key_only
             .object("HERO")
