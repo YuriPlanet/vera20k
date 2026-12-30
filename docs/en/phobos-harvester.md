@@ -54,6 +54,16 @@ The key is optional and inherits the `[General]` value.
 Turning the key on can make a freshly built harvester ignore its war factory
 rally point, because the post-unload scan takes the mission's destination.
 
+## Waiting cell at the refinery
+
+A full miner too far from its refinery, or whose refinery is busy, first
+drives to a cell near the refinery's `QueueingCell=`. The original looks for
+one that suits a wheeled vehicle, in any part of the map, so it can pick a
+cell the miner cannot reach, or pass over one the miner could crush its way
+into. With Phobos on, a miner without `Teleporter=yes` looks with its own
+`SpeedType=` and `MovementZone=`, within the area it can reach
+(`UnitClass_Mission_Harvest_PathfindingFix`, hook `0x73ED66`).
+
 ## Stored tiberium type
 
 `Storage.TiberiumIndex=` lets a unit's raw unload at a building whose type

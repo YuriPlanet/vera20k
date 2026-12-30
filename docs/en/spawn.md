@@ -515,6 +515,11 @@ left out, as before, and cannot go with `ResumeCursor`, which a returning game r
 `finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
 It cannot go with a watch ticket.
 
+If another player ends the match while this game loads it, the game tells its player so in a box. It
+sends `finish` and exits after the OK, or after 15 seconds without one, with the result
+`disconnected`. A game that has loaded and waits for the others says so in the match's own box and
+waits for the OK.
+
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
 without acting, or refuses it). If the lobby has lost the session's event history, the game stops

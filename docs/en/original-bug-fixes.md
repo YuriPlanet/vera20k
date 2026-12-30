@@ -318,15 +318,19 @@ against `[AAGattling3]`'s 40).
   Magnetron's lift ends (`0x004AF94D`, `0x0054DADC`, `0x0069F05D`, `0x00719F17`). Only a
   deactivated unit has its locomotor off, and in retail data that is only the Robot Tank, which
   is Hover (an Ares game's EMP can deactivate others); Fix Original Gameplay Bugs leaves it.
+  With Phobos on, a unit that lands from a lift has its locomotor on when it is active and off
+  when it is deactivated or under EMP.
 - A hover unit a Magnetron lifts from a high bridge is said to become unselectable and
   undamageable. Phobos clears its bridge state when it is lifted (hook `0x710352`); VERA has not
   reproduced it, so it is left until it is.
-- Two entry bugs from the same list are not reproduced in VERA either, so they are left until
-  they are: a Bio Reactor said to take more infantry than its five seats, as an arriving
-  infantryman is let into a building without CAN_LOAD (`0x0051A298`; with one seat free, one of
-  three Initiates sent gets in), and the first soldier said to give up boarding an Amphibious
-  Transport afloat, as `FootClass::Mission_Enter` takes the transport's DOCKING answer as a
-  refusal (`0x004D92CE`; five soldiers on the bank all board one on a river).
+- An entry bug from the same list is not reproduced in VERA either, so it is left until it is: a
+  Bio Reactor said to take more infantry than its five seats, as an arriving infantryman is let
+  into a building without CAN_LOAD (`0x0051A298`; with one seat free, one of three Initiates sent
+  gets in).
+- The first vehicle ordered into an Amphibious Transport afloat gives up as the transport sets out
+  to fetch it: `FootClass::Mission_Enter` takes the transport's DOCKING answer as a refusal
+  (`0x004D92CE`). Five soldiers on the bank all board one on a river. With Phobos on, the vehicle
+  waits (hook `0x4D92BF`); Fix Original Gameplay Bugs leaves it.
 - Selling a vehicle that stands on a wall through the sell cursor (`0x00692AD6`, `0x004C6F55`)
   does not happen in VERA: its wall-selling cursor refuses a cell with an object on it, and a
   unit is sold only in an Ares game, at a building that takes it. There is nothing to fix.

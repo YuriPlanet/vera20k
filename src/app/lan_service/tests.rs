@@ -481,3 +481,639 @@ fn horizon_invalid_profile_falls_back_to_limited_broadcast() {
         Some(Ipv4Addr::new(10, 1, 2, 3))
     );
 }
+
+#[test]
+fn virtual_net_guest_queries_missing_host_and_uses_unicast_loading_progress() {
+    let host_vip = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let mut guest = LanService::open_on(
+        UdpBindConfig {
+            primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        },
+        &[],
+        "test-build".into(),
+    )
+    .unwrap();
+    let (out_tx, out_rx) = std::sync::mpsc::sync_channel(64);
+    let (_in_tx, in_rx) = std::sync::mpsc::sync_channel(64);
+    guest
+        .transport
+        .as_mut()
+        .unwrap()
+        .attach_virtual_bridge(std::sync::Arc::new(
+            crate::net::udp::VirtualTransportBridge {
+                outbound: out_tx,
+                inbound: std::sync::Mutex::new(in_rx),
+            },
+        ));
+
+    // Fresh guest session right after JoinAccepted: only local guest is seated;
+    // host is admitted in `peer_admissions` (`10.200.0.1:1234`) but not yet in `session.humans`.
+    let mut guest_session = MatchSession::default();
+    guest_session.enter_network(NetworkReturnContext::LanLobby);
+    let mut local_only = launch();
+    local_only.humans.retain(|h| h.name == "Guest");
+    local_only.local_player_index = 0;
+    guest_session
+        .accept_network_setup(local_only, false, None, false)
+        .unwrap();
+
+    let scope = SessionScope {
+        epoch: [9; 16],
+        revision: 1,
+    };
+    guest.accept_join_confirmed(scope, host_vip, "Host".into());
+    assert!(
+        !guest.setup_roster_complete(&guest_session),
+        "roster is incomplete until host ParticipantDetails arrives"
+    );
+
+    // Trigger setup_room::announce with empty broadcast targets: must unicast GameQuery to 10.200.0.1:1234!
+    announce(
+        Some(&mut guest),
+        None,
+        &guest_session,
+        || unreachable!(),
+        true,
+        true,
+        1,
+    );
+    let now = guest.transport.as_ref().unwrap().global().retry_delta() + 1;
+    let _ = guest.transport.as_mut().unwrap().service(now);
+
+    let mut saw_game_query = false;
+    while let Ok(pkt) = out_rx.try_recv() {
+        if pkt.peer == Ipv4Addr::new(10, 200, 0, 1) && pkt.dst_port == DEFAULT_LAN_PORT {
+            // Strip 4-byte checksum + 16-byte global header if present, or scan for GameQuery kind (0x17) / "Host"
+            if pkt.payload.windows(4).any(|w| w == b"Host") {
+                saw_game_query = true;
+            }
+        }
+    }
+    assert!(
+        saw_game_query,
+        "virtual-net guest must unicast GameQuery to 10.200.0.1:1234"
+    );
+
+    // Verify interim loading progress (50%) uses unicast direct(10.200.0.1:1234), NOT BROADCAST.
+    let mut full_session = session(false, host_vip);
+    full_session.prepare_network_timing(2, || 0).unwrap();
+    full_session.freeze_network_start(19, None).unwrap();
+    let reports = |service: &LanService, percent| {
+        let packets = loading::progress_packets(
+            &full_session, Some(scope), percent, service.has_virtual_bridge(),
+        ).unwrap();
+        assert_eq!(packets.len(), 1);
+        packets[0].1
+    };
+    assert_eq!(reports(&guest, 50), direct(host_vip));
+    guest.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert_eq!(reports(&guest, 50), GlobalDestination::BROADCAST);
+    assert_eq!(reports(&guest, 100), direct(host_vip));
+}
+
+#[test]
+fn a_private_lan_subnet_is_ordinary_ipv4_without_a_network_mod() {
+    let lan = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 10), DEFAULT_LAN_PORT));
+    let private = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let service = service();
+    assert!(service.same_lan_route(lan, private));
+    assert!(service.same_lan_route(private, lan));
+}
+
+#[test]
+fn same_lan_route_rejects_mixed_lan_and_virtual_ipv4() {
+    let lan_a = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 10), DEFAULT_LAN_PORT));
+    let lan_b = SocketAddr::from((Ipv4Addr::new(192, 168, 1, 20), DEFAULT_LAN_PORT));
+    let vip_a = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), DEFAULT_LAN_PORT));
+    let vip_b = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 2), DEFAULT_LAN_PORT));
+    let mut service = service();
+    let (outbound, _out) = std::sync::mpsc::sync_channel(1);
+    let (_in, inbound) = std::sync::mpsc::sync_channel(1);
+    service.transport.as_mut().unwrap().attach_virtual_bridge(std::sync::Arc::new(
+        crate::net::udp::VirtualTransportBridge {
+            outbound,
+            inbound: std::sync::Mutex::new(inbound),
+        },
+    ));
+    assert!(service.same_lan_route(lan_a, lan_b));
+    assert!(service.same_lan_route(vip_a, vip_b));
+    assert!(!service.same_lan_route(lan_a, vip_a));
+    assert!(!service.same_lan_route(vip_b, lan_b));
+    service.transport.as_mut().unwrap().detach_virtual_bridge();
+    assert!(service.same_lan_route(lan_a, vip_a));
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[test]
+fn failed_transport_load_never_falls_back_to_local_lan_ip() {
+    let mut service = service();
+    let decl = crate::assets::mod_definition::NetTransportDecl {
+        module: "net.wasm".into(),
+        name: "OverlayNet".into(),
+        address_prefix: Some("ov".into()),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    service.register_network_mod(Some((decl, dir.path().join("private-path"))));
+    assert!(service.take_transport_notice().is_some());
+    let status = service.address_for_clipboard().unwrap_err();
+    assert!(status.contains("OverlayNet") && !status.contains("private-path"));
+    assert!(!status.chars().any(char::is_control));
+    assert!(service.lan_share_address().is_none());
+    assert!(!service.has_virtual_bridge());
+    assert!(service.take_transport_notice().is_none());
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[test]
+#[ignore = "live two-peer LanService E2E over Mods/tailcat/net.wasm"]
+fn live_two_peer_lan_service_over_tailcat_e2e() {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Mods/tailcat");
+    if !dir.join("net.wasm").is_file() {
+        eprintln!("skipping live two-peer test, network mod missing");
+        return;
+    }
+    let decl = crate::assets::mod_definition::NetTransportDecl {
+        module: "net.wasm".into(),
+        name: "Tailcat".into(),
+        address_prefix: Some("tc".into()),
+    };
+
+    let open = || {
+        LanService::open_on(
+            UdpBindConfig {
+                primary: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                alternate: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            },
+            &[],
+            "test-build".into(),
+        )
+        .unwrap()
+    };
+
+    // 1. Host starts Tailcat and publishes share address + ready notice.
+    let mut host = open();
+    host.start_io_pump().unwrap();
+    host.register_network_mod(Some((decl.clone(), dir.clone())));
+    // The physical sockets have ephemeral ports. The virtual guest joins
+    // the host on the standard port.
+    host.start_host_mod(DEFAULT_LAN_PORT).unwrap();
+
+    let t0 = Instant::now();
+    let share_addr = loop {
+        if let Some(addr) = host.lan_share_address() {
+            break addr;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "host failed to publish share address"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let ready_notice = host
+        .take_transport_notice()
+        .expect("host must queue stream-safe Tailcat ready notice");
+    assert!(
+        ready_notice.contains("Tailcat") && !ready_notice.contains(&share_addr),
+        "ready notice must be stream-safe: {ready_notice:?}"
+    );
+    eprintln!(
+        "[e2e] 1. host ready in {:?} ({} bytes), notice={ready_notice:?}",
+        t0.elapsed(),
+        share_addr.len()
+    );
+
+    // 2. Client connects via Tailcat -> 10.200.0.1:1234.
+    let mut client = open();
+    client.start_io_pump().unwrap();
+    client.register_network_mod(Some((decl, dir)));
+    let connect_rx = client.connect_transport(share_addr).unwrap();
+    let host_vip = connect_rx
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap()
+        .unwrap();
+    let host_endpoint = SocketAddr::from((host_vip, DEFAULT_LAN_PORT));
+    assert_eq!(host_endpoint, SocketAddr::from((Ipv4Addr::new(10, 200, 0, 1), 1234)));
+    eprintln!("[e2e] 2. client mapped host -> {host_endpoint}");
+
+    let start = Instant::now();
+    let tick = || -> u32 { (start.elapsed().as_millis() / 16).max(1) as u32 };
+    let pump_both = |host: &mut LanService, client: &mut LanService, now: u32| {
+        if let Some(t) = host.transport.as_mut() {
+            let _ = t.service(now);
+        }
+        if let Some(t) = client.transport.as_mut() {
+            let _ = t.service(now);
+        }
+    };
+
+    // 3. Real JoinRequest -> JoinAccepted -> accept_join_confirmed.
+    let scope = SessionScope {
+        epoch: [42; 16],
+        revision: 1,
+    };
+    host.setup_scope = Some(scope);
+    let compat = crate::net::lan_messages::LanCompatibility {
+        field_0x43: 1,
+        field_0x47: 2,
+        field_0x4b: 3,
+        field_0x4f: 4,
+    };
+    client
+        .queue_join_request(
+            "Guest",
+            host_endpoint,
+            crate::net::lan_messages::LanJoinRequest {
+                country: 0,
+                color: 1,
+                version: crate::net::lan_messages::LanVersionInterval::RETAIL,
+                compatibility: compat,
+                observer_request: 0,
+            },
+        )
+        .unwrap();
+
+    let wait_join = Instant::now();
+    let (client_endpoint, join_nonce) = loop {
+        let now = tick();
+        pump_both(&mut host, &mut client, now);
+        if let Some(msg) = host.pop_global_received() {
+            let decoded = LanMessage::decode(&msg.payload).unwrap();
+            if decoded.kind() == LanMessageKind::JoinRequest {
+                let proof = decoded.session_proof().unwrap().unwrap();
+                eprintln!(
+                    "[e2e] 3. host got JoinRequest from {} in {:?}",
+                    msg.source,
+                    wait_join.elapsed()
+                );
+                break (msg.source, proof.join_nonce);
+            }
+        }
+        assert!(
+            wait_join.elapsed() < Duration::from_secs(30),
+            "timed out waiting for JoinRequest at host"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    // Host builds its session & admits guest; client enters setup with ONLY local player seated.
+    let mut host_session = session(true, client_endpoint);
+    host_session.set_network_start_seed(19).unwrap();
+    host_session
+        .accept_network_map_metadata(
+            crate::app::match_runtime::session::NetworkMapMetadata {
+                display_name: "Bay of Pigs".into(),
+                player_capacity: 8,
+                official: true,
+                byte_length: 12345,
+                digest: "0123456789abcdef0123456789abcdef".into(),
+                source_sha256: String::new(),
+                effective_digest: String::new(),
+            },
+            None,
+            true,
+        )
+        .unwrap();
+    let guest_proof = PeerAdmission {
+        join_nonce,
+        admission_nonce: [7; 16],
+    };
+    host.replace_peer_admissions([(client_endpoint, "Guest".into(), guest_proof)]);
+
+    let mut client_session = MatchSession::default();
+    client_session.enter_network(NetworkReturnContext::LanLobby);
+    let mut local_only = launch();
+    local_only.humans.retain(|h| h.name == "Guest");
+    local_only.local_player_index = 0;
+    client_session
+        .accept_network_setup(local_only, false, None, false)
+        .unwrap();
+
+    client.join_nonce = Some(join_nonce);
+    client.admission_nonce = Some([7; 16]);
+    client.accept_join_confirmed(scope, host_endpoint, "Host".into());
+    client.replace_peer_admissions([
+        (
+            host_endpoint,
+            "Host".into(),
+            PeerAdmission {
+                join_nonce: [0; 16],
+                admission_nonce: [0; 16],
+            },
+        ),
+        (client_endpoint, "Guest".into(), guest_proof),
+    ]);
+    client.set_received_options(options::ReceivedOptions {
+        scope,
+        envelope: options::ExtendedOptions {
+            host_inis: None,
+            agreement: crate::app::shell_network_setup::agreement::MultiplayerAgreement {
+                version: "test-build".into(),
+                rules_digest: "0".repeat(64),
+            },
+            current_speed: 3,
+            game_speed: 3,
+            admissions: Vec::new(),
+            body: options::TaggedOptionsBody::Stock {
+                random_map: None,
+                room: options::projected_room(&host_session, 1).unwrap(),
+            },
+            auto_ready: None,
+            host_mod_order: None,
+        },
+    });
+    assert!(
+        !client.setup_roster_complete(&client_session),
+        "guest roster must start incomplete before GameQuery -> ParticipantDetails"
+    );
+
+    // 4. Client runs setup_room::announce() -> unicasts GameQuery to 10.200.0.1:1234!
+    //    Host receives GameQuery and replies ParticipantDetails -> Client seats Host and completes roster!
+    let wait_roster = Instant::now();
+    let mut host_replied_details = false;
+    while !client.setup_roster_complete(&client_session) {
+        let now = tick();
+        announce(
+            Some(&mut client),
+            None,
+            &client_session,
+            || unreachable!(),
+            true,
+            true,
+            now,
+        );
+        pump_both(&mut host, &mut client, now);
+        while let Some(msg) = host.pop_global_received() {
+            if let Ok(decoded) = LanMessage::decode(&msg.payload)
+                && matches!(decoded.payload(), LanPayload::GameQuery)
+            {
+                let fields = crate::net::lan_messages::LanParticipantDetails {
+                    country: 0,
+                    color: 0,
+                    game_name_hash: crate::net::lan_messages::game_name_hash("Host"),
+                    field_0x53: 0,
+                    field_0x57: 0,
+                };
+                let proof = host.control_proof().unwrap();
+                let reply = LanMessage::participant("Host", &[], fields)
+                    .unwrap()
+                    .with_session_proof(&proof)
+                    .unwrap();
+                assert!(host.send(reply.as_bytes(), direct(msg.source), true));
+                host_replied_details = true;
+            }
+        }
+        while let Some(msg) = client.pop_global_received() {
+            if let Ok(decoded) = LanMessage::decode(&msg.payload)
+                && matches!(decoded.payload(), LanPayload::ParticipantDetails(_))
+            {
+                let proof = decoded.session_proof().unwrap().unwrap();
+                assert!(
+                    client.accepts_participant(false, msg.source, &decoded.name(), &proof),
+                    "client must accept Host ParticipantDetails from {}",
+                    msg.source
+                );
+                let mut full = launch();
+                full.local_player_index = 1;
+                client_session
+                    .accept_network_setup(full, false, None, false)
+                    .unwrap();
+                client_session
+                    .bind_network_endpoint("Host", msg.source)
+                    .unwrap();
+            }
+        }
+        assert!(
+            wait_roster.elapsed() < Duration::from_secs(15),
+            "timed out completing guest roster via GameQuery (host_replied_details={host_replied_details})"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!(
+        "[e2e] 4. guest discovered Host via unicast GameQuery -> ParticipantDetails in {:?}; setup_roster_complete=true",
+        wait_roster.elapsed()
+    );
+
+    // 5. Bidirectional Chat using the EXACT remote_sources(session) destinations!
+    let client_remotes: Vec<SocketAddr> = remote_sources(&client_session)
+        .into_iter()
+        .filter_map(|s| client_session.network_endpoint(s))
+        .collect();
+    let host_remotes: Vec<SocketAddr> = remote_sources(&host_session)
+        .into_iter()
+        .filter_map(|s| host_session.network_endpoint(s))
+        .collect();
+    assert_eq!(client_remotes, vec![host_endpoint]);
+    assert_eq!(host_remotes, vec![client_endpoint]);
+
+    let host_chat = chat_packet("Host", "Host", &"hello from host".encode_utf16().collect::<Vec<_>>()).unwrap();
+    let client_chat = chat_packet("Guest", "Host", &"hello from client".encode_utf16().collect::<Vec<_>>()).unwrap();
+    assert!(host.send(host_chat.as_bytes(), direct(host_remotes[0]), true));
+    assert!(client.send(client_chat.as_bytes(), direct(client_remotes[0]), true));
+
+    // Also send Guest K1 (MapStatus(1)) and A1 (Ready(true)) with session proof!
+    let k1 = short_options(Some(&client), &client_session, "Guest", "K1")
+        .unwrap()
+        .with_session_proof(&client.control_proof().unwrap())
+        .unwrap();
+    let a1 = short_options(Some(&client), &client_session, "Guest", "A1")
+        .unwrap()
+        .with_session_proof(&client.control_proof().unwrap())
+        .unwrap();
+    assert!(client.send(k1.as_bytes(), direct(client_remotes[0]), true));
+    assert!(client.send(a1.as_bytes(), direct(client_remotes[0]), true));
+
+    let mut host_got_chat = false;
+    let mut client_got_chat = false;
+    let mut host_got_k1 = false;
+    let mut host_got_a1 = false;
+    let wait_chat = Instant::now();
+    while !(host_got_chat && client_got_chat && host_got_k1 && host_got_a1) {
+        let now = tick();
+        pump_both(&mut host, &mut client, now);
+        while let Some(msg) = host.pop_global_received() {
+            if let Ok(decoded) = LanMessage::decode(&msg.payload) {
+                if let Some(c) = decoded.in_game_chat_fields() {
+                    eprintln!("[e2e] 5a. host received chat: {:?}", c.text());
+                    host_got_chat = true;
+                } else if let LanPayload::Options(opts) = decoded.payload() {
+                    if opts.text == b"K1" {
+                        eprintln!("[e2e] 5b. host received Guest MapStatus K1");
+                        host_got_k1 = true;
+                    } else if opts.text == b"A1" {
+                        eprintln!("[e2e] 5c. host received Guest Ready A1");
+                        host_got_a1 = true;
+                    }
+                }
+            }
+        }
+        while let Some(msg) = client.pop_global_received() {
+            if let Ok(decoded) = LanMessage::decode(&msg.payload)
+                && let Some(c) = decoded.in_game_chat_fields()
+            {
+                eprintln!("[e2e] 5d. client received chat: {:?}", c.text());
+                client_got_chat = true;
+            }
+        }
+        assert!(
+            wait_chat.elapsed() < Duration::from_secs(15),
+            "setup chat/K1/A1 timed out: host_got_chat={host_got_chat} client_got_chat={client_got_chat} host_got_k1={host_got_k1} host_got_a1={host_got_a1}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // 6. Loading progress 50% (lossy unicast) + 100% (reliable unicast) both ways!
+    host_session.prepare_network_timing(2, || 0).unwrap();
+    host_session.freeze_network_start(19, None).unwrap();
+    client_session.prepare_network_timing(2, || 0).unwrap();
+    client_session.freeze_network_start(19, None).unwrap();
+    for &(pct, reliable) in &[(50, false), (100, true)] {
+        for (bytes, dst) in loading::progress_packets(&host_session, Some(scope), pct, host.has_virtual_bridge()).unwrap() {
+            assert_eq!(dst, direct(client_endpoint));
+            assert!(host.send(&bytes, dst, reliable));
+        }
+        for (bytes, dst) in loading::progress_packets(&client_session, Some(scope), pct, client.has_virtual_bridge()).unwrap() {
+            assert_eq!(dst, direct(host_endpoint));
+            assert!(client.send(&bytes, dst, reliable));
+        }
+    }
+    let mut host_saw_100 = false;
+    let mut client_saw_100 = false;
+    let wait_load = Instant::now();
+    while !(host_saw_100 && client_saw_100) {
+        let now = tick();
+        pump_both(&mut host, &mut client, now);
+        while let Some(msg) = host.pop_global_received() {
+            if loading::is_progress(&msg.payload)
+                && let Ok(Some((src, pct))) = loading::decode_progress(
+                    &host_session,
+                    Some(scope),
+                    crate::net::global::GlobalMessageRef {
+                        source: msg.source,
+                        product_id: msg.product_id,
+                        sequence: msg.sequence,
+                        payload: &msg.payload,
+                    },
+                )
+                && src == 1
+                && pct == 100
+            {
+                host_saw_100 = true;
+            }
+        }
+        while let Some(msg) = client.pop_global_received() {
+            if loading::is_progress(&msg.payload)
+                && let Ok(Some((src, pct))) = loading::decode_progress(
+                    &client_session,
+                    Some(scope),
+                    crate::net::global::GlobalMessageRef {
+                        source: msg.source,
+                        product_id: msg.product_id,
+                        sequence: msg.sequence,
+                        payload: &msg.payload,
+                    },
+                )
+                && src == 0
+                && pct == 100
+            {
+                client_saw_100 = true;
+            }
+        }
+        assert!(
+            wait_load.elapsed() < Duration::from_secs(15),
+            "loading progress timed out: host_saw_100={host_saw_100} client_saw_100={client_saw_100}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!(
+        "[e2e] 6. bidirectional loading progress (50% + 100%) verified in {:?}",
+        wait_load.elapsed()
+    );
+
+    // 7. 64-packet 450B reliable burst host -> client + 16 replies client -> host.
+    let burst_start = Instant::now();
+    for seq in 0u32..64 {
+        let mut payload = vec![0x55u8; 450];
+        payload[0..4].copy_from_slice(b"TST1");
+        payload[4..8].copy_from_slice(&seq.to_le_bytes());
+        assert!(host.send(&payload, direct(client_endpoint), true));
+    }
+    for seq in 0u32..16 {
+        let mut payload = vec![0xAAu8; 200];
+        payload[0..4].copy_from_slice(b"TST2");
+        payload[4..8].copy_from_slice(&seq.to_le_bytes());
+        assert!(client.send(&payload, direct(host_endpoint), true));
+    }
+    let mut client_chunks = 0u32;
+    let mut host_chunks = 0u32;
+    while client_chunks < 64 || host_chunks < 16 {
+        let now = tick();
+        pump_both(&mut host, &mut client, now);
+        while let Some(msg) = client.pop_global_received() {
+            if msg.payload.starts_with(b"TST1") {
+                client_chunks += 1;
+            }
+        }
+        while let Some(msg) = host.pop_global_received() {
+            if msg.payload.starts_with(b"TST2") {
+                host_chunks += 1;
+            }
+        }
+        assert!(
+            burst_start.elapsed() < Duration::from_secs(20),
+            "burst timed out: client_chunks={client_chunks}/64 host_chunks={host_chunks}/16"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    eprintln!(
+        "[e2e] 7. bidirectional reliable burst passed in {:?} (64 host->client + 16 client->host)",
+        burst_start.elapsed()
+    );
+
+    // 8. Private LanConnections lockstep frame exchange (LiveCommandSession layer) over Tailcat!
+    let mut host_transport = host.transport.take().unwrap();
+    let mut client_transport = client.transport.take().unwrap();
+    host_transport.set_lan_scope(scope).unwrap();
+    client_transport.set_lan_scope(scope).unwrap();
+    host_transport
+        .connections_mut()
+        .add_peer(1, client_endpoint)
+        .unwrap();
+    client_transport
+        .connections_mut()
+        .add_peer(0, host_endpoint)
+        .unwrap();
+
+    assert!(host_transport.connections_mut().send_to(1, b"LOCKSTEP_H_0", Delivery::Reliable));
+    assert!(client_transport.connections_mut().send_to(0, b"LOCKSTEP_C_0", Delivery::Reliable));
+    let wait_lockstep = Instant::now();
+    let mut host_got_lockstep = false;
+    let mut client_got_lockstep = false;
+    while !(host_got_lockstep && client_got_lockstep) {
+        let now = tick();
+        let _ = host_transport.service(now);
+        let _ = client_transport.service(now);
+        while let Some(msg) = host_transport.connections_mut().pop_received() {
+            if msg.peer_id == 1 && msg.payload == b"LOCKSTEP_C_0" {
+                host_got_lockstep = true;
+            }
+        }
+        while let Some(msg) = client_transport.connections_mut().pop_received() {
+            if msg.peer_id == 0 && msg.payload == b"LOCKSTEP_H_0" {
+                client_got_lockstep = true;
+            }
+        }
+        assert!(
+            wait_lockstep.elapsed() < Duration::from_secs(15),
+            "lockstep private channel timed out: host={host_got_lockstep} client={client_got_lockstep}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!(
+        "[e2e] 8. private LanConnections lockstep exchange verified in {:?}",
+        wait_lockstep.elapsed()
+    );
+}

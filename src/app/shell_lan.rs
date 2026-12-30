@@ -68,14 +68,31 @@ pub const CANCEL: u16 = 2;
 pub const ROOM_PLAYERS: u16 = 0x7F20;
 /// The Max players caption beside it.
 pub const ROOM_PLAYERS_CAPTION: u16 = 0x7F22;
-/// VERA's Direct Connect box's address edit and its caption.
+/// VERA's Direct Connect box's address edit, its caption, clipboard paste button,
+/// and optional `[NetTransport]` toggle checkbox.
 pub const DIRECT_CONNECT_ADDRESS: u16 = 0x7F24;
 pub const DIRECT_CONNECT_ADDRESS_CAPTION: u16 = 0x7F25;
+pub const DIRECT_CONNECT_FROM_CLIPBOARD: u16 = 0x7F26;
+pub const DIRECT_CONNECT_USE_TRANSPORT: u16 = 0x7F27;
+/// Helper determining whether a pasted address should auto-check the active
+/// `[NetTransport]` checkbox based on its optional `AddressPrefix`.
+#[cfg_attr(not(test), allow(dead_code))]
+fn should_auto_select_transport(pasted: &str, prefix: Option<&str>) -> bool {
+    prefix.is_some_and(|p| !p.is_empty() && pasted.starts_with(p))
+}
+/// Whether OS clipboard import/export is available on this target.
+const CLIPBOARD_SUPPORTED: bool =
+    cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux"));
 // Native CDTimerClass uses timeGetTime()/16, including the 600-bucket join
 // timer AC0230/AC0238 armed by005DF410. It is independent of simulation ticks.
 const JOIN_TIMEOUT: Duration = Duration::from_millis(600 * 16);
 /// Upper bound on the off-thread OS name resolution for Direct Connect.
 const DIRECT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on `[NetTransport]` cold-start compile + connect bootstrap.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+const TRANSPORT_CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
+/// Maximum UTF-8 bytes accepted from clipboard paste into Direct Connect.
+const MAX_CLIPBOARD_ADDRESS_BYTES: usize = 2048;
 const RESERVED_LABELS: [&str; 8] = [
     "GUI:Open",
     "GUI:Closed",
@@ -132,6 +149,10 @@ pub struct LanShellRuntime {
     creating: bool,
     /// VERA's Direct Connect box is up; its edit holds the target address.
     direct_connect: bool,
+    /// Active `[NetTransport]` declaration for the current mod, if any.
+    transport_decl: Option<(crate::assets::mod_definition::NetTransportDecl, std::path::PathBuf)>,
+    /// Whether the Direct Connect transport checkbox is currently checked.
+    use_transport: bool,
     /// Off-thread OS name resolution for a confirmed Direct Connect address.
     direct_resolve: Option<Receiver<Result<SocketAddr, &'static str>>>,
     /// Hard deadline for the OS resolver so slow DNS cannot lock the lobby.
@@ -165,8 +186,35 @@ impl LanShellRuntime {
         self.direct_resolve.is_some()
     }
 
+    // On a network change the new sockets have no bridge. A pending
+    // virtual endpoint from the old worker must never become a LAN join.
+    fn forget_transport_join(&mut self) {
+        if !self.use_transport {
+            return;
+        }
+        if self.resolving() {
+            self.cancel_direct_resolve();
+        }
+        if self.pending_join.is_some() {
+            self.requests.retain(|request| !matches!(
+                request, LanServiceRequest::DirectJoin { .. } | LanServiceRequest::CancelJoin { .. }
+            ));
+            self.release_request();
+        }
+        self.use_transport = false;
+    }
+
+    fn paste_transport_choice(&mut self, text: &str) {
+        if let Some((decl, _)) = self.transport_decl.as_ref()
+            && let Some(prefix) = decl.address_prefix.as_deref()
+        {
+            self.use_transport = should_auto_select_transport(text, Some(prefix));
+        }
+    }
+
     /// Drop an in-flight resolution (Esc or timeout) and re-enable the lobby.
     fn cancel_direct_resolve(&mut self) {
+        self.use_transport = false;
         self.direct_resolve = None;
         self.direct_resolve_expires = None;
         self.lobby.set_enabled(true);
@@ -179,6 +227,8 @@ impl LanShellRuntime {
             modal_body: None,
             creating: false,
             direct_connect: false,
+            transport_decl: None,
+            use_transport: false,
             direct_resolve: None,
             direct_resolve_expires: None,
             pending_join: None,
@@ -248,6 +298,7 @@ impl LanShellRuntime {
     }
 
     fn release_request(&mut self) {
+        self.use_transport = false;
         self.pending_join = None;
         self.lobby.selection_enabled = true;
         self.lobby.set_enabled(true);
@@ -436,6 +487,10 @@ pub fn open_lan_lobby(
     // every other player sees it.
     let name = multiplayer_shell_runtime.open_lan_name_box();
     let mut runtime = LanShellRuntime::new(&name);
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        runtime.transport_decl = process_assets.net_transport_module();
+    }
     runtime
         .lobby
         .replace_players(vec![local_lobby_row(&local.name)]);
@@ -513,12 +568,24 @@ pub fn open_lan_service(
     strings: &Strings,
     sounds: &mut UiSounds,
 ) {
+    if let Some(runtime) = targets.lan.as_deref_mut().and_then(Option::as_mut)
+        && !runtime.direct_connect
+    {
+        runtime.forget_transport_join();
+    }
     match crate::app::lan_service::open_service(
         lan_service,
         platform.network_build_version().to_owned(),
         platform.capture.running(),
     ) {
-        Ok(()) => {}
+        Ok(()) => {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            if let Some(service) = lan_service.as_mut()
+                && let Some(runtime) = targets.lan.as_deref().and_then(Option::as_ref)
+            {
+                service.register_network_mod(runtime.transport_decl.clone());
+            }
+        }
         Err(crate::app::lan_service::LanOpenError::WaitingForOnlineDeparture) => {
             report_error(
                 renderer,
@@ -695,7 +762,10 @@ fn box_spec(buttons: &[u16]) -> NodeSpec {
     NodeSpec::new(NodeKind::Dialog).children(buttons.iter().map(button))
 }
 
-fn direct_connect_spec() -> NodeSpec {
+fn direct_connect_spec(
+    transport: Option<&crate::assets::mod_definition::NetTransportDecl>,
+    use_transport: bool,
+) -> NodeSpec {
     let align = crate::ui::shell::geom::ShellAlign::H_RIGHT
         | crate::ui::shell::geom::ShellAlign::V_CENTER;
     let caption = crate::ui::wol_page::static_text(
@@ -704,7 +774,81 @@ fn direct_connect_spec() -> NodeSpec {
         align,
     );
     let edit = NodeSpec::new(NodeKind::Edit).id(DIRECT_CONNECT_ADDRESS.into());
-    box_spec(&[OK, CANCEL]).child(edit).child(caption)
+    let mut spec = box_spec(&[OK, CANCEL]).child(edit).child(caption);
+    if CLIPBOARD_SUPPORTED {
+        spec = spec.child(
+            NodeSpec::new(NodeKind::Button)
+                .id(DIRECT_CONNECT_FROM_CLIPBOARD.into())
+                .label("VERA:FromClipboard")
+                .tooltip("VERA:FromClipboardTooltip"),
+        );
+    }
+    if let Some(decl) = transport {
+        let label = crate::i18n::tr("VERA:ConnectUsingTransport").replace("{name}", &decl.name);
+        spec = spec.child(
+            NodeSpec::new(NodeKind::Checkbox)
+                .id(DIRECT_CONNECT_USE_TRANSPORT.into())
+                .with(Prop::Text, Value::Text(label.into()))
+                .tooltip("VERA:ConnectUsingTransportTooltip")
+                .with(Prop::Checked, Value::Bool(use_transport)),
+        );
+    }
+    spec
+}
+
+/// Extract the first non-empty line from clipboard text for the Direct Connect
+/// address field, stripping control characters and bounding total byte length.
+fn sanitize_clipboard_address(raw: &str) -> Option<String> {
+    raw.lines()
+        .map(|line| {
+            let mut out = String::new();
+            for ch in line.trim().chars().filter(|ch| !ch.is_control()) {
+                if out.len() + ch.len_utf8() > MAX_CLIPBOARD_ADDRESS_BYTES {
+                    break;
+                }
+                out.push(ch);
+            }
+            out
+        })
+        .find(|line| !line.is_empty())
+}
+
+fn paste_direct_connect_address(
+    clipboard: &mut crate::app::os_clipboard::OsClipboard,
+    dialogs: &mut DialogController,
+    lan: &mut Option<LanShellRuntime>,
+) {
+    let Some(text) = clipboard
+        .text()
+        .as_deref()
+        .and_then(sanitize_clipboard_address)
+    else {
+        return;
+    };
+    dialogs.set_text(MODAL, DIRECT_CONNECT_ADDRESS, &text);
+    if let Some(runtime) = lan.as_mut()
+        && runtime.transport_decl.is_some()
+    {
+        runtime.paste_transport_choice(&text);
+        if let Some(root) = dialogs.root_in(MODAL) {
+            page::set(
+                dialogs.gui_mut(),
+                root,
+                DIRECT_CONNECT_USE_TRANSPORT,
+                Prop::Checked,
+                Value::Bool(runtime.use_transport),
+            );
+        }
+    }
+    if let Some(root) = dialogs.root_in(MODAL)
+        && let Some(edit) = dialogs.gui().find_id(root, DIRECT_CONNECT_ADDRESS.into())
+    {
+        let mut state = dialogs.gui().edit_state(edit).unwrap_or_default();
+        let len = state.units.len();
+        state.caret = len;
+        let _ = dialogs.gui_mut().set_edit_state(edit, &state);
+    }
+    dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
 }
 
 /// Pushes the box `0xCE` with its widgets over BB, which lets go of the
@@ -1128,7 +1272,10 @@ pub fn dispatch(
         }
         LanLobbyAction::DirectConnect => {
             let lan = targets.lan.as_deref_mut().expect("active BB slot");
-            lan.as_mut().expect("active BB").direct_connect = true;
+            let runtime = lan.as_mut().expect("active BB");
+            runtime.direct_connect = true;
+            runtime.use_transport = false;
+            let spec = direct_connect_spec(runtime.transport_decl.as_ref().map(|(decl, _)| decl), false);
             push_box(
                 renderer,
                 screen,
@@ -1136,7 +1283,7 @@ pub fn dispatch(
                 lan,
                 dialogs,
                 shell_layout,
-                direct_connect_spec(),
+                spec,
             );
             dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
             None
@@ -1576,6 +1723,33 @@ pub fn close_direct_connect_box(
     strings: &Strings,
     confirmed: bool,
 ) {
+    close_direct_connect_box_with_service(
+        renderer,
+        screen,
+        multiplayer_shell_runtime,
+        lan,
+        &mut None,
+        dialogs,
+        shell_layout,
+        session,
+        strings,
+        confirmed,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_direct_connect_box_with_service(
+    renderer: &RendererState,
+    screen: &GameScreen,
+    multiplayer_shell_runtime: &MultiplayerShellRuntime,
+    lan: &mut Option<LanShellRuntime>,
+    lan_service: &mut Option<LanService>,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    session: &mut MatchSession,
+    strings: &Strings,
+    confirmed: bool,
+) {
     let Some(runtime) = lan.as_mut().filter(|runtime| runtime.direct_connect) else {
         return;
     };
@@ -1584,6 +1758,7 @@ pub fn close_direct_connect_box(
     } else {
         String::new()
     };
+    let use_transport = std::mem::take(&mut runtime.use_transport) && runtime.transport_decl.is_some();
     runtime.direct_connect = false;
     dialogs.pop();
     let observe = multiplayer_shell_runtime.lan_observer();
@@ -1600,6 +1775,62 @@ pub fn close_direct_connect_box(
         return;
     }
     let (tx, rx) = mpsc::channel();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if use_transport {
+        let trimmed = input.trim().to_owned();
+        let Some(connect_rx) = lan_service
+            .as_mut()
+            .and_then(|s| s.connect_transport(trimmed))
+        else {
+            runtime.lobby.set_enabled(true);
+            show_modal(
+                renderer,
+                screen,
+                observe,
+                lan,
+                dialogs,
+                shell_layout,
+                "VERA:DirectConnectInvalid",
+            );
+            return;
+        };
+        if std::thread::Builder::new()
+            .name("lan-transport-connect".into())
+            .spawn(move || {
+                let mapped = match connect_rx.recv_timeout(TRANSPORT_CONNECT_TIMEOUT) {
+                    Ok(Ok(ip)) => Ok(SocketAddr::from((ip, crate::net::udp::DEFAULT_LAN_PORT))),
+                    _ => Err("VERA:DirectConnectInvalid"),
+                };
+                let _ = tx.send(mapped);
+            })
+            .is_err()
+        {
+            if let Some(service) = lan_service.as_mut() {
+                service.stop_network_mod();
+            }
+            runtime.lobby.set_enabled(true);
+            show_modal(
+                renderer,
+                screen,
+                observe,
+                lan,
+                dialogs,
+                shell_layout,
+                "VERA:DirectConnectInvalid",
+            );
+            return;
+        }
+        runtime.use_transport = true;
+        runtime.direct_resolve = Some(rx);
+        runtime.direct_resolve_expires = Some(Instant::now() + TRANSPORT_CONNECT_TIMEOUT);
+        runtime.lobby.set_enabled(false);
+        return;
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    if let Some(service) = lan_service.as_mut() {
+        service.stop_network_mod();
+    }
+    let _ = (use_transport, lan_service);
     if std::thread::Builder::new()
         .name("lan-direct-resolve".into())
         .spawn(move || {
@@ -1643,6 +1874,7 @@ fn apply_direct_target(
     match result {
         Ok(endpoint) => runtime.queue_direct_join(endpoint, observer),
         Err(key) => {
+            runtime.use_transport = false;
             runtime.lobby.set_enabled(true);
             show_modal(renderer, screen, observer, lan, dialogs, shell_layout, key);
         }
@@ -1847,6 +2079,8 @@ pub fn sync_gui(
             ROOM_PLAYERS_CAPTION => Some(create.room.players_label),
             DIRECT_CONNECT_ADDRESS => Some(direct.address),
             DIRECT_CONNECT_ADDRESS_CAPTION => Some(direct.address_label),
+            DIRECT_CONNECT_FROM_CLIPBOARD => Some(direct.from_clipboard),
+            DIRECT_CONNECT_USE_TRANSPORT => Some(direct.use_transport),
             _ => None,
         });
         if let Some(edit) = gui.find_id(boxed, DIRECT_CONNECT_ADDRESS.into()) {
@@ -2052,6 +2286,8 @@ enum Work<'a> {
     CloseCreate(bool),
     /// The Direct Connect box's OK (`true`) or Cancel.
     CloseDirectConnect(bool),
+    /// Paste clipboard text into the Direct Connect address field for review.
+    PasteDirectConnect,
     /// The OS resolver's answer for a confirmed Direct Connect address.
     DirectResolve(Result<SocketAddr, &'static str>),
     /// A notice's OK.
@@ -2064,9 +2300,93 @@ enum Work<'a> {
     Play(UiSounds),
 }
 
+enum PlatformAccess<'a> {
+    Shared(&'a PlatformState),
+    Mutable(&'a mut PlatformState),
+}
+
+impl PlatformAccess<'_> {
+    fn as_ref(&self) -> &PlatformState {
+        match self {
+            Self::Shared(p) => p,
+            Self::Mutable(p) => p,
+        }
+    }
+
+    fn clipboard_mut(&mut self) -> Option<&mut crate::app::os_clipboard::OsClipboard> {
+        match self {
+            Self::Shared(_) => None,
+            Self::Mutable(p) => Some(&mut p.clipboard),
+        }
+    }
+}
+
 /// Run one input through BB and return what the host does, in order.
 pub fn input(
     platform: &PlatformState,
+    renderer: &RendererState,
+    targets: ChatTargets<'_>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    strings: &Strings,
+    surface: &LanSurface,
+    input: LanInput<'_>,
+) -> LanOutput {
+    input_inner(
+        PlatformAccess::Shared(platform),
+        renderer,
+        targets,
+        multiplayer_shell_runtime,
+        room_prefs,
+        dialogs,
+        shell_layout,
+        lan_service,
+        session,
+        strings,
+        surface,
+        input,
+    )
+}
+
+/// Same as [`input`], with OS clipboard access for Direct Connect paste.
+#[allow(clippy::too_many_arguments)]
+pub fn input_with_clipboard(
+    platform: &mut PlatformState,
+    renderer: &RendererState,
+    targets: ChatTargets<'_>,
+    multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
+    room_prefs: &mut OnlineRoomPrefsOwner,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lan_service: &mut Option<LanService>,
+    session: &mut MatchSession,
+    strings: &Strings,
+    surface: &LanSurface,
+    input: LanInput<'_>,
+) -> LanOutput {
+    input_inner(
+        PlatformAccess::Mutable(platform),
+        renderer,
+        targets,
+        multiplayer_shell_runtime,
+        room_prefs,
+        dialogs,
+        shell_layout,
+        lan_service,
+        session,
+        strings,
+        surface,
+        input,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn input_inner(
+    mut platform: PlatformAccess<'_>,
     renderer: &RendererState,
     targets: ChatTargets<'_>,
     multiplayer_shell_runtime: &mut MultiplayerShellRuntime,
@@ -2117,7 +2437,7 @@ pub fn input(
             sync_gui(renderer, &surface.screen, observer, lan, dialogs, shell_layout);
             // VERA's send key: a platform without Enter sends from the chat box.
             if pressed
-                && platform.touch_send()
+                && platform.as_ref().touch_send()
                 && touch_send_rect(&layout(&renderer.gpu, shell_layout.wide()), dialogs)
                     .is_some_and(|rect| rect.contains(x, y))
             {
@@ -2211,6 +2531,10 @@ pub fn input(
                 lan.as_mut()
                     .expect("active BB")
                     .cancel_direct_resolve();
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if let Some(service) = lan_service.as_mut() {
+                    service.stop_network_mod();
+                }
             }
             // The boxes take keys and typed text through their buttons/edits.
             Work::Press(code, text) if modal_or_creating(lan.as_ref()) => {
@@ -2248,6 +2572,19 @@ pub fn input(
                         page::PageEvent::Activated(OK | CANCEL) if direct_connect => {
                             Work::CloseDirectConnect(event == page::PageEvent::Activated(OK))
                         }
+                        page::PageEvent::Activated(DIRECT_CONNECT_FROM_CLIPBOARD)
+                            if direct_connect =>
+                        {
+                            Work::PasteDirectConnect
+                        }
+                        page::PageEvent::Toggled(DIRECT_CONNECT_USE_TRANSPORT, on)
+                            if direct_connect =>
+                        {
+                            if let Some(runtime) = lan.as_mut() {
+                                runtime.use_transport = on;
+                            }
+                            continue;
+                        }
                         page::PageEvent::Activated(OK) => Work::Acknowledge,
                         page::PageEvent::Activated(id)
                         | page::PageEvent::Toggled(id @ (OBSERVER_TOGGLE | OBSERVER_IMAGE), _) => {
@@ -2272,7 +2609,7 @@ pub fn input(
             Work::Command(id) => {
                 let mut sounds = UiSounds::default();
                 let step = lobby_command(
-                    platform,
+                    platform.as_ref(),
                     renderer,
                     &surface.screen,
                     &mut ChatTargets {
@@ -2298,7 +2635,7 @@ pub fn input(
             Work::Action(action) => {
                 let mut sounds = UiSounds::default();
                 let step = dispatch(
-                    platform,
+                    platform.as_ref(),
                     renderer,
                     &surface.screen,
                     &mut ChatTargets {
@@ -2335,26 +2672,38 @@ pub fn input(
                 );
                 out.effects.extend(step.map(LanEffect::Step));
             }
-            Work::CloseDirectConnect(confirmed) => close_direct_connect_box(
+            Work::CloseDirectConnect(confirmed) => close_direct_connect_box_with_service(
                 renderer,
                 &surface.screen,
                 multiplayer_shell_runtime,
                 lan,
+                lan_service,
                 dialogs,
                 shell_layout,
                 session,
                 strings,
                 confirmed,
             ),
-            Work::DirectResolve(result) => apply_direct_target(
-                renderer,
-                &surface.screen,
-                multiplayer_shell_runtime.lan_observer(),
-                lan,
-                dialogs,
-                shell_layout,
-                result,
-            ),
+            Work::PasteDirectConnect => {
+                if let Some(cb) = platform.clipboard_mut() {
+                    paste_direct_connect_address(cb, dialogs, lan);
+                }
+            }
+            Work::DirectResolve(result) => {
+                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+                if result.is_err() && let Some(service) = lan_service.as_mut() {
+                    service.stop_network_mod();
+                }
+                apply_direct_target(
+                    renderer,
+                    &surface.screen,
+                    multiplayer_shell_runtime.lan_observer(),
+                    lan,
+                    dialogs,
+                    shell_layout,
+                    result,
+                );
+            }
             Work::Acknowledge => acknowledge(lan, dialogs),
             Work::Games { row, double_click } => {
                 let observer = multiplayer_shell_runtime.lan_observer();
@@ -2572,6 +2921,41 @@ mod direct_connect_tests {
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
     #[test]
+    fn pasting_a_physical_address_replaces_a_previous_mod_choice() {
+        let mut runtime = LanShellRuntime::new("Guest");
+        let decl = crate::assets::mod_definition::NetTransportDecl {
+            module: "net.wasm".into(),
+            name: "Overlay".into(),
+            address_prefix: Some("ov".into()),
+        };
+        runtime.transport_decl = Some((decl, Default::default()));
+        runtime.paste_transport_choice("ovINVITE");
+        assert!(runtime.use_transport);
+        runtime.paste_transport_choice("192.168.1.42");
+        assert!(!runtime.use_transport);
+        runtime.transport_decl.as_mut().unwrap().0.address_prefix = None;
+        runtime.use_transport = true;
+        runtime.paste_transport_choice("custom");
+        assert!(runtime.use_transport);
+    }
+
+    #[test]
+    fn reopening_sockets_cancels_queued_and_resolving_mod_joins() {
+        let mut runtime = LanShellRuntime::new("Guest");
+        runtime.use_transport = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        runtime.direct_resolve = Some(rx);
+        runtime.forget_transport_join();
+        let peer = SocketAddr::from(([10, 200, 0, 1], 1234));
+        assert!(tx.send(Ok(peer)).is_err());
+        runtime.use_transport = true;
+        runtime.queue_direct_join(peer, false);
+        runtime.forget_transport_join();
+        assert!(runtime.pending_join.is_none() && runtime.lobby.enabled);
+        assert!(runtime.take_service_requests().iter().all(|r| matches!(r, LanServiceRequest::Refresh)));
+    }
+
+    #[test]
     fn direct_connect_modal_blocks_the_touch_chat_enter_shortcut() {
         let layout = LanLobbyLayout::new(800, 600, crate::ui::shell::geom::RETAIL_SCALE)
             .with_touch_send(true);
@@ -2591,7 +2975,7 @@ mod direct_connect_tests {
             dialogs.push(PAGE.dialog);
             dialogs.push_modal(MODAL);
             let root = dialogs.root_in(MODAL).unwrap();
-            page::ensure_built(dialogs.gui_mut(), root, direct_connect_spec);
+            page::ensure_built(dialogs.gui_mut(), root, || direct_connect_spec(None, false));
             dialogs.focus_control(MODAL, Some(DIRECT_CONNECT_ADDRESS));
             let address = "localhost:5000";
             for (code, text) in [(None, Some(address)), (Some(key), None)] {
@@ -2802,5 +3186,27 @@ mod direct_connect_tests {
         assert!(runtime.direct_resolve_expires.is_none());
         assert!(runtime.lobby.enabled);
         assert!(leaves_escape(Some(&runtime)));
+    }
+
+    #[test]
+    fn sanitize_clipboard_address_takes_first_non_empty_line() {
+        assert_eq!(sanitize_clipboard_address(""), None);
+        assert_eq!(sanitize_clipboard_address("  \r\n\t "), None);
+        assert_eq!(
+            sanitize_clipboard_address("  192.168.1.42  \nextra line"),
+            Some("192.168.1.42".into())
+        );
+        assert_eq!(
+            sanitize_clipboard_address("\n\r\t tcomFwABC123\x07\r\nsecond"),
+            Some("tcomFwABC123".into())
+        );
+        assert!(should_auto_select_transport("tcomFwABC123", Some("tc")));
+        assert!(!should_auto_select_transport("192.168.1.42", Some("tc")));
+        assert!(!should_auto_select_transport("tcomFwABC123", None));
+        let huge = "a".repeat(MAX_CLIPBOARD_ADDRESS_BYTES + 500);
+        assert_eq!(
+            sanitize_clipboard_address(&huge).unwrap().len(),
+            MAX_CLIPBOARD_ADDRESS_BYTES
+        );
     }
 }

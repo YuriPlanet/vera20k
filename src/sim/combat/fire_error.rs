@@ -1499,8 +1499,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
                 return Illegal;
             }
         }
-        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them.
-        if firer.on_bridge != target.on_bridge {
+        // T58/T59 `0x006FCBE6..0x006FCCAE`: a bridge deck between them. Phobos
+        // skips both for a target in the air (hook at `0x006FCBE6`).
+        if firer.on_bridge != target.on_bridge && !(facts.phobos && high_flying) {
             if bridge_cells_between(query) {
                 return Illegal;
             }

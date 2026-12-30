@@ -49,6 +49,10 @@ seine Höhe, wenn es im Reiseflug eine Zielzelle mit Brücke erreicht. Im Origin
 fliegt es dort eine Brückenhöhe zu hoch, sodass ein Träger auf einer Brücke seine
 Flugzeuge nie zurückbekommt (Hook `0x4CF3F9`, `src/sim/world/fly_process.rs`).
 
+Mit Phobos wartet ein Flugzeug auf den Rest seiner Staffel im Feld nördlich
+seines Trägers, wohin sein Start es geschickt hat. Das Original schickt es in
+das Feld südlich des Trägers (Hook `0x6B769F`).
+
 ## Quelle
 
 Phobos `BuildingExt::ApplyPoweredKillSpawns` (Hook `0x0043FBEF`, aufgerufen aus

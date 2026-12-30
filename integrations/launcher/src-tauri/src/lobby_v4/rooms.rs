@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use uuid::Uuid;
 
 use super::rejoin::{self, PlayerLaunch};
@@ -564,14 +564,19 @@ impl LobbyManager {
             .await
     }
 
-    pub async fn leave_room(&self, app: &AppHandle) -> Result<LobbyEventsPayload, String> {
+    /// Goes back to the public lobby. Joining it leaves the last channel, and as nothing
+    /// follows, a room the player joins right after stays joined. The lobby refuses it during
+    /// a match, and leaving first calls off one that is only starting.
+    pub async fn leave_room(
+        &self,
+        app: &AppHandle<impl Runtime>,
+    ) -> Result<LobbyEventsPayload, String> {
+        let public = json!({ "channel": PUBLIC_CHANNEL_NAME, "key": "" });
+        if let Ok(left) = self.send_command(app, "join", public.clone()).await {
+            return Ok(left);
+        }
         let _ = self.send_command(app, "leave", json!({})).await;
-        self.send_command(
-            app,
-            "join",
-            json!({ "channel": PUBLIC_CHANNEL_NAME, "key": "" }),
-        )
-        .await
+        self.send_command(app, "join", public).await
     }
 
     pub async fn start_quick_match(

@@ -40,6 +40,10 @@ HarvesterDumpAmount=3                    ; 浮点，可省略
 
 开启该功能有概率使刚造出的矿车无视重工集结点，因为卸矿后的扫描会重新决定任务目的地。
 
+## 矿厂旁的等待格
+
+满载的矿车离矿厂太远，或矿厂正忙时，会先开到矿厂 `QueueingCell=` 附近的一格。原版按轮式车辆的条件、在全图任意区域里找这一格，因此可能选中矿车到不了的格子，也可能跳过矿车本可以碾压进入的格子。开启 Phobos 后，没有 `Teleporter=yes` 的矿车改用自己的 `SpeedType=` 和 `MovementZone=`，并只在自己能到达的区域里找（`UnitClass_Mission_Harvest_PathfindingFix`，hook `0x73ED66`）。
+
 ## 储存的矿石类型
 
 `Storage.TiberiumIndex=` 让单位在 `Refinery.UseStorage=yes` 的建筑卸矿时，把原矿存入指定的矿石槽，而不是所采矿石自己的槽；默认 `-1` 保持原种类。该语句需要 Ares；Phobos 关闭时（`[General] Phobos=no` 或启动器中的 Phobos 设置）不生效，走原本的卸矿路径（Ares 开启时走 Ares 路径，否则走原版路径）。

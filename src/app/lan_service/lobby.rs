@@ -30,15 +30,23 @@ pub fn direct_target(mut address: SocketAddr) -> Option<SocketAddr> {
     .then_some(address)
 }
 
-pub(super) fn same_lan_route(a: SocketAddr, b: SocketAddr) -> bool {
-    match (a, b) {
-        (SocketAddr::V4(_), SocketAddr::V4(_)) => true,
-        (SocketAddr::V6(a), SocketAddr::V6(b)) => a.scope_id() == b.scope_id(),
-        _ => false,
-    }
-}
-
 impl LanService {
+    pub(super) fn has_virtual_bridge(&self) -> bool {
+        self.transport.as_ref().is_some_and(|udp| udp.has_virtual_bridge())
+    }
+
+    pub(super) fn same_lan_route(&self, a: SocketAddr, b: SocketAddr) -> bool {
+        use crate::net::udp::is_virtual_net_addr;
+        match (a, b) {
+            (SocketAddr::V4(_), SocketAddr::V4(_)) => {
+                is_virtual_net_addr(a) == is_virtual_net_addr(b)
+                    || !self.has_virtual_bridge()
+            }
+            (SocketAddr::V6(a), SocketAddr::V6(b)) => a.scope_id() == b.scope_id(),
+            _ => false,
+        }
+    }
+
     /// Direct and discovered games use the same request and reply correlation.
     pub fn queue_join_request(
         &mut self,
@@ -215,7 +223,7 @@ pub fn join_denial(
         && super::remote_sources(session)
             .into_iter()
             .filter_map(|source| session.network_endpoint(source))
-            .any(|peer| !same_lan_route(peer, endpoint))
+            .any(|peer| lan_service.is_some_and(|service| !service.same_lan_route(peer, endpoint)))
     {
         // Peers exchange packets directly. A guest sending over a different
         // family or link would reply from outside its admitted address.

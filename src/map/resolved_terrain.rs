@@ -958,6 +958,9 @@ pub struct ResolvedTerrainGrid {
     /// real cell, the shared Dummy's own). Bound beside `land_speed_costs`
     /// from the same scenario's registry; empty when no registry was bound.
     overlay_passability: crate::util::synced::Synced<Vec<OverlayPassability>>,
+    /// Phobos' rule for deck cells without `0x200`, in CheckCellPassability
+    /// 4834A0 ([`Self::bind_deck_edge_rule`]).
+    refuses_deck_edges: bool,
     /// Pristine TMP dimensions used by Techno draw depth (0x547150/0x704350).
     /// Derived asset data, keyed by tile identity rather than mutable cell:
     /// never serialized or included in simulation hashes. Every drawn object
@@ -1499,6 +1502,7 @@ impl ResolvedTerrainGrid {
             cells: terrain_cells::TerrainCells::new(cells),
             land_speed_costs: land_speed_cost_profiles(None),
             overlay_passability: Default::default(),
+            refuses_deck_edges: false,
             native_tmp_draw_heights: Default::default(),
             shared_cell_dummy: SharedCellDummy::fresh(),
             mutation_epoch: 0,
@@ -1575,6 +1579,16 @@ impl ResolvedTerrainGrid {
             .ok()
             .and_then(|index| self.overlay_passability.get(index))
             .copied()
+    }
+
+    /// Whether CheckCellPassability4834A0 refuses the deck of a bridge cell
+    /// without `0x200`. The simulation binds it from its rules every frame.
+    pub fn bind_deck_edge_rule(&mut self, refuses: bool) {
+        self.refuses_deck_edges = refuses;
+    }
+
+    pub fn refuses_deck_edges(&self) -> bool {
+        self.refuses_deck_edges
     }
 
     #[cfg(any(test, feature = "test-support"))]

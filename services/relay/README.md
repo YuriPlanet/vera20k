@@ -86,7 +86,8 @@ A deploy reaches every version the lobby admits. On a PR that touches the relay,
 the Relay compatibility workflow (`tools/relay_compat.py`) builds a compat client
 against the protocol crate of each stable release from `OLDEST_ADMITTED` (the
 lobby's lowest admitted version) on and of the newest dev build, and plays each
-against it, including a player the relay removes for silence.
+against it, including a player who comes back to a match the others began and one
+the relay removes for silence.
 
 Clients read a Status, PauseStatus, Ready, Ack or Error longer than they know
 by its known prefix, and an unknown error code as an unknown reply. A canonical
@@ -498,11 +499,11 @@ that hears nothing from its relay for that long releases its route, which ends
 the match). Before the start, a source that never sent Ready times out
 after 60 seconds of silence, counted from its last packet even before the
 room existed, or once the room is 3 minutes old. On a single relay, the
-others can start with a departure in frame 1 if at least two remain
-in contact. A player silent for 60 seconds no longer counts toward that
-minimum, even after sending Ready. If fewer than two remain, players
-receive the ordinary cancelled-start reply on their next Ready. A signed
-one-source match can still start alone. A Ready
+others can start without it if at least two remain in contact, and its place
+stays ([Missing players](#missing-players)). A player silent for 60 seconds no
+longer counts toward that minimum, even after sending Ready. If fewer than two
+remain, players receive the ordinary cancelled-start reply on their next Ready.
+A signed one-source match can still start alone. A Ready
 whose agreement or signed match settings (including pacing) differ from the
 room's first gets
 `AgreementMismatch`. From a source still loading, it proves the others cannot
@@ -580,6 +581,16 @@ acknowledgement, or until 235 unanswered attempts 256 ms apart (about a minute);
 the client then releases it, leaving the place to be treated as a lost
 connection. Network silence never creates a Leave request.
 
+A player whose match cannot begin leaves in the same way, also before its first
+Ready: Leave needs only the admitted hop. The relay tells a player who still
+loads nothing of it and forwards nothing after it, so the client first
+broadcasts a farewell to the other players as ordinary DATA. Nobody confirms
+that: four copies go out 64 ms apart before the first Leave, and one more beside
+each Leave. The client gives up after 19 Leaves (five seconds), because the
+player's next match waits for the end of them. A client that has just renewed its
+key takes DATA under the old one as well, since the relay sends under that until
+the first packet under the new one arrives.
+
 The unit owns `/var/lib/vera20k-relay` through `StateDirectory=vera20k-relay` and
 `StateDirectoryMode=0700`. The executable requires `STATE_DIRECTORY`, or an
 explicit absolute `VERA_RELAY_STATE_DIR` for local development. Journal files
@@ -623,16 +634,53 @@ for diagnosis and remove them by hand. The
 in-memory `RelayServer::new` constructor remains useful for short protocol
 fixtures; deployed ordering uses `RelayServer::with_journal`.
 
+## Missing players
+
+On a single relay, a player the others started without has not departed: their
+place is that of a player who fell silent during play. The others' stream holds
+no departure for it, their games keep its House, and their Status names it as
+silent, even while its game answers ([Silence](#silence)). A Ready brings the
+player in at any time, before or after the start, with the first record still to
+read: a new process after a crash, or a slow PC that is still loading. No packet
+is new, and a released game reads such a match as it reads one with a silent
+player.
+
+Until that Ready, the relay waits for nothing from the player. The start, the
+ordinary pacing of a `VO1C` match and the comparison of checksums go on without
+them, and pauses and speed changes count them as able to follow, because their
+Ready must name the others' build. Before the start, their Leave or a different
+startup agreement ends only their own part in it, not the others' start. Where the
+games themselves wait for every player, as at a cutscene of an online campaign,
+they wait for this one as for any silent player.
+
+A slow PC that joins late reports its backlog as after a long outage, so the clock
+can slow for everyone until it has caught up (Pace, above). A new process reports
+none while it catches up.
+
+The place ends as it does during play: by 10 minutes of silence (`ABSENT_MS`),
+counted from the player's last packet, by a Leave, or by an admission with a
+newer lobby generation. A game that answers without ever becoming ready departs
+as lost 13 minutes after the others stopped waiting (`MISSING_LIMIT_MS`), so one
+that comes back in the last of the 10 minutes still has 3 to load. That limit does
+not start again: a slow PC that crashes when it has answered for more than 3 of the
+13 minutes has less than 10 left to come back.
+
+A game that its player closes while it loads sends no Leave, so the relay cannot
+tell it from a crash and keeps that place too.
+
+A federated startup still ends for everyone, and so does one with two players.
+
 ## Silence
 
 The relay plays on without a silent player where gamemd would hold the match in
 its wait dialog, so it tells the others who is silent and the game names them.
 Once the match has started, an active source the relay has heard nothing from
 for 10 seconds (`SILENT_NOTICE_MS`; any authenticated packet counts, as for
-`ABSENT_MS`) is silent until it is heard again. While any source is silent, a
-player's Status ends, after the hop feedback, in `[silent sources u32]`; while
-none is, it ends at the feedback, so a match whose players all keep in touch
-sends no extra byte. Clients ignore it, as any appended field. A
+`ABSENT_MS`) is silent until it is heard again. So is a source the others
+started without, until its Ready ([Missing players](#missing-players)). While
+any source is silent, a player's Status ends, after the hop feedback, in
+`[silent sources u32]`; while none is, it ends at the feedback, so a match whose
+players all keep in touch sends no extra byte. Clients ignore it, as any appended field. A
 field added after it later must come with `[silent sources u32]` always
 written, or a reader cannot tell the two apart.
 

@@ -1551,7 +1551,8 @@ pub enum ProjectileDetonationReason {
     /// Phobos `BulletExt::Detonate` (an AttachEffect `ExpireWeapon`,
     /// `RevengeWeapon` or `ReflectDamage` shot): the bullet is created at the
     /// shot's coordinates and exploded at once, so it takes no cluster loop
-    /// but keeps its real impact coordinate.
+    /// but keeps its real impact coordinate. With Phobos on a death weapon's
+    /// bullet does the same (`0x0070D77F`).
     AttachEffectShot,
     /// A `NUKE` impact's wait ended: its anim is gone (`0x00466771`).
     AnimEnded,

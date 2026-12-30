@@ -1395,6 +1395,19 @@ const HISTORY: &[Writer] = &[
         after: &[0xB463_C294],
         adds: &[Fields("ArmyState", &["naval_muster"])],
     },
+    // Nobody in an older save has begun to back out of a jam. A vehicle under
+    // way then is watched from its next order.
+    Writer {
+        layout: 0x9AF0_7497,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // Keep naval muster state and path progress for blocked units.
+    Writer {
+        layout: 0xF4AB_A963,
+        after: &[0x9531_59D7, 0x9AF0_7497],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

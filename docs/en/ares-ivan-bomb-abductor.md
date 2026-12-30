@@ -49,6 +49,8 @@ planter (10056AF0). Ares also changes three stock rules for every bomb: a
 building keeps its bomb when captured (0x448277 resumes past the defuse), a
 deploying MCV or undeploying building hands its bomb to what it becomes
 (10045A80), and a cloaking planter keeps its bombs' credit (0x725961).
+Phobos also keeps it for a planter who boards a transport (0x5F530B): only
+his death takes it away.
 Aircraft keep an illegal target on the sixteenth-frame check (0x6FA4C6).
 
 The player's Detonate on a lone selected carrier over itself is gamemd's

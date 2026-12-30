@@ -435,3 +435,28 @@ fn explicit_consume_cancellation_and_reset_preserve_owner_boundaries() {
         .unwrap();
     assert_eq!(receiver.pop_received().unwrap().payload, b"first");
 }
+
+#[test]
+fn switching_routes_forgets_only_the_remapped_subnets_inbox_and_duplicates() {
+    let mut global = channel(8, 8);
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 1234));
+    let remapped = SocketAddr::from((Ipv4Addr::new(10, 200, 0, 5), 1234));
+    let frame = global.frame(Delivery::Reliable.wire_kind(), 7, b"probe");
+    for source in [local, remapped] {
+        assert_eq!(
+            global.receive(source, 0, &frame, &mut |_, _| {}).unwrap(),
+            GlobalReceiveOutcome::Queued
+        );
+    }
+    global.retire_virtual_route();
+    assert_eq!(global.queued_receive_count(), 1);
+    assert_eq!(global.peek_received(0).unwrap().source, local);
+    assert_eq!(
+        global.receive(local, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::DuplicateAcknowledged
+    );
+    assert_eq!(
+        global.receive(remapped, 0, &frame, &mut |_, _| {}).unwrap(),
+        GlobalReceiveOutcome::Queued
+    );
+}

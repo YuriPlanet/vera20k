@@ -51,8 +51,10 @@ pub(in crate::sim::world) fn refresh_building_walls(
         return;
     };
     let roles = WallBuildingRoles::for_type(rules, type_id);
-    let east_west_gate = roles.gdi_ew || roles.nod_ew;
-    let north_south_gate = roles.gdi_ns || roles.nod_ns;
+    // Phobos adds the listed gates to the placement half alone: its hooks sit
+    // at 0x00441053 and 0x004410E1, none in the removal half.
+    let east_west_gate = roles.gdi_ew || roles.nod_ew || !removing && roles.listed_ew;
+    let north_south_gate = roles.gdi_ns || roles.nod_ns || !removing && roles.listed_ns;
     if !(roles.tower || east_west_gate || north_south_gate) {
         return;
     }

@@ -6,7 +6,7 @@ lang: zh-CN
 
 # 扩展的战机任务
 
-Phobos 的 `ExtendedAircraftMissions` 系列让 `AirportBound=yes` 的战机可以使用路径点、飞往水上目的地，并在目标消失后继续执行任务。所有构建都会读取这些键；`[General] ExtendedAircraftMissions=no`（默认）时，原版战机任务逐字节照常执行。
+启用 Phobos 并设置 `ExtendedAircraftMissions=yes` 后，`AirportBound=yes` 的战机可以使用路径点，并在目标消失后继续飞行。所有版本都会读取这些设置。此选项默认为 `no`。只要启用了 Phobos，无论此选项如何设置，`SpeedType=Winged` 的战机都能飞往水面或树木所在的单元格。
 
 ```ini
 [General]                                      ; rulesmd.ini
@@ -26,7 +26,7 @@ ExtendedAircraftMissions.UnlandDamage=         ; integer，默认继承 General
 
 ## 任务行为
 
-- **路径点与水上目的地。** 开启后，战机的路径规划接受路径点，落点检查改用战机自身的 `SpeedType=`／`MovementZone=`，不再固定为 `Track`／`Normal`，因此 Winged 战机可以保留水上目的地。
+- **路径点与水上目的地。** 开启后，战机的路径规划接受路径点，落点检查改用战机自身的 `SpeedType=`／`MovementZone=`，不再固定为 `Track`／`Normal`，因此 Winged 战机可以保留水上或树木所在格的目的地。与 Phobos 一致，落点检查这一项只要求开启 Phobos，不需要本开关。
 - **Guard／AreaGuard。** `[G]` 与 `[Ctrl]+[Alt]` 会在当前位置周围搜索，目标被摧毁或弹药耗尽时立即返航（战机指令是一次性的）。Guard 把警戒目标写入 `ArchiveTarget`；AreaGuard 围绕该档案点侧向盘旋，用 Area 威胁掩码重新选目标，开始攻击时清掉档案点。
 - **Attack Move。** `[Ctrl]+[Shift]` 朝目的地移动，并在航线上搜索目标；弹药耗尽或到达目的地即返航。自动选中的目标被摧毁但仍有弹药时，继续飞往目的地。
 - **闭环路径。** 闭环让战机沿节点巡逻，搜索自身当前位置 `GuardRange` 内的目标；弹药耗尽后返航、补弹，再自动起飞继续巡逻。
@@ -54,7 +54,7 @@ ExtendedAircraftMissions.UnlandDamage=         ; integer，默认继承 General
 - `rules/ruleset/general.rs` — 全局开关与 `UnlandDamage` 默认值。
 - `rules/object_type.rs`、`rules/object_type/reader.rs`、`rules/object_type/queries.rs` — 六个可空类型字段、读取器与继承访问器。
 - `sim/world/planning.rs` — 路径点准入、空弹不续路径、`Simulation::try_next_planning_node`。
-- `sim/world/fly_landing.rs` — 使用战机自身的速度类型／移动区域。
+- `sim/world/fly_landing.rs` — 开启 Phobos 时，所有战机都使用自身的速度类型／移动区域。
 - `sim/world/aircraft_move.rs`、`sim/aircraft/move_mission.rs` — SmoothMoving。
 - `sim/aircraft/guard_mission.rs`、`sim/world/techno_ai/aircraft_guard.rs` — Guard／AreaGuard 与围绕档案点的侧向盘旋。
 - `sim/aircraft/attack_mission.rs`、`sim/combat/aircraft_release.rs` — Attack 目标消失后的去向。

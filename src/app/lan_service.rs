@@ -11,7 +11,7 @@
 //! in `crate::app::lan_service_driver` (`Layer::Entry`).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::app::match_protocol::network_setup::NetworkSetupRequest;
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
@@ -200,10 +200,15 @@ pub struct LanService {
     // This process replaces one that left the match: the others are already
     // playing, and its loading is nobody's business but its own.
     online_restore: bool,
+    // A player gave the online start up before this game's loading screen was
+    // there to end. The load takes it first.
+    early_departure: Option<GlobalMessage>,
     games: Vec<DiscoveryRecord>,
     /// Radio observations for BB only; never admitted as gameplay endpoints.
     observed_participants: Vec<ObservedParticipant>,
     selected_game: Option<u64>,
+    // Route changes can remove rows between two discovery polls.
+    refresh_discovery_rows: bool,
     pending_host: Option<SocketAddr>,
     admitted_host: Option<(String, SocketAddr)>,
     departure: Option<DepartureWait>,
@@ -214,6 +219,14 @@ pub struct LanService {
     force_presence: bool,
     force_query: bool,
     deferred_setup: VecDeque<NetworkSetupRequest>,
+    /// Ordered Multi-Mod folder list active on this process (published in host
+    /// `ExtendedOptions` so guests can detect mod-order mismatches directly).
+    local_mod_order: Vec<String>,
+    /// Last mod-order mismatch notice surfaced in room chat (deduplicates revisions).
+    last_mod_mismatch_announced: Option<String>,
+    /// Registration survives a return to the lobby. Its worker belongs to one room.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    network_mod: Option<network_mod::NetworkMod>,
     /// VERA-only: who the host kicked and may not rejoin yet.
     kept_out: Vec<KeptOut>,
     /// A direct spawn launch (docs/en/spawn.md): the launcher admitted the
@@ -301,9 +314,11 @@ impl LanService {
             online_closing: false,
             online_timing: None,
             online_restore: false,
+            early_departure: None,
             games: Vec::new(),
             observed_participants: Vec::new(),
             selected_game: None,
+            refresh_discovery_rows: false,
             pending_host: None,
             admitted_host: None,
             departure: None,
@@ -313,6 +328,10 @@ impl LanService {
             force_presence: true,
             force_query: false,
             deferred_setup: Default::default(),
+            local_mod_order: Vec::new(),
+            last_mod_mismatch_announced: None,
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            network_mod: None,
             kept_out: Vec::new(),
             preadmitted: false,
             setup_generation: 0,
@@ -339,8 +358,51 @@ impl LanService {
         self.transport.is_some()
     }
 
+    /// Address shared by the LAN host's **Copy Address** button. Never shown
+    /// onscreen. When a `[NetTransport]` mod is active, returns only its share
+    /// address (never falling back to the local LAN IP).
+    pub fn lan_share_address(&self) -> Option<String> {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if let Some(module) = self.network_mod.as_ref() {
+            return module.share_address(self);
+        }
+        let port = self.transport.as_ref()?.primary_port()?;
+        let ip = probe_local_ip();
+        Some(format_share_address(ip, port))
+    }
+
+    pub fn set_local_mod_order(&mut self, order: Vec<String>) {
+        self.local_mod_order = order;
+    }
+
+    pub fn local_mod_order(&self) -> &[String] {
+        &self.local_mod_order
+    }
+
+    pub fn remember_mod_mismatch_notice(&mut self, notice: &str) -> bool {
+        if self.last_mod_mismatch_announced.as_deref() == Some(notice) {
+            return false;
+        }
+        self.last_mod_mismatch_announced = Some(notice.to_owned());
+        true
+    }
+
     pub fn pop_global_received(&mut self) -> Option<GlobalMessage> {
         self.transport.as_mut()?.pop_global_received()
+    }
+
+    /// The next message of an online match for a game that is `loading` it or
+    /// not there yet. A start can be given up while this game's room page
+    /// still slides out: that departure waits here for the load it ends.
+    pub fn pop_online_received(&mut self, loading: bool) -> Option<GlobalMessage> {
+        if loading && let Some(departure) = self.early_departure.take() {
+            return Some(departure);
+        }
+        let incoming = self.pop_global_received()?;
+        if !loading && is_departure(&incoming.payload) {
+            self.early_departure.get_or_insert_with(|| incoming.clone());
+        }
+        Some(incoming)
     }
 
     fn send(&mut self, payload: &[u8], destination: GlobalDestination, reliable: bool) -> bool {
@@ -660,6 +722,10 @@ impl LanService {
     /// and participant observations after 360. Returns `(games_changed,
     /// players_changed)`.
     pub fn expire_discovery(&mut self, now: u32) -> (bool, bool) {
+        // An unanswered offer must stop blocking an invitation even if
+        // nobody else attempts a join.
+        self.expire_join_offers(now);
+        let refresh = std::mem::take(&mut self.refresh_discovery_rows);
         let old_len = self.games.len();
         self.games
             .retain(|record| (now.wrapping_sub(record.last_seen) as i32) <= 300);
@@ -668,7 +734,7 @@ impl LanService {
         self.observed_participants
             .retain(|peer| (now.wrapping_sub(peer.last_seen) as i32) <= 360);
         let players_changed = old_participants != self.observed_participants.len();
-        (games_changed, players_changed)
+        (refresh || games_changed, refresh || players_changed)
     }
 
     pub fn reset_discovery_timer(&mut self) {
@@ -933,6 +999,11 @@ impl LanService {
         Some(wait.reason)
     }
 
+    fn expire_join_offers(&mut self, now: u32) {
+        self.pending_admissions
+            .retain(|entry| entry.deadline.remaining(now) != 0);
+    }
+
     fn join_offer(
         &mut self,
         endpoint: SocketAddr,
@@ -945,8 +1016,7 @@ impl LanService {
         let proof = request
             .session_proof()?
             .ok_or_else(|| anyhow::anyhow!("join proof missing"))?;
-        self.pending_admissions
-            .retain(|entry| entry.deadline.remaining(now) != 0);
+        self.expire_join_offers(now);
         if let Some(entry) = self.pending_admissions.iter().find(|entry| {
             entry.endpoint == endpoint && entry.identity.join_nonce == proof.join_nonce
         }) {
@@ -983,8 +1053,7 @@ impl LanService {
         proof: &LanSessionProof,
         now: u32,
     ) -> Option<(String, LanJoinRequest)> {
-        self.pending_admissions
-            .retain(|entry| entry.deadline.remaining(now) != 0);
+        self.expire_join_offers(now);
         self.pending_admissions
             .iter()
             .find(|entry| {
@@ -1297,14 +1366,18 @@ impl LanService {
     /// BC/BD Back stays inside5DC350's lobby visit (5DC93E..5DC985).
     /// Admission and pending app work end; global transport history survives.
     pub fn clear_setup(&mut self) {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        self.stop_network_mod();
         self.loading_drain = None;
         self.maps.cancel();
         self.online_timing = None;
         self.online_restore = false;
+        self.early_departure = None;
         self.setup_scope = None;
         self.automation_consent = Default::default();
         self.setup_agreement = None;
         self.received_options = None;
+        self.last_mod_mismatch_announced = None;
         self.join_nonce = None;
         self.admission_nonce = None;
         self.pending_admissions.clear();
@@ -1389,6 +1462,8 @@ impl LanService {
 
     pub fn clear_pending_host(&mut self) {
         self.pending_host = None;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        self.stop_network_mod();
     }
 
     pub fn join_nonce(&self) -> Option<[u8; 16]> {
@@ -1667,11 +1742,13 @@ pub fn service_transport(
 }
 
 pub fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) -> bool {
-    live || loading::is_progress(payload)
-        || (loading
-            && payload
-                .get(..4)
-                .is_some_and(|kind| kind == LanMessageKind::Departure.raw().to_le_bytes()))
+    live || loading::is_progress(payload) || (loading && is_departure(payload))
+}
+
+fn is_departure(payload: &[u8]) -> bool {
+    payload
+        .get(..4)
+        .is_some_and(|kind| kind == LanMessageKind::Departure.raw().to_le_bytes())
 }
 
 /// A LAN stage continues on the same socket and admitted global scope.
@@ -1720,7 +1797,7 @@ pub mod options;
 pub mod picks;
 pub mod setup_room;
 
-pub use gameplay::{install_gameplay, relay_connected, return_transport, send_bytes, send_sources};
+pub use gameplay::{install_gameplay, relay_holds_place, return_transport, send_bytes, send_sources};
 pub use loading::LoadingNetworkService;
 pub use lobby::{
     active_game_name, admits_participant, chat_line, chat_packet, confirmed_join_message,
@@ -1728,8 +1805,8 @@ pub use lobby::{
 };
 pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
-    install_online_transport, mark_online_restore, online_peer_round_trips, online_restore,
-    renew_online_relay,
+    install_online_transport, leave_failed_start, mark_online_restore, online_peer_round_trips,
+    online_restore, renew_online_relay,
 };
 pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,
@@ -2056,7 +2133,9 @@ pub fn close(
             .as_mut()
             .and_then(|service| service.transport.as_mut())
         {
-            transport.service_before_close(crate::app::match_runtime::frame_pacer::wall_clock_bucket);
+            transport.service_before_close(
+                crate::app::match_runtime::frame_pacer::wall_clock_bucket,
+            );
         }
     }
     *lan_service = None;
@@ -2199,6 +2278,38 @@ pub(crate) fn loading_test_pair() -> (
     )
 }
 
+/// Non-transmitting OS route probe for the host's primary local address.
+/// No packets are sent on the wire; falls back to loopback if unrouted.
+fn probe_local_ip() -> IpAddr {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        for (bind, target) in [
+            ("0.0.0.0:0", "1.1.1.1:80"),
+            ("[::]:0", "[2606:4700:4700::1111]:80"),
+        ] {
+            if let Ok(socket) = std::net::UdpSocket::bind(bind)
+                && socket.connect(target).is_ok()
+                && let Ok(local) = socket.local_addr()
+            {
+                let ip = local.ip();
+                if !ip.is_unspecified() {
+                    return ip;
+                }
+            }
+        }
+    }
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+/// Formats a host share address, omitting the port when it is the default LAN port.
+fn format_share_address(ip: IpAddr, port: u16) -> String {
+    if port == DEFAULT_LAN_PORT {
+        ip.to_string()
+    } else {
+        SocketAddr::new(ip, port).to_string()
+    }
+}
+
 #[cfg(any(target_os = "horizon", all(test, tests_app_services)))]
 fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
     fn parse_quad(text: &[u8]) -> Option<Ipv4Addr> {
@@ -2220,5 +2331,60 @@ fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::from(address | hosts))
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod network_mod;
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[derive(Debug)]
+struct WasmNetTransportBridge(std::sync::Arc<vera20k_wasm_net::NetTransportIo>);
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+impl crate::net::udp::VirtualTransportIo for WasmNetTransportBridge {
+    fn try_send(&self, packet: crate::net::udp::VirtualPacket) -> std::io::Result<()> {
+        self.0.try_send(vera20k_wasm_net::NetDatagram {
+            peer: packet.peer,
+            src_port: packet.src_port,
+            dst_port: packet.dst_port,
+            payload: packet.payload,
+        })
+    }
+
+    fn try_recv(&self) -> Option<crate::net::udp::VirtualPacket> {
+        let pkt = self.0.try_recv()?;
+        Some(crate::net::udp::VirtualPacket {
+            peer: pkt.peer,
+            src_port: pkt.src_port,
+            dst_port: pkt.dst_port,
+            payload: pkt.payload,
+        })
+    }
+}
+
 #[cfg(all(test, tests_app_services))]
 mod tests;
+
+#[cfg(all(test, tests_app_services))]
+mod share_address_tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn format_share_address_omits_default_port_only() {
+        assert_eq!(
+            format_share_address(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), DEFAULT_LAN_PORT),
+            "192.168.1.42"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)), 2345),
+            "192.168.1.42:2345"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), DEFAULT_LAN_PORT),
+            "2001:db8::1"
+        );
+        assert_eq!(
+            format_share_address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 2345),
+            "[2001:db8::1]:2345"
+        );
+    }
+}

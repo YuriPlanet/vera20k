@@ -13,7 +13,8 @@ use crate::app::lan_service::{
     active_game_name, chat_line, closed_visit, decode_campaign_control, direct, endpoint_id,
     service_transport,
 };
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::loading::part::LoadPart;
+use crate::app::match_runtime::session::{NetworkReturnContext, SessionMode};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::net::global::GlobalMessage;
@@ -40,26 +41,39 @@ pub(super) fn local_name(
     )
 }
 
-/// Say why in the dialog's chat and fail the GO handoff.
+/// Say why in the dialog's chat and fail the GO handoff with that exact message.
 pub(super) fn reject_setup_compatibility(state: &mut AppState, message: &str) {
-    let session_mode = state.match_state.session_mode();
-    let mut targets = state.frontend.chat_targets();
-    crate::app::shell_lan::append_chat(
-        &state.renderer,
-        &mut targets,
+    let should_append = state
+        .match_state
+        .lan_service
+        .as_mut()
+        .is_none_or(|service| service.remember_mod_mismatch_notice(message));
+    if should_append {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: message.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
+    let external = crate::app::shell_network_setup::fail_go_handoff_with_message(
+        &mut state.frontend.multiplayer_setup,
+        &mut state.frontend.network_setup_protocol,
         &mut state.dialogs,
-        &state.shell_layout,
-        &state.match_state.session,
-        session_mode,
-        crate::ui::lan_shell::LanChatLine {
-            text: message.encode_utf16().collect(),
-            color: u32::MAX,
-        },
+        &state.strings,
+        message.to_owned(),
     );
-    crate::app::online_driver::setup::fail_go(
-        state,
-        crate::app::shell_network_setup::GoFailure::Handoff,
-    );
+    if external {
+        App::fail_external_launch(state, message);
+    }
 }
 
 /// Recheck the agreement with the host; a refusal says why and fails GO.
@@ -225,6 +239,10 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         // Loading progress and in-match side channels share the same native
         // service/command owners as LAN, over authenticated relay datagrams.
         loop {
+            let loading = crate::app::loading::pump::network_loading_active(
+                state.frontend.chrome.screen(),
+                &state.loading,
+            );
             let incoming = if let Some(live) = state.match_state.live_network.as_mut() {
                 live.pop_global_received()
             } else {
@@ -232,7 +250,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     .match_state
                     .lan_service
                     .as_mut()
-                    .and_then(LanService::pop_global_received)
+                    .and_then(|service| service.pop_online_received(loading))
             };
             let Some(incoming) = incoming else {
                 break;
@@ -240,10 +258,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
             if accepts_online_application_packet(
                 &incoming.payload,
                 state.match_state.live_network.is_some(),
-                crate::app::loading::pump::network_loading_active(
-                    state.frontend.chrome.screen(),
-                    &state.loading,
-                ),
+                loading,
             ) {
                 let mut effects = LanReceiveEffects::default();
                 if let Err(error) = receive(state, incoming, now, &mut effects) {
@@ -425,6 +440,30 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         now,
     );
     maps::poll(state);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if in_setup
+        && mode == Some(SessionMode::Lan)
+        && state.match_state.session.host()
+        && !state.shell_layout.native_controls()
+        && state.frontend.multiplayer_setup.as_ref().is_some()
+        && let Some(notice) = state.match_state.lan_service.as_mut()
+            .and_then(LanService::take_transport_notice)
+    {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_room_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
+    }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();
     }
@@ -696,11 +735,16 @@ fn receive(
         //those after synchronous loading: cancel this attempt at its safe
         //boundary through the existing loading-failure owner, never install
         //a stale result or invent a partial House/roster mutation.
-        crate::app::loading::pump::cancel_network_loading(
-            state,
-            &crate::i18n::tr("VERA:PlayerLeftWhileLoading"),
-            None,
-        );
+        //Online it reads as the relay's own cancellation does, whichever of
+        //the two comes first.
+        let online =
+            state.match_state.session.network_return_context() == Some(NetworkReturnContext::Wol);
+        let (line, failed) = if online {
+            ("VERA:MatchStartCancelled", Some(LoadPart::Players))
+        } else {
+            ("VERA:PlayerLeftWhileLoading", None)
+        };
+        crate::app::loading::pump::cancel_network_loading(state, &crate::i18n::tr(line), failed);
         return Ok(());
     }
     if state.match_state.live_network.is_some() {

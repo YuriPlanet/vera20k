@@ -295,6 +295,10 @@ fn radiation_skips_only_objects_in_the_air() {
 /// Phobos custom radiation: the stock scene plus a `[RadiationTypes]` entry
 /// with its own level cap, factor and warhead, bound by `RadType=`.
 fn phobos_radiation_rules() -> RuleSet {
+    phobos_radiation_rules_with_art(&IniFile::from_str("[WIDEBLDG]\nFoundation=2x2\n"))
+}
+
+fn phobos_radiation_rules_with_art(art: &IniFile) -> RuleSet {
     let ini = crate::sim::arena_fixture::clear_ground_ini(
         "\
 [InfantryTypes]\n0=DESO\n1=E2\n\n\
@@ -311,7 +315,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [WIDEBLDG]\nStrength=5000\nArmor=none\n\n\
 [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadApplicationDelay.Building=16\nRadLevelMax=500\nRadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n\n\
 [Warheads]\n0=RadSite\n1=RadSiteToxic\n2=RadSiteBlast\n3=RadSiteZero\n\n\
-[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n\n\
+[RadiationTypes]\n0=ToxicField\n1=OtherField\n2=VioletField\n3=DemoPurple\n4=OwnerRad\n5=BlastRad\n6=ZeroBlast\n7=CountedField\n8=UnlimitedField\n9=ZeroLife\n10=OrderKiller\n11=OrderBlast\n12=FullBlast\n\n\
 [ToxicField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [OtherField]\nRadLevelFactor=0.1\nRadLevelMax=250\n\n\
 [VioletField]\nRadColor=255,0,255\nRadLightFactor=1.0\nRadTintFactor=1.0\n\n\
@@ -319,6 +323,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [OwnerRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadHasOwner=yes\nRadHasInvoker=yes\n\n\
 [BlastRad]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteBlast\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
 [ZeroBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=no\n\n\
+[FullBlast]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadSiteWarhead=RadSiteZero\nRadSiteWarhead.Detonate=yes\nRadSiteWarhead.Detonate.Full=yes\n\n\
 [CountedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
 [UnlimitedField]\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadBuildingDamageMaxCount=-1\nRadSiteWarhead=RadSiteToxic\n\n\
 [ZeroLife]\nRadDurationMultiple=0\nRadLevelFactor=1.0\nRadLevelMax=250\nRadApplicationDelay=1\nRadSiteWarhead=RadSiteToxic\n\n\
@@ -328,8 +333,7 @@ fn phobos_radiation_rules() -> RuleSet {
 [RadSiteZero]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\nCellSpread=0\n\n\
 [RadSiteToxic]\nVerses=100%,100%,100%,50%,10%,10%,0%,0%,0%,100%,100%\nInfDeath=7\nRadiation=yes\n",
     );
-    let art = IniFile::from_str("[WIDEBLDG]\nFoundation=2x2\n");
-    RuleSet::from_ini_with_fixed_art_for_test(&ini, &art)
+    RuleSet::from_ini_with_fixed_art_for_test(&ini, art)
         .expect("phobos radiation rules should parse")
 }
 
@@ -622,6 +626,146 @@ fn phobos_type_application_delay_replaces_the_shared_foot_gate() {
     );
 }
 
+/// A dog keeps its object while it plays its death. The original lets it take
+/// its step in the frame radiation kills it (`0x004DA62F`); Phobos ends its
+/// Foot AI there (hook `0x004DA59F`), so it steps again from the next frame,
+/// also when a later dose hurts the dying dog. One that lives through the doses
+/// takes every step.
+#[test]
+fn a_dog_killed_by_radiation_skips_its_step_with_phobos() {
+    use DogOutcome::*;
+    for split in [false, true] {
+        for phobos in [false, true] {
+            check_dog_radiation_step(phobos, split, 300, &[], Survives);
+        }
+        check_dog_radiation_step(false, split, 1, &[], DiesMoving);
+        check_dog_radiation_step(true, split, 1, &[], DiesStill);
+    }
+}
+
+/// Direct damage stops a newly killed dog. A blast checks whether the
+/// object is still active, even when another field hit it first.
+#[test]
+fn only_a_lethal_direct_hit_stops_a_dog_in_overlapping_fields() {
+    use DogOutcome::*;
+    for split in [false, true] {
+        for blast in ["ZeroBlast", "FullBlast"] {
+            check_dog_radiation_step(true, split, 300, &[blast, "ToxicField"], DiesStill);
+            check_dog_radiation_step(true, split, 300, &["ToxicField", blast], DiesMoving);
+            check_dog_radiation_step(true, split, 1, &[blast, "ToxicField"], DiesMoving);
+        }
+    }
+}
+
+enum DogOutcome {
+    Survives,
+    DiesMoving,
+    DiesStill,
+}
+
+fn dog_rules(custom_fields: bool) -> RuleSet {
+    let art = IniFile::from_str(
+        "[E2]\nSequence=DogSequence\n[DogSequence]\nReady=0,1,1\nWalk=8,6,6\n\
+         Die1=56,90,0\nDie2=56,90,0\n",
+    );
+    let mut rules = if custom_fields {
+        phobos_radiation_rules_with_art(&art)
+    } else {
+        radiation_rules_with_art(&art)
+    };
+    let dog = rules.object_mut_for_test("E2").unwrap();
+    dog.not_human = true;
+    dog.speed = 1;
+    dog.locomotor = crate::rules::locomotor_type::LocomotorKind::Walk;
+    rules
+}
+
+#[test]
+fn a_lethal_direct_dose_stops_later_blasts_while_the_dog_plays_its_death() {
+    let mut rules = dog_rules(true);
+    rules.set_phobos_for_test(true);
+    let mut sim = radiation_scene(&rules);
+    let dog = sim
+        .spawn_object("E2", "Americans", 5, 5, 0, &rules)
+        .unwrap();
+    let neighbour = sim
+        .spawn_object("E2", "Americans", 6, 5, 0, &rules)
+        .unwrap();
+    // Only the blast could reach the adjacent dog.
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some("OrderKiller"));
+    irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some("OrderBlast"));
+    rad_frame(&mut sim, &rules, 16);
+    assert!(!sim.substrate.entities.is_alive(dog));
+    assert!(sim.substrate.entities.is_object_alive(dog));
+    assert_eq!(
+        sim.substrate.entities.health(neighbour).unwrap().current(),
+        300
+    );
+}
+
+fn check_dog_radiation_step(
+    phobos: bool,
+    split: bool,
+    strength: i32,
+    fields: &[&str],
+    expected: DogOutcome,
+) {
+    let mut rules = dog_rules(!fields.is_empty());
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1);
+    sim.separate_turn_streams(split);
+    let dog = sim
+        .spawn_object("E2", "Americans", 16, 16, 0, &rules)
+        .expect("dog spawns");
+    assert!(sim.apply_command(
+        "Americans",
+        &crate::sim::command::Command::Move {
+            entity_id: dog,
+            target_rx: 24,
+            target_ry: 16,
+        },
+        Some(&rules),
+    ));
+    let grid = crate::sim::pathfinding::PathGrid::new(32, 32);
+    let frame = |sim: &mut crate::sim::world::Simulation, frame| {
+        sim.session.set_binary_frame_for_test(frame);
+        sim.advance_tick(&[], Some(&rules), Some(&grid), None, 33);
+    };
+    (1..16).for_each(|now| frame(&mut sim, now));
+    if fields.is_empty() {
+        irradiate(&mut sim, &rules, (16, 16), 500, 6);
+    } else {
+        for field in fields {
+            irradiate_bound(&mut sim, &rules, (16, 16), 500, 6, Some(field));
+        }
+    }
+    let health = sim.substrate.entities.health_mut_for_test(dog).unwrap();
+    health.set_for_test(strength);
+    let place = |sim: &crate::sim::world::Simulation| {
+        let entity = sim
+            .substrate
+            .entities
+            .get(dog)
+            .expect("still playing its death");
+        crate::sim::movement::ground_pose::position_world_xy(&entity.position)
+    };
+
+    for (dose, next) in [(16, 17), (32, 33)] {
+        let before = place(&sim);
+        frame(&mut sim, dose);
+        let left = sim.substrate.entities.health(dog).unwrap().current();
+        assert!(left < strength, "the dose hurts it");
+        assert_eq!(left == 0, !matches!(expected, DogOutcome::Survives));
+        let hit = place(&sim);
+        let case = format!("phobos {phobos}, split {split}, {strength}, frame {dose}, {fields:?}");
+        let held = matches!(expected, DogOutcome::DiesStill) && dose == 16;
+        assert_eq!(hit == before, held, "{case}: {before:?} {hit:?}");
+        frame(&mut sim, next);
+        assert_ne!(place(&sim), hit, "{case}: the step goes on");
+        (next + 1..32).for_each(|now| frame(&mut sim, now));
+    }
+}
+
 #[test]
 fn phobos_zero_building_delay_keeps_buildings_immune() {
     let mut rules = phobos_radiation_rules();
@@ -726,13 +870,16 @@ fn phobos_detonate_warhead_with_zero_cell_spread_still_hits_the_target() {
     );
 }
 
-#[test]
-fn deployed_desolator_self_irradiates_and_refires_below_third() {
+/// A Desolator deployed at (10, 10).
+fn deployed_desolator(phobos: bool, ares: bool) -> (crate::sim::world::Simulation, RuleSet, u64) {
     let art = IniFile::from_str(
         "[DESO]\nSequence=DesoFixture\n[DesoFixture]\nDeployed=100,1,0\nDeployedFire=100,3,0\n",
     );
+    let _way = crate::rules::ares_switch::read_ares_way(ares);
     let mut rules = radiation_rules_with_art(&art);
+    assert_eq!(rules.ares(), ares);
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+    rules.set_phobos_for_test(phobos);
     let mut sim = crate::sim::world::Simulation::new();
     // Infantry AreaFire compares actual Cell identities. Supply the map that
     // owns both the firer's ObjectGetCell result and its self-target Cell.
@@ -750,36 +897,53 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
         .mission_leaf
         .set_infantry_doing_verified(28)
         .unwrap();
-    // Supply each due Guard dispatch directly, as this phase-level fixture
-    // did before. FireAt now belongs to that native mission, not a late
-    // global target synthesizer. Its new Bullet takes the ordinary tail.
+    (sim, rules, deso)
+}
+
+/// Supplies a due Guard dispatch of `deso` directly, and returns its shots.
+/// FireAt belongs to that native mission, not a late global target
+/// synthesizer. Its new Bullet takes the ordinary tail.
+fn deployed_guard_visit(
+    sim: &mut crate::sim::world::Simulation,
+    rules: &RuleSet,
+    deso: u64,
+    frame: u32,
+) -> Vec<crate::sim::world::SimFireEvent> {
+    sim.session.set_binary_frame_for_test(frame);
+    let mission = sim.substrate.entities.mission_mut_for_test(deso).unwrap();
+    mission.apply_test_fixture(MissionTestFixture {
+        current: MissionId::from_known(MissionType::Guard),
+        suspended: mission.suspended(),
+        queued: MissionId::NONE,
+        movement_bypass_latch: mission.movement_bypass_latch(),
+        handler_state: mission.handler_state(),
+        mission_start_frame: mission.mission_start_frame(),
+        ai_counter: mission.ai_counter(),
+        dispatch_timer: MissionDispatchTimer::at_frame(frame),
+    });
+    sim.fire_events.clear_for_test();
+    let first_tail = sim.next_stable_object_id();
+    sim.object_ai_visit_one(
+        deso,
+        Some(rules),
+        &mut crate::sim::world::ObjectAiCtx::default(),
+    );
+    sim.visit_combat_tail(
+        first_tail,
+        rules,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    sim.fire_events.to_vec()
+}
+
+/// Deploys a Desolator, lets its field fade below a third of `RadLevel` (with
+/// Phobos on, out completely), and returns the field's level after the shot
+/// that follows.
+fn deployed_desolator_refire_level(phobos: bool, ares: bool) -> i32 {
+    let (mut sim, rules, deso) = deployed_desolator(phobos, ares);
     let guard_visit = |sim: &mut crate::sim::world::Simulation, frame| {
-        sim.session.set_binary_frame_for_test(frame);
-        let mission = sim.substrate.entities.mission_mut_for_test(deso).unwrap();
-        mission.apply_test_fixture(MissionTestFixture {
-            current: MissionId::from_known(MissionType::Guard),
-            suspended: mission.suspended(),
-            queued: MissionId::NONE,
-            movement_bypass_latch: mission.movement_bypass_latch(),
-            handler_state: mission.handler_state(),
-            mission_start_frame: mission.mission_start_frame(),
-            ai_counter: mission.ai_counter(),
-            dispatch_timer: MissionDispatchTimer::at_frame(frame),
-        });
-        sim.fire_events.clear_for_test();
-        let first_tail = sim.next_stable_object_id();
-        sim.object_ai_visit_one(
-            deso,
-            Some(&rules),
-            &mut crate::sim::world::ObjectAiCtx::default(),
-        );
-        sim.visit_combat_tail(
-            first_tail,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        sim.fire_events.clone()
+        deployed_guard_visit(sim, &rules, deso, frame)
     };
 
     // Tick 1: gate open (no site) → self-targeted deploy-weapon shot.
@@ -817,11 +981,86 @@ fn deployed_desolator_self_irradiates_and_refires_below_third() {
     let site = sim.radiation.site_at((10, 10)).expect("site still alive");
     assert!(crate::sim::radiation::RadiationState::current_site_level(site) < 500 / 3);
 
-    // Gate reopens → fires again and merges the site back up.
-    let events = guard_visit(&mut sim, 341);
-    assert_eq!(events.len(), 1, "gate reopens below one third");
+    // Below a third the original's gate reopens. Phobos's stays closed for as
+    // long as any level is left.
+    if phobos {
+        assert_eq!(guard_visit(&mut sim, 341).len(), 0, "closed below a third");
+        let mut deltas = Vec::new();
+        for frame in 342..=499 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        let site = sim.radiation.site_at((10, 10)).expect("site still alive");
+        let left = crate::sim::radiation::RadiationState::current_site_level(site);
+        assert!((1..10).contains(&left), "{left}");
+        assert_eq!(
+            guard_visit(&mut sim, 500).len(),
+            0,
+            "closed at level {left}"
+        );
+        for frame in 501..=600 {
+            sim.radiation.tick_decay(frame, &rules, None, &mut deltas);
+        }
+        assert!(
+            sim.radiation.site_at((10, 10)).is_none(),
+            "the field is gone"
+        );
+    }
+    let events = guard_visit(&mut sim, 601);
+    assert_eq!(events.len(), 1, "the gate reopens");
     let site = sim.radiation.site_at((10, 10)).expect("merged site");
-    assert!(site.level() > 500, "re-detonation merged effective + added");
+    assert_eq!(sim.radiation.sites_at((10, 10)).count(), 1);
+    site.level()
+}
+
+#[test]
+fn deployed_desolator_self_irradiates_and_refires_below_third() {
+    for ares in [false, true] {
+        assert!(
+            deployed_desolator_refire_level(false, ares) > 500,
+            "re-detonation merged effective + added (Ares {ares})"
+        );
+    }
+}
+
+#[test]
+fn deployed_desolator_under_phobos_refires_once_its_field_is_gone() {
+    for ares in [false, true] {
+        assert_eq!(
+            deployed_desolator_refire_level(true, ares),
+            500,
+            "a new field at the weapon's full level (Ares {ares})"
+        );
+    }
+}
+
+/// Only with Phobos and Ares does any level at all hold the shot back. With
+/// Phobos alone the level a field started with is compared with a third of the
+/// weapon's (166), without Phobos what is left of it.
+#[test]
+fn a_field_holds_a_deployed_desolator_back_by_the_rule_of_each_switch() {
+    for (phobos, ares, weak, faded) in [
+        (false, false, 1, 1),
+        (false, true, 1, 1),
+        (true, false, 1, 0),
+        (true, true, 0, 0),
+    ] {
+        for (rad_level, frames, shots) in [(100, 1, weak), (500, 400, faded)] {
+            let (mut sim, rules, deso) = deployed_desolator(phobos, ares);
+            irradiate(&mut sim, &rules, (10, 10), rad_level, 10);
+            for frame in 1..=frames {
+                sim.radiation
+                    .tick_decay(frame, &rules, None, &mut Vec::new());
+            }
+            let site = sim.radiation.site_at((10, 10)).expect("the field is there");
+            let left = crate::sim::radiation::RadiationState::current_site_level(site);
+            assert!((99..=100).contains(&left), "{left}");
+            assert_eq!(
+                deployed_guard_visit(&mut sim, &rules, deso, frames + 1).len(),
+                shots,
+                "Phobos {phobos}, Ares {ares}, a field of {rad_level}"
+            );
+        }
+    }
 }
 
 #[test]

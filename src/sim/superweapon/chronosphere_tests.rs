@@ -354,6 +354,41 @@ fn retail_chrono_warped_harrier_takes_off_at_its_next_order() {
     assert!(flew, "the warped Harrier takes off");
 }
 
+/// A tank warped while on a move stays where it lands: the warp ends the
+/// move, and the group's memory of its slot with it.
+#[cfg(tests_sim_superweapon)]
+#[test]
+fn a_chrono_warp_ends_the_move_a_tank_was_on() {
+    let Some((rules, mut sim, americans)) = retail_world() else {
+        return;
+    };
+    assert!(rules.general.astar_corridor);
+    sim.batch_path_searches();
+    let tank = spawn(&mut sim, &rules, "MTNK", "Americans", SOURCE);
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Move {
+            entity_id: tank,
+            target_rx: 21,
+            target_ry: 60,
+        },
+        Some(&rules),
+    ));
+    charge_chronosphere(&mut sim, americans);
+    click(&mut sim, &rules, americans, "ChronoSphereSpecial", SOURCE);
+    step(&mut sim, &rules);
+    click(&mut sim, &rules, americans, "ChronoWarpSpecial", TARGET);
+    for _ in 0..70 {
+        step(&mut sim, &rules);
+    }
+    let landed = cell(&sim, tank);
+    assert!(landed.0.abs_diff(TARGET.0).max(landed.1.abs_diff(TARGET.1)) <= 1);
+    for _ in 0..300 {
+        step(&mut sim, &rules);
+    }
+    assert_eq!(cell(&sim, tank), landed);
+}
+
 /// The locomotor chain from the active object down.
 fn chain(sim: &Simulation, id: u64) -> Vec<LocomotorKind> {
     let mut kinds = Vec::new();

@@ -2,7 +2,6 @@ import {
   cancelQuickMatchQueue,
   createLobbyRoom,
   isTauriRuntime,
-  joinLobbyRoom,
   leaveLobbyRoom,
   sendLobbyChat,
   sendLobbyCommand,
@@ -61,9 +60,11 @@ export interface RoomActionsDeps {
   renderAll: () => void;
   openActiveRoom: () => void;
   openOnlineAuthModal: (tab?: OnlineAuthTab) => void;
-  openJoinPasswordModal: (roomName: string) => void;
+  openJoinPasswordModal: (roomName: string, joined?: () => void) => void;
   openWatchLaunchModal: (id: string) => void;
   applyLobbyEvents: (payload: LobbyEventsPayload) => void;
+  joinRoom: (name: string, key?: string, joined?: () => void) => Promise<void>;
+  returnFromFailedMove: (err: unknown) => void;
   publishHostOptions: (forceMapRefresh: boolean) => Promise<void>;
   sendGuestChoice: (asSpectator?: boolean) => Promise<void>;
   isQuickMatchQueued: () => boolean;
@@ -81,6 +82,8 @@ export function createRoomActions(deps: RoomActionsDeps) {
     openJoinPasswordModal,
     openWatchLaunchModal,
     applyLobbyEvents,
+    joinRoom,
+    returnFromFailedMove,
     publishHostOptions,
     sendGuestChoice,
     isQuickMatchQueued,
@@ -358,9 +361,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
         openJoinPasswordModal(r.name);
         return;
       }
-      void joinLobbyRoom(r.name, '')
-        .then((ev) => applyLobbyEvents(ev))
-        .catch((err) => showToast(String(err), 'warning'));
+      void joinRoom(r.name);
       return;
     }
     if (r.mod && state.user.activeMod !== 'mo336') {
@@ -384,16 +385,9 @@ export function createRoomActions(deps: RoomActionsDeps) {
         void sendGuestChoice(true);
         return;
       }
-      if (r.locked) {
-        openJoinPasswordModal(r.name);
-        return;
-      }
-      void joinLobbyRoom(r.name, '')
-        .then((ev) => {
-          applyLobbyEvents(ev);
-          void sendGuestChoice(true);
-        })
-        .catch((err) => showToast(String(err), 'warning'));
+      const spectate = () => void sendGuestChoice(true);
+      if (r.locked) openJoinPasswordModal(r.name, spectate);
+      else void joinRoom(r.name, '', spectate);
       return;
     }
     enterRoom(r, true);
@@ -987,6 +981,7 @@ export function createRoomActions(deps: RoomActionsDeps) {
             stopQuickMatchSearchTimer();
             state.online.qm.inQueue = false;
             showToast(String(err), 'warning');
+            returnFromFailedMove(err);
             renderAll();
           });
       };
