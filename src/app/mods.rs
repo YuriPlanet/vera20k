@@ -429,12 +429,7 @@ impl Mods {
     /// Keep the mix of `folders` as `name`, or give the one there is that name.
     /// While editing a saved mix, rewrite that mix in place. The Mods page opens
     /// on it.
-    pub fn keep_mix(
-        &mut self,
-        paths: &PathsConfig,
-        name: &str,
-        folders: Vec<String>,
-    ) -> std::io::Result<()> {
+    pub fn keep_mix(&mut self, paths: &PathsConfig, name: &str, folders: Vec<String>) -> std::io::Result<()> {
         let name = name.chars().filter(|c| !c.is_control()).collect();
         let origin = self.edit_origin.clone();
         let change = match &origin {
