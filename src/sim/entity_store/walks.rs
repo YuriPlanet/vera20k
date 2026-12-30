@@ -118,6 +118,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's parasite record.
+    #[inline]
+    pub fn parasite(&self) -> &crate::sim::combat::parasite_state::FootParasite {
+        self.store.parasite_at(self.slot)
+    }
 }
 
 impl EntityStore {

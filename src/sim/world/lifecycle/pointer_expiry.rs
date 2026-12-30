@@ -68,13 +68,14 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parasite_eater: Option<u64>,
         mut name: impl FnMut(u64),
     ) -> bool {
         let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
             name(id);
             ControlFlow::Continue(())
         });
-        Self::entity_expiry_reaches_all(listener)
+        Self::entity_expiry_reaches_all(listener, parasite_eater)
     }
 
     /// The ids [`Self::entity_expiry_holds`] names, to `name` until it breaks.
@@ -179,8 +180,8 @@ impl Simulation {
 
     /// Whether `listener` holds an object a forward reaches whatever expires:
     /// an airstrike manager, its parasite.
-    fn entity_expiry_reaches_all(listener: &GameEntity) -> bool {
-        listener.seldom.airstrike.owns_manager() || listener.parasite().eater().is_some()
+    fn entity_expiry_reaches_all(listener: &GameEntity, parasite_eater: Option<u64>) -> bool {
+        listener.seldom.airstrike.owns_manager() || parasite_eater.is_some()
     }
 
     /// Whether the pointer-expiry forwards an entity listener receives can
@@ -193,9 +194,10 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        parasite_eater: Option<u64>,
     ) -> bool {
         listener_id == expired_id
-            || Self::entity_expiry_reaches_all(listener)
+            || Self::entity_expiry_reaches_all(listener, parasite_eater)
             || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
                 if id == expired_id {
                     ControlFlow::Break(())
@@ -1763,6 +1765,7 @@ impl Simulation {
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,
+                                self.substrate.entities.parasite(listener_id).eater(),
                             );
                             true
                         })

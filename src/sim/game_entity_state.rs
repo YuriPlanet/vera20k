@@ -3,7 +3,6 @@
 use crate::map::entities::EntityCategory;
 use crate::sim::ammo_state::TechnoAmmo;
 use crate::sim::cloak_disguise_state::{CloakRuntime, DisguiseRuntime, StealthAbility};
-use crate::sim::combat::parasite_state::{FootParasite, ParasiteState};
 use crate::sim::combat::state::BaseDefenseResponseState;
 use crate::sim::combat::Health;
 use crate::sim::components::{NavigationState, Position};
@@ -457,11 +456,6 @@ pub struct Attachments {
     /// Per-controller mind control, serialized in the same block.
     #[serde(skip)]
     capture_manager: Option<Box<crate::sim::capture_manager_state::CaptureManagerState>>,
-    /// The parasite fields: the class a dog, drone or squid owns, the eater
-    /// attached to a victim, the launch lock, the reselect memo and the
-    /// paralysis clock ([`parasite`](crate::sim::combat::parasite)).
-    #[serde(default)]
-    parasite: FootParasite,
     /// The Iron Curtain or Force Shield state: the curtain's timer and its
     /// tint stage. `None` until the first curtain; `Some` after it,
     /// nullifying all damage (except healing) while the timer runs
@@ -2462,12 +2456,16 @@ impl GameEntity {
     /// 62A484..62A490). A field one of those callbacks compares must be
     /// named here and registered by [`EntityStore`](crate::sim::entity_store::EntityStore).
     pub fn held_anims(&self) -> impl Iterator<Item = u64> + '_ {
+        self.held_anims_except_parasite()
+    }
+
+    /// The Anims held in the fields [`Self::held_anims`] names except
+    /// the parasite grapple Anim, which lives in the parasite column
+    /// and is registered by the store from that column.
+    pub fn held_anims_except_parasite(&self) -> impl Iterator<Item = u64> + '_ {
         [
             self.parachute_animation(),
             self.emp_sparkle(),
-            self.parasite()
-                .class()
-                .and_then(|class| class.grapple_anim()),
         ]
         .into_iter()
         .flatten()

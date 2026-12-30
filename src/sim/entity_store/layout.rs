@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.parasite.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,17 +47,29 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
         let mut changed_owner = false;
+        let old_grapple_anim = if edit.reuses_row() && i < self.parasite.len() {
+            self.parasite[i]
+                .class()
+                .and_then(|class| class.grapple_anim())
+        } else {
+            None
+        };
         if edit.reuses_row()
             && let Some(old) = &self.entities[i]
         {
             changed_owner = old.owner() != entity.owner();
-            self.indexes.remove(id, old);
+            self.indexes.remove(id, old, old_grapple_anim);
         }
-        self.indexes.add(id, &entity);
+        self.indexes.add(
+            id,
+            &entity,
+            parasite.class().and_then(|class| class.grapple_anim()),
+        );
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
@@ -68,6 +81,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.parasite, parasite);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -77,7 +91,12 @@ impl EntityStore {
     /// Insert or replace a constructed actor. The pointer-expiry index reads
     /// all its names, including any written before it entered this store.
     pub fn insert_with_hot(&mut self, entity: GameEntity, hot: HotRow) -> u64 {
-        self.insert_with_hot_and_voxel_recoil(entity, hot, None)
+        self.insert_with_hot_and_voxel_recoil(
+            entity,
+            hot,
+            None,
+            crate::sim::combat::parasite_state::FootParasite::UNLINKED,
+        )
     }
 
     /// Insert or replace a constructed actor together with its staged
@@ -89,6 +108,7 @@ impl EntityStore {
         mut entity: GameEntity,
         hot: HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
     ) -> u64 {
         let id = entity.stable_id();
         let _ = entity.note_names();
@@ -108,6 +128,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            parasite,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -126,7 +147,10 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
-        cols.indexes.remove(stable_id, &removed);
+        let grapple_anim = cols.parasite[slot]
+            .class()
+            .and_then(|class| class.grapple_anim());
+        cols.indexes.remove(stable_id, &removed, grapple_anim);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
         // A Sparse is not Copy: drop the taken row before any compaction
@@ -150,6 +174,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset parasite before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored parasite state.
+        cols.parasite[slot] = crate::sim::combat::parasite_state::FootParasite::UNLINKED;
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -182,6 +209,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.parasite[dest] = std::mem::take(&mut cols.parasite[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -197,6 +225,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.parasite.truncate(kept);
     }
 }
 
@@ -223,6 +252,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.parasite_at(slot),
                 ),
             )?;
         }
@@ -246,6 +276,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                parasite,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -258,6 +289,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                parasite,
             );
         }
         Ok(store)

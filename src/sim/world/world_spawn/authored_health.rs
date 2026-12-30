@@ -82,6 +82,7 @@ impl Simulation {
         entity: GameEntity,
         hot: crate::sim::entity_store::HotRow,
         voxel_recoil: Option<Box<VoxelRecoil>>,
+        parasite: crate::sim::combat::parasite_state::FootParasite,
         authored: i32,
         check_infantry_cell: bool,
         terrain: Option<&ResolvedTerrainGrid>,
@@ -102,6 +103,7 @@ impl Simulation {
             entity,
             hot,
             voxel_recoil,
+            parasite,
             rules,
             &mut super::FrameEffects::default(),
         );

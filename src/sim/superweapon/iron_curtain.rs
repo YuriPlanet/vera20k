@@ -681,11 +681,7 @@ fn foot_iron_curtain(
         );
         return;
     }
-    if let Some(eater) = substrate
-        .entities
-        .get(id)
-        .and_then(|entity| entity.parasite().eater())
-    {
+    if let Some(eater) = substrate.entities.parasite(id).eater() {
         #[cfg(any(test, feature = "test-support"))]
         observe(Observed::ExitUnit(eater));
         crate::sim::combat::parasite::parasite_force_release(
@@ -700,8 +696,8 @@ fn foot_iron_curtain(
     // ExitUnit (`0x0062A4A0`, from `0x004DEB6E`) applies after the paralysis
     // restart and the curtain (`0x004DEB73..0x004DEB9D`).
     let frame = binary_frame;
-    if let Some(entity) = substrate.entities.get_mut(id) {
-        entity.parasite_mut().end_paralysis(frame);
+    if let Some((entity, parasite)) = substrate.entities.with_entity_and_parasite(id) {
+        parasite.end_paralysis(frame);
         let object = interner.object_type(entity.type_ref(), rules);
         techno_iron_curtain(
             entity,

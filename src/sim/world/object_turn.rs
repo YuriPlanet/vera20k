@@ -798,12 +798,7 @@ impl Simulation {
             );
             // 0x007195BF..0x007195CF: a parasite is ejected (ExitUnit, no
             // suppression).
-            if let Some(eater) = sim
-                .substrate
-                .entities
-                .get(stable_id)
-                .and_then(|entity| entity.parasite().eater())
-            {
+            if let Some(eater) = sim.substrate.entities.parasite(stable_id).eater() {
                 sim.parasite_release(eater, ParasiteRelease::Exit, rules, &mut ctx.effects);
             }
             // `0x007195DB` Mark(UP) and `0x007196BF` Mark(DOWN) bracket the

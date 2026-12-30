@@ -419,12 +419,7 @@ impl Simulation {
             //RemoveFirstPassenger (including RemoveGunner), child before parent.
             self.grind_cargo(id, building_id, true, rules, registry, context.effects());
             //73A13E..73A18D credits the eater before suppression50 + ExitUnit.
-            if let Some(eater) = self
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|v| v.parasite().eater())
-            {
+            if let Some(eater) = self.substrate.entities.parasite(id).eater() {
                 let _ = credit_grinder_refund(
                     &self.substrate.entities,
                     &self.interner,

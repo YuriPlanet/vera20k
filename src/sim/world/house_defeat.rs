@@ -724,7 +724,8 @@ fn house_holds_nothing(
                     .is_some_and(|(entity, status)| {
                         entity.category() == category
                             && entity.owner() == owner
-                            && (!status.in_limbo() || entity.parasite().class().is_some())
+                            && (!status.in_limbo()
+                                || entities.parasite(id).class().is_some())
                     })
             })
         },
