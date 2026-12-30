@@ -25,3 +25,36 @@ Um Befehle zu verwenden, aktivieren Sie vor dem Spiel unter **Gefecht → Spielo
 Um eine Gruppe zu platzieren, geben Sie den Befehl ein und drücken Sie **Enter**. Sie können die Kamera bewegen, um Ihren Platz zu finden, und dann **klicken Sie mit der linken Maustaste auf das Schlachtfeld**, um die Gruppe zu erzeugen. Klicken Sie auf Wasser für Schiffe. **Klicken Sie mit der rechten Maustaste** oder drücken Sie **Esc**, um vor dem Platzieren abzubrechen. Durch erneutes Öffnen des Chats wird auch die ausstehende Gruppe gelöscht. Das Spiel beginnt bei der angeklickten Zelle, füllt passende Zellen um diese herum und meldet, wie viele Einheiten hineinpassen. Die Einheiten gehören zu Ihrem Haus, egal welche Seite Sie spielen. `/money`, `/spysat` und `/help` werden wirksam, sobald Sie **Enter** drücken.
 
 Cheat-Codes sind standardmäßig deaktiviert. Das Kontrollkästchen wird unter `[VERA] SkirmishCheats=` in `VERA.INI` gespeichert und gilt nur für Offline-Gefechte. Wiedergabeen spielen die von Ihnen verwendeten Cheats ab.
+
+## TikFinity im Scharmützel
+
+Aktivieren Sie **Zuschauergeschenke** unter **Gefecht → Spieloptionen**.
+Im Offline-Scharmützel auf dem PC öffnet die Antenne in der unteren Leiste
+die Vorlagen. Die Cheatcodes können ausgeschaltet bleiben. Der Schraubenschlüssel
+öffnet das separate Cheatmenü, wenn die Codes aktiviert sind.
+**Aktivität** zeigt die letzten zehn Einsätze und Fehlversuche.
+Sie können die Vorlagen auch ohne Livestream testen.
+**Testen** und Einsätze durch Geschenke platzieren echte Einheiten und
+beenden die Replay-Aufnahme für das laufende Spiel.
+
+1. Wählen Sie **Rose** für fünf GIs an Ihrer Basis oder **+ Neu** für ein
+   anderes Geschenk. Geben Sie den Namen oder die Nummer mit vorangestelltem
+   `#` ein. Wenn beide passen, hat die Nummer Vorrang.
+2. Suchen Sie eine Einheit nach Name oder ID. Prüfen Sie den Treffer über
+   dem Feld. Wählen Sie die Anzahl (1 bis 50), den Spieler und als Ziel
+   seine Basis oder einen Wegpunkt auf der Karte.
+3. Mit **Testen** probieren Sie die Eingaben aus. **Vorlage speichern**
+   aktiviert die Regel. Prüfen Sie auf jeder Karte Spielerfarben und Ziele.
+4. Starten Sie [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi)
+   auf demselben Computer und verbinden Sie es mit Ihrem Stream. Klicken Sie
+   im Spiel auf **Verbinden**. Sie können die Konsole jetzt schließen.
+   **Übernehmen** trägt das zuletzt empfangene Geschenk ins Feld ein.
+5. **Pause** leert die Warteschlange und ignoriert Geschenke bis **Weiter**.
+   **Trennen** und das Ende der Partie trennen
+   die Verbindung. Verbinden Sie sich für jede Partie neu.
+
+Bei einer Serie zählt die abschließende Gesamtzahl. Das Spiel platziert
+höchstens zwei Gruppen pro Sekunde mit jeweils bis zu 50 Einheiten. Zu
+alte oder überzählige Gruppen entfallen. Vorlagen liegen neben `VERA.INI`
+in `StreamerGifts.json`. Teilen Sie eine ausgewählte Vorlage mit **Kopieren**
+als Text. Andere können sie mit **Einfügen** vor dem Speichern prüfen.

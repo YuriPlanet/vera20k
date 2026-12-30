@@ -2,9 +2,9 @@
 //! and the active match sub-owners (`SimHost`, `MatchInputState`,
 //! `MatchDiagnosticsState`).
 //!
-//! Strictly offline-only: active only in `SessionMode::Skirmish` or
-//! `SessionMode::Campaign` when `[VERA] SkirmishCheats=` ("Allow cheat codes")
-//! is enabled, never during network sessions (LAN/WOL), live network
+//! Offline only. The Cheat Panel requires cheat codes in Skirmish or Campaign.
+//! Viewer Gifts requires its own opt-in for Skirmish. Both are disabled
+//! during network sessions (LAN/WOL), live network
 //! transports, replays, or observer watching. Lives at `Layer::Input` and takes
 //! explicit sub-owners so it never reaches up to `AppState` or `MatchState`.
 //!
@@ -82,8 +82,11 @@ pub fn admitted(
     facts: AdmissionFacts,
     settings: &RetailOptionsProfile,
 ) -> bool {
-    settings.skirmish_cheats()
-        && *screen == GameScreen::InGame
+    settings.skirmish_cheats() && offline_play(screen, facts)
+}
+
+fn offline_play(screen: &GameScreen, facts: AdmissionFacts) -> bool {
+    *screen == GameScreen::InGame
         && matches!(
             facts.session_mode,
             SessionMode::Skirmish | SessionMode::Campaign
@@ -155,13 +158,26 @@ fn sync_sim_and_drain(
         panel.set_status(tr("VERA:CheatRpcStopped"));
         sync_rpc_endpoint_snapshot(panel, cheat_rpc);
     }
+    let stream_allowed = settings.viewer_gifts()
+        && facts.session_mode == SessionMode::Skirmish
+        && offline_play(screen, facts)
+        && !spectator_map_view;
+    if !stream_allowed {
+        panel.allow_streamer(false);
+    }
     if !panel_admitted && cheat_rpc.is_running() {
         cheat_rpc.stop();
     }
     if sim_runtime.is_lent() || sim_runtime.has_pending_job_result() {
         return false;
     }
-    let desired_context = session_context(screen, facts, panel_admitted, extra_debug_active);
+    let desired_context = session_context(
+        screen,
+        facts,
+        panel_admitted || stream_allowed,
+        extra_debug_active,
+    );
+    let revoke_cheats = panel.cheats_enabled() && !panel_admitted;
 
     // Record whether the armed superweapon cursor belonged to a trainer grant
     // (including a paired PostClick stage like Chrono Warp) before context
@@ -180,11 +196,11 @@ fn sync_sim_and_drain(
     // `SimHost::world_generation()` or invalidate `PresentationFrameCache`.
     let needs_context_write = sim_runtime.runtime().is_some_and(|rt| {
         let current = rt.simulation.debug_session_context();
-        current != desired_context && current != DebugSessionContext::Replay
+        (current != desired_context || revoke_cheats) && current != DebugSessionContext::Replay
     });
     if needs_context_write && let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
         if runtime.simulation.debug_session_context() == DebugSessionContext::Offline
-            && desired_context != DebugSessionContext::Offline
+            && (desired_context != DebugSessionContext::Offline || revoke_cheats)
         {
             // Immediately revoke building-less trainer superweapons while
             // `&runtime.resources.rules` is in scope so disabling cheats in
@@ -193,15 +209,23 @@ fn sync_sim_and_drain(
                 .simulation
                 .trainer_clear_granted_superweapons(&runtime.resources.rules);
         }
+        if revoke_cheats && desired_context == DebugSessionContext::Offline {
+            runtime
+                .simulation
+                .set_debug_session_context(DebugSessionContext::Disabled);
+        }
         runtime.simulation.set_debug_session_context(desired_context);
     }
 
     let trainer_ready = sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.trainer_available());
-    let show_panel = panel_admitted && trainer_ready;
+    let show_cheats = panel_admitted && trainer_ready;
+    let show_panel = (panel_admitted || stream_allowed) && trainer_ready;
     panel.set_admitted(show_panel);
-    if !show_panel {
+    panel.allow_streamer(stream_allowed && trainer_ready);
+    panel.enable_cheats(show_cheats);
+    if !show_cheats {
         if input.skirmish_spawn_slot_mut().take().is_some() {
             if input.cheat_building_placement() {
                 input.clear_targeting_mode();
@@ -239,7 +263,7 @@ fn sync_sim_and_drain(
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    if show_panel && crate::app::cheat_rpc::SUPPORTED {
+    if show_cheats && crate::app::cheat_rpc::SUPPORTED {
         service_cheat_rpc(
             facts,
             sim_runtime,
@@ -305,7 +329,17 @@ pub fn service(
     extra_debug_active: bool,
     spectator_map_view: bool,
     cheat_rpc: &mut CheatRpcOwner,
+    settings_dir: Option<&std::path::Path>,
+    game_paused: bool,
+    console_strip: Option<[i32; 4]>,
 ) {
+    if panel.admitted() && !sim_runtime.is_lent() && !sim_runtime.has_pending_job_result() {
+        let paused = game_paused
+            || sim_runtime
+                .runtime()
+                .is_none_or(|rt| rt.simulation.session().scenario_paused());
+        panel.poll_streamer(paused);
+    }
     if !sync_sim_and_drain(
         screen,
         facts,
@@ -327,6 +361,31 @@ pub fn service(
     let Some(rt) = sim_runtime.runtime() else {
         return;
     };
+
+    if panel.active_tab() == CheatTab::Streamer {
+        let sim = &rt.simulation;
+        panel.prepare_streamer(
+            settings_dir,
+            &mut platform.clipboard,
+            || {
+                sim.houses()
+                    .in_order()
+                    .filter_map(|house| {
+                        let id = house.name();
+                        let key = sim.interner().resolve(id);
+                        (Some(id) != sim.session().current_house()
+                            && !sim.session().is_observer_house(id)
+                            && !house.multiplay_passive()
+                            && !["Special", "Passive", "Neutral", "Civilian"]
+                                .iter()
+                                .any(|name| key.eq_ignore_ascii_case(name)))
+                        .then(|| key.to_owned())
+                    })
+                    .collect()
+            },
+            |n| sim.session().waypoint_is_valid(n as i32),
+        );
+    }
 
     if let Some(copied) =
         cheat_rpc.copy_token_if_requested(|token| platform.clipboard.copy_text(token))
@@ -366,6 +425,19 @@ pub fn service(
     let scale = zoom_scale
         .max(platform.window.scale_factor() as f32)
         .clamp(1.0, 2.0);
+
+    panel.set_console_strip(
+        console_strip.map(|[x, y, w, h]| {
+            PanelRect::new(
+                origin.0 as f32 + x as f32 * zoom_scale,
+                origin.1 as f32 + y as f32 * zoom_scale,
+                w as f32 * zoom_scale,
+                h as f32 * zoom_scale,
+            )
+        }),
+        viewport,
+        scale,
+    );
 
     let active_spawn_prompt = input
         .skirmish_spawn()
@@ -901,11 +973,75 @@ fn apply_flags(ctx: &mut CheatApplyContext<'_>, mutate: impl FnOnce(&mut CheatFl
     ctx.panel.set_status(summarize_flags(applied));
 }
 
+fn stream_spawn(
+    ctx: &mut CheatApplyContext<'_>,
+    spawn: &crate::app::cheat_panel::streamer::Spawn,
+) -> Result<CheatEffect, &'static str> {
+    if ctx.session_mode != SessionMode::Skirmish || ctx.spectator_map_view {
+        return Err("VERA:CheatUnavailable");
+    }
+    let rt = ctx
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?;
+    let session = rt.simulation.session();
+    let at = match spawn.waypoint {
+        None => None,
+        Some(n) => {
+            let n = i32::try_from(n).map_err(|_| "VERA:StreamNoWaypoint")?;
+            if !session.waypoint_is_valid(n) {
+                return Err("VERA:StreamNoWaypoint");
+            }
+            let (x, y) = session.waypoint_cell(n).ok_or("VERA:StreamNoWaypoint")?;
+            Some((
+                u16::try_from(x).map_err(|_| "VERA:StreamNoWaypoint")?,
+                u16::try_from(y).map_err(|_| "VERA:StreamNoWaypoint")?,
+            ))
+        }
+    };
+    let recipient = spawn.target_house.as_deref();
+    crate::sim::skirmish_cheats::skirmish_spawn_type(
+        &rt.resources.rules,
+        &spawn.unit,
+        spawn.count,
+    )?;
+    rt.simulation.can_trainer_spawn_units(
+        &spawn.unit,
+        spawn.count,
+        at,
+        recipient,
+        &rt.resources.rules,
+    )?;
+    // Like the trainer's At Base action, a successful request can target
+    // another house. It ends replay recording without changing live orders.
+    close_unmodified_recording(ctx);
+    let rt = ctx
+        .sim_runtime
+        .write_sim(SimWrite::Debug)
+        .ok_or("VERA:CheatUnavailable")?;
+    rt.simulation
+        .trainer_spawn_units(&spawn.unit, spawn.count, at, recipient, &rt.resources.rules)
+}
+
 fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
     if !ctx.panel.admitted() {
         return;
     }
+    if matches!(&action, CheatPanelAction::StreamSpawn(_)) {
+        if !ctx.panel.gifts_enabled() {
+            return;
+        }
+    } else if !ctx.panel.cheats_enabled() {
+        return;
+    }
     match action {
+        CheatPanelAction::StreamSpawn(spawn) => {
+            let result = match stream_spawn(ctx, &spawn) {
+                Ok(CheatEffect::Spawned { placed, .. }) => Ok(placed),
+                other => Err(format_spawn_result(other)),
+            };
+            ctx.panel.report_gift(&spawn, result);
+        }
         CheatPanelAction::ToggleFlag {
             toggle,
             money_target,
@@ -1897,6 +2033,188 @@ mod tests {
         let mut host = SimHost::without_drivers_for_test();
         host.install(Some(SimRuntime::from_simulation(sim)));
         (host, owner)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn viewer_gifts_validate_destinations_before_closing_replay_and_never_unlock_cheats() {
+        use crate::app::cheat_panel::streamer::Spawn;
+        use crate::map::{playfield::PlayfieldBounds, waypoints::Waypoint};
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+        use crate::sim::{
+            house_state::HouseState,
+            runtime::{SimResources, SimRuntime},
+            world::Simulation,
+        };
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Allies");
+        let ai = sim.intern("Computer1");
+        sim.register_house(HouseState::new(owner, 0, None, true, 500, 10));
+        sim.register_house(HouseState::new(ai, 1, None, false, 500, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        sim.install_resolved_terrain_for_new_map(
+            crate::map::resolved_terrain::test_retail_clear_grid(128, 128),
+        );
+        sim.set_playfield_bounds_for_test(Some(PlayfieldBounds::from_normalized_local_size(
+            64, 2, 2, 60, 60,
+        )));
+        sim.install_waypoints(
+            &[(
+                1,
+                Waypoint {
+                    index: 1,
+                    rx: 64,
+                    ry: 64,
+                },
+            )]
+            .into(),
+        );
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nSpeed=5\nSpeedType=Track\n\
+             MovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+             [Clear]\nTrack=100%\n",
+        ))
+        .unwrap();
+        let mut host = SimHost::without_drivers_for_test();
+        host.install(Some(SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(SimResources {
+                rules,
+                ..SimResources::empty()
+            }),
+        }));
+        let mut profile = RetailOptionsProfile::default();
+        profile.apply_ini(&IniFile::from_str(
+            "[VERA]\nViewerGifts=yes\nCheatRpc=yes\n",
+        ));
+        let mut diag = MatchDiagnosticsState::default();
+        let mut panel = CheatPanelState::new();
+        let mut rpc = CheatRpcOwner::default();
+        let service = |facts,
+                       host: &mut SimHost,
+                       panel: &mut CheatPanelState,
+                       diag: &mut MatchDiagnosticsState,
+                       rpc: &mut CheatRpcOwner| {
+            sync_sim_and_drain(
+                &GameScreen::InGame,
+                facts,
+                host,
+                diag,
+                &mut MatchInputState::new(Default::default()),
+                &mut SidebarGadgetState::default(),
+                &mut false,
+                false,
+                panel,
+                &Strings::new(None),
+                &profile,
+                false,
+                false,
+                rpc,
+            )
+        };
+        let base = base_facts();
+        assert!(service(base, &mut host, &mut panel, &mut diag, &mut rpc));
+        assert!(panel.gifts_enabled());
+        assert!(!panel.cheats_enabled() && !panel.toggle_open());
+        assert!(
+            diag.get_or_begin_replay(host.home_runtime().unwrap())
+                .is_some()
+        );
+        let valid = Spawn {
+            gift: "Rose".into(),
+            test: false,
+            player: 1,
+            unit: "MTNK".into(),
+            count: 5,
+            target_house: Some("Computer1".into()),
+            waypoint: Some(1),
+        };
+        let before = host.world_generation();
+        panel.queue_action(CheatPanelAction::ToggleRpc);
+        panel.queue_action(CheatPanelAction::SetCredits(123456));
+        panel.queue_action(CheatPanelAction::StreamSpawn(Spawn {
+            waypoint: Some(2),
+            ..valid.clone()
+        }));
+        panel.queue_action(CheatPanelAction::StreamSpawn(Spawn {
+            target_house: Some("Missing".into()),
+            ..valid.clone()
+        }));
+        assert!(service(base, &mut host, &mut panel, &mut diag, &mut rpc));
+        assert_eq!(host.world_generation(), before);
+        assert!(!rpc.is_running());
+        assert!(diag.replay_log().is_some());
+        assert!(!host.home_runtime().unwrap().simulation.trainer_modified());
+        panel.queue_action(CheatPanelAction::StreamSpawn(valid.clone()));
+        assert!(service(base, &mut host, &mut panel, &mut diag, &mut rpc));
+        let sim = &host.home_runtime().unwrap().simulation;
+        assert!(sim.trainer_modified());
+        assert_eq!(
+            sim.entities()
+                .iter_with_core()
+                .filter(|(_, e, _)| e.owner() == ai)
+                .count(),
+            5
+        );
+        assert_eq!(
+            sim.entities()
+                .iter_with_core()
+                .filter(|(_, e, _)| e.owner() == owner)
+                .count(),
+            0
+        );
+        assert!(diag.replay_log().is_none());
+        assert!(
+            diag.get_or_begin_replay(host.home_runtime().unwrap())
+                .is_none()
+        );
+        for blocked in [
+            AdmissionFacts {
+                session_mode: SessionMode::Campaign,
+                ..base
+            },
+            AdmissionFacts {
+                session_mode: SessionMode::Wol,
+                ..base
+            },
+            AdmissionFacts {
+                session_mode: SessionMode::Lan,
+                ..base
+            },
+            AdmissionFacts {
+                watching_active: true,
+                ..base
+            },
+            AdmissionFacts {
+                live_network_active: true,
+                ..base
+            },
+            AdmissionFacts {
+                scenario_exiting: true,
+                ..base
+            },
+            AdmissionFacts {
+                replay_playback: true,
+                ..base
+            },
+        ] {
+            assert!(service(base, &mut host, &mut panel, &mut diag, &mut rpc));
+            panel.queue_action(CheatPanelAction::StreamSpawn(valid.clone()));
+            assert!(!service(
+                blocked, &mut host, &mut panel, &mut diag, &mut rpc
+            ));
+            assert!(!panel.gifts_enabled() && !panel.has_pending_actions());
+            assert_eq!(
+                host.home_runtime()
+                    .unwrap()
+                    .simulation
+                    .entities()
+                    .iter_with_core()
+                    .count(),
+                5
+            );
+        }
     }
 
     #[test]

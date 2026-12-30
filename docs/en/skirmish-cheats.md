@@ -74,6 +74,47 @@ Cheat codes default off. The checkbox saves to `[VERA] SkirmishCheats=` in
 `VERA.INI` and applies only to offline skirmishes. Replays play back the cheats
 you used.
 
+## TikFinity gift presets
+
+In **Skirmish → Game Options**, turn on **Viewer Gifts**. Start an offline
+desktop skirmish and click the antenna on the bottom command bar. You can
+leave **Allow cheat codes** off. That option adds a separate wrench button
+for the Cheat Panel (Ctrl+Alt+C). If the bar is closed or full, the icons
+move just above the bottom corner of the map.
+
+You can try the presets before starting a stream.
+**Test spawn** and live spawns place real units and end replay recording for
+the match.
+
+1. Choose **Rose** to try five GIs at your base, or **+ New** to add a gift.
+   Enter its name or a numeric gift ID prefixed with `#`. The ID takes priority
+   if a gift matches two presets.
+2. Search for a unit by name or ID, check the match above the field, and
+   choose a count from 1 to 50. Use the arrows to select the receiving
+   player and their base or a waypoint on this map.
+3. Choose **Test spawn** to try the current fields. **Save preset** makes
+   those settings active. Check the player colours and waypoints when you
+   change maps. An unavailable destination won't redirect units to you.
+4. Start [TikFinity Desktop](https://tikfinity.zerody.one/tiktok/dapi) on the
+   same computer, connect it to your stream and choose **Connect** in the
+   game. VERA20k listens to its local gift feed on port 21213. You can close
+   the panel and keep playing. **Use last** fills in the latest gift.
+5. **Pause** discards queued gifts and ignores new arrivals until **Resume**.
+   The button beside the antenna also pauses or resumes incoming gifts.
+   **Disconnect** or leaving the match stops the connection.
+   Reconnect explicitly for the next match.
+
+**Connected** confirms the link to TikFinity Desktop. Check your LIVE
+connection in TikFinity itself. Each spawn shows a brief result while the
+panel is closed. Open **Activity** to see the ten latest attempts, including
+tests and failed placements.
+
+The game acts on the final count of a gift streak. A group has a maximum of
+50 units and the game places up to two groups per second. Excess or stale
+groups are skipped. Saved rules are in `StreamerGifts.json` beside
+`VERA.INI`. To share one, select its row and click **Copy**. Another player
+can **Paste** the text into their editor and check it before saving.
+
 ## Local JSON-RPC endpoint
 
 On the desktop, open **General → JSON-RPC** in the Cheat Panel and choose

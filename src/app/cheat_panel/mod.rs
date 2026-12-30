@@ -6,6 +6,8 @@
 //! references and returns typed [`CheatPanelAction`] values for
 //! `app::cheat_panel_runtime` to validate and apply against the simulation.
 
+mod dock;
+pub mod streamer;
 pub mod view;
 
 use winit::event::MouseButton;
@@ -110,6 +112,7 @@ pub enum CheatTab {
     Superweapons,
     Spawn,
     Ai,
+    Streamer,
 }
 
 impl CheatTab {
@@ -128,6 +131,7 @@ impl CheatTab {
             Self::Superweapons => "VERA:Superweapons",
             Self::Spawn => "VERA:CheatSpawner",
             Self::Ai => "VERA:CheatAi",
+            Self::Streamer => "VERA:StreamTab",
         })
     }
 }
@@ -183,6 +187,7 @@ pub enum TextFieldId {
     SuperSearch,
     SpawnSearch,
     SpawnCount,
+    Stream(streamer::Field),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +267,7 @@ impl CheatToggle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelButton {
+    Stream(streamer::Button),
     MoneyAdd,
     MoneySet,
     MoneyQuick50k,
@@ -306,6 +312,9 @@ pub enum PanelButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     CollapsedChip,
+    Tools,
+    ViewerGifts,
+    QuickPause(bool),
     TitleBar,
     CloseButton,
     Tab(CheatTab),
@@ -408,6 +417,7 @@ impl Default for CheatPanelSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatPanelAction {
+    StreamSpawn(streamer::Spawn),
     ToggleFlag {
         toggle: CheatToggle,
         money_target: i32,
@@ -463,6 +473,7 @@ pub struct PanelLayout {
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
     pub tabs: [(CheatTab, PanelRect); 5],
+    dock: Option<dock::Dock>,
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -551,6 +562,10 @@ pub struct CheatPanelState {
 }
 
 pub(super) struct CheatPanelData {
+    streamer: streamer::Streamer,
+    cheats: bool,
+    last_cheat_tab: CheatTab,
+    dock: Option<dock::Dock>,
     pub(super) admitted: bool,
     pub(super) open: bool,
     pub(super) tab: CheatTab,
@@ -794,6 +809,10 @@ impl CheatPanelState {
 impl CheatPanelData {
     fn new() -> Self {
         Self {
+            streamer: streamer::Streamer::default(),
+            cheats: true,
+            last_cheat_tab: CheatTab::General,
+            dock: None,
             admitted: false,
             open: false,
             tab: CheatTab::General,
@@ -885,6 +904,10 @@ impl CheatPanelData {
     }
 
     fn reset_for_new_match(&mut self) {
+        self.streamer = streamer::Streamer::default();
+        self.cheats = true;
+        self.last_cheat_tab = CheatTab::General;
+        self.dock = None;
         self.admitted = false;
         self.open = false;
         self.tab = CheatTab::General;
@@ -929,6 +952,11 @@ impl CheatPanelData {
         self.admitted = admitted;
         let cleared = !admitted;
         if cleared {
+            self.streamer = streamer::Streamer::default();
+            self.dock = None;
+            if self.tab == CheatTab::Streamer {
+                self.tab = CheatTab::General;
+            }
             self.open = false;
             self.dragging = None;
             self.chip_drag_pending = None;
@@ -967,8 +995,16 @@ impl CheatPanelData {
     }
 
     fn toggle_open(&mut self) -> bool {
-        if !self.admitted {
+        if !self.admitted || !self.cheats {
             return false;
+        }
+        if self.tab == CheatTab::Streamer {
+            self.cancel_gesture();
+            self.tab = self.last_cheat_tab;
+            self.status_message.clear();
+            self.set_open(true);
+            self.touch();
+            return true;
         }
         let next = !self.open;
         self.set_open(next);
@@ -1487,18 +1523,9 @@ impl CheatPanelData {
         // Tabs row.
         let tabs_y = title_bar.bottom() + 4.0 * s;
         let tab_h = 26.0 * s;
-        let tab_gap = 5.0 * s;
-        let tab_w = (inner_w - 4.0 * tab_gap) / 5.0;
         let tabs = std::array::from_fn(|i| {
-            (
-                CheatTab::ALL[i],
-                PanelRect::new(
-                    inner_x + i as f32 * (tab_w + tab_gap),
-                    tabs_y,
-                    tab_w,
-                    tab_h,
-                ),
-            )
+            let x = inner_x + i as f32 * 85.0 * s;
+            (CheatTab::ALL[i], PanelRect::new(x, tabs_y, 80.0 * s, tab_h))
         });
 
         let body_y = tabs_y + tab_h + 8.0 * s; // panel.y + 72 * s
@@ -1828,6 +1855,7 @@ impl CheatPanelData {
             credits_meter,
             close_btn,
             tabs,
+            dock: self.dock,
             money_group,
             money_group_header,
             money_field,
@@ -1909,10 +1937,9 @@ impl CheatPanelData {
             return false;
         }
         let layout = self.layout();
-        if self.open {
-            layout.panel.contains(px, py)
-        } else {
-            layout.collapsed_chip.contains(px, py)
+        (self.open && layout.panel.contains(px, py)) || match layout.dock {
+            Some(dock) => dock.hit(self, px, py).is_some(),
+            None => !self.open && self.cheats && layout.collapsed_chip.contains(px, py),
         }
     }
 
@@ -1922,6 +1949,8 @@ impl CheatPanelData {
         }
         let layout = self.layout();
         match self.focused_field? {
+            TextFieldId::Stream(field) => (self.tab == CheatTab::Streamer)
+                .then(|| streamer::Layout::new(&layout).field(field)),
             TextFieldId::MoneyAmount => {
                 (self.tab == CheatTab::General).then_some(layout.money_field)
             }
@@ -1946,6 +1975,11 @@ impl CheatPanelData {
         }
         let field = self.focused_field?;
         let text = match field {
+            TextFieldId::Stream(field) => match field {
+                streamer::Field::Gift => self.streamer.edit.gift.as_str(),
+                streamer::Field::Unit => self.streamer.edit.unit.as_str(),
+                streamer::Field::Count => self.streamer.edit.count.as_str(),
+            },
             TextFieldId::MoneyAmount => self.money_input.as_str(),
             TextFieldId::DamageScale => self.damage_input.as_str(),
             TextFieldId::SuperSearch => self.super_search.as_str(),
@@ -1955,6 +1989,7 @@ impl CheatPanelData {
         let numeric = matches!(
             field,
             TextFieldId::MoneyAmount | TextFieldId::DamageScale | TextFieldId::SpawnCount
+                | TextFieldId::Stream(streamer::Field::Count)
         );
         Some((text, text.chars().count(), numeric))
     }
@@ -1978,7 +2013,15 @@ impl CheatPanelData {
             return None;
         }
         let layout = self.layout();
+        if (!self.open || !layout.panel.contains(px, py))
+            && let Some(dock) = layout.dock
+        {
+            return dock.hit(self, px, py);
+        }
         if !self.open {
+            if !self.cheats {
+                return None;
+            }
             return layout
                 .collapsed_chip
                 .contains(px, py)
@@ -1993,18 +2036,23 @@ impl CheatPanelData {
         if layout.title_bar.contains(px, py) {
             return Some(HitTarget::TitleBar);
         }
-        for &(tab, rect) in &layout.tabs {
-            if rect.contains(px, py) {
-                return Some(HitTarget::Tab(tab));
-            }
-        }
         if self.snapshot.active_spawn_prompt.is_some() && layout.cancel_spawn_btn.contains(px, py) {
             return Some(HitTarget::Button(PanelButton::CancelSpawn));
         }
-        if layout.reset_btn.contains(px, py) {
-            return Some(HitTarget::Button(PanelButton::ResetAll));
+        if self.tab != CheatTab::Streamer {
+            for &(tab, rect) in &layout.tabs {
+                if rect.contains(px, py) {
+                    return Some(HitTarget::Tab(tab));
+                }
+            }
+            if layout.reset_btn.contains(px, py) {
+                return Some(HitTarget::Button(PanelButton::ResetAll));
+            }
         }
         match self.tab {
+            CheatTab::Streamer => {
+                return streamer::Layout::new(&layout).hit(&self.streamer, px, py);
+            }
             CheatTab::General => {
                 if layout.money_field.contains(px, py) {
                     return Some(HitTarget::TextField(TextFieldId::MoneyAmount));
@@ -2367,7 +2415,13 @@ impl CheatPanelData {
         if !self.contains_point(px, py) {
             return false;
         }
-        if self.tab == CheatTab::Spawn && !self.filtered_indices.is_empty() {
+        if self.tab == CheatTab::Streamer {
+            if self.streamer.activity_open {
+                return true;
+            }
+            self.streamer.scroll(if lines > 0.0 { -1 } else { 1 });
+            self.touch();
+        } else if self.tab == CheatTab::Spawn && !self.filtered_indices.is_empty() {
             let max_scroll = self
                 .filtered_indices
                 .len()
@@ -2493,6 +2547,8 @@ impl CheatPanelData {
         };
         let mut changed = false;
         let max_len = match field {
+            TextFieldId::Stream(streamer::Field::Count) => 2,
+            TextFieldId::Stream(_) => 64,
             TextFieldId::MoneyAmount => 9,
             TextFieldId::DamageScale => 3,
             TextFieldId::SpawnCount => 4,
@@ -2501,6 +2557,7 @@ impl CheatPanelData {
         let numeric = matches!(
             field,
             TextFieldId::MoneyAmount | TextFieldId::DamageScale | TextFieldId::SpawnCount
+                | TextFieldId::Stream(streamer::Field::Count)
         );
         for ch in text.chars() {
             if ch.is_control() {
@@ -2528,6 +2585,7 @@ impl CheatPanelData {
 
     fn field_mut(&mut self, field: TextFieldId) -> &mut String {
         match field {
+            TextFieldId::Stream(field) => self.streamer.edit.field(field),
             TextFieldId::MoneyAmount => &mut self.money_input,
             TextFieldId::DamageScale => &mut self.damage_input,
             TextFieldId::SuperSearch => &mut self.super_search,
@@ -2551,6 +2609,10 @@ impl CheatPanelData {
 
     fn submit_field(&mut self, field: TextFieldId) -> Option<CheatPanelAction> {
         match field {
+            TextFieldId::Stream(_) => {
+                self.focused_field = None;
+                None
+            }
             TextFieldId::MoneyAmount => {
                 if self.snapshot.flags.infinite_money {
                     let amount = self.parsed_money_set();
@@ -2581,8 +2643,26 @@ impl CheatPanelData {
 
     fn activate(&mut self, target: HitTarget) -> Option<CheatPanelAction> {
         match target {
-            HitTarget::CollapsedChip => {
-                self.open = true;
+            HitTarget::CollapsedChip | HitTarget::Tools => {
+                self.toggle_open();
+                None
+            }
+            HitTarget::ViewerGifts => {
+                if self.streamer.available {
+                    let close = self.open && self.tab == CheatTab::Streamer;
+                    if self.tab != CheatTab::Streamer {
+                        self.last_cheat_tab = self.tab;
+                        self.status_message.clear();
+                    }
+                    self.cancel_gesture();
+                    self.streamer.confirm_delete = false;
+                    self.tab = CheatTab::Streamer;
+                    self.set_open(!close);
+                }
+                None
+            }
+            HitTarget::QuickPause(paused) => {
+                self.streamer.set_paused(!paused);
                 None
             }
             HitTarget::CloseButton => {
@@ -2602,6 +2682,7 @@ impl CheatPanelData {
                 money_target: self.parsed_money_add(),
             }),
             HitTarget::Button(button) => match button {
+                PanelButton::Stream(button) => self.stream_button(button),
                 PanelButton::MoneyAdd => {
                     let amount = self.parsed_money_add();
                     self.money_input = amount.to_string();
@@ -2804,6 +2885,10 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
         },
         // The AI tab has no text field, so Tab keeps the current focus.
         CheatTab::Ai => current,
+        CheatTab::Streamer => TextFieldId::Stream(match current {
+            TextFieldId::Stream(field) => field.next(),
+            _ => streamer::Field::Gift,
+        }),
     }
 }
 

@@ -798,6 +798,14 @@ impl App {
                 &state.settings,
             );
             let facts = state.match_state.cheat_admission_facts();
+            let streamer_paused = state.match_state.paused();
+            let console_strip = crate::app::presentation::sidebar_build::command_bar::console_strip(
+                &state.platform,
+                &state.renderer,
+                state.frontend.chrome.screen(),
+                state.match_state.presentation_view(),
+                &state.settings,
+            );
             let cheat_theme = match crate::app::presentation::sidebar_render::current_sidebar_theme(
                 state.match_state.presentation_view(),
                 state.match_state.sim_runtime.rules(),
@@ -851,6 +859,12 @@ impl App {
                 extra_debug_active,
                 spectator_map_view,
                 cheat_rpc,
+                state
+                    .config
+                    .game_config()
+                    .map(|cfg| cfg.paths.settings_dir()),
+                streamer_paused,
+                console_strip,
             );
         }
         #[cfg(feature = "debug-tools")]

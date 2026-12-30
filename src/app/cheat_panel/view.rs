@@ -6,6 +6,9 @@
 //! below text glyphs) so the window pass can draw it crisply at native window
 //! pixels before the software cursor.
 
+mod dock;
+mod streamer;
+
 use vera20k_gui::{Layer, Origin, Rect, Rgba};
 
 use crate::i18n::{tr, tr_fill};
@@ -470,6 +473,24 @@ fn build_view(
     let pal = palette_for(state.snapshot.theme);
     view.begin(s);
 
+    if let Some(dock) = layout.dock {
+        dock::draw(view, state, dock, font, &pal);
+        if !state.open {
+            if let Some(prompt) = state.snapshot.active_spawn_prompt.as_deref() {
+                let banner = layout.collapsed_banner;
+                view.fill(banner, BANNER_BG);
+                view.outline(banner, BANNER_TRIM, (1.5 * s).max(1.0));
+                view.text_at(
+                    font,
+                    banner.inset(7.0 * s, 2.0 * s),
+                    prompt,
+                    RA2_YELLOW,
+                    false,
+                );
+            }
+            return;
+        }
+    }
     if !state.open {
         let chip = layout.collapsed_chip;
         let active_count = state.active_toggle_count();
@@ -533,6 +554,7 @@ fn build_view(
         return;
     }
 
+    let gifts = state.tab == CheatTab::Streamer;
     let panel = layout.panel;
     // Drop shadow + layered RA2/YR armored console frame.
     view.fill(
@@ -583,14 +605,33 @@ fn build_view(
     view.text_at(
         font,
         title_rect,
-        &state.snapshot.theme.title(),
+        &if gifts {
+            tr("VERA:ViewerGifts")
+        } else {
+            state.snapshot.theme.title()
+        },
         RA2_YELLOW,
         false,
     );
 
     // Sunken RA2 credits readout meter.
     view.sunken_crt(layout.credits_meter, None, &pal);
-    let credits_str = format!("${}", format_credits(state.snapshot.credits));
+    let credits_str = if gifts {
+        let model = &state.streamer;
+        let queued = model.queued_units();
+        if queued > 0 {
+            format!("{}  +{queued}", tr("VERA:StreamUnits"))
+        } else {
+            format!(
+                "{}  {}/{}",
+                tr("VERA:StreamPresets"),
+                model.rows.len(),
+                super::streamer::MAX_PRESETS
+            )
+        }
+    } else {
+        format!("${}", format_credits(state.snapshot.credits))
+    };
     view.text_at(
         font,
         layout.credits_meter.inset(4.0 * s, 1.0 * s),
@@ -611,7 +652,7 @@ fn build_view(
     );
 
     // Tabs row (RA2 beveled metallic tabs).
-    for &(tab, rect) in &layout.tabs {
+    for &(tab, rect) in layout.tabs.iter().filter(|_| !gifts) {
         let active = state.tab == tab;
         let hovered = state.hovered == Some(HitTarget::Tab(tab));
         let pressed = state.pressed == Some(HitTarget::Tab(tab));
@@ -656,6 +697,7 @@ fn build_view(
         CheatTab::Superweapons => draw_superweapons_tab(view, state, layout, font, &pal),
         CheatTab::Spawn => draw_spawn_tab(view, state, layout, font, &pal),
         CheatTab::Ai => draw_ai_tab(view, state, layout, font, &pal),
+        CheatTab::Streamer => streamer::draw(view, state, layout, font, &pal),
     }
 
     // Active map-spawn banner (visible across all tabs while armed).
@@ -690,16 +732,29 @@ fn build_view(
     let status_box = PanelRect::new(
         layout.footer.x + 6.0 * s,
         layout.footer.y + 4.0 * s,
-        (layout.reset_btn.x - layout.footer.x - 14.0 * s).max(20.0),
+        if gifts {
+            layout.footer.w - 12.0 * s
+        } else {
+            (layout.reset_btn.x - layout.footer.x - 14.0 * s).max(20.0)
+        },
         layout.footer.h - 8.0 * s,
     );
     view.sunken_crt(status_box, None, &pal);
     let hint;
-    let status = if state.status_message.is_empty() {
-        hint = tr("VERA:CheatHint");
-        &hint
+    let message = if gifts {
+        &state.streamer.message
     } else {
         &state.status_message
+    };
+    let status = if message.is_empty() {
+        hint = tr(if state.tab == CheatTab::Streamer {
+            "VERA:StreamLimit"
+        } else {
+            "VERA:CheatHint"
+        });
+        &hint
+    } else {
+        message
     };
     view.text_at(
         font,
@@ -708,6 +763,9 @@ fn build_view(
         RA2_GOLD,
         false,
     );
+    if gifts {
+        return;
+    }
     draw_button(
         view,
         font,
