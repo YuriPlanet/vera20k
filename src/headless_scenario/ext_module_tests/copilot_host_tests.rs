@@ -1561,7 +1561,7 @@ fn copilot_real_host_reinforce_produces_units() {
 }
 
 #[test]
-fn copilot_real_host_player_command_takeover_cancels_shared_run() {
+fn copilot_real_host_player_command_takeover_holds_actor_and_preserves_run() {
     let Some(bytes) = copilot_wasm() else {
         eprintln!("skip: no Copilot wasm");
         return;
@@ -1583,7 +1583,6 @@ fn copilot_real_host_player_command_takeover_cancels_shared_run() {
         "Opening has begun with a real deploy order: {:?}",
         session.host.sent_orders
     );
-    let orders_before = session.host.sent_orders.len();
     let unit = first_human_unit(&session.host.scene, viewer_index, "MTNK")
         .expect("a Grizzly");
     let start = unit_cell(&session.host.scene, unit).expect("unit cell");
@@ -1599,39 +1598,270 @@ fn copilot_real_host_player_command_takeover_cancels_shared_run() {
             .is_some(),
         "the player command enters the Host stream"
     );
-    for _ in 0..12 {
+    let mut saw_player_control = false;
+    for _ in 0..20 {
         session.tick();
         session.render_frame(0.016);
+        if session.host.messages.iter().any(|m| m.contains("player control")) {
+            saw_player_control = true;
+            break;
+        }
     }
     assert!(
-        session.host.messages.iter().any(|m| m.contains("player control")),
+        saw_player_control,
         "Copilot observes the real Player Commanded event: {:?}",
         session.host.messages
     );
-    // The shared Opening run must stay cancelled: no queue/place orders after
-    // the player's command, even across what would be the first offer frame.
-    for _ in 0..80 {
-        session.tick();
-        session.render_frame(0.016);
-    }
-    assert_eq!(
-        session.host.sent_orders.len(),
-        orders_before,
-        "no new automation order after player takeover: {:?}",
-        session.host.sent_orders
-    );
+    // Actor-scoped player takeover: the exact Grizzly is held (its own AI
+    // intents cancelled), while the unrelated Opening run keeps queueing and
+    // placing buildings and its ticketless attempts stay observable.
+    let orders_at_takeover = session.host.sent_orders.len();
     let mut moved = false;
-    for _ in 0..200 {
+    let mut unrelated_frame: Option<usize> = None;
+    let mut held_ordered = false;
+    for frame in 0..800 {
         session.tick();
         session.render_frame(0.016);
         if unit_cell(&session.host.scene, unit).is_some_and(|cell| cell != start) {
             moved = true;
+        }
+        for order in &session.host.sent_orders[orders_at_takeover.min(session.host.sent_orders.len())..] {
+            if !order.scheduled {
+                continue;
+            }
+            if order.units == vec![unit] && matches!(order.kind, 0 | 3 | 4 | 21) {
+                held_ordered = true;
+            }
+            if matches!(order.kind, 9 | 12) && unrelated_frame.is_none() {
+                unrelated_frame = Some(frame);
+            }
+        }
+        if moved && unrelated_frame.is_some_and(|f| frame >= f + 40) {
             break;
         }
     }
     assert!(moved, "the player's move executed in the Host: {start:?} -> {target:?}");
+    assert!(
+        unrelated_frame.is_some(),
+        "unrelated Opening queue/place orders continue after the actor hold: {:?}",
+        session.host.sent_orders
+    );
+    assert!(
+        !held_ordered,
+        "the held Grizzly receives no new AI order: {:?}",
+        session.host.sent_orders
+    );
     eprintln!("takeover messages: {:?}", session.host.messages);
     eprintln!("takeover orders: {:?}", session.host.sent_orders);
+}
+
+/// Duplicate client render for the same simulation frame must not run a second
+/// strategy tick, duplicate logical intents or re-issue native orders.
+#[test]
+fn copilot_real_host_duplicate_render_does_not_duplicate_strategy_or_orders() {
+    let Some(bytes) = copilot_wasm() else {
+        eprintln!("skip: no Copilot wasm");
+        return;
+    };
+    let Some(scene_a) = retail_scenario() else {
+        eprintln!("skip: no retail assets");
+        return;
+    };
+    let Some(scene_b) = retail_scenario() else {
+        eprintln!("skip: no retail assets");
+        return;
+    };
+    let mut single = CopilotSession::new(scene_a, &bytes);
+    let mut triple = CopilotSession::new(scene_b, &bytes);
+    single.render_frame(0.016);
+    triple.render_frame(0.016);
+    single.host.press_hotkey("SkyLynOpening");
+    triple.host.press_hotkey("SkyLynOpening");
+    for _ in 0..200 {
+        single.tick();
+        single.render_frame(0.016);
+        triple.tick();
+        triple.render_frame(0.016);
+        triple.render_frame(0.016);
+        triple.render_frame(0.016);
+        let queued = |s: &CopilotSession| s.host.sent_orders.iter().filter(|o| o.scheduled && o.kind == 9).count();
+        if queued(&single) > 0 && queued(&triple) > 0 {
+            break;
+        }
+    }
+    let key = |o: &SentOrder| (o.frame, o.kind, o.target, o.value, o.units.clone(), o.scheduled, o.request_numbers.clone());
+    let one: Vec<_> = single.host.sent_orders.iter().map(key).collect();
+    let many: Vec<_> = triple.host.sent_orders.iter().map(key).collect();
+    assert!(
+        one.iter().filter(|o| o.5 && o.1 == 6).count() == 1 && one.iter().any(|o| o.5 && o.1 == 9),
+        "control Opening issues deploy then building queue: {:?}",
+        single.host.sent_orders
+    );
+    assert_eq!(
+        one, many,
+        "triple render per sim frame yields identical strategy orders: single={:?} triple={:?}",
+        single.host.sent_orders, triple.host.sent_orders
+    );
+    eprintln!("duplicate-render opening orders: {:?}", single.host.sent_orders);
+}
+
+#[test]
+fn copilot_real_host_duplicate_render_probe_sends_single_move() {
+    let Some(bytes) = copilot_wasm() else {
+        eprintln!("skip: no Copilot wasm");
+        return;
+    };
+    let Some(scene) = retail_scenario() else {
+        eprintln!("skip: no retail assets");
+        return;
+    };
+    let mut session = CopilotSession::new(scene, &bytes);
+    let viewer_index = session.host.viewer_index;
+    session.render_frame(0.016);
+    let unit = first_human_unit(&session.host.scene, viewer_index, "MTNK")
+        .expect("the Battle player starts with a Grizzly");
+    let target = open_target(&session.host.scene, unit).expect("a free nearby cell");
+    session.host.set_selected(vec![unit]);
+    session.host.set_cursor_cell(Some(target));
+    session.host.press_hotkey("SkyLynMoveProbe");
+    for _ in 0..12 {
+        session.tick();
+        session.render_frame(0.016);
+        session.render_frame(0.016);
+        session.render_frame(0.016);
+        if !session.host.sent_orders.is_empty() {
+            break;
+        }
+    }
+    for _ in 0..12 {
+        session.tick();
+        session.render_frame(0.016);
+        session.render_frame(0.016);
+        session.render_frame(0.016);
+    }
+    let moves: Vec<_> = session.host.sent_orders.iter().filter(|o| o.scheduled && o.kind == 0 && o.units == vec![unit]).collect();
+    assert_eq!(
+        moves.len(), 1,
+        "duplicate render issues exactly one real Move for the probe: {:?}",
+        session.host.sent_orders
+    );
+    eprintln!("duplicate-render probe orders: {:?}", session.host.sent_orders);
+}
+
+/// Multi-actor takeover: the player takes one combat unit during a shared
+/// Front run; only that exact actor is held and excluded from AI orders while
+/// other actors' tasks and the shared run keep progressing.
+#[test]
+fn copilot_real_host_player_command_holds_exact_actor_and_front_keeps_others() {
+    let Some(bytes) = copilot_wasm() else {
+        eprintln!("skip: no Copilot wasm");
+        return;
+    };
+    let Some(scene) = retail_scenario() else {
+        eprintln!("skip: no retail assets");
+        return;
+    };
+    let mut session = CopilotSession::new(scene, &bytes);
+    let viewer_index = session.host.viewer_index;
+    session.render_frame(0.016);
+    let _enemy = spawn_enemy_near_human(&mut session.host.scene, viewer_index, "GAPOWR")
+        .expect("a free cell for a hostile contact");
+    {
+        let mut fighters = 0usize;
+        for (id, ty) in human_units(&session.host.scene, viewer_index) {
+            let keep = if ty == "AMCV" {
+                true
+            } else if fighters < 3 {
+                fighters += 1;
+                true
+            } else {
+                false
+            };
+            if !keep {
+                session.host.scene.runtime.simulation.despawn_entity_for_test(id);
+            }
+        }
+    }
+    session.host.press_hotkey("SkyLynFront");
+    let mut held = None;
+    for _ in 0..1500 {
+        session.tick();
+        session.render_frame(0.016);
+        if let Some(order) = session.host.sent_orders.iter().find(|o| {
+            o.scheduled && matches!(o.kind, 3 | 4 | 21) && o.units.len() == 1
+        }) {
+            held = Some(order.units[0]);
+            break;
+        }
+    }
+    let held = held.expect("Front issues a real combat order for one fighter");
+    let start = unit_cell(&session.host.scene, held).expect("held unit cell");
+    let target = open_target(&session.host.scene, held).expect("a free target cell");
+    assert!(
+        session
+            .host
+            .schedule_command(Command::Move {
+                entity_id: held,
+                target_rx: target.0,
+                target_ry: target.1,
+            })
+            .is_some(),
+        "the player command enters the Host stream"
+    );
+    let mut saw_player_control = false;
+    for _ in 0..20 {
+        session.tick();
+        session.render_frame(0.016);
+        if session.host.messages.iter().any(|m| m.contains("player control")) {
+            saw_player_control = true;
+            break;
+        }
+    }
+    assert!(
+        saw_player_control,
+        "Copilot observes the real Player Commanded event: {:?}",
+        session.host.messages
+    );
+    let orders_at_takeover = session.host.sent_orders.len();
+    let mut moved = false;
+    let mut unrelated: Option<usize> = None;
+    let mut held_ordered = false;
+    for frame in 0..1800 {
+        session.tick();
+        session.render_frame(0.016);
+        if unit_cell(&session.host.scene, held).is_some_and(|cell| cell != start) {
+            moved = true;
+        }
+        for order in &session.host.sent_orders[orders_at_takeover.min(session.host.sent_orders.len())..] {
+            if !order.scheduled {
+                continue;
+            }
+            if order.units.contains(&held) && matches!(order.kind, 3 | 4 | 21) {
+                held_ordered = true;
+            }
+            if !order.units.contains(&held) && matches!(order.kind, 3 | 4 | 21 | 9 | 12)
+                && unrelated.is_none()
+            {
+                unrelated = Some(frame);
+            }
+        }
+        if moved && unrelated.is_some_and(|f| frame >= f + 60) {
+            break;
+        }
+    }
+    assert!(moved, "the player's move executed for the taken-over unit: {start:?} -> {target:?}");
+    assert!(
+        !held_ordered,
+        "the held exact actor receives no new AI combat order: {:?}",
+        session.host.sent_orders
+    );
+    assert!(
+        unrelated.is_some(),
+        "other actors' Front/Opening tasks continue while the exact actor is held: {:?}",
+        session.host.sent_orders
+    );
+    eprintln!("front-hold held={held} messages: {:?}", session.host.messages);
+    eprintln!("front-hold orders: {:?}", session.host.sent_orders);
 }
 
 /// Spawns a small hostile infantry near the player's first unit so a combat
