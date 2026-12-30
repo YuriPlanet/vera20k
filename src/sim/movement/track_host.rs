@@ -1741,7 +1741,7 @@ impl Simulation {
         {
             return saved_base_return;
         }
-<        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds. Phobos
+        // 0x007389B1..0x007389BF: a Magnetron lets go of what it holds. Phobos
         // jumps over it: its target alone decides.
         if self.substrate.entities.lift(id).target().is_some()
             && !rules.releases_lift_with_target()

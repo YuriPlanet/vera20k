@@ -77,6 +77,7 @@ fn lift_fold_reaches_swap_may_end_target_and_source() {
             store.low_bridge_tube_state(1),
             store.gattling(1),
             store.lift(1),
+            store.kratos_aircraft_attitude(1),
             &sim.substrate.slave_managers,
             &sim.substrate.spawn_managers,
             &sim.substrate.miners,
