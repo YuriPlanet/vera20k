@@ -751,4 +751,12 @@ impl RuleSet {
     pub fn vehicles_ignore_second_spawn_offset(&self) -> bool {
         self.phobos && self.recording.is_some()
     }
+
+    /// Whether a tank that can disguise itself still checks its disguise in the
+    /// turn in which it dies or goes into a building, and so draws for a new
+    /// tree. The original does (`0x00736480..0x0073649C`). It shows on nothing
+    /// but the order of the random numbers.
+    pub fn removed_tanks_still_check_disguise(&self) -> bool {
+        self.recording.is_some()
+    }
 }

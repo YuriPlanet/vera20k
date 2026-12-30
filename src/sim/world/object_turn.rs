@@ -2774,6 +2774,34 @@ impl Simulation {
         let sim = self;
         let overlay_registry = object_ctx.overlay_registry;
         let mut outcome = ObjectTurnOutcome::default();
+        // `UnitClass::AI 0x00736480..0x0073649C`, on every return from
+        // `FootClass::AI`.
+        let unit_disguise = |sim: &mut Simulation| {
+            update_unit_disguise(
+                &mut sim.substrate,
+                &mut sim.interner,
+                &sim.session,
+                &mut sim.scenario_rng,
+                &sim.house_alliances,
+                &sim.houses,
+                sim.map.resolved_terrain.as_ref(),
+                stable_id,
+                rules,
+            )
+            .map_err(|cause| super::FrameAdvanceError {
+                tick: sim.session.tick(),
+                binary_frame: sim.session.binary_frame(),
+                entity_id: stable_id,
+                cause,
+            })
+        };
+        // The same for a unit that is no longer alive on the map.
+        let removed_unit_disguise = |sim: &mut Simulation| {
+            if rules.removed_tanks_still_check_disguise() {
+                unit_disguise(sim)?;
+            }
+            Ok(())
+        };
         // The turn looks this object up by id about a hundred times; from
         // here the store answers for it without its id index (VERA-only,
         // every answer unchanged).
@@ -2888,6 +2916,9 @@ impl Simulation {
                     // until this live owner admission succeeds. Entry-active Tube AI
                     // bypasses Foot AI and therefore does not reach this predicate.
                     // Evidence: tools/spatial_oracle/foot_enter_idle, foot_ai_reset rows.
+                    if !tube_active_at_entry {
+                        removed_unit_disguise(sim)?;
+                    }
                     return Ok(outcome);
                 }
                 // A temporal-warped object's leaf AI returned before its locomotor
@@ -2977,6 +3008,7 @@ impl Simulation {
                         rules,
                     );
                     if !sim.substrate.entities.is_active(stable_id) {
+                        removed_unit_disguise(sim)?;
                         return Ok(outcome);
                     }
                 }
@@ -3042,6 +3074,7 @@ impl Simulation {
                                     && sim.substrate.entities.category_at(slot).is_foot())
                         })
                 {
+                    removed_unit_disguise(sim)?;
                     return Ok(outcome);
                 }
 
@@ -3199,6 +3232,9 @@ impl Simulation {
                 outcome.bridge_state_changed |= process.bridge_state_changed;
                 // `0x004DA87A`: the Process may have converted or removed the owner.
                 if process.ended || !sim.substrate.entities.is_active(stable_id) {
+                    if !tube_active_at_entry {
+                        removed_unit_disguise(sim)?;
+                    }
                     if full_switched_phase && !full_drew_scenario_rng {
                         enter_turn_stream(&mut sim.scenario_rng, sim.turn_streams, stable_id);
                     }
@@ -3284,23 +3320,7 @@ impl Simulation {
 
             // Unit73649C follows the complete Foot tail. Its disguise pick must
             // follow Foot's own Scenario draws and precede Unit's firing suffix.
-            update_unit_disguise(
-                &mut sim.substrate,
-                &mut sim.interner,
-                &sim.session,
-                &mut sim.scenario_rng,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                stable_id,
-                rules,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: sim.session.tick(),
-                binary_frame: sim.session.binary_frame(),
-                entity_id: stable_id,
-                cause,
-            })?;
+            unit_disguise(sim)?;
 
             // FootClass::AI4DA806..4DAEF3 adds no PerCell for a bare coordinate
             // change. Keep sensors/uncloak/Temporal under actual class arrivals;

@@ -641,3 +641,146 @@ fn native_whole_unit_ai_preserves_foot_then_mirage_rng_order_and_retention() {
         assert_whole_unit_state(&fixture, row, "after");
     }
 }
+
+/// A Mirage Tank that radiation kills, or that starts its turn inside a
+/// building, still picks a tree in a recording once its delay is over.
+#[test]
+fn a_recorded_tank_checks_its_disguise_in_its_last_turn() {
+    use crate::sim::radiation::RadDetonation;
+
+    for (recorded, irradiated, can_disguise, delay, picks) in [
+        (true, true, true, 12, true),
+        (true, true, true, 13, false),
+        (true, true, false, 12, false),
+        (false, true, true, 12, false),
+        (true, false, true, 12, true),
+        (false, false, true, 12, false),
+    ] {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=MGTK\n[MGTK]\nStrength=300\nArmor=heavy\nSpeed=6\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\nDisguiseWhenStill=yes\n\
+             [RadSite]\nVerses=100%,100%,100%,100%,100%,100%,0%,0%,0%,100%,100%\nRadiation=yes\n\
+             [Radiation]\nRadDurationMultiple=1\nRadApplicationDelay=16\nRadLevelMax=500\n\
+             RadLevelDelay=90\nRadLevelFactor=.2\nRadSiteWarhead=RadSite\n",
+        );
+        let mut rules = RuleSet::from_ini(&ini).unwrap();
+        rules.object_mut_for_test("MGTK").unwrap().can_disguise = can_disguise;
+        rules.general.default_mirage_disguises = vec!["TREE01".into(), "TREE02".into()];
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let mut sim = Simulation::new();
+        crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim
+            .spawn_object("MGTK", "Americans", 5, 5, 0, &rules)
+            .unwrap();
+        let entities = &mut sim.substrate.entities;
+        entities.health_mut_for_test(id).unwrap().set_for_test(3);
+        entities
+            .get_mut(id)
+            .unwrap()
+            .disguise_mut_for_test()
+            .block_reacquisition(4, delay);
+        if irradiated {
+            sim.radiation.apply_detonation(
+                RadDetonation {
+                    rx: 5,
+                    ry: 5,
+                    rad_level: 500,
+                    spread: 2,
+                    rad_type: None,
+                    firing_house: None,
+                    invoker: None,
+                },
+                0,
+                sim.session.theater(),
+                &rules,
+                sim.map.resolved_terrain.as_ref(),
+                &mut Vec::new(),
+            );
+        } else {
+            let status = entities.status_mut_for_test(id).unwrap();
+            status
+                .lifecycle_mut_for_test()
+                .set_object_alive_for_test(false);
+        }
+        sim.session.set_binary_frame_for_test(16);
+        sim.advance_live_object_turn(id, &rules, &mut ObjectAiCtx::default())
+            .unwrap();
+        assert!(!sim.substrate.entities.is_active(id));
+        let tank = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(
+            tank.disguise_state()
+                .is_some_and(|state| state.is_disguised()),
+            picks,
+            "{recorded} {irradiated} {can_disguise} {delay}"
+        );
+    }
+}
+
+/// One that drives into a Grinder picks one too, now that it no longer moves.
+#[test]
+fn a_recorded_tank_picks_a_tree_as_it_is_ground_up() {
+    use crate::sim::mission::{MissionId, MissionType};
+
+    for recorded in [true, false] {
+        let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[VehicleTypes]\n0=MGTK\n[BuildingTypes]\n0=GRINDER\n\
+             [MGTK]\nStrength=300\nSpeed=6\nROT=5\nSpeedType=Track\nSize=3\n\
+             CanDisguise=yes\nDisguiseWhenStill=yes\n\
+             Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
+             [GRINDER]\nStrength=1000\nGrinding=yes\n",
+        ))
+        .unwrap();
+        rules.general.default_mirage_disguises = vec!["TREE01".into(), "TREE02".into()];
+        rules.set_recording_for_test(recorded.then(|| {
+            crate::rules::recording_rules::RecordingRules::new(
+                crate::rules::cncnet_client::CncnetClient::V9_5_3,
+            )
+        }));
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 5);
+        let grinder = sim
+            .spawn_object("GRINDER", "Russians", 13, 10, 0, &rules)
+            .unwrap();
+        let id = sim
+            .spawn_object("MGTK", "Russians", 10, 10, 0x40, &rules)
+            .unwrap();
+        assert!(crate::sim::building_entry::foot_enter_grinder(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &sim.substrate.voxel_anims,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.session,
+            &sim.house_alliances,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.overlay_grid.as_ref(),
+            id,
+            &rules,
+        ));
+        sim.apply_call_follow_ups_for_test(&rules);
+        sim.substrate
+            .entities
+            .mission_mut_for_test(id)
+            .unwrap()
+            .set_current_for_test(MissionId::from_known(MissionType::Eaten), 0);
+        for frame in 1..400 {
+            sim.session.set_binary_frame_for_test(frame);
+            sim.advance_live_object_turn(id, &rules, &mut ObjectAiCtx::default())
+                .unwrap();
+            if !sim.substrate.entities.is_active(id) {
+                break;
+            }
+        }
+        assert!(sim.object_is_pending_delete(id), "the Grinder took it");
+        assert!(sim.substrate.entities.is_object_alive(grinder));
+        let tank = sim.substrate.entities.get(id).unwrap();
+        let picked = tank.disguise_state().is_some_and(|it| it.is_disguised());
+        assert_eq!(picked, recorded);
+    }
+}
