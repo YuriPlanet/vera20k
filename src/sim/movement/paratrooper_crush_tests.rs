@@ -461,7 +461,10 @@ fn a_falling_soldier_told_to_scatter_gives_the_move_up_at_once() {
     sim.scatter(man, None, flags, &rules, None, effects)
         .unwrap();
     assert!(sim.substrate.entities.is_falling_down(man));
-    assert_eq!(soldier.navigation.nav_com(), None);
+    assert_eq!(
+        sim.substrate.entities.get(man).unwrap().navigation.nav_com(),
+        None
+    );
     let ctx = &mut crate::sim::world::ObjectAiCtx::default();
     let own = sim.process_active_locomotor(man, &rules, ctx).unwrap();
     assert!(!own.is_admitted());
