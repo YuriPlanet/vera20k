@@ -513,10 +513,14 @@ impl SkirmishShellState {
         files
     }
 
-    /// Players can clear a stale selection or revoke permission even after
-    /// removing their last module.
+    /// Only while a co-pilot can play the next match: one is picked, still
+    /// installed, and allowed to give orders. Options, Extensions sets it up.
     pub fn shows_copilot_menu(&self) -> bool {
-        self.automation_allowed || !self.copilots.is_empty() || !self.selected_copilot.is_empty()
+        self.automation_allowed
+            && self
+                .copilots
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(&self.selected_copilot))
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {

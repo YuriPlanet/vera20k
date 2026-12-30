@@ -2462,15 +2462,17 @@ mod tests {
 
         for (w, h) in [(800, 600), (1920, 1080)] {
             let layout = LauncherOptionsLayout::responsive(w, h, Category::Extensions);
-            assert!(layout.combo_rect(Copilot).is_none());
-            let [ares, kratos, npatch, phobos, hd] =
-                [Ares, Kratos, Npatch, Phobos, HdLook].map(|id| layout.combo_rect(id).unwrap());
+            let [ares, kratos, npatch, phobos, hd, copilot] =
+                [Ares, Kratos, Npatch, Phobos, HdLook, Copilot]
+                    .map(|id| layout.combo_rect(id).unwrap());
             assert_eq!((ares.x, ares.w), (npatch.x, npatch.w));
             assert_eq!((npatch.x, npatch.w), (phobos.x, phobos.w));
             assert_eq!((kratos.x, kratos.w), (hd.x, hd.w));
             assert_eq!((ares.y, ares.w), (kratos.y, kratos.w));
             assert!(ares.x + ares.w < kratos.x && ares.y + ares.h < npatch.y);
             assert!(npatch.y + npatch.h < phobos.y);
+            assert_eq!((copilot.x, copilot.w), (hd.x, hd.w));
+            assert_eq!((copilot.y, copilot.h), (phobos.y, phobos.h));
             let checks: Vec<_> = layout
                 .settings()
                 .filter_map(|(setting, rect)| match setting {
@@ -2478,13 +2480,20 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(checks.len(), 4 * usize::from(cfg!(target_os = "android")));
-            assert!(
-                checks
-                    .iter()
-                    .all(|&(id, _)| id != LauncherCheckboxId::AutomationAllowed)
+            assert_eq!(
+                checks.len(),
+                1 + 4 * usize::from(cfg!(target_os = "android"))
             );
             for (id, rect) in checks {
+                if id == LauncherCheckboxId::AutomationAllowed {
+                    assert!(rect.y >= copilot.y + copilot.h);
+                    #[cfg(target_os = "android")]
+                    assert!(disjoint(
+                        rect,
+                        button(&layout, LauncherButton::ResetPlacementOffset)
+                    ));
+                    continue;
+                }
                 #[cfg(target_os = "android")]
                 if id == LauncherCheckboxId::ClassicTouch {
                     assert_eq!(rect.x, phobos.x);
@@ -2509,10 +2518,14 @@ mod tests {
                 (Npatch, npatch),
                 (Phobos, phobos),
                 (HdLook, hd),
+                (Copilot, copilot),
             ] {
                 let mut dialog = state();
                 dialog.select_category(Category::Extensions);
                 dialog.values.hd_look_available = true;
+                // More than fit, so the list must stop at its neighbours.
+                let files = (1..=9).map(|n| format!("copilot_{n}.wasm")).collect();
+                dialog.set_copilots(files, "copilot_2.wasm".to_owned());
                 dialog.shell_mouse_down(face.x + face.w / 2, face.y + face.h / 2, &layout);
                 let popup = dialog.shell_popup(&layout).unwrap();
                 assert_eq!(popup.combo, id);
@@ -3717,60 +3730,6 @@ mod tests {
     }
 
     #[test]
-    fn experimental_multi_mod_mode_fits_and_gates_on_master() {
-        for layout in [
-            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
-            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
-            in_game((640, 480), Category::Experimental, false),
-            in_game((1920, 1080), Category::Experimental, false),
-        ] {
-            let multi = layout
-                .checkbox_rect(LauncherCheckboxId::MultiModMode)
-                .unwrap();
-            let master = layout
-                .checkbox_rect(LauncherCheckboxId::ExperimentalMaster)
-                .unwrap();
-            let six_tabs = layout
-                .checkbox_rect(LauncherCheckboxId::SidebarSixTabs)
-                .unwrap();
-            let per_factory = layout
-                .checkbox_rect(LauncherCheckboxId::PerFactoryQueues)
-                .unwrap();
-            let chat = layout.checkbox_rect(LauncherCheckboxId::ChatBox).unwrap();
-            let perimeter = layout
-                .checkbox_rect(LauncherCheckboxId::BuildPerimeter)
-                .unwrap();
-            let preview = layout
-                .checkbox_rect(LauncherCheckboxId::PlacementPreview)
-                .unwrap();
-            for other in [master, six_tabs, per_factory, chat, perimeter, preview] {
-                assert!(disjoint(multi, other), "{multi:?} overlaps {other:?}");
-            }
-            assert!(multi.y + multi.h <= layout.status_help.y);
-
-            let mut dialog = state();
-            dialog.select_category(Category::Experimental);
-            assert!(!dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
-            assert!(!dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
-            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
-            assert!(dialog.checkbox_enabled(LauncherCheckboxId::MultiModMode));
-            dialog.shell_mouse_down(multi.x + 5, multi.y + multi.h / 2, &layout);
-            dialog.shell_mouse_up(multi.x + 5, multi.y + multi.h / 2, &layout);
-            assert!(dialog.shell_checkbox_checked(LauncherCheckboxId::MultiModMode));
-            assert!(
-                dialog
-                    .drain_output()
-                    .events
-                    .contains(&LauncherOptionsEvent::Toggled(
-                        LauncherCheckboxId::MultiModMode,
-                        true,
-                    ))
-            );
-            assert!(dialog.shell_popup(&layout).is_none());
-        }
-    }
-
-    #[test]
     fn launcher_main_slide_column_matches_top_button_count() {
         let layout = LauncherOptionsLayout::responsive(800, 600, Category::LauncherMain);
         let top_count = layout
@@ -4448,11 +4407,10 @@ mod tests {
     }
 
     #[test]
-    fn copilot_and_automation_controls_stay_hidden_in_options_and_in_game_menus() {
+    fn copilot_and_automation_controls_sit_on_extensions_alone_and_never_in_game() {
         for (w, h) in [(800, 600), (1920, 1080)] {
             for category in [
                 Category::LauncherMain,
-                Category::Extensions,
                 Category::Enhancements,
                 Category::Experimental,
                 Category::General,
@@ -4472,7 +4430,7 @@ mod tests {
             }
         }
         for internet in [false, true] {
-            for category in [Category::Gameplay, Category::Extensions] {
+            for category in Category::ALL {
                 let layout = in_game((800, 600), category, internet);
                 assert!(
                     layout.settings().all(|(setting, _)| {

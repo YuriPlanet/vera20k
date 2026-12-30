@@ -17,7 +17,7 @@ pub enum ModuleSource {
     /// The bot module on computer seat `n` (the launch seat's
     /// `raw_slot_index`), RFC 0001 6j: it plays that seat's house only.
     Bot(u8),
-    /// Additional mod `rules.wasm` layer in Multi-Mod Mode (`1..32`), ordered
+    /// Additional mod `rules.wasm` layer when mods are mixed (`1..32`), ordered
     /// strictly between [`Self::Mod`] (layer 0) and [`Self::Map`].
     ModLayer(u8),
 }

@@ -99,7 +99,7 @@ simulation, session and network command owners.
 - [Map format](map-format.md): bigger maps and maps for up to 30 players, for people who write map editors and tools.
 - [Primary rotation](primary-rotation.md): select several factories and press I to have them take turns being the primary.
 - [Per-factory production queues](multi-factory-production.md): the experimental Options box that gives every factory its own production queue and a bottom bar to pick the factories an order goes to; offline games only.
-- [Multi-Mod Mode](multi-mod-mode.md): the experimental Options box that composes several installed mods in a chosen load order into one ephemeral `ActiveMod` without modifying folders on disk, including sequential `rules.wasm` and `ui.wasm` execution.
+- [Playing several mods together](multi-mod-mode.md): how **Options → Mods** composes several installed mods in a chosen load order into one ephemeral `ActiveMod` without modifying folders on disk, including sequential `rules.wasm` and `ui.wasm` execution.
 - [Random map Extras](random-map-extras.md): share codes, presets and choices that add to a generated map, and `RMGMD.INI [Extras]` for a mod's own.
 - [External launches](spawn.md): `vera20k --probe` and `--generate-map`, which a launcher runs before a `-SPAWN` match, and the browser's `probe()` and `generate_map()`.
 - [In-match chat box](in-match-chat-box.md): an experimental chat panel at the bottom left with All, Allies, PM and System tabs; online, PMs reach players outside the match.

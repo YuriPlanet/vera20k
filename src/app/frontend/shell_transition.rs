@@ -72,8 +72,10 @@ fn new_wave(
             && !crate::ui::main_menu_shell::retail_column_fits(width, height))
         || (kind == ShellSlideKind::Options
             && !crate::ui::main_menu_dialogs::options::shell::retail_column_fits(width, height))
-        || (matches!(kind, ShellSlideKind::Mods | ShellSlideKind::GetMods)
-            && !crate::ui::mods_shell::retail_column_fits(width, height));
+        || (matches!(
+            kind,
+            ShellSlideKind::Mods | ShellSlideKind::MixMods | ShellSlideKind::GetMods
+        ) && !crate::ui::mods_shell::retail_column_fits(width, height));
     let (width, height) = if fitted {
         (
             crate::ui::shell::geom::SHELL_BASE_W,
@@ -660,6 +662,7 @@ pub fn current_shell_slide_target(
         ShellRoute::MovieList => ShellSlideKind::MovieList,
         ShellRoute::Replays => ShellSlideKind::Replays,
         ShellRoute::Mods => ShellSlideKind::Mods,
+        ShellRoute::MixMods => ShellSlideKind::MixMods,
         ShellRoute::GetMods => ShellSlideKind::GetMods,
         ShellRoute::PlayProfiles => ShellSlideKind::PlayProfiles,
         ShellRoute::Campaign => ShellSlideKind::Campaign,
@@ -919,6 +922,7 @@ mod tests {
                 false
             )
         );
+        assert_eq!(top_and_bottom(ShellSlideKind::MixMods), (2, true, false));
         assert_eq!(top_and_bottom(ShellSlideKind::GetMods), (1, true, false));
         assert_eq!(
             top_and_bottom(ShellSlideKind::PlayProfiles),

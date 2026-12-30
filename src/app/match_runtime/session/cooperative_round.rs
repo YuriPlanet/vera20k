@@ -695,6 +695,7 @@ impl MatchSession {
             connections,
             room_return,
             campaign_abort_pending: false,
+            begun: false,
         };
         self.staged_tiberium = crate::sim::scenario_session::TiberiumFlags::NETWORK_PREGAME;
         self.latency_fudge = latency_fudge;
