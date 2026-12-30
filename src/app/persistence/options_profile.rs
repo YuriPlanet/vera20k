@@ -242,9 +242,8 @@ pub struct RetailOptionsProfile {
     vera_icon: bool,
     /// `[VERA] GraphicsAPI=`: see [`GraphicsApi`]. `auto` by default.
     graphics_api: GraphicsApi,
-    /// `[VERA] HdRadar=`: when the sidebar draws at a whole multiple of its
-    /// pixels, the radar draws at that multiple too (`render::radar::hd`).
-    /// Off by default; presentation only.
+    /// `[VERA] HdRadar=` draws enlarged radar terrain on a finer grid
+    /// independent of the stock artwork filter. Off by default.
     hd_radar: bool,
     /// `[VERA] SmoothOnlineMenus=`: VERA's online client draws its enlarged
     /// art through the smooth shader (`BatchRenderer::draw_chrome`). Off by
@@ -310,6 +309,9 @@ pub struct RetailOptionsProfile {
     /// ([`crate::rules::personal_rules::PersonalRules::set_terrain_deformation`]).
     /// Off by default.
     terrain_deformation: bool,
+    /// `[VERA] CheatRpc=`: start the local JSON-RPC endpoint automatically when
+    /// an offline cheat match begins.
+    cheat_rpc: bool,
     /// `[VERA] SkirmishCheats=` enables the command line in offline skirmish.
     skirmish_cheats: bool,
     /// `[VERA] SuperweaponLimit=`: the skirmish Game Options' Superweapon Limit.
@@ -441,10 +443,10 @@ pub struct RetailOptionsProfile {
     /// value. `Off` keeps the retail image. Client presentation only: the
     /// final frame pass reads it live, and the simulation never sees it.
     color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode,
-    /// `[VERA] HdArt=`: HD art (`render::hd_switch`), the HD art over the
-    /// wheel-zoomed world, off by default; the Options list and the HD art key
-    /// (Page Up) set it. Client presentation only: the frame reads it live,
-    /// and the simulation never sees it.
+    /// `[VERA] HdArtWithPack=`: HD art (`render::hd_switch`), the art of the
+    /// running mod's HD art pack over the world, on by default; the Options
+    /// list and the HD art key (Page Up) set it. Client presentation only: the
+    /// frame reads it live, and the simulation never sees it.
     hd_art_on: bool,
     // [VERA] Font, used only by client presentation.
     font: crate::ui::main_menu_dialogs::options::ClientFont,
@@ -687,6 +689,7 @@ impl Default for RetailOptionsProfile {
             unit_rebalance: false,
             dropship_loadout: false,
             retail_pathfinding: false,
+            cheat_rpc: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
             production_queue_limit: 0,
@@ -708,7 +711,7 @@ impl Default for RetailOptionsProfile {
             npatch: crate::util::npatch_launch::NpatchSetting::Auto,
             phobos: crate::util::phobos_launch::PhobosSetting::Auto,
             color_vision: crate::ui::main_menu_dialogs::options::ColorVisionMode::Off,
-            hd_art_on: false,
+            hd_art_on: true,
             font: Default::default(),
             chat_translation: Default::default(),
             language: None,
@@ -758,7 +761,7 @@ pub struct FormattedProfileSections {
     pub network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
     /// Android also stores the gesture choice and the two targeting offsets.
-    pub vera: [(&'static str, String); 93 + 3 * cfg!(target_os = "android") as usize],
+    pub vera: [(&'static str, String); 94 + 3 * cfg!(target_os = "android") as usize],
 }
 
 impl RetailOptionsLoad {
@@ -1086,6 +1089,7 @@ impl RetailOptionsProfile {
             self.terrain_deformation =
                 vera.read_bool("TerrainDeformation", self.terrain_deformation);
             self.skirmish_cheats = vera.read_bool("SkirmishCheats", self.skirmish_cheats);
+            self.cheat_rpc = vera.read_bool("CheatRpc", self.cheat_rpc);
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
@@ -1210,7 +1214,7 @@ impl RetailOptionsProfile {
                     vera.read_int("ColorVisionMode", self.color_vision.ini_value()),
                 );
             // Absent keeps the current value.
-            self.hd_art_on = vera.read_bool("HdArt", self.hd_art_on);
+            self.hd_art_on = vera.read_bool(HD_ART_KEY, self.hd_art_on);
             if let Some(font) = vera.read_name("Font", 24) {
                 self.font = crate::ui::main_menu_dialogs::options::ClientFont::from_ini_value(font);
             }
@@ -1579,6 +1583,7 @@ impl RetailOptionsProfile {
                     "SkirmishCheats",
                     format_bool(self.skirmish_cheats).to_string(),
                 ),
+                ("CheatRpc", format_bool(self.cheat_rpc).to_string()),
                 ("AutoRepair", format_bool(self.auto_repair).to_string()),
                 ("RA2Mode", format_bool(self.ra2_mode).to_string()),
                 (
@@ -1594,7 +1599,7 @@ impl RetailOptionsProfile {
                     format_bool(self.show_string_keys).to_string(),
                 ),
                 ("ColorVisionMode", self.color_vision.ini_value().to_string()),
-                ("HdArt", format_bool(self.hd_art_on).to_string()),
+                (HD_ART_KEY, format_bool(self.hd_art_on).to_string()),
                 ("Font", self.font.ini_value().to_owned()),
                 ("ActiveProfile", self.active_profile.clone()),
             ],
@@ -1635,6 +1640,7 @@ impl RetailOptionsProfile {
             &output,
             VERA_SECTION,
             &[
+                "HdArt",
                 "MenuLevel",
                 "RA2Look",
                 "SmoothLighting",
@@ -1984,6 +1990,9 @@ impl RetailOptionsProfile {
     }
     pub fn skirmish_cheats(&self) -> bool {
         self.launch_cheats.unwrap_or(self.skirmish_cheats)
+    }
+    pub fn cheat_rpc_default(&self) -> bool {
+        self.skirmish_cheats() && self.cheat_rpc
     }
     pub fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
@@ -2814,6 +2823,11 @@ fn upper_only_volume(value: f64) -> f32 {
 /// as `no` whether or not the player chose, so only its `yes` still counts.
 const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
 
+/// The HD art switch's key, `[VERA] HdArtWithPack=`. It replaced `HdArt=`,
+/// which started off and which every options save wrote as `no` whether or not
+/// the player chose, so nothing reads that one any more.
+const HD_ART_KEY: &str = "HdArtWithPack";
+
 /// The Lock Cursor box as the program that started the game sets it, over
 /// what the profile held, and saved from then on like the player's own choice
 /// (a launcher holding the pointer for its players): the page's
@@ -3225,6 +3239,23 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
             written.contains("SkipIntro=yes") && !written.contains("SkipStartupLogo"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn cheat_rpc_requires_opt_in_and_preserves_other_profile_settings() {
+        let startup = RetailStartupOptions::default();
+        for input in ["", "SkirmishCheats=yes", "CheatRpc=yes"] {
+            let settings = format!("[VERA]\n{input}\n");
+            assert!(!load_snapshot(&startup, settings.as_bytes()).retained_profile.cheat_rpc_default());
+        }
+        let settings = b"[VERA]\nSkirmishCheats=yes\nCheatRpc=yes\nMultiModMode=yes\nDistanceSound=no\n";
+        let profile = load_snapshot(&startup, settings).retained_profile;
+        assert!(profile.cheat_rpc_default());
+        let saved = profile.transform_settings(b"");
+        let loaded = load_snapshot(&startup, &saved).retained_profile;
+        assert!(loaded.cheat_rpc_default());
+        assert!(loaded.multi_mod_mode());
+        assert!(!loaded.plays_distance_sound(None));
     }
 
     #[test]
@@ -3760,25 +3791,29 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         }
     }
 
-    /// HD art starts off (the original picture) and `HdArt=` survives the
-    /// profile writer.
+    /// HD art starts on, so that a pack shows as soon as its mod runs, and a
+    /// player's Off survives the profile writer. Every save wrote `HdArt=no`,
+    /// chosen or not, so that key no longer counts and leaves the file.
     #[test]
-    fn hd_art_reads_and_round_trips() {
+    fn hd_art_starts_on_and_only_a_players_off_is_kept() {
         let startup = RetailStartupOptions::default();
-        assert!(!load_snapshot(&startup, b"").retained_profile.hd_art_on);
-        let input = b"[VERA]\nHdArt=yes\nUnowned=keep\n";
-        let profile = load_snapshot(&startup, input).retained_profile;
-        assert!(profile.hd_art_on);
-        let written = String::from_utf8(profile.transform_settings(input)).unwrap();
+        let load = |ini: &[u8]| load_snapshot(&startup, ini).retained_profile;
+        let saved = |profile: &RetailOptionsProfile, over: &[u8]| {
+            String::from_utf8(profile.transform_settings(over)).unwrap()
+        };
+        assert!(load(b"").hd_art_on());
+        let old = b"[VERA]\nHdArt=no\nUnowned=keep\n";
+        let mut profile = load(old);
+        assert!(profile.hd_art_on());
+        let written = saved(&profile, old);
         assert!(written.contains("Unowned=keep"), "{written}");
-        assert!(written.contains("HdArt=yes"), "{written}");
-        assert!(
-            load_snapshot(&startup, written.as_bytes())
-                .retained_profile
-                .hd_art_on
-        );
-        let off = b"[VERA]\nHdArt=no\n";
-        assert!(!load_snapshot(&startup, off).retained_profile.hd_art_on);
+        assert!(written.contains("HdArtWithPack=yes"), "{written}");
+        assert!(!written.contains("HdArt="), "{written}");
+
+        profile.show_hd_art(false);
+        let written = saved(&profile, written.as_bytes());
+        assert!(written.contains("HdArtWithPack=no"), "{written}");
+        assert!(!load(written.as_bytes()).hd_art_on());
     }
 
     /// The three `CustomEndGame*=` switches start off and are independent:

@@ -155,11 +155,12 @@ pub struct FootPathRequest {
 /// reached, and only a Hover (Process `0x0051448A`) can still be short of its.
 pub(super) fn core_search_cells(
     actor: &crate::sim::game_entity::GameEntity,
+    active_tube: Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
     goal: crate::sim::components::DriveCoord,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> ((u16, u16), (u16, u16)) {
     let start = super::foot_path::coord_cell(
-        super::foot_coordinate::navigation_coordinate(actor, terrain)
+        super::foot_coordinate::navigation_coordinate(actor, active_tube, terrain)
             .expect("a path requester has its active locomotor"),
     );
     (
@@ -279,10 +280,11 @@ impl FootPathRequest {
     ) -> Result<Vec<i32>, super::movement_path::MovePathFailure> {
         use super::movement_path::MovePathFailure;
         let snap = &self.visit.snap;
+        let active_tube = entities.active_tube(self.entity_id);
         let (actor, status) = entities
             .get_with_status(self.entity_id)
             .expect("live suspended mover");
-        let (mut start, goal) = core_search_cells(actor, goal, ctx.resolved_terrain);
+        let (mut start, goal) = core_search_cells(actor, active_tube, goal, ctx.resolved_terrain);
         if self.retain_head {
             // Run_AStar @ 0x004CBBA0 walks Find_Path's retained prefix
             // from the live navigation coordinate before starting at 42C900.
@@ -554,7 +556,23 @@ fn advance_ordinary_mover(
     if let Some(loco) = entity.locomotor.as_mut() {
         loco.begin_walk_motion();
     }
-    if let Some(head) = movement_step::completed_walk_head(&entity.position, &entity.locomotor) {
+    let object = interner.object_type(entity.type_ref(), rules);
+    let adjusted_speed =
+        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
+    let speed_limit = super::path_batch::group_pace::walk_limit(pace, entity_id);
+    let current_speed = rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            speed_limit,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) =
+        movement_step::completed_walk_head(&entity.position, &entity.locomotor, current_speed)
+    {
         *walk_per_cell = Some((entity_id, head));
         return;
     }
@@ -574,15 +592,12 @@ fn advance_ordinary_mover(
         entity.navigation.path_runtime_mut().clear_scold_latch();
         return;
     }
-    let object = interner.object_type(entity.type_ref(), rules);
-    let adjusted_speed =
-        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
     super::walk_step::advance(
         entity,
         on_bridge,
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(pace, entity_id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         native_frame,

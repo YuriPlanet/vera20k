@@ -147,6 +147,7 @@ pub struct SkirmishShellState {
     copilots: Vec<String>,
     /// VERA: currently selected co-pilot file name (empty = Off).
     selected_copilot: String,
+    automation_allowed: bool,
     /// Resolved menu visibility for Skirmish Setup and Skirmish Game Options.
     menu_plan: crate::util::play_profiles::MenuPlan,
 }
@@ -480,9 +481,14 @@ impl SkirmishShellState {
             .map(|choice| choice.label.as_str())
     }
 
-    pub fn set_copilots(&mut self, files: Vec<String>, selected: String) {
+    pub fn set_copilots(&mut self, files: Vec<String>, selected: String, automation_allowed: bool) {
         self.copilots = files;
         self.selected_copilot = selected;
+        self.automation_allowed = automation_allowed;
+    }
+
+    pub fn automation_allowed(&self) -> bool {
+        self.automation_allowed
     }
 
     pub fn set_selected_copilot(&mut self, selected: String) {
@@ -507,13 +513,10 @@ impl SkirmishShellState {
         files
     }
 
-    /// Whether player co-pilot UI selectors are currently exposed. Kept off
-    /// while Wasm and `VERA.INI` support remain active.
-    pub const COPILOT_UI_VISIBLE: bool = false;
-
-    /// Player co-pilot UI is currently hidden while Wasm and VERA.INI support remain active.
+    /// Players can clear a stale selection or revoke permission even after
+    /// removing their last module.
     pub fn shows_copilot_menu(&self) -> bool {
-        Self::COPILOT_UI_VISIBLE && (!self.copilots.is_empty() || !self.selected_copilot.is_empty())
+        self.automation_allowed || !self.copilots.is_empty() || !self.selected_copilot.is_empty()
     }
 
     pub fn menu_plan(&self) -> crate::util::play_profiles::MenuPlan {
@@ -707,6 +710,7 @@ pub enum SkirmishComboItem {
     CustomizeProfiles,
     /// Turn the local co-pilot module off.
     CopilotOff,
+    CopilotAutomation(bool),
     /// One co-pilot entry in the Skirmish Co-pilot switcher (`index` into `copilot_files()`).
     CopilotChoice(usize),
 }

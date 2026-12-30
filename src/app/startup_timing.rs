@@ -67,6 +67,7 @@ pub fn begin() {
         state.once.clear();
         (Duration::ZERO, Duration::ZERO)
     };
+    crate::util::crash::breadcrumb_stage("startup", "begin", 0);
     emit("process entry", total, step);
 }
 
@@ -74,6 +75,7 @@ pub fn begin() {
 pub fn mark(phase: &str) {
     let now = Instant::now();
     let (total, step) = lock().advance(now);
+    crate::util::crash::breadcrumb_stage("startup", phase, 0);
     emit(phase, total, step);
 }
 
@@ -100,6 +102,7 @@ pub fn mark_once(phase: &'static str) {
     state.once.push(phase);
     let (total, step) = state.advance(Instant::now());
     drop(state);
+    crate::util::crash::breadcrumb_stage("startup", phase, 0);
     emit(phase, total, step);
 }
 

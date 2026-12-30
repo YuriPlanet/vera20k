@@ -316,11 +316,14 @@ impl Simulation {
     ///
     /// [`null_start_direction`]: super::scatter_cell::null_start_direction
     ///
+    /// Without `process_now` the locomotor waits for the man's next turn.
+    ///
     /// Answers whether the immediate Process changed bridge state.
     pub(super) fn infantry_scatter_null(
         &mut self,
         id: u64,
         flags: ScatterFlags,
+        process_now: bool,
         rules: &RuleSet,
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -391,7 +394,7 @@ impl Simulation {
                 cell,
                 rules,
                 registry,
-                true,
+                process_now,
                 frame_effects,
             );
         }
@@ -624,7 +627,7 @@ impl Simulation {
             return Err(String::from("Scatter Process requires navigation"));
         }
         let outcome = self
-            .process_active_locomotor(
+            .process_active_locomotor_now(
                 id,
                 rules,
                 &mut crate::sim::world::ObjectAiCtx {
@@ -1116,6 +1119,7 @@ impl Simulation {
                     self.map.resolved_terrain.as_ref(),
                     Some((rules, &self.interner)),
                 )?;
+                self.teleport_unlimbo_scatter(id, point, rules, frame_effects);
                 let accepted = teleport_move_to(
                     self.playfield_bounds(),
                     self.playfield_size_height(),

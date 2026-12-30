@@ -113,6 +113,15 @@ pub fn combo_item_label(
         SkirmishComboItem::ProfileChoice(_) => String::new(),
         SkirmishComboItem::CustomizeProfiles => tr("VERA:ProfileMenuCustomize"),
         SkirmishComboItem::CopilotOff => tr("VERA:CopilotOff"),
+        SkirmishComboItem::CopilotAutomation(on) => format!(
+            "{}: {}",
+            tr("VERA:AllowAutomation"),
+            tr(if on {
+                "VERA:ProfileValueOn"
+            } else {
+                "VERA:ProfileValueOff"
+            })
+        ),
         SkirmishComboItem::CopilotChoice(_) => String::new(),
     }
 }

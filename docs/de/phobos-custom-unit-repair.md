@@ -63,6 +63,21 @@ den eigenen `ReloadRate` jedes angedockten Flugzeugs, während der periodische
 Zweig die Reparatur im Takt `Units.RepairRate` steuert (ein negativer Wert
 schaltet die Reparatur ab, ohne das Nachladen zu verändern).
 
+## Geparkte Flugzeuge
+
+Phobos `BuildingClass_Mission_Guard_UnitReload` (Hook `0x44985B`) lässt einen
+Flugplatz im Guard-Auftrag jedes Flugzeug mit Funkkontakt versorgen, das am
+Boden steht. Das Original berücksichtigt nur einen Kontakt im Enter-Auftrag
+innerhalb von 64 Leptons, und seine Nachladeabfrage fragt nur den ersten
+Kontakt nach Munition und Ziel. Ein Flugzeug, das mit voller Munition auf
+seinem Stellplatz beschädigt wurde, blieb deshalb beschädigt. VERA setzt das in
+`sim/world/techno_ai/building_missions.rs::mission_guard` um.
+
+Der Repair-Auftrag des Flugplatzes versetzt ein Flugzeug mit Ziel in Schlaf.
+Phobos `AircraftClass_ReceiveCommand_QueryPreparedness` (Hook `0x41915D`) lässt
+ihn ein Flugzeug, das mit dem Fokus seines Teams als Ziel schläft, freigeben,
+sobald die Munition voll ist (`sim/docking/airfield_reload.rs`).
+
 ## Bezahlter Tick
 
 `0x6F4D1A` (`TechnoClass_ReceiveCommand_Repair`) überspringt die Wirkung

@@ -73,8 +73,8 @@ pub(crate) struct Candidate {
     pub center: (i32, i32),
     /// The ore no refinery of the house serves within `ORE_RADIUS` of the middle.
     pub value: i64,
-    /// The level of the yard it is in reach of: a site keeps within two
-    /// levels of it, as the base's own search does.
+    /// Reference elevation for the open-site check. An outpost uses
+    /// the site's own level. A construction yard uses its base level.
     pub yard_level: i32,
 }
 
@@ -90,8 +90,8 @@ pub(crate) fn middle(cell: (u16, u16), ty: &crate::rules::object_type::ObjectTyp
 /// A house's yards and refineries, and the ore around its yards that its
 /// refineries do not serve yet.
 pub(crate) struct OreSites {
-    /// The yards' middle cells and levels.
-    yards: Vec<((i32, i32), i32)>,
+    /// Build anchors and the preferred base elevation, if any.
+    yards: Vec<((i32, i32), Option<i32>)>,
     /// The middles of all its buildings.
     buildings: Vec<(i32, i32)>,
     /// 2D prefix sums (`(height + 1) * (width + 1)`) of ore-land cells in
@@ -143,7 +143,10 @@ impl OreSites {
             // Captured tech buildings can extend the build area. Placement still
             // checks the exact footprint and the live build-area providers.
             if ty.construction_yard || (ty.base_normal && ty.needs_engineer) {
-                yards.push((cell, level(world.terrain, cell.0, cell.1)));
+                // A captured outpost may overlook the field from a cliff.
+                // Its build radius extends to legal ground on either side.
+                let base_level = ty.construction_yard.then(|| level(world.terrain, cell.0, cell.1));
+                yards.push((cell, base_level));
             }
             if crate::sim::commander_bridge::is_refinery(world.rules, ty) {
                 refineries.push(cell);
@@ -431,7 +434,7 @@ impl OreSites {
             Vec::new()
         };
         let mut extra_dedup: Vec<((i32, i32), usize)> = Vec::new();
-        for &(yard, yard_level) in &self.yards {
+        for &(yard, base_level) in &self.yards {
             for dy in -SITE_REACH..=SITE_REACH {
                 let cy = yard.1 + dy;
                 let sy = cy - height / 2;
@@ -475,7 +478,9 @@ impl OreSites {
                     if self.foundation_touches_ore(site, width, height) {
                         continue;
                     }
-                    if (level(terrain, site.0, site.1) - yard_level).abs() >= 3 {
+                    let site_level = level(terrain, site.0, site.1);
+                    let yard_level = base_level.unwrap_or(site_level);
+                    if (site_level - yard_level).abs() >= 3 {
                         continue;
                     }
                     let dist_sq = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);

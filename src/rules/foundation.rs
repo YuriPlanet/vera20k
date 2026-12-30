@@ -157,6 +157,29 @@ impl Foundation {
             .chain(listed.iter().copied())
     }
 
+    /// What a cursor `index` pairs into this type's occupy list reads, `None`
+    /// for a `(0x7FFF, 0x7FFF)` terminator. A stock list is one row of a
+    /// single constant table (`0x0089C900`, filled once at startup by
+    /// `0x0045B1C0`; [`OCCUPY_ROW_PAIRS`]): the cells, the terminator, `(0, 0)`
+    /// for the rest of the row, then the next foundation's row. Only a caller
+    /// that steps over the terminator, as the original's survivors do, sees
+    /// more than [`Self::cell_offsets`].
+    ///
+    /// Behind a custom foundation's own list, and behind the last row, there
+    /// is no table to read, so VERA answers `None` there.
+    pub fn occupy_table_entry(&self, index: usize) -> Option<(i16, i16)> {
+        let Self::Stock(id) = self else {
+            return self.cell_offsets().nth(index);
+        };
+        let row = FOUNDATION_TABLE.get(usize::from(*id) + index / OCCUPY_ROW_PAIRS)?;
+        let column = index % OCCUPY_ROW_PAIRS;
+        let cells = Self::Stock(row.id);
+        cells
+            .cell_offsets()
+            .nth(column)
+            .or_else(|| (column > cells.cell_offsets().count()).then_some((0, 0)))
+    }
+
     /// Whether [`Self::cell_offsets`] yields `offset`, without walking it: a
     /// stock rectangle by its bounds, the refinery's eight-entry list, and a
     /// custom list by binary search over its sorted, unique cells.
@@ -510,6 +533,11 @@ pub fn placement_origin_at_cursor(value: &str, cursor: (u16, u16)) -> (u16, u16)
     Foundation::from(value).placement_origin_at_cursor(cursor)
 }
 
+/// Pairs in one row of the original's occupy table, whose rows
+/// `0x0046152C..0x00461541` finds `0x78` bytes apart
+/// ([`Foundation::occupy_table_entry`]).
+const OCCUPY_ROW_PAIRS: usize = 30;
+
 /// `3x3Refinery`'s table id.
 const REFINERY_FOUNDATION_ID: u8 = 9;
 
@@ -570,6 +598,9 @@ mod tests {
         foundation.read_custom_pass(art.section_or_empty("ART"));
         let listed = [(0, 0), (1, 0), (2, 1)];
         assert_eq!(foundation.cell_offsets().collect::<Vec<_>>(), listed);
+        // Nothing is known to follow a custom list.
+        assert_eq!(foundation.occupy_table_entry(2), Some((2, 1)));
+        assert!((3..100).all(|index| foundation.occupy_table_entry(index).is_none()));
         for dx in -1..4 {
             for dy in -1..3 {
                 assert_eq!(
@@ -579,6 +610,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The original's constant table read past a terminator: `(0, 0)` to the
+    /// end of the 30-pair row, then the next foundation's row.
+    #[test]
+    fn occupy_table_entries_continue_past_a_terminator_into_the_next_row() {
+        let read = |foundation: &str, indices: std::ops::Range<usize>| {
+            let foundation = Foundation::from(foundation);
+            indices
+                .map(|index| foundation.occupy_table_entry(index))
+                .collect::<Vec<_>>()
+        };
+        let two_by_two = [(0, 0), (1, 0), (0, 1), (1, 1)].map(Some);
+        let two_by_three = [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)].map(Some);
+        assert_eq!(read("2x2", 0..4), two_by_two);
+        assert_eq!(read("2x2", 4..5), [None]);
+        assert_eq!(read("2x2", 5..30), [Some((0, 0)); 25]);
+        assert_eq!(read("2x2", 30..36), two_by_three);
+        assert_eq!(read("2x2", 36..37), [None]);
+        assert_eq!(read("2x2", 37..60), [Some((0, 0)); 23]);
+        // The refinery's row is its own eight-cell list, not a rectangle.
+        assert_eq!(read("3x3Refinery", 7..9), [Some((2, 2)), None]);
+        // The last row is `0x0`'s: a terminator, then zeros, then no table.
+        assert_eq!(read("0x0", 0..2), [None, Some((0, 0))]);
+        assert_eq!(read("0x0", 29..32), [Some((0, 0)), None, None]);
     }
 
     #[test]

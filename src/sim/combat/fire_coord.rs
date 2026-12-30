@@ -647,7 +647,7 @@ fn fly_locomotor_basis(
     obj: &ObjectType,
     secondary: &crate::sim::movement::FacingClass,
     frame: u32,
-    kratos_enabled: bool,
+    aircraft_pitch: f32,
     rocking_angles: [f32; 2],
 ) -> glam::Mat4 {
     use crate::map::voxel_pose::{
@@ -659,11 +659,6 @@ fn fly_locomotor_basis(
     if crate::sim::movement::air_movement::current_fly_height(entity, on_bridge, terrain) <= 0 {
         return voxel_body_facing(step);
     }
-    let aircraft_pitch = if kratos_enabled {
-        entity.kratos_aircraft_pitch()
-    } else {
-        0.0
-    };
     let pitching = entity
         .locomotor
         .as_ref()
@@ -776,6 +771,11 @@ fn fire_coordinate_base<'r>(
     // Location outside every allocated cell, stamps that query's Dummy, not
     // the simulation's as GetFLH's lookups would natively.
     let rocking_angles = entities.rocking_angles_native(snap.stable_id);
+    let aircraft_pitch = if rules.kratos() {
+        entities.kratos_aircraft_pitch(snap.stable_id)
+    } else {
+        0.0
+    };
     let locomotor_basis = source_entry.and_then(|(entity, status)| {
         use crate::rules::locomotor_type::LocomotorKind;
         let on_bridge = status.on_bridge();
@@ -788,19 +788,39 @@ fn fire_coordinate_base<'r>(
                 obj,
                 snap.barrel_facing.as_ref().unwrap_or(&snap.hull_facing),
                 binary_frame,
-                rules.kratos(),
+                aircraft_pitch,
                 rocking_angles,
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
+        use crate::map::voxel_slope::ramp_row;
         use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
+        // The original Jumpjet matrix is the hull's facing alone, which is
+        // what no basis stands for.
+        if kind == LocomotorKind::Jumpjet && rules.phobos() {
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+            return crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                cells.as_ref(),
+                body_facing16,
+                binary_frame,
+            )
+            .map(|stance| {
+                let half_sizes = rules.object_voxel_half_sizes(&obj.id).unwrap_or_default();
+                stance.matrix(rocking_angles, half_sizes)
+            });
+        }
         if !matches!(
             kind,
             LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover
         ) {
             return None;
         }
-        let half_sizes = rules.object_voxel_half_sizes(&obj.id)?;
+        // GetFLH6F3B6C tests only for a locomotor, not for a voxel, so a sprite
+        // vehicle's offset follows the slope too. Its half sizes stay the zeros
+        // the type constructor writes (`0x00710C4E..0x00710C60`): only a loaded
+        // VXL replaces them (`0x007160BE..0x0071611D`).
+        let half_sizes = (rules.object_voxel_half_sizes(&obj.id)).unwrap_or_default();
         let angles = rocking_angles;
         let (slope, blend) = if kind == LocomotorKind::Hover {
             let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
@@ -833,9 +853,14 @@ fn fire_coordinate_base<'r>(
                 None => (0, None),
             }
         };
+        let phobos = rules.phobos();
         Some(ground_locomotor_matrix(
-            slope,
-            blend,
+            ramp_row(slope, phobos),
+            blend.map(|blend| VxlSlopeBlend {
+                from_slope: ramp_row(blend.from_slope, phobos),
+                to_slope: ramp_row(blend.to_slope, phobos),
+                ..blend
+            }),
             crate::util::direction_tables::step32_from_facing16(body_facing16),
             angles,
             half_sizes,
@@ -2910,6 +2935,14 @@ mod building_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_coord_hover_tests.rs"]
 mod hover_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_jumpjet_tests.rs"]
+mod jumpjet_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_sprite_tests.rs"]
+mod sprite_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod control_link_port_tests {

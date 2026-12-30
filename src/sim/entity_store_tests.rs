@@ -191,7 +191,12 @@ fn shared_air_query_bucket_and_entity_order_match_original() {
         let cell = crate::map::resolved_terrain::test_flat_cell(center.0, center.1);
         assert_eq!(
             store
-                .airborne_in_query_order(&crate::sim::sim_geo::CellRef::Real(&cell), radius, extent)
+                .airborne_in_query_order(
+                    &crate::sim::sim_geo::CellRef::Real(&cell),
+                    radius,
+                    extent,
+                    false,
+                )
                 .collect::<Vec<_>>(),
             expected,
             "{}",
@@ -390,6 +395,12 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed berserk.
                     crate::sim::combat::BerserkState::CALM,
+                    // This store never installed low-bridge tube state.
+                    None,
+                    // This store never installed gattling.
+                    &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed kratos aircraft attitude.
+                    None,
                 ),
             )
         })
@@ -1337,13 +1348,18 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
     let mut store = EntityStore::new();
     let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
     entity.open_door(10, 50);
-    entity.set_low_bridge_tube_state(Some(LowBridgeTubeMovementState::for_test(
-        TubeId(2),
-        3,
-        DriveCoord::cell(5, 6, 0),
-    )));
     store.insert(entity);
-    // Rocking lives in the store column, not on the record.
+    // Low-bridge tube state and rocking live in store columns, not on
+    // the record; only the door legitimately materialises
+    // `Attachments`.
+    store.set_low_bridge_tube_state(
+        42,
+        Some(LowBridgeTubeMovementState::for_test(
+            TubeId(2),
+            3,
+            DriveCoord::cell(5, 6, 0),
+        )),
+    );
     assert!(store.set_rocking_for_test(
         42,
         Some(RockingState::from_native_for_test(
@@ -1353,8 +1369,6 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
             NativeF32Bits::POSITIVE_ZERO,
         )),
     ));
-    // Door and low-bridge-tube state legitimately materialise
-    // `Attachments`; the point is that rocking itself does not.
 
     let bytes = save(&store);
     let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
@@ -1366,7 +1380,7 @@ fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() 
         restored.rocking_angles_native(42),
         store.rocking_angles_native(42)
     );
-    assert_eq!(got.low_bridge_tube_state(), orig.low_bridge_tube_state());
+    assert_eq!(restored.low_bridge_tube_state(42), store.low_bridge_tube_state(42));
     assert_eq!(save(&restored), bytes);
 }
 
@@ -2343,4 +2357,745 @@ fn berserk_count_down_no_wake_inactive_wake_active_and_expiry_resets() {
     assert!(store.set_berserk_for_test(3, BerserkState::for_test(true, 1)));
     assert!(store.count_down_berserk(3));
     assert_eq!(store.berserk(3), BerserkState::CALM);
+}
+
+fn low_bridge_tube_state_for_test(
+    tube_id: u16,
+    cursor: u8,
+) -> crate::sim::movement::state::LowBridgeTubeMovementState {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    crate::sim::movement::state::LowBridgeTubeMovementState::for_test(
+        TubeId(tube_id),
+        cursor,
+        DriveCoord::cell(5, 6, 0),
+    )
+}
+
+#[test]
+fn low_bridge_tube_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert!(store.low_bridge_tube_state(42).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.active_tube(42).is_none());
+
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(5, None);
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_low_bridge_tube_state(3, Some(low_bridge_tube_state_for_test(3, 1)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert!(store.low_bridge_tube_state(5).is_none());
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.low_bridge_tube_state_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.active_tube_at(slot),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+    assert_eq!(
+        store.low_bridge_tube_slot_at(slot).as_deref().map(|state| state.cursor()),
+        Some(1)
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(
+        live.low_bridge_tube_state(),
+        Some(low_bridge_tube_state_for_test(3, 1))
+    );
+}
+
+#[test]
+fn low_bridge_tube_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(4, Some(low_bridge_tube_state_for_test(4, 0)));
+    assert!(store.low_bridge_tube_state(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.low_bridge_tube_state(2).is_none(),
+        "replace resets low-bridge tube state to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.low_bridge_tube_state(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.low_bridge_tube_state(3).is_none());
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert!(store.low_bridge_tube_state(4).is_none());
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.low_bridge_tube_state(4).is_none());
+}
+
+#[test]
+fn low_bridge_tube_follows_live_rows_through_holes_and_compaction() {
+    let third = low_bridge_tube_state_for_test(3, 1);
+    let fifth = low_bridge_tube_state_for_test(5, 2);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.set_low_bridge_tube_state(3, Some(third));
+    store.set_low_bridge_tube_state(5, Some(fifth));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "holes keep live rows aligned"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert_eq!(
+        store.low_bridge_tube_state(3),
+        Some(third),
+        "compaction moves the column with its row"
+    );
+    assert_eq!(store.low_bridge_tube_state(5), Some(fifth));
+}
+
+#[test]
+fn low_bridge_tube_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    let mut clone = store.clone();
+    clone.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 7)));
+    clone.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 0))
+    );
+    assert_eq!(
+        clone.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(2, 7))
+    );
+    assert!(store.low_bridge_tube_state(2).is_none());
+    assert!(clone.low_bridge_tube_state(2).is_some());
+}
+
+#[test]
+fn low_bridge_tube_round_trip_some_none_and_tube_only_load_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // `Some` with `cursor: 0` is a real saved state, distinct from
+    // `None`; 3 stays `None`.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    store.set_low_bridge_tube_state(2, Some(low_bridge_tube_state_for_test(3, 4)));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(restored.low_bridge_tube_state(id), store.low_bridge_tube_state(id));
+        // A tube-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn low_bridge_tube_write_wakes_and_exit_no_alloc_on_absent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.low_bridge_tube_state(1).is_none());
+    assert!(store.active_tube(1).is_none());
+    assert!(store.low_bridge_tube_state_at(slot).is_none());
+    assert!(store.active_tube_at(slot).is_none());
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Clearing an already-`None` row wakes nothing.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(
+        store.hand_outs(),
+        hand_outs,
+        "exit on an unwritten row hands nothing out"
+    );
+    assert_eq!(
+        store.sleeps_until(1),
+        Some((50, 0)),
+        "exit on an unwritten row wakes nothing"
+    );
+
+    // Installing `Some` wakes unconditionally.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Clearing a `Some` row wakes.
+    store.set_low_bridge_tube_state(1, None);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clearing a stored row wakes");
+    assert!(store.low_bridge_tube_state(1).is_none());
+
+    // Absent ids are no-ops either way.
+    store.set_low_bridge_tube_state(42, None);
+    store.set_low_bridge_tube_state(42, Some(low_bridge_tube_state_for_test(2, 0)));
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn low_bridge_tube_some_vs_none_distinction_and_gated_vs_raw() {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::state::LowBridgeTubeMovementState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    // Raw presence, not the signed-byte gate: `TubeId(128)` is stored
+    // but not active.
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(128, 0)));
+    assert_eq!(
+        store.low_bridge_tube_state(1),
+        Some(low_bridge_tube_state_for_test(128, 0))
+    );
+    assert!(store.active_tube(1).is_none(), "128 exceeds the signed-byte gate");
+    let slot = store.slot_of(1).unwrap();
+    assert!(store.active_tube_at(slot).is_none());
+    store.set_low_bridge_tube_state(1, Some(low_bridge_tube_state_for_test(127, 0)));
+    assert_eq!(
+        store.active_tube(1),
+        Some(low_bridge_tube_state_for_test(127, 0))
+    );
+
+    // The `Option` discriminant is saved: `Some` (even `cursor: 0`)
+    // differs from `None` on the wire, as the hash fold requires.
+    let some_bytes = save(&store);
+    store.set_low_bridge_tube_state(1, None);
+    assert_ne!(save(&store), some_bytes, "`None` vs `Some` must differ");
+    // `entered()` yields `None` only on the `u8::MAX` byte.
+    assert!(LowBridgeTubeMovementState::entered(
+        TubeId(u16::from(u8::MAX)),
+        DriveCoord::cell(5, 6, 0),
+    )
+    .is_none());
+}
+
+fn kratos_aircraft_attitude_for_test(
+    pitch: f32,
+    target: f32,
+    location: [i32; 3],
+    type_ref: u32,
+) -> crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude {
+    crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude::from_radians(
+        pitch, target, location, type_ref,
+    )
+}
+
+#[test]
+fn kratos_aircraft_attitude_interleaved_some_and_none_and_middle_insert() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert!(store.kratos_aircraft_attitude(5).is_none());
+    assert!(store.kratos_aircraft_attitude(42).is_none());
+    assert_eq!(store.kratos_aircraft_pitch(1), 0.0);
+    assert_eq!(store.kratos_aircraft_pitch(42), 0.0);
+
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    assert_eq!(
+        store.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4))
+    );
+    assert_eq!(store.kratos_aircraft_pitch(1), -0.2);
+    assert!(store.kratos_aircraft_attitude(5).is_none());
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_kratos_aircraft_attitude(
+        3,
+        kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7),
+    );
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(
+        store.kratos_aircraft_attitude_at(slot),
+        Some(kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7))
+    );
+    assert_eq!(store.kratos_aircraft_pitch_at(slot), 0.1);
+    assert_eq!(
+        store
+            .kratos_aircraft_attitude_slot_at(slot)
+            .as_deref()
+            .map(|state| state.pitch_radians()),
+        Some(0.1)
+    );
+    // `LiveSlot` delegates to the same column.
+    let live = store.live_slot(1).unwrap();
+    assert_eq!(live.id(), 3);
+    assert_eq!(
+        live.kratos_aircraft_attitude(),
+        Some(kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7))
+    );
+}
+
+#[test]
+fn kratos_aircraft_attitude_replace_resets_and_remove_deferred_compaction() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_kratos_aircraft_attitude(
+        2,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    store.set_kratos_aircraft_attitude(
+        4,
+        kratos_aircraft_attitude_for_test(0.4, 0.5, [4, 5, 6], 7),
+    );
+    assert!(store.kratos_aircraft_attitude(2).is_some());
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(
+        store.kratos_aircraft_attitude(2).is_none(),
+        "replace resets kratos aircraft attitude to None"
+    );
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert!(store.kratos_aircraft_attitude(4).is_none());
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+
+    // Re-inserting a removed id starts from `None`, not the hole.
+    store.insert(make_entity(4));
+    assert!(store.kratos_aircraft_attitude(4).is_none());
+}
+
+#[test]
+fn kratos_aircraft_attitude_follows_live_rows_through_holes_and_compaction() {
+    let third = kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7);
+    let fifth = kratos_aircraft_attitude_for_test(-0.3, -0.4, [7, 8, 9], 9);
+    let mut store = store_of([1, 2, 3, 4, 5]);
+    store.set_kratos_aircraft_attitude(3, third);
+    store.set_kratos_aircraft_attitude(5, fifth);
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(2).is_some());
+    assert!(store.remove(4).is_some());
+    assert_eq!(
+        store.kratos_aircraft_attitude(3),
+        Some(third),
+        "holes keep live rows aligned"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(5), Some(fifth));
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert_eq!(
+        store.kratos_aircraft_attitude(3),
+        Some(third),
+        "compaction moves the column with its row"
+    );
+    assert_eq!(store.kratos_aircraft_attitude(5), Some(fifth));
+}
+
+#[test]
+fn kratos_aircraft_attitude_clone_is_independent() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    let mut clone = store.clone();
+    clone.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 8),
+    );
+    clone.set_kratos_aircraft_attitude(
+        2,
+        kratos_aircraft_attitude_for_test(0.1, 0.2, [4, 5, 6], 7),
+    );
+    assert_eq!(
+        store.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4))
+    );
+    assert_eq!(
+        clone.kratos_aircraft_attitude(1),
+        Some(kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 8))
+    );
+    assert!(store.kratos_aircraft_attitude(2).is_none());
+    assert!(clone.kratos_aircraft_attitude(2).is_some());
+}
+
+#[test]
+fn kratos_aircraft_attitude_round_trip_some_none_and_default_without_attachments() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.insert(make_entity(3));
+    // `Some` with level pitch and target is a real saved state,
+    // distinct from `None`; 3 stays `None`.
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(0.25, -0.5, [11, 22, 33], 4),
+    );
+    store.set_kratos_aircraft_attitude(
+        2,
+        crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude::default(),
+    );
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    for id in [1, 2, 3] {
+        assert_eq!(
+            restored.kratos_aircraft_attitude(id),
+            store.kratos_aircraft_attitude(id)
+        );
+        // A kratos-only load materialises no `Attachments` box.
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+        assert!(!store.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    // Reads never wake, allocate or touch.
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+    assert_eq!(store.kratos_aircraft_pitch(1), 0.0);
+    assert!(store.kratos_aircraft_attitude_at(slot).is_none());
+    assert_eq!(store.kratos_aircraft_pitch_at(slot), 0.0);
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // Clearing an already-`None` row wakes anyway: both writers are
+    // ungated, like the old `get_mut` hand-out.
+    store.clear_kratos_aircraft_attitude(1);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "clear on unwritten row wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    // Installing `Some` wakes unconditionally.
+    store.set_kratos_aircraft_attitude(
+        1,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    assert_eq!(store.hand_outs(), hand_outs + 1, "write wakes");
+    assert!(store.sleeps_until(1).is_none());
+
+    // Clearing a `Some` row wakes exactly once.
+    store.clear_kratos_aircraft_attitude(1);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clearing a stored row wakes");
+    assert!(store.kratos_aircraft_attitude(1).is_none());
+
+    // Absent ids are no-ops either way.
+    store.set_kratos_aircraft_attitude(
+        42,
+        kratos_aircraft_attitude_for_test(-0.2, -0.3, [1, 2, 3], 4),
+    );
+    store.clear_kratos_aircraft_attitude(42);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn gattling_interleaved_stored_and_absent_and_middle_insert() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.gattling(1), &GattlingState::default());
+    assert!(!store.gattling_is_stored(1));
+    assert_eq!(store.gattling(42), &GattlingState::default());
+    assert!(!store.gattling_is_stored(42));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, false));
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    // Storing the default frees storage.
+    store.set_gattling(5, GattlingState::default());
+    assert!(!store.gattling_is_stored(5));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.set_gattling(3, GattlingState::from_fields(1, 10, true));
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 10));
+    assert!(store.gattling(3).report_latched());
+    assert_eq!(store.gattling(5), &GattlingState::default());
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.gattling_at(slot), store.gattling(3));
+
+    // A materialising hand-out stores even a default value.
+    store.gattling_mut(5).unwrap().set_stage(1);
+    assert!(store.gattling_is_stored(5));
+    assert_eq!(store.gattling(5).stage(), 1);
+}
+
+#[test]
+fn gattling_replace_resets_and_remove_deferred_compaction() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.set_gattling(2, GattlingState::from_fields(1, 20, false));
+    store.set_gattling(4, GattlingState::from_fields(2, 40, true));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(!store.gattling_is_stored(2));
+    assert_eq!((store.gattling(4).stage(), store.gattling(4).value()), (2, 40));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4), "hole reset before compaction");
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.gattling(4), &GattlingState::default());
+
+    // Re-inserting a removed id starts from the default, not the hole.
+    store.insert(make_entity(4));
+    assert_eq!(store.gattling(4), &GattlingState::default());
+    assert!(!store.gattling_is_stored(4));
+}
+
+#[test]
+fn gattling_clone_is_independent() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    let mut clone = store.clone();
+    clone.set_gattling(1, GattlingState::from_fields(0, 0, false));
+    clone.set_gattling(2, GattlingState::from_fields(1, 10, false));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (2, 50));
+    assert!(store.gattling(1).report_latched());
+    assert_eq!(clone.gattling(1), &GattlingState::default());
+    assert!(!clone.gattling_is_stored(1));
+    assert_eq!((clone.gattling(2).stage(), clone.gattling(2).value()), (1, 10));
+}
+
+#[test]
+fn gattling_round_trips_stage_and_value_and_clears_latch_without_attachments() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(2, GattlingState::from_fields(1, 321, true));
+    store.set_gattling(3, GattlingState::from_fields(2, 50, false));
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!((restored.gattling(2).stage(), restored.gattling(2).value()), (1, 321));
+    assert!(!restored.gattling(2).report_latched(), "serde skip clears the latch");
+    assert!(restored.gattling_is_stored(2));
+    assert_eq!((restored.gattling(3).stage(), restored.gattling(3).value()), (2, 50));
+    assert_eq!(restored.gattling(1), &GattlingState::default());
+    assert!(!restored.gattling_is_stored(1));
+    for id in [1, 2, 3] {
+        assert!(!restored.get(id).unwrap().has_attachments(), "id {id}");
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn gattling_set_wakes_on_nondefault_and_stored_mut_and_clears_on_absent_do_not() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    assert!(store.sleeps_until(1).is_none(), "set_gattling wakes");
+    assert!(store.gattling_is_stored(1));
+
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.gattling_stored_mut(1).is_none());
+    assert!(store.gattling_mut(42).is_none());
+    store.clear_gattling_stage(1);
+    store.clear_gattling_stage_value(1);
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    let _ = store.gattling(1);
+    let _ = store.gattling_is_stored(1);
+    assert_eq!(store.hand_outs(), hand_outs, "stored-only and absent ops hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "no wake on absent rows");
+    assert!(!store.gattling_is_stored(1), "no allocation on absent rows");
+    assert!(!store.contains(42));
+
+    // A stored hand-out wakes and retains storage even at the default.
+    store.set_gattling(1, GattlingState::from_fields(1, 10, false));
+    store.sleep_until(1, 50, 0);
+    let state = store.gattling_stored_mut(1).expect("stored row hands out");
+    state.set_value(0);
+    state.set_stage(0);
+    assert!(store.sleeps_until(1).is_none(), "stored hand-out wakes");
+    assert!(store.gattling_is_stored(1), "in-place edit retains storage at default");
+    assert_eq!(store.gattling(1), &GattlingState::default());
+}
+
+#[test]
+fn gattling_clears_keep_latch_and_stage_clear_keeps_value() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2]);
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage(1);
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 50));
+    assert!(store.gattling(1).report_latched(), "stage clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.set_gattling(1, GattlingState::from_fields(2, 50, true));
+    store.clear_gattling_stage_value(1);
+    assert_eq!(store.gattling(1), &GattlingState::from_fields(0, 0, true));
+    assert!(store.gattling(1).report_latched(), "stage+value clear leaves the latch");
+    assert!(store.gattling_is_stored(1));
+
+    store.clear_gattling_stage(42);
+    store.clear_gattling_stage_value(42);
+    assert!(!store.contains(42));
+    assert!(!store.gattling_is_stored(2));
+}
+
+#[test]
+fn gattling_resume_rearms_latch_from_unwritten_and_default_but_stored_rows() {
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let mut store = store_of([1, 2, 3]);
+    // Unwritten row: the latch makes the value non-default, so it stores.
+    store.resume_gattling_report_loop(1);
+    assert!(store.gattling_is_stored(1));
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 0));
+    assert!(store.gattling(1).report_latched());
+
+    // A stored default (materialised by a hand-out) re-arms in place.
+    store.gattling_mut(2).unwrap();
+    assert!(store.gattling_is_stored(2));
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    store.resume_gattling_report_loop(2);
+    assert!(store.gattling(2).report_latched());
+    assert!(store.gattling_is_stored(2));
+
+    // Stage and value are kept when re-arming a latched row.
+    store.set_gattling(3, GattlingState::from_fields(1, 321, false));
+    store.resume_gattling_report_loop(3);
+    assert_eq!((store.gattling(3).stage(), store.gattling(3).value()), (1, 321));
+    assert!(store.gattling(3).report_latched());
+
+    store.resume_gattling_report_loop(42);
+    assert!(!store.contains(42));
+}
+
+#[test]
+fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
+    use crate::rules::gattling_type::GattlingStages;
+    use crate::sim::combat::gattling_state::GattlingState;
+
+    let table = GattlingStages::from_fields(3, [50, 100, 150, 0, 0, 0], [50, 100, 150, 0, 0, 0], 10, 5);
+    let mut store = store_of([1, 2, 3]);
+    store.set_gattling(1, GattlingState::from_fields(1, 52, true));
+    assert!(store.idle_decay_gattling(1, &table, false), "47 > 0 after decay");
+    assert_eq!((store.gattling(1).stage(), store.gattling(1).value()), (0, 47));
+    assert!(store.gattling(1).report_latched(), "decay leaves the latch");
+
+    store.set_gattling(2, GattlingState::from_fields(0, 3, false));
+    assert!(!store.idle_decay_gattling(2, &table, false), "decays to zero");
+    assert_eq!(store.gattling(2), &GattlingState::default());
+    assert!(store.gattling_is_stored(2), "stored row keeps storage at default");
+
+    assert!(!store.idle_decay_gattling(3, &table, false), "unwritten row is at zero");
+    assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
+    assert!(!store.idle_decay_gattling(42, &table, false));
+    assert!(!store.contains(42));
+}
+
+/// Phobos `0x412B40` reads each bucket of the square once, clamped to the
+/// 20 x 20 grid; the original's runs skip (3, 1) and its like.
+#[test]
+fn phobos_air_query_reads_the_whole_square_once() {
+    use crate::sim::occupancy_buckets::{
+        air_spatial_query_bucket_order, phobos_air_query_bucket_order,
+    };
+    // An extent of 10 makes a bucket one cell wide.
+    let square: Vec<u16> = phobos_air_query_bucket_order((5, 5), 3, 10, 10).collect();
+    let expected: Vec<u16> = (2..=8)
+        .flat_map(|row| (2..=8).map(move |column| row * 20 + column))
+        .collect();
+    assert_eq!(square, expected);
+    let stock: Vec<u16> = air_spatial_query_bucket_order(5, 5, 3, 10, 10).collect();
+    assert!(!stock.contains(&(6 * 20 + 8)));
+    assert!(square.contains(&(6 * 20 + 8)));
+    let near_origin: Vec<u16> = phobos_air_query_bucket_order((-1, 0), 0, 10, 10).collect();
+    assert_eq!(near_origin, [0, 20]);
+    let far_corner: Vec<u16> = phobos_air_query_bucket_order((19, 19), 1, 21, 21).collect();
+    assert_eq!(far_corner, [378, 379, 398, 399]);
 }

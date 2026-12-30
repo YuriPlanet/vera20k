@@ -13,13 +13,15 @@ use crate::app::external_launch::ExternalLaunch;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
 use crate::app::match_runtime::state::MatchState;
 use crate::app::online_driver::setup;
 use crate::app::online_driver::wol::{self, WolCall};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
-use crate::app::shell_network_setup::{NetworkSetupEvent, NetworkSetupRequest};
+use crate::app::shell_network_setup::{
+    NetworkSetupEvent, NetworkSetupProtocol, NetworkSetupRequest,
+};
 use crate::app::shell_wol::live_service::{
     self as svc, LiveService, POLL_INTERVAL, match_report, problem_chat_open,
     sign_in::forget_deleted_account_storage,
@@ -91,6 +93,15 @@ pub(super) fn put_service(frontend: &mut FrontendState, service: LiveService) {
     }
 }
 
+/// Keep the note on this player's online match ([`crate::util::match_exit`])
+/// at what the visit's service says of it, or the one that still settles a
+/// closed visit.
+pub(super) fn note_match(frontend: &FrontendState) {
+    let service = frontend.wol.as_ref().and_then(WolVisit::live_service);
+    let seat = service.and_then(LiveService::seat);
+    crate::util::match_exit::follow(seat.or_else(|| frontend.online_cleanup.seat()));
+}
+
 /// What a lobby step leaves for the client once it has decided with the
 /// owners it reads, in order: the client's reducers, and the later steps
 /// that read what those changed.
@@ -109,6 +120,9 @@ enum Effect {
     Notice(String),
     /// The start failed, and the player hears why ([`failed_start`]).
     FailStart(String),
+    /// The match began without this game, which leaves its room
+    /// ([`leave_start`]).
+    LeaveStart(String),
     /// A network loading under way ends with this line.
     CancelLoading(String),
     /// A launcher's match ends with this reason.
@@ -185,14 +199,24 @@ fn run(
                 Vec::new()
             }
             Effect::FailStart(text) => {
-                if crate::app::loading::pump::cancel_network_loading(state, &text) {
+                if crate::app::loading::pump::cancel_network_loading(state, &text, None) {
                     Vec::new()
                 } else {
-                    failed_start(&mut state.frontend, text)
+                    failed_start(
+                        &mut state.frontend.wol,
+                        &mut state.frontend.network_setup_protocol,
+                        &mut state.match_state.session,
+                        text,
+                    )
                 }
             }
+            Effect::LeaveStart(text) => leave_start(
+                &mut state.frontend.wol,
+                state.frontend.network_setup_protocol.as_ref(),
+                text,
+            ),
             Effect::CancelLoading(text) => {
-                crate::app::loading::pump::cancel_network_loading(state, &text);
+                crate::app::loading::pump::cancel_network_loading(state, &text, None);
                 Vec::new()
             }
             Effect::FailExternalLaunch(text) => {
@@ -447,7 +471,8 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             service.set_switching_room(None);
         }
         let session_mode = state.match_state.session_mode();
-        for request in setup_requests(&mut state.frontend, session_mode, &service) {
+        let protocol = state.frontend.network_setup_protocol.as_mut();
+        for request in setup_requests(protocol, session_mode, &service) {
             let starts = matches!(request, NetworkSetupRequest::StartGame { .. });
             let sent = request_setup(
                 &mut state.frontend,
@@ -515,12 +540,20 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     Effect::FailWatch("VERA:RelayConnectionFailed")
                 } else {
                     log::warn!("Online relay admission failed ({line}): {error:#}");
-                    abandon_admission(
-                        &mut state.frontend,
-                        &mut state.match_state,
+                    let effect = abandon_admission(
+                        state.frontend.network_setup_protocol.as_ref(),
                         &mut service,
                         line,
-                    )
+                        Instant::now(),
+                    );
+                    // The lobby can have begun the match without this game
+                    // hearing of it: then the others are loading it.
+                    crate::app::lan_service::leave_failed_start(
+                        state.match_state.lan_service.as_mut(),
+                        &state.match_state.session,
+                    );
+                    cancel_pending(&mut state.frontend, &mut state.match_state, &mut service);
+                    effect
                 };
                 applied(run(state, &mut service, vec![effect]));
             }
@@ -553,6 +586,13 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 state.frontend.chrome.shell_route(),
                 state.frontend.chrome.screen(),
             );
+            // Nobody answers a box in a closed or an invisible test window.
+            let reading = state.frontend.main_menu.shell_message_box().is_some()
+                && !state.exit.saying_goodbye()
+                && !crate::app::App::invisible_spawn_window(
+                    &state.platform,
+                    &state.external_launch,
+                );
             poll_spawned_exit(
                 &state.platform,
                 &state.renderer,
@@ -566,6 +606,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 &mut state.audio,
                 &state.settings,
                 &state.external_launch,
+                reading,
                 &mut service,
             );
         }
@@ -581,7 +622,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
     let kicked_notice = service.take_watch_kicked_notice();
     put_service(&mut state.frontend, service);
     if let Some((_key, line)) = kicked_notice {
-        if !crate::app::loading::pump::cancel_network_loading(state, &line) {
+        if !crate::app::loading::pump::cancel_network_loading(state, &line, None) {
             crate::app::shell_wol::hold_problem_line(state.frontend.wol.as_mut(), line);
             crate::app::App::return_disconnected_to_main_menu(state);
         }
@@ -617,25 +658,26 @@ fn suppresses_setup_requests(service: &LiveService) -> bool {
 
 /// The room setup's requests this poll sends to the lobby.
 fn setup_requests(
-    frontend: &mut FrontendState,
+    protocol: Option<&mut NetworkSetupProtocol>,
     session_mode: SessionMode,
     service: &LiveService,
 ) -> Vec<NetworkSetupRequest> {
+    let Some(protocol) = protocol else {
+        return Vec::new();
+    };
     if suppresses_setup_requests(service) {
         // A watcher's setup is no room's: it tells the lobby nothing.
-        if let Some(protocol) = frontend.network_setup_protocol.as_mut() {
-            protocol.take_service_requests();
-        }
+        protocol.take_service_requests();
         return Vec::new();
     }
     if session_mode != SessionMode::Wol {
         return Vec::new();
     }
-    let requests = frontend
-        .network_setup_protocol
-        .as_mut()
-        .map(|protocol| protocol.take_service_requests())
-        .unwrap_or_default();
+    let requests = if service.giving_up_start() {
+        protocol.take_leave_request()
+    } else {
+        protocol.take_service_requests()
+    };
     let prepares_start = requests
         .iter()
         .any(|request| matches!(request, NetworkSetupRequest::StartGame { .. }));
@@ -676,21 +718,28 @@ fn refused_setup_text(strings: &Strings, error: &anyhow::Error) -> String {
     }
 }
 
-/// A start whose relay admission failed: it is cancelled, and a lobby match
-/// already formed for it finishes, then the start fails with `line`.
+/// A start whose relay admission failed ends with `line`. Where the room
+/// outlives it, this game finishes the lobby match already formed for it,
+/// which ends the start for everyone. If the lobby has begun the match, the
+/// others hear it from this game itself
+/// ([`crate::app::lan_service::leave_failed_start`]), and it leaves the room,
+/// which stays closed until each of them has finished.
 fn abandon_admission(
-    frontend: &mut FrontendState,
-    match_state: &mut MatchState,
+    protocol: Option<&NetworkSetupProtocol>,
     service: &mut LiveService,
     line: &str,
+    now: Instant,
 ) -> Effect {
-    let abort_match_id = service.pending_abort_match_id();
-    cancel_pending(frontend, match_state, service);
-    if let Some(match_id) = abort_match_id {
-        service.hold_match(Some(match_id));
-        service.begin_finish(Instant::now());
+    let keeps_room = crate::app::shell_network_setup::start_keeps_room(protocol);
+    let began = service.pending_began();
+    if let Some(match_id) = service.pending_abort_match_id(keeps_room) {
+        service.give_up_start(match_id, now);
     }
-    Effect::FailStart(tr(line))
+    if keeps_room && began {
+        Effect::LeaveStart(tr(line))
+    } else {
+        Effect::FailStart(tr(line))
+    }
 }
 
 pub(super) fn notice(
@@ -788,25 +837,37 @@ fn show_problem_line(
     }
 }
 
-/// The start failed: a launch has nothing to return to; a setup the lobby
-/// runner has not taken keeps its screen and hears why in its chat; else the
-/// reason waits for the chat the player lands in.
-fn failed_start(frontend: &mut FrontendState, text: String) -> Vec<Effect> {
-    if crate::app::shell_wol::spawned_visit(frontend.wol.as_ref()) {
+/// The start failed: a launch has nothing to return to; a setup keeps its
+/// screen and hears why in its chat, a room even once its players' connections
+/// were being checked; a Quick Match then leaves ([`leave_start`]).
+fn failed_start(
+    wol: &mut Option<WolVisit>,
+    protocol: &mut Option<NetworkSetupProtocol>,
+    session: &mut MatchSession,
+    text: String,
+) -> Vec<Effect> {
+    use crate::app::shell_network_setup::{start_keeps_room, undo_start, verify};
+    if crate::app::shell_wol::spawned_visit(wol.as_ref()) {
         // No room or setup to return to: the launch itself failed.
         return vec![Effect::FailExternalLaunch(text)];
     }
-    let verifying =
-        crate::app::shell_network_setup::verify(frontend.network_setup_protocol.as_ref()).is_some();
-    if !verifying && let Some(protocol) = frontend.network_setup_protocol.as_mut() {
-        // A rejected HTTP Start has not handed the setup to the lobby runner.
-        // Keep the ordinary host/join screen and release its pending input.
-        protocol.set_start_phase(crate::app::shell_network_setup::StartPhase::Idle);
+    let stays = start_keeps_room(protocol.as_ref()) || verify(protocol.as_ref()).is_none();
+    if stays && let Some(protocol) = protocol.as_mut() {
+        undo_start(protocol, session);
         return vec![Effect::Notice(text)];
     }
-    // VERA: the abort leaves the room, and the setup's chat with it
-    // (`start_aborted`), so the reason waits for the chat the player lands in.
-    crate::app::shell_wol::hold_problem_line(frontend.wol.as_mut(), text);
+    leave_start(wol, protocol.as_ref(), text)
+}
+
+/// The original game's abort: it leaves the room, and the setup's chat with
+/// it (`start_aborted`), so the reason waits for the chat the player lands in.
+fn leave_start(
+    wol: &mut Option<WolVisit>,
+    protocol: Option<&NetworkSetupProtocol>,
+    text: String,
+) -> Vec<Effect> {
+    let verifying = crate::app::shell_network_setup::verify(protocol).is_some();
+    crate::app::shell_wol::hold_problem_line(wol.as_mut(), text);
     vec![if verifying {
         Effect::SetupIgnored(NetworkSetupEvent::Negotiated { result: 1 })
     } else {
@@ -947,6 +1008,7 @@ mod tests {
             false,
             crate::app::shell_wol::live_service::RELAY_TIMEOUT,
             "11111111-1111-1111-1111-111111111111".into(),
+            true,
             true,
             "m-watch",
         );

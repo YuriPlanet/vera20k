@@ -103,7 +103,12 @@ into `/mods/<composite_key>` inside `file_system::memory` on Web):
 3. **Hardlink-or-copy staging:** Regular files from each mod are linked into
    the private staging directory in load order (`0..n`), falling back to
    streaming copies across filesystems and rejecting symlinks or unsafe path
-   components. The directory drops automatically when the process exits; no
+   components. The directory (`util::mod_package::StackFolder`) is
+   `Mods/.vera20k-stack-*`, on the mods' own drive so that links work, and the
+   system's temporary folder only where `Mods` cannot be written or its drive
+   has no hard links. It is deleted when the game closes. A running game keeps
+   it locked, and every start, with or without a stack, deletes the unlocked
+   ones over a minute old that a crash left in either place. No
    installed mod folder under `Mods/` is ever modified, so a staged name is
    removed before new text is written to it (it can be a hard link).
 
@@ -117,6 +122,7 @@ The composer handles each artifact class explicitly inside the staged folder:
 | --- | --- | --- |
 | **Loose art, audio, 3D models, maps, campaigns, `hd_art/pack/`, `widescreen/`, `Taunts/`** | Ordered overlay; later mod wins on case-insensitive relative path collisions, non-colliding files union. | Matches standard retail and `ModPackage` override semantics with zero consumer changes. |
 | **Core INI roots** (`rulesmd.ini`, `artmd.ini`, `aimd.ini`, `soundmd.ini`, `evamd.ini`, `thememd.ini`, `battlemd.ini`, `missionmd.ini`, `mapselmd.ini`, `mpmodesmd.ini`, `missionsmd.pkt`) | If 0 mods supply a root, stock loads. If 1 mod supplies it, that filename stays in `[Files]`. If 2+ mods supply it: stock-named loose roots (e.g. `rulesmd.ini`) are staged under non-shadowing basenames (`mm-00-rules.ini`, `mm-01-rules.ini`), and the composer emits a synthetic root `mm-rules.ini` referenced by `[Files] Rules=mm-rules.ini` that includes stock `rulesmd.ini` first and then each contributing mod's root in exact user order. | Modular VERA20k mods (such as VERA20k Extended's `tc-rules.ini`) declare custom `[Files]` roots that `[$Include]` retail `rulesmd.ini`. Naive overwrite would discard earlier mods or invert order. Placing retail `rulesmd.ini` first lets Phobos `SavedIncludes` read stock once and skip duplicate `1=rulesmd.ini` lines while layering every mod in exact order. Because `rules::ini_directives::process_directives` selects one include dialect per root load, the composer emits `[$Include]`, which every game expands, and rewrites the `[#include]` headers of root and nested Ares files to it (`[#include]` expands only in a game read the Ares way). `missionsmd.pkt` holds no includes: the mods' map lists merge into one `mm-mapcatalog.pkt`, and the later mod describes a map both list. |
+| **Included INIs** (`units.ini` listed in `[$Include]` or `[#include]`) | Where two mods ship a file of the same name and an INI lists it, each mod's lists keep meaning its own copy: one copy keeps the name (the last mod's) and the others are staged as `mm-<mod>-inc-<name>` with the lists that mean them rewritten (`multi_mod::includes`). Copies with the same bytes stay one file, unless a mod between them has another. A later mod that ships the file without including it itself is a patch and replaces it for every mod before it. A list that names a file its mod does not ship means the nearest earlier mod's. A mod's own copy of `rulesmd.ini` beside a root of another name is included right after the original game's, before any mod's own root. | An include names a file but not whose, and every name is looked up in the one staged folder. The game reads each name once per root, so a shared file read again in a later mod's turn would undo what the mods between changed. |
 | **`strings.ini`, `strings.<tag>.ini`** | Merged key-by-key in mod order (case-insensitive key match keeping original spelling, later value wins) per language tag. Requires valid UTF-8 and refuses invalid encodings explicitly instead of corrupting characters. | Lossless text composition across mods with zero changes to `i18n`. |
 | **`veraui.ini`** | Merged section-by-section and key-by-key in mod order (later wins). Requires valid UTF-8. | Lets HUD and `[VeraStatus]` mods stack without touching `ui::match_layout`. |
 | **Colliding MIX archives** (`expandmdNN.mix`, `ecache*.mix`, `elocal*.mix`) | Later mods keep higher `expandmdNN` slots (`99` down) and colliding archives from earlier mods shift into unused lower `NN` slots, preserving both intra-mod and cross-mod priority. Whenever 2+ mods contribute to the `ecache*` or `elocal*` family, every archive in that family receives an inverted order-preserving prefix (`{family}_{inv_mod:02}_{rank:03}_{stem}.mix`) so later mods sort alphabetically first (matching `mount_wildcard_archives`'s first-match-wins index) while preserving each mod's internal ascending order. Over 100 total expansion archives returns an explicit error. | Prevents Mod 2's `expandmd99.mix` or `ecache*`/`elocal*` archives from silently erasing or losing to Mod 1's archives, with zero `AssetManager` changes. |
@@ -125,7 +131,7 @@ The composer handles each artifact class explicitly inside the staged folder:
 | **Wasm modules** (`rules.wasm`, `ui.wasm`) | A lone `rules.wasm` or `ui.wasm` stages at root; 2+ `rules.wasm` (or 2+ `ui.wasm`) stage under `vera-multimod/00-rules.wasm`, `vera-multimod/01-rules.wasm`, ... alongside `vera-multimod/wasm-order.ini`. Every `[UI]` entry (including a lone `ui.wasm` in a 2+ mod stack) records its original `storage_key` and optional `RulesLayer` index linking it to the same source mod's `rules.wasm` layer (or omitting `RulesLayer` when that mod ships no `rules.wasm`). | Preserves every mod's Wasm package in exact execution order, keeps per-mod `ui.wasm` storage intact, prevents cross-mod message routing when only a subset of mods ship `rules.wasm`/`ui.wasm`, and hashes everything automatically for multiplayer. |
 
 > **Full-copy INIs vs. delta INIs:** If a later mod ships a complete copy of
-> `rulesmd.ini` (such as one created by **New Mod**) rather than a delta
+> `rulesmd.ini` (such as one created by **Make Your Own**) rather than a delta
 > included via `[$Include]`, its stock-copied keys will overwrite earlier mods'
 > edits to those same keys when merged after them. Put total-conversion or
 > full-copy mods earlier in the load order and modular/delta mods after them.
@@ -234,7 +240,7 @@ in `Mods/` in one ordered list:
 - **Disabled mods** appear immediately below them in alphabetical order.
 - Enabled and disabled mods remain identical, untouched folders on disk;
   highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
-  `Needs`) and supports **Check Files**.
+  `Needs`).
 - **Controls:**
   - **Enable Mod / Disable Mod:** updates dynamically for the selected mod; one
     click adds a disabled mod to the end of the active order or removes an
@@ -244,10 +250,10 @@ in `Mods/` in one ordered list:
   - **Apply Order:** enabled whenever the edited order differs from the
     running stack or saved `[MultiMod]` list; confirms, saves `[MultiMod]`,
     and restarts cleanly via `Restart::Mod`.
-  - **Check Files**, **New Mod**, **Get Mods** (desktop; downloaded mods show
-    an installed notice and are highlighted when returning to the Multi-Mod
-    list without modifying `[Paths] Mod`), **Open Mods Folder** (or **Export
-    Mod** on Android), and **Back** stay available.
+  - **Get Mods** (desktop; downloaded mods show an installed notice and are
+    highlighted when returning to the Multi-Mod list without modifying
+    `[Paths] Mod`), **Open Mods Folder** (or **Export Mod** on Android), and
+    **Back** stay available.
 - **Conflicting full-conversion warning banner:** Multi-Mod Mode still allows
   enabling multiple full-conversion mods (e.g. an external `ClientInstall` mod
   plus a standalone `rulesmd.ini`/`aimd.ini` overhaul), but whenever two or
@@ -261,7 +267,8 @@ in `Mods/` in one ordered list:
   the Add Mod dialog cannot be opened — so players never confuse destructive
   on-disk part merging with non-destructive multi-mod composition. Turn off
   Multi-Mod Mode (or drop folders into **Open Mods Folder**) when importing a
-  multi-part archive to disk.
+  multi-part archive to disk. **Make Your Own** is part of Add Mod, so turn the
+  mode off to start a new mod, too.
 
 ## Where VERA20k owns it
 
@@ -271,8 +278,9 @@ in `Mods/` in one ordered list:
   `vera-multimod/` manifest parser (`WasmOrderManifest`,
   `MapAdditionsManifest`), `composite_folder_key`, and `ModFolder` staging
   helpers.
-- `app/multi_mod.rs` — the composite `ModFolder::Prepared` + merged
-  `ModDefinition` builder.
+- `app/multi_mod.rs` — the composite `ModFolder` (in a `StackFolder`) +
+  merged `ModDefinition` builder; `app/multi_mod/includes.rs` tells apart
+  included files of one name.
 - `app/mods.rs` — Multi-Mod branch in `begin` / `launch_mod` / `resolve`,
   `keep_multi_choice`, `ModSwitch::Picture` prepared-path handling, and the
   Mods page draft state machine.
@@ -306,11 +314,23 @@ in `Mods/` in one ordered list:
   MIX to rewrite its dialect: the stack then loads with `[#include]` when an
   addon uses it and none uses `[$Include]`, because
   `rules::ini_directives::process_directives` selects one dialect per root load.
-- Two mods that each include a file of the same name (such as `units.ini`)
-  share one staged file, so only the later mod's copy loads.
-- The stack is staged in the system's temporary folder. Where that is on
-  another drive than `Mods`, every start copies the mods instead of linking
-  them, and a game that did not exit normally leaves the copy behind.
+- Include lists inside a MIX archive, an encrypted INI or a map are not
+  rewritten. Where two mods ship the file such a list names, it gets the copy
+  that keeps the plain name: that of the last mod whose encrypted INIs, or
+  core INIs in its numbered expansion archives, list the file (a
+  `ClientInstall` counts as one), else the last mod's. Lists in other archives
+  (`ecache*`, `elocal*`) are not searched. A copy inside a MIX archive gives
+  way to another mod's loose one.
+- A core INI that a mod has only inside an archive is not layered: another
+  mod's loose one hides it.
+- A folder with nothing but INIs of its own names is a pack of map additions,
+  also where one of them has the name of a file an earlier mod includes. It
+  changes Skirmish and online maps, not that file.
+- Two mods' different copies of an included file both load, so a later mod's
+  shorter copy does not take out what the earlier one adds.
+- Where the `Mods` drive has no hard links (exFAT, some Android storage) or
+  `Mods` cannot be written, every start copies the mods to the system's
+  temporary folder.
 - The merged rules don't say which mod wrote an INI trigger. Its `Wasm:` names
   go to the last mod that has them all, while a variable two mods both declare
   is the first mod's, so mods should use names of their own.

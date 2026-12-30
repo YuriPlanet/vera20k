@@ -45,6 +45,10 @@ pub(crate) struct WallBuildingRoles {
     pub gdi_ns: bool,
     pub nod_ew: bool,
     pub nod_ns: bool,
+    /// In `[AI] EWGates=` or `NSGates=` while Phobos plays, whose hooks at
+    /// `0x00480552`, `0x00441053` and `0x004410E1` read those lists.
+    pub listed_ew: bool,
+    pub listed_ns: bool,
 }
 
 impl WallBuildingRoles {
@@ -54,12 +58,17 @@ impl WallBuildingRoles {
             name.as_deref()
                 .is_some_and(|name| name.eq_ignore_ascii_case(type_id))
         };
+        let listed = |gates: &[String]| {
+            rules.phobos() && gates.iter().any(|gate| gate.eq_ignore_ascii_case(type_id))
+        };
         Self {
             tower: matches(&types.wall_tower),
             gdi_ew: matches(&types.gdi_gate_one),
             gdi_ns: matches(&types.gdi_gate_two),
             nod_ew: matches(&types.nod_gate_one),
             nod_ns: matches(&types.nod_gate_two),
+            listed_ew: listed(&rules.ew_gate_types),
+            listed_ns: listed(&rules.ns_gate_types),
         }
     }
 }
@@ -89,7 +98,12 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 impl WallBuildings<'_> {
-    pub(crate) fn connects(self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool {
+    pub(crate) fn connects(
+        self,
+        cell: (u16, u16),
+        family: Option<WallFamily>,
+        east_west: bool,
+    ) -> bool {
         let Some(occupants) = self.occupancy.get(cell.0, cell.1) else {
             return false;
         };
@@ -101,19 +115,26 @@ impl WallBuildings<'_> {
             .filter_map(|(building, _)| self.interner.try_resolve(building.type_ref()))
             .any(|type_id| {
                 let roles = WallBuildingRoles::for_type(self.rules, type_id);
-                match (family, east_west) {
-                    (WallFamily::Gdi, true) => roles.tower || roles.gdi_ew,
-                    (WallFamily::Gdi, false) => roles.tower || roles.gdi_ns,
-                    (WallFamily::Nod, true) => roles.nod_ew,
-                    (WallFamily::Nod, false) => roles.nod_ns,
-                }
+                let listed = if east_west {
+                    roles.listed_ew
+                } else {
+                    roles.listed_ns
+                };
+                listed
+                    || match (family, east_west) {
+                        (Some(WallFamily::Gdi), true) => roles.tower || roles.gdi_ew,
+                        (Some(WallFamily::Gdi), false) => roles.tower || roles.gdi_ns,
+                        (Some(WallFamily::Nod), true) => roles.nod_ew,
+                        (Some(WallFamily::Nod), false) => roles.nod_ns,
+                        (None, _) => false,
+                    }
             })
     }
 }
 
 impl WallBuildingConnect for WallBuildings<'_> {
     #[inline]
-    fn connects(&self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool {
+    fn connects(&self, cell: (u16, u16), family: Option<WallFamily>, east_west: bool) -> bool {
         (*self).connects(cell, family, east_west)
     }
 }

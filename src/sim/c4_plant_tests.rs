@@ -278,6 +278,32 @@ fn a_plant_replays_identically() {
     assert_eq!(run(), run());
 }
 
+/// Tanya walks up to a building and plants. Her weapons then wait 3 to 5
+/// frames; with Phobos they do not wait.
+#[test]
+fn phobos_a_planter_can_fire_again_at_once() {
+    let wait = |phobos| {
+        let mut rules = rules();
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, grid) = arena(&rules);
+        let building = spawn(&mut sim, &rules, "GAPILE", "Russians", 16, 10);
+        let tanya = spawn(&mut sim, &rules, "TANY", "Americans", 13, 10);
+        order_plant(&mut sim, "Americans", tanya, building);
+        for _ in 0..300 {
+            step(&mut sim, &rules, &grid);
+            let target = sim.substrate.entities.get(building).unwrap();
+            if target.building.pending_c4_detonation.pending().is_some() {
+                let rearm = sim.substrate.entities.rearm_timer(tanya).unwrap();
+                assert!(sim.session.binary_frame() as i32 - rearm.start_frame() <= 1);
+                return rearm.duration();
+            }
+        }
+        panic!("no charge planted");
+    };
+    assert!((3..=5).contains(&wait(false)));
+    assert_eq!(wait(true), 0);
+}
+
 /// A second planter reaching a building that already holds a charge
 /// (`+0x6DF`) leaves it as it is: it drops its destination, which stops its
 /// Walk, then rearms and scatters (`0x0051A550..0x0051A5A4`), drawing for

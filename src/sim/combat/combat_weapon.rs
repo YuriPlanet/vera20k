@@ -1615,7 +1615,27 @@ pub fn attacker_facts(
     mission: crate::sim::mission::MissionCom,
     obj: &ObjectType,
 ) -> AttackerFacts {
-    attacker_facts_with_effective_mission(entity, mission.effective(), obj)
+    attacker_facts_with_gattling_stage(entity, mission, obj, 0)
+}
+
+/// Build [`AttackerFacts`] with the attacker's gattling stage, read by the
+/// caller from the entity-store gattling column (`EntityStore::gattling`)
+/// before the call: `attacker_facts` takes only a `&GameEntity`, which no
+/// longer owns the column. Callers without a store keep the stage-0
+/// [`attacker_facts`] form.
+#[inline]
+pub fn attacker_facts_with_gattling_stage(
+    entity: &GameEntity,
+    mission: crate::sim::mission::MissionCom,
+    obj: &ObjectType,
+    gattling_stage: i32,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_stage(
+        entity,
+        mission.effective(),
+        obj,
+        gattling_stage,
+    )
 }
 
 /// Build [`AttackerFacts`] when the caller already carries the attacker's
@@ -1625,6 +1645,18 @@ pub fn attacker_facts_with_effective_mission(
     entity: &GameEntity,
     effective_mission: crate::sim::mission::MissionId,
     obj: &ObjectType,
+) -> AttackerFacts {
+    attacker_facts_with_effective_mission_and_gattling_stage(entity, effective_mission, obj, 0)
+}
+
+/// [`attacker_facts_with_gattling_stage`] for a caller that already carries
+/// the effective mission selector.
+#[inline]
+pub fn attacker_facts_with_effective_mission_and_gattling_stage(
+    entity: &GameEntity,
+    effective_mission: crate::sim::mission::MissionId,
+    obj: &ObjectType,
+    gattling_stage: i32,
 ) -> AttackerFacts {
     let kind = TechnoKind::from_category(entity.category());
     let deploy_fire_active = match kind {
@@ -1654,11 +1686,7 @@ pub fn attacker_facts_with_effective_mission(
         } else {
             None
         },
-        gattling_stage: if has_attachments && entity.gattling_is_stored() {
-            entity.gattling().stage()
-        } else {
-            0
-        },
+        gattling_stage,
         deploy_fire_active,
         is_occupied_building: if kind == TechnoKind::Building {
             is_occupied(entity, obj)

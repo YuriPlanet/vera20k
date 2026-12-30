@@ -235,7 +235,12 @@ where
     LoadProfile: FnOnce(&Path, &RetailStartupOptions) -> RetailOptionsLoad,
 {
     if capture_dimensions.is_some() {
-        RetailOptionsLoad::without_settings(&RetailStartupOptions::default())
+        let mut load = RetailOptionsLoad::without_settings(&RetailStartupOptions::default());
+        // A hidden run cannot know the player's choice, and its few frames
+        // would show the pack half read: it keeps the original art unless
+        // `VERA20K_HD_ART` asks for the pack's.
+        load.retained_profile.show_hd_art(false);
+        load
     } else if let Some(ra2_dir) = ra2_dir {
         load_profile(ra2_dir, startup_options)
     } else {
@@ -397,6 +402,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::util::match_exit::keep_in(config.paths.settings_dir());
             // Bot modules (RFC 0001 6j); the folder need not exist.
             crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
@@ -755,18 +762,32 @@ impl App {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let named_api = options_profile.graphics_api().backend();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        let first_backends = crate::app::persistence::startup_backend::backends(
-            game_config
-                .as_ref()
-                .map(|config| config.paths.settings_dir()),
-            named_api,
-        );
+        let settings_dir = game_config
+            .as_ref()
+            .map(|config| config.paths.settings_dir());
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+        let first_backends = if map_picture {
+            // A map-picture child shares the settings folder with the game
+            // that may kill it: it reads the record but touches neither the
+            // start marker nor the record.
+            crate::app::persistence::startup_backend::backends_for_auxiliary_run(
+                settings_dir,
+                named_api,
+            )
+        } else {
+            crate::app::persistence::startup_backend::backends(settings_dir, named_api)
+        };
         // An API that has no adapter here or cannot start (the one VERA.INI
         // names, or the start record's DirectX 12 on a Windows without it)
         // gives way to the next the start record allows, the default set last.
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let (gpu, backends) = {
             let mut backends = first_backends;
+            let on_adapter: fn(&wgpu::AdapterInfo) = if map_picture {
+                |_| {}
+            } else {
+                crate::app::persistence::startup_backend::starting
+            };
             loop {
                 let created = match &window {
                     Some(window) => GpuContext::new(
@@ -776,7 +797,7 @@ impl App {
                             .owned_display_handle(),
                         capture || hidden_spawn_window,
                         backends,
-                        crate::app::persistence::startup_backend::starting,
+                        on_adapter,
                     ),
                     #[cfg(not(all(
                         feature = "wasm",
@@ -795,8 +816,16 @@ impl App {
                     Ok(gpu) => break (gpu, backends),
                     Err(error) => error,
                 };
-                let Some(next) = crate::app::persistence::startup_backend::after_failure(backends)
-                else {
+                let next = if map_picture {
+                    crate::app::persistence::startup_backend::after_failure_for_auxiliary_run(
+                        backends,
+                        named_api,
+                        settings_dir,
+                    )
+                } else {
+                    crate::app::persistence::startup_backend::after_failure(backends)
+                };
+                let Some(next) = next else {
                     return Err(error);
                 };
                 log::warn!(
@@ -1429,6 +1458,7 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
+                        cheat_rpc: Default::default(),
                         sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
                             vera20k_core::sim_drivers(),
                         ),
@@ -1564,6 +1594,8 @@ impl App {
                     ),
                     random: crate::app::process_random::ProcessRandom::new(frontend_seed.value),
                     startup: crate::app::startup::Startup::new(startup_files, startup_splash),
+                    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                    startup_popup: Default::default(),
                     exit: Default::default(),
                     device_loss: Default::default(),
                     maps: crate::app::maps::Maps::new(scenario_catalog, skirmish_modes),
@@ -2412,10 +2444,11 @@ mod tests {
         );
 
         assert!(!profile_loader_called.get());
-        assert_eq!(
-            options_load,
-            RetailOptionsLoad::without_settings(&RetailStartupOptions::default())
-        );
+        // The defaults, but for HD art: a hidden run keeps the original art.
+        let mut expected = RetailOptionsLoad::without_settings(&RetailStartupOptions::default());
+        assert!(expected.retained_profile.hd_art_on());
+        expected.retained_profile.show_hd_art(false);
+        assert_eq!(options_load, expected);
         assert_eq!(
             startup_window_projection(options_load.startup_shell_screen, capture_dimensions),
             (1024, 768, false)

@@ -19,7 +19,7 @@ pub const GAME_VERSION: &str = env!("VERA20K_GAME_VERSION");
 
 /// `1`, `1.2` or `1.2.3` as three numbers, absent ones 0; anything else,
 /// such as a later scheme this build does not know, is `None`.
-fn version_parts(text: &str) -> Option<[u32; 3]> {
+pub(crate) fn version_parts(text: &str) -> Option<[u32; 3]> {
     let mut parts = [0; 3];
     let mut given = text.trim().split('.');
     for part in &mut parts {

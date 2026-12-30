@@ -523,12 +523,15 @@ pub fn dispatch_sim_sound_events_gated(
                 continue;
             }
             SimSoundEvent::SuperWeaponLaunched { owner, sw_type, .. }
+            | SimSoundEvent::SuperWeaponLaunchedByTrigger { owner, sw_type, .. }
             | SimSoundEvent::NuclearLaunchFinished { owner, sw_type } => {
                 use crate::rules::superweapon_type::SuperWeaponKind;
                 let Some(sw) = rules.super_weapon(sim.interner().resolve(sw_type)) else {
                     continue;
                 };
-                if let SimSoundEvent::SuperWeaponLaunched { world, .. } = sim_event {
+                if let SimSoundEvent::SuperWeaponLaunched { world, .. }
+                | SimSoundEvent::SuperWeaponLaunchedByTrigger { world, .. } = sim_event
+                {
                     // The nuclear case emits its own stock activation and cleanup.
                     // An accepted Ares handler emits its SWTypeExt facts instead.
                     if sw.kind == SuperWeaponKind::MultiMissile || (ares && sw.ares_eva().is_some())
@@ -561,6 +564,12 @@ pub fn dispatch_sim_sound_events_gated(
                             source: SoundSource::from_coordinate(coordinate),
                         });
                     }
+                }
+                if matches!(
+                    sim_event,
+                    SimSoundEvent::SuperWeaponLaunchedByTrigger { .. }
+                ) {
+                    continue;
                 }
                 let Some(ready) = launch_drops_ready_line(sw.kind)
                     .filter(|_| owner_is_local(sim.interner(), owner, local_owner_name))
@@ -1194,8 +1203,13 @@ pub fn dispatch_sim_sound_events_gated(
             // its AddMessage plays the only sound.
             SimSoundEvent::LightningStormRefused { .. }
             | SimSoundEvent::PsychicDominatorRefused { .. } => continue,
-            SimSoundEvent::AresSuperWeaponFinished { owner, sw_type, .. } => {
-                if !owner_is_local(sim.interner(), owner, local_owner_name) {
+            SimSoundEvent::AresSuperWeaponFinished {
+                owner,
+                sw_type,
+                by_trigger,
+                ..
+            } => {
+                if by_trigger || !owner_is_local(sim.interner(), owner, local_owner_name) {
                     continue;
                 }
                 let Some(event) = rules
@@ -1411,6 +1425,7 @@ pub fn ares_superweapon_messages(
                 owner,
                 sw_type,
                 message: true,
+                ..
             }
             | SimSoundEvent::AresLightningStormApproaching { owner, sw_type } => {
                 line(sw_type, M::Launch, Some(owner))

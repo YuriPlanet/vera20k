@@ -121,6 +121,30 @@ fn fixture(case: &Value) -> Simulation {
     }
     sim
 }
+/// Debris bounces off the ramp table row the cell answers with.
+#[test]
+fn debris_bounces_off_the_phobos_ramp() {
+    let mut sim = Simulation::new();
+    sim.map.resolved_terrain = Some(crate::map::resolved_terrain::test_flat_ground_grid(4));
+    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    terrain.cell_mut_for_test(1, 1).unwrap().slope_type = 3;
+    terrain.cell_mut_for_test(2, 1).unwrap().slope_type = 7;
+    let mut rules = fixture_rules();
+    for (phobos, expected) in [(false, [3, 7]), (true, [23, 7])] {
+        rules.set_phobos_for_test(phobos);
+        let terrain = ResolvedBounceTerrain {
+            occupancy: &sim.substrate.occupancy,
+            entities: &sim.substrate.entities,
+            interner: &sim.interner,
+            terrain: sim.map.resolved_terrain.as_ref(),
+            overlays: None,
+            rules: &rules,
+        };
+        let ramps = [1, 2].map(|x| terrain.ramp(IVec3::new(x * 256 + 128, 384, 0)));
+        assert_eq!(ramps, expected, "phobos={phobos}");
+    }
+}
+
 #[test]
 fn native_bounce_ground_deck_contacts_match_original_update() {
     let cases: Value = serde_json::from_str(crate::test_fixture::text(

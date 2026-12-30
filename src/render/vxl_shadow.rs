@@ -122,7 +122,9 @@ pub fn render_sections_with_hd(
 /// What the stencil rasteriser needs from the draw state, shared by
 /// [`supported`] and [`render_sections`] so the two gates cannot drift apart.
 fn raster_gate(params: &VxlRenderParams) -> bool {
-    params.scale == 1.0 && params.slope_type < 17 && params.slope_blend.is_none()
+    params.scale == 1.0
+        && crate::util::voxel_slope::row_slope(params.slope_type) < 17
+        && params.slope_blend.is_none()
 }
 
 /// Union of two stencil sprites, in the 256-buffer coordinates their offsets
