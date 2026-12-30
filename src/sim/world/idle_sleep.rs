@@ -141,6 +141,9 @@ pub(super) struct SleepCheck {
     /// The object's low-bridge tube column value the turn must leave.
     expected_low_bridge_tube_state:
         Option<vera20k_sim_world::sim::movement::state::LowBridgeTubeMovementState>,
+    /// The object's kratos aircraft-attitude column value the turn must leave.
+    expected_kratos_aircraft_attitude:
+        Option<vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>,
     /// The object's gattling column value the turn must leave.
     expected_gattling: vera20k_sim_world::sim::combat::gattling_state::GattlingState,
     /// The object's pending-entry column value the turn must leave.
@@ -478,6 +481,10 @@ impl Simulation {
                 .substrate
                 .entities
                 .low_bridge_tube_state(id),
+            expected_kratos_aircraft_attitude: self
+                .substrate
+                .entities
+                .kratos_aircraft_attitude(id),
             expected_gattling,
             expected_pending_entry: self.substrate.entities.pending_entry(id),
             hash,
@@ -539,6 +546,7 @@ pub(super) fn finish_sleep_check(
         check.expected_berserk,
         check.expected_low_bridge_tube_state.as_ref(),
         &before_gattling,
+        check.expected_kratos_aircraft_attitude.as_ref(),
         check.expected_pending_entry,
     );
     let after_fires = crate::util::sparse::Sparse::from_value(*store.damage_fires_at(slot));
@@ -552,6 +560,7 @@ pub(super) fn finish_sleep_check(
         store.berserk_at(slot),
         store.low_bridge_tube_slot_at(slot).as_deref(),
         &after_gattling,
+        store.kratos_aircraft_attitude_slot_at(slot).as_deref(),
         store.pending_entry_at(slot),
     );
     // A map can serialize in a different order. Compare values if the bytes differ.

@@ -113,6 +113,11 @@ Phobos 开启时，受 EMP 影响或因缺少供能建筑而停机的 Jumpjet �
 构造器种子继续生效；修改过的 `[JumpjetControls]` 只影响原版单独读取的
 `CruiseHeight` 显示阈值。
 
+Phobos 开启时，本段的 `Speed=` 与类型的 `JumpjetSpeed=` 会乘上单位的速度加成
+（`0x0054D138`）：补给箱、阵营的类型倍率、AttachEffect 速度，以及带 `FASTER`
+的晋升单位的 `VeteranSpeed=`。原版的 Jumpjet 对这些加成一概不理。被磁电坦克吊起的
+车辆使用 Jumpjet 运动方式，因此也按自身的加成计算。
+
 ## OmniFire
 
 `OmniFire.TurnToTarget=yes` 让静止的**无炮塔**单位在所选武器带

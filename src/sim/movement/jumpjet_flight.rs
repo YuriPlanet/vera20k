@@ -472,8 +472,9 @@ pub trait JumpjetFlightHost {
     fn landing_cell_claimed_by(&self, _cell: (i16, i16)) -> Option<u64> {
         None
     }
-    /// VERA: the owner's Wasm module `SpeedMultiplier` on `JumpjetSpeed=`
-    /// ([`JumpjetFlightParams::with_speed_factor`]); 1.0 without one.
+    /// The factor on `JumpjetSpeed=` ([`JumpjetFlightParams::with_speed_factor`]).
+    /// Natively none: VERA's Wasm module `SpeedMultiplier`, 1.0 without one,
+    /// times the Phobos speed bonuses with Phobos on.
     fn speed_factor(&self) -> f64 {
         1.0
     }

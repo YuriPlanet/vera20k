@@ -164,7 +164,18 @@ impl CruiseHost<'_> {
 
 impl JumpjetFlightHost for CruiseHost<'_> {
     fn speed_factor(&self) -> f64 {
-        self.owner().module_speed_factor()
+        let owner = self.owner();
+        let phobos = if self.rules.phobos() {
+            crate::sim::movement::phobos_speed_factor(
+                &self.sim.houses,
+                owner,
+                self.sim.object_type(owner.type_ref(), self.rules),
+                self.rules,
+            )
+        } else {
+            1.0
+        };
+        phobos * owner.module_speed_factor()
     }
     fn binary_frame(&self) -> u32 {
         self.frame
@@ -1819,6 +1830,66 @@ mod tests {
         );
     }
 
+    /// A Rocketeer shot down over a bridge is drawn with the ground objects as
+    /// soon as he hits the deck (`0x0054B17C`).
+    #[test]
+    fn a_crashed_rocketeer_changes_layer_as_he_lands() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::sim::world::display_layers::DisplayLayer;
+        use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS as DECK;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[InfantryTypes]\n0=JUMPJETUNIT\n[JUMPJETUNIT]\nStrength=125\nCrashable=yes\n",
+        ))
+        .unwrap();
+        // He falls ten a frame.
+        for (above, impact, layer) in [
+            (7, true, DisplayLayer::GROUND),
+            (12, false, DisplayLayer::AIR),
+        ] {
+            let mut sim = hovering_jumpjet(0x40);
+            super::super::lifecycle_tests::install_common_raw_terrain(
+                &mut sim,
+                24,
+                16,
+                0,
+                Some((10, 10)),
+            );
+            let (man, status) = sim
+                .substrate
+                .entities
+                .get_mut_with_status_for_test(1)
+                .unwrap();
+            man.set_category_for_test(EntityCategory::Infantry);
+            man.crash.set_crashing_for_test(true);
+            status
+                .lifecycle_mut_for_test()
+                .set_cell_marked_for_test(true);
+            man.position
+                .set_exact_z_leptons_for_test(Some(DECK + above));
+            let runtime = man
+                .locomotor
+                .as_mut()
+                .unwrap()
+                .jumpjet_runtime_mut()
+                .unwrap();
+            let mut flight = runtime.flight();
+            flight.set_target_height_for_test(-5);
+            *runtime = runtime
+                .clone()
+                .with_phase_for_test(jumpjet_flight::STATE_CRASH)
+                .with_flight_for_test(flight);
+            sim.resubmit_entity_display_for_test(1);
+            assert_eq!(sim.substrate.display.layer_of(1), Some(DisplayLayer::AIR));
+            let mut effects = Default::default();
+            let stats = sim
+                .tick_air_movement_with_cell_lists_one(1, &rules, None, &mut effects)
+                .unwrap();
+            assert_eq!(stats.impact, impact);
+            assert_eq!(sim.substrate.display.layer_of(1), Some(layer), "{above}");
+        }
+    }
+
     /// `g_HeightFactor`, read from the native startup chain, is the multiplier
     /// the cell top height applies to a building's art `Height=`.
     #[test]
@@ -1833,3 +1904,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, tests_sim_world_c_o))]
+#[path = "phobos_jumpjet_speed_tests.rs"]
+mod phobos_speed_tests;

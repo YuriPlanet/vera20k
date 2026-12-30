@@ -29,6 +29,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.kratos_aircraft_attitude.reserve(additional);
         self.pending_entry.reserve(additional);
     }
 
@@ -45,6 +46,8 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        kratos_aircraft_attitude:
+            Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
         pending_entry: PendingEntry,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
@@ -67,6 +70,7 @@ impl Columns {
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
+        edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.pending_entry, pending_entry);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
@@ -107,6 +111,7 @@ impl EntityStore {
             BerserkState::CALM,
             None,
             Sparse::EMPTY,
+            None,
             PendingEntry::EMPTY,
         );
         if changed_owner {
@@ -147,6 +152,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // Reset kratos aircraft attitude before any compaction can shift
+        // the hole, so a deferred hole never resurrects a stored attitude.
+        let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
         // Reset pending entry before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored pending entry.
         cols.pending_entry[slot] = PendingEntry::EMPTY;
@@ -180,6 +188,8 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            cols.kratos_aircraft_attitude[dest] =
+                std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
             cols.pending_entry[dest] = std::mem::take(&mut cols.pending_entry[src]);
         });
         let kept = cols.slots.len();
@@ -195,6 +205,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.kratos_aircraft_attitude.truncate(kept);
         cols.pending_entry.truncate(kept);
     }
 }
@@ -221,6 +232,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                     self.pending_entry_at(slot),
                 ),
             )?;
@@ -235,8 +247,18 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
         let mut store = Self::new();
         store.cols.reserve(entities.len());
         for (id, wire) in entities {
-            let (entity, hot, damage_fires, voxel_recoil, rocking, berserk, low_bridge_tube_state, gattling, pending_entry) =
-                wire.into_parts();
+            let (
+                entity,
+                hot,
+                damage_fires,
+                voxel_recoil,
+                rocking,
+                berserk,
+                low_bridge_tube_state,
+                gattling,
+                kratos_aircraft_attitude,
+                pending_entry,
+            ) = wire.into_parts();
             store.cols.put(
                 id,
                 entity,
@@ -247,6 +269,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                kratos_aircraft_attitude,
                 pending_entry,
             );
         }

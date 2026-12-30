@@ -68,6 +68,16 @@ const WATCH_SAMPLES: usize = 16;
 // the relay dropped it long before.
 const WATCH_SILENCE_MS: u32 = 60_000;
 const RECONNECT_MS: u32 = 3_000;
+// VERA: how long a STATUS must keep naming a player silent before the others
+// stop waiting for that player where the games themselves wait
+// (`judge_absence`). The relay names one it has not heard for ten seconds, so
+// a crash or a lost connection holds the others half a minute. A slow PC is
+// not named: its network thread answers through a long frame or loading step,
+// for up to a minute. A browser page has no such thread.
+const ABSENT_MS: u32 = 20_000;
+// When the match still runs this long after a game came to a hold, that game
+// stops the clock in place of the lead, who may have dropped out just now.
+const STAND_IN_PAUSE_MS: u32 = 5_000;
 // The relay allows a minute of silence while loading. Count time spent
 // listening for a status, not time spent waiting for another PC to load, nor
 // an outage in a match that keeps this place (`place_kept`).
@@ -172,10 +182,14 @@ pub struct MultiplayerPauseStatus {
     pub pending: bool,
 }
 
+/// This game's part at a hold: the lead stops the relay's clock for it at
+/// once, another player only when nobody has after a while, and one that has
+/// told the others to go on no more, since they may play on already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NarrativeHold {
     Player,
-    Host,
+    Lead,
+    Over,
 }
 
 /// A relay rate change, released when its first frame dispatches, or the
@@ -312,6 +326,25 @@ struct CanonicalPause {
     paused: bool,
     frame: u32,
     epoch: u64,
+    /// Whose request its last change answered.
+    source: u8,
+}
+
+/// VERA: the players the others no longer wait for (`judge_absence`).
+#[derive(Debug, Default)]
+struct Absence {
+    /// The last STATUS judged, by its number and when this game read it.
+    judged: Option<(u64, u32)>,
+    /// When this game last heard the relay again after a break.
+    back_since: Option<u32>,
+    /// This game came back to the relay, or late to the match, and is still
+    /// further behind than the others take to stand in for a lead.
+    catching_up: bool,
+    /// Since when each source has been named silent.
+    since: [Option<u32>; MAX_PEERS as usize],
+    absent: u32,
+    /// Every source named silent at some time in this match.
+    ever_silent: u32,
 }
 
 #[derive(Debug)]
@@ -850,6 +883,13 @@ pub(super) struct SequencedSession {
     speed_request: Option<SpeedRequest>,
     next_speed_request: u64,
     narrative_hold: Option<NarrativeHold>,
+    narrative_hold_since: Option<u32>,
+    /// The relay's newest frames as this game came to its last hold and as
+    /// it left it.
+    held_frames: std::ops::RangeInclusive<u32>,
+    /// The last pause made while this game was at a hold, whoever asked for
+    /// it (`abandoned_hold_pause`).
+    hold_pause_epoch: Option<u64>,
     narrative_pause_epoch: Option<u64>,
     late_narrative_pause_epoch: Option<u64>,
     suppress_narrative_pause_notice: bool,
@@ -884,6 +924,7 @@ pub(super) struct SequencedSession {
     // Other players the relay last said it has not heard from lately, and
     // the changes the app has yet to post.
     silent: u32,
+    absence: Absence,
     connection_changes: Vec<MatchConnectionChange>,
     // Players the relay last named as unable to keep up, this game's own
     // among them, and the changes the app has yet to post.
@@ -995,6 +1036,9 @@ impl SequencedSession {
             speed_request: None,
             next_speed_request: 1,
             narrative_hold: None,
+            narrative_hold_since: None,
+            held_frames: 1..=0,
+            hold_pause_epoch: None,
             narrative_pause_epoch: None,
             late_narrative_pause_epoch: None,
             suppress_narrative_pause_notice: false,
@@ -1023,6 +1067,7 @@ impl SequencedSession {
             speed_changes: Vec::new(),
             pause_changes: Vec::new(),
             silent: 0,
+            absence: Absence::default(),
             connection_changes: Vec::new(),
             behind: 0,
             lag_changes: Vec::new(),
@@ -1333,23 +1378,38 @@ impl SequencedSession {
 
     pub(super) fn set_narrative_hold(&mut self, hold: Option<NarrativeHold>) {
         if self.narrative_hold != hold {
+            let held = self.narrative_hold.is_some();
             self.narrative_hold = hold;
-            // The barrier no longer needs to acquire this pause. Keep the
-            // possible marker, since a packet already on the wire can win.
-            // Leaving the retry slot free also permits later pause requests.
-            if hold.is_none()
-                && let Some(request) = self
-                    .pause_request
-                    .take_if(|request| request.narrative && request.paused)
-                && request.last_sent.is_some()
-                && let Some(epoch) = request.expected_epoch.checked_add(1)
-                && epoch > self.pause.epoch
-            {
-                self.late_narrative_pause_epoch = Some(epoch);
+            self.narrative_hold_since = None;
+            // The world cannot run past a standing pause, so one that stands
+            // when a hold opens stands for that hold too.
+            if hold.is_some() && self.pause.paused {
+                self.hold_pause_epoch = Some(self.pause.epoch);
+            }
+            if hold.is_none() {
+                self.held_frames = *self.held_frames.start()..=self.head_frame;
+                self.withdraw_hold_pause();
+            } else if !held {
+                self.held_frames = self.head_frame..=u32::MAX;
             }
             self.last_narrative_pause_attempt = None;
             self.pace_meter.lag.reset();
             self.pause_found_behind = false;
+        }
+    }
+
+    /// The hold no longer needs to acquire its pause. Keep the possible
+    /// marker, since a packet already on the wire can win. Leaving the retry
+    /// slot free also permits later pause requests.
+    fn withdraw_hold_pause(&mut self) {
+        if let Some(request) = self
+            .pause_request
+            .take_if(|request| request.narrative && request.paused)
+            && request.last_sent.is_some()
+            && let Some(epoch) = request.expected_epoch.checked_add(1)
+            && epoch > self.pause.epoch
+        {
+            self.late_narrative_pause_epoch = Some(epoch);
         }
     }
 
@@ -1437,6 +1497,7 @@ impl SequencedSession {
                 self.fail(error);
             }
         }
+        self.judge_absence(now);
         // Drain replies first so a start arriving at the deadline wins.
         self.check_start_contact(transport, now);
         // During play silence is recoverable until the relay departs this source
@@ -1511,16 +1572,31 @@ impl SequencedSession {
         // another participant's pause wins before that EXIT is dispatched.
         if self.keep_running_for_exit {
             self.queue_pause_request(false, false);
-        } else if self.narrative_hold == Some(NarrativeHold::Host) {
-            if service_due(
-                self.last_narrative_pause_attempt,
-                now,
-                NARRATIVE_PAUSE_RETRY_MS,
-            ) && self.queue_pause_request(true, true)
+        } else if let Some(hold) = self.narrative_hold {
+            let since = *self.narrative_hold_since.get_or_insert(now);
+            let stands_in = now.wrapping_sub(since) as i32 >= STAND_IN_PAUSE_MS as i32;
+            // The others may have left long ago the hold a lead who is still
+            // catching up comes to.
+            let leads = hold == NarrativeHold::Lead && !self.absence.catching_up;
+            if hold == NarrativeHold::Over || self.out_of_touch(now) {
+                self.withdraw_hold_pause();
+            } else if self.pause.paused {
+                // Whoever lets the clock run on has left the hold, and this
+                // game is about to: only a retry later does it stop it again.
+                self.last_narrative_pause_attempt = Some(now);
+            } else if (leads || stands_in)
+                && service_due(
+                    self.last_narrative_pause_attempt,
+                    now,
+                    NARRATIVE_PAUSE_RETRY_MS,
+                )
+                && self.queue_pause_request(true, true)
             {
                 self.last_narrative_pause_attempt = Some(now);
             }
-        } else if self.narrative_pause_epoch == Some(self.pause.epoch) {
+        } else if self.narrative_pause_epoch == Some(self.pause.epoch)
+            || self.abandoned_hold_pause()
+        {
             self.queue_pause_request(false, true);
         }
         if let Some(request) = &mut self.pause_request {
@@ -1541,6 +1617,27 @@ impl SequencedSession {
         {
             self.last_pause_control = Some(now);
         }
+    }
+
+    /// This game hears no STATUS, or only just came back to the match. The
+    /// others may have left the hold it stands at, and will say so: to stop
+    /// the clock now would stop them in the middle of play.
+    fn out_of_touch(&self, now: u32) -> bool {
+        let within = |at: u32, ms| (now.wrapping_sub(at) as i32) < ms as i32;
+        let Absence {
+            judged, back_since, ..
+        } = self.absence;
+        self.restoring
+            || !judged.is_some_and(|(_, at)| within(at, RECONNECT_MS))
+            || back_since.is_some_and(|at| within(at, STAND_IN_PAUSE_MS))
+    }
+
+    /// The match still stands for a hold this game has passed, and the
+    /// player who stopped it for that hold is not there to let it run on.
+    fn abandoned_hold_pause(&self) -> bool {
+        self.pause.paused
+            && self.hold_pause_epoch == Some(self.pause.epoch)
+            && self.absence.absent & (1 << self.pause.source) != 0
     }
 
     /// VERA: sends this game's speed request until the relay answers it, and
@@ -1969,6 +2066,9 @@ impl SequencedSession {
         if let Some((at, _)) = &mut self.last_progress {
             *at = at.wrapping_add(unheard);
         }
+        if let Some((_, at)) = &mut self.absence.judged {
+            *at = at.wrapping_add(unheard);
+        }
         if let Some(at) = self
             .pause_request
             .as_mut()
@@ -2056,9 +2156,13 @@ impl SequencedSession {
     /// whether the simulation has reached the pause; a resume first sends
     /// nothing, nor does a pause the relay has already ended, which a
     /// rejoining game replays while still behind. gamemd's lockstep makes
-    /// everyone wait for a slow player, so it has no such line.
+    /// everyone wait for a slow player, so it has no such line. Nor has the
+    /// pause of a hold: every player comes to that one from the hold.
     pub(super) fn take_caught_up_in_pause(&mut self, reached: bool, current_frame: u32) -> bool {
-        if !self.pause.paused || self.narrative_hold.is_some() {
+        if !self.pause.paused
+            || self.narrative_hold.is_some()
+            || self.hold_pause_epoch == Some(self.pause.epoch)
+        {
             self.pause_found_behind = false;
         } else if reached {
             return std::mem::take(&mut self.pause_found_behind)
@@ -2234,9 +2338,20 @@ impl SequencedSession {
                     {
                         return Err(SequencedError::InvalidTimeline);
                     }
-                    self.pause.paused = paused;
-                    self.pause.frame = frame;
-                    self.pause.epoch = epoch;
+                    self.pause = CanonicalPause {
+                        paused,
+                        frame,
+                        epoch,
+                        source,
+                    };
+                    // A game at a hold reads no further than its queue of
+                    // frames, so it can learn of a pause made meanwhile only
+                    // once its world runs on.
+                    let for_hold = paused
+                        && (self.narrative_hold.is_some() || self.held_frames.contains(&frame));
+                    if for_hold {
+                        self.hold_pause_epoch = Some(epoch);
+                    }
                     // A newer manual pause request takes precedence over a
                     // possible late narrative pause at this same epoch.
                     self.narrative_pause_epoch = (paused
@@ -2259,7 +2374,7 @@ impl SequencedSession {
                     // reaches it; gamemd's speed line likewise skips its own
                     // sender (0x004C794B). A watcher names every player.
                     let suppress_notice = if paused {
-                        self.narrative_hold.is_some()
+                        for_hold
                     } else {
                         self.suppress_narrative_pause_notice
                     };
@@ -2465,6 +2580,61 @@ impl SequencedSession {
             }
         }
         self.silent = silent;
+    }
+
+    /// VERA: judges by the newest STATUS whom the others wait for no longer:
+    /// the players who left, and those named silent for `ABSENT_MS`. One
+    /// heard again is waited for again. While this game hears no STATUS the
+    /// last judgement stands: its own lost connection says nothing about the
+    /// others, and a silence it finds after such a break counts from there.
+    fn judge_absence(&mut self, now: u32) {
+        let judged = self.absence.judged;
+        if self.watch.is_some() || self.statuses == judged.map_or(0, |(count, _)| count) {
+            return;
+        }
+        let unbroken = judged.is_some_and(|(_, at)| now.wrapping_sub(at) <= RECONNECT_MS);
+        if judged.is_some() && !unbroken {
+            self.absence.back_since = Some(now);
+        }
+        let unread = self.head_frame.saturating_sub(self.frontier());
+        self.absence.catching_up = unread >= u32::from(self.pace_fps) * STAND_IN_PAUSE_MS / 1_000
+            && (self.absence.catching_up || !unbroken);
+        self.absence.judged = Some((self.statuses, now));
+        self.absence.ever_silent |= self.silent;
+        let mut absent = roster_mask(&self.houses) & !self.active_sources;
+        for (source, since) in self.absence.since.iter_mut().enumerate() {
+            let bit = 1 << source;
+            if self.silent & bit == 0 {
+                *since = None;
+                continue;
+            }
+            let was_absent = self.absence.absent & bit != 0;
+            if !was_absent && !unbroken {
+                *since = None;
+            }
+            let since = *since.get_or_insert(now);
+            if was_absent || now.wrapping_sub(since) >= ABSENT_MS {
+                absent |= bit;
+            }
+        }
+        if absent != self.absence.absent {
+            log::info!(
+                "Players nobody waits for: {:#x} (before: {:#x})",
+                absent,
+                self.absence.absent
+            );
+        }
+        self.absence.absent = absent;
+    }
+
+    /// The sources the others wait for no longer (`judge_absence`).
+    pub(super) fn absent_sources(&self) -> u32 {
+        self.absence.absent
+    }
+
+    /// Every source the relay has named silent at some time in this match.
+    pub(super) fn ever_silent_sources(&self) -> u32 {
+        self.absence.ever_silent
     }
 
     /// VERA: a player's STATUS names the players its relay says cannot keep
@@ -3871,6 +4041,53 @@ mod pace_tests {
         );
     }
 
+    /// A game at a hold reads only as many frames as its queue takes. A pause
+    /// made meanwhile can lie behind them: it is one for the hold all the
+    /// same, and one made after the hold is not.
+    #[test]
+    fn a_pause_made_during_a_hold_counts_for_it_when_it_is_read_afterwards() {
+        let receive = |session: &mut SequencedSession, entry| {
+            session
+                .receive(OrderEvent::Entry(entry), Instant::now())
+                .unwrap();
+            session.assemble().unwrap();
+        };
+        let frame_end = |sequence, frame| OrderEntry::FrameEnd { sequence, frame };
+        let pause = |sequence, frame, epoch, paused| OrderEntry::Pause {
+            sequence,
+            frame,
+            epoch,
+            paused,
+            source: 1,
+        };
+        // It came to its hold with the relay at frame 3 and left it at 4.
+        let mut session = session_for(&[0, 4]);
+        session.head_frame = 3;
+        session.set_narrative_hold(Some(NarrativeHold::Player));
+        session.head_frame = 4;
+        session.set_narrative_hold(Some(NarrativeHold::Over));
+        session.set_narrative_hold(None);
+        session.absence.absent = 0b10;
+
+        let mut sequence = 0;
+        for (frame, for_hold) in [(1, false), (3, true), (5, false)] {
+            while session.frontier() < frame {
+                sequence += 1;
+                let next = session.frontier() + 1;
+                receive(&mut session, frame_end(sequence, next));
+            }
+            sequence += 1;
+            let epoch = session.pause.epoch + 1;
+            receive(&mut session, pause(sequence, frame, epoch, true));
+            assert!(session.pause_status().paused);
+            assert_eq!(session.abandoned_hold_pause(), for_hold, "frame {frame}");
+            let named = !session.frames.back().unwrap().pauses.is_empty();
+            assert_eq!(named, !for_hold, "frame {frame}");
+            sequence += 1;
+            receive(&mut session, pause(sequence, frame, epoch + 1, false));
+        }
+    }
+
     /// VERA: another player's pause names them with the frame it follows, or
     /// at once when that frame has dispatched, and a resume with the next
     /// frame. This game's own pause names nobody, nor does a resume whose
@@ -3980,6 +4197,62 @@ mod pace_tests {
         );
         assert!(status(&mut session, 0, 0b011).is_empty());
         assert!(status(&mut session, 0b100, 0b111).is_empty());
+    }
+
+    /// VERA: the others stop waiting for a player only once the relay has
+    /// named them silent for `ABSENT_MS` on end, and wait again when it hears
+    /// them. A player who left is gone at once. What this game does not hear
+    /// itself counts for nothing, but a long frame of its own is no break.
+    #[test]
+    fn a_player_is_absent_after_an_unbroken_silence_and_no_longer_once_heard() {
+        use vera20k_relay_protocol::OrderStatus;
+        let mut session = session_for(&[0, 4, 7]);
+        let hear = |session: &mut SequencedSession, now, silent_sources, active_sources| {
+            session.skip_unheard_gap(now);
+            let status = OrderStatus {
+                active_sources,
+                silent_sources,
+                ..started_status()
+            };
+            session
+                .receive(OrderEvent::Status(status), Instant::now())
+                .unwrap();
+            session.judge_absence(now);
+            session.absent_sources()
+        };
+        let silent = |session: &mut SequencedSession, from: u32, to: u32| {
+            for now in (from..to).step_by(250) {
+                assert_eq!(hear(session, now, 0b010, 0b111), 0, "at {now}");
+            }
+        };
+        silent(&mut session, 1_000, 21_000);
+        assert_eq!(hear(&mut session, 21_000, 0b010, 0b111), 0b010);
+        assert_eq!(hear(&mut session, 21_250, 0, 0b111), 0, "heard again");
+        assert_eq!(session.ever_silent_sources(), 0b010);
+
+        // Named again, and heard for a moment in between: it starts anew.
+        silent(&mut session, 21_500, 41_250);
+        assert_eq!(hear(&mut session, 41_250, 0, 0b111), 0);
+        silent(&mut session, 41_500, 55_000);
+
+        // This game lost the relay for 40 s, servicing the session all along.
+        for now in (55_000..95_000).step_by(250) {
+            session.skip_unheard_gap(now);
+            session.judge_absence(now);
+        }
+        silent(&mut session, 95_000, 105_000);
+        // A frame of 12 s: the relay named them on meanwhile.
+        assert_eq!(hear(&mut session, 117_000, 0b010, 0b111), 0b010);
+        // Once absent, a player stays so through such a break of its own.
+        for now in (117_250..157_000).step_by(250) {
+            session.skip_unheard_gap(now);
+            session.judge_absence(now);
+        }
+        assert_eq!(hear(&mut session, 157_000, 0b010, 0b111), 0b010);
+
+        // The third player quits.
+        assert_eq!(hear(&mut session, 157_250, 0, 0b011), 0b100);
+        assert_eq!(session.ever_silent_sources(), 0b010);
     }
 
     /// VERA: a player the relay names as unable to keep up is named once,

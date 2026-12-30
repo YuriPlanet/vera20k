@@ -22,6 +22,10 @@ ProneSpeed=                   ; double，默认取 [General] 中 Crawls= 选中�
 
 全局键按该类型的 `Crawls=` 美术标志来决定用哪个系数；InfantryType 上的键若存在，则同时覆盖这两者。任一个键都属于 Phobos 输入，仅凭它就能打开扩展；而 `[General] Phobos=no` 无论键怎么写都保持关闭。
 
+## 步行速度
+
+开启 Phobos 后，步行单位按自己的速度走到路径上的每个点，不需要任何键。原版在距离 16 lepton 以内（mech locomotor 为 15）时就直接把它放到该点，每格末尾都跳过一小段，也省下一帧。因此普通步兵（`Speed=4`）在空地上直走会慢约 4%。每帧超过 16 lepton 的单位（如警犬、恐怖机器人）速度基本不变（`WalkLocomotionClass_ProcessMoving_SlowdownDistance`，hook `0x0075BD70`；`MechLocomotionClass_ProcessMoving_SlowdownDistance`，hook `0x005B11DD`）。
+
 ## 原生位置
 
 `InfantryClass::GetMovementSpeed @ 0x00521D80` 先读俯卧标志字节（`InfantryClass+0x6DB`，`0x00521D8A`），再按类型的 `Crawls=` 字节分支（`Type+0xEBD`，`0x00521D9A`）：

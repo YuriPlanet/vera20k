@@ -63,6 +63,7 @@ use crate::map::resolved_terrain::SharedCellDummy;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::mission_data::MissionType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_kernel::native_xyz_distance;
@@ -1062,6 +1063,7 @@ impl Simulation {
             &mut self.substrate.call_follow_ups,
             &self.interner,
             &self.houses,
+            self.session.rule_policy(),
             self.map.resolved_terrain.as_ref(),
             call,
             cell,
@@ -1953,7 +1955,7 @@ pub(super) fn scatter_blocked_track_list(
         houses,
         list_cell,
         deck,
-        true,
+        super::CellScatter::Insist,
         rules,
     );
 }
@@ -1970,13 +1972,13 @@ pub(crate) fn scatter_cell_contacts(
     houses: &Houses,
     cell: (i16, i16),
     deck: bool,
-    no_kidding: bool,
+    call: super::CellScatter,
     rules: &RuleSet,
 ) {
     #[cfg(test)]
     if super::fresh_oracle_seam::substitute(super::fresh_oracle_seam::FreshCallRecord::Scatter {
         cell,
-        no_kidding,
+        no_kidding: matches!(call, super::CellScatter::Insist),
         deck,
     }) {
         return;
@@ -1997,7 +1999,7 @@ pub(crate) fn scatter_cell_contacts(
             MovementLayer::Ground
         },
         None,
-        super::ScatterFlags::new(true, no_kidding),
+        call,
         rules,
     );
 }
@@ -2013,6 +2015,7 @@ fn track_crusher_pre_scatter(
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
+    policy: RulePolicy,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     call: &mut FreshCall<'_>,
     cell: (i16, i16),
@@ -2061,7 +2064,7 @@ fn track_crusher_pre_scatter(
             houses,
             cell,
             deck,
-            false,
+            super::CellScatter::Ask(policy),
             call.rules,
         );
     }

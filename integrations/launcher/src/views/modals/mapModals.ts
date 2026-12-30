@@ -109,7 +109,6 @@ const ROOM_PASSWORD_PATTERN = '[\\x21-\\x2B\\x2D-\\x3A\\x3C-\\x7E]{1,8}';
 export interface MapModalsDeps extends Omit<OnlineMapDownloadHooks, "closeModal" | "refreshActiveModal"> {
   moveTo: (name: string, ask: () => Promise<LobbyEventsPayload>) => Promise<void>;
   enterRoom: (r: RoomSummary, asSpec: boolean) => void;
-  leaveQuickMatchQueueIfActive: (notifyServer: boolean) => void;
   openAccountModal: (initialTab?: SettingsTab) => void;
   openOnlineAuthModal: (
     initialTab?: OnlineAuthTab,
@@ -137,7 +136,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
     syncAchievementsNow,
     moveTo,
     enterRoom,
-    leaveQuickMatchQueueIfActive,
     openAccountModal,
     openOnlineAuthModal,
     pickMyStart,
@@ -1163,7 +1161,6 @@ export function createMapModals(rawDeps: MapModalsDeps) {
         closeModal();
         try {
           await moveTo(name, () => createLobbyRoom(name, maxUsers, password, ranked, 0));
-          leaveQuickMatchQueueIfActive(false);
         } catch (err) {
           if (state.online.room.channelId === prevChannelId) {
             state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;

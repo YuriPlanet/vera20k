@@ -15,7 +15,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::app::match_protocol::network_setup::NetworkSetupRequest;
 use crate::app::match_runtime::network_quality::{NetworkQualityReport, NetworkQualityStats};
-use crate::app::match_runtime::session::{MatchSession, SessionMode, WallBucketTimer};
+use crate::app::match_runtime::session::{
+    CampaignQuorum, MatchSession, SessionMode, WallBucketTimer,
+};
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_network_setup::agreement::MultiplayerAgreement;
@@ -1805,8 +1807,8 @@ pub use lobby::{
 };
 pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
-    install_online_transport, leave_failed_start, mark_online_restore, online_peer_round_trips,
-    online_restore, renew_online_relay,
+    install_online_transport, leave_closed_start, leave_failed_start, mark_online_restore,
+    online_peer_round_trips, online_restore, online_start_pending, renew_online_relay,
 };
 pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,
@@ -1839,6 +1841,25 @@ pub fn campaign_host_source(
     session.network_endpoint_source(*endpoint)
 }
 
+/// Who a campaign's games wait for now (`CampaignQuorum`). `None` for a game
+/// that only watches: nobody waits for it, nor it for them.
+pub fn campaign_quorum(
+    lan_service: Option<&LanService>,
+    live_network: Option<&LiveCommandSession>,
+    session: &MatchSession,
+) -> Option<CampaignQuorum> {
+    let (absent, lapsed) = live_network.map_or((0, 0), |live| {
+        (live.absent_sources(), live.ever_silent_sources())
+    });
+    Some(CampaignQuorum::new(
+        session.network_connected_source_indices(),
+        absent,
+        lapsed,
+        crate::app::match_runtime::network_match::local_source(session)?,
+        campaign_host_source(lan_service, session),
+    ))
+}
+
 pub enum CampaignControlSend {
     Immediate,
     Queued(crate::net::global::GlobalBatch),
@@ -1864,9 +1885,9 @@ pub fn send_campaign_control(
         .iter()
         .map(|&source| session.network_endpoint(source))
         .collect::<Option<Vec<_>>>()?;
-    if matches!(signal, Signal::StageAbort | Signal::NarrativeAbort { .. }) {
-        // Both callers reset the match transport before the next I/O poll.
-        // Write these terminal records on the still-admitted route now.
+    if signal == Signal::StageAbort {
+        // The caller resets the match transport before the next I/O poll.
+        // Write this terminal record on the still-admitted route now.
         let sent = if let Some(live) = live_network {
             live.send_terminal_global(&bytes, &endpoints)
         } else if let Some(transport) = lan_service.and_then(|service| service.transport.as_mut()) {

@@ -312,6 +312,10 @@ pub fn install_gameplay(
             RetryTiming::lan_gameplay(|| transport.global().mean_response_time());
         transport.set_retry_timing(private, true);
         transport.global_mut().set_timing(global);
+    } else if session.network_authored_start().is_some() {
+        // VERA: nothing but a campaign's holds and votes waits for receipts.
+        let timing = transport.retry_timing().for_receipts();
+        transport.global_mut().set_timing(timing);
     }
     // LAN5DD2DF/5DD49F is independent of game speed. WOL794F6F uses
     // the same agreed timing owner; the manifest binds that initial cadence.

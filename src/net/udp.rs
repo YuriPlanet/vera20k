@@ -1559,18 +1559,19 @@ impl LanUdpTransport {
         self.wake();
     }
 
-    /// The player leaves the match this game has loaded. The relay hears it
-    /// also from one it had no Ready from, as after a lost connection.
+    /// The player leaves the match this game has loaded, or loads again after
+    /// a crash. The relay hears it also from one it had no Ready from, as
+    /// after a lost connection.
     pub fn leave_relay(&mut self) {
         self.lock().leave_relay(None);
         self.wake();
     }
 
-    /// The match on this relay route cannot begin here. `farewell`, a global
-    /// message, goes to every other player at once: the relay tells nobody
-    /// who still loads that a player left. The Leave follows, also for a
-    /// player who never reported ready, whose place [`Self::retire_relay`]
-    /// gives up without a word.
+    /// The match on this relay route will not begin here: its start failed, or
+    /// the player closed the game. `farewell`, a global message, goes to every
+    /// other player at once: the relay tells nobody who still loads that a
+    /// player left. The Leave follows, also for a player who never reported
+    /// ready, whose place [`Self::retire_relay`] gives up without a word.
     pub fn abandon_start(&mut self, farewell: &[u8]) {
         self.lock().abandon_start(farewell);
         self.wake();

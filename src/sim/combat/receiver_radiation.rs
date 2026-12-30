@@ -402,7 +402,10 @@ fn radiation_hit(
 
 /// Commit `dose` to `stable_id`, forwarding each direct hit's frame
 /// notifications. Return true when Phobos ends the unit's turn before
-/// movement because a direct hit killed it.
+/// movement because a direct hit killed it. One that was already falling or
+/// sinking goes on: Phobos (hook `0x004D7431`) answers such a hit as one on a
+/// dead unit. The sites that follow still detonate, but their direct hits do
+/// nothing to a unit without Health (hook `0x005F53AA`).
 ///
 /// Each type's sites sort by level descending, the summed level caps at the
 /// type's `RadLevelMax`, and each site commits `min(level, remain) ×
@@ -436,6 +439,7 @@ pub(crate) fn apply_radiation(
     );
     let frame = world.session.binary_frame();
     let mut building_site_hits: BTreeMap<RadSiteId, i32> = BTreeMap::new();
+    let mut spent = false;
     for cell in cells {
         for group in cell_radiation_groups(&world.radiation, rules, frame, cell, building) {
             let effective = &group.effective;
@@ -473,7 +477,7 @@ pub(crate) fn apply_radiation(
                         effective.site_warhead_detonate_full,
                         effects,
                     );
-                } else {
+                } else if !spent {
                     let hit = radiation_hit(
                         stable_id,
                         hit.damage,
@@ -484,6 +488,7 @@ pub(crate) fn apply_radiation(
                     // Check only this hit. A later blast can kill a unit
                     // that survived it and leave the object active.
                     let alive = !building && world.substrate.entities.is_alive(stable_id);
+                    let goes_on = falls_or_sinks(&world.substrate.entities, stable_id);
                     on_hit(world.commit_direct_damage_receiver(
                         rules,
                         overlay_registry,
@@ -491,7 +496,10 @@ pub(crate) fn apply_radiation(
                         effects,
                     ));
                     if alive && !world.substrate.entities.is_alive(stable_id) {
-                        return true;
+                        if !goes_on {
+                            return true;
+                        }
+                        spent = true;
                     }
                 }
                 if !world.substrate.entities.is_object_alive(stable_id) {
@@ -509,6 +517,13 @@ pub(crate) fn apply_radiation(
         }
     }
     false
+}
+
+/// Whether the unit is sinking, or falling with no Magnetron holding it.
+fn falls_or_sinks(entities: &EntityStore, stable_id: u64) -> bool {
+    entities.get(stable_id).is_some_and(|unit| {
+        unit.sinking().is_active() || (unit.crash.is_crashing() && !unit.lift().swap_active())
+    })
 }
 
 /// Phobos `RadSiteWarhead.Detonate`: the site detonates its warhead at the
