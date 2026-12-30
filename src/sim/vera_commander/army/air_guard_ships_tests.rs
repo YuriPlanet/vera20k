@@ -41,6 +41,13 @@ Strength=700
 [InfantryTypes]
 0=RUNNER
 1=FORMER
+2=SENTRY
+[SENTRY]
+Strength=100
+Speed=5
+Locomotor=Walk
+Primary=Gun
+DetectDisguise=yes
 [RUNNER]
 Strength=100
 Speed=5
@@ -898,4 +905,33 @@ fn the_last_step_needs_a_valid_speed_row_even_in_a_connected_zone() {
     a.sim.install_resolved_terrain_for_new_map(ground);
     let mut orders = Orders::new(view.owner, 130, 130);
     assert_eq!(run(&a, &mut orders), vec![91]);
+}
+
+#[test]
+fn an_idle_watcher_can_claim_one_safe_step_without_leaving_the_post() {
+    use crate::rules::mission_data::MissionType;
+    use crate::sim::vera_commander::army::{pickups, spy_watch};
+    let a = arena();
+    let mut view = a.view();
+    let mut unit = a.own(92, "SENTRY", Kind::Infantry, (21, 30));
+    unit.mission = Some(MissionType::AreaGuard);
+    view.own.push(unit);
+    let watch = spy_watch::Watch { posts: vec![(21, 30)], watchers: vec![92] };
+    spy_watch::mark(&mut view, &watch);
+    let run = |v: &View, cells: &[(u16,u16)]| {
+        let mut orders = Orders::new(v.owner, 100, 100);
+        orders.watch = Some(&watch);
+        let mut state = ArmyState::default();
+        let other = a.own(93, "SENTRY", Kind::Infantry, (24, 30));
+        let sent = pickups::dispatch_collectors(&a.sim, v, &a.profiles, &mut state,
+            &mut orders, [&other].into_iter(), cells, true);
+        spy_watch::post(&a.sim, v, &a.profiles, &mut state, &mut orders, &watch, &mut vec![]);
+        (sent, commands(orders))
+    };
+    let (sent, cmds) = run(&view, &[(20, 30)]);
+    assert_eq!(sent, vec![92]);
+    assert!(matches!(cmds.as_slice(), [Command::Move { entity_id: 92, target_rx: 20, target_ry: 30 }]));
+    assert_eq!(run(&view, &[(19, 30)]).0, vec![93]);
+    view.own.last_mut().unwrap().mission = Some(MissionType::Attack);
+    assert_eq!(run(&view, &[(20, 30)]).0, vec![93]);
 }

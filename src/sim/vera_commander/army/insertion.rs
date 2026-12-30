@@ -1183,8 +1183,18 @@ fn separate_engineers_board_separate_cars_and_spy_lands_outside_the_base() {
     let old = std::mem::replace(&mut v.seen,vec![shield]);
     assert!(!transports::clear_leg(&v,&p,(5,30),(55,30)));
     assert!(transports::clear_leg(&v,&p,(5,5),(55,5)));
+    // Neither flank clears a centered screen. Shifting it opens a detour.
+    assert_eq!(transports::shuttle_leg(&sim, &v, &p, (5,30), (55,30), None), None);
+    v.seen[0].cell = (30, 39);
+    let turn = transports::shuttle_leg(&sim, &v, &p, (5,30), (55,30), None).unwrap();
+    assert_ne!(turn, (55,30));
+    assert!(transports::clear_leg(&v, &p, (5,30), turn));
+    assert!(transports::clear_leg(&v, &p, turn, (55,30)));
+    assert_eq!(transports::shuttle_leg(&sim, &v, &p, (6,30), (55,30), Some(turn)), Some(turn));
+    assert_eq!(transports::shuttle_leg(&sim, &v, &p, (5,30), (30,30), None), None);
     v.seen[0].type_id=old[0].type_id;
     assert!(transports::clear_leg(&v,&p,(5,30),(55,30)));
+    assert_eq!(transports::shuttle_leg(&sim, &v, &p, (5,30), (55,30), None), Some((55,30)));
     v.seen=old;
     // A transport with an overdue passenger must still complete the trip
     // home. A subsequent return of the target cannot restart the raid.

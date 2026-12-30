@@ -247,9 +247,20 @@ fn landing(
     profiles: &Profiles,
     car: &Own,
     goal: Cell,
-) -> Option<Cell> {
+    previous: Option<Cell>,
+) -> Option<(Cell, Cell)> {
     let side = site_reach(sim, MovementZone::Infantry, goal)?;
-    landing_near(sim, view, profiles, car, (goal, side), None, None, |_| false)
+    let flying = profiles.get(car.type_id)?.flies;
+    let next = |at| {
+        if flying {
+            transports::shuttle_leg(sim, view, profiles, car.cell, at, previous)
+        } else {
+            Some(at)
+        }
+    };
+    let pad = landing_near(sim, view, profiles, car, (goal, side), None, None,
+        |at| next(at).is_none())?;
+    Some((pad, next(pad)?))
 }
 
 fn landing_near(
@@ -280,7 +291,7 @@ fn landing_near(
         })
         .filter_map(|(x, y)| Some((goal.0.checked_add_signed(x)?, goal.1.checked_add_signed(y)?)));
     let usable = |c: Cell| {
-        !obstructed(c) && (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
+        (flying || road.is_some_and(|r| reaches(sim, r, c, 0)))
             && reach_at(sim, MovementZone::Normal, c).is_some()
             && reach_at(sim, MovementZone::Infantry, c) == Some(side)
             && !view
@@ -288,6 +299,7 @@ fn landing_near(
                 .iter()
                 .any(|u| u.kind.building() && distance_sq(u.cell, c) <= 4)
             && approach_open(view, profiles, c, goal, flying)
+            && !obstructed(c)
     };
     preferred
         .into_iter()
@@ -564,7 +576,7 @@ fn plan(
                     || (!p.flies
                         && !reach_of(sim, profiles, car)
                             .is_some_and(|r| reaches(sim, r, eng.cell, 1)))
-                    || landing(sim, view, profiles, car, c).is_none()
+                    || landing(sim, view, profiles, car, c, None).is_none()
                 {
                     continue;
                 }
@@ -640,9 +652,11 @@ pub(super) fn manage_tech_ride(
                 && approach_open(view, profiles, car.cell, c,
                     profiles.get(car.type_id).is_some_and(|p| p.flies))
             {
-                Some(car.cell)
+                Some((car.cell, car.cell))
             } else {
-                landing(sim, view, profiles, car, c)
+                let previous = state.orders.get(&car.id).filter(|o| o.kind == MOVE)
+                    .map(|o| decode_cell_key(o.target));
+                landing(sim, view, profiles, car, c, previous)
             }
         });
         // A contested door or landing cell can disappear for a few
@@ -668,17 +682,17 @@ pub(super) fn manage_tech_ride(
                 state.hut_fails.push((ride.target, view.frame));
             }
         }
-        if let Some(point) = dest {
+        if let Some((point, next)) = dest {
             // Arrival tolerance must not permit an unload across the channel.
             let ashore = reach_at(sim, MovementZone::Normal, car.cell).is_some()
                 && reach_at(sim, MovementZone::Infantry, car.cell)
                     .is_some_and(|r| reaches(sim, r, point, 0));
-            if ashore && distance_sq(car.cell, point) <= 4 {
+            if next == point && ashore && distance_sq(car.cell, point) <= 4 {
                 if car.mission != Some(MissionType::Unload) {
                     orders.unload(car.id);
                 }
             } else {
-                orders.move_to_exact(state, car, point);
+                orders.move_to_exact(state, car, next);
             }
         } else {
             return_passenger(sim, view, profiles, car, state, orders, age > 2400);

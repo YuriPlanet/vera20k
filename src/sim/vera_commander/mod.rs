@@ -1174,6 +1174,7 @@ fn think_with_cache(
         army::spy_watch::Watch::default()
     };
     army::spy_watch::mark(&mut view, &watch);
+    orders.watch = Some(&watch);
     let mut orders = orders
         .with_structure_avoidance(army::StructureAvoidance::new(
             sim,

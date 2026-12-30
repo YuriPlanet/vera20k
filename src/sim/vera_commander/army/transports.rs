@@ -2027,6 +2027,32 @@ pub(super) fn return_leg(view:&View, profiles:&Profiles, from:(u16,u16), to:(u16
     })
 }
 
+/// For a short shuttle flight, validate both legs before committing to a
+/// turn. Keep the current turn while it still works. An approaching screen
+/// may already cover the lift, in which case the first leg must lead out.
+pub(super) fn shuttle_leg(
+    sim: &Simulation, view: &View, profiles: &Profiles, from: (u16, u16),
+    to: (u16, u16), previous: Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    if !clear_leg(view, profiles, to, to) {
+        return None;
+    }
+    if return_leg(view, profiles, from, to) {
+        return Some(to);
+    }
+    let safe = |&turn: &(u16,u16)| {
+        distance_sq(from, turn) > 4
+            && return_leg(view, profiles, from, turn)
+            && clear_leg(view, profiles, turn, to)
+    };
+    previous.filter(safe).or_else(|| {
+        [-1, 1].into_iter()
+            .filter_map(|sign| flank_waypoint(sim, view.map_size, from, to, sign))
+            .filter(safe)
+            .min_by_key(|&c| distance_sq(from, c) + distance_sq(c, to))
+    })
+}
+
 fn clear_route(view: &View, profiles: &Profiles, mut from: (u16,u16), turns: &[(u16,u16)], end: (u16,u16)) -> bool {
     turns.iter().chain([&end]).all(|&to| {
         let clear = clear_leg(view, profiles, from, to);

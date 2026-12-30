@@ -1330,6 +1330,9 @@ pub(crate) fn post(
     log: &mut Vec<String>,
 ) {
     for (&id, &post) in watch.watchers.iter().zip(&watch.posts) {
+        if orders.held(id) {
+            continue;
+        }
         let Some(unit) = view.unit(id) else {
             continue;
         };

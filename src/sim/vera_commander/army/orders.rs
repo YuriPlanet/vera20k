@@ -69,6 +69,8 @@ pub(crate) struct Orders<'a> {
     /// Live requests from staged spies. Rebuilt every think, never an order
     /// to walk past a detector on the assumption a missile will hit.
     pub(super) spy_cover: BTreeMap<u64, u64>,
+    /// Current posts stay reserved even during a one-cell detour.
+    pub(crate) watch: Option<&'a super::spy_watch::Watch>,
 }
 
 impl<'a> Orders<'a> {
@@ -86,6 +88,7 @@ impl<'a> Orders<'a> {
             firing: BTreeSet::new(),
             assigned_damage: BTreeMap::new(),
             spy_cover: BTreeMap::new(),
+            watch: None,
         }
     }
 

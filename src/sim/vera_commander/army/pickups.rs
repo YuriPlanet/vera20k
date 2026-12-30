@@ -143,8 +143,29 @@ pub(super) fn dispatch_collectors<'a>(
             )
         })
         .collect();
+    // The watch masks sentries as Other to keep them out of army orders.
+    // Include an idle sentry in the same auction as nearby collectors, but
+    // never send it beyond its post or interrupt a chase.
+    let mut sentries = Vec::new();
+    if let Some(watch) = orders.watch {
+        for (&id, &post) in watch.watchers.iter().zip(&watch.posts) {
+            let Some(u) = view.unit(id) else { continue };
+            if u.kind != Kind::Other
+                || !matches!(u.mission, Some(MissionType::AreaGuard | MissionType::Guard))
+                || sim.entities().attack_target_of(id).is_some()
+                || !cells.iter().any(|&c| distance_sq(u.cell, c) <= 2 && distance_sq(post, c) <= 4)
+            {
+                continue;
+            }
+            if let Some(p) = profiles.get(u.type_id) {
+                sentries.push((Own { kind: p.kind, ..u.clone() }, post));
+            }
+        }
+    }
     let mut runs = Vec::new();
-    for u in candidates {
+    for (u, post) in candidates.map(|u| (u, None))
+        .chain(sentries.iter().map(|(u, c)| (u, Some(*c))))
+    {
         let Some(p) = profiles.get(u.type_id) else {
             continue;
         };
@@ -202,6 +223,9 @@ pub(super) fn dispatch_collectors<'a>(
                 .get(&u.id)
                 .is_some_and(|last| last.kind == MOVE && last.target == cell_key(cell));
             let d = distance_sq(u.cell, cell);
+            if post.is_some_and(|at| d > 2 || distance_sq(at, cell) > 4) {
+                continue;
+            }
             // A ship outside its weapon range can be sailing under an
             // Attack order. Never interrupt a shot, rescue or repair trip.
             let sailing = water && u.kind == Kind::Naval && d <= 10 * 10
