@@ -1114,9 +1114,10 @@ fn one_edit_family(items: &[StageItem]) -> bool {
 
 /// Whether an ordinary draw can join a depth-tested interval: a Z-tested SHP
 /// body whose every drawn pixel replaces the destination. Such a store leaves
-/// no trace of what it covered, so it restarts the pixel's shadow count. The
-/// alpha these conditions rule out is exactly `opaque_palette`'s and
-/// `apply_fx`'s (zsprite_shader.wgsl); `AlphaReadWrite` may blend per pixel.
+/// no trace of what it covered, so it restarts the pixel's shadow count; an
+/// HD body's soft edge restarts the part of it that it covers. The alpha these
+/// conditions rule out is exactly `opaque_palette`'s and `apply_fx`'s
+/// (zsprite_shader.wgsl); `AlphaReadWrite` may blend per pixel.
 fn restarts_shadow_count(
     run: &ObjectDrawRun,
     instance: &crate::render::batch::SpriteInstance,
@@ -1128,7 +1129,7 @@ fn restarts_shadow_count(
         )
         && instance.alpha == 1.0
         && instance.draw_state.native_selector_bits() == 0
-        && instance.draw_state.fx_flags == 0
+        && instance.draw_state.fx_flags & !crate::render::draw_state::FX_EDGE == 0
         && instance.draw_state.fx_params[0] == 1.0
         && instance.palette_light.0[0] >> 24 != 0
 }
