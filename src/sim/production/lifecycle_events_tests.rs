@@ -176,7 +176,7 @@ pub(crate) fn captured() -> Vec<CapturedEvent> {
     CAPTURED.with(|captured| captured.borrow().clone())
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_sim_production))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

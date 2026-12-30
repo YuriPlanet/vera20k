@@ -4432,6 +4432,22 @@ impl Simulation {
             );
         }
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tick_pending_building_detonation_for_test(
+        &mut self,
+        building_id: u64,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        self.tick_pending_building_detonation(
+            building_id,
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+    }
 }
 
 #[cfg(all(test, tests_sim_world_t_z))]

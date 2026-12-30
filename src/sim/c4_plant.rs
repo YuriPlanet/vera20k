@@ -638,6 +638,47 @@ impl Simulation {
             rearm_timer.start(frame, rof);
         }
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn c4_stand_in_for_test(&mut self, id: u64, building: u64) {
+        let anchor = self
+            .substrate
+            .entities
+            .get(building)
+            .map(|building| (building.position.rx(), building.position.ry()))
+            .expect("C4 target building");
+        let now = self.session.binary_frame();
+        self.substrate
+            .mission_assign_exact(id, MissionId::from_known(MissionType::Sabotage), now)
+            .expect("planter mission");
+        let planter = self.substrate.entities.get_mut(id).expect("C4 planter");
+        {
+            let (rx, ry) = anchor;
+            planter.position.set_rx_for_test(rx);
+            planter.position.set_ry_for_test(ry);
+        }
+        planter
+            .navigation
+            .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::object(building)));
+        planter
+            .locomotor
+            .as_mut()
+            .expect("planter locomotor")
+            .set_walk_destination(Some(crate::sim::components::DriveCoord::cell(
+                anchor.0, anchor.1, 0,
+            )));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn infantry_per_cell_c4_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, FrameAdvanceError> {
+        Ok(self.infantry_per_cell_c4(id, rules, registry, effects)?.returns)
+    }
 }
 
 #[cfg(all(test, tests_sim_c_g))]
