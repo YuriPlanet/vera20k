@@ -534,7 +534,11 @@ impl Simulation {
             rules,
             sid,
             production::RepairControl::Stop,
+            production::RepairToggleSource::Selling,
         );
+        // A selling building switching off repair is a real 1->0 transition
+        // even without a Repair command; raise it as the same exact event.
+        self.drain_repair_toggles(rules, effects);
         let spawned = match visit {
             PackUpFrame::StageZero => {
                 production::sell_stage_zero(self, rules, sid, effects);

@@ -37,6 +37,12 @@ pub const EVENT_MODIFIER_EXPIRE: i32 = 1021;
 pub const EVENT_MODIFIER_STACKS: i32 = 1022;
 pub const EVENT_TIMER: i32 = 1023;
 pub const EVENT_SUPER_WEAPON_LAUNCHED: i32 = 1024;
+/// StandardPlayer-only when raised by this host: real native active-product
+/// abandon refund after `AbandonProduction` credits the owner (RFC 1025 kind).
+/// Subject = held product serial, house = owner, id = TechnoType type-ref ID,
+/// value = exact refund credited (i32), value2 = balance still owed at
+/// abandonment (>= 0). No ticket is carried because the native abandon entry
+/// has none; no command refusal or balance guess raises it.
 pub const EVENT_PRODUCTION_CANCELLED: i32 = 1025;
 
 /// New polling events (appendix 4.4), numbered on after 4.3 in table order
@@ -75,6 +81,69 @@ pub const EVENT_DECLOAKED: i32 = 1055;
 /// its target. Actor commands keep `Commanded` per actor and never raise
 /// this event. Not a frozen RFC-assigned number.
 pub const EVENT_ORDER_SUCCEEDED: i32 = 1056;
+/// StandardPlayer-only provisional aggregate dispatch receipt. See
+/// OrderReceipt::dispatch_event: one event per drained native order, not
+/// per actor. Does not certify any resulting world effect.
+pub const EVENT_ORDER_DISPATCHED: i32 = 1057;
+/// Provisional StandardPlayer-only observation of a discarded shared-factory
+/// product, after native abandonment. Subject = exact product serial;
+/// house = factory owner. No refund amount or delivery credit is implied.
+pub const EVENT_FACTORY_PRODUCT_ABANDONED: i32 = 1058;
+/// Provisional StandardPlayer-only economic events after the unit-level
+/// decision block (1060, 1062..1065).
+/// Native completed sale of an own object (building sale completion or Ares
+/// repair-depot unit sale). Subject = sold object serial, house = owner at
+/// refund, id = TechnoType type-ref ID, value = exact refund credited (i32),
+/// value2 = reason (0 building sale, 1 unit depot sale). Raised only where the
+/// native Add_Credits refund is actually credited.
+pub const EVENT_SOLD: i32 = 1066;
+/// Native sale refund credit. Same exact payload as `Sold` at the same site;
+/// SaleRefund is the money fact, Sold the lifecycle fact. Consumers must not
+/// add both as two refunds.
+pub const EVENT_SALE_REFUND: i32 = 1067;
+/// Native building-repair switch toggle (`BuildingClass::ToggleRepair @
+/// 0x00446FF0`, BuildingClass+0x6E8 RepairByte) executed by the ToggleRepair
+/// command. Subject = own building serial, house = owner, id = TechnoType
+/// ID, value = post-write switch state (0/1), value2 = previous state (0/1,
+/// always the opposite). Raised only after the real native write; automatic
+/// start/stop or capture stop are read through `BuildingRepairing` instead.
+pub const EVENT_REPAIR_TOGGLED: i32 = 1068;
+/// Native Grinder refund credit. Raised only where `credit_grinder_refund`
+/// actually calls Add_Credits for a victim entering an owned `Grinding=`
+/// structure: `house` = grinder owner index, `subject` = victim serial,
+/// `id` = victim TechnoType type-ref ID, `value` = exact refund credited
+/// (i32; negative allowed if native Cost_Of is negative), `value2` = source
+/// (0 main victim, 1 cargo, 2 parasite), `other` = 0. This is an execution
+/// receipt, not the `GrinderRefund` quote property (331); a failed entry raises
+/// no event and a zero refund produces no credit event.
+pub const EVENT_GRINDER_REFUND: i32 = 1069;
+/// Provisional StandardPlayer-only F3 errand positive effect events (appended
+/// after 1069; not RFC-frozen numbers). All four are raised only at the real
+/// native effect/completion point for an own actor, with exact own-seat
+/// payload: `house` = actor owner array index, `subject` = actor/planter raw
+/// serial, `other` = target/carrier/building raw serial (own or currently
+/// visible non-disguised at effect time; never a hidden unit ID), `id` = actor
+/// TechnoType low ID, `cell` = target cell reference, `value`=0 and `value2`=0
+/// reserved, `frame` = binary effect tick. Commands, predictions, disappearance,
+/// timeout, C4/bomb disarm/clear and foreign/illegal payloads never raise these.
+/// 1070 `SuicideDetonated`: actual suicide-weapon self-damage commit (own unit
+/// detonated on its entity target).
+pub const EVENT_SUICIDE_DETONATED: i32 = 1070;
+/// 1071 `BombExploded`: actual Ivan/bomb carrier explosion commit (BombBlast
+/// after Apply_area_damage; actor = retained original planter, target = carrier).
+pub const EVENT_BOMB_EXPLODED: i32 = 1071;
+/// 1072 `C4Planted`: actual C4/Saboteur charge plant write on a building
+/// (actor = planter, target = planted building).
+pub const EVENT_C4_PLANTED: i32 = 1072;
+/// 1073 `C4Exploded`: actual C4/PostMortem-with-retained-planter expiry forced
+/// C4Warhead damage commit (or bridge-hut C4 collapse) on a building (actor =
+/// retained C4 planter, target = building).
+pub const EVENT_C4_EXPLODED: i32 = 1073;
+/// 1074: actual ordinary engineer health restoration, not an order or
+/// RepairToggled. Own engineer subject, observable building other, actor
+/// type id, target type low id in value, target house ref in value2,
+/// target cell. No hidden receiver identity or guessed effect.
+pub const EVENT_ENGINEER_REPAIRED: i32 = 1074;
 
 /// The stock event kinds (appendix 4.1).
 pub const STOCK_EVENTS: std::ops::RangeInclusive<i32> = 0..=61;

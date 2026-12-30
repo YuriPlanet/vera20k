@@ -1,8 +1,8 @@
 pub use crate::sim::ext_state::projectiles::*;
 
-use vera20k_wasm_ext::{Area, FindPage, Invalid, NAME_PROJECTILE, Query, Status};
+use vera20k_wasm_ext::{Area, FindPage, Invalid, NAME_PROJECTILE, Query, Status, property_id};
 
-use super::{ExtModules, Reader, Ref, cell_ref, decode_ref, point_in_area, type_ref};
+use super::{ExtModules, Reader, Ref, View, cell_ref, decode_ref, point_in_area, type_ref};
 use crate::sim::projectile::ProjectileTarget;
 
 impl Reader<'_> {
@@ -94,6 +94,15 @@ impl Reader<'_> {
                 continue;
             }
             let reference = id as i64;
+            // A seat gate lists only the projectiles it can see (own,
+            // allied or over a cell in current sight); the public projectile
+            // find must not enumerate hidden enemy bullets.
+            if self.gate.is_some_and(|gate| !gate.lists(reference)) {
+                if !page.skip(reference) {
+                    break;
+                }
+                continue;
+            }
             if page.found.len() == cap || !page.examine(reference, query) {
                 break;
             }
@@ -106,12 +115,37 @@ impl Reader<'_> {
                 centre.1,
             ) || wanted.is_some_and(|wanted| {
                 projectile_type_index(self.interner, self.rules, projectile) != wanted
-            }) || owner.is_some_and(|owner| {
-                self.entities
-                    .get(projectile.source_id())
-                    .is_none_or(|source| source.owner() != owner)
             }) {
                 continue;
+            }
+            if let Some(owner) = owner {
+                let matches_owner = if let Some(gate) = self.gate {
+                    // A restricted reader may filter only on a source and
+                    // owner it is allowed to read. Looking up the real firer
+                    // here would turn owner= into a hidden-source oracle.
+                    let (Some(source_prop), Some(owner_prop)) =
+                        (property_id("Source"), property_id("Owner"))
+                    else {
+                        return Ok((FindPage::default(), Status::Unsupported));
+                    };
+                    let (source, source_status) =
+                        gate.clause_read(reference, source_prop, View::default())?;
+                    if source_status != Status::Ok || source == 0 {
+                        false
+                    } else {
+                        let (seen_owner, owner_status) =
+                            gate.clause_read(source, owner_prop, View::default())?;
+                        owner_status == Status::Ok && seen_owner == query.owner
+                    }
+                } else {
+                    // Map/Mod simulation readers retain the native owner filter.
+                    self.entities
+                        .get(projectile.source_id())
+                        .is_some_and(|source| source.owner() == owner)
+                };
+                if !matches_owner {
+                    continue;
+                }
             }
             match self.passes(reference, query)? {
                 Some(true) => page.found.push((reference, reference)),

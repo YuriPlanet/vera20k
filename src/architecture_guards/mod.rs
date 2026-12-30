@@ -5427,3 +5427,43 @@ mod ecs_ownership;
 
 // A ratchet that keeps combat and damage code on the owners it uses.
 mod combat_world;
+
+/// Production readers call these two world re-exports directly. A test-only
+/// cfg on the re-export makes non-test builds unresolved; keep the guard
+/// alongside the other source-level ownership invariants.
+#[test]
+fn world_reexports_used_by_production_are_not_cfg_test_gated() {
+    let path = src_root().join("sim/world/mod.rs");
+    let source = fs::read_to_string(&path).expect("read src/sim/world/mod.rs");
+    let lines: Vec<&str> = source.lines().collect();
+    for needle in [
+        "pub fn order_actor_admits(",
+        "use world_spawn::can_undeploy_building_runtime;",
+    ] {
+        let idx = lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing world re-export {needle}"));
+        assert!(
+            idx > 0,
+            "world re-export must stay in the production module"
+        );
+        let mut at = idx;
+        while at > 0 {
+            at -= 1;
+            let line = lines[at].trim();
+            if line.is_empty() || line.starts_with("//") {
+                continue;
+            }
+            if line.starts_with("#[") {
+                assert!(
+                    !(line.starts_with("#[cfg") && line.contains("test")),
+                    "{needle} is production-used and must not be cfg(test)-gated (line {})",
+                    at + 1
+                );
+                continue;
+            }
+            break;
+        }
+    }
+}
