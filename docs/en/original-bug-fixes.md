@@ -334,11 +334,12 @@ against `[AAGattling3]`'s 40).
 - Selling a vehicle that stands on a wall through the sell cursor (`0x00692AD6`, `0x004C6F55`)
   does not happen in VERA: its wall-selling cursor refuses a cell with an object on it, and a
   unit is sold only in an Ares game, at a building that takes it. There is nothing to fix.
-- Two or more infantrymen who reach a full transport together may leave an occupation mark
-  behind: the refused one scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor
-  again at once (`0x0051D45B..0x0051D478`). Phobos skips that run for this caller (hook
-  `0x51D45B`). VERA has not reproduced the leftover mark (three soldiers sent into one IFV), so
-  the switch leaves it.
+- An infantryman who finds a transport full as he takes his last step may leave an occupation
+  mark behind: he scatters (`0x0051A488..0x0051A4B5`), and Scatter runs his locomotor again at
+  once (`0x0051D45B..0x0051D478`), inside the arrival that then ends the new walk
+  (`0x0075BE98..0x0075BF38`). He stays in the transport's cell, and the cell he was sent to stays
+  marked. With Phobos on, VERA skips that run for a refused man (hook `0x51D45B`), and he walks
+  away on his next frame; Fix Original Gameplay Bugs leaves it.
 - Phobos also skips a Teleport's final mark for a unit on its way into a transport (hook
   `0x7196BB`) and, together with it, refuses boarding on a bridge (hooks `0x73769E`, `0x70D842`,
   `0x70D910`). That is a change of design, not a repair, and the leak it guards against has not

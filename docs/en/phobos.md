@@ -177,6 +177,7 @@ Online players agree on it through `settings.phobos` and the agreed INI
 - [Rocker amplitude](phobos-rocker-amplitude.md) (`Rocker.AmplitudeMultiplier` and `Rocker.AmplitudeOverride` per warhead)
 - [Warhead Jumpjet overrides](phobos-jumpjet-overrides.md) (nine nullable `Jumpjet*` keys per warhead, applied by Magnetron-style Jumpjet lifts)
 - A vehicle a Magnetron lifts stops unloading, and is off its cell and its bridge from the moment of the lift until the first frame of its flight (hook `0x710352`). That frame puts it back on the cell, below the bridge if it stood on one, and it leaves the cell as it rises, as without Phobos
+- An infantryman refused at the door of a transport or a `Tunnel=` building walks away from his next frame on (hook `0x51D45B`). In the original he starts at once, which can leave him standing at the door and the cell he was sent to marked as occupied
 - [Parasite grapple and particle overrides](phobos-parasite-grapple.md) (`Parasite.GrappleAnim`, `Parasite.ParticleSystem`, `Parasite.DisableParticleSystem` and `Parasite.CullingTarget`, globally and per warhead)
 - [Temporal damage and Psychedelic stacking](phobos-temporal-psychedelic.md) (`Temporal.ApplyVersus`, `Temporal.ApplyMultiplier`, `Damage.Deployed` and `Psychedelic.StackingMode`, globally and per warhead)
 - [Chrono Legionnaires in a Battle Fortress](phobos-temporal-psychedelic.md) (`OpenToppedWarpDistance=` runs to the edge of a building instead of its centre and ignores height)
