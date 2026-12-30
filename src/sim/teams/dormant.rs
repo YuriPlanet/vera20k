@@ -163,6 +163,10 @@ impl TeamRoster for DormantTeams {
         None
     }
 
+    fn member_team_focuses(&self, _entity_id: u64, _target: TargetKind) -> bool {
+        false
+    }
+
     fn member_team_type(&self, _entity_id: u64) -> Option<TeamTypeDefinition> {
         None
     }
