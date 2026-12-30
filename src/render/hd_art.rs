@@ -312,9 +312,10 @@ fn half_level(texels: &[u8], [width, height]: [u32; 2]) -> Vec<u8> {
 
 /// The twin texels of an indexed SHP frame: `indices` (`size`, its 1x
 /// palette indices) and `art` (its pack picture, twice `size`, RGB in the
-/// pack's `reference` palette, alpha for coverage). Each 2x texel takes its
-/// 1x pixel's coverage (a 1x hole stays one, so the silhouette is the 1x
-/// one) and holds the art as `sprite_source.wgsl` `shp_hd_color` reads it:
+/// pack's `reference` palette, alpha for coverage). Each 2x texel stays inside
+/// its 1x silhouette (a 1x hole stays one), carries the HD art's own
+/// premultiplied 2x alpha for subpixel cutout via `shp_hd_color`, and holds
+/// the art as `sprite_source.wgsl` `shp_hd_color` reads it:
 /// for house colours (16..31) the ratio of its brightest channel to the
 /// reference entry's, over 2.5 (the old redraw's correction, which keeps the
 /// owner's ramp); otherwise its difference from the reference entry, halved
@@ -341,8 +342,12 @@ pub fn compose_shp_twin(
                 continue;
             }
             let at = (y * w2 + x) * 4;
+            let alpha = art[at + 3];
+            if alpha == 0 {
+                continue;
+            }
             let base = &reference[index * 4..index * 4 + 3];
-            let covered = art[at + 3] >= 128;
+            let covered = alpha >= 128;
             let hd = debug_tint([art[at], art[at + 1], art[at + 2]], SHP_DEBUG);
             let stored = if (16..32).contains(&index) {
                 let ratio = if covered {
@@ -361,8 +366,10 @@ pub fn compose_shp_twin(
             } else {
                 [128; 3]
             };
-            texels[at..at + 3].copy_from_slice(&stored);
-            texels[at + 3] = 255;
+            for c in 0..3 {
+                texels[at + c] = ((u32::from(stored[c]) * u32::from(alpha) + 127) / 255) as u8;
+            }
+            texels[at + 3] = alpha;
         }
     }
     texels
@@ -807,6 +814,14 @@ mod tests {
             &compose_shp_twin(&[0, 5], [2, 1], &art, &reference)[..4],
             &[0; 4]
         );
+        // 2x subpixel alpha inside an opaque 1x cell is preserved premultiplied,
+        // allowing `shp_hd_color` (`twin.a < 0.5`) to cut crisp 2x silhouettes.
+        let mut sub_art = art.clone();
+        sub_art[0..4].copy_from_slice(&[40, 80, 120, 0]);
+        sub_art[4..8].copy_from_slice(&[40, 80, 120, 64]);
+        let sub_twin = compose_shp_twin(&[5, 20], [2, 1], &sub_art, &reference);
+        assert_eq!(&sub_twin[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&sub_twin[4..8], &[32, 32, 32, 64]);
         assert_eq!(
             half_level(&twin, [4, 2]),
             vec![128, 128, 128, 255, 51, 51, 51, 255]
