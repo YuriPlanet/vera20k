@@ -117,7 +117,7 @@ struct HistoryEntry {
 }
 
 fn read_preview(path: &Path) -> String {
-    let Ok(file) = crate::util::file_system::regular_file(path) else {
+    let Ok(file) = crate::util::file_system::anchored_regular_file(path) else {
         return String::new();
     };
     let mut bytes = Vec::new();

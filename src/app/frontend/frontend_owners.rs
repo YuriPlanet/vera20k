@@ -435,23 +435,10 @@ impl ShellMessageBox {
     }
 
     fn is_mods_box(&self) -> bool {
-        #[cfg(any(
-            windows,
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "android"
-        ))]
-        return matches!(
+        matches!(
             self.purpose,
             ShellMessageBoxPurpose::ModNotice | ShellMessageBoxPurpose::ModDelete(_)
-        );
-        #[cfg(not(any(
-            windows,
-            target_os = "macos",
-            target_os = "linux",
-            target_os = "android"
-        )))]
-        false
+        )
     }
 
     pub fn is_mod_import(&self) -> bool {
@@ -550,18 +537,6 @@ pub enum ShellMessageBoxPurpose {
     ModExportChoice(String),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     ModMade(std::path::PathBuf),
-    #[cfg(any(
-        windows,
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    ))]
     ModNotice,
-    #[cfg(any(
-        windows,
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "android"
-    ))]
     ModDelete(crate::app::mod_library::Removal),
 }

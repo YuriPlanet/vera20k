@@ -1544,7 +1544,7 @@ fn commit_entity(
                 crate::sim::kratos_attach_effect::apply_incoming_damage_reaction(
                     &mut world.substrate.entities,
                     &world.interner,
-                    &mut world.main_rng,
+                    &mut world.scenario_rng,
                     rules,
                     target.target_id,
                     before,

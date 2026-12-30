@@ -1136,6 +1136,7 @@ impl Simulation {
                 map_owners,
                 self.houses.requires_local_sight(viewer, true),
                 &self.substrate.entities,
+                &self.interner,
                 self.map.resolved_terrain.as_ref(),
                 rules,
                 satellite,

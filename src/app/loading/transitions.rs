@@ -1356,6 +1356,7 @@ fn configure_loaded_view_and_chrome(
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     match_state.match_presentation.reset_beacons();
+    match_state.match_presentation.reset_teammate_cursors();
     match_state
         .match_presentation
         .sidebar_mut()

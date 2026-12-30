@@ -101,6 +101,38 @@ pub(super) fn mix_two(host: &mut dyn ShellCaptureHost) -> Result<()> {
     Ok(())
 }
 
+/// Create Mix with two mods in the mix, and OK in the box that asks for its name
+/// where `ok`.
+pub(super) fn name_mix(host: &mut dyn ShellCaptureHost, ok: bool) -> Result<()> {
+    let (create, scale) = {
+        let owners = host.owners();
+        let page = crate::app::frontend::shell_layout::mix_mods_layout(
+            &owners.renderer.gpu,
+            owners.shell_layout.wide(),
+        )
+        .page;
+        let create = page.button_rect(crate::ui::mix_mods_shell::CREATE);
+        (create.context("no Create Mix")?, page.scale)
+    };
+    press(host, create);
+    ensure!(
+        host.owners().frontend.mods.name_dialog().is_some(),
+        "Create Mix asked for no name"
+    );
+    if ok {
+        let ok = {
+            let owners = host.owners();
+            crate::app::shell_mods::name_dialog_parts(owners.renderer, owners.shell_art, scale).ok
+        };
+        press(host, ok);
+        ensure!(
+            host.owners().frontend.shell_exit.is_some(),
+            "the mix was not made"
+        );
+    }
+    Ok(())
+}
+
 impl GetModsTarget {
     /// The settled page: wait for its list, then press Download for the
     /// targets that do.

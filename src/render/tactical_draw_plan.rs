@@ -132,6 +132,9 @@ pub enum BuildingPieceKind {
     /// A war factory's `UnderDoorAnim=` and its shadow, drawn after the bib
     /// (`BuildingClass::DrawIt @ 0x0043D8EE`).
     UnderDoor,
+    /// VERA-only: an HD body's, bib's or under-door image's soft edge, once
+    /// every shadow of the building lies under it (docs/en/hd-art.md).
+    SoftEdge,
     PoweredOrActiveOverlay,
     SplitBack,
     SplitFront,
@@ -243,8 +246,9 @@ pub fn building_piece_order(kind: BuildingPieceKind) -> u8 {
         BuildingPieceKind::Bib => 4,
         BuildingPieceKind::BibShadow => 5,
         BuildingPieceKind::UnderDoor => 6,
-        BuildingPieceKind::PoweredOrActiveOverlay => 7,
-        BuildingPieceKind::SplitFront => 8,
+        BuildingPieceKind::SoftEdge => 7,
+        BuildingPieceKind::PoweredOrActiveOverlay => 8,
+        BuildingPieceKind::SplitFront => 9,
     }
 }
 
