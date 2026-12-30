@@ -154,8 +154,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.track_airborne(bucket, enter_order);
@@ -177,8 +177,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.retain_tracker_cell(cell);
@@ -199,8 +199,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.occupy_air_slot(cell);
@@ -223,8 +223,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.track_airborne(bucket, enter_order);
@@ -241,8 +241,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.retain_tracker_cell(cell);
@@ -258,8 +258,8 @@ impl EntityStore {
         let stored = match &mut self.cols.foot_air[slot] {
             Some(stored) => stored,
             empty => {
-                *empty = Box::new(FootAirState::new(stable_id));
-                empty
+                *empty = Some(Box::new(FootAirState::new(stable_id)));
+                empty.as_mut().expect("just materialised")
             }
         };
         stored.occupy_air_slot(cell);
