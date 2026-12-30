@@ -1053,7 +1053,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
                 // The attachment owner and the sim-world writers it serves.
                 ("sim/game_entity/attachments.rs", 10),
                 ("sim/game_entity/behind_indicator.rs", 3),
-                ("sim/game_entity/emp_entity.rs", 3),
+                ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
                 ("sim/game_entity/foot_air_entity.rs", 1),
                 ("sim/game_entity_state.rs", 7),
@@ -2817,10 +2817,123 @@ fn object_pass_functions_take_the_owners_they_use() {
     const TEAM_SCRIPTS: &str = "the attached team scripts bring a trigger's reinforcement team: \
                                 they build its members, place or chronoshift them and start \
                                 its script, across the world's owners";
+    const KRATOS_AE: &str = "Kratos AttachEffectTypes runtime hooks span the sparse AE state, \
+                             object/anim owners and deferred follow-ups; these entry points \
+                             are the feature's whole-world boundaries and stay explicit until \
+                             sliced into owner operations";
     const WHOLE: &[(&str, &str)] = &[
         (
             "sim/ext_state/mod.rs:Simulation::apply_module_offer",
             MODULE_HOST,
+        ),
+        (
+            "sim/anim_class/kratos_damage.rs:Simulation::play_kratos_warhead_anim_at",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_ae_hit",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_animation_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_attack_beacon_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_black_hole_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::apply_kratos_broadcast_action",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_ae_attach_types",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_ae_feedback",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_apply_gift_health",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_apply_gift_inheritance",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_attach_gift_effects",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_attach_stand_effects",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_can_attack",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_gift_requests",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_gift_types",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_on_rocket_explosion",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_override_weapon",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_remove_stand_entity",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_simulate_burst_entry_valid",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::kratos_stand_drop_placement",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::play_kratos_damage_reaction_anims",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:Simulation::queue_kratos_c4_damage",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:kratos_stand_targets",
+            KRATOS_AE,
+        ),
+        (
+            "sim/kratos_attach_effect.rs:trigger_warhead_attach",
+            KRATOS_AE,
+        ),
+        (
+            "sim/world/display_registry.rs:Simulation::sync_kratos_stand_display_layer",
+            KRATOS_AE,
+        ),
+        (
+            "sim/scenario_bootstrap/launch_houses.rs:finish_launch",
+            "cold scenario launch orchestration; the world-function scan reaches it through \
+             the shared free `finish_launch` name used by IronCurtain",
+        ),
+        (
+            "sim/scenario_bootstrap/launch_houses.rs:apply_launch_shroud_option",
+            "cold scenario launch shroud setup called by `finish_launch`",
         ),
         ("sim/ext_state/mod.rs:Simulation::decide", MODULE_HOST),
         (
@@ -2858,6 +2971,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/world/world_spawn",
             "entity spawning and wall autofill orchestration",
+        ),
+        (
+            "sim/scenario_bootstrap/",
+            "scenario bootstrap house launch and shroud setup orchestration",
         ),
         (
             "sim/world/lifecycle",

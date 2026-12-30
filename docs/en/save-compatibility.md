@@ -254,9 +254,11 @@ routines attached by `AttachRoutine` (1043, RFC 0001 version 0.6.5). Every
 earlier layout converts with an empty routine map.
 
 Layout `0xF88A2CE0` adds the writing build's version (`build_version`) to the
-snapshot and its header. Earlier saves migrate with an empty version field;
-the converter then records this build's version in the converted snapshot,
-while an untouched older file in the list falls back to its layout's release.
+snapshot and its header. Layout `0x97E304EA` merges that change with the
+Kratos AttachEffect layout and adds no saved fields. Earlier saves migrate with
+an empty version field; the converter then records this build's version in the
+converted snapshot, while an untouched older file in the list falls back to
+its layout's release.
 
 [Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
 corrections VERA used to play in every game: a War Factory captured while it

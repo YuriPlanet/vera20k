@@ -13,6 +13,39 @@ use history::NewValue;
 pub(super) use history::layouts;
 pub(super) use history::{CURRENT, lacking};
 
+/// `KratosAeState::default()` as the codec writes it: empty lists and options,
+/// zero clocks and flags, and identity stat multipliers (1.0 for firepower,
+/// armor, speed, rate of fire and range multiplier).
+pub(super) const KRATOS_AE_STATE_DEFAULT: &[u8] = &[
+    0, 0, 0, 0, 0, 0, 0, 0, // instances: empty Vec
+    0, // stand_link: None
+    0, 0, 0, 0, 0, 0, 0, 0, // delay_timers: empty Vec
+    0, // initial_attach_done
+    0, 0, 0, 0, 0, 0, 0, 0, // passenger_ids: empty Vec
+    0, 0, 0, 0, // body_spin_time
+    0, // body_spin_flip
+    0, 0, 0, 0, // turret_spin_time
+    0, // turret_spin_flip
+    0, // attack_beacon_recruited
+    0, 0, 0, 0, 0, 0, 0, 0, // simulate_bursts: empty Vec
+    0, 0, 0, 0, 0, 0, 0, 0, // stand_train_marks: empty Vec
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // stand_train_last_location
+    0, 0, 0, 0, 0, 0, 0, 0, // stand_train_total_mileage
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // firepower: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // armor: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // speed: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // rof: 1.0
+    0, 0, 0, 0, 0, 0, 0xF0, 0x3F, // range_multiplier: 1.0
+    0, 0, 0, 0, 0, 0, 0, 0, // range_cell: 0.0
+    0, 0, 0, 0, 0, // cloakable, force_decloak, disable_weapon, deselect, freeze
+    0, 0, 0, 0, // no_money_no_talk
+    0, // paintball: None
+    0, // immune: None
+];
+/// `Some(KratosAeCatalog::default())` as the codec writes it: the `Some` tag
+/// followed by an empty type list.
+pub(super) const KRATOS_AE_CATALOG_DEFAULT: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0, 0];
+
 const MIGRATION_ENVELOPE_VERSION: u32 = 2;
 /// The stock desktop v0.3.8 and v0.3.9 writers share this layout.
 const V0_3_8_AND_0_3_9: u32 = 0xFD30_A463;

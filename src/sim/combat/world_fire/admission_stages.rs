@@ -826,6 +826,7 @@ pub(super) fn finish_admitted_fire<'r>(
     Some(AdmittedFire {
         prepared,
         snap: *snap,
+        attacker_override: None,
         obj,
         selected,
         target_coords,

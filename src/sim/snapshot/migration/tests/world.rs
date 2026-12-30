@@ -494,7 +494,8 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
         // that type's detached anim report and selection priority, the
         // empty dropship loadouts with the map's three absent dropship keys,
         // and that type's MultiWeapon default flag, absent SelectCount, and
-        // three empty vectors (IsSecondary, base/elite Burst.FLH), and the
+        // three empty vectors (IsSecondary, base/elite Burst.FLH), the empty
+        // Kratos AE type catalog's `Some` tag and constructor value, and the
         // empty build-version string added to the snapshot header.
         let loadouts = crate::sim::dropship_loadout::DropshipLoadouts::default();
         assert_eq!(
@@ -513,6 +514,7 @@ fn wide_overlay_ids_converts_with_empty_held_routines_and_round_trips() {
                 + NONE_OPTION.len()
                 + 3 * EMPTY_MAP.len()
                 + 8
+                + KRATOS_AE_CATALOG_DEFAULT.len()
         );
         GameSnapshot::load_with_resources(&bytes).unwrap();
     });
@@ -1448,8 +1450,8 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     let current = save_codec::serialize(&entity).unwrap();
     assert_eq!(
         current.len(),
-        old.len() + 8 + 1 + 4 + 4 + 1 + 1,
-        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, and the absent kratos_aircraft_attitude option add their wire bytes"
+        old.len() + KRATOS_AE_STATE_DEFAULT.len() + 8 + 1 + 4 + 4 + 1 + 1,
+        "the two new entity fields, the warhead interval counter, the mind-control threat frame, the absent parked-shield option, the absent kratos_attach_effects state, and the absent kratos_aircraft_attitude option add their wire bytes"
     );
 
     let mut missing = Vec::new();
@@ -1474,6 +1476,12 @@ fn drop_pod_entity_converts_with_stopped_charge_timer_and_clear_fire_once_flag()
     assert!(
         missing.iter().any(|&(_, fill)| fill == &[0][..]),
         "the FireOnce latch conversion emits a zero fill"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|&(_, fill)| fill == KRATOS_AE_STATE_DEFAULT),
+        "the empty Kratos AE state conversion emits its identity fill"
     );
     let fill = missing
         .iter()
@@ -1788,6 +1796,61 @@ fn an_anim_converts_with_phobos_attach_defaults() {
                 .find(|&(anim_id, _)| *anim_id == id)
                 .map(|(_, anim)| anim),
             Some(&anim)
+        );
+    });
+}
+
+/// The Kratos AttachEffect writer adds per-object AE state, anim visibility,
+/// anim translucency and the processed AE type catalog. Every earlier world
+/// reads the identity state and an empty `Some(KratosAeCatalog)`.
+#[test]
+fn kratos_attach_effect_converts_empty_defaults_from_aircraft_attitude_writer() {
+    use crate::rules::kratos_attach_effect::KratosAeCatalog;
+    use crate::sim::kratos_attach_effect::KratosAeState;
+
+    assert_eq!(
+        save_codec::serialize(&KratosAeState::default()).unwrap(),
+        KRATOS_AE_STATE_DEFAULT
+    );
+    assert_eq!(
+        save_codec::serialize(&Some(KratosAeCatalog::default())).unwrap(),
+        KRATOS_AE_CATALOG_DEFAULT
+    );
+    let previous = previous_layout(0xE752_322A).expect("the aircraft-attitude writer");
+    for (owner, field, bytes) in [
+        ("Seldom", "kratos_attach_effects", KRATOS_AE_STATE_DEFAULT),
+        ("AnimObject", "kratos_visibility", &[0][..]),
+        ("AnimDrawRuntime", "kratos_translucent", &[0][..]),
+        (
+            "NativeRulesRegistryState",
+            "kratos_attach_effect_types",
+            KRATOS_AE_CATALOG_DEFAULT,
+        ),
+    ] {
+        assert!(
+            lacks(&previous, owner, field),
+            "an older world lacks {owner}.{field}"
+        );
+        assert_eq!(
+            fill(&previous, owner, field),
+            Some(bytes),
+            "the conversion fills {owner}.{field} with its constructor default"
+        );
+    }
+    crate::test_fixture::on_game_stack(|| {
+        let mut bytes = crate::test_fixture::bytes(
+            "tools/save_compatibility/fixtures/kratos-aircraft-pitch.sav",
+        )
+        .to_vec();
+        migrate(&mut bytes).unwrap();
+        assert_eq!(GameSnapshot::read_header(&bytes).unwrap().layout, CURRENT);
+        let snapshot = GameSnapshot::load_with_resources(&bytes).unwrap();
+        assert!(
+            snapshot
+                .sim
+                .entities()
+                .iter_sorted()
+                .all(|(_, entity)| entity.kratos_attach_effects().is_empty())
         );
     });
 }

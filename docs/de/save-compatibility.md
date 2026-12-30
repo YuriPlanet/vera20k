@@ -42,7 +42,7 @@ Layout `0x85527908` speichert [OverlayTypes](map-format.md)-IDs über 254: Jede 
 
 Layout `0xA335AD26` ergänzt `ActionHeld::routines` zum Speichern von Engine-seitigen Wasm-Mikroroutinen (`AttachRoutine` 1043, RFC 0001 Version 0.6.5). Jedes ältere Layout konvertiert mit einer leeren Routinen-Tabelle.
 
-Layout `0xF88A2CE0` speichert die Version des schreibenden Builds (`build_version`) im Snapshot und seinem Header. Ältere Speicherungen werden mit einer leeren Version konvertiert; der Konverter zeichnet danach die Version dieses Builds im konvertierten Snapshot auf, während eine unveränderte ältere Datei in der Liste auf die Veröffentlichung ihres Layouts zurückfällt.
+Layout `0xF88A2CE0` speichert die Version des schreibenden Builds (`build_version`) im Snapshot und seinem Header. Layout `0x97E304EA` führt diese Änderung mit dem Kratos-AttachEffect-Layout zusammen und fügt keine gespeicherten Felder hinzu. Ältere Speicherungen werden mit einer leeren Version konvertiert; der Konverter zeichnet danach die Version dieses Builds im konvertierten Snapshot auf, während eine unveränderte ältere Datei in der Liste auf die Veröffentlichung ihres Layouts zurückfällt.
 
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 

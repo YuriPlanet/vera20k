@@ -347,7 +347,8 @@ fn facing_update_with_hot(
     // `src/Hooks/TechnoExtHook.cpp`). `0x00736AD5` is arm C's latch clear, so
     // the spin arm is skipped and the ordinary idle path still runs — the
     // turret stops spinning rather than freezing in place.
-    let frozen = rules.kratos() && obj.is_some_and(|object| object.kratos_freeze().frozen());
+    let frozen = rules.kratos()
+        && (entity.kratos_ae_frozen() || obj.is_some_and(|object| object.kratos_freeze().frozen()));
     let spinning_type = obj.is_some_and(|object| object.turret_spins);
     if has_turret && spinning_type && !frozen {
         out.turret_spins = true;
@@ -576,12 +577,11 @@ mod tests {
         let mut rules = RuleSet::from_ini(&IniFile::from_str(rules_ini)).unwrap();
         let mut sim = Simulation::new();
         sim.interner = crate::sim::intern::test_interner();
-        let id = sim.spawn_object("MTNK", "Russians", 5, 5, 0, &rules).unwrap();
-        sim.substrate
-            .entities
-            .get_mut(id)
-            .unwrap()
-            .barrel_facing = Some(crate::sim::movement::FacingClass::new(0, 100));
+        let id = sim
+            .spawn_object("MTNK", "Russians", 5, 5, 0, &rules)
+            .unwrap();
+        sim.substrate.entities.get_mut(id).unwrap().barrel_facing =
+            Some(crate::sim::movement::FacingClass::new(0, 100));
         // A shot on this very frame: YR's 41-frame dwell is still running.
         sim.substrate
             .entities
@@ -639,8 +639,8 @@ mod tests {
     fn ra2_turret_spins_snap_where_yr_rotates() {
         use crate::rules::ini_parser::IniFile;
         use crate::sim::combat::UnitFacingUpdate;
-        use crate::sim::world::unit_post::apply_unit_facing;
         use crate::sim::world::Simulation;
+        use crate::sim::world::unit_post::apply_unit_facing;
         let rules_ini = "[VehicleTypes]\n0=MTNK\n[InfantryTypes]\n[AircraftTypes]\n\
              [BuildingTypes]\n[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\n\
              Turret=yes\nTurretSpins=yes\nPrimary=105mm\n[105mm]\nDamage=65\nROF=50\n\
@@ -648,7 +648,9 @@ mod tests {
         let mut rules = RuleSet::from_ini(&IniFile::from_str(rules_ini)).unwrap();
         let mut sim = Simulation::new();
         sim.interner = crate::sim::intern::test_interner();
-        let id = sim.spawn_object("MTNK", "Russians", 5, 5, 0, &rules).unwrap();
+        let id = sim
+            .spawn_object("MTNK", "Russians", 5, 5, 0, &rules)
+            .unwrap();
         let update = UnitFacingUpdate {
             entity_id: id,
             turret_destination: None,
@@ -681,7 +683,11 @@ mod tests {
             .barrel_facing
             .as_ref()
             .unwrap();
-        assert_ne!(yr.current(100), expected, "YR must interpolate the spin step");
+        assert_ne!(
+            yr.current(100),
+            expected,
+            "YR must interpolate the spin step"
+        );
 
         reset(&mut sim);
         rules.set_ra2_for_test(true);
