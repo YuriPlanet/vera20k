@@ -699,13 +699,19 @@ folder for good. On desktop, play something else first if the mod is in use.
 
 You can play up to 32 mods together:
 
-1. In **Options → Mods**, select each mod you want and press **Enable Mod**. Enabled mods move to
-   the top of the list with their place in the order: `[1]`, `[2]` and so on.
-2. The mods load in the order you enable them. Where two mods change the same thing, the later
-   one wins, so enable a big mod that changes the whole game first and small ones after it. To
-   move a mod to the end, disable it and enable it again.
-3. Press **Apply Order**. It takes the place of **Play Only This** once you have changed
-   something. VERA20k restarts with the mods in that order.
+1. In **Options → Mods**, press **Mix Mods**. It lists your installed mods. If you play a mod
+   already, it is in the mix from the start.
+2. Select each mod you want and press **Add to Mix**. Mods in the mix move to the top of the list
+   with their place in the order: `[1]`, `[2]` and so on. For a mod that is in the mix, the same
+   button is **Remove from Mix**.
+3. The mods load in the order you add them. Where two mods change the same thing, the later one
+   wins, so add a big mod that changes the whole game first and small ones after it. To move a
+   mod to the end, remove it and add it again.
+4. Press **Play Mix**. VERA20k restarts with the mods in that order and keeps the mix for the
+   next starts.
+
+To stop mixing, go **Back** to the Mods page, select one mod or **No mod** and press
+**Play Only This**.
 
 Mixing doesn't change your mod folders. Not every pair of mods works together: the page warns you
 when two of them each replace the whole game's rules. For online and LAN games, everyone needs
@@ -791,8 +797,8 @@ folders without copying files by hand. (Its **Make Your Own** starts a new mod i
 3. Parts start sorted by filename (ignoring letter case and `.zip`). Use **Move Up** and
    **Move Down** to match the mod's install order — later parts replace files at the same path.
 4. Click **Install & Play** (creates the mod and restarts into it) or **Install Only** (adds
-   it for later). While you play a mix of mods, both only add it, so your mix stays: press
-   **Enable Mod** to put it in the mix. When extending an existing mod, confirm **Append** — existing filenames
+   it for later). While you play a mix of mods, both only add it, so your mix stays: use
+   **Mix Mods** to put it in the mix. When extending an existing mod, confirm **Append** — existing filenames
    match case-insensitively, an existing `mod.ini` and Android shortcut are kept, and you
    should restart if you are currently playing that mod. Your original downloads stay untouched.
 

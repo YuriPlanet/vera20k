@@ -251,8 +251,8 @@ process and shows no waiting line.
 ## The Mods page on Android
 
 The app owns its storage, so no file manager can open `files/Mods`. The page
-keeps its list, Play Only This (or Apply Order) and Enable Mod; the right
-column's other rows are Android's own:
+keeps its list, Play Only This and Mix Mods; the right column's other rows are
+Android's own:
 
 | Row | Action |
 |---|---|

@@ -167,7 +167,7 @@ Das [complete filename table](ini-roots.md#a-mods-files) umfasst Ton-, EVA-, The
 
 Starten Sie das Spiel, öffnen Sie **Optionen** und drücken Sie **Mods**. Die Liste zeigt das Originalspiel als **Kein Mod**, dann jeden Ordner in `Mods`. Wählen Sie einen aus und klicken Sie auf **Nur diese spielen**. Das Spiel startet mit dem Mod neu und im Hauptmenü wird dann der Name des Mods angezeigt. Um zum ursprünglichen Spiel zurückzukehren, wählen Sie auf die gleiche Weise **Kein Mod** aus. **Mods-Ordner öffnen** öffnet `Mods`. **Mod löschen** fragt nach und löscht dann den Ordner des Mods endgültig.
 
-Sie können auch mehrere Mods zusammen spielen: Schalten Sie sie in der Reihenfolge, in der sie geladen werden sollen, mit **Mod einschalten** ein und drücken Sie dann **Übernehmen**. Wo zwei Mods dasselbe ändern, gilt der spätere. Mehr dazu auf Englisch: [Mix mods](../en/modding.md#mix-mods).
+Sie können auch mehrere Mods zusammen spielen: Drücken Sie **Mods mischen**, nehmen Sie die Mods in der Reihenfolge, in der sie geladen werden sollen, mit **In den Mix** auf und drücken Sie dann **Mix spielen**. Wo zwei Mods dasselbe ändern, gilt der spätere. Mehr dazu auf Englisch: [Mix mods](../en/modding.md#mix-mods).
 
 Ein Mod kann das Hauptmenü und seine anderen Filmseiten mit `ra2ts_l.bik` oder `ra2ts_s.bik` versehen. Legen Sie den Film direkt im Mod-Ordner oder in einem seiner geladenen MIX-Archive ab. Das Spiel probiert zuerst den Steckplatz für die aktuelle Fenstergröße aus und kann die andere Größe verwenden, wenn der Mod einen mitliefert. Der Film muss in den Bildbereich des Menüs passen, daher müssen Breite und Höhe innerhalb eines Faktors von zwei liegen. Bei der Suche nach Menügrafiken werden kurze, breite Launcher-Meldungen übersprungen.
 

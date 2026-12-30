@@ -108,7 +108,7 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## Android 上的 Mods 页面
 
-应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表、Play Only This（或 Apply Order） 与 Enable Mod；右栏其他行是 Android 自己的：
+应用拥有自己的存储，没有文件管理器能打开 `files/Mods`。页面保留列表、Play Only This 与 Mix Mods；右栏其他行是 Android 自己的：
 
 | 行 | 动作 |
 |---|---|

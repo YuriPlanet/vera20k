@@ -72,10 +72,10 @@ assembles the selected mods into the exact existing `ActiveMod` contract
   override both `[Paths] Mod` and `[MultiMod]`, preserving external launcher
   and shortcut behavior.
 - **Zero-overhead fast paths:**
-  - **0 enabled mods** → `Mods.active = None` (the original unmodded game).
-  - **1 enabled mod** → bypasses composition and resolves straight through the
+  - **No mods** → `Mods.active = None` (the original unmodded game).
+  - **1 mod** → bypasses composition and resolves straight through the
     existing single-mod `ModFolder::open` path.
-  - **2+ enabled mods (`[M_0, M_1, ..., M_{n-1}]`)** → enters the composer,
+  - **2+ mods (`[M_0, M_1, ..., M_{n-1}]`)** → enters the composer,
     where earlier indices are the base and later indices override earlier ones.
 
 ## How the composite `ModFolder::Prepared` is built
@@ -230,25 +230,15 @@ untouched:
 ## Mods screen UX
 
 **Options → Mods** lists the original game as **No mod**, then every installed
-mod in `Mods/`:
+mod in `Mods/` by title. It plays one of them, and leads to two more pages.
+Highlighting a row shows the mod's metadata (`Author`, `About`, `Terms`,
+`Needs`).
 
-- **Enabled mods** come first, in load order, marked `[1] <Title>`,
-  `[2] <Title>`, ...
-- **Disabled mods** follow in alphabetical order.
-- Enabled and disabled mods remain identical, untouched folders on disk;
-  highlighting any row shows the same metadata (`Author`, `About`, `Terms`,
-  `Needs`).
-- **Controls:**
+- **The Mods page:**
   - **Play Only This:** asks, then restarts with only the selected row. It is
     dark for what this run and the next start already play alone.
-  - **Apply Order:** takes Play Only This's place while the order on the page
-    is not the saved one, or is a saved mix this run does not play (after a
-    crash skipped it, or a start with `--mod` or `--no-mod`). It asks, saves
-    the order and restarts via `Restart::Mod`. An order that this run already
-    plays is only saved.
-  - **Enable Mod / Disable Mod:** adds the selected mod to the end of the order
-    or takes it out, without deleting anything on disk. Off and on again moves
-    a mod to the end, so the page has no buttons to move one.
+  - **Mix Mods:** opens the page below. It is dark until two mods are
+    installed.
   - **Delete Mod:** asks, then deletes the selected mod's folder and takes the
     mod out of the saved order. On desktop, a mod this run plays is refused,
     because the game still reads its files. The folder is renamed to
@@ -259,12 +249,23 @@ mod in `Mods/`:
     back. With two or more mods in use it leaves the order alone.
   - **Add Mod** adds a new mod, or parts to the selected one, on disk. While
     a mix is saved, **Install & Play** only adds it too, so the mix stays.
-- **Conflicting full-conversion warning banner:** The page allows
-  enabling multiple full-conversion mods (e.g. an external `ClientInstall` mod
-  plus a standalone `rulesmd.ini`/`aimd.ini` overhaul), but whenever two or
-  more enabled slots contain full-conversion rulesets the Mods page displays a
-  non-blocking warning banner above the list prompt identifying the conflicting
-  `[n]` slots and advising the player to pick only one.
+- **The Mix Mods page** lists the mods without the original game: first those in
+  the mix, in load order, marked `[1] <Title>`, `[2] <Title>`, ..., then the
+  others by title. It starts from the saved order. A mix the player has not
+  played yet is kept until the Mods page closes.
+  - **Add to Mix / Remove from Mix:** adds the selected mod to the end of the
+    mix or takes it out, without deleting anything on disk. Out and in again
+    moves a mod to the end, so the page has no buttons to move one.
+  - **Play Mix:** asks, saves the order and restarts via `Restart::Mod`. It is
+    dark with fewer than two mods in the mix, and for a mix that this run and
+    the next start already play. A saved mix this run does not play (after a
+    crash skipped it, or a start with `--mod` or `--no-mod`) can be played
+    from here, and an order that this run already plays is only saved.
+  - **Conflicting full-conversion warning banner:** the page allows several
+    full-conversion mods (e.g. an external `ClientInstall` mod plus a
+    standalone `rulesmd.ini`/`aimd.ini` overhaul). With two or more in the mix
+    it shows a non-blocking warning above the list prompt that names their
+    `[n]` slots and advises the player to pick only one.
 
 ## Where VERA20k owns it
 
@@ -278,8 +279,8 @@ mod in `Mods/`:
   merged `ModDefinition` builder; `app/multi_mod/includes.rs` tells apart
   included files of one name.
 - `app/mods.rs` — `begin` / `launch_mod` / `resolve`, `keep_order`,
-  `delete_folder`, `ModSwitch::Picture` prepared-path handling, and the
-  Mods page draft state machine.
+  `delete_folder`, `ModSwitch::Picture` prepared-path handling, and the mix
+  being put together on Mix Mods.
 - `app/process_assets.rs`, `app/mod_additions.rs` — explicit manifest reader
   for pure map-addition mods stacked with full mods.
 - `sim/ext_state/`, `sim/ext_modules/`, `sim/command.rs`,
@@ -288,8 +289,9 @@ mod in `Mods/`:
   `ModuleMessageRecord` wire band `128..160`.
 - `app/ui_modules/` — host-side `SlotOrigin`, `Origin::External(100 + k)` GUI
   isolation, and per-layer persistent `Storage`.
-- `ui/mods_shell.rs`, `app/shell_mods.rs`, `app/frontend/mods_render.rs` — the
-  Mods page.
+- `ui/mods_shell.rs`, `app/shell_mods.rs`, `ui/mix_mods_shell.rs`,
+  `app/shell_mix_mods.rs`, `app/frontend/mods_render.rs` — the Mods page and
+  Mix Mods.
 - **Untouched by design:** `assets/asset_manager/*`, `rules/*`, `map/*`,
   `render/*`, `audio/*`, `i18n/*`, `net/*`, `app/mod_files.rs`,
   `app/restart.rs`.
@@ -331,7 +333,7 @@ mod in `Mods/`:
   is the first mod's, so mods should use names of their own.
 - A stack loads under `[$Include]`, where a listed file that does not exist
   stops the load; Ares alone skips it.
-- More than 32 simultaneously enabled mods or more than 100 combined expansion
+- More than 32 mods in a mix or more than 100 combined expansion
   `expandmdNN.mix` archives across the stack is refused at startup.
 - `policy.controller` `mod_ai_seats` are granted to slot 0 only; place
   controller mods first in the load order.

@@ -43,3 +43,22 @@ pub fn compute_layout(screen_w: u32, screen_h: u32) -> ModsLayout {
 pub fn compute_wide_layout(screen_w: u32, screen_h: u32) -> Option<ModsLayout> {
     mods_shell::wide_layout_of(&PAGE, screen_w, screen_h)
 }
+
+#[cfg(all(test, tests_ui))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buttons_and_the_warning_have_their_own_places_in_both_layouts() {
+        for layout in [
+            compute_layout(800, 600),
+            compute_wide_layout(1920, 1080).unwrap(),
+        ] {
+            let [add, play, back] = [ADD, PLAY, BACK].map(|id| layout.rect_of(id).unwrap());
+            assert_eq!(layout.page.button_rect(ADD), Some(add));
+            assert!(add.y + add.h <= play.y && play.y + play.h <= back.y);
+            let warning = layout.rect_of(mods_shell::WARNING_TEXT).unwrap();
+            assert!(warning.x + warning.w <= add.x && warning.y + warning.h <= layout.prompt.y);
+        }
+    }
+}
