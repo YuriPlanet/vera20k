@@ -85,6 +85,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
 - Rampenneigung: Fahrzeuge liegen auf den vier geraden Rampen flacher (21 statt 29 Grad), wie schon auf den gewöhnlichen Eckrampen. Ihre Mündungen sowie Gas, Trümmer und Geschosse, die von einer solchen Rampe abprallen, folgen demselben Winkel
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
+- Infanterie in einem Gebäude bewertet ihre Ziele allein nach `OccupyWeaponRange=` und nicht nach der Reichweite ihrer Waffe; nähere Ziele werden dadurch bevorzugt (Hook `0x70CF6F`). Wie weit sie feuern kann, bleibt gleich
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
