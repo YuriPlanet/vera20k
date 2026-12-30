@@ -556,7 +556,23 @@ fn advance_ordinary_mover(
     if let Some(loco) = entity.locomotor.as_mut() {
         loco.begin_walk_motion();
     }
-    if let Some(head) = movement_step::completed_walk_head(&entity.position, &entity.locomotor) {
+    let object = interner.object_type(entity.type_ref(), rules);
+    let adjusted_speed =
+        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
+    let speed_limit = super::path_batch::group_pace::walk_limit(pace, entity_id);
+    let current_speed = rules.phobos().then(|| {
+        super::walk_step::walk_speed(
+            entity,
+            entity.foot_speed.native_applied_fraction(),
+            adjusted_speed,
+            speed_limit,
+            prone_crawls,
+            prone_multiplier,
+        )
+    });
+    if let Some(head) =
+        movement_step::completed_walk_head(&entity.position, &entity.locomotor, current_speed)
+    {
         *walk_per_cell = Some((entity_id, head));
         return;
     }
@@ -576,15 +592,12 @@ fn advance_ordinary_mover(
         entity.navigation.path_runtime_mut().clear_scold_latch();
         return;
     }
-    let object = interner.object_type(entity.type_ref(), rules);
-    let adjusted_speed =
-        super::foot_speed::adjusted_speed(entity, object, rules.general.veteran_speed, houses);
     super::walk_step::advance(
         entity,
         on_bridge,
         body_facing,
         adjusted_speed,
-        super::path_batch::group_pace::walk_limit(pace, entity_id),
+        speed_limit,
         prone_crawls,
         prone_multiplier,
         native_frame,

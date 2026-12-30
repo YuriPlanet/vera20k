@@ -913,6 +913,100 @@ fn stop_on_a_landing_aircraft_with(fix: bool) -> Vec<(i32, (u16, u16), Option<Mi
     trace
 }
 
+/// Stop on a spent aircraft on its way home. Natively it breaks the contact
+/// with the pad and takes the destination, and the aircraft has to ask again
+/// before it flies on. With Phobos (hook `0x4C75DA`) it flies on as if no
+/// order had come.
+#[test]
+fn phobos_stop_lets_a_returning_aircraft_fly_on() {
+    use crate::sim::command::Command;
+    let fly = |phobos: bool, stop: bool| {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let linked = |sim: &Simulation| {
+            let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+            entity.seldom.radio_contacts.slot(0) == Some(airfield)
+        };
+        for _ in 0..50 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        assert!(linked(&sim) && mission(&sim, orca) == Some(MissionType::Enter));
+        if stop {
+            let stop = Command::Stop { entity_id: orca };
+            assert!(sim.apply_command("Americans", &stop, Some(&rules)));
+            assert_eq!(linked(&sim), phobos);
+        }
+        (0..200)
+            .map(|_| {
+                let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+                let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+                (
+                    format!("{:?}", entity.position),
+                    entity.navigation.nav_com(),
+                    linked(&sim),
+                    mission(&sim, orca),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fly(true, true), fly(true, false));
+    assert_ne!(fly(false, true), fly(false, false));
+}
+
+/// Stop on an airfield's aircraft with ammo on its way to a target. With
+/// Phobos it is on its way home in the same frame; natively it hangs without
+/// a destination until its next mission dispatch.
+#[test]
+fn phobos_stop_sends_an_attacking_aircraft_home_at_once() {
+    use crate::sim::command::Command;
+    for phobos in [false, true] {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str(RULES)).expect("rules");
+        rules.set_phobos_for_test(phobos);
+        let (mut sim, orca, airfield) = spent_orca(&rules, true);
+        let _ = run_cycle(&mut sim, &rules, orca, airfield);
+        let victim = sim
+            .spawn_object("VICTIM", "Russians", 60, 40, 0, &rules)
+            .expect("target");
+        advance_until_dispatch_leads(&mut sim, &rules, orca, airfield, 4);
+        set_target(&mut sim, orca, victim);
+        assert!((0..200).any(|_| {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+            sim.test_parts()
+                .substrate
+                .entities
+                .get(orca)
+                .unwrap()
+                .position
+                .rx()
+                > 18
+        }));
+        assert_eq!(mission(&sim, orca), Some(MissionType::Attack));
+        let stop = Command::Stop { entity_id: orca };
+        assert!(sim.apply_command("Americans", &stop, Some(&rules)));
+        let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert!(
+            sim.test_parts()
+                .substrate
+                .entities
+                .attack_target_of(orca)
+                .is_none()
+        );
+        if phobos {
+            assert_eq!(mission(&sim, orca), Some(MissionType::Enter));
+            assert_eq!(entity.seldom.radio_contacts.slot(0), Some(airfield));
+        } else {
+            assert_eq!(mission(&sim, orca), Some(MissionType::Attack));
+            assert_eq!(entity.navigation.nav_com(), None);
+        }
+        for _ in 0..200 {
+            let _ = sim.advance_tick(&[], Some(&rules), None, None, 33);
+        }
+        let entity = sim.test_parts().substrate.entities.get(orca).unwrap();
+        assert_eq!((entity.position.rx(), entity.position.ry()), (10, 10));
+    }
+}
+
 #[test]
 #[ignore = "physical retail map, rules and art (RA2_DIR)"]
 fn attack_loop_on_an_airfield_cannot_hurry_reload_or_free_a_pad_with_the_fix() {

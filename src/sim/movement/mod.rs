@@ -107,6 +107,7 @@ mod scatter;
 #[cfg(any(test, feature = "test-support"))]
 pub use infantry_scatter::answered_process;
 pub(crate) use scatter::{DamageRetaliation};
+pub(crate) use scatter::CellScatter;
 pub use scatter::ScatterFlags;
 mod burrowing;
 #[cfg(all(test, tests_sim_movement))]

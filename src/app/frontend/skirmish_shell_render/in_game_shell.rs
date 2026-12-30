@@ -194,6 +194,7 @@ impl<'a> InGamePaint<'a> {
                 sim_runtime,
                 match_presentation,
                 rules,
+                settings,
                 atlas,
                 &shell,
             ),
@@ -499,6 +500,7 @@ pub fn background_instances(
     sim_runtime: &SimHost,
     match_presentation: &MatchPresentationState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
+    settings: &RetailOptionsProfile,
     atlas: &SidebarChromeAtlas,
     shell: &InGameShellGeometry,
 ) -> Vec<SpriteInstance> {
@@ -512,7 +514,28 @@ pub fn background_instances(
         shell,
     )
     .is_some();
-    shell_art_instances(atlas, shell.layout, shell.width, shell.height, pictured)
+    let spec = match_presentation.sidebar_layout_spec();
+    let six_tabs = settings.effective_six_tabs() && spec.has_horizontal_tabs();
+    shell_art_instances(
+        atlas,
+        shell.layout,
+        shell.width,
+        shell.height,
+        pictured,
+        six_tabs,
+    )
+}
+
+fn select_middle_entry(
+    stock_middle: Option<SidebarChromeEntry>,
+    six_tabs_middle: Option<SidebarChromeEntry>,
+    six_tabs: bool,
+) -> Option<SidebarChromeEntry> {
+    if six_tabs {
+        six_tabs_middle.or(stock_middle)
+    } else {
+        stock_middle
+    }
 }
 
 fn shell_art_instances(
@@ -521,6 +544,7 @@ fn shell_art_instances(
     width: i32,
     height: i32,
     pictured: bool,
+    six_tabs: bool,
 ) -> Vec<SpriteInstance> {
     let mut out = Vec::new();
     let screen = RectPx::new(0, 0, width, height);
@@ -540,7 +564,13 @@ fn shell_art_instances(
         (SidebarPart::Radar, layout.radar),
         (SidebarPart::Middle, layout.side1),
     ] {
-        if let Some(entry) = atlas.art(part, ArtKey::Art, 0) {
+        let stock = atlas.art(part, ArtKey::Art, 0);
+        let entry = if part == SidebarPart::Middle {
+            select_middle_entry(stock, atlas.six_tabs_middle(), six_tabs)
+        } else {
+            stock
+        };
+        if let Some(entry) = entry {
             push_art(&mut out, entry, rect, screen);
         }
     }
@@ -1132,5 +1162,61 @@ mod tests {
         for (uv, expected) in sprite.uv_size.into_iter().zip(entry.uv_size) {
             assert!((uv - expected).abs() < 1e-6, "{uv} != {expected}");
         }
+    }
+
+    #[test]
+    fn in_game_shell_middle_follows_six_tab_mode_with_stock_fallback() {
+        let stock = SidebarChromeEntry {
+            uv_origin: [0.0, 0.0],
+            uv_size: [0.5, 0.25],
+            pixel_size: [168.0, 69.0],
+        };
+        let six = SidebarChromeEntry {
+            uv_origin: [0.5, 0.25],
+            uv_size: [0.5, 0.25],
+            pixel_size: [168.0, 69.0],
+        };
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), true)
+                .unwrap()
+                .uv_origin,
+            six.uv_origin
+        );
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), false)
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+        assert_eq!(
+            select_middle_entry(Some(stock), None, true)
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+
+        // 2x2 tab grids and negative Tabs+Buildings origins disable 6-tab mode
+        // so pause/modal shells consistently fall back to stock `side1.shp`.
+        let mut grid_2x2 = crate::ui::sidebar::SidebarChromeLayoutSpec::stock();
+        grid_2x2.part_places[SidebarPart::Buildings as usize] = [0.0, 0.0];
+        grid_2x2.part_places[SidebarPart::Defenses as usize] = [32.0, 0.0];
+        grid_2x2.part_places[SidebarPart::Infantry as usize] = [0.0, 28.0];
+        grid_2x2.part_places[SidebarPart::Vehicles as usize] = [32.0, 28.0];
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), grid_2x2.has_horizontal_tabs())
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
+
+        let mut neg_tabs = crate::ui::sidebar::SidebarChromeLayoutSpec::stock();
+        neg_tabs.part_places[SidebarPart::Tabs as usize] = [-4.0, 39.0];
+        neg_tabs.part_places[SidebarPart::Buildings as usize] = [0.0, 0.0];
+        assert_eq!(
+            select_middle_entry(Some(stock), Some(six), neg_tabs.has_horizontal_tabs())
+                .unwrap()
+                .uv_origin,
+            stock.uv_origin
+        );
     }
 }

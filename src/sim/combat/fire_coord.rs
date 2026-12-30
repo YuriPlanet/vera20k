@@ -793,7 +793,23 @@ fn fire_coordinate_base<'r>(
             ));
         }
         use crate::map::voxel_pose::{VxlSlopeBlend, ground_locomotor_matrix};
+        use crate::map::voxel_slope::ramp_row;
         use crate::sim::movement::slope_transition::{SlopeRenderPhase, phase_for_entity};
+        // The original Jumpjet matrix is the hull's facing alone, which is
+        // what no basis stands for.
+        if kind == LocomotorKind::Jumpjet && rules.phobos() {
+            let cells = terrain.map(crate::map::resolved_terrain::NativeCellQuery::isolated);
+            return crate::sim::movement::jumpjet_movement::JumpjetStance::of(
+                entity,
+                cells.as_ref(),
+                body_facing16,
+                binary_frame,
+            )
+            .map(|stance| {
+                let half_sizes = rules.object_voxel_half_sizes(&obj.id).unwrap_or_default();
+                stance.matrix(rocking_angles, half_sizes)
+            });
+        }
         if !matches!(
             kind,
             LocomotorKind::Drive | LocomotorKind::Ship | LocomotorKind::Hover
@@ -837,9 +853,14 @@ fn fire_coordinate_base<'r>(
                 None => (0, None),
             }
         };
+        let phobos = rules.phobos();
         Some(ground_locomotor_matrix(
-            slope,
-            blend,
+            ramp_row(slope, phobos),
+            blend.map(|blend| VxlSlopeBlend {
+                from_slope: ramp_row(blend.from_slope, phobos),
+                to_slope: ramp_row(blend.to_slope, phobos),
+                ..blend
+            }),
             crate::util::direction_tables::step32_from_facing16(body_facing16),
             angles,
             half_sizes,
@@ -2933,6 +2954,10 @@ mod building_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_coord_hover_tests.rs"]
 mod hover_tests;
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "fire_coord_jumpjet_tests.rs"]
+mod jumpjet_tests;
 
 #[cfg(all(test, tests_sim_combat_d_z))]
 #[path = "fire_coord_sprite_tests.rs"]

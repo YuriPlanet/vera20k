@@ -83,12 +83,15 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [CurleyShuffle je Flugzeugtyp](phobos-aircraft-curley-shuffle.md) (nullable `CurleyShuffle` eines AircraftType überschreibt den globalen Positionswechsel zwischen Angriffspässen)
 - [Platzierung von Signalen](phobos-beacon-placement.md)
 - [Eigene Kielwassereffekte](phobos-custom-wake.md)
+- Rampenneigung: Fahrzeuge liegen auf den vier geraden Rampen flacher (21 statt 29 Grad), wie schon auf den gewöhnlichen Eckrampen. Ihre Mündungen sowie Gas, Trümmer und Geschosse, die von einer solchen Rampe abprallen, folgen demselben Winkel
 - [Bodeneinheiten bei Luftangriffen zerstreuen](phobos-firing-force-scatter.md)
+- Infanterie in einem Gebäude bewertet ihre Ziele allein nach `OccupyWeaponRange=` und nicht nach der Reichweite ihrer Waffe; nähere Ziele werden dadurch bevorzugt (Hook `0x70CF6F`). Wie weit sie feuern kann, bleibt gleich
 - [Update für Schussanimationen](phobos-firing-anim-update.md) (`[AudioVisual] FiringAnim.Update`, `[WeaponType] Anim.Update`)
 - [Laser-Z-Anpassung](phobos-laser-z-adjust.md) (`[AudioVisual] LaserZAdjust`, `[WeaponType] LaserZAdjust`)
 - Werftziel: Schüsse und Angriffslinien auf ein Gebäude gehen auf den Punkt, den sein `TargetCoordOffset=` angibt (in den Originalregeln die drei Werften), statt auf seine Mitte
 - [Landeanimationen und Drehung beim Absturz](phobos-fly-landing-and-crash-spin.md)
 - [Steigflug und Drehung von Jumpjets](phobos-jumpjet-climb.md)
+- Jumpjet-Neigung: Ein gelandetes Jumpjet-Fahrzeug neigt sich mit dem Hang, auf dem es steht, und schwankt, wenn eine Explosion es erschüttert. Die Startpunkte seiner Schüsse folgen. Beim Absturz rollt und nickt es weiterhin nur mit `TiltCrashJumpjet=yes`
 - [Sprengkopf-Overrides für Jumpjet-Eigenschaften](phobos-jumpjet-overrides.md)
 - [Ziel beim Bewegen beibehalten](phobos-keep-target-on-move.md)
 - [Sprengkopfanimationen](phobos-warhead-animation.md)
@@ -122,6 +125,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [DestroyAnim-Auswahl](phobos-destroy-anim-random.md) (`DestroyAnim.Random` wählt die Todesanimation eines zerstörten Fahrzeugs nach Richtung oder mit einem Scenario-Zug)
 - [Reparaturschrittkosten](phobos-fix-repair-step-cost.md) (`FixRepairStepCost` teilt die Kosten eines Reparaturschritts auf die gebrochene `Strength / RepairStep`-Zahl)
 - [Prüfung vor der nächsten Mission](phobos-ready-to-next-mission-moving-check.md) (`ReadyToNextMission.MovingCheck` lässt eine bewegte Einheit ihre nächste Mission annehmen)
+- [Stopp-Befehl](phobos-stop-order.md) (Stopp beendet Angriffsbewegung, Gebietswache und das Feuer einer Entfaltungswaffe; Flugzeuge und Jumpjets zögern nicht mehr)
 - [Gebäude-Salven, Wegpunkte und Klonstrom](phobos-building-firing-waypoints.md) (`IsAnimDelayedBurst`, `BuildingWaypoints` und `Cloning.Powered`)
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md) (Gebäude in die Warteschlange stellen und nach der Platzierung mit dem nächsten beginnen)
@@ -145,6 +149,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Eigentümerwechsel der Funkverbindung](phobos-building-radio-link-sync-owner.md) (`BuildingRadioLink.SyncOwner` global und je Gebäudetyp steuert, ob ein Gebäude seine angedockten und verbundenen Einheiten beim Eigentümerwechsel mitnimmt)
 - [Befehle einer übernommenen Einheit](phobos-captive-orders.md) (eine per Gedankenkontrolle übernommene Einheit setzt ihre Angriffsbewegung fort)
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` leert und tötet die Kinder eines abgeschalteten Spawners; `MissileSpawnAttackCell` zielt auf die Zelle des Ziels)
+- V3-Raketenwerfer, Dreadnoughts, Boomer und Flugzeugträger neben einer hohen Brücke: Bei einem Angriffsbefehl fahren sie auf eine Zelle abseits der Brücke und feuern. Im Original bleiben sie stehen
 - [Globale Standardwerte für einige Vanilla-/Ares-Schlüssel](phobos-global-defaults.md) (`[CombatDamage] Warhead.PreventScatter=` sowie `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` als Vorgabe für die typweisen Schlüssel)
 - [Eiserner Vorhang und Kraftfeld: Organik, Tönung und Übernahme beim Entfalten](phobos-invulnerability.md) (`IronCurtain.*` und `ForceShield.*` in `[CombatDamage]`, `[AudioVisual]` und TechnoTypes)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)

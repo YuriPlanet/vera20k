@@ -63,4 +63,4 @@ Die Ports folgen den installierten Ares 3.0-Komponenten, die neben dem Rust (`SW
 
 ## Nicht im Lieferumfang enthalten
 
-`Type=DropPod` (benötigt den DropPod-Lokomotor), `NoCursor`/`Cursor` (Ares `[MouseCursors]` Cursor-Typen), `Light.*`, `Message.Abort` und die Weiterleitungen vom Retail-Typ (`IronCurtain`/`ForceShield` durch Protect und die anderen Original-Handler) bleiben außerhalb dieses Ports, ebenso wie die Stealth- und IronCurtain-Zielauswahl der KI (Ein Computerhaus feuert SonarPulse oder Protect nicht alleine ab). Die bei der Aktivierung und Deaktivierung ausgelösten Triggerereignisse liegen in [ares-triggers.md](ares-triggers.md).
+`Type=DropPod` (benötigt den DropPod-Lokomotor), `NoCursor`/`Cursor` (Ares `[MouseCursors]` Cursor-Typen), `Light.*`, `Message.Abort` und der Rest der Weiterleitung des originalen `ForceShield` an Protect (portiert ist nur, welche Gebäude er erfasst) bleiben außerhalb dieses Ports, ebenso wie die Stealth- und IronCurtain-Zielauswahl der KI (Ein Computerhaus feuert SonarPulse oder Protect nicht alleine ab). Die bei der Aktivierung und Deaktivierung ausgelösten Triggerereignisse liegen in [ares-triggers.md](ares-triggers.md).

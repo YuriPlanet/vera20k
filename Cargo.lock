@@ -4208,6 +4208,7 @@ dependencies = [
  "vera20k-wasm-net",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wat",
  "webpki-roots",
 ]
 

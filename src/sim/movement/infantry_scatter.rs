@@ -637,7 +637,7 @@ impl Simulation {
                 .map_err(|error| format!("Scatter Process failed: {error:?}"));
         }
         let outcome = self
-            .process_active_locomotor(
+            .process_active_locomotor_now(
                 id,
                 rules,
                 &mut crate::sim::world::ObjectAiCtx {

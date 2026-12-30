@@ -440,33 +440,29 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
         now,
     );
     maps::poll(state);
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if let Some(service) = state.match_state.lan_service.as_mut() {
-        service.poll_transport_status();
-    }
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    if in_setup {
-        while let Some(notice) = state
-            .match_state
-            .lan_service
-            .as_mut()
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if in_setup
+        && mode == Some(SessionMode::Lan)
+        && state.match_state.session.host()
+        && !state.shell_layout.native_controls()
+        && state.frontend.multiplayer_setup.as_ref().is_some()
+        && let Some(notice) = state.match_state.lan_service.as_mut()
             .and_then(LanService::take_transport_notice)
-        {
-            let session_mode = state.match_state.session_mode();
-            let mut targets = state.frontend.chat_targets();
-            crate::app::shell_lan::append_room_chat(
-                &state.renderer,
-                &mut targets,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &state.match_state.session,
-                session_mode,
-                crate::ui::lan_shell::LanChatLine {
-                    text: notice.encode_utf16().collect(),
-                    color: u32::MAX,
-                },
-            );
-        }
+    {
+        let session_mode = state.match_state.session_mode();
+        let mut targets = state.frontend.chat_targets();
+        crate::app::shell_lan::append_room_chat(
+            &state.renderer,
+            &mut targets,
+            &mut state.dialogs,
+            &state.shell_layout,
+            &state.match_state.session,
+            session_mode,
+            crate::ui::lan_shell::LanChatLine {
+                text: notice.encode_utf16().collect(),
+                color: u32::MAX,
+            },
+        );
     }
     if let Some(service) = state.match_state.lan_service.as_mut() {
         service.flush_setup();

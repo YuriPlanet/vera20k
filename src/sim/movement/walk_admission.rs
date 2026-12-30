@@ -769,7 +769,7 @@ fn walk_scatter_or_stop(
         houses,
         at,
         deck,
-        true,
+        super::CellScatter::Insist,
         rules,
     );
     Ok(())

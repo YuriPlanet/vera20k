@@ -68,13 +68,16 @@ lang: zh-CN
 - [按飞行器类型设置 CurleyShuffle](phobos-aircraft-curley-shuffle.md)（`AircraftType` 的可空覆盖，未设置时继承全局攻击间隙换位开关）
 - [信标放置](phobos-beacon-placement.md)
 - [自定义水面尾迹](phobos-custom-wake.md)
+- 坡道倾角：车辆在四种直坡上倾斜得更平缓（21 度，原为 29 度），与普通转角坡一致。车辆炮口，以及从这种坡面弹起的毒气、碎片和炮弹，也按同一角度计算
 - [VXL 碎片数量限制与 Voxel 碎片的落水行为](phobos-voxel-debris.md)
 - [战机攻击时强制地面单位散开](phobos-firing-force-scatter.md)
+- 建筑内的步兵选目标时，只按 `OccupyWeaponRange=` 而不是枪的射程来评分，因此优先打更近的目标（钩子 `0x70CF6F`）；能打多远不变
 - [开火动画更新](phobos-firing-anim-update.md)（`[AudioVisual] FiringAnim.Update`、`[WeaponType] Anim.Update`）
 - [激光 Z 深调整](phobos-laser-z-adjust.md)（`[AudioVisual] LaserZAdjust`、`[WeaponType] LaserZAdjust`）
 - 船厂瞄准点：射向建筑的炮弹和攻击指示线瞄准其 `TargetCoordOffset=` 指定的点（原版规则中为三座船厂），而不是建筑中心
 - [降落动画和坠毁时的旋转](phobos-fly-landing-and-crash-spin.md)
 - [跳跃喷气单位的爬升和转向](phobos-jumpjet-climb.md)
+- Jumpjet 倾斜：降落后的 Jumpjet 车辆随所在坡面倾斜，受爆炸震动时会摇晃，射击的发出点也随之变化。被击落时仍只有设置了 `TiltCrashJumpjet=yes` 的单位会翻滚
 - [弹头覆盖目标 Jumpjet 属性](phobos-jumpjet-overrides.md)
 - [移动时保留目标](phobos-keep-target-on-move.md)
 - [弹头动画](phobos-warhead-animation.md)
@@ -116,6 +119,7 @@ lang: zh-CN
 - [载具摧毁动画选择](phobos-destroy-anim-random.md)（`DestroyAnim.Random` 决定被毁载具的死亡动画按朝向选择，还是抽一次 Scenario 随机数）
 - [维修费用精度](phobos-fix-repair-step-cost.md)（`FixRepairStepCost` 把一步维修费用摊在 `Strength / RepairStep` 的小数步数上）
 - [任务结束移动判定](phobos-ready-to-next-mission-moving-check.md)（`ReadyToNextMission.MovingCheck` 允许移动中的单位接下一个任务）
+- [停止命令](phobos-stop-order.md)（停止会结束攻击移动、区域警戒和部署武器的发射，飞机与 Jumpjet 不再迟疑）
 - [建筑连发、路径点与克隆电力](phobos-building-firing-waypoints.md)（`IsAnimDelayedBurst`、`BuildingWaypoints` 与 `Cloning.Powered`）
 - [Centred pause-menu background](phobos-center-pause-menu.md) (`uimd.ini [Sidebar] CenterPauseMenuBackground`)
 - [Building production queue](phobos-building-queue.md)（排队建筑物并在放置后开始下一个）
@@ -139,6 +143,7 @@ lang: zh-CN
 - [被心控单位的命令](phobos-captive-orders.md)（被心控的单位会继续原来的攻击移动）
 - [飞机是否为运输机](phobos-is-a-loaner.md)（每架飞机的 `IsALoaner` 直接指定 UnLimbo 时的标志，未设置则沿用原版判定）
 - [子机断电与导弹落点](phobos-spawner-controls.md)（`Powered.KillSpawns` 清空并击毁断电建筑的子机，`MissileSpawnAttackCell` 让子机导弹瞄准目标所在格子）
+- 高桥旁的 V3 火箭发射车、无畏级战舰、雷鸣攻击潜艇和航空母舰：在桥边收到攻击命令时，会移到远离桥的格子再开火。原版会停在原地不动
 - [部分原版与 Ares 语句的全局默认值](phobos-global-defaults.md)（`[CombatDamage] Warhead.PreventScatter=` 与 `[AudioVisual] LeptonMindControlOffset=` / `MindControlRingOffset=` 作为每类型键的默认值）
 - [钻地移动高度与速度](phobos-subterranean.md)（全局与每类型 `SubterraneanHeight`、`SubterraneanSpeed`）
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（`TurretRecoil.Suppress` 让开火的武器不进入原生后坐臂；后坐键本身是原生的）

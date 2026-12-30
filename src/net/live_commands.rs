@@ -405,6 +405,22 @@ impl LiveCommandSession {
         self.transport
     }
 
+    /// The player closes the game that has loaded and waits for the start. The
+    /// relay calls it off for those who wait too, but tells nobody who is still
+    /// on the loading screen: `farewell`, a global message, does
+    /// ([`LanUdpTransport::abandon_start`]). Once the match runs, and for a
+    /// player on the way back to it, this does nothing: the relay's word alone
+    /// ends such a player's part.
+    pub fn abandon_start(&mut self, farewell: &[u8]) {
+        if self.uses_sequenced_lockstep()
+            && self.startup_pending()
+            && !self.restoring_match()
+            && !self.is_watching()
+        {
+            self.transport.abandon_start(farewell);
+        }
+    }
+
     pub fn uses_sequenced_lockstep(&self) -> bool {
         self.sequenced.is_some()
     }

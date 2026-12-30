@@ -425,7 +425,8 @@ impl ProcessAssets {
             });
     }
 
-    /// Active mod's `[NetTransport]` declaration and resolved `.wasm` path, if any.
+    /// The declaration and root are enough for the lobby. Resolve and open
+    /// the module only when the player chooses to use it.
     pub fn net_transport_module(
         &self,
     ) -> Option<(
@@ -434,9 +435,7 @@ impl ProcessAssets {
     )> {
         let decl = self.resources.net_transport.clone()?;
         let dir = self.resources.mod_folder.as_deref()?;
-        let path = crate::util::case_insensitive_path::find(dir, &decl.module)
-            .unwrap_or_else(|| dir.join(&decl.module));
-        Some((decl, path))
+        Some((decl, dir.to_path_buf()))
     }
 
     /// The launch's mod folder's files, or why they could not be read;

@@ -49,7 +49,7 @@ Mutate.KillNatural=no
 
 在 Ares 游戏中，原版 `Type=` 的 ChronoSphere、ChronoWarp、MultiMissile、PsychicDominator 和 GeneticConverter 会交给各自的 NewSWType 处理器，走[通用键](ares-superweapon-common.md)介绍的调度：每个处理器的 Initialize 在带该段的第一次规则遍历中设置默认值，其 LoadFromINI 读取自己的键，自定义动作取代 `Action=`，`PreClick`/`PostClick` 来自处理器的 Flags，`PreDependent` 为 -1。它的 Activate 取代原版的 Launch 分支；被拒绝的 Activate（没有 ChronoSphere 来源的 ChronoWarp、没有发射井或载荷的 Nuke）会落回原版分支。随后通用 Launch 计一次发射、播放该类型的 `EVA.Activated`、结算 `Money.Amount`、构建 `SW.Animation`、播放 `SW.Sound`、抬起雷达事件并打印 `Message.Launch`，每一项都可能被 Flags 跳过；它还会记住阵营最后使用的 Super（`SWLastIndex`），PostClick 的 Super 以它作为来源。
 
-铁幕和力盾保留各自的原版处理器。伞降、间谍飞机、闪电风暴和心灵启示使用它们的 Ares 重定向。
+力盾保留原版处理器，只是和 Protect 一样，罩住圆内占有任一格的每座建筑，而不只是中心在圆内的建筑。铁幕、伞降、间谍飞机、闪电风暴和心灵启示使用它们的 Ares 重定向。
 
 ## 心灵启示
 

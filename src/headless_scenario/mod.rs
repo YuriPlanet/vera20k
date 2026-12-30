@@ -37,8 +37,8 @@ use crate::sim::world::Simulation;
 use crate::skirmish_launch::SkirmishLaunchSession;
 
 pub use crate::sim::headless_scenario::{
-    CampaignStageCheck, HeadlessScenario, SIM_TICK_MS, battle_session, record_authored_match,
-    record_checkpoint, record_frames, record_match,
+    CampaignStageCheck, HeadlessScenario, SIM_TICK_MS, battle_session, begin_authored_match,
+    record_authored_match, record_checkpoint, record_frames, record_match,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::sim::headless_scenario::{RetailHarrierDockScene, bridge_test_evidence};

@@ -77,6 +77,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::anim_class::spawn_named_anim;
 use crate::sim::combat::TargetKind;
+use crate::sim::combat::in_range::RangeMemo;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::kamikaze::KamikazeTracker;
@@ -301,6 +302,21 @@ impl ObjectSubstrate {
     }
 }
 
+/// The `Spawns=` aircraft of a type that is built with a SpawnManager.
+pub(crate) fn manager_spawn_type<'r>(
+    obj: &'r crate::rules::object_type::ObjectType,
+    rules: &RuleSet,
+) -> Option<&'r str> {
+    let spawns = obj.spawns.as_deref()?;
+    if obj.spawns_number <= 0 {
+        return None;
+    }
+    // TechnoType ReadINI714E9E resolves Spawns through AircraftType67BD30; an unresolved
+    // name leaves the pointer null and no manager is created.
+    rules.object_in_category(crate::rules::object_type::ObjectCategory::Aircraft, spawns)?;
+    Some(spawns)
+}
+
 /// Build the manager state for a freshly constructed parent.
 ///
 /// Mirrors `TechnoClass::Init_Managers` (`0x006F3FF4`): the manager exists iff
@@ -316,16 +332,7 @@ pub fn init_spawn_manager(
     interner: &mut crate::sim::intern::StringInterner,
     frame: u32,
 ) -> Option<Box<SpawnManagerState>> {
-    let spawn_type_name = obj.spawns.as_deref()?;
-    if obj.spawns_number <= 0 {
-        return None;
-    }
-    // TechnoType ReadINI714E9E resolves Spawns through AircraftType67BD30; an unresolved
-    // name leaves the pointer null and no manager is created.
-    rules.object_in_category(
-        crate::rules::object_type::ObjectCategory::Aircraft,
-        spawn_type_name,
-    )?;
+    let spawn_type_name = manager_spawn_type(obj, rules)?;
 
     let missile_family = rules.missile_spawn.family_of(spawn_type_name);
     // The node flag and the post-launch wait: the three Rules families, and
@@ -411,6 +418,8 @@ pub(crate) fn spawn_manager_ai(
         // The native range check (0x006B7B43) runs only on leaving Idle.
         // Check again before the wing can renew a pursuit or turn back
         // from its return flight. A cleared target uses the normal recall.
+        // Only the distance counts: a carrier that passes a bridge does not
+        // call its wing back.
         let manager = host.manager_ref();
         if rules.general.fix_original_bugs
             && manager.update_timer().expired(host.frame())
@@ -424,7 +433,7 @@ pub(crate) fn spawn_manager_ai(
                 .get(id)
                 .is_some_and(|entity| !entity.category().is_structure())
             && !host.pool_is_spawn_missile()
-            && !host.can_fire_at(target)
+            && !host.wing_reaches(target)
         {
             clear_all_targets(&mut host);
         }
@@ -757,6 +766,42 @@ impl<'a, 'c> WorldSpawn<'a, 'c> {
         let owner = self.sim.substrate.entities.get(self.owner_id)?;
         self.sim.object_type(owner.type_ref(), rules)
     }
+
+    /// Whether the target is still in the carrier's range for aircraft that
+    /// are out.
+    fn wing_reaches(&self, target: TargetKind) -> bool {
+        self.selected_weapon_reaches(target, &mut RangeMemo::for_launched_wing())
+    }
+
+    fn selected_weapon_reaches(&self, target: TargetKind, memo: &mut RangeMemo) -> bool {
+        let rules = self.context.rules();
+        let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
+            return false;
+        };
+        let sim = &*self.sim;
+        crate::sim::combat::in_range::can_fire_at_target_kept(
+            &sim.substrate.entities,
+            &sim.terrain_objects,
+            sim.map.overlay_grid.as_ref(),
+            sim.session.binary_frame(),
+            rules,
+            &sim.interner,
+            self.owner_id,
+            &target,
+            terrain,
+            Some(&sim.house_alliances),
+            &crate::sim::combat::line_of_fire::LineOfFireInputs {
+                overlay_grid: sim.map.overlay_grid.as_ref(),
+                overlay_registry: self.context.registry(),
+                alliances: Some(&sim.house_alliances),
+                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
+                    &sim.substrate.occupancy,
+                    &sim.substrate.entities,
+                )),
+            },
+            memo,
+        )
+    }
 }
 
 impl SpawnPool for WorldSpawn<'_, '_> {
@@ -913,32 +958,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
     fn can_fire_at(&mut self, target: TargetKind) -> bool {
         // Unit's vt+0x3AC is `TechnoClass::CanFireAtTarget @ 0x006F7780`
         // (InRange with the selected weapon).
-        let rules = self.context.rules();
-        let Some(terrain) = self.sim.map.resolved_terrain.as_ref() else {
-            return false;
-        };
-        let sim = &*self.sim;
-        crate::sim::combat::can_fire_at_target(
-            &sim.substrate.entities,
-            &sim.terrain_objects,
-            sim.map.overlay_grid.as_ref(),
-            sim.session.binary_frame(),
-            rules,
-            &sim.interner,
-            self.owner_id,
-            &target,
-            terrain,
-            Some(&sim.house_alliances),
-            &crate::sim::combat::line_of_fire::LineOfFireInputs {
-                overlay_grid: sim.map.overlay_grid.as_ref(),
-                overlay_registry: self.context.registry(),
-                alliances: Some(&sim.house_alliances),
-                buildings: Some(crate::sim::combat::line_of_fire::CellBuildings::of(
-                    &sim.substrate.occupancy,
-                    &sim.substrate.entities,
-                )),
-            },
-        )
+        self.selected_weapon_reaches(target, &mut RangeMemo::default())
     }
 
     fn child_ammo(&self, child: u64) -> i32 {

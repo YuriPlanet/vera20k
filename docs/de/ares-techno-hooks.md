@@ -130,6 +130,7 @@ Portiert: In dieser Kette portiert. Äquivalent: VERA verhält sich bereits so; 
 | `513EAA` | HoverLocomotionClass_UpdateHover_DeployToLand | `10049670` | Rest: Hover DeployToLand Landung |
 | `514A21` | HoverLocomotionClass_ILocomotion_Process_DeployToLand | `10049550` | Rest: Hover DeployToLand Landung |
 | `514DFE` | HoverLocomotionClass_ILocomotion_MoveTo_DeployToLand | `10049510` | Rest: Hover DeployToLand Landung |
+| `516305` | HoverLocomotionClass_sub_515ED0 | — | portiert: Endet ein Befehl in diesem Durchlauf, bleibt die Einheit bei Geschwindigkeit 0 (`hover_speed_update`) |
 | `519675` | InfantryClass_UpdatePosition_BeforeInfantrySpecific | `10049820` | früher portiert |
 | `5198AD` | InfantryClass_UpdatePosition_EnteredGrinder | `100498D0` | ported: `sim::reverse_engineering` (ares-reverse-engineering.md) |
 | `51CE9A` | InfantryClass_Idle | `10049740` | früher portiert |

@@ -237,6 +237,7 @@ fn unit_checks_active_locomotor_and_body_rotation_not_stashed_slot_or_turret() {
 /// `[IQ] Scatter=2`.
 fn stock_eligibility() -> ScatterEligibility {
     ScatterEligibility {
+        phobos: false,
         player_scatter: false,
         iq_scatter: 2,
     }
@@ -248,6 +249,7 @@ fn scatter_dispatch_gate_matches_the_native_disjunction() {
     let techno = |house_iq| {
         Some(ScatterTechno {
             has_scatter_ability: false,
+            human_house: false,
             house_iq,
         })
     };
@@ -355,7 +357,11 @@ fn cell_scatter_dispatch_matches_original_execution() {
         let mut dispatched = technos.clone();
         retain_scatter_admitted(
             &mut dispatched,
-            no_kidding,
+            if no_kidding {
+                CellScatter::Insist
+            } else {
+                CellScatter::Ask(crate::rules::rule_policy::RulePolicy::stock_multiplayer())
+            },
             &rules,
             &entities,
             &houses,
@@ -798,4 +804,180 @@ fn unit_source_arm_matches_original_execution() {
         checked += 1;
     }
     assert_eq!(checked, 58);
+}
+
+#[test]
+fn phobos_asks_each_occupant_of_a_scattered_cell() {
+    let gate = |phobos, player_scatter| ScatterEligibility {
+        phobos,
+        player_scatter,
+        iq_scatter: 2,
+    };
+    let techno = |has_scatter_ability, human_house, house_iq| {
+        Some(ScatterTechno {
+            has_scatter_ability,
+            human_house,
+            house_iq,
+        })
+    };
+    let human = techno(false, true, 5);
+    let computer = techno(false, false, 2);
+    // (gate, no_kidding, elite in the cell, occupant, original, Phobos)
+    for (player_scatter, no_kidding, elite, occupant, original, phobos) in [
+        (false, false, true, human, true, false),
+        (false, false, true, None, true, false),
+        (false, false, false, human, true, false),
+        (true, false, false, human, true, true),
+        (false, false, false, computer, true, true),
+        (false, false, true, techno(false, false, 1), true, false),
+        (true, false, false, techno(false, false, 1), true, false),
+        (false, false, false, techno(true, true, 0), true, true),
+        (false, true, false, techno(false, true, 0), true, true),
+        (false, false, false, techno(false, true, 0), false, false),
+    ] {
+        for (switch, expected) in [(false, original), (true, phobos)] {
+            assert_eq!(
+                scatter_dispatch_allowed(gate(switch, player_scatter), no_kidding, elite, occupant),
+                expected,
+                "{switch} {player_scatter} {no_kidding} {elite} {occupant:?}"
+            );
+        }
+    }
+}
+
+/// Three soldiers in one cell with a rival's tank driving through it: which of
+/// them were told to scatter. `ranks` gives each one's veterancy, `iq` their
+/// house's.
+fn told_to_scatter(phobos: bool, human: bool, iq: i32, kind: &str, ranks: [u16; 3]) -> [bool; 3] {
+    use crate::sim::command::{Command, CommandEnvelope};
+
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+        "[General]\nFixtureOnly=1\n[IQ]\nScatter=2\nMaxIQLevels=5\n\
+         [InfantryTypes]\n0=E1\n1=SEAL\n[VehicleTypes]\n0=MTNK\n\
+         [E1]\nStrength=125\nArmor=none\nSpeed=4\nCrushable=yes\nTrainable=yes\n\
+         VeteranAbilities=STRONGER,FIREPOWER\nEliteAbilities=SELF_HEAL\nMovementZone=Infantry\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [SEAL]\nStrength=125\nArmor=none\nSpeed=5\nCrushable=yes\nTrainable=yes\n\
+         VeteranAbilities=STRONGER,SCATTER\nMovementZone=Infantry\n\
+         Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
+         [MTNK]\nStrength=400\nArmor=heavy\nSpeed=7\nROT=5\nCrusher=yes\nMovementZone=Crusher\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
+    ))
+    .unwrap();
+    rules.set_phobos_for_test(phobos);
+    let mut sim = crate::sim::world::Simulation::with_seed(7);
+    for (owner, human) in [("Americans", human), ("Russians", true)] {
+        let owner = sim.interner.intern(owner);
+        let mut house = HouseState::new(owner, 0, None, human, 0, 10);
+        house.set_current_iq_for_test(iq);
+        sim.houses.register(house);
+    }
+    crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
+    let men = ranks.map(|rank| {
+        let id = sim
+            .spawn_object(kind, "Americans", 14, 10, 0, &rules)
+            .unwrap();
+        let man = sim.substrate.entities.get_mut(id).unwrap();
+        man.veterancy.set_rank_for_test(rank);
+        id
+    });
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 8, 10, 64, &rules)
+        .unwrap();
+    let owner = sim.substrate.entities.get(tank).unwrap().owner();
+    let tick = sim.session.tick() + 1;
+    sim.queue_command(CommandEnvelope::new(
+        owner,
+        tick,
+        Command::Move {
+            entity_id: tank,
+            target_rx: 20,
+            target_ry: 10,
+        },
+    ));
+    let mut told = [false; 3];
+    let mut passed = false;
+    for _ in 0..400 {
+        let commands = sim.take_due_commands();
+        let grid = crate::sim::world::path_grid_snapshot(&sim.map.path_grid).unwrap();
+        let _ = sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
+        for (told, id) in told.iter_mut().zip(men) {
+            *told |= sim
+                .substrate
+                .entities
+                .get(id)
+                .is_some_and(|man| man.navigation.nav_com().is_some());
+        }
+        if sim.substrate.entities.get(tank).unwrap().position.rx() > 15 {
+            passed = true;
+            break;
+        }
+    }
+    let tank = sim.substrate.entities.get(tank).unwrap();
+    assert!(
+        passed,
+        "the tank drives through the cell: at ({}, {}) for {:?}",
+        tank.position.rx(),
+        tank.position.ry(),
+        tank.navigation.nav_com()
+    );
+    told
+}
+
+/// PlayerControl is local to one machine in a network match, whose policy does
+/// not count it.
+#[test]
+fn a_network_match_ignores_player_control_in_a_cells_scatter() {
+    use crate::rules::rule_policy::RulePolicy;
+    let mut rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+        "[IQ]\nScatter=2\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\n",
+    ))
+    .unwrap();
+    rules.set_phobos_for_test(true);
+    let mut interner = crate::sim::intern::test_interner();
+    let owner = interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, None, false, 0, 10);
+    house.set_player_control_for_test(true);
+    house.set_current_iq_for_test(5);
+    let mut houses = crate::sim::houses::Houses::default();
+    houses.register(house);
+    let mut man = GameEntity::test_default(1, "E1", "Americans", 5, 5);
+    man.set_owner_for_test(owner);
+    for (policy, human) in [
+        (RulePolicy::stock_campaign(), true),
+        (RulePolicy::stock_multiplayer(), false),
+    ] {
+        let facts = ScatterTechno::from_entity(&man, &rules, &houses, policy, &interner);
+        assert_eq!(facts.human_house, human);
+    }
+}
+
+#[test]
+fn an_elite_soldier_no_longer_moves_his_cell_out_of_a_tanks_way_with_phobos() {
+    for phobos in [false, true] {
+        // A human's house has IQ 0: only the elite moves the cell.
+        assert_eq!(
+            told_to_scatter(phobos, true, 0, "E1", [0, 0, 0]),
+            [false; 3]
+        );
+        assert_eq!(
+            told_to_scatter(phobos, true, 0, "E1", [0, 200, 0]),
+            [!phobos; 3]
+        );
+        // With Phobos an IQ does not count for a human.
+        assert_eq!(
+            told_to_scatter(phobos, true, 5, "E1", [0, 0, 0]),
+            [!phobos; 3]
+        );
+        // The ability moves its owner alone, either way.
+        assert_eq!(
+            told_to_scatter(phobos, true, 0, "SEAL", [0, 100, 0]),
+            [false, true, false]
+        );
+        // A computer's soldiers go by its IQ.
+        assert_eq!(
+            told_to_scatter(phobos, false, 5, "E1", [0, 0, 0]),
+            [true; 3]
+        );
+    }
 }

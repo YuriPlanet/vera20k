@@ -207,6 +207,8 @@ pub struct LanService {
     /// Radio observations for BB only; never admitted as gameplay endpoints.
     observed_participants: Vec<ObservedParticipant>,
     selected_game: Option<u64>,
+    // Route changes can remove rows between two discovery polls.
+    refresh_discovery_rows: bool,
     pending_host: Option<SocketAddr>,
     admitted_host: Option<(String, SocketAddr)>,
     departure: Option<DepartureWait>,
@@ -217,24 +219,14 @@ pub struct LanService {
     force_presence: bool,
     force_query: bool,
     deferred_setup: VecDeque<NetworkSetupRequest>,
-    /// Optional share address published by an active `[NetTransport]` mod
-    /// (overrides the probed local LAN IP when present).
-    transport_share_address: Option<String>,
     /// Ordered Multi-Mod folder list active on this process (published in host
     /// `ExtendedOptions` so guests can detect mod-order mismatches directly).
     local_mod_order: Vec<String>,
     /// Last mod-order mismatch notice surfaced in room chat (deduplicates revisions).
     last_mod_mismatch_announced: Option<String>,
-    /// Active pluggable Wasm `[NetTransport]` worker and channel bridge.
+    /// Registration survives a return to the lobby. Its worker belongs to one room.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    net_transport: Option<NetTransportRuntime>,
-    /// Declared `[NetTransport]` metadata remembered even if loading failed,
-    /// so Copy Address never falls back to exposing the host's local LAN IP.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    declared_transport: Option<crate::assets::mod_definition::NetTransportDecl>,
-    /// Sanitized load error when a declared `[NetTransport]` failed to start.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    transport_load_error: Option<String>,
+    network_mod: Option<network_mod::NetworkMod>,
     /// VERA-only: who the host kicked and may not rejoin yet.
     kept_out: Vec<KeptOut>,
     /// A direct spawn launch (docs/en/spawn.md): the launcher admitted the
@@ -326,6 +318,7 @@ impl LanService {
             games: Vec::new(),
             observed_participants: Vec::new(),
             selected_game: None,
+            refresh_discovery_rows: false,
             pending_host: None,
             admitted_host: None,
             departure: None,
@@ -335,15 +328,10 @@ impl LanService {
             force_presence: true,
             force_query: false,
             deferred_setup: Default::default(),
-            transport_share_address: None,
             local_mod_order: Vec::new(),
             last_mod_mismatch_announced: None,
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            net_transport: None,
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            declared_transport: None,
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-            transport_load_error: None,
+            network_mod: None,
             kept_out: Vec::new(),
             preadmitted: false,
             setup_generation: 0,
@@ -375,97 +363,12 @@ impl LanService {
     /// address (never falling back to the local LAN IP).
     pub fn lan_share_address(&self) -> Option<String> {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-        if self.has_net_transport() {
-            return self.net_transport.as_ref().and_then(|rt| {
-                rt.handle
-                    .share_address()
-                    .or_else(|| self.transport_share_address.clone())
-            });
-        }
-        if let Some(addr) = &self.transport_share_address {
-            return Some(addr.clone());
+        if let Some(module) = self.network_mod.as_ref() {
+            return module.share_address(self);
         }
         let port = self.transport.as_ref()?.primary_port()?;
         let ip = probe_local_ip();
         Some(format_share_address(ip, port))
-    }
-
-    /// Stream-safe human-readable status message when a `[NetTransport]` mod is
-    /// active and not yet ready (never contains the share address).
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn transport_status_message(&self) -> Option<String> {
-        if let Some(rt) = self.net_transport.as_ref() {
-            return match rt.handle.status() {
-                vera20k_wasm_net::NetTransportStatus::Ready { .. } => None,
-                vera20k_wasm_net::NetTransportStatus::Error(err) => Some(format!(
-                    "{} error: {}",
-                    rt.decl.name,
-                    sanitize_transport_status(&err)
-                )),
-                vera20k_wasm_net::NetTransportStatus::Idle
-                | vera20k_wasm_net::NetTransportStatus::Bootstrapping => {
-                    Some(format!("Preparing {} address...", rt.decl.name))
-                }
-            };
-        }
-        let decl = self.declared_transport.as_ref()?;
-        let err = self
-            .transport_load_error
-            .as_deref()
-            .unwrap_or("transport failed to load");
-        Some(format!(
-            "{} error: {}",
-            decl.name,
-            sanitize_transport_status(err)
-        ))
-    }
-
-    /// Records a declared `[NetTransport]` whose module failed to load so
-    /// stream-safe Copy Address never falls back to the local LAN IP.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn note_transport_load_error(
-        &mut self,
-        decl: crate::assets::mod_definition::NetTransportDecl,
-        error: String,
-    ) {
-        self.declared_transport = Some(decl);
-        self.transport_load_error = Some(sanitize_transport_status(&error));
-    }
-
-    /// Sets or clears the active `[NetTransport]` mod's share address.
-    pub fn set_transport_share_address(&mut self, address: Option<String>) {
-        self.transport_share_address = address;
-    }
-
-    /// Attach a mod-supplied `[NetTransport]` `.wasm` module and wire its
-    /// `10.200.0.0/16` virtual bridge directly into the LAN UDP transport.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn attach_net_transport(
-        &mut self,
-        decl: crate::assets::mod_definition::NetTransportDecl,
-        wasm_bytes: Vec<u8>,
-    ) -> Result<(), String> {
-        use std::sync::Arc;
-
-        let handle = vera20k_wasm_net::NetTransportHandle::spawn(
-            wasm_bytes,
-            vera20k_wasm_net::policy::NetPolicy::default(),
-        )?;
-        let bridge: Arc<dyn crate::net::udp::VirtualTransportIo> =
-            Arc::new(WasmNetTransportBridge(handle.io()));
-        if let Some(transport) = self.transport.as_mut() {
-            transport.attach_virtual_bridge(bridge);
-        }
-        self.declared_transport = Some(decl.clone());
-        self.transport_load_error = None;
-        self.net_transport = Some(NetTransportRuntime {
-            decl,
-            handle,
-            ready_announced: false,
-            last_error_announced: None,
-            pending_notices: VecDeque::new(),
-        });
-        Ok(())
     }
 
     pub fn set_local_mod_order(&mut self, order: Vec<String>) {
@@ -482,87 +385,6 @@ impl LanService {
         }
         self.last_mod_mismatch_announced = Some(notice.to_owned());
         true
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn has_net_transport(&self) -> bool {
-        self.net_transport.is_some() || self.declared_transport.is_some()
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn net_transport_decl(&self) -> Option<&crate::assets::mod_definition::NetTransportDecl> {
-        self.net_transport
-            .as_ref()
-            .map(|rt| &rt.decl)
-            .or(self.declared_transport.as_ref())
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn start_transport_host(&mut self) -> Result<(), String> {
-        let port = self
-            .transport
-            .as_ref()
-            .and_then(|t| t.primary_port())
-            .unwrap_or(DEFAULT_LAN_PORT);
-        let alt = crate::net::udp::DEFAULT_ALTERNATE_PORT;
-        let Some(rt) = self.net_transport.as_mut() else {
-            return Ok(());
-        };
-        self.transport_share_address = None;
-        rt.ready_announced = false;
-        rt.last_error_announced = None;
-        rt.pending_notices.clear();
-        log::info!(
-            "Starting NetTransport '{}' host ({port}/{alt})",
-            rt.decl.name
-        );
-        rt.handle.start_host(port, alt)
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn take_transport_notice(&mut self) -> Option<String> {
-        self.net_transport
-            .as_mut()
-            .and_then(|rt| rt.pending_notices.pop_front())
-    }
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn connect_transport(
-        &self,
-        address: String,
-    ) -> Result<std::sync::mpsc::Receiver<Result<Ipv4Addr, String>>, String> {
-        let rt = self
-            .net_transport
-            .as_ref()
-            .ok_or_else(|| "no network transport mod is active".to_owned())?;
-        rt.handle.connect(address)
-    }
-
-    /// Poll `[NetTransport]` lifecycle status to cache the share address and
-    /// queue stream-safe ready/error room notices. Datagrams flow directly
-    /// between `UdpIo` and `NetTransportIo` with no main-thread pumping.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub fn poll_transport_status(&mut self) {
-        let Some(rt) = self.net_transport.as_mut() else {
-            return;
-        };
-        if let Some(addr) = rt.handle.share_address() {
-            self.transport_share_address = Some(addr);
-            if !rt.ready_announced {
-                rt.ready_announced = true;
-                rt.pending_notices.push_back(format!(
-                    "{} is ready. Click Copy Address to copy the invite.",
-                    rt.decl.name
-                ));
-            }
-        } else if let vera20k_wasm_net::NetTransportStatus::Error(err) = rt.handle.status() {
-            let safe = sanitize_transport_status(&err);
-            if rt.last_error_announced.as_deref() != Some(safe.as_str()) {
-                rt.last_error_announced = Some(safe.clone());
-                rt.pending_notices
-                    .push_back(format!("{} error: {safe}", rt.decl.name));
-            }
-        }
     }
 
     pub fn pop_global_received(&mut self) -> Option<GlobalMessage> {
@@ -900,6 +722,10 @@ impl LanService {
     /// and participant observations after 360. Returns `(games_changed,
     /// players_changed)`.
     pub fn expire_discovery(&mut self, now: u32) -> (bool, bool) {
+        // An unanswered offer must stop blocking an invitation even if
+        // nobody else attempts a join.
+        self.expire_join_offers(now);
+        let refresh = std::mem::take(&mut self.refresh_discovery_rows);
         let old_len = self.games.len();
         self.games
             .retain(|record| (now.wrapping_sub(record.last_seen) as i32) <= 300);
@@ -908,7 +734,7 @@ impl LanService {
         self.observed_participants
             .retain(|peer| (now.wrapping_sub(peer.last_seen) as i32) <= 360);
         let players_changed = old_participants != self.observed_participants.len();
-        (games_changed, players_changed)
+        (refresh || games_changed, refresh || players_changed)
     }
 
     pub fn reset_discovery_timer(&mut self) {
@@ -1173,6 +999,11 @@ impl LanService {
         Some(wait.reason)
     }
 
+    fn expire_join_offers(&mut self, now: u32) {
+        self.pending_admissions
+            .retain(|entry| entry.deadline.remaining(now) != 0);
+    }
+
     fn join_offer(
         &mut self,
         endpoint: SocketAddr,
@@ -1185,8 +1016,7 @@ impl LanService {
         let proof = request
             .session_proof()?
             .ok_or_else(|| anyhow::anyhow!("join proof missing"))?;
-        self.pending_admissions
-            .retain(|entry| entry.deadline.remaining(now) != 0);
+        self.expire_join_offers(now);
         if let Some(entry) = self.pending_admissions.iter().find(|entry| {
             entry.endpoint == endpoint && entry.identity.join_nonce == proof.join_nonce
         }) {
@@ -1223,8 +1053,7 @@ impl LanService {
         proof: &LanSessionProof,
         now: u32,
     ) -> Option<(String, LanJoinRequest)> {
-        self.pending_admissions
-            .retain(|entry| entry.deadline.remaining(now) != 0);
+        self.expire_join_offers(now);
         self.pending_admissions
             .iter()
             .find(|entry| {
@@ -1537,6 +1366,8 @@ impl LanService {
     /// BC/BD Back stays inside5DC350's lobby visit (5DC93E..5DC985).
     /// Admission and pending app work end; global transport history survives.
     pub fn clear_setup(&mut self) {
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        self.stop_network_mod();
         self.loading_drain = None;
         self.maps.cancel();
         self.online_timing = None;
@@ -1631,6 +1462,8 @@ impl LanService {
 
     pub fn clear_pending_host(&mut self) {
         self.pending_host = None;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        self.stop_network_mod();
     }
 
     pub fn join_nonce(&self) -> Option<[u8; 16]> {
@@ -1972,8 +1805,8 @@ pub use lobby::{
 };
 pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
-    install_online_transport, leave_failed_start, mark_online_restore, online_peer_round_trips,
-    online_restore, renew_online_relay,
+    install_online_transport, leave_closed_start, leave_failed_start, mark_online_restore,
+    online_peer_round_trips, online_restore, online_start_pending, renew_online_relay,
 };
 pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,
@@ -2499,21 +2332,7 @@ fn subnet_broadcast_from_c_quads(ip: &[u8], mask: &[u8]) -> Option<Ipv4Addr> {
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn sanitize_transport_status(raw: &str) -> String {
-    const MAX_STATUS_CHARS: usize = 160;
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.chars().count() <= MAX_STATUS_CHARS {
-        trimmed.to_owned()
-    } else {
-        let mut out: String = trimmed.chars().take(MAX_STATUS_CHARS).collect();
-        out.push_str("...");
-        out
-    }
-}
+mod network_mod;
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Debug)]
@@ -2539,15 +2358,6 @@ impl crate::net::udp::VirtualTransportIo for WasmNetTransportBridge {
             payload: pkt.payload,
         })
     }
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-struct NetTransportRuntime {
-    decl: crate::assets::mod_definition::NetTransportDecl,
-    handle: vera20k_wasm_net::NetTransportHandle,
-    ready_announced: bool,
-    last_error_announced: Option<String>,
-    pending_notices: VecDeque<String>,
 }
 
 #[cfg(all(test, tests_app_services))]
