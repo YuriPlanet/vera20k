@@ -3,7 +3,7 @@
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::CommandEnvelope;
-use crate::sim::commander_bridge::{NuclearImpact, nuclear_impacts};
+use crate::sim::commander_bridge::{ImpactProfile, IncomingImpact, incoming_impacts};
 use crate::sim::production::can_sell_building;
 
 mod fallout;
@@ -14,7 +14,19 @@ const EVACUATE: u8 = 36;
 const MOST_FOUNDATION: i32 = 12;
 type Cell = (u16, u16);
 
-fn outside(cell: Cell, blasts: &[NuclearImpact<'_>]) -> bool {
+// Allow time for the order and the start of movement. Only spend
+// a firing opportunity if the mover can clear the damaging radius.
+fn time_to_dodge(profile: ImpactProfile, speed: i32, radius: i32, distance: i32) -> bool {
+    let frames = match profile {
+        ImpactProfile::Falling { frames } | ImpactProfile::Shell { frames } => frames,
+        _ => return true,
+    };
+    let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
+    let gap = (radius - distance).max(0) * 256 + 128;
+    frames.saturating_sub(2).saturating_mul(step) >= gap
+}
+
+fn outside(cell: Cell, blasts: &[IncomingImpact<'_>]) -> bool {
     blasts
         .iter()
         .all(|b| distance_sq(cell, b.cell) > (b.radius + 1).pow(2))
@@ -63,7 +75,8 @@ pub(crate) fn prepare<'a>(
     state: &ArmyState,
     production: bool,
 ) -> Response<'a> {
-    let blasts = nuclear_impacts(sim, rules);
+    let mut blasts = incoming_impacts(sim, rules);
+    blasts.retain(|b| b.threatens(sim, view.owner));
     let mut field = Field::new(sim, rules);
     if blasts.is_empty() && field.is_none() {
         return Response::default();
@@ -113,7 +126,8 @@ pub(crate) fn prepare<'a>(
                 && view.frame.saturating_sub(o.frame) <= 90
                 && outside(decode_cell_key(o.target), &blasts)
                 && !hot(decode_cell_key(o.target))
-                && (!blasts.is_empty() || exposed)
+                && (exposed || blasts.iter().any(|b|
+                    distance_sq(u.cell, b.cell) <= (b.radius + 3).pow(2)))
         });
         if let Some(o) = trip
             && ((!exposed && outside(u.cell, &blasts))
@@ -133,6 +147,7 @@ pub(crate) fn prepare<'a>(
         }
         // Movement can stop one cell short. Finish the escape even if
         // the tank has already crossed the damage threshold on its way out.
+        let mut incoming_damage = 0i32;
         let danger = exposed
             || trip.is_some()
             || blasts.iter().any(|b| {
@@ -143,11 +158,24 @@ pub(crate) fn prepare<'a>(
                     return false;
                 }
                 if building {
-                    // Only the actual descending payload can justify a sale.
-                    return production
-                        && b.descending
-                        && !bridges::deck_at(sim, b.cell)
-                        && b.forecast(sim, rules, u.id).is_some_and(|d| d >= u.hp);
+                    // Count overlapping terminal strikes together, never
+                    // launch orders, distant salvos or intercepted rounds.
+                    if production && b.descending && !bridges::deck_at(sim, b.cell)
+                        && let Some(damage) = b.forecast(sim, rules, u.id)
+                    {
+                        incoming_damage = incoming_damage.saturating_add(damage.max(0));
+                    }
+                    return incoming_damage >= u.hp;
+                }
+                if !matches!(b.profile, ImpactProfile::Nuclear) {
+                    if matches!(b.profile, ImpactProfile::Shell { .. })
+                        && (u.deployed || u.mission == Some(MissionType::Move))
+                    {
+                        return false;
+                    }
+                    return profiles.get(u.type_id).is_some_and(|p|
+                        time_to_dodge(b.profile, p.speed, b.radius, distance_sq(u.cell, b.cell).isqrt()))
+                        && b.forecast(sim, rules, u.id).is_some_and(|d| d > 0);
                 }
                 // Underwater armor can hide the threat in the damage
                 // forecast. Leave the impact area even at full health.
@@ -325,7 +353,7 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
         );
         sim.set_logic_order_for_test(vec![100 + n as u64]);
         if n == 2 {
-            assert!(nuclear_impacts(&sim, &rules).is_empty());
+            assert!(incoming_impacts(&sim, &rules).is_empty());
             sim.projectiles_mut_for_test()
                 .get_mut(102)
                 .unwrap()
@@ -356,6 +384,23 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
         }
     }
 
+    // A single nonlethal hit does not justify a sale. Two terminal
+    // hits in the same window do, until one of them is intercepted.
+    let mut damaged = View::read(&sim, &rules, &profiles, owner, false, false).unwrap();
+    damaged.own.iter_mut().find(|u| u.id == site).unwrap().hp = 750;
+    assert!(!prepare(&sim, &rules, &profiles, &damaged, &state, true).assigned.contains(&site));
+    let wh = sim.interner_mut_for_test().intern("BURST");
+    let weapon = sim.interner_mut_for_test().intern("NukePayload");
+    sim.projectiles_mut_for_test().construct(103, 103, 0, 0,
+        ProjectileTarget::Cell { rx: 22, ry: 22 },
+        ProjectilePayload::new(500, wh, None, false).with_installed_weapon(Some(weapon)));
+    sim.projectiles_mut_for_test().get_mut(103).unwrap()
+        .set_velocity_for_test(crate::sim::projectile::ProjectileVelocity::new(0, 0, -100));
+    sim.set_logic_order_for_test(vec![102, 103]);
+    assert!(prepare(&sim, &rules, &profiles, &damaged, &state, true).assigned.contains(&site));
+    sim.set_logic_order_for_test(vec![102]);
+    assert!(!prepare(&sim, &rules, &profiles, &damaged, &state, true).assigned.contains(&site));
+
     let saved = state.orders[&light];
     view.own.iter_mut().find(|u| u.id == light).unwrap().hp = 5000;
     let retry = prepare(&sim, &rules, &profiles, &view, &state, true);
@@ -384,3 +429,83 @@ fn only_launched_missiles_preempt_orders_and_only_lethal_payloads_sell() {
 
 #[cfg(all(test, tests_sim_commander))]
 mod tests;
+
+#[test]
+fn only_hostile_airborne_rockets_clear_the_target_before_the_dive() {
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::rocket_movement::move_to;
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
+    let rules = &retail.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 7, 96);
+    sim.intern_rule_type_ids(rules);
+    sim.resolve_type_handles(rules);
+    let tank = sim.spawn_object("HTNK", "Russians", 46, 46, 0, rules).unwrap();
+    let missile = sim.spawn_object("CMISL", "Americans", 32, 46, 0, rules).unwrap();
+    let owner = sim.interner().get("Russians").unwrap();
+    let shooter = sim.interner().get("Americans").unwrap();
+    sim.set_logic_order_for_test(vec![tank, missile]);
+    let profiles = Profiles::new(sim.interner(), rules);
+    let view = View::read(&sim, rules, &profiles, owner, false, false).unwrap();
+    let check = |sim: &Simulation| {
+        let state = ArmyState::default();
+        prepare(sim, rules, &profiles, &view, &state, true).assigned.contains(&tank)
+    };
+    assert!(!check(&sim));
+    let r = sim.entities_mut_for_test().get_mut(missile).unwrap()
+        .locomotor.as_mut().unwrap().rocket_runtime_mut().unwrap();
+    move_to(r, rules.rocket_block("CMISL").0, DriveCoord {
+        x: 46 * 256 + 128, y: 46 * 256 + 128, z: 0,
+    }, 0);
+    r.set_mission_state_for_test(4); // cruising
+    let impacts = incoming_impacts(&sim, rules);
+    assert_eq!(impacts.len(), 1);
+    assert!(!impacts[0].descending);
+    assert!(!impacts[0].threatens(&sim, shooter));
+    assert!(check(&sim));
+    sim.set_logic_order_for_test(vec![tank]);
+    assert!(!check(&sim));
+}
+
+#[test]
+fn a_fast_scout_can_dodge_a_shell_that_a_heavy_tank_cannot() {
+    let shell = ImpactProfile::Shell { frames: 9 };
+    assert!(!time_to_dodge(shell, 6, 0, 0));
+    assert!(time_to_dodge(shell, 12, 0, 0));
+    assert!(!time_to_dodge(shell, 12, 2, 0));
+    assert!(time_to_dodge(ImpactProfile::Falling { frames: 32 }, 6, 1, 0));
+    assert!(!time_to_dodge(ImpactProfile::Falling { frames: 4 }, 6, 1, 0));
+}
+
+#[test]
+fn a_projectile_gains_and_loses_a_predictable_impact_with_its_flight_profile() {
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget, ProjectileVelocity};
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Warheads]\n0=Splash\n[Splash]\nCellSpread=1\n",
+    )).unwrap();
+    let mut sim = rival_arena(&rules, 3);
+    let wh = sim.interner_mut_for_test().intern("Splash");
+    let p = ProjectilePayload::new(75, wh, None, false);
+    sim.projectiles_mut_for_test().construct(88, 88, 1, 0, ProjectileTarget::Entity(9), p);
+    sim.set_logic_order_for_test(vec![88]);
+    let set = |sim: &mut Simulation, arc, drop, scatter| {
+        let shot = sim.projectiles_mut_for_test().get_mut(88).unwrap();
+        shot.set_position_for_test(ProjectileCoord::new(800, 0, 2000));
+        shot.set_velocity_for_test(ProjectileVelocity::new(-40, 0, -5));
+        let c = shot.collision_mut_for_test();
+        c.arcing = arc;
+        c.dropping = drop;
+        c.inaccurate = scatter;
+    };
+    set(&mut sim, false, false, false);
+    assert!(incoming_impacts(&sim, &rules).is_empty());
+    set(&mut sim, true, false, false);
+    let impacts = incoming_impacts(&sim, &rules);
+    assert!(matches!(impacts[0].profile, ImpactProfile::Shell { frames: 20 }));
+    assert!(!impacts[0].descending);
+    set(&mut sim, false, true, false);
+    let impacts = incoming_impacts(&sim, &rules);
+    assert!(matches!(impacts[0].profile, ImpactProfile::Falling { frames } if frames > 0));
+    set(&mut sim, false, true, true);
+    assert!(incoming_impacts(&sim, &rules).is_empty());
+}

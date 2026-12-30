@@ -206,6 +206,11 @@ impl RocketRuntime {
         self.mission_state
     }
 
+    /// Rank already sampled by the flight logic for this payload.
+    pub fn spawner_is_elite(&self) -> bool {
+        self.spawner_is_elite
+    }
+
     /// ILocomotion::Destination661FB0 copies the retained +14 coordinate.
     pub fn destination(&self) -> DriveCoord {
         self.destination
