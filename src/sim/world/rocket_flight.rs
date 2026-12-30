@@ -149,7 +149,7 @@ impl RocketHost for RocketProcessHost<'_> {
         );
     }
     fn tracker_cell(&self) -> (i16, i16) {
-        self.owner().air_tracker_cell()
+        self.sim.substrate.entities.air_tracker_cell(self.id)
     }
     fn tracker_add(&mut self) {
         Simulation::aircraft_tracker_add(&self.sim.session, &mut self.sim.substrate, self.id);

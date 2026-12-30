@@ -118,6 +118,13 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's effective foot-air state: the stored value, or
+    /// `FootAirState::new(stable_id)` when its row is unwritten.
+    #[inline]
+    pub fn foot_air(&self) -> crate::sim::game_entity::foot_air_state::FootAirState {
+        self.store.foot_air_value_at(self.slot)
+    }
 }
 
 impl EntityStore {

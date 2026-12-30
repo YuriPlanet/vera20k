@@ -922,11 +922,11 @@ fn phobos_takes_a_low_flyer_from_one_list_only() {
         let mut entities = EntityStore::new();
         let mut occupancy = OccupancyGrid::new();
         for id in [2, 1] {
-            let mut unit = GameEntity::test_default(id, "MTNK", "Soviet", 5, 5);
-            if id == 1 {
-                unit = unit.with_air_tracker_cell_for_test((5, 5));
-            }
+            let unit = GameEntity::test_default(id, "MTNK", "Soviet", 5, 5);
             entities.insert(unit);
+            if id == 1 {
+                entities.with_air_tracker_cell_for_test(1, (5, 5));
+            }
             let status = entities.status_mut_for_test(id).unwrap();
             status
                 .lifecycle_mut_for_test()

@@ -29,6 +29,7 @@ impl Columns {
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
+        self.foot_air.reserve(additional);
     }
 
     /// The map key is authoritative for ordering even while loading a save
@@ -46,6 +47,7 @@ impl Columns {
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
     ) -> (usize, bool) {
         let edit = self.slots.place(id);
         let i = edit.index();
@@ -54,9 +56,19 @@ impl Columns {
             && let Some(old) = &self.entities[i]
         {
             changed_owner = old.owner() != entity.owner();
-            self.indexes.remove(id, old);
+            let old_foot_air = self.foot_air[i]
+                .as_deref()
+                .copied()
+                .unwrap_or_else(|| {
+                    crate::sim::game_entity::foot_air_state::FootAirState::new(id)
+                });
+            self.indexes.remove(id, old, old_foot_air);
         }
-        self.indexes.add(id, &entity);
+        let foot_air_value = foot_air
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| crate::sim::game_entity::foot_air_state::FootAirState::new(id));
+        self.indexes.add(id, &entity, foot_air_value);
         edit.write(&mut self.owners, entity.owner());
         self.classes.write(edit, entity.category());
         self.rest.write(edit);
@@ -68,6 +80,7 @@ impl Columns {
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
+        edit.write(&mut self.foot_air, foot_air);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
     }
@@ -108,6 +121,7 @@ impl EntityStore {
             None,
             Sparse::EMPTY,
             None,
+            None,
         );
         if changed_owner {
             self.owner_changes = self.owner_changes.wrapping_add(1);
@@ -126,7 +140,13 @@ impl EntityStore {
         let removed = cols.entities[slot]
             .take()
             .expect("a live slot has an entity");
-        cols.indexes.remove(stable_id, &removed);
+        let foot_air = cols.foot_air[slot]
+            .as_deref()
+            .copied()
+            .unwrap_or_else(|| {
+                crate::sim::game_entity::foot_air_state::FootAirState::new(stable_id)
+            });
+        cols.indexes.remove(stable_id, &removed, foot_air);
         cols.classes.remove(slot);
         cols.hot.clear_selection(slot);
         // A Sparse is not Copy: drop the taken row before any compaction
@@ -150,6 +170,9 @@ impl EntityStore {
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
+        // Reset foot air before any compaction can shift the hole, so a
+        // deferred hole never resurrects a stored foot air state.
+        let _ = std::mem::replace(&mut cols.foot_air[slot], None);
         self.touched.note(stable_id, cols.slots.len());
         if !self.defer_compaction {
             self.compact_if_needed();
@@ -182,6 +205,7 @@ impl EntityStore {
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
+            cols.foot_air[dest] = std::mem::take(&mut cols.foot_air[src]);
         });
         let kept = cols.slots.len();
         cols.entities.retain(Option::is_some);
@@ -197,6 +221,7 @@ impl EntityStore {
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
+        cols.foot_air.truncate(kept);
     }
 }
 
@@ -223,6 +248,7 @@ impl serde::Serialize for EntityStore {
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
+                    self.foot_air_slot_at(slot).as_deref(),
                 ),
             )?;
         }
@@ -246,6 +272,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                foot_air,
             ) = wire.into_parts();
             store.cols.put(
                 id,
@@ -258,6 +285,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 low_bridge_tube_state,
                 gattling,
                 kratos_aircraft_attitude,
+                foot_air,
             );
         }
         Ok(store)

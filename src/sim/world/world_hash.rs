@@ -536,6 +536,7 @@ impl Simulation {
             {
                 retained.store(true, Ordering::Relaxed);
             }
+            let foot_air = slot.foot_air();
             Some(entity_digest(
                 entity,
                 slot,
@@ -545,6 +546,7 @@ impl Simulation {
                 slot.low_bridge_tube_state(),
                 entities.gattling(slot.id()),
                 slot.kratos_aircraft_attitude(),
+                foot_air,
                 &self.substrate.slave_managers,
                 &self.substrate.spawn_managers,
                 &self.substrate.miners,
@@ -1601,6 +1603,7 @@ fn entity_digest(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    foot_air: vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1618,6 +1621,7 @@ fn entity_digest(
         low_bridge_tube_state,
         gattling,
         kratos_aircraft_attitude,
+        &foot_air,
         slave_managers,
         spawn_managers,
         miners,

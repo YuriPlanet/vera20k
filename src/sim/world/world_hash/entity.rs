@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    foot_air: &vera20k_sim_world::sim::game_entity::foot_air_state::FootAirState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -304,18 +305,18 @@ pub(super) fn hash_entity(
             bale.value.hash(hasher);
         }
     }
-    entity.air_spatial_bucket().hash(hasher);
-    entity.air_spatial_enter_order().hash(hasher);
+    foot_air.air_spatial_bucket().hash(hasher);
+    foot_air.air_spatial_enter_order().hash(hasher);
     // Foot+560/+564 are independent retained native Cells. Constructor
     // NativeNull contributes no bytes, like the other sparse native
     // fields; either non-null cache independently affects continuation.
-    if entity.air_tracker_cell() != (0, 0) {
+    if foot_air.air_tracker_cell() != (0, 0) {
         b"foot-air-tracker-cell-v289".hash(hasher);
-        entity.air_tracker_cell().hash(hasher);
+        foot_air.air_tracker_cell().hash(hasher);
     }
-    if entity.air_slot_cell() != (0, 0) {
+    if foot_air.air_slot_cell() != (0, 0) {
         b"foot-air-slot-cell-v289".hash(hasher);
-        entity.air_slot_cell().hash(hasher);
+        foot_air.air_slot_cell().hash(hasher);
     }
     // Independent lifecycle axes and deterministic Rust bookkeeping.
     // Keep this order fixed: it is part of the lockstep hash contract.

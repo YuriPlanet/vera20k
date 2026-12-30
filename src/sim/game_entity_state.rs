@@ -434,11 +434,6 @@ pub struct Attachments {
     /// constructor remains zero and only the Ares EMP producer writes it.
     #[serde(default)]
     emp: Sparse<crate::sim::game_entity::emp_state::EmpState>,
-    /// Foot's independent tracker Cell, slot-notification Cell and retained
-    /// airborne-vector membership. Only the shared Foot air owner writes them.
-    /// `None` represents `FootAirState::new(self.stable_id)`.
-    #[serde(default)]
-    foot_air: Option<Box<crate::sim::game_entity::foot_air_state::FootAirState>>,
     /// Rare Ares attached superweapon / target and Behind indicator Anim links.
     #[serde(default)]
     rare_links: Sparse<RareEntityLinks>,
@@ -3066,8 +3061,6 @@ mod ext_state_modifiers_entity;
 mod game_entity_attach_effect_entity;
 #[path = "game_entity/emp_entity.rs"]
 mod game_entity_emp_entity;
-#[path = "game_entity/foot_air_entity.rs"]
-mod game_entity_foot_air_entity;
 #[path = "game_entity/pip_fill_entity.rs"]
 mod game_entity_pip_fill_entity;
 #[path = "infantry_entity.rs"]
