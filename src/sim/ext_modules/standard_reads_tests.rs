@@ -4365,7 +4365,7 @@ fn standard_public_strike_building_damage_is_center_hit_and_visible_only() {
         .mark_visible_for_owner(unknown_russians, 6, 6);
     assert!(unsupported.ext_modules_mut().claims_mut_for_test().seat_bot_with_policy_for_test(
         0, 0, BotSeatPolicy::StandardPlayer));
-    *unsupported.lightning_storm_mut_for_test() = 
+    *unsupported.lightning_storm_mut_for_test() =
         crate::sim::superweapon::lightning_storm::LightningStorm::raging_for_test(
             unknown_americans, (6, 6));
     unsupported.with_module_host(&unknown_rules, ModuleSource::Bot(0), |host| {
