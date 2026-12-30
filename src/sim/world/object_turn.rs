@@ -431,13 +431,15 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut techno_ai::ObjectAiCtx<'_>,
     ) -> Result<LocomotorProcess, super::FrameAdvanceError> {
-        // A quiet unit is not falling (`world::quiet_units`).
-        let falling = !self.quiet(stable_id)
-            && self
-                .substrate
-                .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.is_falling_down());
+        // A quiet unit is not falling (`world::quiet_units`). One
+        // slot resolution serves both the quiet and falling reads.
+        let falling = self
+            .substrate
+            .entities
+            .get_in_hot_slot(stable_id)
+            .is_some_and(|(slot, entity)| {
+                !self.substrate.entities.is_quiet_at(slot) && entity.is_falling_down()
+            });
         if falling {
             return Ok(LocomotorProcess::default());
         }
@@ -456,8 +458,6 @@ impl Simulation {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::MOVEMENT);
         let overlay_registry = ctx.overlay_registry;
         use crate::rules::locomotor_type::LocomotorKind;
-        // A quiet unit is not falling (`world::quiet_units`).
-        let quiet = self.quiet(stable_id);
         let admitted = self.substrate.entities.get_in_hot_slot(stable_id).and_then(
             |(slot, entity)| {
                 let status = self.substrate.entities.status_at(slot);
@@ -465,10 +465,10 @@ impl Simulation {
                 // rocking_updates, which includes sinking, to be off), so
                 // the sinking read starts from the slot already resolved
                 // above and adds no lookup.
+                let quiet = self.substrate.entities.is_quiet_at(slot);
                 let sinking = !quiet && self.substrate.entities.sinking_is_active_at(slot);
                 entity.locomotor.as_ref().and_then(|locomotor| {
-                    (!sinking && (quiet || !entity.is_falling_down()) && !status.in_limbo())
-                        .then(|| locomotor.active_kind())
+                    (!sinking && !status.in_limbo()).then(|| locomotor.active_kind())
                 })
             },
         );
