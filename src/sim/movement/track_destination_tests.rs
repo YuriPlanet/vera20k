@@ -71,7 +71,8 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
         });
         e.navigation
             .set_nav_com_for_test((input["nav"] != false).then(|| NavTargetRef::cell(11, 10)));
-        e.lift_mut().set_swap_active_for_test(input["swap"] == true);
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(input["swap"] == true);
         if input["bunker"] == true {
             e.bunker.set_bunker_link_for_test(
                 crate::sim::docking::bunker_link::BunkerLink::Installed(2),
@@ -83,6 +84,7 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
             ));
         }
         sim.substrate.entities.insert_with_hot_for_test(e, hot);
+        sim.substrate.entities.set_lift_for_test(1, lift);
         sim.substrate
             .entities
             .attack_target_mut_for_test(1)

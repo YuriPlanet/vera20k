@@ -521,8 +521,9 @@ pub(crate) fn apply_radiation(
 
 /// Whether the unit is sinking, or falling with no Magnetron holding it.
 fn falls_or_sinks(entities: &EntityStore, stable_id: u64) -> bool {
+    let lift = entities.lift(stable_id);
     entities.get(stable_id).is_some_and(|unit| {
-        unit.sinking().is_active() || (unit.crash.is_crashing() && !unit.lift().swap_active())
+        unit.sinking().is_active() || (unit.crash.is_crashing() && !lift.swap_active())
     })
 }
 

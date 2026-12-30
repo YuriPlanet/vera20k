@@ -75,8 +75,10 @@ fn launch_offset(rules: &RuleSet, jet: Jet, aim: Option<u16>) -> [i32; 3] {
         .with_phase_for_test(jet.phase)
         .with_flight_for_test(flight);
     entity.locomotor = Some(locomotor);
-    entity.lift_mut().set_swap_active_for_test(jet.lifted);
     sim.substrate.entities.insert(entity);
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_swap_active_for_test(jet.lifted);
+    sim.substrate.entities.set_lift_for_test(1, lift);
     let mut rocking = RockingState::default();
     rocking.set_angles_native_for_test(jet.angles);
     assert!(

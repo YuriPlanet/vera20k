@@ -18,7 +18,6 @@ impl Attachments {
         flight_attitude: FlightAttitude::LEVEL,
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
-        lift: Sparse::EMPTY,
         temporal: Sparse::EMPTY,
     };
 }
@@ -32,7 +31,7 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
+    /// parasite, cloak, passenger role, temporal, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
@@ -146,22 +145,6 @@ impl GameEntity {
     #[inline]
     pub(super) fn fall_mut(&mut self) -> &mut ObjectFallState {
         &mut self.attachments_mut().fall
-    }
-
-    /// The Magnetron lift's latches and links.
-    #[inline]
-    pub fn lift(&self) -> &LocomotorLift {
-        &self.attachments().lift
-    }
-
-    #[inline]
-    pub fn lift_mut(&mut self) -> &mut LocomotorLift {
-        &mut self.attachments_mut().lift
-    }
-
-    #[inline]
-    pub fn lift_if_stored_mut(&mut self) -> Option<&mut LocomotorLift> {
-        self.attachments.as_deref_mut()?.lift.stored_mut()
     }
 
     /// The chrono weapon's link and the erase chain aimed at this object.

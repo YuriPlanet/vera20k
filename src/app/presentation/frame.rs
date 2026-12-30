@@ -870,6 +870,7 @@ impl ObjectRecord {
                 at.cells.as_ref(),
                 primary_facing,
                 at.binary_frame,
+                at.sim.entities().lift(entity.stable_id()),
             )
         {
             pose.stand_jumpjet(stance);

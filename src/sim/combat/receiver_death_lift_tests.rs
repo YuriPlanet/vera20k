@@ -90,8 +90,7 @@ impl Scene {
     }
 
     fn lifted(&self) -> bool {
-        let victim = self.sim.substrate.entities.get(self.victim).unwrap();
-        victim.lift().swap_active()
+        self.sim.substrate.entities.lift(self.victim).swap_active()
     }
 
     fn height(&self) -> i32 {
@@ -161,7 +160,7 @@ fn phobos_held_crashable_vehicle_crashes_when_killed() {
         let entities = &scene.sim.substrate.entities;
         let victim = entities.get(scene.victim).unwrap();
         assert!(victim.crash.is_crashing(), "it falls either way");
-        assert_eq!(victim.lift().swap_active(), !phobos);
+        assert_eq!(entities.lift(scene.victim).swap_active(), !phobos);
         let gone = (0..300).any(|_| {
             scene.frame();
             !scene.sim.substrate.entities.is_object_alive(scene.victim)

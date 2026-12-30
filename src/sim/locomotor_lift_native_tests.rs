@@ -180,9 +180,9 @@ impl Scene {
         };
         let actual = json!({
             "position": [coord.x, coord.y, coord.z], "health": plane_hot.health().current(),
-            "nav": nav, "source": self.object_ref(plane.lift().source()),
-            "target": self.object_ref(self.sim.substrate.entities.get(self.firer).unwrap().lift().target()),
-            "lifted": plane.lift().swap_active(), "released": plane.lift().may_end(),
+            "nav": nav, "source": self.object_ref(self.sim.substrate.entities.lift(self.victim).source()),
+            "target": self.object_ref(self.sim.substrate.entities.lift(self.firer).target()),
+            "lifted": self.sim.substrate.entities.lift(self.victim).swap_active(), "released": self.sim.substrate.entities.lift(self.victim).may_end(),
             "crashing": plane.crash.is_crashing(), "manipulated": plane.seldom.drop_credit.being_manipulated(),
             "credit": self.object_ref(plane.seldom.drop_credit.manipulated_by()),
             "active_kind": kind_name(loco.active_kind()),

@@ -171,13 +171,7 @@ fn pulled_speed(phobos: bool, veteran: bool) -> i32 {
         let due = take_due_commands(&sim.session, &mut sim.pending_commands);
         let result = sim.advance_tick(&due, Some(&rules), None, None, 67);
         assert!(result.frame_committed, "{result:?}");
-        let held = sim
-            .substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .lift()
-            .swap_active();
+        let held = sim.substrate.entities.lift(tank).swap_active();
         if held && (12..17).contains(&(before / 256)) {
             longest = longest.max((before - x(&sim)).abs());
         }

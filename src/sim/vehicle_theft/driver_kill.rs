@@ -53,7 +53,7 @@ pub(crate) fn update_ares_driver_killed_mission(
     };
     if !actor.driver_killed()
         || actor_hot.mission().current().known() == Some(MissionType::Harmless)
-        || (actor.category().is_foot() && actor.lift().swap_active())
+        || (actor.category().is_foot() && entities.lift(target).swap_active())
     {
         return;
     }

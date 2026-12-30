@@ -641,8 +641,8 @@ fn turret_cadence_matches_the_original() {
         let hull_init = int("hull_init") as u16;
         unit.barrel_facing = Some(FacingClass::new(int("turret_init") as u16, rot));
         unit.set_unit_simple_deploy_for_test(int("deployed") != 0, false, false);
-        unit.lift_mut()
-            .set_swap_active_for_test(int("magnetron") != 0);
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(int("magnetron") != 0);
         let mut navcom = GameEntity::test_default(3, "MTNK", "Americans", 0, 0);
         if !input["navcom_coord"].is_null() {
             place(&mut navcom, coord(&input["navcom_coord"]));
@@ -655,6 +655,7 @@ fn turret_cadence_matches_the_original() {
             place(&mut target, coord(&input["target_coord"]));
         }
         sim.substrate.entities.insert(unit);
+        sim.substrate.entities.set_lift_for_test(1, lift);
         *sim.substrate.entities.body_facing_mut_for_test(1).unwrap() =
             FacingClass::new(hull_init, rot);
         if has_target {

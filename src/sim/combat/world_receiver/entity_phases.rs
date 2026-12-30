@@ -35,10 +35,12 @@ pub(super) fn remember_selected_unit(
 /// unit sinking, or crashing outside a Magnetron's hold. Techno's own part of
 /// the receiver has run, but the unit was lost before, so nothing after it
 /// runs a second time.
-pub(super) fn foot_already_lost(entity: &GameEntity) -> bool {
+pub(super) fn foot_already_lost(
+    entity: &GameEntity,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
+) -> bool {
     !entity.category().is_structure()
-        && (entity.sinking().is_active()
-            || (entity.crash.is_crashing() && !entity.lift().swap_active()))
+        && (entity.sinking().is_active() || (entity.crash.is_crashing() && !lift.swap_active()))
 }
 
 /// Record the attacker's house on the house whose building was hit, -1 for an

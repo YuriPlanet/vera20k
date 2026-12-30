@@ -438,7 +438,7 @@ impl<'a> FireSubject<'a> {
             locomotor_target,
             temporal_target,
         ) = if has_attachments {
-            let lift = firer.lift();
+            let lift = self.entities.lift_at(firer_slot);
             let temporal = firer.temporal();
             (
                 firer.emp_remaining(),

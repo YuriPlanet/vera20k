@@ -9,6 +9,7 @@ use crate::sim::entity_store::{EntitySlot, EntityStore};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
+use crate::sim::locomotor_lift_state::LocomotorLift;
 use crate::sim::movement::{SpeedRules, motion_query};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -82,6 +83,7 @@ impl PostMovePlan {
                     },
                     terrain,
                     frame,
+                    entities.lift_at(slot),
                 )
             });
         // The ordered locomotor may itself have advanced the counter.
@@ -94,7 +96,7 @@ impl PostMovePlan {
                 != before
         });
         let (move_sound, active) =
-            plan_move_sound(state, entity, object, moving || advanced, rules);
+            plan_move_sound(state, entity, object, moving || advanced, rules, entities.lift_at(slot));
         (
             Self {
                 body_frame_due,
@@ -111,11 +113,12 @@ fn plan_move_sound(
     object: Option<&ObjectType>,
     changed_or_moving: bool,
     rules: &RuleSet,
+    lift: LocomotorLift,
 ) -> (MoveSoundPlan, bool) {
     let falling_or_crashing = entity.is_falling_down() || entity.crash.is_crashing();
     // The unpowered-victim fix also suppresses the sound selection draw.
     let magnetron_held =
-        rules.lifts_magnetron_victim_unpowered() && entity.lift().source().is_some();
+        rules.lifts_magnetron_victim_unpowered() && lift.source().is_some();
     if changed_or_moving && !falling_or_crashing && !magnetron_held {
         if !state.is_active() {
             let has_sounds = object.is_some_and(|object| !object.move_sound.is_empty());

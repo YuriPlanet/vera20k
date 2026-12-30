@@ -118,7 +118,7 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
         entity
             .position
             .set_exact_z_leptons_for_test(Some(input["z"].as_i64().unwrap() as i32));
-        entity.lift_mut().set_swap_active_for_test(lifted);
+        // Lift is set after the hand-out below ends (see add_entity_occupancy).
         if input["credit"].as_bool().unwrap() {
             entity
                 .seldom
@@ -126,6 +126,9 @@ fn aircraft_lift_notice_damage_matches_original_controls() {
                 .set_manipulated_by_for_test(Some(holder));
         }
         sim.add_entity_occupancy(falling);
+        let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+        lift.set_swap_active_for_test(lifted);
+        sim.substrate.entities.set_lift_for_test(falling, lift);
         let calls = row["calls"].as_array().unwrap();
         let bullets: Vec<_> = calls
             .iter()
@@ -230,7 +233,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
             .set_foot_occupation_enabled_for_test(falling, false);
         let entity = sim.substrate.entities.get_mut(falling).unwrap();
         entity.position.set_exact_z_leptons_for_test(Some(5));
-        entity.lift_mut().set_swap_active_for_test(true);
+        // Lift is set after the hand-out below ends (see add_entity_occupancy).
         entity
             .seldom
             .drop_credit
@@ -249,6 +252,13 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
             .with_phase_for_test(STATE_CRASH)
             .with_moving_for_test(false);
         sim.add_entity_occupancy(falling);
+        sim.substrate
+            .entities
+            .set_lift_for_test(falling, {
+                let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+                lift.set_swap_active_for_test(true);
+                lift
+            });
         assert_eq!(
             sim.substrate.raw_cell_occupation.ground_bits(10, 16),
             0,

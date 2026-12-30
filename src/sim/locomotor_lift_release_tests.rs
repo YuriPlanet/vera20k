@@ -97,11 +97,8 @@ impl Scene {
     /// Both ends of the lift agree in every frame.
     fn holds(&self) -> bool {
         let entities = &self.sim.substrate.entities;
-        let holds = entities.get(self.lifter).unwrap().lift().target() == Some(self.held);
-        assert_eq!(
-            entities.get(self.held).unwrap().lift().source() == Some(self.lifter),
-            holds
-        );
+        let holds = entities.lift(self.lifter).target() == Some(self.held);
+        assert_eq!(entities.lift(self.held).source() == Some(self.lifter), holds);
         holds
     }
 
@@ -177,7 +174,8 @@ fn phobos_drops_the_held_tank_when_the_target_changes() {
                 assert!((0..200).any(|_| {
                     scene.frame();
                     let held = scene.sim.substrate.entities.get(scene.held).unwrap();
-                    !held.lift().swap_active() && !held.crash.is_crashing()
+                    !scene.sim.substrate.entities.lift(scene.held).swap_active()
+                        && !held.crash.is_crashing()
                 }));
                 assert_eq!(scene.height(), 0, "{order}: the tank lands");
             }
@@ -242,8 +240,9 @@ fn phobos_stunned_magnetron_drops_the_tank() {
     for phobos in [false, true] {
         for lifted in [false, true] {
             let mut scene = Scene::lifted(phobos);
-            let lifter = scene.sim.substrate.entities.get_mut(scene.lifter).unwrap();
-            lifter.lift_mut().set_swap_active_for_test(lifted);
+            let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+            lift.set_swap_active_for_test(lifted);
+            scene.sim.substrate.entities.set_lift_for_test(scene.lifter, lift);
             scene.sim.stun(
                 scene.lifter,
                 crate::sim::world::UninitContext::new(&scene.rules),

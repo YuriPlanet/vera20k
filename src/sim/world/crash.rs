@@ -196,8 +196,9 @@ impl Simulation {
             if !self.substrate.entities.is_object_alive(id) {
                 return true;
             }
+            let lifted = self.substrate.entities.lift(id).swap_active();
             if let Some((entity, health)) = self.substrate.entities.get_mut_with_health(id)
-                && !entity.lift().swap_active()
+                && !lifted
             {
                 health.set(0);
             }
@@ -501,7 +502,7 @@ impl Simulation {
             category,
             EntityCategory::Unit | EntityCategory::Aircraft
         ));
-        let lifted = entity.lift().swap_active();
+        let lifted = self.substrate.entities.lift(id).swap_active();
         let (crashable, balloon_hover) = self
             .object_type(entity.type_ref(), rules)
             .map_or((false, false), |object| {
@@ -543,11 +544,7 @@ impl Simulation {
             }
             self.uninit_with_context(id, UninitContext::new(rules).with_effects(frame_effects));
             false
-        } else if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lift().swap_active())
+        } else if self.substrate.entities.lift(id).swap_active()
         {
             self.falling_damage(
                 id,

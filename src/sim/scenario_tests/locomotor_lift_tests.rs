@@ -136,13 +136,13 @@ fn lift(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64) {
     );
     assert!(
         run_until(&mut sim, rules, &grid, 120, |sim| {
-            entity(sim, tank).lift().swap_active()
+            sim.entities().lift(tank).swap_active()
         }),
         "the beam lifts the tank"
     );
     let held = entity(&sim, tank);
-    assert_eq!(held.lift().source(), Some(magnetron));
-    assert_eq!(entity(&sim, magnetron).lift().target(), Some(tank));
+    assert_eq!(sim.entities().lift(tank).source(), Some(magnetron));
+    assert_eq!(sim.entities().lift(magnetron).target(), Some(tank));
     assert_eq!(sim.entities().health(tank).unwrap().current(), health, "the beam deals no damage");
     let locomotor = held.locomotor.as_ref().unwrap();
     assert_eq!(locomotor.active_kind(), LocomotorKind::Jumpjet);
@@ -179,7 +179,7 @@ fn pull_sensor_ship_across_cell(
         let sim = &runtime.simulation;
         let held = entity(sim, ship);
         let at = (held.position.rx(), held.position.ry());
-        if held.lift().source() == Some(magnetron)
+        if sim.entities().lift(ship).source() == Some(magnetron)
             && at != origin
             && crate::sim::movement::air_movement::is_high_flying(
                 held,
@@ -201,7 +201,7 @@ fn pull_sensor_ship_across_cell(
         "the real beam must lift and pull the ship: {:?}",
         (
             entity(&runtime.simulation, ship).position,
-            *entity(&runtime.simulation, ship).lift()
+            runtime.simulation.entities().lift(ship)
         )
     );
 }
@@ -348,7 +348,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
     );
     assert!(!sim.test_parts().fog.has_sensor_for_house(player, old_only.0, old_only.1));
     assert!(
-        freed.lift().source().is_none(),
+        sim.test_parts().substrate.entities.lift(ship).source().is_none(),
         "the nested native NULL setter releases the hold"
     );
     let old_circle: Vec<_> = sim.test_parts().fog.sensor_circle_cells(origin, radius).collect();
@@ -359,7 +359,7 @@ fn retail_controller_death_restores_a_lifted_ships_current_sensor_circle() {
             .expect("released Destroyer descent and real touchdown");
         let sim = &runtime.simulation;
         let ship = entity(sim, ship);
-        if !ship.lift().swap_active()
+        if !sim.entities().lift(ship.stable_id()).swap_active()
             && ship.locomotor.as_ref().unwrap().active_kind() == LocomotorKind::Ship
         {
             // Touchdown's PerCell adds at the landing cell.
@@ -399,7 +399,7 @@ fn npatch_target_switch_releases_the_held_tank_without_a_beam_with(npatch: bool,
     rules.general.fix_original_bugs = fix;
     let (mut sim, grid, magnetron, tank) = lift(&rules);
     let other = spawn(&mut sim, &rules, "MTNK", "Russians", 12, 16);
-    assert_eq!(entity(&sim, magnetron).lift().target(), Some(tank));
+    assert_eq!(sim.entities().lift(magnetron).target(), Some(tank));
     let wave = sim
         .active_wave_id(magnetron)
         .expect("the lifting shot keeps its wave");
@@ -410,12 +410,12 @@ fn npatch_target_switch_releases_the_held_tank_without_a_beam_with(npatch: bool,
 
     assert!(
         run_until(&mut sim, &rules, &grid, 60, |sim| {
-            entity(sim, tank).lift().source().is_none()
+            sim.entities().lift(tank).source().is_none()
         }),
         "the tank is released when the wave stops tracking it"
     );
     let released = entity(&sim, tank);
-    assert_eq!(released.lift().source(), None);
+    assert_eq!(sim.entities().lift(tank).source(), None);
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn fix_original_bugs_stop_releases_the_held_tank() {
         );
         run_until(&mut sim, &rules, &grid, 2, |_| false);
         assert_eq!(
-            entity(&sim, tank).lift().source().is_none(),
+            sim.entities().lift(tank).source().is_none(),
             fix,
             "fix {fix}: released by the Stop"
         );
@@ -485,9 +485,9 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
         dropped.seldom.drop_credit_for_test().warped_by_house(),
         Some(americans)
     );
-    assert_eq!(dropped.lift().source(), None);
+    assert_eq!(sim.entities().lift(tank).source(), None);
     let holder = entity(&sim, magnetron);
-    assert_eq!(holder.lift().target(), None);
+    assert_eq!(sim.entities().lift(magnetron).target(), None);
     assert!(
         sim.entities().attack_target_of(magnetron).is_none(),
         "the release clears its target"
@@ -504,7 +504,7 @@ fn retail_magnetron_pulls_a_tank_beside_itself_and_lets_go() {
 
     assert!(
         run_until(&mut sim, &rules, &grid, 400, |sim| {
-            !entity(sim, tank).lift().swap_active()
+            !sim.entities().lift(tank).swap_active()
         }),
         "the tank lands and its lift ends"
     );
@@ -819,7 +819,7 @@ fn retail_magnetron_drop_clears_a_tree_only_when_infantry_leads() {
         );
         assert!(run_until(&mut sim, &rules, &grid, 600, |sim| {
             let held = entity(sim, tank);
-            held.lift().source() == Some(magnetron)
+            sim.entities().lift(tank).source() == Some(magnetron)
                 && (held.position.rx(), held.position.ry()) == (13, 16)
         }));
         let mut head = sim.first_ground_cell_object((13, 16));
@@ -906,7 +906,7 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
             move_away(&mut sim, magnetron);
             assert!(
                 run_until(&mut sim, &rules, &grid, 5, |sim| {
-                    entity(sim, magnetron).lift().target().is_none()
+                    sim.entities().lift(magnetron).target().is_none()
                 }),
                 "the move order lets the tank go"
             );
@@ -916,7 +916,7 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
             dropped.seldom.drop_credit_for_test().being_manipulated(),
             "death {death}"
         );
-        assert_eq!(dropped.lift().source(), None, "death {death}");
+        assert_eq!(sim.entities().lift(tank).source(), None, "death {death}");
         assert_eq!(
             dropped.seldom.drop_credit_for_test().manipulated_by(),
             (!death).then_some(magnetron),
@@ -925,14 +925,14 @@ fn retail_tank_let_go_over_clear_ground_lands_and_drives_again() {
 
         assert!(
             run_until(&mut sim, &rules, &grid, 400, |sim| {
-                !entity(sim, tank).lift().swap_active()
+                !sim.entities().lift(tank).swap_active()
             }),
             "the tank lands and its lift ends (death {death})"
         );
         let landed = entity(&sim, tank);
         assert_eq!(sim.entities().health(tank).unwrap().current(), health, "death {death}");
         assert!(!landed.crash.is_crashing() && !landed.seldom.drop_credit_for_test().being_manipulated());
-        assert!(!landed.lift().may_end());
+        assert!(!sim.entities().lift(tank).may_end());
         assert_eq!(landed.seldom.drop_credit_for_test().manipulated_by(), None);
         assert_eq!(landed.seldom.drop_credit_for_test().warped_by_house(), None);
         let locomotor = landed.locomotor.as_ref().unwrap();
@@ -975,7 +975,7 @@ fn retail_tank_killed_in_the_air_is_uninit_at_once() {
             "dropped {dropped}"
         );
         assert_eq!(
-            entity(&sim, magnetron).lift().target(),
+            sim.entities().lift(magnetron).target(),
             None,
             "dropped {dropped}"
         );
@@ -1013,7 +1013,7 @@ fn npatch_lift_uses_the_victims_speed_not_its_jumpjet_speed_with(npatch: bool, f
         &mut FrameEffects::default(),
     );
     let held = entity(&sim, tank);
-    assert!(held.lift().swap_active());
+    assert!(sim.entities().lift(tank).swap_active());
     assert_eq!(
         held.locomotor
             .as_ref()
@@ -1062,9 +1062,9 @@ fn retail_locomotor_arm_admission() {
             None,
             &mut FrameEffects::default(),
         );
-        assert_eq!(entity(&sim, tank).lift().swap_active(), lifted);
+        assert_eq!(sim.entities().lift(tank).swap_active(), lifted);
         assert_eq!(
-            entity(&sim, magnetron).lift().target(),
+            sim.entities().lift(magnetron).target(),
             lifted.then_some(tank)
         );
         if lifted {
@@ -1094,21 +1094,21 @@ fn retail_locomotor_arm_admission() {
     };
     shoot(&mut sim, LocomotorShotTarget::Object(gi));
     shoot(&mut sim, LocomotorShotTarget::Cell);
-    assert!(!entity(&sim, gi).lift().swap_active());
-    assert_eq!(entity(&sim, magnetron).lift().target(), None);
+    assert!(!sim.entities().lift(gi).swap_active());
+    assert_eq!(sim.entities().lift(magnetron).target(), None);
 
     shoot(&mut sim, LocomotorShotTarget::Object(first));
-    assert_eq!(entity(&sim, magnetron).lift().target(), Some(first));
+    assert_eq!(sim.entities().lift(magnetron).target(), Some(first));
     shoot(&mut sim, LocomotorShotTarget::Object(first));
-    assert_eq!(entity(&sim, first).lift().source(), Some(magnetron));
+    assert_eq!(sim.entities().lift(first).source(), Some(magnetron));
 
     shoot(&mut sim, LocomotorShotTarget::Object(second));
-    assert_eq!(entity(&sim, magnetron).lift().target(), Some(second));
-    assert_eq!(entity(&sim, second).lift().source(), Some(magnetron));
+    assert_eq!(sim.entities().lift(magnetron).target(), Some(second));
+    assert_eq!(sim.entities().lift(second).source(), Some(magnetron));
     let released = entity(&sim, first);
-    assert_eq!(released.lift().source(), None);
+    assert_eq!(sim.entities().lift(first).source(), None);
     assert!(
-        released.lift().may_end(),
+        sim.entities().lift(first).may_end(),
         "a grounded release lets the lift end"
     );
     assert!(!released.crash.is_crashing() && !released.seldom.drop_credit_for_test().being_manipulated());
@@ -1144,7 +1144,7 @@ fn retail_magnetron_admission_reads_fractional_type_size() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            entity(&sim, tank).lift().swap_active(),
+            sim.entities().lift(tank).swap_active(),
             lifted,
             "strength {strength}"
         );
@@ -1178,15 +1178,34 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
     let house = sim.test_parts_mut().interner.get("Americans").unwrap();
     // A load restarts the Scenario stream from Seed0; put the source there too.
     *sim.test_parts_mut().scenario_rng = crate::sim::rng::SimRng::new(0);
+    // Lift writes go through the store column; drop_credit writes stay
+    // on the entity. Each write must move the world hash.
+    let lift_writes: [(u64, fn(crate::sim::locomotor_lift_state::LocomotorLift, u64) -> crate::sim::locomotor_lift_state::LocomotorLift); 3] = [
+        (magnetron, |mut lift, other| {
+            lift.set_target_for_test(Some(other));
+            lift
+        }),
+        (tank, |mut lift, other| {
+            lift.set_source_for_test(Some(other));
+            lift
+        }),
+        (tank, |mut lift, _| {
+            lift.set_may_end_for_test(true);
+            lift
+        }),
+    ];
+    for (id, write) in lift_writes {
+        let before = sim.state_hash();
+        let other = if id == tank { magnetron } else { tank };
+        let lift = write(sim.test_parts().substrate.entities.lift(id), other);
+        sim.test_parts_mut()
+            .substrate
+            .entities
+            .set_lift_for_test(id, lift);
+        assert_ne!(sim.state_hash(), before);
+    }
     type Write = fn(&mut GameEntity, u64, crate::sim::intern::InternedId);
-    let writes: [(u64, Write); 6] = [
-        (magnetron, |entity, other, _| {
-            entity.lift_mut().set_target_for_test(Some(other))
-        }),
-        (tank, |entity, other, _| {
-            entity.lift_mut().set_source_for_test(Some(other))
-        }),
-        (tank, |entity, _, _| entity.lift_mut().set_may_end_for_test(true)),
+    let writes: [(u64, Write); 3] = [
         (tank, |entity, _, _| {
             entity
                 .seldom
@@ -1219,11 +1238,11 @@ fn lift_links_and_drop_credit_are_saved_and_hashed() {
     loaded.restore_after_snapshot_load().unwrap();
     assert_eq!(loaded.state_hash(), sim.state_hash());
     let held = entity(&loaded, tank);
-    assert_eq!(held.lift().source(), Some(magnetron));
-    assert!(held.lift().may_end() && held.seldom.drop_credit_for_test().being_manipulated());
+    assert_eq!(loaded.entities().lift(tank).source(), Some(magnetron));
+    assert!(loaded.entities().lift(tank).may_end() && held.seldom.drop_credit_for_test().being_manipulated());
     assert_eq!(held.seldom.drop_credit_for_test().manipulated_by(), Some(magnetron));
     assert_eq!(held.seldom.drop_credit_for_test().warped_by_house(), Some(house));
-    assert_eq!(entity(&loaded, magnetron).lift().target(), Some(tank));
+    assert_eq!(loaded.entities().lift(magnetron).target(), Some(tank));
 }
 
 /// Phobos warhead `Jumpjet*` overrides apply while the Magnetron's new

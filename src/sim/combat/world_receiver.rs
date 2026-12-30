@@ -1875,7 +1875,12 @@ fn commit_entity(
                 .substrate
                 .entities
                 .get(event.target_id)
-                .is_some_and(entity_phases::foot_already_lost);
+                .is_some_and(|entity| {
+                    entity_phases::foot_already_lost(
+                        entity,
+                        world.substrate.entities.lift(event.target_id),
+                    )
+                });
         if health.entered_techno_death {
             let fatal_category = health.fatal_category;
             let c4_alarm_ran = {

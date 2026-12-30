@@ -399,6 +399,8 @@ fn saved_form_is_the_ordered_map_form() {
                     None,
                     // This store never installed gattling.
                     &crate::util::sparse::Sparse::EMPTY,
+                    // This store never installed lift.
+                    &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
                 ),
@@ -3100,6 +3102,208 @@ fn gattling_idle_decay_drops_stage_and_reports_positive_value() {
     assert!(!store.gattling_is_stored(3), "unwritten row allocates nothing");
     assert!(!store.idle_decay_gattling(42, &table, false));
     assert!(!store.contains(42));
+}
+
+#[test]
+fn lift_interleaved_stored_and_absent_and_middle_insert() {
+    use crate::sim::locomotor_lift_state::LocomotorLift;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.lift(1), LocomotorLift::default());
+    assert!(!store.lift_is_stored(1));
+    assert_eq!(store.lift(42), LocomotorLift::default());
+    assert!(!store.lift_is_stored(42));
+
+    store.lift_by(1, 99);
+    store.hold(5, 1);
+    assert!(store.lift_is_stored(1));
+    assert_eq!(store.lift(1).source(), Some(99));
+    assert_eq!(store.lift(5).target(), Some(1));
+
+    // Middle-row insert keeps the column aligned.
+    store.insert(make_entity(3));
+    store.start_swap(3);
+    assert_eq!(store.slot_ids(), [1, 3, 5]);
+    assert_eq!(store.lift(1).source(), Some(99));
+    assert!(store.lift(3).swap_active());
+    assert_eq!(store.lift(5).target(), Some(1));
+    let slot = store.slot_of(3).unwrap();
+    assert_eq!(store.lift_at(slot), store.lift(3));
+
+    store.drop_holder(1);
+    assert_eq!(store.lift(1).source(), None);
+    assert!(store.lift_is_stored(1), "stored clear retains storage");
+    store.drop_target(5);
+    assert_eq!(store.lift(5).target(), None);
+    store.allow_end(3);
+    assert!(store.lift(3).may_end());
+}
+
+#[test]
+fn lift_remove_deferred_compaction_resets_hole() {
+    let mut store = EntityStore::new();
+    for id in [1, 2, 3, 4] {
+        store.insert(make_entity(id));
+    }
+    store.lift_by(2, 9);
+    store.hold(4, 2);
+    assert!(store.lift_is_stored(2) && store.lift_is_stored(4));
+
+    store.set_defer_compaction(true);
+    assert!(store.remove(4).is_some());
+    assert_eq!(store.lift(4), crate::sim::locomotor_lift_state::LocomotorLift::default());
+    assert!(!store.lift_is_stored(4), "hole reset before compaction");
+    assert!(store.slot_ids().contains(&4), "deferred hole stays in slot_ids");
+
+    store.set_defer_compaction(false);
+    store.compact();
+    assert_eq!(store.slot_ids(), [1, 2, 3]);
+    assert_eq!(store.lift(2).source(), Some(9), "survivor keeps its lift");
+    assert!(!store.lift_is_stored(4));
+
+    // Re-inserting a removed id starts from the default, not the hole.
+    store.insert(make_entity(4));
+    assert_eq!(store.lift(4), crate::sim::locomotor_lift_state::LocomotorLift::default());
+    assert!(!store.lift_is_stored(4));
+
+    // Replacement overwrites the column wholesale.
+    store.insert(make_entity(2));
+    assert!(!store.lift_is_stored(2));
+    assert_eq!(store.lift(2).source(), None);
+}
+
+#[test]
+fn lift_clone_is_independent() {
+    let mut store = store_of([1, 2]);
+    store.lift_by(1, 9);
+    store.hold(2, 1);
+    let mut clone = store.clone();
+    clone.drop_holder(1);
+    clone.drop_target(2);
+    assert_eq!(store.lift(1).source(), Some(9));
+    assert_eq!(store.lift(2).target(), Some(1));
+    assert_eq!(clone.lift(1).source(), None);
+    assert_eq!(clone.lift(2).target(), None);
+}
+
+#[test]
+fn lift_round_trips_through_wire_without_attachments() {
+    let mut store = store_of([1, 2, 3]);
+    store.lift_by(2, 1);
+    store.hold(1, 2);
+    store.allow_end(2);
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.lift(2).source(), Some(1));
+    assert_eq!(restored.lift(1).target(), Some(2));
+    assert!(restored.lift(2).may_end());
+    assert!(restored.lift_is_stored(2));
+    assert_eq!(restored.lift(3), crate::sim::locomotor_lift_state::LocomotorLift::default());
+    assert!(!restored.lift_is_stored(3));
+    for id in [1, 2, 3] {
+        assert!(
+            !restored.get(id).unwrap().has_attachments(),
+            "id {id}: a lift-only load materialises no Attachments"
+        );
+    }
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn lift_stored_peek_wakes_but_allocates_nothing() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    let hand_outs = store.hand_outs();
+    assert!(store.lift_stored_mut(1).is_none(), "unwritten row peeks empty");
+    assert!(store.sleeps_until(1).is_none(), "D1: peek wakes before the guard");
+    assert!(!store.lift_is_stored(1), "peek allocates nothing");
+    assert!(store.hand_outs() > hand_outs);
+
+    // Reads wake nothing and allocate nothing.
+    let hand_outs = store.hand_outs();
+    store.sleep_until(1, 50, 0);
+    assert_eq!(store.lift(1), crate::sim::locomotor_lift_state::LocomotorLift::default());
+    assert!(!store.lift_is_stored(1));
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads wake nothing");
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    // Absent ids wake nothing.
+    assert!(store.lift_mut(42).is_none());
+    assert!(store.lift_stored_mut(42).is_none());
+    assert_eq!(store.hand_outs(), hand_outs);
+
+    // A materialising hand-out wakes and stores even at the default.
+    let lift = store.lift_mut(1).expect("present row hands out");
+    lift.start_swap();
+    assert!(store.sleeps_until(1).is_none());
+    assert!(store.lift_is_stored(1));
+    assert!(store.lift(1).swap_active());
+
+    // Stored clears wake and retain storage.
+    store.sleep_until(1, 50, 0);
+    store.drop_holder(1);
+    assert!(store.sleeps_until(1).is_none());
+    assert!(store.lift_is_stored(1));
+}
+
+#[test]
+fn lift_link_writers_note_names_and_clears_do_not() {
+    let mut store = store_of([1, 2]);
+    let _ = store.take_expiry_touches_for_test();
+    store.lift_by(1, 99);
+    assert!(store.get(1).unwrap().names_unread(), "link write notes the row");
+    store.hold(2, 1);
+    assert!(store.get(2).unwrap().names_unread(), "hold notes the row");
+    let mut fresh = store_of([3, 4]);
+    // Insert notes every row; drain that note so a clear's effect is
+    // observable on its own.
+    for id in [3, 4] {
+        let _ = fresh
+            .get_mut(id)
+            .unwrap()
+            .take_names_unread(super::UnreadNamesAuthority::issue());
+    }
+    fresh.drop_holder(3);
+    fresh.drop_target(4);
+    assert!(!fresh.get(3).unwrap().names_unread(), "clear does not note");
+    assert!(!fresh.get(4).unwrap().names_unread(), "clear does not note");
+}
+
+#[test]
+fn lift_end_piggyback_absent_and_no_locomotor() {
+    let mut store = store_of([1]);
+    store.sleep_until(1, 50, 0);
+    assert_eq!(
+        store.end_piggyback(42),
+        super::PiggybackEnd { restored: false, lift_ended: false }
+    );
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "absent id wakes nothing");
+    // A present actor with no locomotor answers the same, but wakes.
+    assert_eq!(
+        store.end_piggyback(1),
+        super::PiggybackEnd { restored: false, lift_ended: false }
+    );
+    assert!(store.sleeps_until(1).is_none(), "present id wakes once");
+}
+
+#[test]
+fn lift_end_lift_only_ends_stored_latches() {
+    let mut store = store_of([1, 2]);
+    store.sleep_until(1, 50, 0);
+    assert!(!store.end_lift(1), "unwritten row has no latch to end");
+    assert!(store.sleeps_until(1).is_none(), "stored-peek wakes first");
+    assert!(!store.lift_is_stored(1));
+
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_swap_active_for_test(true);
+    lift.set_may_end_for_test(true);
+    store.set_lift_for_test(1, lift);
+    assert!(store.end_lift(1), "either latch set ends the lift");
+    assert_eq!(store.lift(1), crate::sim::locomotor_lift_state::LocomotorLift::default());
+    assert!(store.lift_is_stored(1), "in-place clear retains storage");
+    assert!(!store.end_lift(1), "second end answers false");
 }
 
 /// Phobos `0x412B40` reads each bucket of the square once, clamped to the

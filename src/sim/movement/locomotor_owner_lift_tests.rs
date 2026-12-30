@@ -93,8 +93,7 @@ impl Scene {
     }
 
     fn lifted(&self) -> bool {
-        let victim = self.sim.substrate.entities.get(self.victim).unwrap();
-        victim.lift().swap_active()
+        self.sim.substrate.entities.lift(self.victim).swap_active()
     }
 
     fn height(&self) -> i32 {
@@ -265,8 +264,8 @@ fn change_house_at_touchdown_returns_an_emp_struck_hover_unit_unpowered() {
         sim.install_authored_cell_trigger_tags_for_test(&map);
         sim.attach_object_trigger_tag_for_test(victim, Some("TRANSFER_TAG"));
         sim.classify_map_triggers(rules);
+        assert!(sim.substrate.entities.lift(victim).swap_active());
         let entity = sim.substrate.entities.get_mut(victim).unwrap();
-        assert!(entity.lift().swap_active());
         assert_ne!(entity.owner(), americans);
         entity.set_emp_remaining_for_test(1_000);
         sim.queue_command(CommandEnvelope::new(

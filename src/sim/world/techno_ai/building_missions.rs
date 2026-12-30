@@ -924,11 +924,12 @@ fn mission_factory_unload(
                 //where the shared install asks Is_Ok_To_End; a product fresh
                 //from the factory carries none, and Tunnel has no IPiggyback.
                 //The no-IPiggyback C4 arm (44E165) is dead: Drive implements it.
+                let lift = sim.substrate.entities.lift(product);
                 if let Some(unit) = sim.substrate.entities.get_mut(product) {
                     match active {
                         Some(LocomotorKind::Teleport) => {
                             crate::sim::movement::locomotor_owner::begin_drive_for_teleporter(
-                                unit, now,
+                                unit, now, lift,
                             );
                         }
                         Some(LocomotorKind::Tunnel) => {

@@ -157,7 +157,7 @@ fn dropped_tank_fall_rate(phobos: bool, building: bool) -> i32 {
             return (height - last) / frames;
         }
         let entity = sim.substrate.entities.get(tank).unwrap();
-        if entity.lift().swap_active() && entity.position.rx() == 15 {
+        if sim.substrate.entities.lift(tank).swap_active() && entity.position.rx() == 15 {
             sim.release_locomotor(
                 lifter,
                 true,

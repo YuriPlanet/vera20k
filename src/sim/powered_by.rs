@@ -446,6 +446,7 @@ impl Simulation {
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
             return false;
         };
+        let lift = self.substrate.entities.lift(id);
         let category = entity.category();
         let owner = entity.owner();
         let radar_provider = self
@@ -486,8 +487,8 @@ impl Simulation {
                     status.on_bridge(),
                     self.map.resolved_terrain.as_ref(),
                 ) > 0
-                    && !entity.lift().may_end()
-                    && !entity.lift().swap_active()
+                    && !lift.may_end()
+                    && !lift.swap_active()
                 {
                     return true;
                 }
@@ -509,11 +510,7 @@ impl Simulation {
             id,
             rules.refreshes_temporal_factories(),
         );
-        if self
-            .substrate
-            .entities
-            .get(id)
-            .is_some_and(|entity| entity.lift().target().is_some())
+        if self.substrate.entities.lift(id).target().is_some()
         {
             self.release_locomotor(id, true, rules, Some(rules.overlay_registry()), effects);
         }

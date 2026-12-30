@@ -304,7 +304,7 @@ fn stock_cloak_tick_facts(
         // 7. `+0x2B0 && Foot && +0x6AD` (`0x006FBF57..0x006FBF7D`): an
         //    object a Magnetron holds aloft (`sim::locomotor_lift`). This
         //    producer admits Foot categories only, so the Foot test holds.
-        && !(entity.lift().source().is_some() && entity.lift().swap_active())
+        && !(entities.lift(id).source().is_some() && entities.lift(id).swap_active())
         // 8. `GetHeight() < 1`. Ares CloakAllowed10043990 has no height
         //    gate; the passive arm above applies CloakHeight instead.
         && (rules.ares()

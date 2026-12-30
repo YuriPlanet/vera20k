@@ -28,6 +28,7 @@ impl Columns {
         self.berserk.reserve(additional);
         self.low_bridge_tube_state.reserve(additional);
         self.gattling.reserve(additional);
+        self.lift.reserve(additional);
         self.kratos_aircraft_attitude.reserve(additional);
     }
 
@@ -44,6 +45,7 @@ impl Columns {
         berserk: BerserkState,
         low_bridge_tube_state: Option<Box<LowBridgeTubeMovementState>>,
         gattling: Sparse<crate::sim::combat::gattling_state::GattlingState>,
+        lift: Sparse<crate::sim::locomotor_lift_state::LocomotorLift>,
         kratos_aircraft_attitude:
             Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     ) -> (usize, bool) {
@@ -67,6 +69,7 @@ impl Columns {
         edit.write(&mut self.berserk, berserk);
         edit.write(&mut self.low_bridge_tube_state, low_bridge_tube_state);
         edit.write(&mut self.gattling, gattling);
+        edit.write(&mut self.lift, lift);
         edit.write(&mut self.kratos_aircraft_attitude, kratos_aircraft_attitude);
         edit.write(&mut self.entities, Some(entity));
         (i, changed_owner)
@@ -106,6 +109,7 @@ impl EntityStore {
             None,
             BerserkState::CALM,
             None,
+            Sparse::EMPTY,
             Sparse::EMPTY,
             None,
         );
@@ -147,6 +151,9 @@ impl EntityStore {
         // Reset gattling before any compaction can shift the hole, so
         // a deferred hole never resurrects a stored value.
         let _ = std::mem::replace(&mut cols.gattling[slot], Sparse::EMPTY);
+        // A Sparse is not Copy: drop the taken row before any compaction
+        // can shift it, so a hole never resurrects a stored lift.
+        let _ = std::mem::replace(&mut cols.lift[slot], Sparse::EMPTY);
         // Reset kratos aircraft attitude before any compaction can shift
         // the hole, so a deferred hole never resurrects a stored attitude.
         let _ = std::mem::replace(&mut cols.kratos_aircraft_attitude[slot], None);
@@ -180,6 +187,7 @@ impl EntityStore {
             cols.low_bridge_tube_state[dest] =
                 std::mem::take(&mut cols.low_bridge_tube_state[src]);
             cols.gattling[dest] = std::mem::take(&mut cols.gattling[src]);
+            cols.lift[dest] = std::mem::take(&mut cols.lift[src]);
             cols.kratos_aircraft_attitude[dest] =
                 std::mem::take(&mut cols.kratos_aircraft_attitude[src]);
         });
@@ -196,6 +204,7 @@ impl EntityStore {
         cols.berserk.truncate(kept);
         cols.low_bridge_tube_state.truncate(kept);
         cols.gattling.truncate(kept);
+        cols.lift.truncate(kept);
         cols.kratos_aircraft_attitude.truncate(kept);
     }
 }
@@ -222,6 +231,7 @@ impl serde::Serialize for EntityStore {
                     self.berserk_at(slot),
                     self.low_bridge_tube_slot_at(slot).as_deref(),
                     self.gattling_sparse_at(slot),
+                    self.lift_sparse_at(slot),
                     self.kratos_aircraft_attitude_slot_at(slot).as_deref(),
                 ),
             )?;
@@ -245,6 +255,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                lift,
                 kratos_aircraft_attitude,
             ) = wire.into_parts();
             store.cols.put(
@@ -257,6 +268,7 @@ impl<'de> serde::Deserialize<'de> for EntityStore {
                 berserk,
                 low_bridge_tube_state,
                 gattling,
+                lift,
                 kratos_aircraft_attitude,
             );
         }

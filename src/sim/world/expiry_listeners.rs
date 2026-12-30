@@ -332,6 +332,7 @@ impl ExpiryListeners {
                     Simulation::entity_expiry_listener_acts(
                         entity,
                         entities.attack_target_at(slot),
+                    entities.lift_at(slot),
                         id,
                         expired,
                         spawn_managers,
@@ -344,6 +345,7 @@ impl ExpiryListeners {
                             Simulation::entity_expiry_holds(
                                 entity,
                                 entities.attack_target_at(slot),
+                                entities.lift_at(slot),
                                 id,
                                 spawn_managers,
                                 |name| names.push(name),
@@ -397,6 +399,7 @@ impl ExpiryListeners {
                 Simulation::entity_expiry_listener_acts(
                     entity,
                     stores.entities.attack_target(id).unwrap_or_default(),
+                    stores.entities.lift(id),
                     id,
                     expired,
                     stores.spawn_managers,
@@ -464,6 +467,7 @@ impl ExpiryListeners {
                 Simulation::entity_expiry_holds(
                     entity,
                     entities.attack_target_at(slot),
+                    entities.lift_at(slot),
                     id,
                     spawn_managers,
                     |name| names.push(name),

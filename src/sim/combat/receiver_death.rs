@@ -537,11 +537,7 @@ fn finish_concrete_death(
         && world
             .object_type(type_id, rules)
             .is_some_and(|object| object.crashable)
-        && let Some(lift) = world
-            .substrate
-            .entities
-            .get_mut(dead_id)
-            .and_then(|unit| unit.lift_if_stored_mut())
+        && let Some(lift) = world.substrate.entities.lift_stored_mut(dead_id)
     {
         lift.clear_swap();
     }

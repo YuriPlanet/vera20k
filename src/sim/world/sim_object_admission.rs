@@ -505,12 +505,13 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                     use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
                         STATE_DESCEND, STATE_HOLD, STATE_TRANSLATE,
                     };
+                    let lift = entities.lift(entity.stable_id());
                     if matches!(jumpjet.phase(), STATE_HOLD | STATE_TRANSLATE) {
                         return true;
                     }
                     if jumpjet.phase() != STATE_DESCEND
-                        || !entity.lift().swap_active()
-                        || entity.lift().source().is_some()
+                        || !lift.swap_active()
+                        || lift.source().is_some()
                     {
                         return false;
                     }
@@ -529,7 +530,7 @@ pub(crate) fn debug_assert_lifecycle_consistent(
                     // A lift released before takeoff can finish its short
                     // cruise below two levels. It changes to descent after
                     // the cruise step. The next flight step lists it again.
-                    if !jumpjet.moving() || !entity.lift().may_end() {
+                    if !jumpjet.moving() || !lift.may_end() {
                         return false;
                     }
                     let at = crate::sim::movement::ground_pose::position_world_coord(&entity.position);

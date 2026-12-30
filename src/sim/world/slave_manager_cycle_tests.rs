@@ -1780,8 +1780,8 @@ fn a_dropped_slave_miner_frees_its_slaves_to_the_magnetron_with_the_fix() {
             .spawn_object("MTNK", "Russians", 10, 20, 0, &s.scene.rules)
             .expect("magnetron");
         let master = s.master;
+        s.scene.sim.substrate.entities.start_swap(master);
         let miner = s.scene.sim.substrate.entities.get_mut(master).unwrap();
-        miner.lift_mut().set_swap_active_for_test(true);
         miner
             .seldom
             .drop_credit

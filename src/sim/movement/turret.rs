@@ -201,6 +201,7 @@ pub(crate) fn facing_update(
         rules,
         interner,
         binary_frame,
+        entity_store.lift(entity.stable_id()),
     )
 }
 
@@ -247,6 +248,7 @@ pub(crate) fn facing_update_at_slot(
         rules,
         interner,
         binary_frame,
+        entity_store.lift_at(slot),
     )
 }
 
@@ -271,6 +273,7 @@ fn facing_update_with_hot(
     rules: &RuleSet,
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
+    lift: crate::sim::locomotor_lift_state::LocomotorLift,
 ) -> UnitFacingUpdate {
     let entities = entity_store;
     let mut out = UnitFacingUpdate {
@@ -403,7 +406,7 @@ fn facing_update_with_hot(
                     locomotor.active_kind() == crate::rules::locomotor_type::LocomotorKind::Jumpjet
                 });
             let lifted_with_destination = !jumpjet_rests_on_hull
-                && entity.lift().swap_active()
+                && lift.swap_active()
                 && entity.navigation.nav_com().is_some();
             // RA2's Facing_Update (game.exe 0x006FB890) has none of these
             // holds: its idle path (0x006FBA1F..0x006FBA7E) has no dwell,
@@ -737,12 +740,15 @@ mod tests {
             let entities = &mut sim.substrate.entities;
             let tank = entities.get_mut(id).unwrap();
             tank.barrel_facing = Some(FacingClass::new(0, 5));
-            tank.lift_mut().set_swap_active_for_test(lifted);
             tank.locomotor =
                 Some(crate::sim::movement::locomotor::LocomotorState::for_test_kind(kind));
             tank.navigation
                 .set_nav_com_for_test(Some(crate::sim::components::NavTargetRef::cell(10, 5)));
             *entities.body_facing_mut_for_test(id).unwrap() = FacingClass::new(HULL, 5);
+            entities
+                .lift_mut(id)
+                .unwrap()
+                .set_swap_active_for_test(lifted);
             let update = facing_update(
                 sim.substrate.entities.get(id).unwrap(),
                 &sim.substrate.entities,

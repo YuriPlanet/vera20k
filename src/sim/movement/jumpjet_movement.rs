@@ -63,6 +63,7 @@ impl JumpjetStance {
         cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
         hull: u16,
         frame: u32,
+        lift: crate::sim::locomotor_lift_state::LocomotorLift,
     ) -> Option<Self> {
         let jumpjet = entity.locomotor.as_ref()?.jumpjet_runtime()?;
         let landed = jumpjet.phase() == jumpjet_flight::STATE_GROUND;
@@ -71,7 +72,7 @@ impl JumpjetStance {
             cells.ground_fields(cells.lookup_world(x, y)).1
         });
         Some(Self {
-            facing: if landed || entity.lift().swap_active() {
+            facing: if landed || lift.swap_active() {
                 hull
             } else {
                 jumpjet.flight().facing().current(frame)

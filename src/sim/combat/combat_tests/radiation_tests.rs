@@ -725,8 +725,10 @@ fn a_lethal_direct_dose_ends_no_turn_of_a_falling_or_sinking_unit() {
                 let (dog, neighbour) = (spawn(5), spawn(6));
                 let unit = sim.substrate.entities.get_mut(dog).unwrap();
                 unit.crash.set_crashing_for_test(crashing);
-                unit.lift_mut().set_swap_active_for_test(lifted);
                 unit.sinking_mut().set_active_for_test(sinking);
+                let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+                lift.set_swap_active_for_test(lifted);
+                sim.substrate.entities.set_lift_for_test(dog, lift);
                 // Only the blast could reach the adjacent dog.
                 for field in ["OrderKiller", "ToxicField", "OrderBlast"] {
                     irradiate_bound(&mut sim, &rules, (5, 5), 500, 0, Some(field));

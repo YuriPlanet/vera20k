@@ -344,7 +344,7 @@ pub(crate) fn team_can_add(
     if !constrained && team.slot_counts[slot] >= entries[slot].count {
         return None;
     }
-    if !ra2 && entity.lift().source().is_some() {
+    if !ra2 && entities.lift(entity_id).source().is_some() {
         return None;
     }
     Some(slot)

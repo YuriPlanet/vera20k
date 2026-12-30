@@ -101,6 +101,13 @@ impl<'a> LiveSlot<'a> {
         self.store.berserk_at(self.slot)
     }
 
+    /// The object's Magnetron lift, by value. Never wakes, allocates
+    /// or touches the logs.
+    #[inline]
+    pub fn lift(&self) -> crate::sim::locomotor_lift_state::LocomotorLift {
+        self.store.lift_at(self.slot)
+    }
+
     /// The object's raw low-bridge tube state, by value, once a
     /// producer has created it.
     #[inline]

@@ -396,9 +396,8 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
             .unwrap_or(false)
             .then(|| NavTargetRef::cell(32, 32)),
     );
-    entity
-        .lift_mut()
-        .set_swap_active_for_test(input["swap"].as_bool().unwrap_or(false));
+    let mut lift = crate::sim::locomotor_lift_state::LocomotorLift::default();
+    lift.set_swap_active_for_test(input["swap"].as_bool().unwrap_or(false));
     if input["open_transport"].as_bool().unwrap_or(false) {
         entity.set_passenger_role_for_test(PassengerRole::inside_for_test(4, true));
     }
@@ -425,6 +424,7 @@ pub(super) fn reengagement_fixture_with_art(input: &Value, art: &IniFile) -> (Si
         || unreachable!(),
     );
     entity.locomotor = Some(loco);
+    sim.substrate.entities.set_lift_for_test(1, lift);
     sim.set_logic_order_for_test(vec![1]);
     (sim, rules)
 }

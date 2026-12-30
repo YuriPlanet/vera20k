@@ -141,8 +141,9 @@ impl Simulation {
             && self
                 .substrate
                 .entities
-                .get(stable_id)
-                .is_some_and(|entity| entity.lift().target().is_some())
+                .lift(stable_id)
+                .target()
+                .is_some()
         {
             self.release_locomotor(
                 stable_id,

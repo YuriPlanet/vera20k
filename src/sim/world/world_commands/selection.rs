@@ -400,7 +400,7 @@ pub fn object_is_selectable(
         return false;
     };
     if !entity.category().is_structure()
-        && entity.lift().swap_active()
+        && entities.lift(stable_id).swap_active()
     {
         return false;
     }

@@ -804,6 +804,7 @@ fn fire_coordinate_base<'r>(
                 cells.as_ref(),
                 body_facing16,
                 binary_frame,
+                entities.lift(snap.stable_id),
             )
             .map(|stance| {
                 let half_sizes = rules.object_voxel_half_sizes(&obj.id).unwrap_or_default();

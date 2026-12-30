@@ -516,14 +516,14 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     }
     /// `Foot+0x6AD`: a Magnetron lifted the owner.
     fn piggyback_active(&self) -> bool {
-        self.owner().lift().swap_active()
+        self.sim.substrate.entities.lift(self.stable_id).swap_active()
     }
     /// `Foot+0x2B0`: the Magnetron holding the owner.
     fn locomotor_source(&self) -> bool {
-        self.owner().lift().source().is_some()
+        self.sim.substrate.entities.lift(self.stable_id).source().is_some()
     }
     fn piggyback_arrival(&mut self, runtime: &mut JumpjetRuntime) {
-        let Some(holder) = self.owner().lift().source() else {
+        let Some(holder) = self.sim.substrate.entities.lift(self.stable_id).source() else {
             return;
         };
         let id = self.stable_id;
@@ -900,8 +900,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             return;
         }
         let deploy_to_land = self.owner_kind() == FlightOwnerKind::Unit && self.type_flag_6ad();
+        // The lift latch wakes through the store method; the owner
+        // hand-out below wakes again (touch marks are idempotent).
+        self.sim.substrate.entities.allow_end(id);
         let owner = self.sim.substrate.entities.get_mut(id).unwrap();
-        owner.lift_mut().allow_end();
         owner.seldom.drop_credit.land();
         owner.crash.lower();
         if deploy_to_land {
@@ -1276,7 +1278,7 @@ pub(in crate::sim::world) fn cruise_process(
         // same step. In that case descent has yet to run there.
         && !host.crash_latched
         && let Some((unit, hot)) = host.sim.substrate.entities.get_with_hot(stable_id)
-        && unit.lift().swap_active()
+        && host.sim.substrate.entities.lift(stable_id).swap_active()
         && hot.status().is_live_on_map(hot.is_alive())
         && hot.status().cell_marked()
         && !unit.passenger_role().is_inside_transport()
