@@ -7,6 +7,7 @@ use anyhow::Context;
 use crate::app::frontend::startup_options::{RetailStartupOptions, ScreenSize};
 use crate::app::persistence::options_profile::{RetailOptionsLoad, RetailOptionsProfile};
 use crate::render::cursor_atlas::{build_ra2_shell_cursor, build_software_cursor};
+use crate::sim::headless_scenario::recording::RecordedMatch;
 
 use super::{
     ActiveEventLoop, App, AppState, Arc, AssetManager, BitFont, GameConfig, GameScreen, GpuContext,
@@ -51,6 +52,33 @@ pub(super) enum InitializationStep {
     /// The ready state, window events, and shell initialization deferred until
     /// the startup splash has presented and anchored its hold.
     Ready(Box<AppState>, Vec<winit::event::WindowEvent>, Option<DeferredStartup>),
+}
+
+/// What a launch that plays a CnCNet client's recording starts with, whatever
+/// the player chose for their own game: the client's game, as in
+/// [`RecordedMatch::assets`].
+struct ClientLaunch {
+    ra2_mode: bool,
+    mod_switch: crate::app::mods::ModSwitch,
+    resources: crate::assets::mod_definition::ResourceConfig,
+    ares: crate::util::ares_launch::AresSetting,
+    kratos: crate::util::kratos_launch::KratosSetting,
+    npatch: crate::util::npatch_launch::NpatchSetting,
+    phobos: crate::util::phobos_launch::PhobosSetting,
+}
+
+impl ClientLaunch {
+    fn of(recorded: &RecordedMatch) -> Self {
+        Self {
+            ra2_mode: recorded.recording().settings.ra2_mode,
+            mod_switch: crate::app::mods::ModSwitch::NoMod,
+            resources: Default::default(),
+            ares: crate::util::ares_launch::AresSetting::On,
+            kratos: Default::default(),
+            npatch: Default::default(),
+            phobos: crate::util::phobos_launch::PhobosSetting::On,
+        }
+    }
 }
 
 pub(super) struct InitializationJob {
@@ -298,7 +326,11 @@ impl App {
         startup_options: RetailStartupOptions,
         external_launch: bool,
         replay_retail_directory: Option<&Path>,
-        // A `-SPAWN` test run's opt-in invisible window (tools/spawn/README.md).
+        // The CnCNet client's recording this launch plays. The client's own
+        // files, edition and engine extensions then take the place of the
+        // player's.
+        recorded: Option<Arc<RecordedMatch>>,
+        // A `-SPAWN` or `--replay` test run's opt-in invisible window (tools/spawn/README.md).
         hidden_spawn_window: bool,
         mod_switch: Option<&crate::app::mods::ModSwitch>,
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
@@ -459,6 +491,13 @@ impl App {
                 );
             }
         }
+        let client = recorded.as_deref().map(ClientLaunch::of);
+        if let Some(client) = &client {
+            if let Some(config) = game_config.as_mut() {
+                config.force_ra2_mode(client.ra2_mode);
+            }
+            crate::util::ra2_launch::set_client_match(client.ra2_mode);
+        }
         if crate::util::ra2_launch::enabled() {
             log::info!("RA2 mode for this start");
         }
@@ -517,6 +556,7 @@ impl App {
         crate::i18n::set_show_string_keys(options_profile.show_string_keys());
         // After the language is known: a mod that cannot be used is refused
         // in it. A sealed capture uses only its explicit mod choice.
+        let mod_switch = (client.as_ref()).map_or(mod_switch, |client| Some(&client.mod_switch));
         let mut mods = game_config
             .as_ref()
             .map(|config| {
@@ -534,6 +574,23 @@ impl App {
             kratos_setting,
             phobos_setting,
         );
+        let (resources, ares_setting, kratos_setting, npatch_setting, phobos_setting) = match client
+        {
+            Some(client) => (
+                client.resources,
+                client.ares,
+                client.kratos,
+                client.npatch,
+                client.phobos,
+            ),
+            None => (
+                resources,
+                ares_setting,
+                kratos_setting,
+                npatch_setting,
+                phobos_setting,
+            ),
+        };
         if let Some(config) = &mut game_config {
             mods.apply_hud_defaults(&mut config.graphics);
         }
@@ -898,6 +955,7 @@ impl App {
                 profile_screen,
                 external_launch,
                 quickplay_allowed,
+                recorded,
                 resources,
                 ares_setting,
                 kratos_setting,
@@ -937,6 +995,7 @@ impl App {
         launch_window_size: ScreenSize,
         external_launch: bool,
         quickplay_allowed: bool,
+        recorded: Option<Arc<RecordedMatch>>,
         resources: crate::assets::mod_definition::ResourceConfig,
         ares_setting: crate::util::ares_launch::AresSetting,
         kratos_setting: crate::util::kratos_launch::KratosSetting,
@@ -1057,14 +1116,18 @@ impl App {
         #[cfg(not(target_os = "horizon"))]
         let mut startup_asset_manager = game_config.as_ref().and_then(|config| {
             startup_asset_or_error(
-                AssetManager::with_mod_and_ares(
-                    &config.paths.ra2_dir,
-                    mods.dir(),
-                    startup_options.media_archive_mode,
-                    ares_setting,
-                    &resources.archives,
-                )
-                .and_then(|assets| assets.with_resource_config(&resources))
+                match &recorded {
+                    Some(recorded) => recorded.assets(),
+                    None => AssetManager::with_mod_and_ares(
+                        &config.paths.ra2_dir,
+                        mods.dir(),
+                        startup_options.media_archive_mode,
+                        ares_setting,
+                        &resources.archives,
+                    )
+                    .and_then(|assets| assets.with_resource_config(&resources))
+                    .map_err(anyhow::Error::from),
+                }
                 .with_context(|| crate::i18n::tr("VERA:CannotLoadArchives")),
                 &mut main_menu_shell_error,
             )
@@ -1143,7 +1206,8 @@ impl App {
         // splash and no first-run intro, which stays due for a later start.
         // The load then runs behind the black frame presented below.
         bit_font.set_noto(options_profile.font().uses_noto());
-        let play_startup = process_movies && !options_profile.skip_intro();
+        let play_startup =
+            process_movies && !options_profile.skip_intro() && !startup_options.replays_first;
         let mut startup_splash = if play_startup {
             startup_asset_manager.as_ref().and_then(|assets| {
                 startup_splash::StartupSplashPresentation::build(
@@ -1238,6 +1302,7 @@ impl App {
                 startup_audio.load_audio_indices,
             )
             .with_resources(resources)
+            .with_recorded_match(recorded)
             .with_mod_name(mods.active().map(|active| active.folder.clone()))
             .with_personal_rules(personal_rules)
             .with_ares_setting(ares_setting)
@@ -2087,6 +2152,123 @@ fn quickplay_launch_session_with_ai(
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    /// The player's own mod, edition and engine extensions stay out of a
+    /// recorded match.
+    #[test]
+    fn a_recording_starts_the_clients_own_game() {
+        use crate::assets::mod_definition::ResourceConfig;
+        use crate::sim::headless_scenario::recording::test_support;
+
+        for ra2_mode in [false, true] {
+            let mut recording = test_support::recording();
+            recording.settings.ra2_mode = ra2_mode;
+            let client = ClientLaunch::of(&RecordedMatch::for_test(recording));
+            assert_eq!(client.ra2_mode, ra2_mode);
+            assert!(matches!(
+                client.mod_switch,
+                crate::app::mods::ModSwitch::NoMod
+            ));
+            assert_eq!(client.ares, crate::util::ares_launch::AresSetting::On);
+            assert_eq!(client.phobos, crate::util::phobos_launch::PhobosSetting::On);
+            assert_eq!(client.kratos, Default::default());
+            assert_eq!(client.npatch, Default::default());
+            let resources = format!("{:?}", client.resources);
+            assert_eq!(resources, format!("{:?}", ResourceConfig::default()));
+        }
+    }
+
+    /// The start itself takes those choices over the launch's own. Then the
+    /// Replays page opens with a box for a recording that did not start.
+    #[test]
+    #[ignore = "needs a GPU, and sets process-wide choices: run it alone"]
+    fn a_start_without_a_window_takes_the_clients_choices_and_shows_the_reason() {
+        use crate::app::restart::OpenReplays;
+        use crate::sim::headless_scenario::recording::test_support;
+        use crate::util::{ares_launch::AresSetting, phobos_launch::PhobosSetting, ra2_launch};
+
+        let root = tempfile::tempdir().unwrap();
+        let (settings, game) = (root.path().join("settings"), root.path().join("game"));
+        let own_mod = settings.join("Mods/Winter");
+        for folder in [&own_mod, &game] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(own_mod.join("rulesmd.ini"), "[General]\n").unwrap();
+        crate::util::config::set_settings_dir(settings).unwrap();
+        let own_mod = crate::app::mods::ModSwitch::Use("Winter".into());
+        let start = |recorded: Option<RecordedMatch>| {
+            let size = (1024, 768);
+            let step = App::initialize(
+                WindowHost::Headless { size },
+                Some(size),
+                false,
+                RetailStartupOptions::default(),
+                false,
+                Some(&game),
+                recorded.map(Arc::new),
+                false,
+                Some(&own_mod),
+                Some(AresSetting::Off),
+                Some(PhobosSetting::Off),
+                Some(false),
+                None,
+            )
+            .and_then(InitializationStep::finish_synchronously)
+            .unwrap();
+            let InitializationStep::Ready(state, ..) = step else {
+                panic!("the start is not over")
+            };
+            state
+        };
+        let chosen = |state: &AppState| {
+            (
+                state.frontend.mods.active().is_some(),
+                state.process_assets.agreed_ares_setting(),
+                state.process_assets.active_phobos_setting(),
+                ra2_launch::enabled(),
+            )
+        };
+        // Off decides nothing in a game folder without Ares.
+        let own = (true, AresSetting::Auto, PhobosSetting::Off, false);
+        assert_eq!(chosen(&start(None)), own);
+        let mut recording = test_support::recording();
+        recording.settings.ra2_mode = true;
+        let mut state = start(Some(RecordedMatch::for_test(recording)));
+        let clients = (false, AresSetting::On, PhobosSetting::On, true);
+        assert_eq!(chosen(&state), clients);
+        assert!(!ra2_launch::original_program());
+
+        let recording = root.path().join("a.yrrp");
+        std::fs::write(&recording, b"text").unwrap();
+        for problem in [None, Some("it did not start".to_owned())] {
+            let failed = problem.is_some();
+            let page = OpenReplays {
+                recording: recording.clone(),
+                problem,
+            };
+            crate::app::shell_driver::open_replays_first(
+                &state.platform,
+                &state.renderer,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &state.process_assets,
+                &state.strings,
+                &state.settings,
+                &state.config,
+                page,
+            );
+            let route = state.frontend.chrome.shell_route();
+            assert_eq!(route, crate::app::shell_route::ShellRoute::Replays);
+            let shown = state.frontend.main_menu.shell_message_box();
+            assert_eq!(shown.is_some(), failed);
+            // The file as it is now says more than the reason handed over.
+            let damaged = crate::sim::replay::yrrp::RecordingError::NotARecording;
+            let why = crate::app::recent_replays::recording_problem(&damaged.into()).unwrap();
+            assert!(shown.is_none_or(|shown| shown.shell_box.body.contains(&why)));
+        }
+    }
 
     #[test]
     fn startup_errors_are_described_in_the_language_in_use_not_the_hosts() {

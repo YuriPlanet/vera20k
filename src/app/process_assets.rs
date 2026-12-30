@@ -17,7 +17,10 @@
 //! A double return keeps the resident manager and logs instead of silently
 //! replacing process-sticky state.
 
+use std::sync::Arc;
+
 use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+use crate::sim::headless_scenario::recording::RecordedMatch;
 
 /// Return the outgoing scene's live Rules writes before any native Type reset,
 /// whether the next consumer is Full_Init or an RMG preview.
@@ -78,6 +81,8 @@ pub struct ProcessAssets {
             std::sync::Arc<crate::rules::room_inis::RoomIniPack>,
         )>,
     >,
+    /// The CnCNet client's recording this launch plays, if it does.
+    recorded: Option<Arc<RecordedMatch>>,
     /// Selected at launch, retained even if initial archive loading fails.
     media_archive_mode: MediaArchiveMode,
     /// The launch's Ares setting (`util::ares_launch::AresSetting`), kept as
@@ -280,6 +285,7 @@ impl ProcessAssets {
             manager: None,
             leased: false,
             load_audio_index,
+            recorded: None,
             audio_catalog: None,
             native_rules: None,
             active_room_inis: None,
@@ -331,6 +337,13 @@ impl ProcessAssets {
         rules: crate::rules::personal_rules::PersonalRules,
     ) -> Self {
         self.personal_rules = rules;
+        self
+    }
+
+    /// This launch plays a CnCNet client's recording, whose game is the
+    /// client's ([`RecordedMatch::assets`]).
+    pub fn with_recorded_match(mut self, recorded: Option<Arc<RecordedMatch>>) -> Self {
+        self.recorded = recorded;
         self
     }
 
@@ -723,6 +736,9 @@ impl ProcessAssets {
         &self,
         root: &std::path::Path,
     ) -> anyhow::Result<AssetManager> {
+        if let Some(recorded) = &self.recorded {
+            return recorded.assets();
+        }
         let mut assets = AssetManager::with_mod_and_ares(
             root,
             self.resources.mod_folder.as_deref(),

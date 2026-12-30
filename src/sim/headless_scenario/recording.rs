@@ -5,13 +5,16 @@
 //! is refused by name before the match starts, never guessed.
 
 mod objects;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
 
 use super::{HeadlessLaunch, HeadlessScenario, SIM_TICK_MS, ScenarioPlugins, load_map_with_inputs};
-use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+use crate::assets::asset_manager::{AssetManager, ClientArchives, MediaArchiveMode};
 use crate::map::ext_module_pack;
 use crate::map::map_file::MapFile;
 use crate::map::source::{LoadedMap, LoadedMapSource};
@@ -21,10 +24,14 @@ use crate::sim::command::{
     CommandEnvelope, CommandRecord, OPTIONS_OPCODE, PRODUCE_OPCODE, RECORDED_CHAT_DRAWS_OPCODE,
 };
 use crate::sim::native_identity::FRESH_SCENARIO_NATIVE_ID_SEED;
-use crate::sim::replay::yrrp::{RecordedEvent, RecordedFrame, RecordedPlayer, Recording, archives};
+use crate::sim::replay::yrrp::{
+    RecordedEvent, RecordedFrame, RecordedPlayer, Recording, RecordingError, archives,
+};
 use crate::sim::rng::SimRng;
+use crate::sim::runtime::SimRuntime;
 use crate::sim::scenario_bootstrap::MatchLaunchDescriptor;
 use crate::sim::scenario_session::{ScenarioGameMode, TiberiumFlags};
+use crate::sim::world::{FrameEffects, SimFrameOutput, Simulation, TickLane};
 use crate::skirmish_launch::{
     LaunchCountry, LaunchStartPosition, SkirmishHumanSlot, SkirmishLaunchMode,
     SkirmishLaunchSession, battle_session,
@@ -34,8 +41,13 @@ use crate::util::phobos_launch::PhobosSetting;
 use objects::{Named, RecordedObjects};
 
 /// The client's name for the map it embeds.
-const MAP_FILE: &str = "spawnmap.ini";
+pub const MAP_FILE: &str = "spawnmap.ini";
 const BATTLE: i32 = 1;
+/// The game mode whose rules a recorded match runs by.
+pub const GAME_MODE: ScenarioGameMode = ScenarioGameMode::Lan;
+/// The client starts the match without the lobby, which is what would have
+/// made the ore grow faster (`0x00687C1E`).
+pub const TIBERIUM: TiberiumFlags = TiberiumFlags::COLD;
 /// How far ahead of the match the client sends its orders. The recorded frames
 /// already hold every order's delay; only the wait before the score reads it.
 const MAX_AHEAD: i32 = 10;
@@ -110,70 +122,160 @@ impl RecordingRun {
     }
 }
 
-/// Plays `recording` with the player's own game in `retail_dir` and the
-/// client's archives from there or from `client_dir`.
-pub fn play_recording(
-    plugins: &dyn ScenarioPlugins,
+/// A recording that can be played here: it was read and checked whole, and its
+/// client's archives were found.
+pub struct RecordedMatch {
+    recording: Arc<Recording>,
+    /// Where the client's archives may be, in order. The first is the
+    /// player's own game.
+    folders: Vec<PathBuf>,
+}
+
+impl RecordedMatch {
+    /// Reads and checks the recording at `path`. The client's archives come
+    /// from the game's folder or `client_dir`. Without one, they may also lie
+    /// beside the recording or one folder up, where a client that is installed
+    /// elsewhere has them.
+    ///
+    /// The error is a [`RecordingError`] for a file this version cannot read
+    /// or play and an [`archives::ArchiveError`] for a client's archive.
+    pub fn open(path: &Path, retail_dir: &Path, client_dir: Option<&Path>) -> Result<Self> {
+        let recording = Recording::read(path)?;
+        Self::check(recording, client_folders(path, retail_dir, client_dir)?)
+    }
+
+    /// `folders` starts with the game's own.
+    fn check(recording: Recording, folders: Vec<PathBuf>) -> Result<Self> {
+        let found = Self {
+            recording: Arc::new(recording),
+            folders,
+        };
+        let not_playable = |error| RecordingError::NotPlayable(format!("{error:#}"));
+        found.launch().map_err(not_playable)?;
+        found.map().map_err(not_playable)?;
+        found.archives()?;
+        Ok(found)
+    }
+
+    pub fn recording(&self) -> &Arc<Recording> {
+        &self.recording
+    }
+
+    /// The recorded settings, as the match is launched with them.
+    pub fn launch(&self) -> Result<MatchLaunchDescriptor> {
+        launch(&self.recording)
+    }
+
+    /// The recorded map.
+    pub fn map(&self) -> Result<LoadedMap> {
+        map(&self.recording)
+    }
+
+    /// The player's own game as the recording's client started it. The process
+    /// must be in the recording's edition
+    /// ([`set_client_match`](crate::util::ra2_launch::set_client_match)).
+    pub fn assets(&self) -> Result<AssetManager> {
+        ensure!(
+            crate::util::ra2_launch::enabled() == self.recording.settings.ra2_mode
+                && !crate::util::ra2_launch::original_program(),
+            "the game was started in the other Red Alert 2 mode"
+        );
+        let retail_dir = self.folders.first().context("no game folder")?;
+        let mut assets = AssetManager::with_client_archives(
+            retail_dir,
+            MediaArchiveMode::STOCK_DIGITAL,
+            self.archives()?,
+        )?
+        .with_selected_ini_roots(if self.recording.settings.ra2_mode {
+            IniRoots::client_ra2()
+        } else {
+            IniRoots::default()
+        });
+        // The clients always run Phobos.
+        assets.set_phobos_setting(PhobosSetting::On);
+        Ok(assets)
+    }
+
+    fn archives(&self) -> Result<ClientArchives> {
+        let folders: Vec<&Path> = self.folders.iter().map(PathBuf::as_path).collect();
+        archives::open(&self.recording, &folders)
+    }
+}
+
+fn client_folders(
+    path: &Path,
     retail_dir: &Path,
     client_dir: Option<&Path>,
-    recording: &Recording,
+) -> Result<Vec<PathBuf>> {
+    let mut folders = vec![retail_dir.to_owned()];
+    match client_dir {
+        Some(folder) => folders.push(folder.to_owned()),
+        None => {
+            // Of a link, beside it and beside the file it names.
+            let beside = match path.parent() {
+                Some(folder) if folder != Path::new("") => folder,
+                _ => Path::new("."),
+            };
+            let (beside, whole) = (beside.canonicalize()?, path.canonicalize()?);
+            let near = |file: &Path| file.ancestors().take(2).map(Path::to_owned).collect();
+            let mut found: Vec<PathBuf> = near(&beside);
+            let of_file: Vec<PathBuf> = whole.parent().map(near).unwrap_or_default();
+            found.extend(of_file);
+            for folder in found {
+                if !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+        }
+    }
+    Ok(folders)
+}
+
+impl std::fmt::Debug for RecordedMatch {
+    /// Not the recording: it names its players.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordedMatch")
+            .field("client", &self.recording.client)
+            .field("frames", &self.recording.frames.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Plays `recorded` to its end.
+pub fn play_recording(
+    plugins: &dyn ScenarioPlugins,
+    recorded: &RecordedMatch,
 ) -> Result<RecordingRun> {
-    let mut scenario = load_recording(plugins, retail_dir, client_dir, recording)?;
-    let mut playback = RecordingPlayback::new(recording);
-    while playback.advance(&mut scenario)? {}
+    let mut scenario = load_recording(plugins, recorded)?;
+    let mut playback =
+        RecordingPlayback::start(recorded.recording.clone(), &mut scenario.runtime.simulation);
+    while playback
+        .advance(&mut scenario.runtime, &mut FrameEffects::default())?
+        .is_some()
+    {}
     Ok(playback.run)
 }
 
 /// The match as it stands before the recording's first frame.
 fn load_recording(
     plugins: &dyn ScenarioPlugins,
-    retail_dir: &Path,
-    client_dir: Option<&Path>,
-    recording: &Recording,
+    recorded: &RecordedMatch,
 ) -> Result<HeadlessScenario> {
-    let launch = launch(recording)?;
-    let map = map(recording)?;
-    ensure!(
-        crate::util::ra2_launch::enabled() == recording.settings.ra2_mode
-            && !crate::util::ra2_launch::original_program(),
-        "the game was started in the other Red Alert 2 mode"
-    );
-    let folders: Vec<&Path> = [Some(retail_dir), client_dir]
-        .into_iter()
-        .flatten()
-        .collect();
-    let client = archives::open(recording, &folders)?;
-    let mut assets =
-        AssetManager::with_client_archives(retail_dir, MediaArchiveMode::STOCK_DIGITAL, client)?
-            .with_selected_ini_roots(if recording.settings.ra2_mode {
-                IniRoots::client_ra2()
-            } else {
-                IniRoots::default()
-            });
-    // The clients always run Phobos.
-    assets.set_phobos_setting(PhobosSetting::On);
-    let mut scenario = load_map_with_inputs(
+    load_map_with_inputs(
         plugins,
-        map,
+        recorded.map()?,
         MAP_FILE,
-        recording.seed as u32,
-        HeadlessLaunch::Slots(&launch),
-        &mut assets,
-        ScenarioGameMode::Lan,
+        recorded.recording.seed as u32,
+        HeadlessLaunch::Slots(&recorded.launch()?),
+        &mut recorded.assets()?,
+        GAME_MODE,
         None,
         None,
         None,
-        // The client starts the match without the lobby, which is what would
-        // have made the ore grow faster (`0x00687C1E`).
-        Some(TiberiumFlags::COLD),
+        Some(TIBERIUM),
         crate::sim::smudge_grid::MapSmudgePlacement::Authored,
     )
-    .map_err(|error| anyhow!("start the recorded match: {error}"))?;
-    scenario
-        .runtime
-        .simulation
-        .install_network_timing(MAX_AHEAD);
-    Ok(scenario)
+    .map_err(|error| anyhow!("start the recorded match: {error}"))
 }
 
 /// The map as the recording holds it. An `[#include]` or `$Include=` in it is
@@ -307,7 +409,8 @@ fn human(
         .country
         .context("a player's country was left to chance")?;
     human.raw_slot_index = Some(u8::try_from(seat)?);
-    human.name = player.name.clone();
+    // Whoever they were stays out of the match on screen and out of the log.
+    human.name = format!("Player {}", seat + 1);
     human.slot.country = LaunchCountry::from_country_index(country.into());
     human.slot.color_index = player.color;
     // The original chooses a start left open, and draws random numbers for it.
@@ -337,9 +440,12 @@ fn options(launch: &mut SkirmishLaunchSession, recording: &Recording) {
     options.ally_change_allowed = settings.allies_allowed;
 }
 
-/// Hands the match each recorded frame's orders.
-struct RecordingPlayback<'a> {
-    frames: std::slice::Iter<'a, RecordedFrame>,
+/// Hands the match each recorded frame's orders. The command line and the
+/// window play a recording through this one type; a copy of it goes with a
+/// saved position of the match.
+#[derive(Clone)]
+pub struct RecordingPlayback {
+    recording: Arc<Recording>,
     objects: RecordedObjects,
     opening: Opening,
     run: RecordingRun,
@@ -349,7 +455,7 @@ struct RecordingPlayback<'a> {
 /// [`OPENING_FRAMES`], all before the first production and each player's first.
 /// If one misses, most likely the start was wrong. A start whose IDs are off
 /// by a few would otherwise give them to some other object.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Opening {
     produced: bool,
     seen: Vec<i8>,
@@ -365,10 +471,15 @@ impl Opening {
     }
 }
 
-impl<'a> RecordingPlayback<'a> {
-    fn new(recording: &'a Recording) -> Self {
+impl RecordingPlayback {
+    /// `sim` is the recorded match before its first frame.
+    pub fn start(recording: Arc<Recording>, sim: &mut Simulation) -> Self {
+        sim.install_network_timing(MAX_AHEAD);
+        Self::new(recording)
+    }
+
+    fn new(recording: Arc<Recording>) -> Self {
         Self {
-            frames: recording.frames.iter(),
             objects: RecordedObjects::default(),
             opening: Opening::default(),
             run: RecordingRun {
@@ -376,16 +487,36 @@ impl<'a> RecordingPlayback<'a> {
                 complete: recording.complete,
                 ..RecordingRun::default()
             },
+            recording,
         }
     }
 
-    /// Plays one frame. False once the recording has no more.
-    fn advance(&mut self, scenario: &mut HeadlessScenario) -> Result<bool> {
-        let Some(record) = self.frames.next() else {
-            return Ok(false);
+    /// What was played so far.
+    pub fn run(&self) -> &RecordingRun {
+        &self.run
+    }
+
+    /// About how many bytes a copy holds of its own. The recording is shared.
+    pub fn storage(&self) -> usize {
+        self.objects.storage()
+    }
+
+    /// How many frames the recording has.
+    pub fn frames(&self) -> usize {
+        self.recording.frames.len()
+    }
+
+    /// Plays one frame. `None` once the recording has no more.
+    pub fn advance(
+        &mut self,
+        runtime: &mut SimRuntime,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<Option<SimFrameOutput>> {
+        let Some(record) = self.recording.frames.get(self.run.frames as usize) else {
+            return Ok(None);
         };
         let frame = record.frame;
-        let sim = &mut scenario.runtime.simulation;
+        let sim = &mut runtime.simulation;
         self.objects.observe(sim);
         // A lost player's house is flagged before the houses' turn.
         for dropped in &record.dropped {
@@ -399,16 +530,22 @@ impl<'a> RecordingPlayback<'a> {
         }
         let due = orders(record, &self.objects, &mut self.opening, &mut self.run)?;
         let due = sim.take_due_replay_commands(due);
-        let played = scenario
-            .runtime
-            .advance_frame_for_tooling(&due, SIM_TICK_MS)
+        let output = runtime
+            .advance_frame(&due, SIM_TICK_MS, TickLane::Ordinary, effects)
             .with_context(|| format!("play frame {frame}"))?;
+        ensure!(
+            !output.network_waiting && !output.outcome_waiting && output.network_failure.is_none(),
+            "frame {frame} stopped in the middle"
+        );
         if let Some(recorded) = record.checksum {
-            let played = played.with_context(|| format!("frame {frame} has no checksum"))?;
-            self.run.compare(frame, recorded, played);
+            let played = output
+                .multiplayer_checksum
+                .and_then(|sync| sync.checksum.ok())
+                .with_context(|| format!("frame {frame} has no checksum"))?;
+            self.run.compare(frame, recorded, played.value);
         }
         self.run.frames += 1;
-        Ok(true)
+        Ok(Some(output))
     }
 }
 

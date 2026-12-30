@@ -1095,10 +1095,10 @@ impl App {
         }
     }
 
-    /// Spawn-only test switch (tools/spawn/README.md): with
-    /// `VERA20K_SPAWN_HIDDEN_WINDOW=1`, a `-SPAWN` launch creates its window
-    /// invisible and keeps servicing it, so automated runs show nothing.
-    /// Read only for `-SPAWN` launches; ordinary play never consults it.
+    /// Test switch (tools/spawn/README.md): with
+    /// `VERA20K_SPAWN_HIDDEN_WINDOW=1`, a `-SPAWN` or `--replay` launch
+    /// creates its window invisible and keeps servicing it, so automated runs
+    /// show nothing. Read only for those; ordinary play never consults it.
     pub fn spawn_hidden_window_requested() -> bool {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
@@ -1114,14 +1114,10 @@ impl App {
         }
     }
 
-    /// This `-SPAWN` launch's window is the opt-in invisible test window.
-    pub(super) fn invisible_spawn_window(
-        platform: &crate::app::PlatformState,
-        external_launch: &ExternalLaunch,
-    ) -> bool {
-        external_launch.is_external()
-            && Self::spawn_hidden_window_requested()
-            && platform.window.is_visible() == Some(false)
+    /// This launch's window is the opt-in invisible test window. Only a
+    /// `-SPAWN` or `--replay` launch opens one.
+    pub(super) fn invisible_spawn_window(platform: &crate::app::PlatformState) -> bool {
+        Self::spawn_hidden_window_requested() && platform.window.is_visible() == Some(false)
     }
 
     /// Record the end-of-match owner's decision for an external launch or an

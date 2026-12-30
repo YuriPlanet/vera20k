@@ -286,6 +286,38 @@ pub mod skirmish_cheats;
 pub mod replay {
     mod player;
     pub use player::*;
+
+    /// Only sim-snapshot reads a CnCNet client's recording, so here the
+    /// player never holds one.
+    mod recording {
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::{FrameEffects, SimFrameOutput};
+
+        #[derive(Clone)]
+        pub enum RecordingPlayback {}
+
+        #[derive(serde::Serialize)]
+        pub enum RecordingRun {}
+
+        impl RecordingPlayback {
+            pub fn run(&self) -> &RecordingRun {
+                match *self {}
+            }
+            pub fn frames(&self) -> usize {
+                match *self {}
+            }
+            pub fn storage(&self) -> usize {
+                match *self {}
+            }
+            pub fn advance(
+                &mut self,
+                _: &mut SimRuntime,
+                _: &mut FrameEffects<'_>,
+            ) -> anyhow::Result<Option<SimFrameOutput>> {
+                match *self {}
+            }
+        }
+    }
 }
 
 // --- Snapshot restoration seams (outer GameSnapshot envelope lives in vera20k-sim-snapshot) ---

@@ -271,6 +271,19 @@ impl DisplayLayers {
         true
     }
 
+    /// Takes over the submission order of `from`, the layers these were saved
+    /// from: a save leaves it out. `false` when the members are not the same.
+    pub fn resume_submissions(&mut self, from: &Self) -> bool {
+        if self.shared_ids() != from.shared_ids() {
+            return false;
+        }
+        for (members, saved) in self.layers.iter_mut().zip(&from.layers) {
+            members.order.clone_from(&saved.order);
+        }
+        self.submissions = from.submissions;
+        true
+    }
+
     fn shared_ids(&self) -> [&[u64]; 5] {
         self.layers.each_ref().map(|members| members.ids.as_slice())
     }
@@ -505,6 +518,26 @@ mod tests {
             restored.ordered_ids().copied().collect::<Vec<_>>(),
             [3, 1, 4, 2]
         );
+        // A viewer's jump goes on with the order a save leaves out.
+        let mut moved = display.clone();
+        assert!(moved.remove(3) && moved.submit(3, Some(DisplayLayer::GROUND)));
+        assert!(moved.submit(1, Some(DisplayLayer::GROUND)));
+        assert!(moved.submit(3, Some(DisplayLayer::AIR)) && moved.remove(4));
+        assert!(
+            moved.submit(4, Some(DisplayLayer::AIR)) && moved.submit(3, Some(DisplayLayer::AIR))
+        );
+        let bytes = crate::util::save_codec::serialize(&moved).unwrap();
+        let mut jumped: DisplayLayers = crate::util::save_codec::deserialize(&bytes).unwrap();
+        let orders = |display: &DisplayLayers| {
+            let next = display.unshared_order();
+            ([1, 2, 3, 4].map(|id| display.submission_order(id)), next)
+        };
+        assert_ne!(orders(&jumped), orders(&moved));
+        assert!(jumped.resume_submissions(&moved));
+        assert_eq!(orders(&jumped), orders(&moved));
+        assert!(!jumped.resume_submissions(&display));
+        assert_eq!(orders(&jumped), orders(&moved));
+
         assert!(restored.remove(3));
         assert!(restored.submit(2, Some(DisplayLayer::GROUND)));
         assert_eq!(restored.members(DisplayLayer::GROUND), [1, 2]);

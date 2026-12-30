@@ -634,9 +634,9 @@ pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
 pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
-pub use display_registry::entity_display_layer;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use display_registry::resubmit_entity_display_for_test;
+pub use display_registry::{KeptOriginalOrder, entity_display_layer};
 pub(crate) use expiry_listeners::ExpiryListeners;
 pub(crate) use fly_landing::ares_hunter_seeker_reacquire;
 pub(crate) use fly_landing::ares_hunter_seeker_resume;

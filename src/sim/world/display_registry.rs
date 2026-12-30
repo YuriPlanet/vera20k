@@ -21,6 +21,7 @@ use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::display_layers::DisplayLayers;
 
 mod original_order;
+pub use original_order::KeptOriginalOrder;
 pub(crate) use original_order::OriginalOrder;
 
 /// Foot4DB7E0 / Aircraft41ADC0 dispatch to the active locomotor. Tunnel72A1A0

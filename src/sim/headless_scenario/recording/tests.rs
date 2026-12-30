@@ -1,57 +1,7 @@
+use super::test_support::{player, recording};
 use super::*;
 use crate::rules::cncnet_client::CncnetClient;
 use crate::sim::replay::yrrp::{DroppedHouse, RecordedRng, RecordedSettings};
-
-fn player(index: u8, recorder: bool) -> RecordedPlayer {
-    RecordedPlayer {
-        name: format!("P{index}"),
-        country: Some(index * 2),
-        color: index + 1,
-        start: None,
-        recorder,
-    }
-}
-
-fn recording() -> Recording {
-    let rng = SimRng::new(77).logical_state();
-    Recording {
-        client: CncnetClient::V9_5_4,
-        seed: 77,
-        rng: RecordedRng {
-            indices: [rng.index_a as u32, rng.index_b as u32],
-            words: rng.words.to_vec(),
-        },
-        next_object_id: 1_000_000,
-        game_speed: 1,
-        started_unix: 0,
-        settings: RecordedSettings {
-            players: vec![player(0, false), player(3, true)],
-            game_mode: "Battle".into(),
-            map_name: "Map".into(),
-            client_version: "YR 9.5.4".into(),
-            ra2_mode: false,
-            tournament: 0,
-            credits: 7500,
-            unit_count: 3,
-            tech_level: 9,
-            short_game: true,
-            bases: true,
-            super_weapons: false,
-            crates: true,
-            mcv_redeploy: false,
-            multi_engineer: true,
-            build_off_ally: true,
-            bridges_destroyable: false,
-            allies_allowed: false,
-            harvester_truce: true,
-            fog_of_war: false,
-        },
-        client_files: vec![],
-        map: vec![],
-        frames: vec![RecordedFrame::default()],
-        complete: true,
-    }
-}
 
 /// The mode is part of the match's rules; the lobby's choice is not enough.
 #[test]
@@ -71,6 +21,8 @@ fn the_recorded_settings_start_the_match() {
     recording.settings.players[1].start = Some(5);
     let launch = launch(&recording).unwrap();
     let session = launch.session();
+    let names = session.humans.iter().map(|human| human.name.as_str());
+    assert!(names.eq(["Player 1", "Player 2"]));
     let seats: Vec<_> = session
         .humans
         .iter()
@@ -231,7 +183,7 @@ fn a_recorded_map_with_vera_modules_is_refused_by_name() {
         let mut recording = recording();
         recording.map = format!("{MAP}{more}").into();
         let nowhere = Path::new("no-such-folder");
-        play_recording(&super::super::NoPlugins, nowhere, None, &recording)
+        RecordedMatch::check(recording, vec![nowhere.to_owned()])
             .unwrap_err()
             .to_string()
     };
@@ -245,7 +197,7 @@ fn a_recorded_map_with_vera_modules_is_refused_by_name() {
     assert_eq!(missed, []);
     // Any other map gets as far as the client's files.
     let plain = played("[Basic]\nName=Wasm\n");
-    assert!(plain.contains("cncnet.mix"), "{plain}");
+    assert!(plain.contains("list of client files"), "{plain}");
 }
 
 /// One early frame's orders, as playback hands them to the match.
@@ -406,7 +358,7 @@ fn a_run_says_whether_the_recording_was_whole() {
     for complete in [true, false] {
         let mut recording = recording();
         recording.complete = complete;
-        let run = RecordingPlayback::new(&recording).run;
+        let run = RecordingPlayback::new(Arc::new(recording)).run;
         assert_eq!(run.complete, complete);
         let json = serde_json::to_value(&run).unwrap();
         assert_eq!(json["complete"], complete);
@@ -415,7 +367,11 @@ fn a_run_says_whether_the_recording_was_whole() {
 
 /// A match on open ground, from the rules a recording plays by.
 fn small_match() -> HeadlessScenario {
-    let ini = crate::rules::ini_parser::IniFile::from_str("");
+    small_match_with("")
+}
+
+fn small_match_with(ini: &str) -> HeadlessScenario {
+    let ini = crate::rules::ini_parser::IniFile::from_str(ini);
     let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
     rules.set_recording_for_test(Some(RecordingRules::new(CncnetClient::V9_5_4)));
     let mut simulation = crate::sim::world::Simulation::with_seed(77);
@@ -436,6 +392,13 @@ fn small_match() -> HeadlessScenario {
     }
 }
 
+fn play_frame(playback: &mut RecordingPlayback, scenario: &mut HeadlessScenario) -> bool {
+    playback
+        .advance(&mut scenario.runtime, &mut FrameEffects::default())
+        .unwrap()
+        .is_some()
+}
+
 /// Playback holds each frame's own checksum against the recorded one.
 #[test]
 fn playing_a_frame_compares_its_checksum() {
@@ -454,9 +417,9 @@ fn playing_a_frame_compares_its_checksum() {
             frame.checksum = Some(checksum);
         }
         change(&mut recording.frames);
-        let mut playback = RecordingPlayback::new(&recording);
+        let mut playback = RecordingPlayback::new(Arc::new(recording));
         let mut scenario = small_match();
-        while playback.advance(&mut scenario).unwrap() {}
+        while play_frame(&mut playback, &mut scenario) {}
         let run = playback.run;
         assert_eq!((run.frames, run.orders_fit()), (4, true));
         (
@@ -475,6 +438,319 @@ fn playing_a_frame_compares_its_checksum() {
     assert_eq!(play(|frames| frames[1].checksum = None), (3, None, false));
     let none = play(|frames| frames.iter_mut().for_each(|frame| frame.checksum = None));
     assert_eq!(none, (0, None, false));
+}
+
+/// [`small_match`] on ground, without which no jump restores it.
+fn grounded_match() -> HeadlessScenario {
+    use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+
+    let mut scenario = small_match();
+    let sim = &mut scenario.runtime.simulation;
+    let ground = test_grid(20, 20, test_flat_cell);
+    sim.install_resolved_terrain_for_new_map(ground);
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(20, 20));
+    sim.rebuild_zone_grid(&crate::sim::pathfinding::PathGrid::new(20, 20));
+    scenario
+}
+
+/// The checksums of `count` frames of [`grounded_match`], as a recording has them.
+fn recorded_small_match(count: u32) -> Recording {
+    let mut original = grounded_match();
+    let mut recording = recording();
+    recording.frames = frames_to(count, |_| ());
+    for frame in &mut recording.frames {
+        let checksum = original.runtime.advance_frame_for_tooling(&[], SIM_TICK_MS);
+        frame.checksum = Some(checksum.unwrap().unwrap() as u16);
+    }
+    recording
+}
+
+/// The window's playback cursor takes the same steps as the command line and
+/// counts the same, and a jump takes the count back with the match.
+#[test]
+fn a_viewer_plays_and_jumps_to_the_same_result() {
+    use crate::sim::replay::ReplayPlayback;
+
+    let mut recording = recorded_small_match(4_000);
+    let changed = recording.frames[3_800].checksum.map(|sum| !sum);
+    recording.frames[3_800].checksum = changed;
+    recording.game_speed = 0;
+    let recording = Arc::new(recording);
+
+    let mut scenario = grounded_match();
+    let sim = &mut scenario.runtime.simulation;
+    let mut playback = RecordingPlayback::start(recording.clone(), sim);
+    while play_frame(&mut playback, &mut scenario) {}
+    let expected = playback.run().clone();
+    assert_eq!((expected.frames, expected.checksums), (4_000, 4_000));
+    assert_eq!(expected.first_difference.unwrap().frame, 3_800);
+
+    let mut runtime = grounded_match().runtime;
+    let mut viewer = ReplayPlayback::for_recording(&mut runtime, recording);
+    viewer.enable_seeking(&mut runtime).unwrap();
+    assert_eq!((viewer.position(), viewer.duration_frames()), (0, 4_000));
+    assert_eq!(viewer.tick_hz(), 60);
+    let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
+        while viewer.can_advance() {
+            let output = viewer.advance(runtime, &mut FrameEffects::default());
+            assert!(output.unwrap().is_some());
+        }
+        assert!(viewer.is_finished() && viewer.failure().is_none());
+        let output = viewer.advance(runtime, &mut FrameEffects::default());
+        assert!(output.unwrap().is_none());
+        viewer.recording_run().cloned().unwrap()
+    };
+    assert_eq!(to_end(&mut viewer, &mut runtime), expected);
+    // Before the difference, from the stored minute, and from the start.
+    for target in [3_750, 100] {
+        viewer.request_seek(target).unwrap();
+        runtime = loop {
+            if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
+                break jumped;
+            }
+        };
+        let run = viewer.recording_run().unwrap();
+        assert_eq!((viewer.position(), run.frames), (target, target as u32));
+        assert_eq!(run.first_difference, None);
+        assert_eq!(to_end(&mut viewer, &mut runtime), expected);
+    }
+    assert_eq!(viewer.cache_stats().unwrap().restores, 2);
+}
+
+/// Two players with a tank each.
+fn match_with_tanks() -> HeadlessScenario {
+    use crate::sim::house_state::HouseState;
+
+    let mut scenario = small_match_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\n\
+         Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n",
+    );
+    let runtime = &mut scenario.runtime;
+    let (sim, rules) = (&mut runtime.simulation, &runtime.resources.rules);
+    crate::sim::arena_fixture::flat_ground(sim, rules);
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    // Nobody has a building to lose.
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
+    for (index, name) in ["Americans", "Russians"].into_iter().enumerate() {
+        let id = sim.interner_mut_for_test().intern(name);
+        let house = HouseState::new(id, index as i32, None, true, 0, 10);
+        sim.houses_mut_for_test().register(house);
+        let at = 5 + 8 * index as u16;
+        sim.spawn_object("TANK", name, at, at, 0, rules).unwrap();
+    }
+    sim.resolve_type_handles(rules);
+    scenario
+}
+
+/// Where the tanks are, and the IDs a recording has for them.
+fn tanks(runtime: &SimRuntime) -> Vec<(i32, (u16, u16))> {
+    let entities = runtime.simulation.entities().iter_with_hot();
+    entities
+        .map(|(_, tank, _)| {
+            (
+                tank.native_unique_id(),
+                (tank.position.rx(), tank.position.ry()),
+            )
+        })
+        .collect()
+}
+
+fn drive(house: i32, id: i32, x: i16, y: i16) -> RecordedEvent {
+    use crate::sim::command::{MegaMissionOrder, MegaMissionRecord, MegaMissionTarget};
+
+    let RecordedEvent::Order(mut order) = event(0x04, house, &[0; 40]) else {
+        unreachable!()
+    };
+    MegaMissionRecord {
+        house_id: house as i8,
+        frame: 0,
+        source_id: id,
+        order: MegaMissionOrder::Move {
+            target_x: x,
+            target_y: y,
+        },
+        auxiliary: MegaMissionTarget::Null,
+    }
+    .write_into(&mut order)
+    .unwrap();
+    RecordedEvent::Order(order)
+}
+
+/// A jump takes the units, their orders and what is known of both back with it.
+#[test]
+fn a_jump_keeps_units_and_their_orders() {
+    use crate::sim::replay::ReplayPlayback;
+
+    let start = tanks(&match_with_tanks().runtime);
+    let [(mine, _), (theirs, _)] = start[..] else {
+        panic!("two tanks: {start:?}")
+    };
+    let mut recording = recording();
+    recording.frames = frames_to(4_000, |_| ());
+    for (frame, order) in [
+        (20, drive(0, mine, 12, 5)),
+        (21, drive(1, theirs, 13, 6)),
+        // Not this player's to order, and known only from the objects seen.
+        (1_000, drive(0, theirs, 3, 3)),
+        (3_850, drive(0, mine, 4, 12)),
+        (3_860, drive(1, theirs, 15, 15)),
+    ] {
+        recording.frames[frame].events = vec![order];
+    }
+    let play = |recording: &Recording| {
+        let mut scenario = match_with_tanks();
+        let sim = &mut scenario.runtime.simulation;
+        let mut playback = RecordingPlayback::start(Arc::new(recording.clone()), sim);
+        let mut at_3_750 = Vec::new();
+        let mut sums = Vec::new();
+        while let Some(output) = playback
+            .advance(&mut scenario.runtime, &mut FrameEffects::default())
+            .unwrap()
+        {
+            sums.push(output.multiplayer_checksum.unwrap().checksum.unwrap().value as u16);
+            if sums.len() == 3_750 {
+                at_3_750 = tanks(&scenario.runtime);
+            }
+        }
+        let run = playback.run().clone();
+        (run, sums, at_3_750, tanks(&scenario.runtime))
+    };
+    let (_, sums, ..) = play(&recording);
+    for (frame, sum) in recording.frames.iter_mut().zip(sums) {
+        frame.checksum = Some(sum);
+    }
+    let (expected, _, at_3_750, at_end) = play(&recording);
+    assert!(expected.checksums_agree());
+    assert_eq!((expected.object_orders, expected.foreign_objects), (5, 1));
+    assert!(at_3_750 != start && at_end != at_3_750, "{at_end:?}");
+
+    let mut runtime = match_with_tanks().runtime;
+    let mut viewer = ReplayPlayback::for_recording(&mut runtime, Arc::new(recording));
+    viewer.enable_seeking(&mut runtime).unwrap();
+    let to_end = |viewer: &mut ReplayPlayback, runtime: &mut SimRuntime| {
+        while viewer.can_advance() {
+            viewer
+                .advance(runtime, &mut FrameEffects::default())
+                .unwrap();
+        }
+        assert_eq!(viewer.recording_run(), Some(&expected));
+        assert_eq!(tanks(runtime), at_end);
+    };
+    to_end(&mut viewer, &mut runtime);
+    viewer.request_seek(3_750).unwrap();
+    runtime = loop {
+        if let Some(jumped) = viewer.pump_seek(&runtime, 64).unwrap() {
+            break jumped;
+        }
+    };
+    assert_eq!(viewer.position(), 3_750);
+    assert_eq!(viewer.recording_run().unwrap().object_orders, 3);
+    assert_eq!(tanks(&runtime), at_3_750);
+    to_end(&mut viewer, &mut runtime);
+}
+
+/// What a stored minute keeps of a recording counts towards the limit too.
+#[test]
+fn a_stored_minute_counts_the_objects_seen() {
+    use crate::sim::replay::{REPLAY_VERSION, ReplayHeader, ReplayPlayback};
+
+    let mut runtime = grounded_match().runtime;
+    let mut stored = |objects: i32| {
+        let mut playback = RecordingPlayback::new(Arc::new(recording()));
+        for id in 1..=objects {
+            playback.objects.add(id, id as u64, None);
+        }
+        let bytes = playback.storage();
+        let header = ReplayHeader {
+            pixel_conversion_bounds: Default::default(),
+            version: REPLAY_VERSION,
+            tick_hz: 60,
+            seed: 77,
+            map_name: MAP_FILE.into(),
+            rules_hash: 0,
+        };
+        let mut viewer = ReplayPlayback::with_recording(header, playback, SIM_TICK_MS);
+        viewer.enable_seeking(&mut runtime).unwrap();
+        (bytes, viewer.cache_stats().unwrap().storage)
+    };
+    let (none, without) = stored(0);
+    let (bytes, with) = stored(5_000);
+    assert_eq!(none, 0);
+    assert!(bytes > 5_000 * 16, "{bytes}");
+    assert_eq!(with - without, bytes);
+}
+
+/// The checksum depends on an order that no saved world has.
+#[test]
+fn a_jump_keeps_the_originals_order() {
+    let mut runtime = grounded_match().runtime;
+    let order = |runtime: &SimRuntime| format!("{:?}", runtime.simulation.original_order());
+    let before = order(&runtime);
+    runtime.advance_frame_for_tooling(&[], SIM_TICK_MS).unwrap();
+    let kept = order(&runtime);
+    assert_ne!(kept, before);
+    let point = runtime.simulation.replay_point().unwrap();
+    let jumped = grounded_match().runtime.restore_replay_point(&point);
+    assert_eq!(order(&jumped.unwrap()), kept);
+}
+
+/// A copied cursor still knows the objects seen before it was copied.
+#[test]
+fn a_copy_of_the_playback_keeps_what_it_has_seen() {
+    let mut playback = RecordingPlayback::new(Arc::new(recording()));
+    playback.objects = two_objects();
+    playback.opening.covers(3, 1);
+    let copy = playback.clone();
+    let RecordedEvent::Order(mut order) = deploy(0, MINE) else {
+        unreachable!()
+    };
+    assert_eq!(copy.objects.resolve(&mut order), Named::Own);
+    assert_eq!(copy.opening.seen, [1]);
+}
+
+/// Where the client's archives are looked for when nobody names a folder.
+#[test]
+fn the_client_archives_may_lie_beside_the_recording() {
+    let root = std::env::temp_dir().join(format!("vera-recording-folders-{}", std::process::id()));
+    let [game, client] = ["game", "client"].map(|name| root.join(name));
+    let beside = client.join("Replays");
+    for folder in [&game, &beside] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let file = beside.join("match.yrrp");
+    std::fs::write(&file, b"none").unwrap();
+    let own = |folder: &Path| folder.canonicalize().unwrap();
+    let found = |client_dir| client_folders(&file, &game, client_dir).unwrap();
+    assert_eq!(found(None), [game.clone(), own(&beside), own(&client)]);
+    #[cfg(unix)]
+    {
+        let links = root.join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        let link = links.join("another name.yrrp");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(
+            client_folders(&link, &game, None).unwrap(),
+            [
+                game.clone(),
+                own(&links),
+                own(&root),
+                own(&beside),
+                own(&client)
+            ]
+        );
+    }
+    let named = Path::new("named");
+    assert_eq!(found(Some(named)), [game.clone(), named.to_owned()]);
+    let unreadable = RecordedMatch::open(&file, &game, None).unwrap_err();
+    assert!(
+        unreadable
+            .downcast_ref::<crate::sim::replay::yrrp::RecordingError>()
+            .is_some(),
+        "{unreadable}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -20,6 +20,14 @@ impl App {
         if self.about_to_wait_service_tick(event_loop) {
             return;
         }
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.exit.leaving())
+        {
+            event_loop.exit();
+            return;
+        }
         // A desktop startup error is shown in its own modal window; while it
         // is open the hidden game window must not render or service itself.
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -638,8 +646,7 @@ impl App {
         {
             state.platform.frame_pacer.clear_render_continuation();
         }
-        if state.external_launch.screen().is_none()
-            && Self::invisible_spawn_window(&state.platform, &state.external_launch)
+        if state.external_launch.screen().is_none() && Self::invisible_spawn_window(&state.platform)
         {
             // An invisible window receives no RedrawRequested; drive the
             // same frame directly, as the hidden capture drivers do. It

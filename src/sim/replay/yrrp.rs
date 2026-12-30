@@ -85,6 +85,9 @@ pub enum RecordingError {
     MissingClient,
     #[error("the recording names two different CnCNet clients")]
     ConflictingClient,
+    /// The file is whole, but playback lacks something the match needs.
+    #[error("{0}")]
+    NotPlayable(String),
 }
 
 pub type Result<T> = std::result::Result<T, RecordingError>;
@@ -119,13 +122,62 @@ pub struct Recording {
     pub complete: bool,
 }
 
+/// What a list of recordings shows of one. It names no player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingSummary {
+    /// The map's name in the client's lobby, or empty.
+    pub map_name: String,
+    /// Seconds since 1970 when recording began.
+    pub started_unix: u64,
+}
+
+/// Whether a file is a CnCNet client's recording, by its name.
+pub fn is_recording(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("yrrp"))
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 impl Recording {
     pub fn read(path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take(MAX_FILE as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        Self::decode(&bytes)
+        Self::decode(&read_file(path)?)
+    }
+
+    /// Reads only the header and the settings. The rest of the file may still
+    /// turn out to be damaged or not supported.
+    pub fn inspect(path: &Path) -> Result<RecordingSummary> {
+        let mut file = std::fs::File::open(path)?;
+        let mut start = Vec::new();
+        file.by_ref()
+            .take(HEADER_LEN as u64)
+            .read_to_end(&mut start)?;
+        let size = |at| u64::from(word(&start, at).unwrap_or_default());
+        let end = (size(8) + size(1032)).min((HEADER_LEN + MAX_SETTINGS) as u64);
+        file.take(end.saturating_sub(HEADER_LEN as u64))
+            .read_to_end(&mut start)?;
+        Self::summarize(&start)
+    }
+
+    /// `start` holds at least the file's settings.
+    fn summarize(start: &[u8]) -> Result<RecordingSummary> {
+        let (settings, _) = opening(start)?;
+        Ok(RecordingSummary {
+            map_name: RecordedSettings::read(&settings_ini(settings)?)?.map_name,
+            started_unix: wide(start, 1044)?,
+        })
+    }
+
+    /// How fast the match was played. Its speed setting means a frame rate,
+    /// as in every match of several people, also at the fastest one.
+    pub fn frames_per_second(&self) -> u16 {
+        crate::sim::game_options::frame_rate_for_game_speed(self.game_speed as i32)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -148,6 +200,60 @@ impl Recording {
             complete,
         })
     }
+}
+
+/// A little-endian word of the header.
+fn word(bytes: &[u8], at: usize) -> Result<u32> {
+    read_u32_le(bytes, at).ok_or(RecordingError::Truncated("header"))
+}
+
+fn wide(bytes: &[u8], at: usize) -> Result<u64> {
+    Ok(u64::from(word(bytes, at)?) | u64::from(word(bytes, at + 4)?) << 32)
+}
+
+fn part<'a>(bytes: &'a [u8], name: &'static str, start: usize, len: usize) -> Result<&'a [u8]> {
+    start
+        .checked_add(len)
+        .and_then(|end| bytes.get(start..end))
+        .ok_or(RecordingError::Truncated(name))
+}
+
+/// Checks what kind of file this is. Returns its settings and where they end.
+fn opening(bytes: &[u8]) -> Result<(Packed<'_>, usize)> {
+    if read_u32_le(bytes, 0) != Some(MAGIC) {
+        return Err(RecordingError::NotARecording);
+    }
+    let word = |at| word(bytes, at);
+    let format = word(4)?;
+    if format != FORMAT {
+        return Err(RecordingError::UnsupportedFormat(format));
+    }
+    let header_len = word(8)? as usize;
+    if header_len < HEADER_LEN || word(1040)? > 6 {
+        return Err(RecordingError::Damaged("header"));
+    }
+    let kind = match word(12)? {
+        INTERNET => None,
+        0 => Some("a campaign mission".to_owned()),
+        3 => Some("a LAN game".to_owned()),
+        5 => Some("a skirmish game".to_owned()),
+        other => Some(format!("an unknown kind of game ({other})")),
+    };
+    if let Some(kind) = kind {
+        return Err(RecordingError::UnsupportedMatch(kind));
+    }
+    let packed = part(bytes, "settings", header_len, word(1032)? as usize)?;
+    let settings = Packed {
+        bytes: packed,
+        raw: word(1084)? as usize,
+    };
+    Ok((settings, header_len + packed.len()))
+}
+
+fn settings_ini(settings: Packed<'_>) -> Result<IniFile> {
+    let bytes = settings.unpack("settings", MAX_SETTINGS)?;
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    Ok(IniFile::from_str(&String::from_utf8_lossy(text)))
 }
 
 /// The checked header and the compressed parts it locates.
@@ -180,44 +286,11 @@ impl<'a> Container<'a> {
                 limit: MAX_FILE,
             });
         }
-        if read_u32_le(bytes, 0) != Some(MAGIC) {
-            return Err(RecordingError::NotARecording);
-        }
-        let word = |at| read_u32_le(bytes, at).ok_or(RecordingError::Truncated("header"));
-        let wide =
-            |at| Ok::<_, RecordingError>(u64::from(word(at)?) | u64::from(word(at + 4)?) << 32);
+        let (settings, map_start) = opening(bytes)?;
+        let word = |at| word(bytes, at);
         let signed = |at| read_i32_le(bytes, at).ok_or(RecordingError::Truncated("header"));
         let size = |at| Ok::<_, RecordingError>(word(at)? as usize);
-        let format = word(4)?;
-        if format != FORMAT {
-            return Err(RecordingError::UnsupportedFormat(format));
-        }
-        let header_len = size(8)?;
-        let game_speed = word(1040)?;
-        if header_len < HEADER_LEN || game_speed > 6 {
-            return Err(RecordingError::Damaged("header"));
-        }
-        let kind = match word(12)? {
-            INTERNET => None,
-            0 => Some("a campaign mission".to_owned()),
-            3 => Some("a LAN game".to_owned()),
-            5 => Some("a skirmish game".to_owned()),
-            other => Some(format!("an unknown kind of game ({other})")),
-        };
-        if let Some(kind) = kind {
-            return Err(RecordingError::UnsupportedMatch(kind));
-        }
-        let part = |name, start: usize, len: usize| {
-            start
-                .checked_add(len)
-                .and_then(|end| bytes.get(start..end))
-                .ok_or(RecordingError::Truncated(name))
-        };
-        let settings = Packed {
-            bytes: part("settings", header_len, size(1032)?)?,
-            raw: size(1084)?,
-        };
-        let map_start = header_len + settings.bytes.len();
+        let part = |name, start, len| part(bytes, name, start, len);
         let map = Packed {
             bytes: part("map", map_start, size(1036)?)?,
             raw: size(1088)?,
@@ -226,7 +299,7 @@ impl<'a> Container<'a> {
         // Two optional parts follow the stream. Each is stamped into the
         // header only once it is whole, so an interrupted file has neither.
         let trailing = |name, at: usize, len: usize| {
-            let (start, len) = (wide(at)?, size(len)?);
+            let (start, len) = (wide(bytes, at)?, size(len)?);
             if start == 0 && len == 0 {
                 return Ok(None);
             }
@@ -248,8 +321,8 @@ impl<'a> Container<'a> {
             bytes,
             seed: signed(20)?,
             next_object_id: signed(16)?,
-            game_speed,
-            started_unix: wide(1044)?,
+            game_speed: word(1040)?,
+            started_unix: wide(bytes, 1044)?,
             last_frame: word(1052)?,
             closed: word(1056)? & CLOSED != 0,
             settings,
@@ -278,9 +351,7 @@ impl<'a> Container<'a> {
     }
 
     fn settings(&self) -> Result<IniFile> {
-        let bytes = self.settings.unpack("settings", MAX_SETTINGS)?;
-        let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-        Ok(IniFile::from_str(&String::from_utf8_lossy(text)))
+        settings_ini(self.settings)
     }
 
     fn map(&self) -> Result<Vec<u8>> {
@@ -380,6 +451,30 @@ fn inflate(input: &[u8], part: &'static str, limit: usize) -> Result<(Vec<u8>, E
             return Ok((out, End::Missing));
         }
     }
+}
+
+/// The first bytes of a recording, as far as [`Recording::inspect`] reads one.
+#[cfg(any(test, feature = "test-support"))]
+pub fn start_of_file_for_test(settings: &str, started_unix: u32) -> Vec<u8> {
+    use std::io::Write;
+
+    let mut packed = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
+    packed.write_all(settings.as_bytes()).unwrap();
+    let packed = packed.finish().unwrap();
+    let mut out = vec![0; HEADER_LEN];
+    for (at, value) in [
+        (0, MAGIC),
+        (4, FORMAT),
+        (8, HEADER_LEN as u32),
+        (12, 4),
+        (1032, packed.len() as u32),
+        (1044, started_unix),
+        (1084, settings.len() as u32),
+    ] {
+        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    out.extend(packed);
+    out
 }
 
 #[cfg(all(test, tests_sim_snapshot))]

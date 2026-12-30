@@ -190,6 +190,28 @@ fn a_file_reads_like_its_bytes() {
     ));
 }
 
+/// A list shows a recording by its settings, whatever its frames hold.
+#[test]
+fn a_summary_needs_only_the_settings() {
+    let whole = RecordingSummary {
+        map_name: "Test Map".into(),
+        started_unix: 1_800_000_000,
+    };
+    let mut sample = Sample::default();
+    assert_eq!(Recording::summarize(&sample.build()).unwrap(), whole);
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let start = start_of_file_for_test("[Settings]\nColor=0\nUIMapName=Test Map\n", 1_800_000_000);
+    file.write_all(&start).unwrap();
+    assert_eq!(Recording::inspect(file.path()).unwrap(), whole);
+    sample.stream = vec![0xff; 9];
+    sample.map = vec![];
+    assert!(Recording::decode(&sample.build()).is_err());
+    assert_eq!(Recording::summarize(&sample.build()).unwrap(), whole);
+    sample.settings.clear();
+    assert!(Recording::summarize(&sample.build()).is_err());
+    assert!(Recording::summarize(b"other").is_err());
+}
+
 #[test]
 fn a_closed_recording_cut_anywhere_is_refused() {
     let bytes = Sample::default().build();
@@ -487,6 +509,24 @@ fn only_the_recorded_client_archives_are_used() {
         missing.contains("cncnet.mix") && missing.contains("missing"),
         "{missing}"
     );
+    let kind = |recording: &Recording| {
+        let Err(error) = super::archives::open(recording, &folders) else {
+            panic!("an archive is not there");
+        };
+        error.downcast::<archives::ArchiveError>().unwrap()
+    };
+    let files = |missing: &[&'static str], different: &[&'static str]| archives::ArchiveError {
+        client: recording.client.version(),
+        missing: missing.to_vec(),
+        different: different.to_vec(),
+    };
+    assert_eq!(kind(&recording), files(&["cncnet.mix"], &[]));
+    // All of them are named at once.
+    std::fs::write(game.join("ares.mix"), mix(b"another")).unwrap();
+    assert_eq!(kind(&recording), files(&["cncnet.mix"], &["ares.mix"]));
+    std::fs::remove_file(game.join("ares.mix")).unwrap();
+    assert_eq!(kind(&recording), files(&["cncnet.mix", "ares.mix"], &[]));
+    std::fs::write(game.join("ares.mix"), mix(b"ares")).unwrap();
     // Another release's file is refused, and passed over for the right one.
     std::fs::write(game.join("cncnet.mix"), mix(b"other")).unwrap();
     let other = open(&recording).unwrap_err();
@@ -495,11 +535,25 @@ fn only_the_recorded_client_archives_are_used() {
         "{other}"
     );
     assert!(other.contains(recording.client.version()), "{other}");
+    assert_eq!(kind(&recording), files(&[], &["cncnet.mix"]));
     std::fs::write(client.join("cncnet.mix"), mix(b"cncnet")).unwrap();
     assert_eq!(open(&recording).unwrap(), b"cncnet");
-    // Only the client's Red Alert 2 rules need the third one.
-    recording.settings.ra2_mode = true;
-    let unnamed = open(&recording).unwrap_err();
-    assert!(unnamed.contains("ra2mode.mix"), "{unnamed}");
+    // Only the client's Red Alert 2 rules need the third one, which this
+    // recording does not name.
+    let damaged = |recording: &Recording| {
+        let Err(error) = super::archives::open(recording, &folders) else {
+            panic!("the list of files is wrong");
+        };
+        let error = error.downcast::<RecordingError>().unwrap();
+        assert!(matches!(error, RecordingError::Damaged(_)), "{error}");
+    };
+    let mut unnamed = recording.clone();
+    unnamed.settings.ra2_mode = true;
+    damaged(&unnamed);
+    // The file it does name is no archive.
+    let mut no_archive = recording.clone();
+    std::fs::write(client.join("cncnet.mix"), b"text").unwrap();
+    no_archive.client_files[0].1 = sha1(b"text");
+    damaged(&no_archive);
     std::fs::remove_dir_all(root).unwrap();
 }

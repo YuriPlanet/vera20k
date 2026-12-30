@@ -74,7 +74,7 @@ fn replay_install_uses_recorded_rules_and_keeps_skirmish_map_construction() {
                 seed_authority_certifying: false,
             },
             game_mode,
-            native_id_prefix: 0,
+            native_id_prefix: Some(0),
             smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement::LegacyReplay,
         };
         assert_eq!(
@@ -1655,4 +1655,76 @@ fn a_campaign_plays_without_the_skirmish_boxes_and_keeps_the_players_own() {
     let played = campaign_personal_rules(&own);
     assert!(!played.dropship_loadout() && !played.unit_rebalance());
     assert!(own.dropship_loadout());
+}
+
+/// The match has to start as the command line starts it: object IDs counted by
+/// the load itself, and neither the player's rules nor another map.
+#[test]
+fn a_recording_loads_as_the_command_line_loads_it() {
+    use crate::sim::headless_scenario::recording::{RecordedMatch, test_support};
+    use crate::sim::scenario_session::{ScenarioGameMode, TiberiumFlags};
+    use crate::util::phobos_launch::PhobosSetting;
+
+    let mut recording = test_support::recording();
+    recording.map = b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
+        [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n"
+        .to_vec();
+    let seed = recording.seed as u32;
+    let recorded = std::sync::Arc::new(RecordedMatch::for_test(recording));
+    let request = LoadingRequest::recording(recorded).unwrap();
+    let startup = request.startup();
+    assert_eq!(startup.native_id_prefix(), None);
+    assert_eq!(startup.physical_map_file(), "spawnmap.ini");
+    let LoadingStartup::Replay {
+        seed: started,
+        game_mode,
+        saved_loads,
+        ..
+    } = startup
+    else {
+        panic!("a recording is a replay");
+    };
+    assert_eq!((started.value, *saved_loads), (seed, 0));
+    assert_eq!(*game_mode, ScenarioGameMode::Lan);
+    assert_eq!(request.supplied_tiberium, Some(TiberiumFlags::COLD));
+    assert_eq!(request.recorded_phobos_setting, Some(PhobosSetting::On));
+    assert!(request.replay_map_hash.is_none() && request.recorded.is_some());
+}
+
+/// The message about a recording that did not start gets its own keys and
+/// clicks, and closing it ends the copy that was to play it.
+#[test]
+fn a_recording_that_fails_to_load_leads_back_to_the_list() {
+    use crate::app::frontend::shell_chrome::ShellChromeOwner;
+    use crate::app::process_exit::ProcessExit;
+    use crate::app::recent_replays::ReplayPage;
+    use crate::app::restart::Restart;
+    use crate::app::shell_driver::leave_own_copy;
+    use crate::sim::headless_scenario::recording::test_support;
+
+    let mut chrome = ShellChromeOwner::new(GameScreen::Loading, Default::default());
+    let mut diagnostics = crate::app::match_diagnostics::MatchDiagnosticsState::default();
+    diagnostics.begin_recording(std::sync::Arc::new(test_support::recording()));
+    assert!(diagnostics.is_replay_playback());
+    let error = anyhow::anyhow!("no such tile").context("load the map");
+    show_recording_failure(&mut chrome, &mut diagnostics, &error);
+    assert!(!diagnostics.is_replay_playback());
+    let GameScreen::MissionResult { title, detail } = chrome.screen() else {
+        panic!("a message")
+    };
+    assert!(!title.is_empty());
+    assert_eq!(detail, "load the map: no such tile");
+
+    let (mut page, mut exit) = (ReplayPage::default(), ProcessExit::default());
+    page.begin_watch();
+    assert!(!leave_own_copy(&page, &mut exit, None));
+    assert!(!exit.leaving() && exit.take_restart().is_none());
+    page.begin_watch_in_own_copy();
+    let problem = Some("no such tile".to_owned());
+    assert!(leave_own_copy(&page, &mut exit, problem.clone()));
+    assert!(exit.leaving());
+    assert!(matches!(
+        exit.take_restart(),
+        Some(Restart::ReplayList { problem: given }) if given == problem
+    ));
 }

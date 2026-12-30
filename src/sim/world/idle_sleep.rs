@@ -84,7 +84,7 @@ const SLEEP_CAP_FRAMES: u32 = 64;
 /// The setting and its counters. Never saved or hashed.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct IdleSleep {
-    on: bool,
+    pub(super) on: bool,
     pub(super) check: bool,
     /// Visits counted instead of run (or, when checking, run and compared).
     pub(super) counted: u64,

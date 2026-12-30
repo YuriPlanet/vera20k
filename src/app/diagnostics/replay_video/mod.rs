@@ -198,6 +198,10 @@ impl ReplayVideoRequest {
             max_ticks.is_none_or(|n| n > 0),
             "--max-ticks must be positive"
         );
+        ensure!(
+            !crate::sim::replay::yrrp::is_recording(&path),
+            "--replay-video does not work with a CnCNet recording"
+        );
         let (replay_log, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
         let tick_hz = replay_log.header.tick_hz;
         ensure!(

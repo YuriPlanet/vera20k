@@ -123,6 +123,9 @@ pub struct RetailStartupOptions {
     pub screen_width: i32,
     /// Screen height, or [`SCREEN_SIZE_UNSET`] while nothing has chosen one.
     pub screen_height: i32,
+    /// This copy opens on the Replays page, without the startup movies
+    /// (`App::set_launch_choices`); no switch sets it.
+    pub replays_first: bool,
 }
 
 impl Default for RetailStartupOptions {
@@ -135,6 +138,7 @@ impl Default for RetailStartupOptions {
             theme_and_eva_quiet: false,
             screen_width: SCREEN_SIZE_UNSET,
             screen_height: SCREEN_SIZE_UNSET,
+            replays_first: false,
         }
     }
 }

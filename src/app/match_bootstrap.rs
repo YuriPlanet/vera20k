@@ -607,7 +607,9 @@ pub enum LoadingStartup {
         launch: Box<crate::sim::scenario_bootstrap::MatchLaunchDescriptor>,
         seed: MatchSeed,
         game_mode: ScenarioGameMode,
-        native_id_prefix: u32,
+        /// `None` leaves the count to the load itself, which a CnCNet
+        /// client's recording needs.
+        native_id_prefix: Option<u32>,
         smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement,
         /// The file with the map's bytes: the recorded name, or a copy that
         /// came with the replay.
@@ -783,7 +785,7 @@ impl LoadingStartup {
             Self::Network(startup) => startup.native_id_prefix(),
             Self::Replay {
                 native_id_prefix, ..
-            } => Some(*native_id_prefix),
+            } => *native_id_prefix,
             _ => None,
         }
     }
@@ -1302,7 +1304,7 @@ mod tests {
             },
             game_mode,
             local_map: "test.map".into(),
-            native_id_prefix: 0,
+            native_id_prefix: Some(0),
             smudge_placement: Default::default(),
             saved_loads: 0,
         };
@@ -1760,7 +1762,7 @@ mod tests {
                 seed,
                 game_mode: mode,
                 local_map: "test.map".into(),
-                native_id_prefix: 0,
+                native_id_prefix: Some(0),
                 smudge_placement: Default::default(),
                 saved_loads: 0,
             };

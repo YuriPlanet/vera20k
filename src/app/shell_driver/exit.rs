@@ -89,6 +89,8 @@ pub(crate) enum ShellExitThen {
     CloseReplays,
     /// A replay starts loading.
     WatchReplay(Box<ReplayLaunch>),
+    /// A CnCNet client's recording plays in a copy of the game of its own.
+    PlayRecording(crate::app::restart::Restart),
     /// The campaign page's Back: Single Player.
     CampaignBack,
     /// A chosen campaign starts.
@@ -171,10 +173,12 @@ impl ShellExitThen {
                 crate::app::shell_movies_credits::open_replays(
                     &state.renderer,
                     &state.shell_layout,
+                    &state.config,
                     &mut state.frontend.chrome,
                     &mut state.frontend.main_menu,
                     &mut state.frontend.replays,
                     &mut state.dialogs,
+                    None,
                 );
             }
             Self::CloseLoadSavedGame => {
@@ -385,6 +389,10 @@ impl ShellExitThen {
             Self::WatchReplay(launch) => {
                 App::replays(state, crate::app::shell_driver::ReplaysStep::Load(*launch))
             }
+            Self::PlayRecording(restart) => App::replays(
+                state,
+                crate::app::shell_driver::ReplaysStep::PlayRecording(restart),
+            ),
             Self::CampaignBack => crate::app::shell_campaign::commit_campaign_back(
                 &mut state.frontend.chrome,
                 &mut state.frontend.main_menu,

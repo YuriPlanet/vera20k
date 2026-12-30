@@ -2,6 +2,8 @@
 //! movie continuations, campaign/replay launches, language reloads, and
 //! launcher options / message-box dispatch.
 
+use anyhow::Context as _;
+
 use super::*;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -288,6 +290,9 @@ pub(crate) enum ReplaysStep {
     Watch(ShellSlideKind),
     /// The chosen replay loads: its page has slid out.
     Load(crate::app::loading::pump::ReplayLaunch),
+    /// The chosen CnCNet recording plays in a copy of the game of its own
+    /// (`Restart::Recording`): the list has slid out.
+    PlayRecording(crate::app::restart::Restart),
     /// A watched replay ended: the list comes back.
     Return,
 }
@@ -303,8 +308,9 @@ fn replay_to_watch(
     process_assets: &ProcessAssets,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    config: &crate::app::config::Config,
     from: ShellSlideKind,
-) -> Option<crate::app::loading::pump::ReplayLaunch> {
+) -> Option<ShellExitThen> {
     let path = match from {
         ShellSlideKind::Replays => crate::ui::movies_credits_shell::family_list_selected(
             dialogs,
@@ -315,8 +321,15 @@ fn replay_to_watch(
         ShellSlideKind::Score => frontend.replays.result(),
         _ => None,
     }?;
-    match crate::app::loading::pump::ReplayLaunch::load(path, from) {
-        Ok(launch) => Some(launch),
+    let chosen = if crate::sim::replay::yrrp::is_recording(path) {
+        let encrypted = active_mod_is_encrypted(process_assets, frontend);
+        watch_recording(config, path, encrypted).map(ShellExitThen::PlayRecording)
+    } else {
+        crate::app::loading::pump::ReplayLaunch::load(path, from)
+            .map(|launch| ShellExitThen::WatchReplay(Box::new(launch)))
+    };
+    match chosen {
+        Ok(then) => Some(then),
         Err(error) => {
             super::shell_movies_credits::replay_error(
                 platform,
@@ -332,6 +345,36 @@ fn replay_to_watch(
             None
         }
     }
+}
+
+/// The start of another copy of the game that plays the CnCNet client's
+/// recording at `path`, once the whole recording was checked here.
+fn watch_recording(
+    config: &crate::app::config::Config,
+    path: &std::path::Path,
+    encrypted: bool,
+) -> anyhow::Result<crate::app::restart::Restart> {
+    use crate::app::{recent_replays::ProtectedMod, restart};
+    use crate::sim::headless_scenario::recording::RecordedMatch;
+
+    let game = &config.game_config().context("no game folder")?.paths;
+    RecordedMatch::open(path, &game.ra2_dir, None)?;
+    anyhow::ensure!(!encrypted || restart::hands_on_decoder(), ProtectedMod);
+    Ok(restart::Restart::Recording {
+        path: path.to_owned(),
+        ra2_dir: game.ra2_dir.clone(),
+        encrypted,
+    })
+}
+
+/// Whether the active mod needs the launcher's content decoder.
+fn active_mod_is_encrypted(process_assets: &ProcessAssets, frontend: &FrontendState) -> bool {
+    crate::util::content_crypt::installed()
+        && (process_assets
+            .manager()
+            .is_some_and(|assets| assets.has_encrypted_content())
+            || (frontend.mods.active())
+                .is_some_and(|active| crate::app::mods::mod_has_encrypted_files(&active.dir)))
 }
 
 /// A result page's replay leaves the match's network room first; answers
@@ -376,6 +419,7 @@ fn reopen_replays(
     shell_layout: &ShellLayout,
     match_state: &mut MatchState,
     process_assets: &mut ProcessAssets,
+    config: &crate::app::config::Config,
 ) {
     match_state.match_diagnostics.end_playback();
     if let Some(runtime) = match_state
@@ -393,11 +437,76 @@ fn reopen_replays(
     super::shell_movies_credits::open_replays(
         renderer,
         shell_layout,
+        config,
         &mut frontend.chrome,
         &mut frontend.main_menu,
         &mut frontend.replays,
         dialogs,
+        None,
     );
+}
+
+/// A copy of the game that starts on the Replays page, once another was to
+/// play a recording. If that one could not, a box says why.
+pub(super) fn open_replays_first(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    config: &crate::app::config::Config,
+    page: crate::app::restart::OpenReplays,
+) {
+    let recording = page.recording.as_path();
+    super::shell_movies_credits::open_replays(
+        renderer,
+        shell_layout,
+        config,
+        &mut frontend.chrome,
+        &mut frontend.main_menu,
+        &mut frontend.replays,
+        dialogs,
+        Some(recording),
+    );
+    if let Some(problem) = page.problem {
+        // The recording changed since it was checked, or else its own copy of
+        // the game failed.
+        let error = watch_recording(config, recording, false)
+            .err()
+            .unwrap_or_else(|| anyhow::Error::msg(problem));
+        super::shell_movies_credits::replay_error(
+            platform,
+            renderer,
+            shell_art,
+            &mut frontend.main_menu,
+            dialogs,
+            process_assets,
+            strings,
+            settings,
+            &error,
+        );
+    }
+}
+
+/// The copy of the game that played a CnCNet client's recording ends, and the
+/// launch it came from starts again, with `problem` if the recording did not
+/// start. This copy's menu would have the client's files, so it never shows.
+/// Answers whether this is that copy.
+pub(super) fn leave_own_copy(
+    replays: &crate::app::recent_replays::ReplayPage,
+    exit: &mut crate::app::process_exit::ProcessExit,
+    problem: Option<String>,
+) -> bool {
+    let own_copy = replays.watches_in_own_copy();
+    if own_copy {
+        exit.ask_restart(crate::app::restart::Restart::ReplayList { problem });
+        exit.leave();
+    }
+    own_copy
 }
 
 /// Switch interface language and refresh all live labels across shell, match,
@@ -642,6 +751,9 @@ impl App {
     /// Shared teardown for result-screen exit: flush replay log, retire the
     /// scenario, and either advance a campaign victory or return to the shell.
     pub(super) fn leave_mission_result_screen(state: &mut AppState) {
+        if leave_own_copy(&state.frontend.replays, &mut state.exit, None) {
+            return;
+        }
         super::shell_main_menu::stop_campaign_score_anim_sound(&mut state.audio.sfx_player);
         let campaign_victory = Self::take_campaign_victory(
             &mut state.match_state,
@@ -1921,7 +2033,7 @@ impl App {
                 );
             }
             ReplaysStep::Watch(from) => {
-                if let Some(launch) = replay_to_watch(
+                if let Some(then) = replay_to_watch(
                     &state.platform,
                     &state.renderer,
                     &mut state.shell_art,
@@ -1930,14 +2042,29 @@ impl App {
                     &state.process_assets,
                     &state.strings,
                     &state.settings,
+                    &state.config,
                     from,
                 ) {
-                    Self::leave_shell_dialog_then(
-                        state,
-                        from,
-                        ShellExitThen::WatchReplay(Box::new(launch)),
-                    );
+                    Self::leave_shell_dialog_then(state, from, then);
                 }
+            }
+            ReplaysStep::PlayRecording(restart) => {
+                state.exit.ask_restart(restart);
+                Self::persist_settings_on_quit(&state.config, &state.settings);
+                let rules_source = state.frontend.chrome.rules_source();
+                Self::start_quit_cascade(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &mut state.frontend,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &state.strings,
+                    &mut state.audio,
+                    &state.settings,
+                );
             }
             ReplaysStep::Load(launch) => {
                 let crate::app::loading::pump::ReplayLaunch {
@@ -1973,6 +2100,9 @@ impl App {
                 super::loading::pump::begin_loading(state, loading);
             }
             ReplaysStep::Return => {
+                if leave_own_copy(&state.frontend.replays, &mut state.exit, None) {
+                    return;
+                }
                 state.frontend.replays.end_watch();
                 super::loading::pump::clear_loading_state(
                     &mut state.renderer,
@@ -1988,6 +2118,7 @@ impl App {
                     &state.shell_layout,
                     &mut state.match_state,
                     &mut state.process_assets,
+                    &state.config,
                 );
             }
         }
@@ -2170,15 +2301,7 @@ impl App {
             return;
         }
 
-        let encrypted =
-            crate::util::content_crypt::installed()
-                && (state
-                    .process_assets
-                    .manager()
-                    .is_some_and(|assets| assets.has_encrypted_content())
-                    || state.frontend.mods.active().is_some_and(|active| {
-                        crate::app::mods::mod_has_encrypted_files(&active.dir)
-                    }));
+        let encrypted = active_mod_is_encrypted(&state.process_assets, &state.frontend);
         state
             .exit
             .ask_restart(crate::app::restart::Restart::Edition { encrypted });

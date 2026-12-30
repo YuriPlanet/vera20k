@@ -420,18 +420,29 @@ fn finish_credits_roll_return(
     }
 }
 
+/// Opens the replay list at `recording`, if it lists that, or at its first row.
 pub fn open_replays(
     renderer: &RendererState,
     shell_layout: &ShellLayout,
+    config: &crate::app::config::Config,
     chrome: &mut ShellChromeOwner,
     main_menu: &mut MainMenuOwner,
     replays: &mut ReplayPage,
     dialogs: &mut DialogController,
+    recording: Option<&std::path::Path>,
 ) {
     destroy_current_shell_dialog(chrome, main_menu, dialogs);
-    replays.open();
+    let game = config.game_config();
+    replays.open(game.map(|game| game.paths.ra2_dir.as_path()));
     show_shell_page(chrome, dialogs, ShellRoute::Replays, REPLAYS_DIALOG);
-    sync_replays_list(renderer, shell_layout, replays, dialogs);
+    let row = recording.and_then(|recording| replays.row_of(recording));
+    sync_replays_list_at(
+        renderer,
+        shell_layout,
+        replays,
+        dialogs,
+        row.unwrap_or_default(),
+    );
 }
 
 /// Resume the Load browser with its selection and scroll position intact.
@@ -459,6 +470,17 @@ fn sync_replays_list(
     replays: &ReplayPage,
     dialogs: &mut DialogController,
 ) -> crate::ui::movies_credits_shell::MovieListLayout {
+    sync_replays_list_at(renderer, shell_layout, replays, dialogs, 0)
+}
+
+/// A list built by this call starts at `row`; one that stands keeps its own.
+fn sync_replays_list_at(
+    renderer: &RendererState,
+    shell_layout: &ShellLayout,
+    replays: &ReplayPage,
+    dialogs: &mut DialogController,
+    row: usize,
+) -> crate::ui::movies_credits_shell::MovieListLayout {
     let layout = shell_layout::replays_layout(&renderer.gpu, shell_layout.wide());
     let rows = replays.entries().len();
     sync_family_list(
@@ -466,7 +488,7 @@ fn sync_replays_list(
         REPLAYS_DIALOG,
         &layout,
         replays_shell::nodes,
-        (rows, (rows != 0).then_some(0), 0),
+        (rows, (rows != 0).then_some(row), row),
     );
     layout
 }
@@ -553,7 +575,8 @@ pub fn replay_error(
     error: &anyhow::Error,
 ) {
     log::warn!("Could not watch replay: {error:#}");
-    let detail: String = format!("{error:#}").chars().take(240).collect();
+    let detail = crate::app::recent_replays::recording_problem(error)
+        .unwrap_or_else(|| format!("{error:#}").chars().take(240).collect());
     let text = crate::i18n::tr_fill("VERA:ReplayUnavailable", &[("error", &detail)]);
     super::shell_main_menu::open_shell_notice(
         &platform.window,

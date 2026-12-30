@@ -60,6 +60,19 @@ impl Simulation {
         self.sleep_idle_objects_in_match();
     }
 
+    /// Whether paths, target scans, idle objects, effect anims and turn
+    /// streams work as an ordinary match on screen has them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn match_batching_for_test(&self) -> [bool; 5] {
+        [
+            path_batch_stats(self.path_batch.as_ref()).is_some(),
+            self.target_scans_batched(),
+            self.idle_sleep.on,
+            effect_anims_presented(&self.effect_anims),
+            self.turn_streams_separate(),
+        ]
+    }
+
     /// Enable batched path searches and target scans for evidence harnesses.
     #[cfg(any(test, feature = "test-support"))]
     pub fn enable_batched_queries_for_test(&mut self) {

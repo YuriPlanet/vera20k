@@ -2243,6 +2243,28 @@ fn generated_full_init_ini(
     Ok(ini)
 }
 
+fn reset_network_rules(
+    native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+) -> Result<()> {
+    native_rules
+        .ok_or_else(|| anyhow::anyhow!("network loading requires the Rules owner"))
+        .in_part(LoadPart::Rules)?
+        .reset_for_network_match()
+        .map_err(|error| anyhow::anyhow!("reset network Rules: {error}"))
+        .in_part(LoadPart::Rules)
+}
+
+/// [`load_map_initial_with_assets`] for the match of a CnCNet client's
+/// recording, which holds its map whole: no map file of the game is read.
+pub(crate) fn recorded_map_initial(
+    map: LoadedMap,
+    native_rules: Option<&mut crate::rules::process_owner::NativeRulesProcessOwner>,
+    progress: &mut dyn crate::app::loading::pump::LoadingProgressSink,
+) -> Result<MapLoadInitial> {
+    reset_network_rules(native_rules)?;
+    opened_map_initial(map, progress)
+}
+
 pub(crate) fn load_map_initial_with_assets(
     ra2_dir: PathBuf,
     asset_manager: &mut AssetManager,
@@ -2257,13 +2279,7 @@ pub(crate) fn load_map_initial_with_assets(
     progress: &mut dyn crate::app::loading::pump::LoadingProgressSink,
 ) -> Result<MapLoadInitial> {
     if full_init_entry_mode.is_network() {
-        native_rules
-            .as_deref_mut()
-            .ok_or_else(|| anyhow::anyhow!("network loading requires the Rules owner"))
-            .in_part(LoadPart::Rules)?
-            .reset_for_network_match()
-            .map_err(|error| anyhow::anyhow!("reset network Rules: {error}"))
-            .in_part(LoadPart::Rules)?;
+        reset_network_rules(native_rules.as_deref_mut())?;
     }
     // Check RA2_QUICKPLAY env var: if it names a .map/.mpr file, load that directly.
     // UI-selected map name/path (requested_map) takes precedence.
@@ -2533,6 +2549,13 @@ pub(crate) fn load_map_initial_with_assets(
             ];
             try_load_mmx(&ra2_dir, mmx_names)?
         };
+    opened_map_initial(loaded_map, progress)
+}
+
+fn opened_map_initial(
+    loaded_map: LoadedMap,
+    progress: &mut dyn crate::app::loading::pump::LoadingProgressSink,
+) -> Result<MapLoadInitial> {
     let LoadedMap {
         map: map_data,
         source: map_source,

@@ -589,10 +589,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
             // Nobody answers a box in a closed or an invisible test window.
             let reading = state.frontend.main_menu.shell_message_box().is_some()
                 && !state.exit.saying_goodbye()
-                && !crate::app::App::invisible_spawn_window(
-                    &state.platform,
-                    &state.external_launch,
-                );
+                && !crate::app::App::invisible_spawn_window(&state.platform);
             poll_spawned_exit(
                 &state.platform,
                 &state.renderer,

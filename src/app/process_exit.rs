@@ -19,6 +19,8 @@ pub struct ProcessExit {
     /// to the end of the run, when the event loop's exit hands it to
     /// `entry::finish` (`App::finish_run`).
     restart: Option<Restart>,
+    /// The event loop ends at its next turn ([`Self::leave`]).
+    leaving: bool,
 }
 
 impl ProcessExit {
@@ -26,6 +28,15 @@ impl ProcessExit {
     /// leaves the way Exit Game does.
     pub fn ask_restart(&mut self, restart: Restart) {
         self.restart = Some(restart);
+    }
+
+    /// Ends the event loop without drawing another screen.
+    pub fn leave(&mut self) {
+        self.leaving = true;
+    }
+
+    pub fn leaving(&self) -> bool {
+        self.leaving
     }
 
     /// The fresh start asked for, for `entry::finish` once the event loop

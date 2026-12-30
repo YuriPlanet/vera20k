@@ -1036,6 +1036,26 @@ fn reset_match_for_incoming_scenario(
     }
 }
 
+/// How a match on screen batches its work. A CnCNet client's recorded match
+/// goes on only in the original's own order, which a fresh simulation keeps:
+/// its random numbers and object IDs come from there.
+fn batch_match_work(
+    simulation: &mut crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    purpose: crate::sim::runtime::ScenarioPurpose,
+) {
+    if rules.recording().is_some() {
+        return;
+    }
+    if purpose == crate::sim::runtime::ScenarioPurpose::Play {
+        simulation.batch_path_searches();
+        simulation.batch_target_scans();
+        simulation.sleep_idle_objects_in_match();
+    }
+    simulation.present_effect_anims();
+    simulation.separate_turn_streams(true);
+}
+
 /// Installs the incoming simulation (or drops the outgoing one on fallback),
 /// synchronizes process-global MapGen/GameMode handoffs, binds EVA context,
 /// and returns any leased asset manager from the loading pipeline.
@@ -1078,13 +1098,7 @@ fn install_loaded_simulation(
     let runtime = incoming.map(|(mut simulation, rules)| {
         simulation.install_fresh_process_main(random.main());
         simulation.publish_scenario_started();
-        if platform.capture.scenario_purpose() == crate::sim::runtime::ScenarioPurpose::Play {
-            simulation.batch_path_searches();
-            simulation.batch_target_scans();
-            simulation.sleep_idle_objects_in_match();
-        }
-        simulation.present_effect_anims();
-        simulation.separate_turn_streams(true);
+        batch_match_work(&mut simulation, &rules, platform.capture.scenario_purpose());
         crate::sim::runtime::SimRuntime {
             simulation,
             resources: crate::sim::runtime::SimResources {
@@ -1810,6 +1824,29 @@ pub(crate) fn clear_screen(encoder: &mut wgpu::CommandEncoder, view: &wgpu::Text
         occlusion_query_set: None,
         multiview_mask: None,
     });
+}
+
+#[cfg(all(test, tests_app))]
+mod match_work_tests {
+    use crate::rules::cncnet_client::CncnetClient;
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::recording_rules::RecordingRules;
+    use crate::rules::ruleset::RuleSet;
+    use crate::sim::runtime::ScenarioPurpose;
+    use crate::sim::world::Simulation;
+
+    /// A recorded match keeps the order the command line plays it in.
+    #[test]
+    fn a_recorded_match_is_not_batched() {
+        let mut rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
+        for recorded in [false, true] {
+            let client = recorded.then(|| RecordingRules::new(CncnetClient::V9_5_4));
+            rules.set_recording_for_test(client);
+            let mut sim = Simulation::new();
+            super::batch_match_work(&mut sim, &rules, ScenarioPurpose::Play);
+            assert_eq!(sim.match_batching_for_test(), [!recorded; 5]);
+        }
+    }
 }
 
 #[cfg(all(test, tests_app))]

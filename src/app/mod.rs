@@ -277,6 +277,9 @@ pub struct App {
     spawn_rules_mismatch: Option<crate::app::rules_parts::RulesParts>,
     replay_request: Option<crate::app::frontend::launch::ReplayLaunchRequest>,
     startup_failure: Option<String>,
+    /// Open on the Replays page, at this recording
+    /// (`restart::take_open_replays`).
+    open_replays: Option<restart::OpenReplays>,
     /// `--mod <folder>` or `--no-mod`, in place of VERA.INI's choice.
     mod_switch: Option<mods::ModSwitch>,
     /// Make sure VERA.INI names a game folder before the window opens
@@ -355,6 +358,7 @@ impl App {
             spawn_rules_mismatch: None,
             replay_request: None,
             startup_failure: None,
+            open_replays: None,
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
@@ -387,6 +391,7 @@ impl App {
             spawn_rules_mismatch: None,
             replay_request: None,
             startup_failure: None,
+            open_replays: None,
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
@@ -421,6 +426,7 @@ impl App {
             spawn_rules_mismatch: None,
             replay_request: None,
             startup_failure: None,
+            open_replays: None,
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
@@ -455,6 +461,7 @@ impl App {
             spawn_rules_mismatch: None,
             replay_request: None,
             startup_failure: None,
+            open_replays: None,
             mod_switch: None,
             ask_for_game_folder: false,
             dispatching_touch: false,
@@ -476,9 +483,15 @@ impl App {
     }
 
     /// The launch's own mod choice (`mods::take_switch`), before the window
-    /// opens.
-    pub(crate) fn set_mod_switch(&mut self, switch: Option<mods::ModSwitch>) {
+    /// opens, and the Replays page to start on, if one is given.
+    pub(crate) fn set_launch_choices(
+        &mut self,
+        switch: Option<mods::ModSwitch>,
+        page: Option<restart::OpenReplays>,
+    ) {
         self.mod_switch = switch;
+        self.startup_options.replays_first = page.is_some();
+        self.open_replays = page;
     }
 
     /// The event loop's proxy, which a tick on the simulation thread wakes
@@ -517,15 +530,17 @@ impl App {
     /// startup; the hidden session owns the loading, playback and encoder.
     #[cfg(feature = "video")]
     pub fn new_replay_video(request: crate::app::frontend::launch::ReplayVideoRequest) -> Self {
-        use crate::app::frontend::launch::ReplayLaunchRequest;
+        use crate::app::frontend::launch::{ReplayLaunchRequest, WatchedFile};
 
         let mut app = Self::default();
         app.replay_request = Some(ReplayLaunchRequest {
-            replay: std::sync::Arc::clone(request.replay()),
+            watched: WatchedFile::Replay {
+                replay: std::sync::Arc::clone(request.replay()),
+                capture_output: None,
+                replay_sha256: request.replay_sha256().to_owned(),
+                map_beside: request.map_beside().map(str::to_owned),
+            },
             retail_dir: request.retail_dir().to_path_buf(),
-            capture_output: None,
-            replay_sha256: request.replay_sha256().to_owned(),
-            map_beside: request.map_beside().map(str::to_owned),
             video: Some(request.clone()),
         });
         app.hidden_run = hidden_run::DesktopRun::new(hidden_run::HiddenRun::ReplayVideo(Box::new(
@@ -538,6 +553,14 @@ impl App {
     /// or capture that failed, else the fresh start the run asked for
     /// (`app::restart`), which `entry::finish` starts once this copy is gone.
     pub fn finish_run(&mut self) -> Result<Option<crate::app::restart::Restart>> {
+        // The copy that was to play a recording did not start.
+        if let Some(failure) = &self.startup_failure
+            && (self.replay_request.as_ref()).is_some_and(|request| request.from_list())
+        {
+            log::error!("The recording did not start: {failure}");
+            let problem = Some(failure.clone());
+            return Ok(Some(restart::Restart::ReplayList { problem }));
+        }
         if let Some(error) = self.startup_failure.as_deref().or_else(|| {
             self.state
                 .as_ref()
@@ -602,5 +625,38 @@ mod tests {
         let app = App::new(startup);
 
         assert_eq!(app.startup_options, startup);
+    }
+
+    /// Only the Replays page's own copy goes back there when it cannot start.
+    #[test]
+    fn a_recording_whose_copy_cannot_start_leads_back_to_the_list() {
+        use crate::app::frontend::launch::{ReplayLaunchRequest, WatchedFile};
+        use crate::sim::headless_scenario::recording::{RecordedMatch, test_support};
+
+        for from_list in [true, false] {
+            let recorded = RecordedMatch::for_test(test_support::recording());
+            let mut app = App {
+                startup_failure: Some("no graphics".into()),
+                replay_request: Some(ReplayLaunchRequest {
+                    watched: WatchedFile::Recording {
+                        recorded: std::sync::Arc::new(recorded),
+                        from_list,
+                    },
+                    retail_dir: "game".into(),
+                    #[cfg(feature = "video")]
+                    video: None,
+                }),
+                ..App::default()
+            };
+            let end = app.finish_run();
+            assert_eq!(end.is_ok(), from_list);
+            if let Ok(end) = end {
+                assert!(matches!(
+                    end,
+                    Some(restart::Restart::ReplayList { problem: Some(problem) })
+                        if problem == "no graphics"
+                ));
+            }
+        }
     }
 }

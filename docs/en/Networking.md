@@ -916,6 +916,33 @@ objects, the start was most likely wrong, and the command stops with an error.
 whole frame. A match with the client's Red Alert 2 rules plays as the client
 runs it, in the Yuri's Revenge program, and not by the rules of VERA's RA2 Mode.
 
+`vera20k --replay <recording.yrrp> --ra2-dir <retail-directory>
+[--client-dir <cncnet-directory>]` shows the same match in the game window, with
+the same result as the command above. Without `--client-dir` it looks for the
+client's files in the game folder, in the recording's folder and in the folder
+above that. `--replay-verify` looks there as well. The replay bar pauses, changes
+speed and jumps. Once a frame's checksum differs from the recorded one, the status
+line names the time from which the match is no longer the recorded one, and the
+match plays on. Your own mod, RA2 Mode and Ares, Phobos, Kratos and NPatch
+settings do not apply to it. `--replay-capture` and `--replay-video` do not take
+these recordings.
+
+On Windows, macOS and Linux the replay list shows these recordings too, from
+`replays/` and from the `Replays` folder in the game folder, by date with the
+`.vrep` files. If the client is installed in the game folder, its files are
+already there. Otherwise put them beside the recordings. The two client
+versions have different `cncnet.mix` files: with the recordings in `Replays`, put
+one beside them and the other in the game folder, and the right one is taken.
+**Watch Replay** first checks the recording and these files and says what is
+wrong. The game then starts again to show the match, because it plays with the
+client's files. Esc brings back the game as it was, with your mod and settings,
+on the replay list. If the launcher had signed you in, sign in again before you
+play online. Closing the window quits. The two players are called Player 1
+and Player 2. At the end the status line also says if the recording was cut off,
+or if some frames had no checksum to compare. VERA never deletes these
+recordings. With a protected mod that the launcher unlocks, the macOS app asks
+you to start without the mod first.
+
 Diagnostic JSON checks the log and startup versions before decoding the body.
 Save a new recording after upgrading from an incompatible version. The
 standalone native replay format has its own compatibility rules. [Campaign

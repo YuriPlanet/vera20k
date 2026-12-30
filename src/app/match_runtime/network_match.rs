@@ -43,9 +43,16 @@ pub fn frame_budget(
     if let Some(fps) = live_network.and_then(|live| live.relay_frames_per_second()) {
         return Some(fps);
     }
-    let sim = &sim_runtime.runtime()?.simulation;
+    let runtime = sim_runtime.runtime()?;
+    let sim = &runtime.simulation;
     if let Some(timing) = sim.session().network_command_timing() {
         return Some(timing.frames_per_second());
+    }
+    // A CnCNet client's recording has no network. Its fastest speed still was
+    // the online frame rate, not an unlimited one.
+    if runtime.resources.rules.recording().is_some() {
+        let speed = sim.session().game_options().game_speed;
+        return Some(crate::sim::game_options::frame_rate_for_game_speed(speed));
     }
     // VERA: an offline loadout phase runs at the rate its countdowns are
     // counted in, so they last real seconds at any game speed.
@@ -1048,6 +1055,34 @@ pub fn propose_kick(
 mod tests {
     use super::*;
     use crate::net::live_commands::LiveCommandMode;
+
+    /// Speed 0 has no limit in a match of one's own.
+    #[test]
+    fn a_recorded_match_plays_at_the_online_rate() {
+        use crate::rules::cncnet_client::CncnetClient;
+        use crate::rules::recording_rules::RecordingRules;
+        use crate::sim::runtime::{SimResources, SimRuntime};
+
+        let mut host = SimHost::without_drivers_for_test();
+        let mut rate = |speed, client: Option<CncnetClient>| {
+            let ini = crate::rules::ini_parser::IniFile::from_str("");
+            let mut rules = crate::rules::ruleset::RuleSet::from_ini(&ini).unwrap();
+            rules.set_recording_for_test(client.map(RecordingRules::new));
+            let mut simulation = Simulation::new();
+            simulation
+                .session_mut_for_test()
+                .game_options_mut_for_test()
+                .game_speed = speed;
+            host.install(Some(SimRuntime {
+                simulation,
+                resources: std::sync::Arc::new(SimResources::new(rules)),
+            }));
+            frame_budget(None, &host)
+        };
+        assert_eq!(rate(0, None), None);
+        assert_eq!(rate(0, Some(CncnetClient::V9_5_4)), Some(60));
+        assert_eq!(rate(2, Some(CncnetClient::V9_5_4)), Some(30));
+    }
 
     /// The countdown is the timeout's remaining buckets /60: 33 when 0xEA
     /// opens on a LAN stall, 0 once the timeout fires.

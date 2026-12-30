@@ -4,9 +4,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::sim::replay::ReplayLog;
+use crate::sim::replay::yrrp::{self, Recording, RecordingError, archives::ArchiveError};
 use crate::sim::scenario_session::ScenarioGameMode;
 
 pub const AVAILABLE: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+/// Whether the list has the CnCNet client's recordings: watching one starts
+/// another copy of the game (`Restart::Recording`).
+const RECORDINGS: bool = cfg!(any(windows, target_os = "macos", target_os = "linux"));
+/// Where the CnCNet client keeps its recordings, in the game's folder.
+const CLIENT_REPLAYS: &str = "Replays";
 /// How many of the matches the game recorded itself are kept and listed.
 pub const KEPT_MATCHES: usize = 20;
 const HISTORY: &str = "recent";
@@ -18,13 +24,21 @@ pub struct ReplayPage {
     recent: Vec<RecentReplay>,
     result: Option<PathBuf>,
     playing: bool,
+    own_copy: bool,
 }
 impl ReplayPage {
     pub fn entries(&self) -> &[RecentReplay] {
         &self.recent
     }
-    pub fn open(&mut self) {
-        self.recent = list(Path::new(REPLAYS_DIR));
+    /// `game` is the game's folder.
+    pub fn open(&mut self, game: Option<&Path>) {
+        self.recent = list(Path::new(REPLAYS_DIR), game);
+    }
+    /// The row of `recording`, which may be named by another path.
+    pub fn row_of(&self, recording: &Path) -> Option<usize> {
+        let whole = recording.canonicalize().ok()?;
+        let same = |row: &RecentReplay| row.path.canonicalize().is_ok_and(|path| path == whole);
+        self.recent.iter().position(same)
     }
     pub fn close(&mut self) {
         self.recent.clear();
@@ -41,6 +55,16 @@ impl ReplayPage {
     pub fn begin_watch(&mut self) {
         self.playing = true;
     }
+    /// The page of another copy started this one to watch a CnCNet client's
+    /// recording (`Restart::Recording`).
+    pub fn begin_watch_in_own_copy(&mut self) {
+        self.begin_watch();
+        self.own_copy = true;
+    }
+    /// Leaving the match starts the copy with the page again.
+    pub fn watches_in_own_copy(&self) -> bool {
+        self.own_copy
+    }
     pub fn end_watch(&mut self) {
         self.playing = false;
     }
@@ -50,25 +74,44 @@ pub const REPLAYS_DIR: &str = "replays";
 
 pub struct RecentReplay {
     pub path: PathBuf,
+    /// The map's name, or the file's where the map is not known.
     map: String,
-    mode: ScenarioGameMode,
+    kind: ReplayKind,
     seconds: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplayKind {
+    Match(ScenarioGameMode),
+    /// A CnCNet client's recording.
+    Recording,
+    /// One whose first part cannot be read. Watching it says why.
+    Unreadable,
 }
 
 impl RecentReplay {
     pub fn label(&self, strings: &crate::app::strings::Strings) -> String {
-        let mode = match self.mode {
-            ScenarioGameMode::Skirmish => strings.label("GUI:Skirmish", "Skirmish"),
-            ScenarioGameMode::Lan => "LAN".to_owned(),
-            ScenarioGameMode::Wol => crate::i18n::tr("VERA:ReplayOnline"),
-            _ => String::new(),
+        let mode = match self.kind {
+            ReplayKind::Match(ScenarioGameMode::Skirmish) => {
+                strings.label("GUI:Skirmish", "Skirmish")
+            }
+            ReplayKind::Match(ScenarioGameMode::Lan) => "LAN".to_owned(),
+            ReplayKind::Match(ScenarioGameMode::Wol) => crate::i18n::tr("VERA:ReplayOnline"),
+            ReplayKind::Match(_) => String::new(),
+            ReplayKind::Recording | ReplayKind::Unreadable => "CnCNet".to_owned(),
         };
         let date = crate::util::time::UNIX_EPOCH
             .checked_add(crate::util::time::Duration::from_secs(self.seconds))
             .map(crate::map::rmg::saved_seeds::system_time_to_file_time)
             .and_then(crate::util::native_file_time::format_file_time_parts)
             .map_or_else(String::new, |(date, time)| format!("{date} {time}  "));
-        format!("{date}{mode}  {}", self.map)
+        let map = match self.kind {
+            ReplayKind::Unreadable => {
+                crate::i18n::tr_fill("VERA:RecordingUnreadable", &[("file", &self.map)])
+            }
+            _ => self.map.clone(),
+        };
+        format!("{date}{mode}  {map}")
     }
 }
 
@@ -85,7 +128,115 @@ pub fn is_packed(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("vrep"))
 }
 
-pub fn list(root: &Path) -> Vec<RecentReplay> {
+/// The active mod is encrypted, and no restart here hands on its decoder: the
+/// way back from a recording would lose the mod.
+#[derive(Debug, thiserror::Error)]
+#[error("a protected mod is active")]
+pub struct ProtectedMod;
+
+/// Why a CnCNet client's recording cannot be watched, for the player. None
+/// for an error that is not about one.
+pub fn recording_problem(error: &anyhow::Error) -> Option<String> {
+    use crate::i18n::tr_fill;
+
+    if error.is::<ProtectedMod>() {
+        return Some(crate::i18n::tr("VERA:RecordingNeedsPlainGame"));
+    }
+    if let Some(error) = error.downcast_ref::<ArchiveError>() {
+        let texts = [
+            ("VERA:RecordingFilesMissing", &error.missing),
+            ("VERA:RecordingFilesDiffer", &error.different),
+        ]
+        .into_iter()
+        .filter(|(_, files)| !files.is_empty())
+        .map(|(key, files)| {
+            let files = files.join(", ");
+            tr_fill(key, &[("files", &files), ("client", &error.client)])
+        });
+        return Some(texts.collect::<Vec<_>>().join("\n"));
+    }
+    Some(match error.downcast_ref::<RecordingError>()? {
+        RecordingError::Io(_) => return None,
+        RecordingError::UnknownClient(client) => {
+            tr_fill("VERA:RecordingUnknownClient", &[("client", client)])
+        }
+        RecordingError::UnknownOrder { frame, opcode } => tr_fill(
+            "VERA:RecordingUnknownOrder",
+            &[
+                ("order", &format!("0x{opcode:02X}")),
+                ("frame", &frame.to_string()),
+            ],
+        ),
+        error @ (RecordingError::UnsupportedFormat(_)
+        | RecordingError::UnsupportedMatch(_)
+        | RecordingError::NotPlayable(_)) => tr_fill(
+            "VERA:RecordingUnsupported",
+            &[("error", &error.to_string())],
+        ),
+        error @ (RecordingError::NotARecording
+        | RecordingError::Truncated(_)
+        | RecordingError::TooLarge { .. }
+        | RecordingError::Damaged(_)
+        | RecordingError::DamagedFrame { .. }
+        | RecordingError::MissingClient
+        | RecordingError::ConflictingClient) => {
+            tr_fill("VERA:RecordingDamaged", &[("error", &error.to_string())])
+        }
+    })
+}
+
+fn modified(path: &Path) -> Option<u64> {
+    let time = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+}
+
+/// The CnCNet client's recordings in `folder`. One that cannot be read stays
+/// in the list, by its file's name and time.
+fn recordings(folder: &Path) -> Vec<(SortKey, RecentReplay)> {
+    let row = |path: PathBuf| {
+        let file = || path.file_stem().unwrap_or_default().to_string_lossy();
+        let (map, kind, seconds) = match Recording::inspect(&path) {
+            Ok(start) if start.map_name.trim().is_empty() => (
+                file().into_owned(),
+                ReplayKind::Recording,
+                start.started_unix,
+            ),
+            Ok(start) => (start.map_name, ReplayKind::Recording, start.started_unix),
+            Err(_) => {
+                let seconds = modified(&path).unwrap_or_default();
+                (file().into_owned(), ReplayKind::Unreadable, seconds)
+            }
+        };
+        let row = RecentReplay {
+            path,
+            map,
+            kind,
+            seconds,
+        };
+        ((seconds, 0, 0), row)
+    };
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| yrrp::is_recording(path) && path.is_file())
+        .map(row)
+        .collect()
+}
+
+/// VERA's folder of replays, and the CnCNet client's where that is another.
+fn recording_folders(root: &Path, game: Option<&Path>) -> Vec<PathBuf> {
+    let client = game.map(|game| game.join(CLIENT_REPLAYS));
+    let same = client
+        .as_ref()
+        .and_then(|client| client.canonicalize().ok())
+        .is_some_and(|client| root.canonicalize().is_ok_and(|root| root == client));
+    std::iter::once(root.to_owned())
+        .chain(client.filter(|_| !same))
+        .collect()
+}
+
+pub fn list(root: &Path, game: Option<&Path>) -> Vec<RecentReplay> {
     if !AVAILABLE {
         return Vec::new();
     }
@@ -130,16 +281,18 @@ pub fn list(root: &Path) -> Vec<RecentReplay> {
             RecentReplay {
                 path,
                 map,
-                mode,
+                kind: ReplayKind::Match(mode),
                 seconds,
             },
         ))
     };
     imported.sort();
-    newest_first(
-        candidates.into_iter().rev().filter_map(row),
-        imported.into_iter().filter_map(row).collect(),
-    )
+    let mut kept: Vec<_> = imported.into_iter().filter_map(row).collect();
+    if RECORDINGS {
+        let folders = recording_folders(root, game);
+        kept.extend(folders.iter().flat_map(|folder| recordings(folder)));
+    }
+    newest_first(candidates.into_iter().rev().filter_map(row), kept)
 }
 
 /// The limit belongs to the automatic history, which comes newest first. A
@@ -209,6 +362,127 @@ mod tests {
         assert_eq!(listed[6], format!("match{}", newest - 5));
         assert!(!listed.contains(&"match1".to_owned()));
         assert_eq!(listed.last().unwrap(), "packed0");
+    }
+
+    fn recording(folder: &Path, file: &str, map: &str, started: u32) {
+        let settings = format!("[Settings]\nName=Somebody\nColor=0\nUIMapName={map}\n");
+        let start = yrrp::start_of_file_for_test(&settings, started);
+        std::fs::write(folder.join(file), start).unwrap();
+    }
+
+    fn rows(list: &[RecentReplay]) -> Vec<(&str, ReplayKind)> {
+        list.iter()
+            .map(|row| (row.map.as_str(), row.kind))
+            .collect()
+    }
+
+    #[test]
+    fn the_clients_recordings_are_listed_by_time() {
+        use ReplayKind::{Recording, Unreadable};
+
+        let root = tempfile::tempdir().unwrap();
+        let (own, game) = (root.path().join("replays"), root.path().join("game"));
+        let client = game.join(CLIENT_REPLAYS);
+        for folder in [&own, &client] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        recording(&own, "a.yrrp", "Old Map", 1_000);
+        recording(&client, "b.YRRP", "New Map", 3_000);
+        recording(&client, "no name.yrrp", "", 2_500);
+        std::fs::write(client.join("not one.yrrp"), b"text").unwrap();
+        std::fs::write(client.join("notes.txt"), b"text").unwrap();
+        std::fs::create_dir(client.join("folder.yrrp")).unwrap();
+        // VERA's own replays that cannot be read stay out of the list.
+        std::fs::write(own.join("broken.vrep"), b"text").unwrap();
+
+        let listed = list(&own, Some(&game));
+        // The file that cannot be read has only its own, present time.
+        let expected = [
+            ("not one", Unreadable),
+            ("New Map", Recording),
+            ("no name", Recording),
+            ("Old Map", Recording),
+        ];
+        assert_eq!(rows(&listed), expected);
+        let strings = crate::app::strings::Strings::new(None);
+        let labels: Vec<_> = listed.iter().map(|row| row.label(&strings)).collect();
+        assert!(labels[0].ends_with("CnCNet  not one (cannot be played)"));
+        assert!(labels[1].ends_with("CnCNet  New Map"), "{labels:?}");
+        assert!(!labels.iter().any(|label| label.contains("Somebody")));
+
+        // Without a game folder, or with VERA's own folder in it, each file
+        // still has one row.
+        assert_eq!(rows(&list(&own, None)), expected[3..]);
+        assert_eq!(rows(&list(&client, Some(&game))), expected[..3]);
+        let other_name = client.join("..").join(CLIENT_REPLAYS);
+        assert_eq!(rows(&list(&other_name, Some(&game))), expected[..3]);
+
+        let page = ReplayPage {
+            recent: listed,
+            ..ReplayPage::default()
+        };
+        assert_eq!(page.row_of(&other_name.join("b.YRRP")), Some(1));
+        assert_eq!(page.row_of(&own.join("a.yrrp")), Some(3));
+        assert_eq!(page.row_of(&own.join("gone.yrrp")), None);
+        #[cfg(unix)]
+        {
+            let link = root.path().join("another name.yrrp");
+            std::os::unix::fs::symlink(client.join("b.YRRP"), &link).unwrap();
+            assert_eq!(page.row_of(&link), Some(1));
+        }
+    }
+
+    #[test]
+    fn a_recording_that_cannot_be_watched_says_why() {
+        let client = "9.5.4";
+        let files = |missing: &[&'static str], different: &[&'static str]| {
+            anyhow::Error::from(ArchiveError {
+                client,
+                missing: missing.to_vec(),
+                different: different.to_vec(),
+            })
+        };
+        let errors: Vec<(anyhow::Error, &[&str])> = vec![
+            (
+                files(&["ra2mode.mix", "cncnet.mix"], &[]),
+                &["ra2mode.mix, cncnet.mix", "9.5.4"],
+            ),
+            (files(&[], &["cncnet.mix"]), &["cncnet.mix", "9.5.4"]),
+            (
+                files(&["ra2mode.mix"], &["cncnet.mix"]),
+                &["ra2mode.mix", "\n", "cncnet.mix"],
+            ),
+            (
+                RecordingError::UnknownClient("1.2.3".into()).into(),
+                &["1.2.3"],
+            ),
+            (
+                RecordingError::UnknownOrder {
+                    frame: 77,
+                    opcode: 0x2f,
+                }
+                .into(),
+                &["0x2F", "77"],
+            ),
+            (RecordingError::NotARecording.into(), &[]),
+            (
+                RecordingError::NotPlayable("two of them".into()).into(),
+                &["two of them"],
+            ),
+            (ProtectedMod.into(), &[]),
+        ];
+        let mut texts = std::collections::BTreeSet::new();
+        for (error, named) in &errors {
+            let text = recording_problem(error).unwrap();
+            assert!(named.iter().all(|name| text.contains(name)), "{text}");
+            assert!(
+                !["VERA:", "{", "--"].iter().any(|raw| text.contains(raw)),
+                "{text}"
+            );
+            texts.insert(text);
+        }
+        assert_eq!(texts.len(), errors.len());
+        assert_eq!(recording_problem(&anyhow::anyhow!("another")), None);
     }
 }
 

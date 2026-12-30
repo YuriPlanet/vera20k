@@ -104,7 +104,7 @@ fn network_replays_skip_outgoing_country_prefix_rules() {
             local_map: "test.map".into(),
             saved_loads: 0,
             game_mode: mode,
-            native_id_prefix: 0,
+            native_id_prefix: Some(0),
             smudge_placement: Default::default(),
             seed: crate::app::match_bootstrap::MatchSeed {
                 value: 77,

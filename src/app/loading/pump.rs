@@ -21,6 +21,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::lan_service::LanService;
 use crate::app::match_runtime::session::MatchSession;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::sim::headless_scenario::recording::RecordedMatch;
 pub(crate) use screen::{CampaignButton, LoadingScreen};
 
 #[cfg(all(test, tests_app))]
@@ -231,6 +232,8 @@ impl ReplayLaunch {
 
 pub(crate) struct LoadingRequest {
     replay_map_hash: Option<u64>,
+    /// The CnCNet client's recording this match comes from. It holds the map.
+    recorded: Option<std::sync::Arc<RecordedMatch>>,
     legacy_weather_control: bool,
     recorded_room_rules: Option<crate::rules::room_inis::RecordedRoomRules>,
     recorded_phobos_setting: Option<crate::util::phobos_launch::PhobosSetting>,
@@ -282,7 +285,7 @@ impl LoadingRequest {
                 launch: Box::new(startup.launch_descriptor()?),
                 local_map: map_file.to_owned(),
                 game_mode,
-                native_id_prefix,
+                native_id_prefix: Some(native_id_prefix),
                 smudge_placement: startup.smudge_placement(),
                 seed,
                 saved_loads: startup.saved_loads(),
@@ -298,7 +301,44 @@ impl LoadingRequest {
             recorded_room_rules: startup.room_inis.clone(),
             recorded_phobos_setting: startup.phobos_setting(),
             replay_map_hash: Some(startup.parsed_map_hash()),
+            recorded: None,
             legacy_weather_control: startup.legacy_weather_control(),
+        })
+    }
+
+    /// The match of a CnCNet client's recording, before its first frame.
+    /// Playback of it is [`recording::play_recording`]'s, frame for frame.
+    ///
+    /// [`recording::play_recording`]: crate::sim::headless_scenario::recording::play_recording
+    pub(crate) fn recording(recorded: std::sync::Arc<RecordedMatch>) -> anyhow::Result<Self> {
+        use crate::sim::headless_scenario::recording;
+
+        let start = recorded.recording();
+        Ok(Self {
+            startup: LoadingStartup::Replay {
+                launch: Box::new(recorded.launch()?),
+                local_map: recording::MAP_FILE.to_owned(),
+                game_mode: recording::GAME_MODE,
+                native_id_prefix: None,
+                smudge_placement: crate::sim::smudge_grid::MapSmudgePlacement::Authored,
+                seed: crate::app::match_bootstrap::MatchSeed {
+                    value: start.seed as u32,
+                    source: crate::app::match_bootstrap::MatchSeedSource::SavedScenario,
+                    seed_authority_certifying: false,
+                },
+                saved_loads: 0,
+            },
+            accepted_rmg_start_staging: None,
+            random_map_preview: None,
+            skirmish_colors: None,
+            the_team_enabled: false,
+            supplied_tiberium: Some(recording::TIBERIUM),
+            recorded_room_rules: None,
+            // The clients always run Phobos.
+            recorded_phobos_setting: Some(crate::util::phobos_launch::PhobosSetting::On),
+            replay_map_hash: None,
+            recorded: Some(recorded),
+            legacy_weather_control: false,
         })
     }
 
@@ -313,6 +353,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            recorded: None,
             legacy_weather_control: false,
         }
     }
@@ -332,6 +373,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            recorded: None,
             legacy_weather_control: false,
         }
     }
@@ -347,6 +389,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            recorded: None,
             legacy_weather_control: false,
         }
     }
@@ -368,6 +411,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            recorded: None,
             legacy_weather_control: false,
         }
     }
@@ -386,6 +430,7 @@ impl LoadingRequest {
             recorded_room_rules: None,
             recorded_phobos_setting: None,
             replay_map_hash: None,
+            recorded: None,
             legacy_weather_control: false,
         }
     }
@@ -422,6 +467,9 @@ impl LoadingRequest {
         map_additions: Option<&crate::app::mod_additions::MapAdditions>,
         progress: &mut dyn LoadingProgressSink,
     ) -> anyhow::Result<MapLoadInitial> {
+        if let Some(recorded) = &self.recorded {
+            return init::recorded_map_initial(recorded.map()?, native_rules, progress);
+        }
         let replay_map = match self.startup() {
             LoadingStartup::AuthoredCampaignReplay {
                 logical_map,
@@ -3681,6 +3729,22 @@ pub(crate) fn fail_loading(state: &mut AppState, failure: LoadingFailure) {
     fail_loading_with(state, failure.policy, failure.error, true);
 }
 
+/// Says why the copy of the game that plays a CnCNet client's recording could
+/// not start it. Closing the message goes back to the Replays page.
+pub(crate) fn show_recording_failure(
+    chrome: &mut crate::app::frontend::shell_chrome::ShellChromeOwner,
+    diagnostics: &mut crate::app::match_diagnostics::MatchDiagnosticsState,
+    error: &anyhow::Error,
+) {
+    // A playback would take the message's own keys and clicks.
+    diagnostics.end_playback();
+    chrome.set_screen(GameScreen::MissionResult {
+        title: crate::i18n::tr("VERA:LoadingFailed"),
+        detail: crate::app::recent_replays::recording_problem(error)
+            .unwrap_or_else(|| format!("{error:#}")),
+    });
+}
+
 fn fail_loading_with(
     state: &mut AppState,
     policy: LoadingFailurePolicy,
@@ -3723,6 +3787,14 @@ fn fail_loading_with(
         policy,
     );
     reset_loading_presentation(&mut state.renderer, &mut state.loading);
+    if state.frontend.replays.watches_in_own_copy() {
+        show_recording_failure(
+            &mut state.frontend.chrome,
+            &mut state.match_state.match_diagnostics,
+            &err,
+        );
+        return;
+    }
     if state.frontend.replays.playing() {
         crate::app::App::replays(state, crate::app::shell_driver::ReplaysStep::Return);
         if notify {

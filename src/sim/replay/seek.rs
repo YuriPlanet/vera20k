@@ -2,7 +2,7 @@
 //! A journal can have an optional indexed archive. A plain recording
 //! acquires its local points as playback proceeds.
 
-use super::{ReplayNetworkBoundary, ReplayPlayback};
+use super::{RecordingPlayback, ReplayNetworkBoundary, ReplayPlayback};
 use crate::sim::runtime::SimRuntime;
 use crate::sim::snapshot_restore::ReplayPoint;
 use crate::sim::world::FrameEffects;
@@ -14,6 +14,18 @@ const MAX_CACHE: usize = 128 << 20;
 struct Anchor {
     point: ReplayPoint,
     network: ReplayNetworkBoundary,
+    /// Where a CnCNet client's recording stood.
+    recording: Option<RecordingPlayback>,
+}
+
+impl Anchor {
+    fn storage(&self) -> usize {
+        let recording = self
+            .recording
+            .as_ref()
+            .map_or(0, RecordingPlayback::storage);
+        self.point.storage().saturating_add(recording)
+    }
 }
 
 struct Chase {
@@ -71,13 +83,24 @@ impl ViewerCache {
             self.stats.indexed -= 1;
         }
         if let Some(anchor) = self.points.remove(&index) {
-            self.stats.storage -= anchor.point.storage();
+            self.stats.storage -= anchor.storage();
             self.stats.points -= 1;
         }
     }
 
-    fn insert(&mut self, index: usize, point: ReplayPoint, network: &ReplayNetworkBoundary) {
-        let bytes = point.storage();
+    fn insert(
+        &mut self,
+        index: usize,
+        point: ReplayPoint,
+        network: &ReplayNetworkBoundary,
+        recording: Option<&RecordingPlayback>,
+    ) {
+        let anchor = Anchor {
+            point,
+            network: network.clone(),
+            recording: recording.cloned(),
+        };
+        let bytes = anchor.storage();
         if bytes > MAX_CACHE {
             self.stats.skipped += 1;
             return;
@@ -104,13 +127,7 @@ impl ViewerCache {
         }
         self.stats.storage += bytes;
         self.stats.points += 1;
-        self.points.insert(
-            index,
-            Anchor {
-                point,
-                network: network.clone(),
-            },
-        );
+        self.points.insert(index, anchor);
     }
 
     pub(super) fn remember(
@@ -118,6 +135,7 @@ impl ViewerCache {
         runtime: &mut SimRuntime,
         index: usize,
         network: &ReplayNetworkBoundary,
+        recording: Option<&RecordingPlayback>,
     ) {
         if !index.is_multiple_of(self.stats.interval)
             || self.points.contains_key(&index)
@@ -126,7 +144,7 @@ impl ViewerCache {
             return;
         }
         match runtime.simulation.replay_point() {
-            Ok(point) => self.insert(index, point, network),
+            Ok(point) => self.insert(index, point, network, recording),
             Err(error) => {
                 self.stats.skipped += 1;
                 log::warn!("Skipping replay cache at {index}: {error:#}");
@@ -167,7 +185,12 @@ impl ReplayPlayback {
             chase: None,
             minutes,
         });
-        cache.insert(0, runtime.simulation.replay_point()?, &self.network);
+        cache.insert(
+            0,
+            runtime.simulation.replay_point()?,
+            &self.network,
+            self.recording.as_ref(),
+        );
         ensure!(
             cache.points.contains_key(&0),
             "replay origin exceeds cache budget"
@@ -185,7 +208,10 @@ impl ReplayPlayback {
     }
 
     pub fn duration_frames(&self) -> usize {
-        self.replay.ticks.len()
+        match &self.recording {
+            Some(recording) => recording.frames(),
+            None => self.replay.ticks.len(),
+        }
     }
 
     pub fn tick_hz(&self) -> u32 {
@@ -258,6 +284,7 @@ impl ReplayPlayback {
                                 checksum,
                                 every_frame_network: self.network.every_frame_network,
                             },
+                            None,
                         )
                     })
             } else {
@@ -267,10 +294,10 @@ impl ReplayPlayback {
                     .context("no usable replay origin")?;
                 current
                     .restore_replay_point(&anchor.point)
-                    .map(|runtime| (runtime, anchor.network.clone()))
+                    .map(|runtime| (runtime, anchor.network.clone(), anchor.recording.clone()))
             };
-            let (runtime, network) = match result {
-                Ok(pair) => pair,
+            let (runtime, network, recording) = match result {
+                Ok(position) => position,
                 Err(error) => {
                     cache.stats.rejected += 1;
                     if origin == 0 {
@@ -291,6 +318,7 @@ impl ReplayPlayback {
                     seek: None,
                     index: origin,
                     replay: self.replay.clone(),
+                    recording,
                     tick_ms: self.tick_ms,
                     network,
                     initial_effects: Vec::new(),
@@ -331,6 +359,7 @@ impl ReplayPlayback {
                     &mut chase.runtime,
                     chase.playback.index,
                     &chase.playback.network,
+                    chase.playback.recording.as_ref(),
                 );
             }
         }
@@ -341,6 +370,7 @@ impl ReplayPlayback {
         cache.target = None;
         self.index = target;
         self.network = chase.playback.network;
+        self.recording = chase.playback.recording;
         self.initial_effects.clear();
         Ok(Some(chase.runtime))
     }

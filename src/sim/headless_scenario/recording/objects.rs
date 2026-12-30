@@ -24,6 +24,7 @@ pub(super) enum Named {
     Unknown,
 }
 
+#[derive(Clone)]
 struct Known {
     stable: u64,
     /// The house it belongs to, by position, or did when it was last there.
@@ -32,13 +33,17 @@ struct Known {
 
 /// Every object seen so far, by its native ID. An object stays listed once it
 /// is gone: the order's own checks decide what a dead target means.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct RecordedObjects {
     /// `None` once two objects had the same ID, which then names neither.
     known: HashMap<i32, Option<Known>>,
 }
 
 impl RecordedObjects {
+    pub(super) fn storage(&self) -> usize {
+        self.known.capacity() * size_of::<(i32, Option<Known>)>()
+    }
+
     /// Lists the objects on the map before a frame's orders. An order can only
     /// name an object its player already saw.
     pub(super) fn observe(&mut self, sim: &Simulation) {

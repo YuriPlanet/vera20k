@@ -83,7 +83,7 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
   summary goes to `OUT/browsers.log`.
 
 Clients never show a window: `run.sh` sets `VERA20K_SPAWN_HIDDEN_WINDOW=1`,
-which (for `-SPAWN` launches only) creates the window invisible, keeps the
+which (for `-SPAWN` and `--replay` launches only) creates the window invisible, keeps the
 event loop servicing it as if shown (macOS otherwise parks an occluded
 shell/loading screen), and on macOS gives the process the `Prohibited`
 activation policy (no Dock icon or menu bar). Never run these clients without

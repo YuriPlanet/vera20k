@@ -4,6 +4,7 @@ use super::*;
 use crate::sim::commander_bridge::ReplayTrips;
 use crate::sim::ext_state::PendingOrder;
 use crate::sim::timer::CdTimer;
+use crate::sim::world::KeptOriginalOrder;
 use crate::sim::{rng::SimRng, runtime::SimRuntime};
 use crate::util::gzip::CompressedBuffer;
 use crate::util::save_codec;
@@ -21,6 +22,7 @@ struct Checkpoint {
 pub struct ReplayPoint {
     data: CompressedBuffer,
     extras: CompressedBuffer,
+    original_order: KeptOriginalOrder,
     tick: u64,
     hash: u64,
 }
@@ -51,7 +53,10 @@ struct ViewerExtras {
 
 impl ReplayPoint {
     pub fn storage(&self) -> usize {
-        self.data.storage().saturating_add(self.extras.storage())
+        self.data
+            .storage()
+            .saturating_add(self.extras.storage())
+            .saturating_add(self.original_order.storage())
     }
 
     pub fn tick(&self) -> u64 {
@@ -112,6 +117,7 @@ impl Simulation {
         Ok(ReplayPoint {
             data: CompressedBuffer::new(&world)?,
             extras: CompressedBuffer::new(&extras)?,
+            original_order: self.original_order(),
             tick: self.session.tick(),
             hash: self.state_hash(),
         })
@@ -214,12 +220,19 @@ impl SimRuntime {
     /// Only accepts an opaque point captured by this process. The caller
     /// owns the replay cursor, network checksum ring and presentation reset.
     pub fn restore_replay_point(&self, point: &ReplayPoint) -> Result<Self> {
-        self.restore_replay_payload(
+        let mut runtime = self.restore_replay_payload(
             &point.data.decode()?,
             &point.extras.decode()?,
             point.tick,
             point.hash,
-        )
+        )?;
+        ensure!(
+            runtime
+                .simulation
+                .resume_original_order(&point.original_order),
+            "replay display differs"
+        );
+        Ok(runtime)
     }
 
     /// An older minute may lack information needed for a later clear even
@@ -399,7 +412,10 @@ impl SimRuntime {
             terrain,
             *fresh.terrain_speed_config(),
         )?;
-        restored.prepare_authored_replay_world();
+        // A CnCNet client's recorded match goes on in the original's order.
+        if self.resources.rules.recording().is_none() {
+            restored.prepare_authored_replay_world();
+        }
         if let Some(extra) = viewer {
             restored
                 .commander_profiles_mut()

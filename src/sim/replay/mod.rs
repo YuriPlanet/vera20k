@@ -9,6 +9,8 @@ const MAX_REPLAY_BYTES: u64 = 512 << 20;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
+use crate::sim::headless_scenario::recording;
+
 mod player;
 pub use player::*;
 pub mod yrrp;
@@ -16,6 +18,33 @@ pub mod yrrp;
 mod archive;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use archive::LiveMinutes;
+
+impl ReplayPlayback {
+    /// Play a CnCNet client's recording in `runtime`, the recorded match
+    /// before its first frame. It has checksums but none of VERA's hashes, so
+    /// a difference is counted ([`Self::recording_run`]) and playback goes on.
+    pub fn for_recording(
+        runtime: &mut crate::sim::runtime::SimRuntime,
+        recording: std::sync::Arc<yrrp::Recording>,
+    ) -> Self {
+        let sim = &mut runtime.simulation;
+        sim.set_debug_session_context(crate::sim::cheats::DebugSessionContext::Replay);
+        let header = ReplayHeader {
+            pixel_conversion_bounds: sim.session().pixel_conversion_bounds(),
+            version: REPLAY_VERSION,
+            // What the viewer reads as time; the match counts frames alone.
+            tick_hz: recording.frames_per_second().into(),
+            seed: sim.session().seed(),
+            map_name: sim.session().map_name().to_owned(),
+            rules_hash: 0,
+        };
+        Self::with_recording(
+            header,
+            recording::RecordingPlayback::start(recording, sim),
+            crate::sim::headless_scenario::SIM_TICK_MS,
+        )
+    }
+}
 
 impl ReplayLog {
     pub fn load(path: &Path) -> Result<Self> {

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use winit::event_loop::EventLoop;
 
 use crate::app::frontend::launch::{AppLaunchMode, parse_launch_args};
+use crate::app::restart;
 
 static STARTUP_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -189,7 +190,7 @@ pub struct RunEnd {
     status: i32,
     /// The fresh start the Mods page or the edition switch asked for
     /// (`app::restart`); [`finish`] starts it once this copy is gone.
-    restart: Option<crate::app::restart::Restart>,
+    restart: Option<restart::Restart>,
 }
 
 impl RunEnd {
@@ -211,8 +212,23 @@ pub fn run(app_bundle: bool) -> Result<RunEnd> {
 
 pub fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>) -> Result<RunEnd> {
     crate::app::startup_timing::begin();
-    let (mod_switch, args) = crate::app::mods::take_switch(args.into_iter().collect())?;
-    let launch_mode = parse_launch_args(args)?;
+    let (open_replays, args) = restart::take_open_replays(args.into_iter().collect());
+    let (mod_switch, args) = crate::app::mods::take_switch(args)?;
+    let from_replay_list = args.iter().any(|arg| arg == restart::FROM_REPLAY_LIST);
+    let launch_mode = match parse_launch_args(args) {
+        Ok(launch_mode) => launch_mode,
+        // The recording changed since the Replays page checked it.
+        Err(error) if from_replay_list => {
+            log::error!("The recording did not start: {error:#}");
+            return Ok(RunEnd {
+                status: 0,
+                restart: Some(restart::Restart::ReplayList {
+                    problem: Some(format!("{error:#}")),
+                }),
+            });
+        }
+        Err(error) => return Err(error),
+    };
 
     // Help and an invalid switch must work without a display server or an OS
     // event loop, including when called from a non-main thread by a headless
@@ -227,12 +243,15 @@ pub fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>)
     // Create the OS event loop. This drives the entire application:
     // window events, input, redraws, lifecycle events.
     let mut builder = EventLoop::builder();
-    // A `-SPAWN` test run with its opt-in invisible window (tools/spawn/README.md)
+    // A `-SPAWN` or `--replay` test run with its opt-in invisible window
+    // (tools/spawn/README.md)
     // and a hidden map-picture run also stay out of the Dock and menu bar.
     #[cfg(target_os = "macos")]
     if matches!(&launch_mode, AppLaunchMode::MapPicture(_))
-        || matches!(&launch_mode, AppLaunchMode::Spawn(_))
-            && crate::app::App::spawn_hidden_window_requested()
+        || matches!(
+            &launch_mode,
+            AppLaunchMode::Spawn(_) | AppLaunchMode::Replay(_)
+        ) && crate::app::App::spawn_hidden_window_requested()
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder.with_activation_policy(ActivationPolicy::Prohibited);
@@ -251,7 +270,13 @@ pub fn run_with_args(app_bundle: bool, args: impl IntoIterator<Item = OsString>)
     // from 62 FPS and 63 ticks a second to 9 and 0. Without raw input it stays at 62 and 63.
     event_loop.listen_device_events(winit::event_loop::DeviceEvents::Never);
 
-    run_with(launch_mode, app_bundle, event_loop, mod_switch)
+    run_with(
+        launch_mode,
+        app_bundle,
+        event_loop,
+        mod_switch,
+        open_replays,
+    )
 }
 
 /// Both exits leave through the same WinMain shutdown (`0x006BE0EB`), which
@@ -279,7 +304,7 @@ pub fn run_with_loop(
     event_loop: EventLoop<()>,
 ) -> Result<i32> {
     crate::app::startup_timing::begin();
-    run_with(launch_mode, app_bundle, event_loop, None).map(|end| end.status)
+    run_with(launch_mode, app_bundle, event_loop, None, None).map(|end| end.status)
 }
 
 /// [`run_with_loop`] for a launcher that hands over an entry, such as an
@@ -292,13 +317,19 @@ pub fn run_with_loop_and_entry(
 ) -> Result<i32> {
     crate::app::startup_timing::begin();
     let mod_switch = entry.and_then(crate::app::mods::launch_entry_switch);
-    run_with(launch_mode, app_bundle, event_loop, mod_switch).map(|end| end.status)
+    run_with(launch_mode, app_bundle, event_loop, mod_switch, None).map(|end| end.status)
 }
 
 /// Whether these process arguments would open an interactive game window, so
 /// a single-instance refusal may show a dialog instead of only stderr.
 fn is_interactive_invocation(args: &[OsString]) -> bool {
-    let Ok((_, args)) = crate::app::mods::take_switch(args.to_vec()) else {
+    // Not by parsing: that would read the whole replay, only to read it again
+    // for playback. A player is watching if the Replays page started it.
+    if args.first().is_some_and(|arg| arg == "--replay") {
+        return args.iter().any(|arg| arg == restart::FROM_REPLAY_LIST);
+    }
+    let (_, args) = restart::take_open_replays(args.to_vec());
+    let Ok((_, args)) = crate::app::mods::take_switch(args) else {
         return false;
     };
     matches!(parse_launch_args(args), Ok(AppLaunchMode::Interactive(_)))
@@ -358,6 +389,7 @@ fn run_with(
     app_bundle: bool,
     event_loop: EventLoop<()>,
     mut mod_switch: Option<crate::app::mods::ModSwitch>,
+    open_replays: Option<restart::OpenReplays>,
 ) -> Result<RunEnd> {
     struct StopWatchdogOnDrop;
     impl Drop for StopWatchdogOnDrop {
@@ -378,11 +410,16 @@ fn run_with(
     crate::sim::parallel::start_worker_pool();
     crate::app::startup_timing::mark("worker pool ready");
     // A player started this launch and may have no console: a failure that
-    // ends it shows a message box. Spawn, replay and capture launches come
-    // from other programs and scripts, which must never wait on a click.
+    // ends it shows a message box. Spawn, capture and other replay launches
+    // come from other programs and scripts, which must never wait on a click.
     // Desktop `main` already did this before opening the log; this covers
     // Android and callers that enter `run_with` directly.
-    if matches!(launch_mode, AppLaunchMode::Interactive(_)) {
+    let watched = match &launch_mode {
+        AppLaunchMode::Interactive(_) => true,
+        AppLaunchMode::Replay(request) => request.from_list(),
+        _ => false,
+    };
+    if watched {
         crate::app::system_dialog::enable_fatal_messages();
         // Those messages read in the system's language until the settings
         // folder's choice loads (`initialize`).
@@ -473,7 +510,7 @@ fn run_with(
             crate::app::App::new_tactical_capture(request)
         }
     };
-    app.set_mod_switch(mod_switch);
+    app.set_launch_choices(mod_switch, open_replays);
     app.set_sim_wake(event_loop.create_proxy());
     crate::app::startup_timing::mark("app ready");
     crate::util::crash::breadcrumb("lifecycle/app_ready", 0);
@@ -529,7 +566,7 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
     if status == 0
         && let Some(restart) = restart
     {
-        crate::app::restart::start_again(restart);
+        restart::start_again(restart);
     }
     // docs/en/spawn.md: a `-SPAWN` launch exits with its result's status.
     Ok(status)
@@ -538,7 +575,8 @@ pub fn finish(result: Result<RunEnd>) -> Result<i32> {
 #[cfg(all(test, tests_root))]
 mod tests {
     use super::{
-        finish_decoder_handoff, is_interactive_invocation, run_with_args, should_mark_session_clean,
+        finish_decoder_handoff, is_interactive_invocation, restart, run_with_args,
+        should_mark_session_clean,
     };
     use std::ffi::OsString;
     use std::sync::{Arc, Mutex};
@@ -548,12 +586,42 @@ mod tests {
         assert!(is_interactive_invocation(&[]));
         assert!(!is_interactive_invocation(&[OsString::from("-SPAWN")]));
         assert!(!is_interactive_invocation(&[OsString::from("--replay")]));
+        let from_list = ["--replay", "a.yrrp", "--ra2-dir", "b"].map(OsString::from);
+        assert!(!is_interactive_invocation(&from_list));
+        let from_list: Vec<_> = from_list
+            .into_iter()
+            .chain([restart::FROM_REPLAY_LIST.into()])
+            .collect();
+        assert!(is_interactive_invocation(&from_list));
         assert!(!is_interactive_invocation(&[OsString::from(
             "--shell-capture"
         )]));
         assert!(!is_interactive_invocation(&[OsString::from(
             "--map-picture"
         )]));
+    }
+
+    /// The copy that was to play a recording leads back to the page that
+    /// started it, once, with the reason.
+    #[test]
+    fn a_recording_that_does_not_open_leads_back_to_the_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.yrrp");
+        std::fs::write(&file, b"text").unwrap();
+        let mut args: Vec<OsString> = vec![
+            "--replay".into(),
+            file.into(),
+            "--ra2-dir".into(),
+            folder.path().into(),
+        ];
+        assert!(run_with_args(false, args.clone()).is_err());
+        args.push(restart::FROM_REPLAY_LIST.into());
+        let end = run_with_args(false, args).unwrap();
+        assert_eq!(end.status, 0);
+        let Some(restart::Restart::ReplayList { problem }) = end.restart else {
+            panic!("back to the list")
+        };
+        assert!(!problem.unwrap().is_empty());
     }
 
     #[test]

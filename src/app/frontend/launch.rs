@@ -7,6 +7,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -20,6 +21,8 @@ pub use crate::app::diagnostics::tactical_capture::request::{
 use crate::app::frontend::startup_options::{
     RetailStartupOptions, StartupExit, consume_retail_switches,
 };
+use crate::sim::headless_scenario::recording::RecordedMatch;
+use crate::sim::replay::yrrp;
 #[cfg(feature = "video")]
 use crate::app::diagnostics::replay_video::REPLAY_VIDEO_FLAG;
 #[cfg(feature = "video")]
@@ -56,10 +59,7 @@ where
             usage
         );
         let retail_dir = PathBuf::from(args.next().context(usage)?);
-        let cncnet = path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("yrrp"));
-        if cncnet && !convert {
+        if yrrp::is_recording(&path) && !convert {
             let client_dir = match args.next() {
                 Some(name) if name == "--client-dir" => {
                     Some(PathBuf::from(args.next().context(usage)?))
@@ -107,10 +107,10 @@ fn verify_cncnet_recording(
     retail_dir: &Path,
     client_dir: Option<&Path>,
 ) -> Result<i32> {
-    let recording = crate::sim::replay::yrrp::Recording::read(path)?;
+    let recorded = RecordedMatch::open(path, retail_dir, client_dir)?;
     // The recording's own settings choose the edition, not this launch's.
-    crate::util::ra2_launch::set_client_match(recording.settings.ra2_mode);
-    let run = crate::headless_scenario::play_recording(retail_dir, client_dir, &recording)?;
+    crate::util::ra2_launch::set_client_match(recorded.recording().settings.ra2_mode);
+    let run = crate::headless_scenario::play_recording(&recorded)?;
     println!("{}", serde_json::to_string(&run)?);
     if !run.complete {
         eprintln!("The recording was cut off. It was played up to its last whole frame.");
@@ -569,17 +569,54 @@ pub enum AppLaunchMode {
 
 #[derive(Debug)]
 pub struct ReplayLaunchRequest {
-    pub(crate) replay: std::sync::Arc<crate::sim::replay::ReplayLog>,
+    pub(crate) watched: WatchedFile,
     pub(crate) retail_dir: PathBuf,
-    pub(crate) capture_output: Option<PathBuf>,
-    pub(crate) replay_sha256: String,
-    /// The recorded map beside the replay file or one folder up: a -SPAWN
-    /// game's map exists in no game folder. A file with other bytes is ignored.
-    pub(crate) map_beside: Option<String>,
     /// A hidden replay-video launch reuses this request for its retail folder;
     /// its own session owns the encoder and the frame loop.
     #[cfg(feature = "video")]
     pub(crate) video: Option<ReplayVideoRequest>,
+}
+
+/// What a `--replay` launch plays.
+#[derive(Debug)]
+pub(crate) enum WatchedFile {
+    Replay {
+        replay: Arc<crate::sim::replay::ReplayLog>,
+        capture_output: Option<PathBuf>,
+        replay_sha256: String,
+        /// The recorded map beside the replay file or one folder up: a -SPAWN
+        /// game's map exists in no game folder. A file with other bytes is
+        /// ignored.
+        map_beside: Option<String>,
+    },
+    /// A CnCNet client's recording.
+    Recording {
+        recorded: Arc<RecordedMatch>,
+        /// The Replays page of an ordinary launch started this copy, and
+        /// leaving the match starts that launch again (`app::restart`).
+        from_list: bool,
+    },
+}
+
+impl ReplayLaunchRequest {
+    /// The CnCNet client's recording this launch plays, if it is one.
+    pub(crate) fn recorded(&self) -> Option<&Arc<RecordedMatch>> {
+        match &self.watched {
+            WatchedFile::Recording { recorded, .. } => Some(recorded),
+            WatchedFile::Replay { .. } => None,
+        }
+    }
+
+    /// Whether the Replays page of another launch started this one.
+    pub(crate) fn from_list(&self) -> bool {
+        matches!(
+            self.watched,
+            WatchedFile::Recording {
+                from_list: true,
+                ..
+            }
+        )
+    }
 }
 
 /// The map file to load instead of the installed one: the map a packed
@@ -636,6 +673,22 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
         .canonicalize()
         .context("replay retail directory")?;
     ensure!(retail_dir.is_dir(), "replay retail path is not a directory");
+    if yrrp::is_recording(&path) {
+        let (client_dir, from_list) = recording_options(args)?;
+        return Ok(AppLaunchMode::Replay(ReplayLaunchRequest {
+            watched: WatchedFile::Recording {
+                recorded: Arc::new(RecordedMatch::open(
+                    &path,
+                    &retail_dir,
+                    client_dir.as_deref(),
+                )?),
+                from_list,
+            },
+            retail_dir,
+            #[cfg(feature = "video")]
+            video: None,
+        }));
+    }
     let capture_output = match args.next() {
         None => None,
         Some(flag) => {
@@ -671,14 +724,42 @@ fn parse_replay_args(args: Vec<OsString>) -> Result<AppLaunchMode> {
     let (replay, replay_sha256) = crate::sim::replay::ReplayLog::load_bound(&path)?;
     let map_beside = replay_map_file(&path, &replay)?;
     Ok(AppLaunchMode::Replay(ReplayLaunchRequest {
-        map_beside,
-        replay: std::sync::Arc::new(replay),
+        watched: WatchedFile::Replay {
+            map_beside,
+            replay: Arc::new(replay),
+            capture_output,
+            replay_sha256,
+        },
         retail_dir,
-        capture_output,
-        replay_sha256,
         #[cfg(feature = "video")]
         video: None,
     }))
+}
+
+/// What may follow `--replay <recording.yrrp> --ra2-dir <directory>`: the
+/// client's folder, and whether the Replays page started this copy.
+fn recording_options(mut args: impl Iterator<Item = OsString>) -> Result<(Option<PathBuf>, bool)> {
+    let mut client_dir = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--client-dir") if client_dir.is_none() => {
+                let folder = args
+                    .next()
+                    .context("--client-dir needs a CnCNet directory")?;
+                client_dir = Some(PathBuf::from(folder));
+            }
+            // The rest is the ordinary launch's own.
+            Some(crate::app::restart::FROM_REPLAY_LIST) => return Ok((client_dir, true)),
+            Some("--replay-capture") => {
+                bail!("--replay-capture does not work with a CnCNet recording")
+            }
+            _ => bail!(
+                "usage: vera20k --replay <recording.yrrp> --ra2-dir <retail-directory> \
+                 [--client-dir <cncnet-directory>]"
+            ),
+        }
+    }
+    Ok((client_dir, false))
 }
 
 /// Parse the hidden replay-to-video harness. Capture values bypass the retail
@@ -1023,9 +1104,17 @@ mod tests {
             replay
                 .write_json(&mut std::fs::File::create(&path).unwrap())
                 .unwrap();
-            let entries = recent_replays::list(&root);
+            let entries = recent_replays::list(&root, None);
             assert_eq!(entries.len(), 1);
-            let AppLaunchMode::Replay(request) = parse_launch_args([
+            let AppLaunchMode::Replay(ReplayLaunchRequest {
+                watched:
+                    WatchedFile::Replay {
+                        replay,
+                        replay_sha256,
+                        ..
+                    },
+                ..
+            }) = parse_launch_args([
                 OsString::from("--replay"),
                 entries[0].path.clone().into_os_string(),
                 OsString::from("--ra2-dir"),
@@ -1034,15 +1123,12 @@ mod tests {
             .unwrap() else {
                 panic!("expected replay playback")
             };
-            let mut loaded = headless::load_replay_start(
-                &retail,
-                map,
-                request.replay.standalone_startup().unwrap(),
-            )
-            .unwrap();
+            let mut loaded =
+                headless::load_replay_start(&retail, map, replay.standalone_startup().unwrap())
+                    .unwrap();
             crate::sim::replay::prepare_authored_replay_world(&mut loaded.runtime.simulation);
             let mut client = MatchDiagnosticsState::default();
-            client.begin_playback(request.replay, None, request.replay_sha256);
+            client.begin_playback(replay, None, replay_sha256);
             client
                 .install_playback(
                     &mut loaded.runtime,
@@ -1070,6 +1156,53 @@ mod tests {
             assert_eq!(result.final_state_hash, recorded.simulation.state_hash());
             std::fs::remove_dir_all(root).unwrap();
         });
+    }
+
+    #[test]
+    fn a_recording_takes_the_clients_folder_and_the_former_launch() {
+        let read = |args: &[&str]| recording_options(args.iter().map(OsString::from));
+        assert_eq!(read(&[]).unwrap(), (None, false));
+        let client = Some(PathBuf::from("/client"));
+        assert_eq!(
+            read(&["--client-dir", "/client"]).unwrap(),
+            (client.clone(), false)
+        );
+        // The former launch's arguments are not this one's.
+        let marker = crate::app::restart::FROM_REPLAY_LIST;
+        let former = ["--client-dir", "/client", marker, "-ra2", "--client-dir"];
+        assert_eq!(read(&former).unwrap(), (client, true));
+        assert_eq!(read(&[marker]).unwrap(), (None, true));
+        for wrong in [
+            &["--client-dir"][..],
+            &["--client-dir", "a", "--client-dir", "b"],
+            &["-ra2"],
+        ] {
+            assert!(read(wrong).is_err(), "{wrong:?}");
+        }
+        let capture = read(&["--replay-capture", "a.png"]).unwrap_err();
+        assert!(capture.to_string().contains("--replay-capture"));
+    }
+
+    /// The file's own reader answers for a recording, whatever its case.
+    #[test]
+    fn a_recording_that_cannot_be_read_is_refused_at_launch() {
+        use crate::sim::replay::yrrp::RecordingError;
+
+        let root = test_directory("replay-yrrp");
+        let path = root.join("match.YRRP");
+        std::fs::write(&path, b"none").unwrap();
+        let error = parse_launch_args([
+            OsString::from("--replay"),
+            path.into_os_string(),
+            OsString::from("--ra2-dir"),
+            root.clone().into_os_string(),
+        ])
+        .unwrap_err();
+        assert!(
+            error.downcast_ref::<RecordingError>().is_some(),
+            "{error:#}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

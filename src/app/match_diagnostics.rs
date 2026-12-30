@@ -23,7 +23,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::sim::headless_scenario::recording::RecordingRun;
 use crate::sim::replay::ReplayLog;
+use crate::sim::replay::yrrp::Recording;
 #[path = "match_diagnostics/replay_controls.rs"]
 mod replay_controls;
 pub use replay_controls::{ReplayBar, ReplayButton, ReplayTime};
@@ -113,6 +115,7 @@ impl MatchDiagnosticsState {
 
 enum ReplayPlaybackState {
     Loading(std::sync::Arc<ReplayLog>),
+    LoadingRecording(std::sync::Arc<Recording>),
     Playing(crate::sim::replay::ReplayPlayback),
     Failed(String),
 }
@@ -441,20 +444,33 @@ impl MatchDiagnosticsState {
         self.replay_artifact_sha256 = Some(replay_sha256);
     }
 
+    /// [`Self::begin_playback`] for a CnCNet client's recording.
+    pub fn begin_recording(&mut self, recording: std::sync::Arc<Recording>) {
+        self.end_playback();
+        self.replay_playback = Some(ReplayPlaybackState::LoadingRecording(recording));
+    }
+
     pub fn install_playback(
         &mut self,
         runtime: &mut crate::sim::runtime::SimRuntime,
         source: &crate::map::source::LoadedMapSource,
         map_hash: u64,
     ) -> anyhow::Result<Vec<crate::sim::trigger_runtime::TriggerEffect>> {
-        let replay = match self.replay_playback.take() {
-            Some(ReplayPlaybackState::Loading(replay)) => replay,
+        use crate::sim::replay::ReplayPlayback;
+
+        let playback = match self.replay_playback.take() {
+            Some(ReplayPlaybackState::Loading(replay)) => {
+                ReplayPlayback::prepare(runtime, replay, source, map_hash)
+            }
+            Some(ReplayPlaybackState::LoadingRecording(recording)) => {
+                Ok(ReplayPlayback::for_recording(runtime, recording))
+            }
             other => {
                 self.replay_playback = other;
                 anyhow::bail!("replay loader lost its immutable startup");
             }
         };
-        match crate::sim::replay::ReplayPlayback::prepare(runtime, replay, source, map_hash) {
+        match playback {
             Ok(mut playback) => {
                 let effects = playback.take_initial_effects();
                 if self.replay_capture_output.is_none()
@@ -489,7 +505,9 @@ impl MatchDiagnosticsState {
 
     pub fn playback_status(&self) -> Option<String> {
         Some(match self.replay_playback.as_ref()? {
-            ReplayPlaybackState::Loading(_) => crate::i18n::tr("VERA:LoadingReplay"),
+            ReplayPlaybackState::Loading(_) | ReplayPlaybackState::LoadingRecording(_) => {
+                crate::i18n::tr("VERA:LoadingReplay")
+            }
             ReplayPlaybackState::Failed(error) => {
                 crate::i18n::tr_fill("VERA:ReplayFailed", &[("error", error)])
             }
@@ -499,8 +517,12 @@ impl MatchDiagnosticsState {
                     "VERA:ReplayFailed",
                     &[("error", &self.controls.error.as_deref().unwrap_or_default())],
                 ),
-                None if playback.is_finished() => crate::i18n::tr("VERA:ReplayEnded"),
-                None => crate::i18n::tr("VERA:ReplayPlaying"),
+                None => {
+                    let time = |frame: u32| {
+                        replay_controls::clock(frame as usize, playback.tick_hz() as usize)
+                    };
+                    played_status(playback.is_finished(), playback.recording_run(), time)
+                }
             },
         })
     }
@@ -1175,8 +1197,97 @@ fn reserve_segment_path(
     }
 }
 
+/// The status line of a replay that plays or has ended. `run` is what a CnCNet
+/// client's recording did so far, `time` a frame's place in it.
+fn played_status(
+    finished: bool,
+    run: Option<&RecordingRun>,
+    time: impl Fn(u32) -> String,
+) -> String {
+    use crate::i18n::{tr, tr_fill};
+
+    // The recorded match took another course from here on.
+    let differs = run.and_then(|run| run.first_difference);
+    let status = match (finished, differs.map(|first| time(first.frame))) {
+        (false, None) => tr("VERA:ReplayPlaying"),
+        (true, None) => tr("VERA:ReplayEnded"),
+        (false, Some(time)) => tr_fill("VERA:RecordingDiffers", &[("time", &time)]),
+        (true, Some(time)) => tr_fill("VERA:RecordingEndedDiffers", &[("time", &time)]),
+    };
+    let Some(run) = run.filter(|_| finished) else {
+        return status;
+    };
+    let unchecked = run.frames.saturating_sub(run.checksums);
+    let notes = [
+        (!run.complete).then(|| tr("VERA:RecordingCutOff")),
+        (unchecked > 0).then(|| {
+            tr_fill(
+                "VERA:RecordingUnchecked",
+                &[("count", &unchecked.to_string())],
+            )
+        }),
+    ];
+    // Whole sentences, before the line that ends without a full stop.
+    let mut text = String::new();
+    for note in notes.into_iter().flatten() {
+        text += &note;
+        if !note.ends_with('。') {
+            text.push(' ');
+        }
+    }
+    text + &status
+}
+
 #[cfg(all(test, tests_app_match))]
 mod tests {
+    #[test]
+    fn the_status_line_says_from_when_a_recording_differs() {
+        use super::{played_status, replay_controls::clock};
+        use crate::sim::headless_scenario::recording::{ChecksumDifference, RecordingRun};
+
+        let same = RecordingRun {
+            complete: true,
+            frames: 9_000,
+            checksums: 9_000,
+            ..RecordingRun::default()
+        };
+        let mut other = same.clone();
+        other.first_difference = Some(ChecksumDifference {
+            frame: 45 * 125,
+            ..ChecksumDifference::default()
+        });
+        let status = |finished, run: Option<&RecordingRun>| {
+            let text = played_status(finished, run, |frame| clock(frame as usize, 45));
+            assert!(!text.contains('{') && !text.contains("VERA:"), "{text}");
+            text
+        };
+        for finished in [false, true] {
+            let differs = status(finished, Some(&other));
+            assert!(differs.contains("02:05"), "{differs}");
+            assert_ne!(differs, status(finished, Some(&same)));
+            assert_eq!(status(finished, None), status(finished, Some(&same)));
+        }
+        assert_ne!(status(true, Some(&other)), status(false, Some(&other)));
+
+        // What the end also says of a recording that was cut off, and of
+        // frames that nothing was compared with.
+        let mut cut = same.clone();
+        cut.complete = false;
+        let mut unchecked = same.clone();
+        unchecked.checksums = 8_877;
+        assert_eq!(status(false, Some(&cut)), status(false, None));
+        assert_eq!(status(false, Some(&unchecked)), status(false, None));
+        let ended = status(true, None);
+        let note = |run| status(true, Some(run)).replacen(&ended, "", 1);
+        assert_eq!(
+            note(&cut),
+            format!("{} ", crate::i18n::tr("VERA:RecordingCutOff"))
+        );
+        assert!(status(true, Some(&cut)).ends_with(&ended));
+        assert!(note(&unchecked).contains("123"), "{}", note(&unchecked));
+        assert!(!note(&cut).contains("123"));
+    }
+
     use super::MatchDiagnosticsState;
     use crate::sim::replay::{ReplayHeader, ReplayLog};
     use std::path::PathBuf;
@@ -1440,6 +1551,11 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let kept = "a friend's match.vrep";
         std::fs::write(root.join(kept), b"kept").unwrap();
+        // The CnCNet client's recordings are never the game's to delete.
+        let recordings = (1..=30).map(|n| format!("replay_tick9_{n}.yrrp"));
+        for name in recordings.clone() {
+            std::fs::write(root.join(name), b"kept").unwrap();
+        }
         for seconds in 1..=22 {
             std::fs::write(root.join(format!("replay_tick9_{seconds}.vrep")), b"").unwrap();
         }
@@ -1454,7 +1570,7 @@ mod tests {
             keep_plain_segments: 1,
         };
         super::prune_old_segments(&current, off);
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1 + 22 + 26);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 31 + 22 + 26);
         super::prune_old_segments(&current, Default::default());
         let exists = |name: &str| root.join(name).is_file();
         assert!(exists("replay_tick9_1.vrep"));
@@ -1466,7 +1582,8 @@ mod tests {
         );
         assert!(!exists("replay_tick9_35.json.gz") && exists("replay_tick9_36.json.gz"));
         assert!(exists("replay_tick9_55.json"));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1 + 20 + 20);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 31 + 20 + 20);
+        assert!(recordings.into_iter().all(|name| exists(&name)));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -19,7 +19,8 @@ const INSERTION_SORT_MAX: usize = 32;
 /// near it.
 const SORT_DEPTH: u32 = 32;
 
-/// Never saved: a match played from a recording cannot be.
+/// Never saved: a match played from a recording cannot be. A viewer's jumps
+/// keep it in memory ([`KeptOriginalOrder`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OriginalOrder {
     /// `None` until the first frame, which lists what the start of the match
@@ -27,6 +28,25 @@ pub(crate) struct OriginalOrder {
     ground: Option<Vec<GroundMember>>,
     /// Secondary facings of units whose type has no turret, by stable ID.
     hidden_turrets: BTreeMap<u64, FacingClass>,
+}
+
+/// A match's [`OriginalOrder`], if it has one, and the display it refers to,
+/// for the replay points of an open viewer.
+#[derive(Debug, Clone, Default)]
+pub struct KeptOriginalOrder(Option<Box<(OriginalOrder, DisplayLayers)>>);
+
+impl KeptOriginalOrder {
+    /// Its size in memory, about.
+    pub fn storage(&self) -> usize {
+        self.0.as_ref().map_or(0, |kept| {
+            let (order, display) = &**kept;
+            let ground = order.ground.as_ref().map_or(0, Vec::len);
+            ground * size_of::<GroundMember>()
+                + order.hidden_turrets.len() * size_of::<(u64, FacingClass)>()
+                // Each member with its place, and where it is listed.
+                + display.ordered_ids().count() * size_of::<[u64; 4]>()
+        })
+    }
 }
 
 /// One Ground registration. It is stale once the display's own registration
@@ -150,6 +170,23 @@ impl ObjectSubstrate {
 }
 
 impl Simulation {
+    pub fn original_order(&self) -> KeptOriginalOrder {
+        let order = self.substrate.original_order.as_deref();
+        KeptOriginalOrder(
+            order.map(|order| Box::new((order.clone(), self.substrate.display.clone()))),
+        )
+    }
+
+    /// Goes on with the order of the match this one was restored from.
+    /// `false` when that match had other objects.
+    pub fn resume_original_order(&mut self, kept: &KeptOriginalOrder) -> bool {
+        let Some((order, display)) = kept.0.as_deref() else {
+            return true;
+        };
+        self.substrate.original_order = Some(Box::new(order.clone()));
+        self.substrate.display.resume_submissions(display)
+    }
+
     /// The per-frame sort of the Ground layer (`0x0055DBC8`), as Ares changes
     /// it (`0x00551A30`): one of fifteen parts and a quarter of the next.
     pub(in crate::sim::world) fn sort_original_ground(&mut self, rules: &RuleSet) {

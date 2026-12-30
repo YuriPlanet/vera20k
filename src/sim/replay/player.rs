@@ -27,6 +27,7 @@ use crate::sim::world::Simulation;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::TickLane;
 
+use super::recording::{RecordingPlayback, RecordingRun};
 pub use crate::sim::scenario_services::{ScenarioPauseInput, ScenarioServiceInput};
 pub use vera20k_sim_world::sim::replay::*;
 
@@ -1132,6 +1133,9 @@ pub struct ReplayPlayback {
     // Only a rendered viewer or an explicit seek verification builds a cache.
     seek: Option<Box<seek::ViewerCache>>,
     pub(super) replay: std::sync::Arc<ReplayLog>,
+    /// A CnCNet client's recording plays instead of `replay`, which then has
+    /// only a header.
+    recording: Option<RecordingPlayback>,
     index: usize,
     tick_ms: u32,
     pub(super) network: ReplayNetworkBoundary,
@@ -1330,6 +1334,7 @@ impl ReplayPlayback {
             .is_some_and(|startup| startup.every_frame_network);
         Ok(Self {
             replay,
+            recording: None,
             index: 0,
             seek: None,
             tick_ms,
@@ -1342,8 +1347,34 @@ impl ReplayPlayback {
         })
     }
 
+    /// Play `recording` instead of a journal; `header` describes its match.
+    pub fn with_recording(
+        header: ReplayHeader,
+        recording: RecordingPlayback,
+        tick_ms: u32,
+    ) -> Self {
+        Self {
+            seek: None,
+            replay: std::sync::Arc::new(ReplayLog::new(header)),
+            recording: Some(recording),
+            index: 0,
+            tick_ms,
+            network: ReplayNetworkBoundary {
+                checksum: crate::sim::command_queue::FrameChecksumState::new(),
+                every_frame_network: false,
+            },
+            initial_effects: Vec::new(),
+            failure: None,
+        }
+    }
+
+    /// What a CnCNet client's recording did so far; `None` for a VERA replay.
+    pub fn recording_run(&self) -> Option<&RecordingRun> {
+        self.recording.as_ref().map(RecordingPlayback::run)
+    }
+
     pub fn is_finished(&self) -> bool {
-        self.index == self.replay.ticks.len()
+        self.index == self.duration_frames()
     }
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
@@ -1381,7 +1412,7 @@ impl ReplayPlayback {
             self.failure = Some(format!("{error:#}"));
         } else if !self.is_finished() {
             if let Some(cache) = &mut self.seek {
-                cache.remember(runtime, self.index, &self.network);
+                cache.remember(runtime, self.index, &self.network, self.recording.as_ref());
             }
         }
         result.map(Some)
@@ -1392,6 +1423,22 @@ impl ReplayPlayback {
         runtime: &mut crate::sim::runtime::SimRuntime,
         effects: &mut crate::sim::world::FrameEffects<'_>,
     ) -> Result<crate::sim::world::SimFrameOutput> {
+        if let Some(recording) = &mut self.recording {
+            let output = recording
+                .advance(
+                    runtime,
+                    &mut effects.reborrow().with_network_commands(&mut self.network),
+                )?
+                .context("the recording has no more frames")?;
+            self.index += 1;
+            if self.index == recording.frames() {
+                log::info!(
+                    "The CnCNet recording ended: {}",
+                    serde_json::to_string(recording.run())?
+                );
+            }
+            return Ok(output);
+        }
         let entry = &self.replay.ticks[self.index];
         // A JSON replay carries raw interned ids, and `StringInterner::resolve`
         // panics on an unknown one. A recorded id was interned before its

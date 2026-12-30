@@ -1429,6 +1429,10 @@ impl App {
         match event {
             WindowEvent::CloseRequested => {
                 log::info!("Close requested");
+                if state.frontend.replays.watches_in_own_copy() {
+                    event_loop.exit();
+                    return;
+                }
                 Self::close_game(state, event_loop);
             }
             WindowEvent::Resized(size) => {
@@ -1500,8 +1504,7 @@ impl App {
                 // Fully covered on the backends that report it. Windows does
                 // not; see the `Resized` arm above. A spawn test run's
                 // deliberately invisible window keeps running as if shown.
-                let invisible_spawn =
-                    Self::invisible_spawn_window(&state.platform, &state.external_launch);
+                let invisible_spawn = Self::invisible_spawn_window(&state.platform);
                 Self::set_window_hidden(
                     &mut state.platform,
                     &mut state.frontend,

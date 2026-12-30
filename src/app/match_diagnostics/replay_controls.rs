@@ -115,13 +115,18 @@ pub struct ReplayTime {
     pub failed: bool,
 }
 
+/// The time of frame `index` as the bar shows it.
+pub(super) fn clock(index: usize, rate: usize) -> String {
+    let seconds = index / rate.max(1);
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
 impl ReplayTime {
     pub fn speed_label(index: u8) -> &'static str {
         ["1x", "2x", "4x", "8x", "0.25x", "0.5x", "0.75x"][index as usize]
     }
     pub fn clock(&self, index: usize) -> String {
-        let seconds = index / self.rate.max(1);
-        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+        clock(index, self.rate)
     }
 }
 

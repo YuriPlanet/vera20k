@@ -89,7 +89,7 @@ impl App {
         mod_switch: Option<ModSwitch>,
     ) -> Result<()> {
         let mut app = App::new_map_picture(request);
-        app.set_mod_switch(mod_switch);
+        app.set_launch_choices(mod_switch, None);
         let size = app
             .hidden_run
             .as_ref()
@@ -102,6 +102,7 @@ impl App {
             true,
             startup_options,
             false,
+            None,
             None,
             false,
             app.mod_switch.as_ref(),

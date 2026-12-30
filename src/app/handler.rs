@@ -1525,23 +1525,76 @@ impl App {
                 if let Some(request) = self.replay_request.take()
                     && !video_handled
                 {
-                    let loading = request.replay.standalone_startup().and_then(|startup| {
-                        crate::app::loading::pump::LoadingRequest::replay(
-                            startup,
-                            request.map_beside.as_deref(),
-                        )
-                    });
+                    use crate::app::frontend::launch::WatchedFile;
+                    use crate::app::loading::pump::LoadingRequest;
+
+                    let diagnostics = &mut state.match_state.match_diagnostics;
+                    let loading = match request.watched {
+                        WatchedFile::Replay {
+                            replay,
+                            capture_output,
+                            replay_sha256,
+                            map_beside,
+                        } => (replay.standalone_startup())
+                            .and_then(|startup| {
+                                LoadingRequest::replay(startup, map_beside.as_deref())
+                            })
+                            .inspect(|_| {
+                                diagnostics.begin_playback(
+                                    std::sync::Arc::clone(&replay),
+                                    capture_output,
+                                    replay_sha256,
+                                );
+                            }),
+                        WatchedFile::Recording {
+                            recorded,
+                            from_list,
+                        } => {
+                            if from_list {
+                                state.frontend.replays.begin_watch_in_own_copy();
+                            }
+                            diagnostics.begin_recording(recorded.recording().clone());
+                            LoadingRequest::recording(recorded)
+                        }
+                    };
                     match loading {
                         Ok(loading) => {
-                            state.match_state.match_diagnostics.begin_playback(
-                                request.replay,
-                                request.capture_output,
-                                request.replay_sha256,
-                            );
                             crate::app::loading::pump::begin_loading(&mut state, loading);
                         }
-                        Err(error) => log::error!("The diagnostic replay cannot start: {error:#}"),
+                        Err(error) => {
+                            log::error!("The diagnostic replay cannot start: {error:#}");
+                            if state.frontend.replays.watches_in_own_copy() {
+                                crate::app::loading::pump::show_recording_failure(
+                                    &mut state.frontend.chrome,
+                                    &mut state.match_state.match_diagnostics,
+                                    &error,
+                                );
+                            }
+                        }
                     }
+                }
+                // A card about the game's own files belongs to the ordinary
+                // launch, which finds the same.
+                if let Some(error) = state.frontend.main_menu.shell_error().map(str::to_owned) {
+                    super::shell_driver::leave_own_copy(
+                        &state.frontend.replays,
+                        &mut state.exit,
+                        Some(error),
+                    );
+                } else if let Some(page) = self.open_replays.take() {
+                    super::shell_driver::open_replays_first(
+                        &state.platform,
+                        &state.renderer,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &state.process_assets,
+                        &state.strings,
+                        &state.settings,
+                        &state.config,
+                        page,
+                    );
                 }
                 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
                 let mut browser_spawn_failure = None;
@@ -1595,7 +1648,11 @@ impl App {
                 if self.shell_capture.is_none() && self.hidden_run.is_none() {
                     crate::app::updater::launch(
                         &mut state.frontend.updater,
-                        state.external_launch.is_external(),
+                        // The player's own start made the check already, and
+                        // the copy that plays a recording has no main menu.
+                        state.external_launch.is_external()
+                            || self.startup_options.replays_first
+                            || state.frontend.replays.watches_in_own_copy(),
                     );
                 }
                 // Clip the cursor to the window on first launch (
@@ -1636,7 +1693,10 @@ impl App {
                     ));
                 }
                 log::error!("Failed to initialize: {:#}", err);
-                if self.spawn_request.is_some() || self.replay_request.is_some() {
+                if (self.replay_request.as_ref()).is_some_and(|request| request.from_list()) {
+                    // The Replays page says it.
+                    self.startup_failure = Some(format!("{err:#}"));
+                } else if self.spawn_request.is_some() || self.replay_request.is_some() {
                     self.startup_failure = Some(format!("Spawn initialization failed: {err:#}"));
                 } else if cfg!(not(all(target_arch = "wasm32", target_os = "unknown")))
                     && self.shell_capture.is_none()
@@ -1809,7 +1869,11 @@ impl ApplicationHandler for App {
             self.replay_request
                 .as_ref()
                 .map(|request| request.retail_dir.as_path()),
-            self.spawn_request.is_some() && Self::spawn_hidden_window_requested(),
+            self.replay_request
+                .as_ref()
+                .and_then(|request| request.recorded().cloned()),
+            (self.spawn_request.is_some() || self.replay_request.is_some())
+                && Self::spawn_hidden_window_requested(),
             self.mod_switch.as_ref(),
             self.spawn_request
                 .as_ref()
