@@ -1,0 +1,189 @@
+//! VERA's Mix Mods page (`ui::mix_mods_shell`), opened by Mix Mods on the Mods
+//! page: puts two or more installed mods together, in the order they are
+//! added, and restarts to play them.
+
+use crate::app::PlatformState;
+use crate::app::frontend::frontend_owners::MainMenuOwner;
+use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
+use crate::app::frontend::shell_layout::{ShellLayout, mix_mods_layout};
+use crate::app::input::state::MatchInputState;
+use crate::app::mods::{Listed, Mods, mix_rows};
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::shell_mods::{ask_play, replace_rows, sync_list, update_list, wheel_list};
+use crate::app::shell_route::ShellRoute;
+use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::audio::sfx::SfxPlayer;
+use crate::render::gpu::GpuContext;
+use crate::ui::mix_mods_shell::{ADD, BACK, DIALOG, PLAY, nodes};
+use crate::ui::mods_shell::ModsLayout;
+use crate::ui::movies_credits_shell::family_list_selected;
+use crate::ui::shell::controller::DialogController;
+use crate::util::config::GameConfig;
+
+/// The installed mods, with what the page's warning reads.
+fn installed(game_config: Option<&GameConfig>) -> Vec<Listed> {
+    game_config
+        .map(|config| crate::app::mods::installed_with_kinds(&config.paths))
+        .unwrap_or_default()
+}
+
+/// Open the page on the saved order, or on the mix the player left when they
+/// went back to the Mods page.
+pub fn open_mix_mods_page(
+    game_config: Option<&GameConfig>,
+    gpu: &GpuContext,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+) {
+    super::shell_movies_credits::destroy_current_shell_dialog(chrome, main_menu, dialogs);
+    let installed = installed(game_config);
+    mods.open_draft(&installed);
+    let rows = mix_rows(&installed, mods.draft().unwrap_or_default());
+    mods.set_page(Some(rows));
+    super::shell_movies_credits::show_shell_page(chrome, dialogs, ShellRoute::MixMods, DIALOG);
+    sync(gpu, mods, dialogs, shell_layout);
+}
+
+/// The first mod that can still be added is what a new list has picked.
+fn sync(
+    gpu: &GpuContext,
+    mods: &Mods,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+) -> ModsLayout {
+    let layout = mix_mods_layout(gpu, shell_layout.wide());
+    let rows = mods.page().map(|rows| {
+        let outside = |row: &Listed| !in_mix(mods, row) && row.needs.is_none();
+        let first = rows.iter().position(outside);
+        (rows.len(), first.or((!rows.is_empty()).then_some(0)))
+    });
+    sync_list(dialogs, DIALOG, nodes, &layout, rows);
+    layout
+}
+
+fn in_mix(mods: &Mods, row: &Listed) -> bool {
+    row.folder
+        .as_deref()
+        .is_some_and(|folder| mods.position_of(folder).is_some())
+}
+
+/// The buttons that have something to do for `picked`: Add to Mix for a mod
+/// this version can play while the mix has room, or to take it out, and Play
+/// Mix for two or more mods that this run does not play already.
+pub fn enabled(mods: &Mods, picked: Option<&Listed>) -> [(u16, bool); 2] {
+    let add = picked.is_some_and(|row| {
+        in_mix(mods, row) || (row.needs.is_none() && !mods.mix_is_full())
+    });
+    [(ADD, add), (PLAY, mods.mix_waits())]
+}
+
+/// The mods folder may have changed while the window was away.
+pub fn refresh_mix_mods_page(
+    game_config: Option<&GameConfig>,
+    on_page: bool,
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+) {
+    if on_page {
+        let installed = installed(game_config);
+        mods.open_draft(&installed);
+        let rows = mix_rows(&installed, mods.draft().unwrap_or_default());
+        replace_rows(mods, dialogs, DIALOG, rows);
+    }
+}
+
+pub fn handle_mix_mods_wheel(
+    gpu: &GpuContext,
+    mods: &Mods,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    lines: f32,
+) {
+    sync(gpu, mods, dialogs, shell_layout);
+    wheel_list(dialogs, DIALOG, lines);
+}
+
+/// Handle one pointer message on the page; whether it pressed Back.
+#[must_use]
+pub fn handle_mix_mods_mouse(
+    platform: &PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    shell_art: &mut ShellArt,
+    chrome: &mut ShellChromeOwner,
+    main_menu: &mut MainMenuOwner,
+    mods: &mut Mods,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    input: &MatchInputState,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    sfx_player: &mut Option<SfxPlayer>,
+    settings: &RetailOptionsProfile,
+    down: Option<bool>,
+) -> bool {
+    let layout = sync(&renderer.gpu, mods, dialogs, shell_layout);
+    let picked = family_list_selected(dialogs, DIALOG)
+        .and_then(|row| mods.page()?.get(row))
+        .cloned();
+    let enabled = enabled(mods, picked.as_ref());
+    let mut sounds = UiSounds::default();
+    let pressed = super::shell_main_menu::screen_page_pointer(
+        chrome,
+        dialogs,
+        input,
+        &mut sounds,
+        DIALOG,
+        nodes,
+        |id| layout.rect_of(id),
+        &enabled,
+        down,
+    );
+    play_ui_sounds(rules, process_assets.audio_catalog(), sfx_player, sounds);
+    match pressed {
+        Some(ADD) => {
+            if let Some(folder) = picked.and_then(|row| row.folder) {
+                mods.toggle(&folder);
+                resort(mods, dialogs, &folder);
+            }
+        }
+        Some(PLAY) => {
+            let mix = mods.draft().unwrap_or_default().to_vec();
+            ask_play(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                main_menu,
+                mods,
+                dialogs,
+                process_assets,
+                strings,
+                settings,
+                mix,
+            );
+        }
+        _ => {}
+    }
+    pressed == Some(BACK)
+}
+
+/// The mix changed: its mods stand first again, with `folder` still picked.
+fn resort(mods: &mut Mods, dialogs: &mut DialogController, folder: &str) {
+    let rows = mix_rows(
+        mods.page().unwrap_or_default(),
+        mods.draft().unwrap_or_default(),
+    );
+    let picked = rows.iter().position(|row| row.folder.as_deref() == Some(folder));
+    let count = rows.len();
+    mods.set_page(Some(rows));
+    update_list(dialogs, DIALOG, count, picked, true);
+}

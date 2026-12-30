@@ -88,9 +88,19 @@ const CHECKPOINT_PROFILE_PICKER: &str = "play-profiles-picker";
 /// VERA's Mods page (`ui::mods_shell`), settled, with what the run plays
 /// selected. `--mod <folder>` before `--shell-capture` gives the run a mod.
 const CHECKPOINT_MODS_STEADY: &str = "mods-steady";
-/// The same after a press on a row the run does not play and on Use This
-/// Mod: the restart question over the page.
+/// The same after a press on a row the run does not play and on Play Only
+/// This: the restart question over the page.
 const CHECKPOINT_MODS_RESTART_QUESTION: &str = "mods-restart-question";
+/// Mix Mods, opened from there, with two mods added.
+const CHECKPOINT_MIX_MODS: &str = "mix-mods";
+/// The same after a press on that row and on Delete Mod: the question.
+const CHECKPOINT_MODS_DELETE_QUESTION: &str = "mods-delete-question";
+/// Then a press on the button that agrees, which deletes the mod: run it from
+/// a settings folder of its own.
+const CHECKPOINT_MODS_DELETED: &str = "mods-deleted";
+/// Delete Mod for a mod the run plays: what the desktop says instead. Needs a
+/// run with a mod.
+const CHECKPOINT_MODS_DELETE_IN_USE: &str = "mods-delete-in-use";
 /// The same after a press on No mod's row and on Add Mod: its box, with
 /// nothing chosen to add.
 const CHECKPOINT_MODS_ADD_MOD: &str = "mods-add-mod";
@@ -340,8 +350,14 @@ pub enum ShellCaptureCheckpoint {
     },
     /// Main Menu -> Options -> Mods: VERA's Mods page settled.
     ModsSteady,
-    /// The Mods page's restart question, after a row and Use This Mod.
+    /// The Mods page's restart question, after a row and Play Only This.
     ModsRestartQuestion,
+    /// Mix Mods with two mods added, and Play Mix lit.
+    MixMods,
+    /// Delete Mod's question, its refusal for a mod in use, and its notice.
+    ModsDeleteQuestion,
+    ModsDeleteInUse,
+    ModsDeleted,
     /// Add Mod's box over the Mods page.
     ModsAddMod,
     /// The new mod's box, after Add Mod and Make Your Own.
@@ -781,6 +797,10 @@ impl ShellCaptureCheckpoint {
             CHECKPOINT_PROFILE_PICKER => Ok(Self::PlayProfiles { picker: true }),
             CHECKPOINT_MODS_STEADY => Ok(Self::ModsSteady),
             CHECKPOINT_MODS_RESTART_QUESTION => Ok(Self::ModsRestartQuestion),
+            CHECKPOINT_MIX_MODS => Ok(Self::MixMods),
+            CHECKPOINT_MODS_DELETE_QUESTION => Ok(Self::ModsDeleteQuestion),
+            CHECKPOINT_MODS_DELETE_IN_USE => Ok(Self::ModsDeleteInUse),
+            CHECKPOINT_MODS_DELETED => Ok(Self::ModsDeleted),
             CHECKPOINT_MODS_ADD_MOD => Ok(Self::ModsAddMod),
             CHECKPOINT_MODS_NEW_MOD => Ok(Self::ModsNewMod),
             CHECKPOINT_CAMPAIGN_0X94_STEADY => Ok(Self::Campaign0x94Steady),
@@ -990,6 +1010,10 @@ impl ShellCaptureCheckpoint {
             Self::PlayProfiles { picker: true } => CHECKPOINT_PROFILE_PICKER,
             Self::ModsSteady => CHECKPOINT_MODS_STEADY,
             Self::ModsRestartQuestion => CHECKPOINT_MODS_RESTART_QUESTION,
+            Self::MixMods => CHECKPOINT_MIX_MODS,
+            Self::ModsDeleteQuestion => CHECKPOINT_MODS_DELETE_QUESTION,
+            Self::ModsDeleteInUse => CHECKPOINT_MODS_DELETE_IN_USE,
+            Self::ModsDeleted => CHECKPOINT_MODS_DELETED,
             Self::ModsAddMod => CHECKPOINT_MODS_ADD_MOD,
             Self::ModsNewMod => CHECKPOINT_MODS_NEW_MOD,
             Self::Campaign0x94Steady => CHECKPOINT_CAMPAIGN_0X94_STEADY,
@@ -1262,6 +1286,18 @@ impl ShellCaptureCheckpoint {
             },
             Self::ModsRestartQuestion => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Use,
+            },
+            Self::MixMods => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Mix,
+            },
+            Self::ModsDeleteQuestion => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::Delete,
+            },
+            Self::ModsDeleteInUse => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteInUse,
+            },
+            Self::ModsDeleted => movies::MoviesTarget::Mods {
+                press: movies::ModsPress::DeleteAgreed,
             },
             Self::ModsAddMod => movies::MoviesTarget::Mods {
                 press: movies::ModsPress::Add,

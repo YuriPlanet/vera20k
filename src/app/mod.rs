@@ -175,6 +175,7 @@ pub(crate) use vera20k_app_frontend::app::shell_menu;
     target_os = "android"
 ))]
 pub(crate) use vera20k_app_frontend::app::shell_mod_import;
+pub(crate) use vera20k_app_frontend::app::shell_mix_mods;
 pub(crate) use vera20k_app_frontend::app::shell_mods;
 pub(crate) use vera20k_app_frontend::app::shell_movies_credits;
 pub(crate) use vera20k_app_frontend::app::shell_play_profiles;
