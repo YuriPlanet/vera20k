@@ -18,13 +18,19 @@ type Cell = (u16, u16);
 // a firing opportunity if the mover can clear the damaging radius.
 fn time_to_dodge(profile: ImpactProfile, speed: i32, radius: i32, distance: i32) -> bool {
     let (frames, snap) = match profile {
-        ImpactProfile::Falling { frames } => (frames, 0),
+        ImpactProfile::Falling { frames } | ImpactProfile::Rocket { frames } => (frames, 0),
         ImpactProfile::Shell { frames, snap } => (frames, snap),
-        _ => return true,
+        ImpactProfile::Nuclear => return true,
     };
     let step = vera20k_util::util::fixed_math::ra2_speed_to_leptons_per_frame(speed);
     let gap = ((radius - distance).max(0) * 256 + 128).max(snap.saturating_add(1));
     frames.saturating_sub(2).saturating_mul(step) >= gap
+}
+
+/// Whether a hit is worth leaving a fight for: at least an eighth of the
+/// health that is left. Chip damage must not stop an attack.
+fn worth_dodging(damage: i32, hp: i32) -> bool {
+    damage > 0 && damage.saturating_mul(8) >= hp
 }
 
 fn outside(cell: Cell, blasts: &[IncomingImpact<'_>]) -> bool {
@@ -78,6 +84,12 @@ pub(crate) fn prepare<'a>(
 ) -> Response<'a> {
     let mut blasts = incoming_impacts(sim, rules);
     blasts.retain(|b| b.threatens(sim, view.owner));
+    // Forget what even the fastest mover could not leave from the edge of
+    // the blast: most shells land before anyone gets going.
+    let fastest = view.own.iter().filter(|u| !u.kind.building())
+        .filter_map(|u| profiles.get(u.type_id))
+        .filter(|p| !p.flies).map(|p| p.speed).max().unwrap_or(0);
+    blasts.retain(|b| time_to_dodge(b.profile, fastest, b.radius, b.radius));
     let mut field = Field::new(sim, rules);
     if blasts.is_empty() && field.is_none() {
         return Response::default();
@@ -177,7 +189,7 @@ pub(crate) fn prepare<'a>(
                     }
                     return profiles.get(u.type_id).is_some_and(|p|
                         time_to_dodge(b.profile, p.speed, b.radius, distance_sq(u.cell, b.cell).isqrt()))
-                        && b.forecast(sim, rules, u.id).is_some_and(|d| d > 0);
+                        && b.forecast(sim, rules, u.id).is_some_and(|d| worth_dodging(d, u.hp));
                 }
                 // Underwater armor can hide the threat in the damage
                 // forecast. Leave the impact area even at full health.
@@ -503,6 +515,17 @@ fn a_fast_scout_can_dodge_a_shell_that_a_heavy_tank_cannot() {
     assert!(!time_to_dodge(shell, 12, 2, 0));
     assert!(time_to_dodge(ImpactProfile::Falling { frames: 32 }, 6, 1, 0));
     assert!(!time_to_dodge(ImpactProfile::Falling { frames: 4 }, 6, 1, 0));
+    assert!(time_to_dodge(ImpactProfile::Rocket { frames: 60 }, 6, 1, 0));
+    assert!(!time_to_dodge(ImpactProfile::Rocket { frames: 4 }, 6, 1, 0));
+}
+
+#[test]
+fn chip_damage_does_not_call_a_tank_out_of_its_attack() {
+    assert!(!worth_dodging(0, 1));
+    assert!(!worth_dodging(49, 400));
+    assert!(worth_dodging(50, 400));
+    assert!(worth_dodging(49, 100));
+    assert!(worth_dodging(i32::MAX, i32::MAX));
 }
 
 #[test]
@@ -540,7 +563,7 @@ fn a_projectile_gains_and_loses_a_predictable_impact_with_its_flight_profile() {
 }
 
 #[test]
-fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
+fn a_vertical_bomb_uses_the_live_ramp_and_never_calls_for_a_sale() {
     use crate::sim::projectile::{ProjectileCoord, ProjectilePayload, ProjectileTarget, ProjectileTrajectory, ProjectileVelocity};
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else { return };
     let rules = &retail.rules;
@@ -567,7 +590,13 @@ fn a_vertical_bomb_uses_the_live_ramp_and_only_becomes_terminal_near_impact() {
     assert_eq!(far[0].cell, (8,16));
     assert!(!far[0].descending);
     set(&mut sim, 100, -10);
-    assert!(incoming_impacts(&sim, rules)[0].descending);
+    let near = incoming_impacts(&sim, rules);
+    let frames = |b: &IncomingImpact<'_>| match b.profile {
+        ImpactProfile::Falling { frames } => frames,
+        _ => panic!("a bomb falls"),
+    };
+    assert!(frames(&near[0]) < frames(&far[0]));
+    assert!(!near[0].descending, "a sale would not finish before the bomb lands");
 }
 
 // An enemy sphere can use the same 3x3 as its source or as a crush

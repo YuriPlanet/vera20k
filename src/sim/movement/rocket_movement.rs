@@ -206,16 +206,17 @@ impl RocketRuntime {
         self.mission_state
     }
 
-    /// Only count a rocket as terminal while diving close to its aim.
-    pub fn terminal_dive(&self, from: DriveCoord, frames: i32) -> bool {
-        if self.mission_state != STATE_DIVE || self.draw_pitch() >= 0.0 {
-            return false;
-        }
-        let distance = |a: i32, b: i32| (f64::from(a) - f64::from(b)).abs();
-        let to = self.destination;
-        let remaining = distance(from.x, to.x) + distance(from.y, to.y) + distance(from.z, to.z);
+    /// Frames until the rocket reaches its aim in a straight line at its
+    /// current speed. A rocket that has not picked up speed has no limit.
+    pub fn frames_to_impact(&self, from: DriveCoord) -> i32 {
         let speed = f64::from_bits(self.current_speed);
-        remaining <= speed * f64::from(frames)
+        if !(speed > 0.0) {
+            return i32::MAX;
+        }
+        let gap = |a: i32, b: i32| f64::from(a) - f64::from(b);
+        let to = self.destination;
+        let (x, y, z) = (gap(from.x, to.x), gap(from.y, to.y), gap(from.z, to.z));
+        ((x * x + y * y + z * z).sqrt() / speed) as i32
     }
 
     /// Rank already sampled by the flight logic for this payload.
