@@ -5654,43 +5654,60 @@ fn stand_master_going_down_clears_targets_and_sleeps_the_stand() {
 }
 
 #[test]
-fn stand_guard_command_forwards_area_guard_on_the_stands_own_cell() {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::command::Command;
-    let rules = stand_experience_rules("", "");
+fn a_key_press_orders_unselected_stands_of_the_same_house_and_theirs() {
+    use crate::sim::kratos_attach_effect::KratosAeAttachContext;
+    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_44);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
+    let stand_of = |sim: &Simulation, master: u64| {
+        let master = sim.entities().get(master).unwrap();
+        master.kratos_attach_effects().instances[0]
+            .stand_id
+            .expect("stand spawned")
+    };
     let master = sim
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
         .expect("master");
     let stand = spawn_test_stand(&mut sim, &rules, master);
-    let stand_cell = {
-        let stand = sim.entities().get(stand).unwrap();
-        TargetKind::Cell(stand.position.rx(), stand.position.ry())
+    spawn_test_stand(&mut sim, &rules, stand);
+    let inner = stand_of(&sim, stand);
+    let ordered = |sim: &Simulation, unit: u64, selected: &[u64]| {
+        sim.stands_ordered_with(unit, selected, &rules)
     };
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
+    assert_eq!(ordered(&sim, master, &[master]), [stand, inner]);
+    assert_eq!(ordered(&sim, master, &[master, inner]), [stand]);
+    // A selected Stand gets the key's own order, which takes its Stands along.
+    assert!(ordered(&sim, master, &[master, stand]).is_empty());
+    assert_eq!(ordered(&sim, stand, &[master, stand]), [inner]);
+    *sim.entities_mut_for_test()
+        .get_mut(inner)
+        .unwrap()
+        .sinking_mut() = crate::sim::world::SinkingState::active_for_test();
+    assert_eq!(ordered(&sim, master, &[master]), [stand], "one is sinking");
+
+    // The other house's effect gave this unit a Stand of theirs.
+    let host = sim
+        .spawn_object("TARGET", "Americans", 10, 10, 0, &rules)
+        .expect("host");
+    let russians = sim.interner.get("Russians");
+    sim.kratos_ae_attach_one(
+        host,
+        "StandTest",
+        KratosAeAttachContext {
+            source_house: russians,
+            ..Default::default()
         },
-        Some(&rules),
-    ));
-    assert_eq!(
-        sim.entities().get(master).unwrap().archive_target(),
-        Some(TargetKind::Cell(30, 30)),
-        "the master guards its clicked cell"
+        &rules,
     );
-    assert_eq!(
-        sim.entities().get(stand).unwrap().archive_target(),
-        Some(stand_cell),
-        "the Stand receives Area Guard on its own GetCellAgain cell"
-    );
+    sim.update_kratos_attach_effects(host, &rules, &mut FrameEffects::empty());
+    let theirs = stand_of(&sim, host);
+    assert_eq!(sim.entities().owner_of(theirs), russians);
+    assert!(ordered(&sim, host, &[host]).is_empty());
 }
 
 #[test]
-fn stand_stop_command_forwards_idle_to_its_stands() {
+fn a_stand_that_cannot_be_selected_still_guards_and_stops_when_ordered() {
     use crate::sim::combat::TargetKind;
     use crate::sim::command::Command;
     let rules = stand_experience_rules("", "");
@@ -5701,82 +5718,84 @@ fn stand_stop_command_forwards_idle_to_its_stands() {
         .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
         .expect("master");
     let stand = spawn_test_stand(&mut sim, &rules, master);
+    assert!(!sim.can_select_object(stand, &rules));
+    let own_cell = {
+        let stand = sim.entities().get(stand).unwrap();
+        TargetKind::Cell(stand.position.rx(), stand.position.ry())
+    };
+    let moving = |sim: &Simulation| {
+        let stand = sim.entities().get(stand).unwrap();
+        stand.navigation.nav_com().is_some()
+    };
     assert!(sim.apply_command(
         "Americans",
         &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
-        },
-        Some(&rules),
-    ));
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_some(),
-        "the forwarded Guard gives the Stand a destination"
-    );
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Stop { entity_id: master },
-        Some(&rules),
-    ));
-    assert!(
-        sim.entities()
-            .get(master)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none(),
-        "the master stops"
-    );
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none(),
-        "the Stand receives IDLE from the master's Stop"
-    );
-}
-
-#[test]
-fn stand_order_forwarding_skips_a_selected_stand() {
-    use crate::sim::combat::TargetKind;
-    use crate::sim::command::Command;
-    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
-    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_46);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let master = sim
-        .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
-        .expect("master");
-    let stand = spawn_test_stand(&mut sim, &rules, master);
-    assert!(try_select_stand(&mut sim, &rules, stand));
-    assert!(sim.apply_command(
-        "Americans",
-        &Command::Guard {
-            entity_id: master,
-            target: Some(TargetKind::Cell(30, 30)),
+            entity_id: stand,
+            target: Some(own_cell),
         },
         Some(&rules),
     ));
     assert_eq!(
         sim.entities().get(stand).unwrap().archive_target(),
-        None,
-        "an explicitly selected Stand keeps its own orders"
+        Some(own_cell)
     );
-    assert!(
-        sim.entities()
-            .get(stand)
-            .unwrap()
-            .navigation
-            .nav_com()
-            .is_none()
-    );
+    assert!(moving(&sim));
+    assert!(sim.apply_command(
+        "Americans",
+        &Command::Stop { entity_id: stand },
+        Some(&rules),
+    ));
+    assert!(!moving(&sim));
+}
+
+/// Every player's game carries out an order, but only the one who gave it has
+/// anything selected, so the outcome may not depend on the selection.
+#[test]
+fn stop_and_guard_do_the_same_whatever_this_player_has_selected() {
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::Command;
+    let rules = stand_experience_rules("Stand.VirtualUnit=no\n", "");
+    let outcome = |guard: bool, stand_selected: bool| {
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_46);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let master = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("master");
+        let stand = spawn_test_stand(&mut sim, &rules, master);
+        // Stop has something to end on both.
+        for entity_id in [master, stand] {
+            assert!(sim.apply_command(
+                "Americans",
+                &Command::Guard {
+                    entity_id,
+                    target: Some(TargetKind::Cell(25, 25)),
+                },
+                Some(&rules),
+            ));
+        }
+        if stand_selected {
+            assert!(try_select_stand(&mut sim, &rules, stand));
+        }
+        let before = sim.state_hash();
+        let order = if guard {
+            Command::Guard {
+                entity_id: master,
+                target: Some(TargetKind::Cell(30, 30)),
+            }
+        } else {
+            Command::Stop { entity_id: master }
+        };
+        assert!(sim.apply_command("Americans", &order, Some(&rules)));
+        (before, sim.state_hash())
+    };
+    for guard in [true, false] {
+        assert_eq!(
+            outcome(guard, false),
+            outcome(guard, true),
+            "guard: {guard}"
+        );
+    }
 }
 
 #[test]
