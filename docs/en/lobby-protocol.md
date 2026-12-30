@@ -1433,7 +1433,8 @@ catalog on opening. The client checks the length and SHA-256 before installing.
 Mods follow the Add Mod ZIP checks. Bots and co-pilots use separate directories
 beside `Mods`, with a maximum of 8 MiB per file. Each module is named
 `<name> <version>.wasm`. A new version installs alongside existing files without
-selecting a bot, changing automation permissions or switching the active mod.
+selecting a bot or switching the active mod. After a co-pilot download the game asks
+whether to use it. Only a **Yes** picks it and turns on Allow Automation.
 
 ## Survival leaderboard
 

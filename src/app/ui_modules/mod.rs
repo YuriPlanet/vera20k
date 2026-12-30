@@ -820,23 +820,22 @@ fn copilot_session_allowed(
 
 /// Loads the configured player co-pilot module bytes, if any.
 ///
-/// While the co-pilot UI is hidden (`!ui_visible`), a missing file (for
-/// example a stale `Copilot=autoplay_copilot.wasm` saved before bundled
-/// co-pilot packaging was dropped) or missing Copilots folder is logged rather
-/// than pushing a per-match red error line to the in-game console. Existing
-/// unreadable, symlink, non-file, or oversized entries still report their
-/// error.
+/// Without `report_missing`, a missing file (for example a stale
+/// `Copilot=autoplay_copilot.wasm` saved before bundled co-pilot packaging was
+/// dropped) or missing Copilots folder is logged rather than pushing a
+/// per-match red error line to the in-game console. Existing unreadable,
+/// symlink, non-file, or oversized entries still report their error.
 fn load_copilot_bytes(
     copilot_file: &str,
     dirs: Option<Vec<PathBuf>>,
-    ui_visible: bool,
+    report_missing: bool,
     lines: &mut Vec<(String, bool)>,
 ) -> Option<Vec<u8>> {
     if copilot_file.is_empty() {
         return None;
     }
     let Some(dirs) = dirs else {
-        if ui_visible {
+        if report_missing {
             lines.push((
                 format!("co-pilot {copilot_file}: no Copilots folder configured"),
                 true,
@@ -852,7 +851,7 @@ fn load_copilot_bytes(
     match crate::bot_files::try_read_wasm_in_dirs(&dirs, copilot_file) {
         Ok(Some(bytes)) => Some(bytes),
         Ok(None) => {
-            if ui_visible {
+            if report_missing {
                 let searched: Vec<String> =
                     dirs.iter().map(|dir| dir.display().to_string()).collect();
                 lines.push((
@@ -2655,7 +2654,7 @@ mod tests {
         std::fs::write(copilots.join("custom.wasm"), b"\0asm\x01\0\0\0").unwrap();
         std::fs::create_dir_all(copilots.join("bad_dir.wasm")).unwrap();
 
-        // Missing pre-#6561 autoplay_copilot.wasm while UI is hidden produces no chat error spam.
+        // Missing pre-#6561 autoplay_copilot.wasm produces no chat error spam unless asked to.
         let mut lines = Vec::new();
         assert_eq!(
             load_copilot_bytes(
@@ -2668,14 +2667,14 @@ mod tests {
         );
         assert!(lines.is_empty());
 
-        // Missing Copilots folder config while UI is hidden also stays quiet.
+        // Missing Copilots folder config also stays quiet.
         assert_eq!(
             load_copilot_bytes("autoplay_copilot.wasm", None, false, &mut lines),
             None
         );
         assert!(lines.is_empty());
 
-        // When co-pilot UI is visible, missing file reports an error notice.
+        // With `report_missing`, a missing file reports an error notice.
         assert_eq!(
             load_copilot_bytes(
                 "autoplay_copilot.wasm",
@@ -2688,7 +2687,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].1);
 
-        // An actually installed file still loads cleanly even while UI is hidden (RFC 0.6.7).
+        // An actually installed file still loads cleanly (RFC 0.6.7).
         lines.clear();
         assert_eq!(
             load_copilot_bytes(

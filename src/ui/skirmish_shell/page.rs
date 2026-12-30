@@ -1384,29 +1384,29 @@ mod tests {
     }
 
     #[test]
-    fn copilot_menu_is_available_for_modules_saved_choices_and_revocation() {
+    fn copilot_menu_shows_only_while_a_copilot_can_give_orders() {
         use crate::util::play_profiles::MenuPlan;
 
         let layout = crate::ui::skirmish_shell::layout::compute_layout(800, 600);
         let wide = crate::ui::skirmish_shell::layout::compute_wide_layout(1920, 1080).unwrap();
         let mut state = SkirmishShellState::default();
 
-        // Hidden when no co-pilots exist.
-        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
-        assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+        // Hidden unless one is installed, picked and allowed to give orders.
+        let file = "autoplay_copilot.wasm";
+        let installed = || vec![file.to_owned()];
+        for (files, selected, allowed) in [
+            (vec![], "", false),
+            (vec![], "", true),
+            (vec![], file, true),
+            (installed(), "", true),
+            (installed(), file, false),
+        ] {
+            state.set_copilots(files, selected.into(), allowed);
+            assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
+            assert_eq!(rect(&state, &wide, &[], COPILOT_MENU), None);
+        }
 
-        state.set_copilots(Vec::new(), String::new(), true);
-        assert!(rect(&state, &layout, &[], COPILOT_MENU).is_some());
-        assert!(rect(&state, &wide, &[], COPILOT_MENU).is_some());
-        state.set_copilots(Vec::new(), String::new(), false);
-        assert_eq!(rect(&state, &layout, &[], COPILOT_MENU), None);
-
-        // Installed modules make the menu available in either layout.
-        state.set_copilots(
-            vec!["autoplay_copilot.wasm".into()],
-            "autoplay_copilot.wasm".into(),
-            false,
-        );
+        state.set_copilots(installed(), "AutoPlay_Copilot.wasm".into(), true);
         for plan in [MenuPlan::full(), MenuPlan::simple()] {
             state.set_menu_plan(plan);
             for page in [&layout, &wide] {
