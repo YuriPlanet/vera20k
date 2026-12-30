@@ -242,8 +242,17 @@ fn each_standing_building_counts_once_in_the_new_plan() {
 #[test]
 fn a_base_without_a_teammate_goes_when_its_player_leaves() {
     let rules = rules();
+    for leaves in [Command::ExitMatch, Command::RemovePlayer { source: 2 }] {
+        let (mut sim, [ann, bob, cat]) = online(&rules, 1);
+        assert!(!sim.computer_would_take_over(cat));
+        assert_eq!(play_on(&mut sim, &rules, 1, &[ann, bob, cat]), []);
+        let output = frame(&mut sim, &rules, &[(cat, leaves)]);
+        assert_eq!(handed_over(&output), []);
+        assert_eq!(play_on(&mut sim, &rules, 3, &[ann, bob]), []);
+        assert!(sim.houses[&cat].stand_in().is_none() && sim.houses[&cat].is_defeated());
+    }
+
     let (mut sim, [ann, bob, cat]) = game(&rules, ScenarioGameMode::Lan, 1);
-    assert!(!sim.computer_would_take_over(cat));
     frame(&mut sim, &rules, &[(cat, Command::ExitMatch)]);
     assert!(sim.houses[&cat].stand_in().is_none());
     assert!(sim.houses[&cat].is_defeated() || sim.houses[&cat].is_to_die());

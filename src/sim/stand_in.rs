@@ -389,7 +389,8 @@ impl Simulation {
 
     /// The computer plays on for every House none of whose players is here
     /// ([`Self::players_here`]), after each frame's orders: also for the only
-    /// player, and when nobody is there at all.
+    /// player, and when nobody is there at all. One who left for good is not
+    /// away: their base has gone to the computer already, or goes.
     pub(crate) fn play_on_for_absent_players(
         &mut self,
         rules: &RuleSet,
@@ -403,6 +404,7 @@ impl Simulation {
             .in_order()
             .filter(|house| {
                 house.is_human()
+                    && !house.left_game()
                     && !house.is_defeated()
                     && self.players_here(house.name()).next().is_none()
             })
