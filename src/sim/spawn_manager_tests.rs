@@ -1995,6 +1995,36 @@ fn a_conversion_without_spawns_loses_only_the_launched_children() {
     assert_eq!(manager.current_target(), None);
 }
 
+/// Phobos 0.4.0.2 forgets `SecondSpawnOffset=` for vehicles, so a Dreadnought
+/// that it recorded launches its second missile without the offset.
+#[test]
+fn a_recorded_second_missile_starts_without_its_offset() {
+    use crate::rules::{cncnet_client::CncnetClient, recording_rules::RecordingRules};
+    let second = |offset, phobos, recorded: bool| {
+        let art = crate::rules::ini_parser::IniFile::from_str(&format!(
+            "[DRED]\nVoxel=yes\nPrimaryFireFLH=100,0,120\nSecondSpawnOffset={offset}\n"
+        ));
+        let ini = crate::sim::arena_fixture::clear_ground_ini(spawner_rules_text());
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+        rules.set_phobos_for_test(phobos);
+        let client = RecordingRules::new(CncnetClient::V9_5_3);
+        rules.set_recording_for_test(recorded.then_some(client));
+        let (_, _, launches) = retail_launches(&rules, "DRED");
+        assert_eq!(launches.len(), 2);
+        launches[1].1.missile
+    };
+    let (offset, none) = ("0,90,0", "0,0,0");
+    for phobos in [false, true] {
+        let plain = second(none, phobos, false);
+        let moved = second(offset, phobos, false);
+        assert_ne!(moved, plain, "Phobos {phobos}");
+        let recorded = if phobos { plain } else { moved };
+        assert_eq!(second(offset, phobos, true), recorded, "Phobos {phobos}");
+        assert_eq!(second(none, phobos, true), plain, "Phobos {phobos}");
+    }
+}
+
 /// Ares alone converts the type and leaves the pool.
 #[test]
 fn a_conversion_without_phobos_keeps_the_old_pool() {

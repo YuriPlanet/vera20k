@@ -198,6 +198,7 @@ fn a_recorded_match_follows_the_clients_phobos_and_not_the_newer_one() {
             rules.wrecks_stay_on_bridges(),
             rules.throws_debris_as_older_phobos(),
             rules.removed_buildings_take_their_anims(),
+            rules.vehicles_ignore_second_spawn_offset(),
         ]
     };
     let map = "[General]\nFixRepairStepCost=yes\n[InfantryTypes]\n0=E1\n[E1]\nStrength=1\n";
@@ -208,19 +209,19 @@ fn a_recorded_match_follows_the_clients_phobos_and_not_the_newer_one() {
     };
     let ordinary = load(PersonalRules::default(), PhobosSetting::On, map);
     assert_eq!(newer(&ordinary), [true; 12]);
-    assert_eq!(older(&ordinary), [false; 5]);
+    assert_eq!(older(&ordinary), [false; 6]);
     assert!(ordinary.arrival_plays_warp_in(false));
     assert_eq!(ordinary.repair_percent(Some(0.15)), 0.15);
 
     let stock = load(PersonalRules::default(), PhobosSetting::Off, map);
-    assert_eq!(older(&stock), [false; 5]);
+    assert_eq!(older(&stock), [false; 6]);
     assert!(!stock.arrival_plays_warp_in(false));
     assert!(!stock.guards_with_the_turrets_weapon());
 
     for client in CncnetClient::ALL {
         let rules = load(recorded(client), PhobosSetting::On, map);
         assert_eq!(newer(&rules), [false; 12], "{client:?}");
-        assert_eq!(older(&rules), [true; 5], "{client:?}");
+        assert_eq!(older(&rules), [true; 6], "{client:?}");
         assert!(rules.arrival_plays_warp_in(false));
         assert!(rules.invulnerability_globals().iron_curtain.kept_on_deploy);
         let kept = "[CombatDamage]\nForceShield.KeptOnDeploy=yes\n";

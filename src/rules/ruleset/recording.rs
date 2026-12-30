@@ -743,4 +743,12 @@ impl RuleSet {
     pub fn erased_buildings_take_their_anims(&self) -> bool {
         self.recording.is_some()
     }
+
+    /// Whether a vehicle launches both its missiles from the same place, as
+    /// with Phobos 0.4.0.2, whose own launch point for vehicles (vtable
+    /// `0x007F5D20`) forgets the art's `SecondSpawnOffset=`. The original and
+    /// current Phobos move the second missile by it.
+    pub fn vehicles_ignore_second_spawn_offset(&self) -> bool {
+        self.phobos && self.recording.is_some()
+    }
 }

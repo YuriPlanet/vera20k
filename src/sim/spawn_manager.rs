@@ -1575,7 +1575,9 @@ fn launch_coordinate(
     let obj = interner.object_type(owner.type_ref(), rules)?;
     let weapon = crate::sim::combat::combat_weapon::own_primary(owner, obj, rules);
     let burst = burst_parity.unwrap_or_else(|| owner.seldom.weapon_burst.index());
-    let base = if burst == 0 {
+    let base = if burst == 0
+        || owner.category().is_unit() && rules.vehicles_ignore_second_spawn_offset()
+    {
         Default::default()
     } else {
         fire_coord::firer_art(rules, obj)
