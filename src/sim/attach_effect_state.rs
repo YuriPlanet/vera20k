@@ -1408,13 +1408,15 @@ pub fn range_with_attach_effects(
     };
     // Kratos `TechnoClass::In_WeaponRange` / `In_Range` (`0x7012DF`,
     // `0x6F72E3`): `range += (int)(RangeCell * 256); range = (int)(range *
-    // RangeMultiplier)` after the stock value, independent of Phobos.
+    // RangeMultiplier)` after the stock value, independent of Phobos. The
+    // floor keeps what they take away clear of the always-in-range sentinel.
     if rules.kratos() && !entity.kratos_attach_effects().is_empty() {
         let stats = entity.kratos_ae_stats();
         if stats.range_multiplier != 1.0 || stats.range_cell != 0.0 {
             let cell = (stats.range_cell * 256.0) as i32;
-            range = (f64::from(range.wrapping_add(cell)) * stats.range_multiplier) as i32;
+            let changed = (f64::from(range.wrapping_add(cell)) * stats.range_multiplier) as i32;
+            range = changed.max(0);
         }
     }
-    range.max(0)
+    range
 }

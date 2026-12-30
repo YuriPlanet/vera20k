@@ -534,6 +534,48 @@ fn status_range_cell_and_multiplier_change_effective_weapon_range() {
     assert_eq!(range_after, (5 * 256 + 256) * 2);
 }
 
+/// Only an effect that changes the range floors it at zero. A range below zero
+/// that nothing changes stays as authored, with Kratos on or off.
+#[test]
+fn only_an_effect_that_changes_the_range_floors_it_at_zero() {
+    let range_under = |effect_keys: Option<&str>, authored: i32| {
+        let effect = effect_keys.map_or_else(String::new, |keys| {
+            format!("AttachEffectTypes=Reach\n[Reach]\nDuration=-1\n{keys}")
+        });
+        let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n1=Russians\n\
+             [VehicleTypes]\n0=FIRER\n\
+             [FIRER]\nStrength=500\nArmor=none\nSpeed=6\n{effect}"
+        )))
+        .expect("rules");
+        assert_eq!(rules.kratos(), effect_keys.is_some());
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x5A_AA_22);
+        sim.intern_rule_type_ids(&rules);
+        sim.resolve_type_handles(&rules);
+        let id = sim
+            .spawn_object("FIRER", "Americans", 20, 20, 0, &rules)
+            .expect("firer");
+        sim.update_kratos_attach_effects(id, &rules, &mut FrameEffects::empty());
+        crate::sim::attach_effect::range_with_attach_effects(
+            sim.entities().get(id).unwrap(),
+            "GUN",
+            authored,
+            &rules,
+        )
+    };
+    assert_eq!(range_under(None, -257), -257, "Kratos off");
+    assert_eq!(
+        range_under(Some("Status.SpeedMultiplier=2\n"), -257),
+        -257,
+        "an effect that leaves the range alone"
+    );
+    assert_eq!(
+        range_under(Some("Status.RangeCell=-3\n"), 2 * 256),
+        0,
+        "an effect that takes more than the whole range"
+    );
+}
+
 #[test]
 fn freeze_and_disable_weapon_status_reach_shared_getters() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
