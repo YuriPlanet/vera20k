@@ -38,7 +38,9 @@
 //! of the worn type, `Owner` the worn house (`GameEntity::disguise_house`),
 //! `Strength` the worn type's and `Health` the real `HealthPercent` of that;
 //! one worn as terrain (no worn TechnoType or no worn house) is no object
-//! at all. A spectator has no house: with `Viewer::sees_whole_map` every
+//! at all, and a disguise whose worn house index is not registered is
+//! likewise unseen rather than falling back to the real owner. A spectator
+//! has no house: with `Viewer::sees_whole_map` every
 //! object and cell is in sight, as itself, else none is.
 //!
 //! Variables follow their declared visibility (RFC 6e): `Public` for
@@ -591,13 +593,47 @@ fn sight(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> Sight
     }
 }
 
+impl Sight {
+    /// The house a disguise is reported as, if its index still names a
+    /// registered house. A broken disguise index is never the real owner.
+    fn disguised_house(self, view: &ClientView<'_>) -> Option<InternedId> {
+        match self {
+            Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
+            _ => None,
+        }
+    }
+
+    /// This sight with an invalid disguise house reduced to `Unseen`, so
+    /// every read and listing fails closed instead of falling back to the
+    /// real owner.
+    fn normalized(self, view: &ClientView<'_>) -> Self {
+        match self {
+            Sight::Disguised { .. } if self.disguised_house(view).is_none() => Sight::Unseen,
+            other => other,
+        }
+    }
+}
+
+/// The owner a sight reports for `entity`: the real owner undisguised, the
+/// worn (and registered) house for a disguise, and `None` for an unseen
+/// object or a disguise whose house index is invalid. Never the real owner
+/// of a broken disguise.
+fn sight_owner(view: &ClientView<'_>, entity: &GameEntity, seen: Sight) -> Option<InternedId> {
+    match seen.normalized(view) {
+        Sight::AsItself => Some(entity.owner()),
+        Sight::Disguised { .. } => seen.disguised_house(view),
+        Sight::Unseen => None,
+    }
+}
+
 /// Whether `entity` exists for this player: its own, or seen now.
 fn object_exists(view: &ClientView<'_>, entity: &GameEntity, status: HotStatus) -> bool {
     // Logical death (pending-delete row awaiting the frame-tail drain) is
     // absent for every viewer, own house included; an own in-limbo object
     // keeps its identity (OnMap=0).
     status.is_object_alive()
-        && (view.me().id == Some(entity.owner()) || sight(view, entity, status) != Sight::Unseen)
+        && (view.me().id == Some(entity.owner())
+            || sight(view, entity, status).normalized(view) != Sight::Unseen)
 }
 
 /// The house a projectile belongs to: its source object's owner.
@@ -741,7 +777,8 @@ fn object_read(
         }
     } else {
         sight(view, entity, status)
-    };
+    }
+    .normalized(view);
     if seen == Sight::Unseen {
         return Ok((0, Status::Gone));
     }
@@ -764,16 +801,8 @@ fn object_read(
     // `Relation` is a viewpoint property of the owner this viewer sees;
     // a disguise reports the disguise's house rather than the real owner.
     if name == "Relation" {
-        let owner = match seen {
-            Sight::AsItself => entity.owner(),
-            Sight::Disguised { house, .. } => view
-                .sim()
-                .houses()
-                .order()
-                .get(house)
-                .copied()
-                .unwrap_or_else(|| entity.owner()),
-            Sight::Unseen => return Ok((0, Status::Gone)),
+        let Some(owner) = sight_owner(view, entity, seen) else {
+            return Ok((0, Status::Gone));
         };
         return Ok(view.reader().relation(owner, at));
     }
@@ -782,14 +811,14 @@ fn object_read(
     }
     let reader = view.reader();
     if name == "NearbyEnemyCount" {
-        let count =
-            reader.nearby_enemy_count(entity, |other, other_status| {
-                match sight(view, other, other_status) {
-                    Sight::Unseen => None,
-                    Sight::AsItself => Some(other.owner()),
-                    Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
-                }
-            });
+        let count = reader.nearby_enemy_count(entity, |other, other_status| {
+            let seen = sight(view, other, other_status).normalized(view);
+            match seen {
+                Sight::Unseen => None,
+                Sight::AsItself => Some(other.owner()),
+                Sight::Disguised { .. } => seen.disguised_house(view),
+            }
+        });
         return Ok((count, Status::Ok));
     }
     let Sight::Disguised { worn, house } = seen else {
@@ -874,27 +903,6 @@ pub fn find(
     decode_ref(query.viewpoint)?;
     let mut query = query.clone();
     query.viewpoint = view.me().index.map_or(0, house_ref);
-    // Every object the gate lists is currently seen, so a `Visible = 1`
-    // clause is true and `Visible = 0` is false; direct object `Visible`
-    // reads remain refused for foreign objects. This keeps the standard
-    // Find(seen_by + Visible=1 + Relation=Enemy) idiom working.
-    if query.scope == SCOPE_OBJECTS
-        && let Some(visible_prop) = property_id("Visible")
-    {
-        let mut kept = Vec::with_capacity(query.clauses.len());
-        for clause in query.clauses.drain(..) {
-            if matches!(clause.subject, ClauseSubject::Property(prop) if prop == visible_prop) && clause.op == Op::Eq {
-                if clause.value == 0 {
-                    return Ok((FindPage::default(), Status::Ok));
-                }
-                if clause.value == 1 {
-                    continue;
-                }
-            }
-            kept.push(clause);
-        }
-        query.clauses = kept;
-    }
     if query.scope == SCOPE_OBJECTS
         && let Some(answer) = seen_filters(view, &mut query)?
     {
@@ -960,6 +968,37 @@ fn seen_filters(
     Ok(None)
 }
 
+/// A `Visible` filter clause read for the client gate. A foreign object the
+/// gate lists is currently seen, so it reads 1; an own object keeps its
+/// native answer (0 while in limbo, 1 on the map). Foreign objects the gate
+/// does not list read `Gone`, and direct foreign `Visible` reads remain
+/// refused by `read_gated`.
+fn visible_clause_read(
+    view: &ClientView<'_>,
+    reference: i64,
+    prop: i32,
+    at: View,
+) -> Result<(i64, Status), Invalid> {
+    let Ok(Some(Ref::Object(id))) = decode_ref(reference) else {
+        return read_gated(view, reference, prop, at);
+    };
+    let sim = view.sim();
+    let Some((entity, status)) = sim.entities().get_with_status(id) else {
+        return read_gated(view, reference, prop, at);
+    };
+    if view.me().id == Some(entity.owner()) {
+        if !status.is_object_alive() {
+            return Ok((0, Status::Gone));
+        }
+        // The native own-object answer: 0 in limbo, 1 on the map.
+        return view.reader().read_in(reference, prop, at);
+    }
+    if sight(view, entity, status).normalized(view) == Sight::Unseen {
+        return Ok((0, Status::Gone));
+    }
+    Ok((1, Status::Ok))
+}
+
 impl ReadGate for ClientView<'_> {
     fn lists(&self, reference: i64) -> bool {
         match decode_ref(reference) {
@@ -971,7 +1010,11 @@ impl ReadGate for ClientView<'_> {
     }
 
     fn clause_read(&self, reference: i64, prop: i32, view: View) -> Result<(i64, Status), Invalid> {
-        read_gated(self, reference, prop, view)
+        if property_name(prop) == Some("Visible") {
+            visible_clause_read(self, reference, prop, view)
+        } else {
+            read_gated(self, reference, prop, view)
+        }
     }
 
     fn clause_var(&self, scope: i64, var: i32) -> Result<(i64, Status), Invalid> {
