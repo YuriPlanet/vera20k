@@ -63,7 +63,7 @@ RadHasInvoker=false                ; 布尔
 
 启用 Phobos 开关时，建筑通过 `BuildingClass_AI_Radiation @ 0x0043FB23` 承受辐射，该分支紧随 `0x0043FB20` 处的运行状态边缘采样。它每帧对每座存活建筑、在其地基单元格上运行：把每个单元格的辐射区按绑定类型分组，将各类型的等级合计钳制到其 `RadLevelMax`，再通过该类型自己的弹头把 `RadLevelFactor` 施加到建筑。共享门槛是 `RadApplicationDelay.Building`；默认值 `0` 表示“跳过”，所以原版规则下建筑即使开关开启也免疫，mod 需设置延迟才会启用。免疫建筑、超时空移出与时间状态会跳过该分支，类型的弹头 Verses 仍决定伤害。`RadBuildingDamageMaxCount` 限制单次建筑 AI 结算中一个辐射区最多对建筑造成多少次已接受的伤害，所有地基单元格共享该计数；默认 `-1`（不限），每次结算重新计数。当前 Phobos 检查该计数器却从不递增；VERA 按文档意图执行该上限。
 
-单位被辐射直接伤害击杀时，会跳过该帧的移动。军犬等设有 `NotHuman=yes` 的步兵在播放死亡动画时仍可保持活动。如果致命伤害来自 `RadSiteWarhead.Detonate=yes` 的爆炸，即使它们在同一帧中先受过一次非致命的直接伤害，也仍会走这一步。
+单位被辐射直接伤害击杀时，会跳过该帧的移动；已在沉没、或正在坠落且没有被磁电坦克吊着的单位除外。军犬等设有 `NotHuman=yes` 的步兵在播放死亡动画时仍可保持活动。如果致命伤害来自 `RadSiteWarhead.Detonate=yes` 的爆炸，即使它们在同一帧中先受过一次非致命的直接伤害，也仍会走这一步。
 
 `RadSiteWarhead.Detonate` 把辐射区的 Foot 伤害改为在目标处引爆弹头，而不是直接调用 `ReceiveDamage`，于是弹头自身的 `CellSpread`、Verses 与效果会作用于受害者周围。`RadSiteWarhead.Detonate.Full` 选择 `WarheadTypeExt::DetonateAt` 形式，会走到
 `BulletExt::Detonate`，执行普通的爆炸动画与闪光；其动画与一枚非 `Inviso` 的已发射

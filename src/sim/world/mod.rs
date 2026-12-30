@@ -50,6 +50,8 @@ pub(crate) use disk_laser::{DiskLasers, construct_disk_laser, fire_disk_laser};
 mod casualty_cell_tests;
 #[cfg(all(test, tests_sim_world_c_o))]
 mod disk_laser_tests;
+#[cfg(all(test, tests_sim_world_c_o))]
+mod falling_radiation_tests;
 #[cfg(any(test, feature = "test-support"))] // shared by test groups
 pub mod entry_test_fixture;
 use vera20k_sim_world::sim::world::frame_channel;
