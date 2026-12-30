@@ -72,6 +72,7 @@ Phobos funktioniert eigenständig und zusammen mit [Ares](ares.md) und
 - [Spawner-Stromausfall und Raketenziel](phobos-spawner-controls.md) (`Powered.KillSpawns` und `MissileSpawnAttackCell`)
 - [Unterdrückung von Turm- und Rohr-Rückstoß](phobos-turret-recoil.md) (`TurretRecoil.Suppress` an einer Waffe)
 - [Sprengkopf-Blitzregeln und Kampflicht](phobos-warhead-combat-light.md) (`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` und pro Sprengkopf `CombatLightDetailLevel`, `CombatLightDetailLevel.CheckColored`, `CombatLightChance` und `CLIsBlack`)
+- [Dropship-Beladung](phobos-dropship-loadout.md) (`[Basic] DropshipLoadout.*`, Aktion 901)
 
 <a id="supported-extensions"></a>
 ## Unterstützte Erweiterungen
@@ -257,6 +258,7 @@ Die hier portierten Funktionen stammen aus:
 - GDI/NOD-Positionen in der Seitenleiste – **Belonit**.
 - Automatischer Einsatz der Infanterie – **TaranDahl**.
 - Fliegen-Wobble-Schalter (`FlyNoWobbles`) – **Noble_Fish**.
+- Dropship-Beladung (nicht zusammengeführter PR 2270) – **FS-21**.
 - Zentrierter Pausenmenü-Hintergrund – **Starkku**.
 - Nicht fest codiertes Timer-Blinkfarbschema – **Starkku**.
 - Semantische Aliase für den Locomotor (`Locomotor=Drive` und dergleichen) – **Belonit**.

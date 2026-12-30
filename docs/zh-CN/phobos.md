@@ -56,6 +56,7 @@ lang: zh-CN
 - [炮塔与炮管后坐抑制](phobos-turret-recoil.md)（武器上的 `TurretRecoil.Suppress`）
 - [武器战斗参数](phobos-weapon-keys.md)（`ROF.RandomDelay`、`DiskLaser.Radius`、`Bolt.Disable1..3`、`Bolt.Arcs` 与 `AmbientDamage.Warhead`/`AmbientDamage.IgnoreTarget`）
 - [弹头闪光规则与战斗光照](phobos-warhead-combat-light.md)（`[AudioVisual] CombatLightDetailLevel`/`CombatLightDetailLevel.CheckColored` 与按弹头的 `CombatLightDetailLevel`、`CombatLightDetailLevel.CheckColored`、`CombatLightChance` 和 `CLIsBlack`）
+- [运输机装载](phobos-dropship-loadout.md)（`[Basic] DropshipLoadout.*`，动作 901）
 
 <a id="supported-extensions"></a>
 ## 扩展页面索引
@@ -247,6 +248,7 @@ Phobos 由 **Belonit** (Gluk-v48) 和 **Kerbiter** (Metadorius) 于 2020 年创�
 - 侧边栏 GDI/NOD 位置 - **Belonit**。
 - 步兵自动部署 - **TaranDahl**。
 - 飞摆开关 (`FlyNoWobbles`) - **Noble_Fish**。
+- 运输机装载（未合并的 PR 2270）- **FS-21**。
 - 居中暂停菜单背景 - **Starkku**。
 - 未硬编码的计时器闪烁配色方案 - **Starkku**。
 - 语义运动别名（`Locomotor=Drive` 等）- **Belonit**。
