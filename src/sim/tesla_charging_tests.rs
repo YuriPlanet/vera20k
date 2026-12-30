@@ -343,14 +343,8 @@ fn operational_power_and_overpowered_weapon_use_different_thresholds() {
 #[test]
 fn two_retained_chargers_bypass_the_buildings_offline_latch() {
     let Some(mut f) = Fixture::new() else { return };
-    let (coil, coil_status) = f
-        .sim
-        .substrate
-        .entities
-        .get_mut_with_status_for_test(f.coil)
-        .unwrap();
-    coil.set_temporal_for_test(
-        coil_status,
+    f.sim.substrate.entities.set_temporal_for_test(
+        f.coil,
         crate::sim::temporal::TemporalState::warped_by_for_test(f.troopers[2]),
     );
     assert!(
@@ -842,7 +836,10 @@ fn freezing_a_retail_charger_clears_its_intent_before_release() {
         f.rules.ares_form(),
     );
     let (source_entity, source_status) = f.sim.substrate.entities.get_with_status(source).unwrap();
-    assert!(!source_entity.ai_frozen(source_status));
+    assert!(!source_entity.ai_frozen(
+        source_status,
+        f.sim.substrate.entities.temporal(source).chain_head()
+    ));
     f.dispatch(source, MissionType::Attack);
     assert!(
         f.sim.substrate.entities.attack_target_of(source).is_none(),

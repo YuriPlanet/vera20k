@@ -1536,12 +1536,7 @@ impl Simulation {
                 continue;
             };
             // 0x004FC742: the chain warping it lets go first.
-            if let Some(head) = self
-                .substrate
-                .entities
-                .get(id)
-                .and_then(|entity| entity.temporal().chain_head())
-            {
+            if let Some(head) = self.substrate.entities.temporal(id).chain_head() {
                 temporal_release_chain_no_idle(&mut self.substrate, head, rules, frame_effects);
                 self.apply_call_follow_ups(rules, frame_effects);
             }

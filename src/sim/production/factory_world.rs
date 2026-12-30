@@ -85,9 +85,8 @@ pub(super) fn step_available_factories(
         use super::FactoryHolder::{Building, PlayerBuilding};
         if let Some(entities) = producers
             && let Building(id) | PlayerBuilding(id, _) = due.holder
-            && entities
-                .get(id)
-                .is_some_and(|entity| entity.temporal().is_warped())
+            && entities.contains(id)
+            && entities.temporal(id).is_warped()
         {
             sweep.resolve_step(StepPayment::FrozenProducer);
             continue;

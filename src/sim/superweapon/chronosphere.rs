@@ -1590,7 +1590,7 @@ fn ares_chrono_warp_put_back(
         return;
     };
     // `pBld->TemporalTargetingMe` (+0x278) skips the return.
-    if entity.temporal().is_warped() {
+    if sim.substrate.entities.temporal(id).is_warped() {
         return;
     }
     let Some(dir) = sim.substrate.entities.body_facing_dir(id, frame) else {

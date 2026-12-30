@@ -631,7 +631,7 @@ impl Resting<'_> {
             || entities.active_tube_at(slot).is_some()
             || status.is_offline()
             || !entity.drain.is_idle()
-            || entity.needs_warp_ai(status)
+            || entity.needs_warp_ai(status, entities.temporal_at(slot).chain_head())
             || entities.berserk_is_active_at(slot)
             || entity.veterancy.rank_changed()
             || entity.behind_anim().is_some()

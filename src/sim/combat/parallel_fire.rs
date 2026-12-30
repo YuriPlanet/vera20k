@@ -871,7 +871,12 @@ fn compute_post_turn_one_resolved(
     switches: PlanSwitches,
     prepare_shots: bool,
 ) -> PostTurnPlan {
-    if !quiet && entity.ai_frozen(view.world.entities.status_at(slot)) {
+    if !quiet
+        && entity.ai_frozen(
+            view.world.entities.status_at(slot),
+            view.world.entities.temporal_at(slot).chain_head(),
+        )
+    {
         return PostTurnPlan::Deferred;
     }
     match entity.category() {

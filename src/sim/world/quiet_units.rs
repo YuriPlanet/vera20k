@@ -166,7 +166,10 @@ pub(super) fn rests(
             frame,
         )
         && !entities.move_sound_at(slot).is_active()
-        && !entity.needs_warp_ai(entities.status_at(slot))
+        && !entity.needs_warp_ai(
+            entities.status_at(slot),
+            entities.temporal_at(slot).chain_head(),
+        )
         && !entities.unit_death_counter_at(slot).running()
         // Both drain steps.
         && entity.drain.is_idle()

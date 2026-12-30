@@ -718,11 +718,10 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                 && !fortress
                     .scenario
                     .sim()
-                    .test_parts().substrate
+                    .test_parts()
+                    .substrate
                     .entities
-                    .get(rider)
-                    .unwrap()
-                    .temporal()
+                    .temporal(rider)
                     .is_warping_someone()
             {
                 assert!(
@@ -745,7 +744,19 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     .entities
                     .get_with_hot(target)
                     .unwrap();
-                assert!(!victim.ai_frozen(victim_hot.status()));
+                assert!(
+                    !victim.ai_frozen(
+                        victim_hot.status(),
+                        fortress
+                            .scenario
+                            .sim()
+                            .test_parts()
+                            .substrate
+                            .entities
+                            .temporal(target)
+                            .chain_head()
+                    )
+                );
                 assert_eq!(victim_hot.health().current(), original_health);
                 completed = true;
                 break;
@@ -753,12 +764,15 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
             retail_frame(&mut fortress.scenario, pending.take().into_iter().collect());
             let sim = fortress.scenario.sim();
             let (actor, actor_hot) = sim.test_parts().substrate.entities.get_with_hot(rider).unwrap();
-            if actor.temporal().warp_target() == Some(target) {
+            if sim.test_parts().substrate.entities.temporal(rider).warp_target() == Some(target) {
                 assert!(!actor.is_warping_in());
                 let (victim, victim_hot) =
                     sim.test_parts().substrate.entities.get_with_hot(target).unwrap();
                 let victim_status = victim_hot.status();
-                assert!(victim.ai_frozen(victim_status));
+                assert!(victim.ai_frozen(
+                    victim_status,
+                    sim.test_parts().substrate.entities.temporal(target).chain_head()
+                ));
                 assert_eq!(victim_hot.health().current(), original_health);
                 frozen = true;
                 if !stop_issued {
@@ -792,11 +806,23 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         native_stop["mission"].as_i64().unwrap()
                     );
                     assert_eq!(
-                        actor.temporal().warp_target().is_some(),
+                        sim.test_parts()
+                            .substrate
+                            .entities
+                            .temporal(rider)
+                            .warp_target()
+                            .is_some(),
                         native_stop["temporal_target"].as_u64().unwrap() != 0
                     );
                     assert_eq!(
-                        victim.ai_frozen(victim_status),
+                        victim.ai_frozen(
+                            victim_status,
+                            sim.test_parts()
+                                .substrate
+                                .entities
+                                .temporal(target)
+                                .chain_head()
+                        ),
                         native_stop["victim_warped"].as_bool().unwrap()
                     );
                     stop_observed = true;
@@ -820,7 +846,7 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                     !release_by_moving,
                     "the range-release scenario must preserve a living victim"
                 );
-                assert!(!actor.temporal().is_warping_someone());
+                assert!(!sim.test_parts().substrate.entities.temporal(rider).is_warping_someone());
                 completed = true;
                 break;
             }
@@ -834,7 +860,11 @@ fn retail_battle_fortress_chrono_rider_freezes_releases_and_erases() {
                         .substrate
                         .entities
                         .attack_target(actor.stable_id()),
-                    actor.temporal().warp_target(),
+                    sim.test_parts()
+                        .substrate
+                        .entities
+                        .temporal(rider)
+                        .warp_target(),
                     actor.foot_speed.applied_fraction(),
                     actor.mission_leaf.as_infantry().map(|leaf| leaf.doing())
                 );

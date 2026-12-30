@@ -104,6 +104,7 @@ pub(super) fn hash_entity(
     kratos_aircraft_attitude: Option<
         vera20k_sim_world::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude
     >,
+    temporal: &vera20k_sim_world::sim::temporal_state::TemporalState,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
     miners: &crate::sim::miner::MinerStore,
@@ -1088,7 +1089,7 @@ pub(super) fn hash_entity(
     // The head, Teleport departure phase and Ares building flag are already
     // hashed. Preserve their established stream while the shared +270 agrees,
     // and distinguish the last-writer value when two effects overlap.
-    let previous_warp_out = entity.temporal().chain_head().is_some()
+    let previous_warp_out = temporal.chain_head().is_some()
         || entity.ares_chronoshifting()
         || entity.chrono_warp().is_some_and(|warp| warp.is_departing());
     if status.is_warped_out() != previous_warp_out {
@@ -1098,9 +1099,9 @@ pub(super) fn hash_entity(
     // TemporalImUsing (+274) and TemporalTargetingMe (+278). Objects
     // with neither fold nothing, so worlds without a Temporal firer
     // keep their hashes.
-    if *entity.temporal() != crate::sim::temporal::TemporalState::default() {
+    if *temporal != crate::sim::temporal::TemporalState::default() {
         0x274_u32.hash(hasher);
-        entity.temporal().hash(hasher);
+        temporal.hash(hasher);
     }
     // A carried bomb (+38); an unbombed object folds nothing.
     if let Some(bomb) = bombs.record(entity.stable_id()) {

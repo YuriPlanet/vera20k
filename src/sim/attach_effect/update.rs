@@ -911,7 +911,7 @@ impl Simulation {
             && (!entity.category().is_structure()
                 || entity.building_online());
         let owner_house = entity.owner();
-        let under_temporal = entity.temporal().is_warped();
+        let under_temporal = self.substrate.entities.temporal(id).is_warped();
         let mut list = self
             .substrate
             .entities

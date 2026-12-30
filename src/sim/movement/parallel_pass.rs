@@ -734,7 +734,10 @@ fn compute_one_mover(
     if status.is_dying()
         || !status.is_object_alive()
         || (!quiet
-            && (entity.ai_frozen(status)
+            && (entity.ai_frozen(
+                status,
+                view.entry.entities.temporal_at(slot).chain_head(),
+            )
                 || (matches!(
                     entity.category(),
                     EntityCategory::Unit | EntityCategory::Infantry

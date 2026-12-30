@@ -204,10 +204,8 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             // BeingWarpedOut (`+0x270`) through a Temporal chain's
             // head, WarpingIn (`+0x271`) through the teleport's warp-in.
             if case["warp_out"] == true {
-                victim.set_temporal_for_test(
-                    &mut victim_status,
-                    crate::sim::temporal::TemporalState::warped_by_for_test(99),
-                );
+                victim_status.set_warped_out_for_test(true);
+                victim.set_building_online_for_test(false);
             }
             if case["warp_in"] == true {
                 use crate::sim::movement::teleport_movement::{TeleportPhase, TeleportState};

@@ -68,12 +68,20 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        temporal_warp_target: Option<u64>,
         mut name: impl FnMut(u64),
     ) -> bool {
-        let _ = Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-            name(id);
-            ControlFlow::Continue(())
-        });
+        let _ = Self::entity_expiry_names(
+            listener,
+            attack_target,
+            listener_id,
+            spawn_managers,
+            temporal_warp_target,
+            |id| {
+                name(id);
+                ControlFlow::Continue(())
+            },
+        );
         Self::entity_expiry_reaches_all(listener)
     }
 
@@ -83,6 +91,7 @@ impl Simulation {
         attack_target: crate::sim::combat::TarCom,
         listener_id: u64,
         spawn_managers: &SpawnManagerStore,
+        temporal_warp_target: Option<u64>,
         mut name: impl FnMut(u64) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         listener.held_anims().try_for_each(&mut name)?;
@@ -170,11 +179,7 @@ impl Simulation {
         if let Some(manager) = listener.capture_manager() {
             manager.victims().try_for_each(&mut name)?;
         }
-        listener
-            .temporal()
-            .warp_target()
-            .into_iter()
-            .try_for_each(name)
+        temporal_warp_target.into_iter().try_for_each(name)
     }
 
     /// Whether `listener` holds an object a forward reaches whatever expires:
@@ -193,16 +198,24 @@ impl Simulation {
         listener_id: u64,
         expired_id: u64,
         spawn_managers: &SpawnManagerStore,
+        temporal_warp_target: Option<u64>,
     ) -> bool {
         listener_id == expired_id
             || Self::entity_expiry_reaches_all(listener)
-            || Self::entity_expiry_names(listener, attack_target, listener_id, spawn_managers, |id| {
-                if id == expired_id {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            })
+            || Self::entity_expiry_names(
+                listener,
+                attack_target,
+                listener_id,
+                spawn_managers,
+                temporal_warp_target,
+                |id| {
+                    if id == expired_id {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                },
+            )
             .is_break()
     }
 }
@@ -1763,6 +1776,7 @@ impl Simulation {
                                 listener_id,
                                 expired_id,
                                 &self.substrate.spawn_managers,
+                                self.substrate.entities.temporal(listener_id).warp_target(),
                             );
                             true
                         })

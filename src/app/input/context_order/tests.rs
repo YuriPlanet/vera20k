@@ -613,12 +613,8 @@ fn represented_infantry_controllability_gates_match_native_hut_clicks() {
                 ));
         }
         if gates["warp_out"] == true {
-            let (entity, status) = sim
-                .entities_mut_for_test()
-                .get_mut_with_status_for_test(engineer)
-                .unwrap();
-            entity.set_temporal_for_test(
-                status,
+            sim.entities_mut_for_test().set_temporal_for_test(
+                engineer,
                 crate::sim::temporal::TemporalState::warped_by_for_test(hover.stable_id),
             );
         }

@@ -2823,6 +2823,7 @@ impl Simulation {
         let entered_quiet = match stage {
             TurnStage::PostMovement { entered_quiet, .. } => {
                 let quiet = entered_quiet && sim.quiet(stable_id);
+                let chain_head = sim.substrate.entities.temporal(stable_id).chain_head();
                 if sim
                     .substrate
                     .entities
@@ -2830,7 +2831,7 @@ impl Simulation {
                     .is_none_or(|(e, status)| {
                         status.is_dying()
                             || !status.is_object_alive()
-                            || (!quiet && e.ai_frozen(status))
+                            || (!quiet && e.ai_frozen(status, chain_head))
                     })
                 {
                     return Ok(outcome);
@@ -2931,7 +2932,8 @@ impl Simulation {
                 // A temporal-warped object's leaf AI returned before its locomotor
                 // Process (Unit 0x007362B5..0x007362CB, Infantry and Aircraft alike;
                 // `Simulation::temporal_ai_prologue`). A quiet unit is not warped.
-                if !quiet(sim) && entity.ai_frozen(status) {
+                let chain_head = sim.substrate.entities.temporal(stable_id).chain_head();
+                if !quiet(sim) && entity.ai_frozen(status, chain_head) {
                     return Ok(outcome);
                 }
                 // BuildingClass::AI calls no FootClass::AI. Every step below returns

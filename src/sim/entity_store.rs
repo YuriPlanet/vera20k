@@ -55,6 +55,7 @@ mod mut_views;
 mod records;
 mod rest;
 mod rocking;
+mod temporal;
 mod turn;
 mod views;
 mod voxel_recoil;
@@ -82,6 +83,7 @@ use crate::sim::game_entity_state::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::movement::state::LowBridgeTubeMovementState;
 use crate::sim::rocking::rocking_state::RockingState;
+use crate::sim::temporal_state::TemporalState;
 use crate::sim::touch_log::{TouchLog, Touched};
 use crate::util::sparse::Sparse;
 
@@ -196,6 +198,11 @@ struct Columns {
     kratos_aircraft_attitude: Vec<
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
     >,
+    /// The chrono weapon's link and the erase chain aimed at this object,
+    /// slot-aligned with `slots.ids()`. An absent row reads as the default;
+    /// `insert` stores `Sparse::EMPTY` and a load transfers the wire's
+    /// value by move.
+    temporal: Vec<Sparse<TemporalState>>,
 }
 
 /// Only the entity store decides which mutations affect each reader.

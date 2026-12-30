@@ -778,8 +778,8 @@ fn building_sleep(
         && entity.invulnerability().is_none()
         && entity.airstrike_link().is_none()
         && entity.emp_remaining() == 0
-        && !entity.needs_warp_ai(status)
-        && !entity.temporal().is_warping_someone()
+        && !entity.needs_warp_ai(status, entities.temporal_at(slot).chain_head())
+        && !entities.temporal_at(slot).is_warping_someone()
         && !world.bombs.has_bomb(id)
         && !mission.is_constructing_or_selling()
         && entity.building.pending_c4_detonation.pending().is_none()
@@ -959,7 +959,7 @@ pub(crate) fn infantry_sleep_at_slot(
         && entities.ion_blast_lift_pixels_at(slot) == 0
         && entities.flashing_at(slot).frames() == 0
         && entity.emp_remaining() == 0
-        && !entity.temporal().is_warping_someone()
+        && !entities.temporal_at(slot).is_warping_someone()
         && !entities.berserk_is_active_at(slot)
         && !entities.status_at(slot).is_offline()
         && entity.airstrike_link().is_none()
@@ -1035,7 +1035,7 @@ fn infantry_rests(
         && status.is_object_alive()
         && !status.in_limbo()
         && !status.is_dying()
-        && !entity.needs_warp_ai(status)
+        && !entity.needs_warp_ai(status, entities.temporal_at(slot).chain_head())
         // The tube tests return before the AI counter.
         && entities.active_tube_at(slot).is_none()
         && entity.drain.is_idle()

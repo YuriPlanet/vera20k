@@ -239,10 +239,8 @@ pub(super) fn dress_cmin(s: &mut Scene, input: &Value) {
             .set_paralysis_for_test(crate::sim::timer::CdTimer::started(frame as i32, 30));
     }
     if input["warp_out"] == true {
-        entity.set_temporal_for_test(
-            status,
-            crate::sim::temporal::TemporalState::warped_by_for_test(s.other),
-        );
+        status.set_warped_out_for_test(true);
+        entity.set_building_online_for_test(false);
     }
     if input["latch_27c"] == true {
         // Techno+0x27C, which only the Chronosphere's warp writes in VERA:

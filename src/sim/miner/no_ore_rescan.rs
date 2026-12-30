@@ -403,7 +403,7 @@ fn wake_parked_miners(
             || !core.is_alive()
             || !core.status().is_active()
             || core.status().in_limbo()
-            || unit.ai_frozen(core.status())
+            || unit.ai_frozen(core.status(), entities.temporal(id).chain_head())
             || mission.current().known() != Some(MissionType::Guard)
             || mission.queued() != MissionId::NONE
             || mission.suspended() != MissionId::NONE

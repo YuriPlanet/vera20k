@@ -404,6 +404,8 @@ fn saved_form_is_the_ordered_map_form() {
                     &crate::util::sparse::Sparse::EMPTY,
                     // This store never installed kratos aircraft attitude.
                     None,
+                    // This store never installed temporal.
+                    &crate::util::sparse::Sparse::EMPTY,
                 ),
             )
         })
@@ -3039,6 +3041,116 @@ fn kratos_aircraft_attitude_writes_wake_ungated_and_reads_do_not() {
     store.clear_kratos_aircraft_attitude(42);
     assert_eq!(store.hand_outs(), hand_outs + 2, "absent ids do nothing");
     assert!(!store.contains(42));
+}
+
+#[test]
+fn temporal_interleaved_stored_and_absent_and_middle_insert() {
+    use crate::sim::temporal_state::TemporalState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(5));
+    assert_eq!(store.temporal(1), &TemporalState::default());
+    assert_eq!(store.temporal(5), &TemporalState::default());
+    assert_eq!(store.temporal(42), &TemporalState::default());
+    assert!(!store.temporal_is_stored(1));
+    assert!(!store.temporal_is_stored(42));
+
+    store.set_temporal_for_test(1, TemporalState::warped_by_for_test(7));
+    assert_eq!(store.temporal(1).chain_head(), Some(7));
+    assert!(store.temporal_is_stored(1));
+    assert_eq!(store.temporal(5), &TemporalState::default());
+
+    let slot = store.slot_of(5).unwrap();
+    assert_eq!(store.temporal_at(slot), &TemporalState::default());
+    store.set_temporal_head(5, 9);
+    assert_eq!(store.temporal_at(slot).chain_head(), Some(9));
+    assert!(store.temporal_is_stored(5));
+
+    // Storing the default frees storage.
+    store.set_temporal_for_test(1, TemporalState::default());
+    assert!(!store.temporal_is_stored(1));
+    assert_eq!(store.temporal(1), &TemporalState::default());
+}
+
+#[test]
+fn temporal_round_trip_without_attachments() {
+    use crate::sim::temporal_state::TemporalState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_temporal_for_test(1, TemporalState::warped_by_for_test(7));
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    assert_eq!(restored.temporal(1).chain_head(), Some(7));
+    assert_eq!(restored.temporal(2), &TemporalState::default());
+    assert!(!restored.temporal_is_stored(2));
+    assert!(!restored.get(1).unwrap().has_attachments(), "temporal-only load");
+    assert_eq!(save(&restored), bytes);
+}
+
+#[test]
+fn temporal_clone_is_independent() {
+    use crate::sim::temporal_state::TemporalState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.set_temporal_for_test(1, TemporalState::warped_by_for_test(7));
+    let mut clone = store.clone();
+    clone.set_temporal_for_test(1, TemporalState::warped_by_for_test(8));
+    clone.set_temporal_for_test(2, TemporalState::warped_by_for_test(9));
+    assert_eq!(store.temporal(1).chain_head(), Some(7));
+    assert_eq!(store.temporal(2), &TemporalState::default());
+    assert_eq!(clone.temporal(1).chain_head(), Some(8));
+    assert_eq!(clone.temporal(2).chain_head(), Some(9));
+}
+
+#[test]
+fn temporal_writes_wake_ungated_and_reads_do_not() {
+    use crate::sim::temporal_state::TemporalState;
+
+    let mut store = EntityStore::new();
+    store.insert(make_entity(1));
+    store.insert(make_entity(2));
+    store.sleep_until(1, 50, 0);
+    store.sleep_until(2, 50, 0);
+    let hand_outs = store.hand_outs();
+    let slot = store.slot_of(1).unwrap();
+    assert_eq!(store.temporal(1), &TemporalState::default());
+    assert_eq!(store.temporal_at(slot), &TemporalState::default());
+    assert!(!store.temporal_is_stored(1));
+    assert_eq!(store.hand_outs(), hand_outs, "reads hand nothing out");
+    assert_eq!(store.sleeps_until(1), Some((50, 0)), "reads never wake");
+
+    // set_temporal_head wakes unconditionally.
+    store.set_temporal_head(1, 7);
+    assert_eq!(store.hand_outs(), hand_outs + 1, "set_temporal_head wakes");
+    assert_eq!(store.temporal(1).chain_head(), Some(7));
+
+    // clear_temporal_target wakes once and clears the stored head.
+    store.clear_temporal_target(1);
+    assert_eq!(store.hand_outs(), hand_outs + 2, "clear wakes once");
+    assert_eq!(store.temporal(1).chain_head(), None);
+
+    // temporal_link_mut wakes then peeks: an unwritten row writes nothing.
+    store.sleep_until(2, 50, 0);
+    let before = store.hand_outs();
+    assert!(store.temporal_link_mut(2).is_none());
+    assert_eq!(store.hand_outs(), before + 1, "link_mut wakes then peeks");
+    assert!(!store.temporal_is_stored(2));
+
+    // temporal_clear_fields on an unwritten row wakes once via temporal_link_mut.
+    store.clear_temporal_target(2);
+    assert_eq!(store.hand_outs(), before + 2);
+
+    // Absent ids are no-ops.
+    store.set_temporal_head(42, 7);
+    store.clear_temporal_target(42);
+    assert!(store.temporal_link_mut(42).is_none());
+    assert_eq!(store.hand_outs(), before + 2, "absent ids do nothing");
 }
 
 #[test]

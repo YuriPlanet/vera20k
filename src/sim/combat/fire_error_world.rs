@@ -429,6 +429,7 @@ impl<'a> FireSubject<'a> {
             .entities
             .resolve_slot(firer_slot_hint, firer.stable_id())
             .expect("firer is stored");
+        let firer_temporal = self.entities.temporal_at(firer_slot);
         let firer_core = self.entities.core_at(firer_slot);
         let berserk = self.entities.berserk_is_active_at(firer_slot);
         let firer_mission = self.entities.mission_at(firer_slot);
@@ -451,7 +452,7 @@ impl<'a> FireSubject<'a> {
             temporal_target,
         ) = if has_attachments {
             let lift = firer.lift();
-            let temporal = firer.temporal();
+            let temporal = firer_temporal;
             (
                 firer.emp_remaining(),
                 berserk,

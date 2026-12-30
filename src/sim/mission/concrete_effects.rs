@@ -931,7 +931,7 @@ pub(crate) fn assign_target_stored(
         && !object.category().is_structure()
         && let Some(bunker) = object.bunker.link().installed_in()
         && let Some(actor) = entities.get(receiver)
-        && (actor.temporal().has_link()
+        && (entities.temporal(receiver).has_link()
             || types.is_some_and(|(rules, interner)| {
                 interner
                     .object_type_in_category(actor.type_ref(), actor.category().into(), rules)

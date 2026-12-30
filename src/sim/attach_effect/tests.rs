@@ -1497,13 +1497,8 @@ fn temporal_action_pauses_the_effect_animation() {
         .instances()[0]
         .anim()
         .expect("the effect animation");
-    let (entity, status) = sim
-        .substrate
-        .entities
-        .get_mut_with_status_for_test(target)
-        .unwrap();
-    entity.set_temporal_for_test(
-        status,
+    sim.substrate.entities.set_temporal_for_test(
+        target,
         crate::sim::temporal::TemporalState::warped_by_for_test(1),
     );
     crate::sim::attach_effect::update_phobos_attach_effects_temporal(
@@ -1543,12 +1538,9 @@ fn temporal_action_pauses_the_effect_animation() {
         "Temporal alone does not set the pause byte"
     );
 
-    let (entity, status) = sim
-        .substrate
+    sim.substrate
         .entities
-        .get_mut_with_status_for_test(target)
-        .unwrap();
-    entity.set_temporal_for_test(status, crate::sim::temporal::TemporalState::default());
+        .set_temporal_for_test(target, crate::sim::temporal::TemporalState::default());
     sim.update_phobos_attach_effects(target, &rules);
     assert!(
         !sim.substrate

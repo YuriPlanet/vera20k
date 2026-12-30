@@ -2,25 +2,8 @@
 
 use super::GameEntity;
 use crate::map::entities::EntityCategory;
-#[cfg(any(test, feature = "test-support"))]
-use crate::sim::temporal_state::TemporalState;
 
 impl GameEntity {
-    /// Stamp the coherent normal Temporal fixture through both state owners.
-    /// Native ClearLinkedList's exceptional still-offline state is configured
-    /// independently with the building power owner's fixture hook.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_temporal_for_test(
-        &mut self,
-        status: &mut crate::sim::entity_store::HotStatus,
-        state: TemporalState,
-    ) {
-        let _ = self.note_names();
-        self.set_temporal(state);
-        status.set_warped_out_for_test(self.temporal().is_warped());
-        self.set_building_online_for_test(!self.temporal().is_warped());
-    }
-
     /// The frozen branch of every class's AI while the object is warped
     /// out: the leaf returns (Unit `0x0073635A`, Infantry `0x0051BC17`,
     /// Aircraft `0x00414D2B`, Building `0x0043FD14` -> `0x0044057A`) before
@@ -30,22 +13,34 @@ impl GameEntity {
     /// parts of that AI in their own frame phases; each consults this. The
     /// Unit (7362FB) and Aircraft (414CCC) also hold while warping in under
     /// an erase head. Infantry (51BBD1) tests only the shared +270 byte.
+    /// `chain_head` is captured from the store before any `&mut` borrow
+    /// of this entity.
     #[inline]
-    pub fn ai_frozen(&self, status: crate::sim::entity_store::HotStatus) -> bool {
+    pub fn ai_frozen(
+        &self,
+        status: crate::sim::entity_store::HotStatus,
+        chain_head: Option<u64>,
+    ) -> bool {
         status.is_warped_out()
             || self.seldom.warp_in_extra_delay.get() > 0
             || (matches!(
                 self.category(),
                 EntityCategory::Unit | EntityCategory::Aircraft
-            ) && self.temporal().chain_head().is_some()
+            ) && chain_head.is_some()
                 && self.is_warping_in())
     }
 
     /// The native class visits the erase head even after +270 clears. A quiet
     /// turn may skip this prologue only when it has no warp work at all.
+    /// `chain_head` is captured from the store before any `&mut` borrow
+    /// of this entity.
     #[inline]
-    pub fn needs_warp_ai(&self, status: crate::sim::entity_store::HotStatus) -> bool {
-        self.temporal().chain_head().is_some()
+    pub fn needs_warp_ai(
+        &self,
+        status: crate::sim::entity_store::HotStatus,
+        chain_head: Option<u64>,
+    ) -> bool {
+        chain_head.is_some()
             || status.is_warped_out()
             || self.seldom.warp_in_extra_delay.get() > 0
             || self.is_warping_in()

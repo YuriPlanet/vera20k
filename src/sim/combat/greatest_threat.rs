@@ -2586,7 +2586,9 @@ fn phobos_greatest_threat(
             continue;
         }
         // `TemporalTargetingMe || BeingWarpedOut`.
-        if candidate.temporal().chain_head().is_some() || candidate_status.is_warped_out() {
+        if ctx.entities.temporal(candidate.stable_id()).chain_head().is_some()
+            || candidate_status.is_warped_out()
+        {
             continue;
         }
         // `InvisibleInGame` buildings, and the immunity skip for buildings in

@@ -219,7 +219,7 @@ pub(crate) fn tick_non_dying_animations(
             let status = entry.status();
             let entity = entry.get();
             if status.is_dying()
-                || entity.ai_frozen(status)
+                || entity.ai_frozen(status, entry.temporal_chain_head())
                 || crate::sim::movement::infantry_action::doing_owns_sequence(entity)
             {
                 return;

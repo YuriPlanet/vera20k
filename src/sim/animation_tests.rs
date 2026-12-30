@@ -780,10 +780,8 @@ fn unit_body_counter_matches_original_foot_cadence() {
             // BeingWarpedOut (`+0x270`) through a Temporal chain's head,
             // WarpingIn (`+0x271`) through the teleport's warp-in.
             if flag("warp_out") {
-                entity.set_temporal_for_test(
-                    &mut status,
-                    crate::sim::temporal::TemporalState::warped_by_for_test(99),
-                );
+                status.set_warped_out_for_test(true);
+                entity.set_building_online_for_test(false);
             }
             if flag("warp_in") {
                 entity.install_teleport_state_for_test(Some(TeleportState::for_test(
@@ -894,10 +892,8 @@ fn foot_body_counter_matches_original_concrete_classes() {
             .lift_mut()
             .set_swap_active_for_test(flag("locomotor_swap"));
         if flag("warp_out") {
-            entity.set_temporal_for_test(
-                &mut status,
-                crate::sim::temporal::TemporalState::warped_by_for_test(99),
-            );
+            status.set_warped_out_for_test(true);
+            entity.set_building_online_for_test(false);
         }
         if flag("warp_in") {
             entity.install_teleport_state_for_test(Some(TeleportState::for_test(

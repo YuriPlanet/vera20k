@@ -148,6 +148,7 @@ impl<'a> GameEntityWireRef<'a> {
         kratos_aircraft_attitude: Option<
             &'a crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude,
         >,
+        temporal: &'a Sparse<crate::sim::temporal_state::TemporalState>,
     ) -> Self {
         let status = hot.status();
         let attachments = entity.attachments();
@@ -207,7 +208,7 @@ impl<'a> GameEntityWireRef<'a> {
             fall: &attachments.fall,
             invulnerability: &attachments.invulnerability,
             airstrike_tint: hot.airstrike_tint(),
-            temporal: &attachments.temporal,
+            temporal,
             being_warped_out: Some(status.is_warped_out()),
             legacy_bomb_wire: legacy_bomb_wire::Slot,
             berserk,
@@ -425,7 +426,9 @@ impl GameEntityWire {
         Option<Box<LowBridgeTubeMovementState>>,
         Sparse<crate::sim::combat::gattling_state::GattlingState>,
         Option<Box<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude>>,
+        Sparse<crate::sim::temporal_state::TemporalState>,
     ) {
+        let temporal = self.temporal;
         let mut locomotor = self.locomotor;
         let warped = self.being_warped_out.unwrap_or_else(|| {
             // Recover the common latch once for worlds saved before it existed.
@@ -434,7 +437,7 @@ impl GameEntityWire {
                 .and_then(|loco| loco.warp_teleport_mut())
                 .and_then(|teleport| teleport.chrono_mut())
                 .is_some_and(|warp| warp.take_legacy_warp_out())
-                || self.temporal.chain_head().is_some()
+                || temporal.chain_head().is_some()
                 || self.seldom.0.ares.ares_chronoshifting
         });
         let status = HotStatus::from_parts(
@@ -500,8 +503,7 @@ impl GameEntityWire {
             || self.flight_attitude != crate::sim::movement::fly_height::FlightAttitude::LEVEL
             || !self.sinking.is_default()
             || self.fall.is_stored()
-            || self.lift.is_stored()
-            || self.temporal.is_stored();
+            || self.lift.is_stored();
         let attachments = linked.then(|| {
             Box::new(super::Attachments {
                 emp: self.emp,
@@ -517,7 +519,6 @@ impl GameEntityWire {
                 sinking: self.sinking,
                 fall: self.fall,
                 lift: self.lift,
-                temporal: self.temporal,
             })
         });
         let entity = GameEntity {
@@ -559,6 +560,7 @@ impl GameEntityWire {
             self.low_bridge_tube_state,
             self.gattling,
             self.kratos_aircraft_attitude,
+            temporal,
         )
     }
 }
@@ -583,13 +585,14 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let round_trip = |e: &GameEntity| {
             let bytes = encode(e);
             let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-            let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+            let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
             assert_eq!(encode(&loaded), bytes);
             loaded
         };
@@ -642,12 +645,13 @@ mod tests {
                 None,
                 &Sparse::EMPTY,
                 None,
+                &Sparse::EMPTY,
             ))
             .unwrap()
         };
         let bytes = encode(entity);
         let restored: GameEntityWire = save_codec::deserialize(&bytes).unwrap();
-        let (loaded, _, _, _, _, _, _, _, _) = restored.into_parts();
+        let (loaded, _, _, _, _, _, _, _, _, _) = restored.into_parts();
         assert_eq!(encode(&loaded), bytes);
         (bytes, loaded)
     }
@@ -655,19 +659,16 @@ mod tests {
     #[test]
     fn rare_states_left_at_their_defaults_need_no_storage() {
         use crate::sim::movement::fly_height::FlightAttitude;
-        use crate::sim::temporal_state::TemporalState;
         use crate::sim::world::sinking_state::SinkingState;
 
         let mut entity = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         // Writers that leave each rare state at its default.
         entity.set_invulnerability(None);
-        entity.set_temporal(TemporalState::default());
         assert!(entity.parasite_if_stored_mut().is_none());
         assert!(entity.parasite_class_mut().is_none());
         assert!(entity.invulnerability_mut().is_none());
         assert!(entity.flight_attitude_if_stored_mut().is_none());
         assert!(entity.lift_if_stored_mut().is_none());
-        assert!(entity.temporal_if_stored_mut().is_none());
         assert!(entity.attachments.is_none());
 
         // Readers see each default without storage.
@@ -678,8 +679,6 @@ mod tests {
         assert_eq!(entity.sinking(), SinkingState::AFLOAT);
         assert!(!entity.is_falling_down() && !entity.was_dropped_as_bomb());
         assert!(!entity.attachments().lift.is_stored() && entity.lift().target().is_none());
-        assert!(!entity.temporal_is_stored());
-        assert_eq!(*entity.temporal(), TemporalState::default());
         assert!(entity.attachments.is_none());
 
         let (_, loaded) = round_trip_bytes(&entity);
@@ -689,13 +688,12 @@ mod tests {
     #[test]
     fn each_rare_state_round_trips_through_attachments() {
         use crate::sim::superweapon::invulnerability_state::InvulnKind;
-        use crate::sim::temporal_state::TemporalState;
         use crate::sim::timer::CdTimer;
 
         let plain = GameEntity::test_default(17, "MTNK", "Americans", 8, 8);
         let (plain_bytes, _) = round_trip_bytes(&plain);
         // The store tests cover fields that have their own columns.
-        let cases: [(&str, fn(&mut GameEntity)); 8] = [
+        let cases: [(&str, fn(&mut GameEntity)); 7] = [
             ("paralysis", |e| e.parasite_mut().arm_paralysis(8, 9)),
             ("parasite class", |e| e.parasite_mut().allocate_class(36)),
             ("invulnerability", |e| {
@@ -717,9 +715,6 @@ mod tests {
             }),
             ("fall", |e| e.begin_bomb_fall()),
             ("lift", |e| e.lift_mut().set_swap_active_for_test(true)),
-            ("temporal", |e| {
-                e.set_temporal(TemporalState::warped_by_for_test(5))
-            }),
         ];
         for (name, write) in cases {
             let mut entity = plain.clone();

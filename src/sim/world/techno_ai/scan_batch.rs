@@ -732,7 +732,7 @@ fn scan_ahead(
         ..
     } = *reads;
     if !quiet
-        && (entity.ai_frozen(status)
+        && (entity.ai_frozen(status, entities.temporal(id).chain_head())
             || (matches!(
                 entity.category(),
                 EntityCategory::Unit | EntityCategory::Infantry

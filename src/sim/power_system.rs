@@ -667,7 +667,11 @@ pub fn active_power_plant_enhancers<'a>(
         .filter_map(|&id| {
             let (entity, core) = entities.get_with_core(id)?;
             if !entity.category().is_structure()
-                || !entity.is_power_plant_enhancer_active(core.status(), core.health())
+                || !entity.is_power_plant_enhancer_active(
+                    core.status(),
+                    core.health(),
+                    entities.temporal(id).chain_head(),
+                )
             {
                 return None;
             }

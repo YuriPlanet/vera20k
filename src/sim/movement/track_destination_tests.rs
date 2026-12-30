@@ -251,10 +251,8 @@ fn actor(input: &Value) -> (GameEntity, crate::sim::entity_store::HotRow) {
     // `+0x270` through a Temporal chain's head (any id); `+0x271` through
     // the teleport's warp-in.
     if input["warp_out"] == true {
-        e.set_temporal_for_test(
-            hot.status_mut_for_test(),
-            crate::sim::temporal::TemporalState::warped_by_for_test(99),
-        );
+        hot.status_mut_for_test().set_warped_out_for_test(true);
+        e.set_building_online_for_test(false);
     }
     if input["warp_in"] == true {
         e.install_teleport_state_for_test(Some(TeleportState::for_test(

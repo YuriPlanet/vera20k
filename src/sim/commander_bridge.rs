@@ -261,7 +261,7 @@ impl IncomePosts {
                     || hot.status().is_dying()
                     || hot.status().is_offline()
                     || hot.status().is_warped_out()
-                    || e.temporal().is_warped()
+                    || entities.temporal(id).is_warped()
                     || e.in_construction_bstate()
                     || e.building_up(hot.mission())
                     || e.building_down(hot.mission())

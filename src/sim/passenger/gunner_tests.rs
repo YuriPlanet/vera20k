@@ -632,8 +632,8 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
     let (mut sim, grid) = arena(rules);
     let (ifv, passenger) = spawn_and_board(&mut sim, rules, "CLEG");
     assert_selection(&sim, ifv, (10, 3));
-    assert!(entity(&sim, ifv).temporal().has_link());
-    assert!(!entity(&sim, passenger).temporal().has_link());
+    assert!(sim.substrate.entities.temporal(ifv).has_link());
+    assert!(!sim.substrate.entities.temporal(passenger).has_link());
     let target = sim
         .spawn_object("HTNK", "Russians", 20, 16, 192, rules)
         .expect("retail Temporal target");
@@ -650,7 +650,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
         sim.fire_events.clear_for_test();
         sim.advance_tick(&[], Some(rules), Some(&grid), None, 67);
         fired |= sim.fire_events.iter().any(|event| event.attacker_id == ifv);
-        if fired && entity(&sim, target).temporal().is_warped() {
+        if fired && sim.substrate.entities.temporal(target).is_warped() {
             break;
         }
     }
@@ -660,7 +660,7 @@ fn temporal_attack_arena(rules: &RuleSet) -> (Simulation, PathGrid, u64, u64, u6
     );
     let frame = sim.session.binary_frame() as i32;
     assert!(sim.substrate.entities.rearm_timer(ifv).unwrap().remaining(frame) > 0);
-    assert!(entity(&sim, target).temporal().is_warped());
+    assert!(sim.substrate.entities.temporal(target).is_warped());
     (sim, grid, ifv, passenger, target)
 }
 

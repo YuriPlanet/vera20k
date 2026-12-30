@@ -1884,10 +1884,8 @@ fn fixture(inputs: &Inputs, selected: &[u64]) -> (Simulation, RuleSet) {
             entity.seldom.mission_only.mark();
         }
         if actor.virtual_1d4 {
-            entity.set_temporal_for_test(
-                hot.status_mut_for_test(),
-                crate::sim::temporal::TemporalState::warped_by_for_test(999),
-            );
+            hot.status_mut_for_test().set_warped_out_for_test(true);
+            entity.set_building_online_for_test(false);
         }
         if actor.slave {
             entity.set_slave_for_test(crate::sim::slave_manager::SlaveLink::for_test(

@@ -323,7 +323,7 @@ impl SlotScene {
                 actor_hot.status().in_limbo(),
                 &actor.position,
                 actor_hot.mission(),
-                actor.temporal().warp_target()
+                sim.entities().temporal(id).warp_target()
             ))
         );
         if let Some((actor, _)) = actor {
@@ -519,7 +519,7 @@ impl SlotScene {
         self.assert_slot(released_slot, false);
         let sim = self.scene.sim();
         let plant = sim.entities().get(self.plant).unwrap();
-        assert_eq!(plant.temporal().chain_head(), None);
+        assert_eq!(sim.entities().temporal(self.plant).chain_head(), None);
         // The sample is a transparent saved bool; its accessor is core-private.
         assert_eq!(
             serde_json::to_value(plant.building.building_last_operational).unwrap(),
@@ -591,13 +591,7 @@ impl SlotScene {
             })
             .expect("the same clear patch admits an in-range CLEG");
         assert_eq!(
-            self.scene
-                .sim()
-                .entities()
-                .get(attacker)
-                .unwrap()
-                .temporal()
-                .warp_target(),
+            self.scene.sim().entities().temporal(attacker).warp_target(),
             None
         );
         assert!(!crate::map::houses::is_allied_with(
@@ -714,26 +708,12 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
     let slot = fixture.settled_playing_slot();
     let attacker = fixture.begin_attack();
     fixture.wait_for(240, "ordinary temporal shot links the plant", |fixture| {
-        fixture
-            .scene
-            .sim()
-            .entities()
-            .get(attacker)
-            .unwrap()
-            .temporal()
-            .warp_target()
+        fixture.scene.sim().entities().temporal(attacker).warp_target()
             == Some(fixture.plant)
     });
     fixture.assert_slot(slot, true);
     assert_eq!(
-        fixture
-            .scene
-            .sim()
-            .entities()
-            .get(fixture.plant)
-            .unwrap()
-            .temporal()
-            .chain_head(),
+        fixture.scene.sim().entities().temporal(fixture.plant).chain_head(),
         Some(attacker)
     );
     let held_frame = fixture
@@ -766,28 +746,11 @@ fn retail_cleg_attack_freezes_and_releases_power_plant_slot() {
     fixture.wait_for(
         240,
         "retained Attack dispatch releases the beam",
-        |fixture| {
-            fixture
-                .scene
-                .sim()
-                .entities()
-                .get(attacker)
-                .unwrap()
-                .temporal()
-                .warp_target()
-                .is_none()
-        },
+        |fixture| fixture.scene.sim().entities().temporal(attacker).warp_target().is_none(),
     );
     fixture.assert_slot(slot, false);
     assert_eq!(
-        fixture
-            .scene
-            .sim()
-            .entities()
-            .get(fixture.plant)
-            .unwrap()
-            .temporal()
-            .chain_head(),
+        fixture.scene.sim().entities().temporal(fixture.plant).chain_head(),
         None
     );
     let released_at = fixture.scene.sim().session().binary_frame();

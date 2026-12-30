@@ -194,12 +194,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(tank)
-            .unwrap()
-            .temporal()
-            .chain_head(),
+        sim.substrate.entities.temporal(tank).chain_head(),
         Some(first)
     );
     assert!(sim.trigger_runtime.dispatch_trace.is_empty());
@@ -212,12 +207,7 @@ fn a_temporal_warp_start_on_a_building_raises_event6_on_its_house_tags() {
         &mut FrameEffects::default(),
     );
     assert_eq!(
-        sim.substrate
-            .entities
-            .get(hq)
-            .unwrap()
-            .temporal()
-            .chain_head(),
+        sim.substrate.entities.temporal(hq).chain_head(),
         Some(second)
     );
     assert_eq!(sim.trigger_runtime.dispatch_trace, raised(&own));

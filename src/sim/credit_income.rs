@@ -1792,13 +1792,8 @@ mod tests {
             &sim.interner,
             disk,
         );
-        let (entity, status) = sim
-            .substrate
-            .entities
-            .get_mut_with_status_for_test(disk)
-            .unwrap();
-        entity.set_temporal_for_test(
-            status,
+        sim.substrate.entities.set_temporal_for_test(
+            disk,
             crate::sim::temporal::TemporalState::warped_by_for_test(disk),
         );
         run_ticks(&mut sim, &rules, 1);

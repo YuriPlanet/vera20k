@@ -302,14 +302,9 @@ fn supply_primary_actor_flags(sim: &mut Simulation, id: u64, flags: &serde_json:
     if let Some(online) = flags["online"].as_u64() {
         // Supplied online-latch control, using its existing Rust owner.
         // This does not claim a real CLEG/lifecycle producer of this prior.
-        entity.set_temporal_for_test(
-            hot.status_mut(),
-            if online == 0 {
-                crate::sim::temporal::TemporalState::warped_by_for_test(id)
-            } else {
-                Default::default()
-            },
-        );
+        let warped = online == 0;
+        hot.status_mut().set_warped_out_for_test(warped);
+        entity.set_building_online_for_test(!warped);
     }
     let current_raw = hot.mission().current().raw();
     let queued_raw = hot.mission().queued().raw();

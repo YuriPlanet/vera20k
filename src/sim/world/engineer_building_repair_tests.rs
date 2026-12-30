@@ -402,13 +402,8 @@ impl Fixture {
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
         } else if name == "enemy_warped_refusal" {
-            let (entity, status) = sim
-                .substrate
-                .entities
-                .get_mut_with_status_for_test(building)
-                .unwrap();
-            entity.set_temporal_for_test(
-                status,
+            sim.substrate.entities.set_temporal_for_test(
+                building,
                 crate::sim::temporal::TemporalState::warped_by_for_test(0xf001),
             );
         } else if name == "missing_physical_building" {

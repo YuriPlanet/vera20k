@@ -2816,7 +2816,7 @@ impl Simulation {
         let category = entity.category();
         let coord_cell_xy = super::foot_path::coord_cell(position_world_coord(&entity.position));
         let cell = (entity.position.rx(), entity.position.ry());
-        let has_temporal = entity.temporal_is_stored();
+        let has_temporal = self.substrate.entities.temporal_is_stored(id);
         let fully_cloaked = entity.cloak().is_some_and(|c| c.is_fully_cloaked());
         if let Some(bounds) = self.playfield_bounds()
             && !crate::sim::cell_rect::cell_is_in_playfield_height_aware(

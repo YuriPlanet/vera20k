@@ -65,6 +65,7 @@ pub(crate) fn foot_radiation_dose(
     if !radiation_enabled(fixture) || !radiation_delay_admits(binary_frame, rules) {
         return None;
     }
+    let chain_head = substrate.entities.temporal(stable_id).chain_head();
     let (entity, core) = substrate.entities.get_with_core(stable_id)?;
     // NPATCH (#2950, NPExt changelog item 38): an infantryman already at
     // Health 0 is a corpse in his InfDeath=1/2 death sequence; native
@@ -89,7 +90,7 @@ pub(crate) fn foot_radiation_dose(
         entity.category(),
         EntityCategory::Unit | EntityCategory::Infantry | EntityCategory::Aircraft
     ) || !status.is_object_alive()
-        || entity.temporal().chain_head().is_some()
+        || chain_head.is_some()
         || entity.module_immune(Radiation, rad_immune || immune_to_radiation)
         || crate::sim::movement::air_movement::is_high_flying(
             entity,
@@ -159,13 +160,14 @@ pub(crate) fn building_radiation_dose<'r>(
     if !rules.phobos() || !radiation_enabled(fixture) || radiation.is_empty() {
         return None;
     }
+    let chain_head = entities.temporal(stable_id).chain_head();
     let (entity, status) = entities.get_with_status(stable_id)?;
     if !entity.category().is_structure()
         || !status.is_object_alive()
         || status.in_limbo()
         || status.is_warped_out()
-        || entity.temporal().chain_head().is_some()
-        || entity.ai_frozen(status)
+        || chain_head.is_some()
+        || entity.ai_frozen(status, chain_head)
     {
         return None;
     }

@@ -512,7 +512,7 @@ mod tests {
             None,
             &mut FrameEffects::default(),
         );
-        assert!(sim.entities().get(target).unwrap().temporal().is_warped());
+        assert!(sim.entities().temporal(target).is_warped());
         visit(&mut sim);
         assert_eq!(smoke(&sim), [visible]);
         assert!(both.iter().all(|&id| sim.object_is_pending_delete(id)));
@@ -1058,7 +1058,7 @@ mod receiver {
         let Some(settings) = entry.origin().settings(rules, interner) else {
             return;
         };
-        if victim.temporal().is_warped() && settings.temporal_hides_anim() {
+        if substrate.entities.temporal(target).is_warped() && settings.temporal_hides_anim() {
             return;
         }
         let Some(name) = settings.animation() else {

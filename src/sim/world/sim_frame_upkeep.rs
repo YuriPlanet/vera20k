@@ -505,11 +505,12 @@ impl Simulation {
             };
             let hot_status = hot.status();
             let hot_mission = hot.mission();
+            let chain_head = self.substrate.entities.temporal(sid).chain_head();
             // The visit is the Selling mission's handler; Assign_Mission
             // (which Selling does not refuse) can end it early.
             if !entity.building_down(hot_mission)
                 || hot_mission.current().known() != Some(crate::sim::mission::MissionType::Selling)
-                || entity.ai_frozen(hot_status)
+                || entity.ai_frozen(hot_status, chain_head)
                 || !entity.is_ai_alive_with(hot_status, hot.health())
                 || hot_status.in_limbo()
             {

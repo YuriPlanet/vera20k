@@ -139,7 +139,10 @@ impl Simulation {
                     (status.is_object_alive()
                         && !status.is_dying()
                         && (quiet
-                            || (!e.ai_frozen(status)
+                            || (!e.ai_frozen(
+                                status,
+                                self.substrate.entities.temporal_at(actual_slot).chain_head(),
+                            )
                                 && !tube_active(
                                     e,
                                     status,

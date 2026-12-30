@@ -158,7 +158,7 @@ fn stationary_move(
     let nav = &entity.navigation;
     if nav.destination_setter_owed()
         || nav.nav_com().is_none()
-        || entity.ai_frozen(status)
+        || entity.ai_frozen(status, entities.temporal_at(slot).chain_head())
         || in_tube
         || entity.is_tethered()
         || entity.pending_entry().is_some()

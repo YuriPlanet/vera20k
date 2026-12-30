@@ -19,7 +19,6 @@ impl Attachments {
         sinking: SinkingState::AFLOAT,
         fall: Sparse::EMPTY,
         lift: Sparse::EMPTY,
-        temporal: Sparse::EMPTY,
     };
 }
 
@@ -32,7 +31,7 @@ impl Default for Attachments {
 impl GameEntity {
     /// Whether this entity carries any out-of-line [`Attachments`] storage.
     /// When `false`, every attachment-backed state (sinking, invulnerability,
-    /// parasite, cloak, passenger role, lift, temporal, EMP,
+    /// parasite, cloak, passenger role, lift, EMP,
     /// fall) is guaranteed to hold its default value.
     #[inline]
     pub const fn has_attachments(&self) -> bool {
@@ -164,32 +163,4 @@ impl GameEntity {
         self.attachments.as_deref_mut()?.lift.stored_mut()
     }
 
-    /// The chrono weapon's link and the erase chain aimed at this object.
-    #[inline]
-    pub fn temporal(&self) -> &TemporalState {
-        &self.attachments().temporal
-    }
-
-    #[inline]
-    pub fn temporal_is_stored(&self) -> bool {
-        self.attachments().temporal.is_stored()
-    }
-
-    #[inline]
-    pub fn temporal_mut(&mut self) -> &mut TemporalState {
-        &mut self.attachments_mut().temporal
-    }
-
-    #[inline]
-    pub fn temporal_if_stored_mut(&mut self) -> Option<&mut TemporalState> {
-        self.attachments.as_deref_mut()?.temporal.stored_mut()
-    }
-
-    /// Store the temporal state. The default stores nothing, and frees any
-    /// storage the state had.
-    pub fn set_temporal(&mut self, state: TemporalState) {
-        if self.has_attachments() || state != *TemporalState::sparse_default() {
-            self.attachments_mut().temporal.set_value(state);
-        }
-    }
 }

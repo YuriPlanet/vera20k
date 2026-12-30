@@ -603,10 +603,8 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         hot.health_mut()
             .set_for_test(input["refinery_health"].as_i64().unwrap_or(900) as i32);
         if input["online"] == false {
-            building.set_temporal_for_test(
-                hot.status_mut(),
-                crate::sim::temporal::TemporalState::warped_by_for_test(other),
-            );
+            hot.status_mut().set_warped_out_for_test(true);
+            building.set_building_online_for_test(false);
         }
         if input["refinery_tether"] == true {
             building.seldom.tether.set_for_test(Some(miner));

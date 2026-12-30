@@ -580,10 +580,10 @@ fn unit_transport_can_enter_matches_original_radio_controls() {
         }
         carrier.set_passenger_role_for_test(PassengerRole::transport(cargo));
         if input["warped"].as_bool().unwrap_or(false) {
-            carrier.set_temporal_for_test(
-                carrier_hot.status_mut_for_test(),
-                crate::sim::temporal::TemporalState::warped_by_for_test(99),
-            );
+            carrier_hot
+                .status_mut_for_test()
+                .set_warped_out_for_test(true);
+            carrier.set_building_online_for_test(false);
         }
         sim.substrate
             .entities

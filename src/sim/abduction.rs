@@ -137,12 +137,7 @@ impl Simulation {
         self.free_all_captures(target, rules, registry, context.effects());
         // TemporalClass::Detach (ClearLinkedList 0x0071ADE0) of the chain
         // warping it.
-        if let Some(head) = self
-            .substrate
-            .entities
-            .get(target)
-            .and_then(|entity| entity.temporal().chain_head())
-        {
+        if let Some(head) = self.substrate.entities.temporal(target).chain_head() {
             temporal_clear_linked_list(&mut self.substrate, head, rules, context.effects());
             self.apply_call_follow_ups(rules, context.effects());
         }

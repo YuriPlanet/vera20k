@@ -1264,7 +1264,9 @@ pub(crate) fn tick(world: &mut ShieldWorld<'_>, id: u64, rules: &RuleSet) -> Shi
     // but never calls AI_Temporal: its global-frame countdown keeps running.
     // The latch also gates the launch frame before BeingWarpedOut is set.
     // Teleport Process state 2 clears it at 0x7198E4 as warp-in begins.
-    if entity.chrono_warp_latch() || entity.ai_frozen(status) {
+    if entity.chrono_warp_latch()
+        || entity.ai_frozen(status, world.substrate.entities.temporal(id).chain_head())
+    {
         return ShieldEmissions::default();
     }
 

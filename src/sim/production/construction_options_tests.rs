@@ -71,12 +71,9 @@ fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
 
     // An offline factory keeps the entry and darkens it: Draw's
     // `FindFactory(1, 1, 1)` requires `+660`, `Recalculate`'s does not.
-    let (entity, status) = sim
-        .substrate
+    sim.substrate
         .entities
-        .get_mut_with_status_for_test(yard)
-        .unwrap();
-    entity.set_temporal_for_test(status, TemporalState::warped_by_for_test(yard));
+        .set_temporal_for_test(yard, TemporalState::warped_by_for_test(yard));
     assert!(!sim.entities().get(yard).unwrap().building_online());
     assert!(
         strip_refusal(
@@ -101,12 +98,9 @@ fn cameo_draw_state_darkens_where_draw_does_not_decide_retention() {
     // factory.
     assert_eq!(offline.at_build_limit, rules.ares_form());
     // The same live query clears the overlay when the yard is back online.
-    let (entity, status) = sim
-        .substrate
+    sim.substrate
         .entities
-        .get_mut_with_status_for_test(yard)
-        .unwrap();
-    entity.set_temporal_for_test(status, TemporalState::default());
+        .set_temporal_for_test(yard, TemporalState::default());
     assert!(cameo_draw_state(&sim, &rules, owner, plain).enabled);
 
     // `BuildLimit=1` reached: still retained, drawn dark, and the press gate
@@ -169,12 +163,9 @@ fn every_build_option_is_the_one_its_type_gets_alone() {
     let (mut sim, rules, owner, yard) = draw_state_world();
     for offline in [false, true] {
         if offline {
-            let (entity, status) = sim
-                .substrate
+            sim.substrate
                 .entities
-                .get_mut_with_status_for_test(yard)
-                .unwrap();
-            entity.set_temporal_for_test(status, TemporalState::warped_by_for_test(yard));
+                .set_temporal_for_test(yard, TemporalState::warped_by_for_test(yard));
         }
         let batch = all_build_options_for_owner(&sim, &rules, "H");
         for id in &rules.building_ids {
@@ -381,13 +372,8 @@ fn construction_options_match_original_gates_type_order_limit_and_warp_grant() {
                     row["discovered"].as_bool().unwrap_or(true),
                 );
             for phase in row["results"].as_array().unwrap() {
-                let (entity, status) = sim
-                    .substrate
-                    .entities
-                    .get_mut_with_status_for_test(factory)
-                    .unwrap();
-                entity.set_temporal_for_test(
-                    status,
+                sim.substrate.entities.set_temporal_for_test(
+                    factory,
                     if phase["online"].as_bool().unwrap() {
                         TemporalState::default()
                     } else {

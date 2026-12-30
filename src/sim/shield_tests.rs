@@ -385,7 +385,10 @@ fn temporal_freeze_preserves_recovery_time_until_the_object_resumes() {
         &mut FrameEffects::default(),
     );
     let (target_entity, target_status) = sim.substrate.entities.get_with_status(target).unwrap();
-    assert!(target_entity.ai_frozen(target_status));
+    assert!(target_entity.ai_frozen(
+        target_status,
+        sim.substrate.entities.temporal(target).chain_head()
+    ));
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());
     sim.session.set_binary_frame_for_test(300);
     sim.object_ai_visit_one(target, Some(&rules), &mut ObjectAiCtx::default());

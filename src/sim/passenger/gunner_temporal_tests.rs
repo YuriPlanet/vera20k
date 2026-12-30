@@ -56,7 +56,10 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             before.seldom.weapon_burst.index(),
             after.seldom.weapon_burst.index()
         );
-        assert_eq!(before.temporal(), after.temporal());
+        assert_eq!(
+            sim.substrate.entities.temporal(id),
+            restored.substrate.entities.temporal(id)
+        );
     }
     let mut histories = Vec::new();
     for mut sim in [sim, restored] {
@@ -81,9 +84,9 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             "ordinary unload must finish"
         );
         assert!(!sim.substrate.entities.in_limbo(passenger));
-        assert!(gunner.temporal().has_link());
-        assert!(!entity(&sim, ifv).temporal().has_link());
-        assert!(!entity(&sim, target).temporal().is_warped());
+        assert!(sim.substrate.entities.temporal(passenger).has_link());
+        assert!(!sim.substrate.entities.temporal(ifv).has_link());
+        assert!(!sim.substrate.entities.temporal(target).is_warped());
         let rearm = sim.substrate.entities.rearm_timer(passenger).unwrap();
         assert!(rearm.start_frame() >= commanded);
         assert!(rearm.remaining(sim.session.binary_frame() as i32) > 0);
@@ -116,7 +119,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
                 first_shot.get_or_insert(frame);
             }
             if first_shot.is_some()
-                && entity(&sim, passenger).temporal().warp_target() == Some(target)
+                && sim.substrate.entities.temporal(passenger).warp_target() == Some(target)
             {
                 break;
             }
@@ -126,7 +129,7 @@ fn retail_unload_and_snapshot_resume_preserve_the_gunners_rearm() {
             "the departing gunner must fire after rearm"
         );
         assert_eq!(
-            entity(&sim, passenger).temporal().warp_target(),
+            sim.substrate.entities.temporal(passenger).warp_target(),
             Some(target)
         );
         histories.push((

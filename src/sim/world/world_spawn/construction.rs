@@ -90,6 +90,7 @@ pub(super) fn construct_runtime_techno<'k>(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::sim::temporal_state::TemporalState,
 )> {
     let type_id = type_id.into();
     let obj = interner.key_object_type(type_id, rules)?;
@@ -190,6 +191,7 @@ pub(super) fn construct_resolved_runtime_techno(
     GameEntity,
     crate::sim::entity_store::HotRow,
     Option<Box<VoxelRecoil>>,
+    crate::sim::temporal_state::TemporalState,
 ) {
     // Native class constructors copy signed type Strength unchanged.
     // Original copy slices: object_health corpus / constructors.
@@ -216,7 +218,7 @@ pub(super) fn construct_resolved_runtime_techno(
         frame: session.binary_frame(),
     });
 
-    let voxel_recoil = Simulation::install_techno_components(
+    let (voxel_recoil, temporal) = Simulation::install_techno_components(
         &mut *interner,
         session,
         houses,
@@ -252,7 +254,7 @@ pub(super) fn construct_resolved_runtime_techno(
     {
         ge.seldom.ares.ares_initial_payload.mark_created();
     }
-    (ge, hot, voxel_recoil)
+    (ge, hot, voxel_recoil, temporal)
 }
 
 /// Phobos `TechnoClass_Init` (`0x6F42F7`): whether a new techno's first
@@ -376,7 +378,7 @@ impl Simulation {
         obj: &ObjectType,
         rules: &RuleSet,
         origin: ComponentOrigin,
-    ) -> Option<Box<VoxelRecoil>> {
+    ) -> (Option<Box<VoxelRecoil>>, crate::sim::temporal_state::TemporalState) {
         let category = ge.category();
         let initial = hot.body_facing().destination();
         let uses_voxel = ge.is_voxel();
@@ -574,7 +576,9 @@ impl Simulation {
         if let Some(manager) = crate::sim::capture_manager::init_capture_manager(obj, rules) {
             ge.install_capture_manager(Box::new(manager));
         }
-        ge.set_temporal(crate::sim::temporal::init_temporal(obj, rules));
+        // Staged for the store column: the caller installs it with the
+        // row, and nothing adds or removes it later.
+        let temporal = crate::sim::temporal::init_temporal(obj, rules);
         if let Some(manager) = crate::sim::spawn_manager::init_spawn_manager(
             obj,
             rules,
@@ -624,7 +628,7 @@ impl Simulation {
                 crate::sim::world::techno_ai::PASSIVE_SCAN_CONSTRUCTION_DELAY_FRAMES + extra,
             );
         }
-        voxel_recoil
+        (voxel_recoil, temporal)
     }
 }
 

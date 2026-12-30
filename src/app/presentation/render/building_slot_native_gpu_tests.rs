@@ -501,14 +501,7 @@ fn retail_building_slot_matches_original_temporal_translucency() {
     gpu.compare_phase(&fixture, slot, "baseline", false, &native);
     let attacker = fixture.begin_attack();
     fixture.wait_for(240, "ordinary temporal shot links the plant", |fixture| {
-        fixture
-            .scene
-            .sim()
-            .entities()
-            .get(attacker)
-            .unwrap()
-            .temporal()
-            .warp_target()
+        fixture.scene.sim().entities().temporal(attacker).warp_target()
             == Some(fixture.plant)
     });
     fixture.assert_slot(slot, true);
@@ -540,17 +533,7 @@ fn retail_building_slot_matches_original_temporal_translucency() {
     fixture.wait_for(
         240,
         "ordinary retained Attack dispatch releases the beam",
-        |fixture| {
-            fixture
-                .scene
-                .sim()
-                .entities()
-                .get(attacker)
-                .unwrap()
-                .temporal()
-                .warp_target()
-                .is_none()
-        },
+        |fixture| fixture.scene.sim().entities().temporal(attacker).warp_target().is_none(),
     );
     fixture.assert_slot(slot, false);
     gpu.compare_phase(&fixture, slot, "released_before_ai", false, &native);

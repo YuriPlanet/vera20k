@@ -773,7 +773,7 @@ pub(super) fn passive_scanner_type<'a>(
     entity: &crate::sim::game_entity::GameEntity,
     rules: &'a RuleSet,
 ) -> Option<&'a crate::rules::object_type::ObjectType> {
-    if entity.temporal().is_warping_someone() {
+    if entities.temporal(entity.stable_id()).is_warping_someone() {
         return None;
     }
     // Ares7091D6 ->10049F70 returns70927D before the remaining passive gates.

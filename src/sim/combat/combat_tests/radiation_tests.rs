@@ -857,13 +857,8 @@ fn phobos_radiation_skips_temporally_targeted_foot() {
     let victim = sim
         .spawn_object("E2", "Americans", 5, 5, 0, &rules)
         .expect("victim spawns");
-    let (entity, status) = sim
-        .substrate
-        .entities
-        .get_mut_with_status_for_test(victim)
-        .unwrap();
-    entity.set_temporal_for_test(
-        status,
+    sim.substrate.entities.set_temporal_for_test(
+        victim,
         crate::sim::temporal::TemporalState::warped_by_for_test(99),
     );
     irradiate_bound(&mut sim, &rules, (5, 5), 500, 2, Some("ToxicField"));
@@ -883,13 +878,8 @@ fn phobos_building_radiation_skips_temporally_targeted_structures() {
     let building = sim
         .spawn_object("RADBLDG", "Americans", 5, 5, 0, &rules)
         .expect("building spawns");
-    let (entity, status) = sim
-        .substrate
-        .entities
-        .get_mut_with_status_for_test(building)
-        .unwrap();
-    entity.set_temporal_for_test(
-        status,
+    sim.substrate.entities.set_temporal_for_test(
+        building,
         crate::sim::temporal::TemporalState::warped_by_for_test(99),
     );
     irradiate(&mut sim, &rules, (5, 5), 500, 2);

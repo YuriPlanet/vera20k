@@ -1051,7 +1051,7 @@ fn allocating_attachment_handouts_have_pinned_callers() {
             "attachments_mut",
             &[
                 // The attachment owner and the sim-world writers it serves.
-                ("sim/game_entity/attachments.rs", 10),
+                ("sim/game_entity/attachments.rs", 8),
                 ("sim/game_entity/behind_indicator.rs", 3),
                 ("sim/game_entity/emp_entity.rs", 4),
                 ("sim/game_entity/fixtures.rs", 3),
@@ -1307,6 +1307,59 @@ fn low_bridge_tube_state_is_owned_only_by_the_entity_store_column() {
                 "fn low_bridge_tube_state(",
                 "fn set_low_bridge_tube_state(",
                 "fn active_tube(",
+            ] {
+                assert!(
+                    !production.contains(accessor),
+                    "{} defines {accessor} outside the store column",
+                    file.rel
+                );
+            }
+        }
+    }
+}
+
+/// Temporal lives only in the `Columns` column
+/// (`sim/entity_store/temporal.rs`). `Attachments` no longer carries
+/// it, and no other production file defines a temporal accessor:
+/// readers and writers go through the store. `walks.rs`
+/// `LiveSlot::temporal` and `EntryMut::temporal_chain_head` are
+/// delegates to the column. The `TemporalState` state methods and the
+/// `sim::temporal` owner keep their own signatures; the store module
+/// is their only production caller for the column.
+#[test]
+fn temporal_is_owned_only_by_the_entity_store_column() {
+    for file in source_files(src_root()) {
+        let Some(production) = file.production.as_deref() else {
+            continue;
+        };
+        if matches!(
+            file.rel.as_str(),
+            "sim/game_entity_state.rs" | "sim/game_entity/attachments.rs"
+        ) {
+            assert!(
+                !production.contains("\n    temporal:"),
+                "{} still references Attachments.temporal",
+                file.rel
+            );
+        }
+        if file.rel.as_str() != "sim/entity_store/temporal.rs"
+            && file.rel.as_str() != "sim/entity_store/walks.rs"
+            && file.rel.as_str() != "architecture_guards/mod.rs"
+            && file.rel.as_str() != "sim/game_entity/wire.rs"
+        {
+            for accessor in [
+                "fn temporal(",
+                "fn temporal_at(",
+                "fn temporal_is_stored(",
+                "fn temporal_link_mut(",
+                "fn set_temporal_head(",
+                "fn clear_temporal_target(",
+                "fn temporal_clear_fields(",
+                "fn temporal_move_link(",
+                "fn set_temporal_for_test(",
+                "fn temporal_mut_for_test(",
+                "fn temporal_sparse_at(",
+                "fn temporal_chain_head(",
             ] {
                 assert!(
                     !production.contains(accessor),

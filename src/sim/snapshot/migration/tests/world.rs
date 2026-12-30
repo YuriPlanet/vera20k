@@ -1186,8 +1186,7 @@ fn pre_overlap_player_save_restores_warp_out_from_its_temporal_head() {
     let mut objects = crate::sim::entity_store::EntityStore::default();
     objects.insert(GameEntity::test_default(1, "MTNK", "Americans", 5, 6));
     let head = 2;
-    let (target, status) = objects.get_mut_with_status_for_test(1).unwrap();
-    target.set_temporal_for_test(status, TemporalState::warped_by_for_test(head));
+    objects.set_temporal_for_test(1, TemporalState::warped_by_for_test(head));
     objects.insert(GameEntity::test_default(head, "CLEG", "Russians", 5, 7));
 
     // The frame-60000 ALL06 save uses this layout. Its target holds +278
@@ -1202,8 +1201,7 @@ fn pre_overlap_player_save_restores_warp_out_from_its_temporal_head() {
         )
         .unwrap();
     assert!(rest.is_empty());
-    let target = restored.get(1).unwrap();
-    assert_eq!(target.temporal().chain_head(), Some(head));
+    assert_eq!(restored.temporal(1).chain_head(), Some(head));
     assert!(restored.is_warped_out(1));
     assert!(!restored.is_warped_out(head));
 }

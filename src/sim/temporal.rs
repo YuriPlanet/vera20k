@@ -220,10 +220,7 @@ pub(crate) enum TemporalShotTarget {
 
 impl Simulation {
     fn temporal_link(substrate: &ObjectSubstrate, attacker: u64) -> Option<&TemporalLink> {
-        substrate
-            .entities
-            .get(attacker)
-            .and_then(|entity| entity.temporal().link())
+        substrate.entities.temporal(attacker).link()
     }
 
     /// The Temporal arm of `BulletClass::DetonateAtCoord` (`0x00469423..
@@ -407,24 +404,26 @@ impl Simulation {
             self.substrate.ares_prism_remove_from_network(target, true);
         }
         // 0x0071AF76..0x0071AF81: an attacker being warped cannot start.
-        if self
-            .substrate
-            .entities
-            .get(attacker)
-            .is_none_or(|entity| entity.temporal().chain_head().is_some())
+        if !self.substrate.entities.contains(attacker)
+            || self
+                .substrate
+                .entities
+                .temporal(attacker)
+                .chain_head()
+                .is_some()
         {
             return;
         }
         let Some((existing_head, strength)) = self.substrate.entities.get(target).map(|entity| {
             (
-                entity.temporal().chain_head(),
+                self.substrate.entities.temporal(target).chain_head(),
                 self.object_type(entity.type_ref(), rules)
                     .map_or(0, |object| object.strength),
             )
         }) else {
             return;
         };
-        if let Some(link) = self.substrate.temporal_link_mut(attacker) {
+        if let Some(link) = self.substrate.entities.temporal_link_mut(attacker) {
             link.warp(target);
         }
         match existing_head {
@@ -445,8 +444,8 @@ impl Simulation {
                 } else {
                     warp
                 };
-                self.substrate.set_temporal_head(target, attacker);
-                if let Some(link) = self.substrate.temporal_link_mut(attacker) {
+                self.substrate.entities.set_temporal_head(target, attacker);
+                if let Some(link) = self.substrate.entities.temporal_link_mut(attacker) {
                     link.run_warp(warp);
                 }
                 temporal_warp_start_notice(
@@ -472,14 +471,14 @@ impl Simulation {
                 // 0x0071B0D1..0x0071B0E4: insert right after the head.
                 let head_next =
                     Self::temporal_link(&self.substrate, head).and_then(TemporalLink::next);
-                if let Some(link) = self.substrate.temporal_link_mut(attacker) {
+                if let Some(link) = self.substrate.entities.temporal_link_mut(attacker) {
                     link.insert_after(head, head_next);
                 }
-                if let Some(link) = self.substrate.temporal_link_mut(head) {
+                if let Some(link) = self.substrate.entities.temporal_link_mut(head) {
                     link.relink_next(Some(attacker));
                 }
                 if let Some(next) = head_next
-                    && let Some(link) = self.substrate.temporal_link_mut(next)
+                    && let Some(link) = self.substrate.entities.temporal_link_mut(next)
                 {
                     link.relink_prev(Some(attacker));
                 }
@@ -724,13 +723,10 @@ impl Simulation {
         // 0x0071A76B..0x0071A790: a head with a predecessor releases everyone.
         if let Some(target) = link.target()
             && link.prev().is_some()
-            && self
-                .substrate
-                .entities
-                .get(target)
-                .is_some_and(|entity| entity.temporal().chain_head() == Some(head))
+            && self.substrate.entities.contains(target)
+            && self.substrate.entities.temporal(target).chain_head() == Some(head)
         {
-            self.substrate.clear_temporal_target(target);
+            self.substrate.entities.clear_temporal_target(target);
             temporal_clear_linked_list(&mut self.substrate, head, rules, effects);
             self.apply_call_follow_ups(rules, effects);
             return;
@@ -845,7 +841,7 @@ impl Simulation {
         let remaining = link
             .warp_remaining()
             .wrapping_sub(damage.wrapping_add(chain));
-        if let Some(stored) = self.substrate.temporal_link_mut(head) {
+        if let Some(stored) = self.substrate.entities.temporal_link_mut(head) {
             stored.run_warp(remaining);
         }
         // Phobos TemporalClass_AI hooks 71A88D after the remaining write;
@@ -1173,14 +1169,14 @@ impl Simulation {
             // 0x0071A895..0x0071A8B5: no target — clear and idle; then the
             // `0x0071A90E` retest jumps to the common tail, which clears and
             // idles again (`0x0071AAE7..0x0071AB02`).
-            self.substrate.temporal_clear_fields(head);
+            self.substrate.entities.temporal_clear_fields(head);
             temporal_owner_idle(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 head,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.substrate.temporal_clear_fields(head);
+            self.substrate.entities.temporal_clear_fields(head);
             temporal_owner_idle(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -1406,7 +1402,7 @@ impl Simulation {
                 head,
             );
             self.apply_call_follow_ups(rules, effects);
-            self.substrate.temporal_clear_fields(head);
+            self.substrate.entities.temporal_clear_fields(head);
             temporal_owner_idle(
                 &self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
@@ -1483,7 +1479,7 @@ impl Simulation {
             head,
         );
         self.apply_call_follow_ups(rules, effects);
-        self.substrate.temporal_clear_fields(head);
+        self.substrate.entities.temporal_clear_fields(head);
         temporal_owner_idle(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -1671,10 +1667,8 @@ impl Simulation {
         attacker: u64,
         refresh_factories: bool,
     ) {
-        if substrate
-            .entities
-            .get(attacker)
-            .is_some_and(|entity| entity.temporal().is_warping_someone())
+        if substrate.entities.contains(attacker)
+            && substrate.entities.temporal(attacker).is_warping_someone()
         {
             Self::temporal_let_go(substrate, houses, power_states, attacker, refresh_factories);
         }
@@ -1700,14 +1694,14 @@ impl Simulation {
             None => {
                 if let Some(next) = link.next() {
                     if let Some(target) = link.target() {
-                        substrate.set_temporal_head(target, next);
+                        substrate.entities.set_temporal_head(target, next);
                     }
-                    if let Some(next_link) = substrate.temporal_link_mut(next) {
+                    if let Some(next_link) = substrate.entities.temporal_link_mut(next) {
                         next_link.relink_prev(None);
                         next_link.run_warp(link.warp_remaining());
                     }
                 } else if let Some(target) = link.target() {
-                    substrate.clear_temporal_target(target);
+                    substrate.entities.clear_temporal_target(target);
                     substrate.set_building_online_for_temporal(target, true, refresh_factories);
                     if let Some(owner) = substrate.entities.get(target).and_then(|entity| {
                         (entity.category().is_structure()).then_some(entity.owner())
@@ -1719,16 +1713,16 @@ impl Simulation {
             }
             Some(prev) => {
                 if let Some(next) = link.next()
-                    && let Some(next_link) = substrate.temporal_link_mut(next)
+                    && let Some(next_link) = substrate.entities.temporal_link_mut(next)
                 {
                     next_link.relink_prev(Some(prev));
                 }
-                if let Some(prev_link) = substrate.temporal_link_mut(prev) {
+                if let Some(prev_link) = substrate.entities.temporal_link_mut(prev) {
                     prev_link.relink_next(link.next());
                 }
             }
         }
-        substrate.temporal_clear_fields(attacker);
+        substrate.entities.temporal_clear_fields(attacker);
     }
 }
 
@@ -1766,15 +1760,15 @@ fn clear_linked_list_walk(substrate: &mut ObjectSubstrate, head: u64, idle_head:
                 };
                 if let Some(target) = link.target() {
                     // Releasing this list does not restore factory power.
-                    substrate.clear_temporal_target(target);
-                    if let Some(stored) = substrate.temporal_link_mut(id) {
+                    substrate.entities.clear_temporal_target(target);
+                    if let Some(stored) = substrate.entities.temporal_link_mut(id) {
                         stored.drop_target();
                     }
                 }
                 let idle = link.target().is_some() && (id != head || idle_head);
                 pending.push(Step::Previous(id, idle));
                 if let Some(next) = link.next() {
-                    if let Some(peer) = substrate.temporal_link_mut(next)
+                    if let Some(peer) = substrate.entities.temporal_link_mut(next)
                         && peer.prev() == Some(id)
                     {
                         peer.relink_prev(None);
@@ -1788,7 +1782,7 @@ fn clear_linked_list_walk(substrate: &mut ObjectSubstrate, head: u64, idle_head:
                 if let Some(prev) =
                     Simulation::temporal_link(substrate, id).and_then(TemporalLink::prev)
                 {
-                    if let Some(peer) = substrate.temporal_link_mut(prev)
+                    if let Some(peer) = substrate.entities.temporal_link_mut(prev)
                         && peer.next() == Some(id)
                     {
                         peer.relink_next(None);
@@ -1797,7 +1791,7 @@ fn clear_linked_list_walk(substrate: &mut ObjectSubstrate, head: u64, idle_head:
                 }
             }
             Step::Finish(id, idle) => {
-                substrate.temporal_clear_fields(id);
+                substrate.entities.temporal_clear_fields(id);
                 if idle {
                     // Sim-scale deviation: queue idles in unwind order. The
                     // caller applies them once the whole chain is clear.
@@ -1846,7 +1840,7 @@ pub(crate) fn temporal_pointer_expired(
             rules.refreshes_temporal_factories(),
         );
     } else if target == Some(expired) {
-        substrate.temporal_clear_fields(listener);
+        substrate.entities.temporal_clear_fields(listener);
         temporal_owner_idle(
             &substrate.entities,
             &mut substrate.call_follow_ups,
@@ -1870,7 +1864,7 @@ impl Simulation {
         gunner: u64,
         refresh_factories: bool,
     ) -> bool {
-        if !substrate.temporal_move_link(ifv, gunner) {
+        if !substrate.entities.temporal_move_link(ifv, gunner) {
             return false;
         }
         Self::temporal_release_if_warping(
@@ -2026,11 +2020,12 @@ impl Simulation {
         bridge_state_changed: &mut bool,
     ) -> bool {
         let registry = ctx.overlay_registry;
+        let chain_head = self.substrate.entities.temporal(id).chain_head();
         let Some((category, untouched)) = self
             .substrate
             .entities
             .get_with_status(id)
-            .map(|(entity, status)| (entity.category(), !entity.needs_warp_ai(status)))
+            .map(|(entity, status)| (entity.category(), !entity.needs_warp_ai(status, chain_head)))
         else {
             return true;
         };
@@ -2066,12 +2061,7 @@ impl Simulation {
                 rules,
             );
         }
-        if let Some(head) = self
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity.temporal().chain_head())
-        {
+        if let Some(head) = self.substrate.entities.temporal(id).chain_head() {
             self.temporal_update_head(head, rules, registry, &mut ctx.effects);
         }
         if matches!(category, EntityCategory::Unit | EntityCategory::Aircraft) {
@@ -2149,12 +2139,13 @@ impl Simulation {
             .entities
             .get_mut(id)
             .is_some_and(|entity| entity.seldom.warp_in_extra_delay.take_frame());
+        let chain_head = self.substrate.entities.temporal(id).chain_head();
         if !extra_frozen
             && !self
                 .substrate
                 .entities
                 .get_with_status(id)
-                .is_some_and(|(entity, status)| entity.ai_frozen(status))
+                .is_some_and(|(entity, status)| entity.ai_frozen(status, chain_head))
         {
             return false;
         }
@@ -2460,82 +2451,10 @@ pub(crate) fn occupant_port_coord(
 }
 
 impl crate::sim::world::ObjectSubstrate {
-    /// The link's target is a name the pointer-expiry index reads, so the
-    /// attacker is noted ([`GameEntity::note_names`]).
-    fn temporal_link_mut(&mut self, attacker: u64) -> Option<&mut TemporalLink> {
-        self.entities.get_mut(attacker).and_then(|entity| {
-            let _ = entity.note_names();
-            entity
-                .temporal_if_stored_mut()
-                .and_then(TemporalState::link_mut)
-        })
-    }
-    // Reparenting (71ABDF) and IFV link transfers change the head alone.
-    fn set_temporal_head(&mut self, target: u64, head: u64) {
-        if let Some(entity) = self.entities.get_mut(target) {
-            entity.temporal_mut().warp_under(head);
-        }
-    }
-
-    // Invalid-head Update, lone-head LetGo, ReleaseChainNoIdle and
-    // ClearLinkedList clear both fields (71A78A, 71AC17, 71AD4D, 71ADE9).
-    fn clear_temporal_target(&mut self, target: u64) {
-        if let Some((entity, status)) = self.entities.get_mut_with_status(target) {
-            if let Some(temporal) = entity.temporal_if_stored_mut() {
-                temporal.clear_head();
-            }
-            status.exit_warp_out();
-        }
-    }
-    fn temporal_clear_fields(&mut self, attacker: u64) {
-        if let Some(link) = self.temporal_link_mut(attacker) {
-            link.unlink();
-        }
-    }
     /// `UnitClass` vtable `+0x4D4` (`0x00746420`): a gunner's TemporalClass
     /// moves to the IFV, which becomes its owner.
     pub(crate) fn temporal_receive_gunner(&mut self, ifv: u64, gunner: u64) -> bool {
-        self.temporal_move_link(gunner, ifv)
-    }
-    /// Move a TemporalClass to another owner, re-pointing the chain and the
-    /// target's head to the new owner's id. Returns false when `from` holds
-    /// none (the native null tests at `0x00746434`/`0x007464FC`).
-    fn temporal_move_link(&mut self, from: u64, to: u64) -> bool {
-        if !self.entities.contains(to) {
-            return false;
-        }
-        let Some(link) = self
-            .entities
-            .get_mut(from)
-            .and_then(|entity| entity.temporal_if_stored_mut())
-            .and_then(TemporalState::take_link)
-        else {
-            return false;
-        };
-        if let Some(target) = link.target()
-            && self
-                .entities
-                .get(target)
-                .is_some_and(|entity| entity.temporal().chain_head() == Some(from))
-        {
-            self.set_temporal_head(target, to);
-        }
-        if let Some(prev) = link.prev()
-            && let Some(prev_link) = self.temporal_link_mut(prev)
-        {
-            prev_link.relink_next(Some(to));
-        }
-        if let Some(next) = link.next()
-            && let Some(next_link) = self.temporal_link_mut(next)
-        {
-            next_link.relink_prev(Some(to));
-        }
-        if let Some(entity) = self.entities.get_mut(to) {
-            // The moved link's target is a name the pointer-expiry index reads.
-            let _ = entity.note_names();
-            entity.temporal_mut().install_link(link);
-        }
-        true
+        self.entities.temporal_move_link(gunner, ifv)
     }
 }
 

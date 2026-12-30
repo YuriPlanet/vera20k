@@ -193,14 +193,8 @@ fn fixture_scene(cell: (u16, u16)) -> Scene {
 /// Take the scene's second refinery (NW (20, 20)) offline, so CAN_LOAD
 /// refuses it and the scene has one dock.
 fn one_dock(s: &mut Scene) {
-    let (other, status) = s
-        .sim
-        .substrate
-        .entities
-        .get_mut_with_status_for_test(s.other)
-        .unwrap();
-    other.set_temporal_for_test(
-        status,
+    s.sim.substrate.entities.set_temporal_for_test(
+        s.other,
         crate::sim::temporal::TemporalState::warped_by_for_test(s.miner),
     );
 }

@@ -450,6 +450,7 @@ impl Answers {
         mission: crate::sim::mission::MissionCom,
         unit_death_counter: crate::sim::animation::UnitDeathCounter,
         stage: crate::sim::StageClass,
+        chain_head: Option<u64>,
     ) -> Self {
         Self {
             is_fully_deployed: entity.is_fully_deployed(),
@@ -466,7 +467,11 @@ impl Answers {
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
-            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(status, health),
+            is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(
+                status,
+                health,
+                chain_head,
+            ),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
         }
@@ -913,6 +918,7 @@ impl ObjectRecord {
             hot.mission(),
             hot.unit_death_counter(),
             hot.stage(),
+            at.sim.entities().temporal(entity.stable_id()).chain_head(),
         );
         // `object_location` on the live map, which placing, the HUD and the
         // radar all read.
@@ -1022,7 +1028,7 @@ impl ObjectRecord {
                     && crate::sim::miner::on_harvest_field(at.sim, at.rules, entity),
             }),
             capture_manager: entity.capture_manager().map(|_| ()),
-            warped: entity.temporal().is_warped(),
+            warped: at.sim.entities().temporal(entity.stable_id()).is_warped(),
             berserk: at.sim.entities().berserk_is_active(entity.stable_id()),
             crashing: entity.crash.is_crashing(),
             sinking: entity.sinking().is_active(),

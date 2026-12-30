@@ -126,7 +126,7 @@ impl LandFactories<'_> {
             || status.is_dying()
             || status.is_offline()
             || status.is_warped_out()
-            || building.temporal().is_warped()
+            || self.entities.temporal(id).is_warped()
             || building.emp_remaining() > 0
             || !building.building_online()
             || building.in_construction_bstate()

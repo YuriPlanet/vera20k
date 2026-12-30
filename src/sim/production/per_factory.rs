@@ -89,7 +89,8 @@ pub fn player_factory_slots_for_owner(
             .clone()
             .unwrap_or_else(|| sim.interner.resolve(entity.type_ref()).to_owned());
         let is_primary = sim.production.is_primary_factory(building_id);
-        let frozen = rules.fixes_original_bugs() && entity.temporal().is_warped();
+        let frozen =
+            rules.fixes_original_bugs() && sim.substrate.entities.temporal(building_id).is_warped();
         let world_cell = (entity.position.rx(), entity.position.ry());
         let categories: &[ProductionCategory] = if factory_category == ProductionCategory::Building
         {

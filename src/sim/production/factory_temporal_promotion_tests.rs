@@ -383,15 +383,7 @@ fn check_frozen_yard_transition(category: ProductionCategory, backup: bool) {
     for _ in 0..20 {
         frame(&mut runtime, owner, &[]);
     }
-    assert!(
-        runtime
-            .simulation
-            .entities()
-            .get(yard)
-            .unwrap()
-            .temporal()
-            .is_warped()
-    );
+    assert!(runtime.simulation.entities().temporal(yard).is_warped());
     assert_eq!(progress(&runtime), held);
     let sim = &mut runtime.simulation;
     Simulation::temporal_let_go(

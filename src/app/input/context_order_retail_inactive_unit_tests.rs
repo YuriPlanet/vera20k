@@ -326,12 +326,8 @@ fn retail_tank_being_warped_out_neither_attacks_nor_fires() {
         AttackAction::Attack
     );
     assert_eq!(action(&sim, TargetKind::Cell(18, 18)), AttackAction::Attack);
-    let (tank_entity, tank_status) = sim
-        .entities_mut_for_test()
-        .get_mut_with_status_for_test(tank)
-        .unwrap();
-    tank_entity.set_temporal_for_test(
-        tank_status,
+    sim.entities_mut_for_test().set_temporal_for_test(
+        tank,
         crate::sim::temporal::TemporalState::warped_by_for_test(99),
     );
     assert!(sim.entities().status(tank).unwrap().is_warped_out());
@@ -424,12 +420,8 @@ fn retail_mcv_being_warped_out_does_not_deploy() {
     };
     assert!(deploys(&sim).is_some());
     assert_eq!(self_cursor(&sim), Some(CursorId::Deploy));
-    let (mcv_entity, mcv_status) = sim
-        .entities_mut_for_test()
-        .get_mut_with_status_for_test(mcv)
-        .unwrap();
-    mcv_entity.set_temporal_for_test(
-        mcv_status,
+    sim.entities_mut_for_test().set_temporal_for_test(
+        mcv,
         crate::sim::temporal::TemporalState::warped_by_for_test(99),
     );
     assert_eq!(deploys(&sim), None);

@@ -143,7 +143,7 @@ impl Simulation {
         let old_locomotor = source.locomotor;
         let source_was_aircraft = source.category == ObjectCategory::Aircraft;
         let source_was_infantry = source.category == ObjectCategory::Infantry;
-        if actor.temporal().is_warping_someone() {
+        if self.substrate.entities.temporal(id).is_warping_someone() {
             temporal_clear_linked_list(&mut self.substrate, id, rules, effects);
             self.apply_call_follow_ups(rules, effects);
         }

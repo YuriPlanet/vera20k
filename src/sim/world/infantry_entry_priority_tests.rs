@@ -269,17 +269,10 @@ fn a_tethered_enter_mover_may_take_its_warped_out_navcom() {
     depot.set_type_ref_for_test(sim.intern("DEPOT"));
     depot.set_category_for_test(EntityCategory::Structure);
     sim.substrate.entities.insert(depot);
-    {
-        let (depot, status) = sim
-            .substrate
-            .entities
-            .get_mut_with_status_for_test(91)
-            .unwrap();
-        depot.set_temporal_for_test(
-            status,
-            crate::sim::temporal::TemporalState::warped_by_for_test(92),
-        );
-    }
+    sim.substrate.entities.set_temporal_for_test(
+        91,
+        crate::sim::temporal::TemporalState::warped_by_for_test(92),
+    );
     sim.substrate.occupancy.add(
         11,
         10,

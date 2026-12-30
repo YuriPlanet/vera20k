@@ -702,7 +702,7 @@ fn income_post_site(
                 && !unit.building_up(hot.mission())
                 && !hot.status().is_offline()
                 && !hot.status().is_warped_out()
-                && !unit.temporal().is_warped()
+                && !entities.temporal(id).is_warped()
                 && unit.emp_remaining() == 0;
             infantry.push((at, usable));
         } else if other.is_base_defense

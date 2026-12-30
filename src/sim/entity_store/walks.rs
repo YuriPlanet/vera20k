@@ -118,6 +118,12 @@ impl<'a> LiveSlot<'a> {
     ) -> Option<crate::sim::aircraft::kratos_attitude_state::KratosAircraftAttitude> {
         self.store.kratos_aircraft_attitude_at(self.slot)
     }
+
+    /// The object's temporal state. Never wakes, allocates or touches
+    /// the logs.
+    pub fn temporal(&self) -> &crate::sim::temporal_state::TemporalState {
+        self.store.temporal_at(self.slot)
+    }
 }
 
 impl EntityStore {
@@ -406,6 +412,14 @@ impl<'a> EntryMut<'a> {
     #[inline]
     pub fn has_animation(&self) -> bool {
         self.store.cols.hot.animation(self.slot).is_some()
+    }
+
+    /// The entry's temporal chain head, read from the column without
+    /// handing the entity out. Never wakes, allocates or touches the
+    /// logs.
+    #[inline]
+    pub fn temporal_chain_head(&self) -> Option<u64> {
+        self.store.cols.temporal[self.slot].chain_head()
     }
 
     /// The two fields a completed sprite sequence can change together.

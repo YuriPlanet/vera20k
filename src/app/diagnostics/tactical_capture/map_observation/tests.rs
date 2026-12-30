@@ -562,14 +562,14 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
         .unwrap();
     cargo.board_forced_chain(&[(cleg, 1.0)]);
     cargo.board_forced_chain(&[(other, 1.0)]);
-    let (victim_entity, victim_status) = sim
-        .entities_mut_for_test()
-        .get_mut_with_status_for_test(victim)
-        .unwrap();
-    victim_entity.set_temporal_for_test(victim_status, TemporalState::warped_by_for_test(cleg));
+    sim.entities_mut_for_test()
+        .set_temporal_for_test(victim, TemporalState::warped_by_for_test(cleg));
     let hash = sim.state_hash();
     let rng = sim.rng_state();
-    let snapshot = temporal_observation(sim.entities().get(fv).unwrap());
+    let snapshot = temporal_observation(
+        sim.entities().get(fv).unwrap(),
+        sim.entities().temporal(fv),
+    );
     assert_eq!(
         snapshot,
         json!({"has_link": false, "warp_target": null, "chain_head": null,
@@ -579,11 +579,17 @@ fn temporal_snapshots_read_public_owners_without_advancing_state() {
     assert_eq!(temporal_sample_count(&snapshot), 3);
     assert_eq!(temporal_sample_count(&Value::Null), 0);
     assert_eq!(
-        temporal_observation(sim.entities().get(cleg).unwrap()),
+        temporal_observation(
+            sim.entities().get(cleg).unwrap(),
+            sim.entities().temporal(cleg)
+        ),
         json!({"has_link": true, "warp_target": null, "chain_head": null,
             "inside_transport": null, "cargo": null})
     );
-    let target = temporal_observation(sim.entities().get(victim).unwrap());
+    let target = temporal_observation(
+        sim.entities().get(victim).unwrap(),
+        sim.entities().temporal(victim),
+    );
     assert_eq!(target["has_link"], false);
     assert_eq!(target["chain_head"], cleg);
     assert_eq!(sim.state_hash(), hash);

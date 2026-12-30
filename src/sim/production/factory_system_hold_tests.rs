@@ -493,7 +493,10 @@ impl PaidHead {
                     "{label} warped"
                 );
                 assert_eq!(
-                    target.temporal().chain_head().is_some(),
+                    sim.entities()
+                        .temporal(self.target)
+                        .chain_head()
+                        .is_some(),
                     phase["after"]["building_temporal_head"].as_bool().unwrap(),
                     "{label} head"
                 );

@@ -226,15 +226,16 @@ fn entity(sim: &Simulation, id: u64) -> &GameEntity {
 }
 
 fn link(sim: &Simulation, id: u64) -> TemporalLink {
-    entity(sim, id)
-        .temporal()
+    sim.substrate
+        .entities
+        .temporal(id)
         .link()
         .cloned()
         .expect("a Temporal firer")
 }
 
 fn head_of(sim: &Simulation, id: u64) -> Option<u64> {
-    entity(sim, id).temporal().chain_head()
+    sim.substrate.entities.temporal(id).chain_head()
 }
 
 fn erased(sim: &Simulation, id: u64) -> bool {
@@ -259,20 +260,23 @@ fn chain(
         );
         sim.substrate
             .entities
-            .get_mut(attacker)
+            .temporal_mut_for_test(attacker)
             .unwrap()
-            .temporal_mut()
             .install_link(Box::new(link));
     }
-    let (victim, victim_status) = sim
-        .substrate
+    {
+        let (_victim, victim_status) = sim
+            .substrate
+            .entities
+            .get_mut_with_status_for_test(target)
+            .unwrap();
+        victim_status.set_warped_out_for_test(!attackers.is_empty());
+    }
+    sim.substrate
         .entities
-        .get_mut_with_status_for_test(target)
-        .unwrap();
-    victim
-        .temporal_mut()
+        .temporal_mut_for_test(target)
+        .unwrap()
         .set_head_for_test(attackers.first().copied());
-    victim_status.set_warped_out_for_test(!attackers.is_empty());
     sim.substrate
         .set_building_online_for_temporal(target, attackers.is_empty(), rules.ares_form());
 }
@@ -488,9 +492,8 @@ fn native_update_corpus() {
                 f(sim
                     .substrate
                     .entities
-                    .get_mut(id)
+                    .temporal_mut_for_test(id)
                     .unwrap()
-                    .temporal_mut()
                     .link_mut()
                     .unwrap());
             };
@@ -504,9 +507,8 @@ fn native_update_corpus() {
         if case.input.detached {
             sim.substrate
                 .entities
-                .get_mut(attackers[0])
+                .temporal_mut_for_test(attackers[0])
                 .unwrap()
-                .temporal_mut()
                 .link_mut()
                 .unwrap()
                 .drop_target();
@@ -537,7 +539,7 @@ fn native_update_corpus() {
             "{name}: the target's head"
         );
         assert_eq!(
-            entity(&sim, target).temporal().is_warped(),
+            sim.substrate.entities.temporal(target).is_warped(),
             case.target_warped == 1,
             "{name}: +0x270"
         );
@@ -885,13 +887,13 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
             chain(&mut sim, &rules, victim, &order, 500);
             sim.substrate
                 .entities
-                .get_mut(victim)
+                .temporal_mut_for_test(victim)
                 .unwrap()
-                .temporal_mut()
                 .warp_under(head);
             for (&attacker, &has_target) in outward.iter().zip(shape) {
                 if !has_target {
                     sim.substrate
+                        .entities
                         .temporal_link_mut(attacker)
                         .unwrap()
                         .drop_target();
@@ -913,7 +915,7 @@ fn a_chain_release_walks_past_links_whose_target_is_gone() {
             assert_eq!(head_of(&sim, victim), None, "{case}");
             for &attacker in &order {
                 assert_eq!(
-                    entity(&sim, attacker).temporal().references().next(),
+                    sim.substrate.entities.temporal(attacker).references().next(),
                     None,
                     "{case}: no link of {attacker} outlives the release"
                 );
@@ -952,21 +954,23 @@ fn long_temporal_cycle_releases_on_a_small_stack_in_unwind_order() {
             let rules = RuleSet::empty_for_test();
             chain(&mut sim, rules, target, &attackers, 10);
             sim.substrate
+                .entities
                 .temporal_link_mut(count)
                 .unwrap()
                 .relink_next(Some(1));
             sim.substrate
+                .entities
                 .temporal_link_mut(1)
                 .unwrap()
                 .relink_prev(Some(count));
-            sim.substrate.temporal_link_mut(2).unwrap().drop_target();
+            sim.substrate.entities.temporal_link_mut(2).unwrap().drop_target();
 
             temporal_clear_linked_list(&mut sim.substrate, 1, rules, &mut FrameEffects::default());
 
             assert_eq!(head_of(&sim, target), None);
             assert!(!sim.substrate.entities.is_warped_out(target));
             for &id in &attackers {
-                assert!(entity(&sim, id).temporal().references().next().is_none());
+                assert!(sim.substrate.entities.temporal(id).references().next().is_none());
             }
             assert!(
                 take_idle_trace()
@@ -1020,10 +1024,12 @@ fn trigger_online_is_independent_of_temporal_and_corrupt_chain_clear_does_not_re
     //71A76B's exceptional head-with-predecessor branch calls71ADE0, which
     //clears278/270 but never calls452210 or writes House dirty flags.
     sim.substrate
+        .entities
         .temporal_link_mut(other)
         .unwrap()
         .warp(building);
     sim.substrate
+        .entities
         .temporal_link_mut(cleg)
         .unwrap()
         .relink_prev(Some(other));
@@ -1255,12 +1261,12 @@ fn a_warp_in_progress_survives_a_snapshot() {
         restored.hash_owner_diagnostics_for_test(),
     );
     assert_eq!(
-        restored.substrate.entities.get(tank).unwrap().temporal(),
-        entity(&sim, tank).temporal()
+        restored.substrate.entities.temporal(tank),
+        sim.substrate.entities.temporal(tank)
     );
     assert_eq!(
-        restored.substrate.entities.get(a).unwrap().temporal(),
-        entity(&sim, a).temporal()
+        restored.substrate.entities.temporal(a),
+        sim.substrate.entities.temporal(a)
     );
     assert_ne!(
         {
@@ -1492,13 +1498,19 @@ fn native_initiate_warp_corpus() {
             .map(|n| spawn(&mut sim, &rules, "CLEG", "Russians", 2 + n as u16, 2))
             .collect();
         if input["attackers"][0]["warped"].as_bool() == Some(true) {
-            let (attacker, attacker_status) = sim
-                .substrate
+            {
+                let (_attacker, attacker_status) = sim
+                    .substrate
+                    .entities
+                    .get_mut_with_status_for_test(attackers[0])
+                    .unwrap();
+                attacker_status.set_warped_out_for_test(true);
+            }
+            sim.substrate
                 .entities
-                .get_mut_with_status_for_test(attackers[0])
-                .unwrap();
-            attacker.temporal_mut().warp_under(u64::MAX);
-            attacker_status.set_warped_out_for_test(true);
+                .temporal_mut_for_test(attackers[0])
+                .unwrap()
+                .warp_under(u64::MAX);
         }
         if let Some(order) = input["chain"].as_array() {
             let order: Vec<u64> = order
@@ -1514,9 +1526,8 @@ fn native_initiate_warp_corpus() {
         if input["victim_warping"].as_bool() == Some(true) {
             sim.substrate
                 .entities
-                .get_mut(target)
+                .temporal_mut_for_test(target)
                 .unwrap()
-                .temporal_mut()
                 .install_link(Box::default());
             chain(&mut sim, &rules, other, &[target], 555);
         }
@@ -1544,7 +1555,7 @@ fn native_initiate_warp_corpus() {
             "{name}: head"
         );
         assert_eq!(
-            entity(&sim, target).temporal().is_warped(),
+            sim.substrate.entities.temporal(target).is_warped(),
             case.target_warped == 1,
             "{name}: +0x270"
         );
@@ -1584,7 +1595,7 @@ fn native_initiate_warp_corpus() {
                 "{name}: other head"
             );
             assert_eq!(
-                entity(&sim, other).temporal().is_warped(),
+                sim.substrate.entities.temporal(other).is_warped(),
                 warped == 1,
                 "{name}"
             );
@@ -2176,9 +2187,8 @@ fn phobos_temporal_armor_read_skips_real_hit_effects() {
     );
     sim.substrate
         .entities
-        .get_mut(head)
+        .temporal_mut_for_test(head)
         .unwrap()
-        .temporal_mut()
         .link_mut()
         .unwrap()
         .run_warp(1000);

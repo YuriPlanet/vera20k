@@ -182,7 +182,10 @@ pub(super) fn cloak_runtime_observation(
         "recloak_delay": timer_observation(cloak.recloak_delay(), frame)})
 }
 
-pub(super) fn temporal_observation(entity: &crate::sim::game_entity::GameEntity) -> Value {
+pub(super) fn temporal_observation(
+    entity: &crate::sim::game_entity::GameEntity,
+    temporal: &crate::sim::temporal_state::TemporalState,
+) -> Value {
     // Independent immutable owner queries: diagnostics neither transfer a
     // link nor infer a carrier relation from a cargo entry (or vice versa).
     let cargo = entity.passenger_role().cargo().map(|cargo| {
@@ -197,9 +200,9 @@ pub(super) fn temporal_observation(entity: &crate::sim::game_entity::GameEntity)
     let inside = entity.passenger_role().inside_transport().map(
         |(transport, open_topped)| json!({"transport": transport, "open_topped": open_topped}),
     );
-    json!({"has_link": entity.temporal().has_link(),
-        "warp_target": entity.temporal().warp_target(),
-        "chain_head": entity.temporal().chain_head(),
+    json!({"has_link": temporal.has_link(),
+        "warp_target": temporal.warp_target(),
+        "chain_head": temporal.chain_head(),
         "inside_transport": inside, "cargo": cargo})
 }
 

@@ -308,9 +308,9 @@ pub fn values_for_display(
         DigitalInfoType::TemporalLife => {
             // `TemporalTargetingMe` names the chain head; `WarpRemaining`
             // lives on that attacker's own TemporalClass link.
-            let head = entity.temporal().chain_head()?;
-            let attacker = sim.entities().get(head)?;
-            let remaining = attacker.temporal().warp_remaining()?;
+            let head = sim.entities().temporal(entity.stable_id()).chain_head()?;
+            sim.entities().get(head)?;
+            let remaining = sim.entities().temporal(head).warp_remaining()?;
             (remaining, object.strength.wrapping_mul(10))
         }
         DigitalInfoType::FactoryProcess => {

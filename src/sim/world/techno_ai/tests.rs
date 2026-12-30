@@ -247,7 +247,10 @@ fn rocking_skips_unloaded_temporal_tube_and_limbo_entries() {
                 );
                 let (victim_entity, victim_status) =
                     sim.substrate.entities.get_with_status(victim).unwrap();
-                assert!(victim_entity.ai_frozen(victim_status));
+                assert!(victim_entity.ai_frozen(
+                    victim_status,
+                    sim.substrate.entities.temporal(victim).chain_head()
+                ));
             }
             "tube" => {
                 sim.substrate.entities.set_low_bridge_tube_state(

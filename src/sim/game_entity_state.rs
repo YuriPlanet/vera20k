@@ -17,7 +17,6 @@ use crate::sim::object_fall::ObjectFallState;
 use crate::sim::passenger_state::PassengerRole;
 use crate::sim::radio::Contacts;
 use crate::sim::superweapon::invulnerability_state::InvulnerabilityState;
-use crate::sim::temporal_state::TemporalState;
 use crate::sim::world::sinking_state::SinkingState;
 use crate::util::sparse::{Sparse, SparseDefault};
 
@@ -488,10 +487,6 @@ pub struct Attachments {
     /// `locomotor_lift` owns.
     #[serde(default)]
     lift: Sparse<LocomotorLift>,
-    /// The chrono weapon's link and the erase chain aimed at this object,
-    /// written only by `temporal`.
-    #[serde(default)]
-    temporal: Sparse<TemporalState>,
 }
 
 impl Attachments {

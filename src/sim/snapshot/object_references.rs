@@ -751,10 +751,10 @@ fn validate_mind_control(
 fn validate_temporal_references(
     sim: &Simulation,
     entity_id: u64,
-    entity: &GameEntity,
+    _entity: &GameEntity,
 ) -> Result<(), SnapshotRestoreError> {
     let entities = &sim.substrate.entities;
-    for target_id in entity.temporal().references() {
+    for target_id in entities.temporal(entity_id).references() {
         require_resolved_reference(
             entities.contains(target_id),
             "EntityStore",
