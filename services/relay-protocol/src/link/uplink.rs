@@ -135,18 +135,18 @@ impl ClientSession {
     /// The ordering of a session that may send UPLINKs: ready, started, not
     /// left, and a player's: a watcher only pulls (README "Watchers").
     fn open_uplink(&self) -> Option<&ClientOrdering> {
-        let open = self.ready && !self.is_watching();
+        let open = self.ready && self.leave.is_none() && !self.is_watching();
         self.ordering
             .as_ref()
-            .filter(|ordering| open && ordering.link.schedule.started && ordering.leave.is_none())
+            .filter(|ordering| open && ordering.link.schedule.started)
     }
 
     /// [`Self::open_uplink`], to change.
     fn open_uplink_mut(&mut self) -> Option<&mut ClientOrdering> {
-        let open = self.ready && !self.is_watching();
+        let open = self.ready && self.leave.is_none() && !self.is_watching();
         self.ordering
             .as_mut()
-            .filter(|ordering| open && ordering.link.schedule.started && ordering.leave.is_none())
+            .filter(|ordering| open && ordering.link.schedule.started)
     }
 
     /// The §6.3 decision at `now_ms` for the open `ordering`, or none.
@@ -569,7 +569,7 @@ impl ClientSession {
         let ordering = self.ordering.as_ref().ok_or(RelayError::Unregistered)?;
         if !ordering.link.schedule.started
             || ordering.restoring
-            || ordering.leave.is_some()
+            || self.leave.is_some()
             || self.is_watching()
         {
             return Err(RelayError::Unregistered);

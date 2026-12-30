@@ -112,6 +112,25 @@ impl TerrainDrawGrid {
     }
 }
 
+/// WaterSet starts with six 2x2 open-water templates. Anchor each group
+/// to map coordinates so that consecutive breaks uncover one stable image.
+fn sea_tile(tiles: IceTiles, rx: u16, ry: u16) -> Option<(u16, u8)> {
+    let first = u16::try_from(tiles.water).ok()?;
+    let seed = u32::from(rx / 2).wrapping_mul(1_597_334_677)
+        ^ u32::from(ry / 2).wrapping_mul(3_812_015_801);
+    let variant = ((seed ^ (seed >> 16)) % 6) as u16;
+    Some((
+        first.checked_add(variant)?,
+        ((rx & 1) | ((ry & 1) << 1)) as u8,
+    ))
+}
+
+/// Encode an atlas origin, reserving zero for a missing sample.
+fn packed_terrain_uv(tile: TilePlacement) -> u32 {
+    let [u, v] = tile.uv_origin.map(|x| (x * 65535.0).round() as u32);
+    (u | (v << 16)).wrapping_add(1)
+}
+
 /// Each transition tile has three 3x3 masks, in row order. The same cell
 /// contributes to both sides of every join, including adjacent beach and
 /// snow art. A hole or refreeze changes the masks with the live tiles.
@@ -127,6 +146,7 @@ fn ice_surface(
 
     let mut sheet = 0u32;
     let mut water = 0u32;
+    let mut coast = 0u32;
     let mut cracked = 0u32;
     let mut thin = 0u32;
     let thin_tile = strength
@@ -135,7 +155,7 @@ fn ice_surface(
     let mut water_uv = 0;
     for dy in -1_i16..=1 {
         for dx in -1_i16..=1 {
-            let Some(other) = terrain.cell(
+            let Some(other) = terrain.draw_attributes(
                 cell.rx.wrapping_add_signed(dx),
                 cell.ry.wrapping_add_signed(dy),
             ) else {
@@ -172,10 +192,19 @@ fn ice_surface(
                     LandType::from_index(other.base_land_type),
                     Some(LandType::Clear | LandType::Beach)
                 )
+                && !(other.base_land_type == LandType::Rough.as_index() && terrain.is_icy_snow(id))
             {
                 // Roads and rock still bound the ice on neighbouring
                 // diamonds, but the snow must not obscure their own art.
                 return DrawState::default();
+            }
+            // Only the permanent sea gets the wide, broken floes. A ship
+            // cut or a hole in a regrowing sheet keeps its narrow rim.
+            if water & bit != 0
+                && other.legacy_ice_byte == 0
+                && tiles.edge_eligible(other.source_tile_index)
+            {
+                coast |= bit;
             }
         }
     }
@@ -205,9 +234,13 @@ fn ice_surface(
     // edge both diamonds find the same banks, including at inside corners.
     // Openings in the ice never turn into new banks.
     let mut snow = [0.0_f32; 4];
-    for dy in -2_i16..=2 {
-        for dx in -2_i16..=2 {
-            let Some(other) = terrain.cell(
+    // The overview averages several map pixels into one. Reach two cells
+    // farther inland so the snow transition survives that reduction.
+    let picture = terrain.is_picture();
+    let radius = if picture { 4_i16 } else { 2 };
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let Some(other) = terrain.draw_attributes(
                 cell.rx.wrapping_add_signed(dx),
                 cell.ry.wrapping_add_signed(dy),
             ) else {
@@ -221,6 +254,12 @@ fn ice_surface(
                 let distance_sq = (dx * 2 - x).pow(2) + (dy * 2 - y).pow(2);
                 let amount = match distance_sq {
                     2 => 1.0,
+                    10 if picture => 0.63,
+                    18 if picture => 0.40,
+                    26 if picture => 0.24,
+                    34 if picture => 0.13,
+                    50 if picture => 0.044,
+                    58 if picture => 0.018,
                     10 => 0.51,
                     18 => 0.23,
                     _ => 0.0,
@@ -245,20 +284,20 @@ fn ice_surface(
         // ice across the cut. Open coasts can have the same two arms.
         if let Some((dx, dy)) = tip
             && terrain
-                .cell(
+                .draw_attributes(
                     cell.rx.wrapping_add_signed(dx),
                     cell.ry.wrapping_add_signed(dy),
                 )
                 .is_some_and(|t| tiles.is_smoothed_family(t.final_tile_index))
             && [(dx, 0), (0, dy)].into_iter().all(|(x, y)| {
                 terrain
-                    .cell(
+                    .draw_attributes(
                         cell.rx.wrapping_add_signed(x),
                         cell.ry.wrapping_add_signed(y),
                     )
                     .is_some_and(|t| tiles.is_edge_piece(t.final_tile_index))
             })
-            && let Some(here) = terrain.cell(cell.rx, cell.ry)
+            && let Some(here) = terrain.draw_attributes(cell.rx, cell.ry)
             && let Some(i) = tiles
                 .ice
                 .iter()
@@ -280,7 +319,8 @@ fn ice_surface(
         remap_row: (sheet & !thin) | (water << 9) | ((cracked | thin) << 18) | (weak << 27),
         fx_flags: water_uv,
         fx_params: snow,
-        ..Default::default()
+        // Ground never sinks. The nine sea bits fit exactly in this slot.
+        sinking_row: coast as f32,
     }
 }
 
@@ -349,31 +389,38 @@ pub fn build_visible_instances_with_smooth(
     let ice = live_terrain
         .filter(|t| t.uses_bundled_ice())
         .and_then(|t| t.ice_tiles().map(|tiles| (t, tiles)));
-    // Bundled ice uses the stock snow theater. Tile zero is its plain
-    // snow. Only use normal diamonds already present in the tile atlas.
+    // Plain snow for the banks and drifts, icy snow for the sheet and floes.
+    // Only use normal diamonds already present in the tile atlas.
     let mut snow_uvs = [[0.0; 2]; 27]; // base and lettered variants
     let mut snow_count = 0;
+    let mut icy_uvs = [0; 27];
+    let mut icy_count = 0;
     let mut water_uvs = [0; 3];
-    if let (Some((_, tiles)), Some(lookup)) = (ice, uv_fn) {
-        // Terrain does not use sprite effect flags. Pack the atlas origin
-        // as two UNORM16s in that slot, reserving zero for no transition.
+    if let (Some((live, tiles)), Some(lookup)) = (ice, uv_fn) {
+        // Keep the ice set's own water as a fallback for missing art.
         for (uv, base) in water_uvs.iter_mut().zip(tiles.ice) {
             if let Ok(id) = u16::try_from(base + 0x3f)
                 && let Some(tile) = lookup(id, 0, 0)
                 && tile.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
                 && tile.draw_offset == [0.0, 0.0]
             {
-                let [u, v] = tile.uv_origin.map(|x| (x * 65535.0).round() as u32);
-                *uv = (u | (v << 16)).wrapping_add(1);
+                *uv = packed_terrain_uv(tile);
             }
         }
-        for variant in 0..snow_uvs.len() {
-            if let Some(tile) = lookup(0, 0, variant as u8)
-                && tile.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
-                && tile.draw_offset == [0.0, 0.0]
-            {
+        let diamond = |id, variant| {
+            lookup(id, 0, variant).filter(|tile| {
+                tile.pixel_size == [TILE_WIDTH, TILE_HEIGHT] && tile.draw_offset == [0.0; 2]
+            })
+        };
+        let icy_snow = live.icy_snow_tile();
+        for variant in 0..snow_uvs.len() as u8 {
+            if let Some(tile) = diamond(0, variant) {
                 snow_uvs[snow_count] = tile.uv_origin;
                 snow_count += 1;
+            }
+            if let Some(tile) = icy_snow.and_then(|id| diamond(id, variant)) {
+                icy_uvs[icy_count] = packed_terrain_uv(tile);
+                icy_count += 1;
             }
         }
     }
@@ -405,7 +452,7 @@ pub fn build_visible_instances_with_smooth(
                 (key.tile_id, key.sub_tile, key.variant),
             ))
         });
-        let Some((p, level, tile_key)) = live.or_else(|| {
+        let Some((mut p, level, mut tile_key)) = live.or_else(|| {
             Some((
                 place(cell.tile_id, cell.sub_tile, cell.variant)?,
                 cell.z,
@@ -415,6 +462,49 @@ pub fn build_visible_instances_with_smooth(
             continue;
         };
         let level = i32::from(level as i8);
+
+        // Leave projecting cliffs and raised scenery entirely to their own art.
+        if let Some((terrain, tiles)) = ice
+            && tiles.is_shore(i32::from(tile_key.0))
+            && p.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
+            && p.draw_offset == [0.0; 2]
+            && let Some(id) = terrain.frozen_shore_art(cell.rx, cell.ry)
+            && let Some(snow) = place(id, 0, 0)
+            && snow.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
+            && snow.draw_offset == [0.0; 2]
+        {
+            p = snow;
+            tile_key = (id, 0, 0);
+        }
+        let mut draw_state = ice
+            .filter(|_| p.pixel_size == [TILE_WIDTH, TILE_HEIGHT])
+            .map_or_else(DrawState::default, |(terrain, tiles)| {
+                ice_surface(terrain, tiles, cell, strength, water_uvs)
+            });
+        if let Some((_, tiles)) = ice
+            && (tiles.is_edge_piece(i32::from(tile_key.0))
+                || draw_state.fx_flags != 0
+                || (draw_state.sinking_row != 0.0
+                    && tiles.is_smoothed_family(i32::from(tile_key.0))))
+            && let Some((id, sub)) = sea_tile(tiles, cell.rx, cell.ry)
+            && let Some(sea) = place(id, sub, 0)
+            && sea.pixel_size == [TILE_WIDTH, TILE_HEIGHT]
+            && sea.draw_offset == [0.0; 2]
+        {
+            if !tiles.has_ice_cover(i32::from(tile_key.0)) || draw_state.remap_row == 0 {
+                // A fully open diamond follows the normal terrain sampler,
+                // including its zoom filtering and lighting.
+                p = sea;
+                tile_key = (id, sub, 0);
+            } else {
+                // Keep the original chip mask on small breaks. Bit 31 tells
+                // the shader that this new water UV is not a ship channel.
+                if draw_state.fx_flags == 0 {
+                    draw_state.remap_row |= 1 << 31;
+                }
+                draw_state.fx_flags = packed_terrain_uv(sea);
+            }
+        }
 
         // Sort depth: the elevation-free iso row of the diamond top. The
         // zdepth pipeline ignores it and derives each pixel's depth from the
@@ -453,23 +543,27 @@ pub fn build_visible_instances_with_smooth(
         } else {
             (cell.tint, PaletteLight::default())
         };
-        // Leave projecting cliffs and raised scenery entirely to their own art.
-        let draw_state = ice
-            .filter(|_| p.pixel_size == [TILE_WIDTH, TILE_HEIGHT])
-            .map_or_else(DrawState::default, |(terrain, tiles)| {
-                ice_surface(terrain, tiles, cell, strength, water_uvs)
-            });
-        // Terrain has its own depth plane. Use the unused shape origin for
-        // a second atlas lookup, stable across pans, breaks and refreezing.
-        let snow_uv = if draw_state.remap_row == 0 {
-            [0.0; 2]
-        } else if snow_count == 0 {
-            [-1.0; 2]
-        } else {
+        // Ground has its own depth plane. Its spare depth-shape slots hold
+        // both snow origins. Pick their variants independently by map cell.
+        let mut snow_uv = [0.0; 2];
+        let mut icy_uv = 0;
+        if draw_state.remap_row != 0 {
+            // Bit nine follows the 3x3 coastline mask in frozen_lake.
+            if ice.is_some_and(|(terrain, _)| terrain.is_picture()) {
+                draw_state.sinking_row += 512.0;
+            }
             let seed = u32::from(cell.rx).wrapping_mul(1_597_334_677)
                 ^ u32::from(cell.ry).wrapping_mul(3_812_015_801);
-            snow_uvs[(seed ^ (seed >> 16)) as usize % snow_count]
-        };
+            let seed = seed ^ (seed >> 16);
+            snow_uv = if snow_count == 0 {
+                [-1.0; 2]
+            } else {
+                snow_uvs[seed as usize % snow_count]
+            };
+            if icy_count != 0 {
+                icy_uv = icy_uvs[seed.rotate_right(11) as usize % icy_count];
+            }
+        }
         let inst = SpriteInstance {
             position: [
                 cell.screen_x + p.draw_offset[0],
@@ -484,6 +578,7 @@ pub fn build_visible_instances_with_smooth(
             alpha: 1.0,
             draw_state,
             z_adjust,
+            z_gradient: icy_uv,
             zshape_origin: snow_uv,
             ..Default::default()
         };
@@ -657,6 +752,138 @@ mod tests {
             grid(Vec::new()).visible_cells(0., 0., 100., 100.).count(),
             0
         );
+    }
+
+    #[test]
+    fn a_frozen_map_reserves_only_plain_sea_and_keeps_each_template_together() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let mut tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 314,
+            shore: 4288,
+        };
+        let mut live = test_grid(8, 8, test_flat_cell);
+        live.test_install_ice_catalog(tiles);
+        assert!(!live.ice_atlas_tiles().contains(&314));
+        live.test_install_bundled_ice_catalog(tiles);
+        let atlas = live.ice_atlas_tiles();
+        let mut seen = std::collections::BTreeSet::new();
+        for y in (0..32).step_by(2) {
+            for x in (0..32).step_by(2) {
+                let (id, sub) = sea_tile(tiles, x, y).unwrap();
+                assert!(atlas.contains(&id));
+                assert_eq!(sub, 0);
+                assert_eq!(sea_tile(tiles, x + 1, y), Some((id, 1)));
+                assert_eq!(sea_tile(tiles, x, y + 1), Some((id, 2)));
+                assert_eq!(sea_tile(tiles, x + 1, y + 1), Some((id, 3)));
+                seen.insert(id);
+            }
+        }
+        assert_eq!(seen, (314..320).collect());
+        assert!(!atlas.contains(&320) && !atlas.contains(&321));
+        tiles.water = -1;
+        assert_eq!(sea_tile(tiles, 4, 4), None);
+    }
+
+    #[test]
+    fn a_hole_a_channel_and_open_sea_share_one_water_sample() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 314,
+            shore: 4288,
+        };
+        let grid = grid(vec![cell(4, 4, 0)]);
+        let lookup = |id: u16, sub: u8, _| {
+            Some(TilePlacement {
+                uv_origin: [f32::from(id) / 8192.0, f32::from(sub) / 8.0],
+                uv_size: [0.01; 2],
+                pixel_size: [TILE_WIDTH, TILE_HEIGHT],
+                draw_offset: [0.0; 2],
+            })
+        };
+        let draw = |centre, through| {
+            let mut live = test_grid(9, 9, |x, y| {
+                let mut c = test_flat_cell(x, y);
+                c.final_tile_index = match (x, y) {
+                    (4, 4) => centre,
+                    (_, 4) if through => tiles.ice[0] + 18,
+                    _ => tiles.ice[0],
+                };
+                c
+            });
+            live.test_install_bundled_ice_catalog(tiles);
+            build_visible_instances(
+                &grid,
+                None,
+                -300.,
+                0.,
+                600.,
+                600.,
+                Some(&lookup),
+                Some(&live),
+                Default::default(),
+            )
+            .normal[0]
+        };
+        let (id, sub) = sea_tile(tiles, 4, 4).unwrap();
+        let sea = lookup(id, sub, 0).unwrap();
+        let rim = lookup(4114, 0, 0).unwrap();
+        let hole = draw(4114, false);
+        let lane = draw(4114, true);
+        for tile in [hole, lane] {
+            assert_eq!(tile.uv_origin, rim.uv_origin);
+            assert_eq!(tile.draw_state.fx_flags, packed_terrain_uv(sea));
+        }
+        assert_ne!(hole.draw_state.remap_row & (1 << 31), 0);
+        assert_eq!(lane.draw_state.remap_row & (1 << 31), 0);
+        let open = draw(4159, true);
+        assert_eq!(open.uv_origin, sea.uv_origin);
+        assert_eq!(open.draw_state.fx_flags, 0);
+        assert_eq!(draw(4096, false).draw_state.fx_flags, 0);
+    }
+
+    #[test]
+    fn only_the_permanent_coast_grows_floes_and_picture_banks_reach_farther() {
+        use crate::map::resolved_terrain::{test_flat_cell, test_grid};
+        let tiles = IceTiles {
+            ice: [4096, 4160, 4224],
+            water: 100,
+            shore: 200,
+        };
+        let mut terrain = test_grid(9, 9, |x, y| {
+            let mut c = test_flat_cell(x, y);
+            if x > 1 {
+                c.source_tile_index = tiles.ice[0];
+                c.final_tile_index = tiles.ice[0];
+            }
+            if (x, y) == (4, 3) {
+                // The original coast and a fresh break have the same art.
+                c.source_tile_index = tiles.ice[0] + 18;
+                c.final_tile_index = c.source_tile_index;
+            } else if (x, y) == (5, 4) {
+                c.final_tile_index = tiles.ice[0] + 18;
+            } else if (x, y) == (3, 4) || (x, y) == (4, 5) {
+                // Ordinary water can also be flagged to refreeze on custom maps.
+                c.source_tile_index = tiles.water;
+                c.legacy_ice_byte = u8::from(y == 5);
+                c.final_tile_index = tiles.ice[0] + 18;
+            }
+            c
+        });
+        terrain.test_install_bundled_ice_catalog(tiles);
+        let draw =
+            |grid: &ResolvedTerrainGrid| ice_surface(grid, tiles, &cell(4, 4, 0), None, [0; 3]);
+        let play = draw(&terrain);
+        assert_eq!((play.remap_row >> 9) & 511, 0b010_101_010);
+        assert_eq!(play.sinking_row, 10.0); // Only north and west are permanent.
+        assert_eq!(play.fx_params, [0.0; 4]);
+
+        terrain.freeze_map_picture();
+        let picture = draw(&terrain);
+        assert_eq!(picture.sinking_row, play.sinking_row);
+        assert!(picture.fx_params[0] > 0.0);
+        assert!(picture.fx_params[0] > picture.fx_params[1]);
     }
 
     #[test]

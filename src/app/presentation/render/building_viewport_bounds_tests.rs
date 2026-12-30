@@ -48,7 +48,11 @@ fn retail_rushhr_roof_below_viewport_keeps_its_visible_body() {
         sim.entities().ion_blast_lift_pixels(building.stable_id()),
         sim.session().binary_frame(),
         crate::render::locomotor_visual::HighTerrainLift::Native,
-        rules.kratos(),
+        if rules.kratos() {
+            sim.entities().kratos_aircraft_pitch(building.stable_id())
+        } else {
+            0.0
+        },
         sim.entities().voxel_recoil(building.stable_id()),
         sim.entities().rocking_angles_native(building.stable_id()),
     );

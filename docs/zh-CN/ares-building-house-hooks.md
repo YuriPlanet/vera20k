@@ -139,7 +139,7 @@ Fire_SW 之后仍处于充能状态的 Super（ClickFire 被拒绝）不会惊�
 |---|---|---|---|
 | `441B30` | BuildingClass_Destroy_Refinery | `10023DA0` | 已移植：`sim::ares_tiberium_storage` (ares-tiberium.md) |
 | `4F62FF` | HouseClass_CTOR_FixNameOverflow | `10023FF0` | 等价：没有固定的 UIName 缓冲区 (`HouseUiName`) |
-| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | 等价：任何索引下，阵营都取其 Country 的 side（`resolve_house_side_index`）；地图里的阵营在 ReadINI（`0x500B40`）中再取一次 |
+| `4F645F` | HouseClass_CTOR_FixSideIndices | `10024030` | 等价：任何索引下，阵营都取其 Country 的 side（`resolve_house_side_index`）；地图里的阵营在 ReadINI（`0x500B40`）中再取一次；遭遇战的 Neutral 与 Special 保留构造函数的 -1（`crew_side`），所以它们的车辆乘员是技师，建筑则没有乘员 |
 | `4F7870` | HouseClass_CanBuild | `10024090` | 先前已移植 |
 | `4F8440` | HouseClass_Update_TogglePower | `10024B40` | 先前已移植 |
 | `4F8B08` | HouseClass_Update_DamageDelay | `100247A0` | 先前已移植 |

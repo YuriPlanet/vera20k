@@ -230,6 +230,7 @@ pub fn apply_action(
     sim_runtime_rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &mut ProcessAssets,
     strings: &Strings,
+    clipboard: &mut crate::app::os_clipboard::OsClipboard,
     action: SetupAction,
 ) -> SetupActionOutcome {
     let dialog = super::dialog(wol.as_ref(), shell_layout, session, session_mode);
@@ -631,6 +632,40 @@ pub fn apply_action(
             if let Some(ui) = multiplayer_setup.as_mut() {
                 ui.show_game_options(open);
             }
+            Ok(())
+        }
+        SetupAction::CopyAddress => {
+            if !dialog.host || !dialog.modern || dialog.wol()
+                || session_mode != SessionMode::Lan
+                || phase.in_progress()
+                || !protocol.as_ref().is_some_and(|p| !p.locked && !p.external)
+            {
+                return SetupActionOutcome::None;
+            }
+            let Some(service) = lan_service.as_mut() else {
+                return SetupActionOutcome::None;
+            };
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            let address = service.address_for_clipboard();
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            let address = service.lan_share_address()
+                .ok_or_else(|| crate::i18n::tr("VERA:ClipboardUnavailable"));
+            let message = match address {
+                Ok(addr) if clipboard.copy_text(&addr) => crate::i18n::tr("VERA:AddressCopied"),
+                Ok(_) => crate::i18n::tr("VERA:ClipboardUnavailable"),
+                Err(message) => message,
+            };
+            super::room_notice(
+                renderer,
+                route,
+                multiplayer_setup,
+                wol,
+                dialogs,
+                shell_layout,
+                session,
+                session_mode,
+                &message,
+            );
             Ok(())
         }
         SetupAction::Lobby => {

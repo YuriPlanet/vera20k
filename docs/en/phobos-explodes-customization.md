@@ -45,6 +45,16 @@ Both keys inherit from `[General]`, whose defaults are true; a type's own value
 overrides the global one. With the Phobos switch off neither getter reads the
 keys and the stock death runs unchanged.
 
+With Phobos on, a death weapon also detonates where its owner is
+(`0x0070D77F`): the animation is chosen for the land there, so an aircraft that
+crashes into water uses the warhead's `SplashList=`, and shrapnel starts from
+that place. The original never moves the death weapon's bullet from the map's
+origin and reads the land and the shrapnel's start there.
+
+A destroyed building with a `TargetCoordOffset=` (the three Shipyards in the
+retail rules) blows up at that point, where shots at it also hit, instead of at
+its centre. Ships there take the damage.
+
 ## Native sites
 
 Phobos `TechnoClass_ReceiveDamage_Explodes` at `0x702603`
@@ -61,6 +71,11 @@ The type values are `TechnoTypeExt::Explodes_KillPassengers` and
 are `RulesExt::Explodes_KillPassengers` and
 `RulesExt::Explodes_DuringBuildup`, read in `src/Ext/Rules/Body.cpp` and
 initialized to true in `src/Ext/Rules/Body.h`.
+
+With Phobos on, a unit that is already lost is not destroyed again while it
+falls or sinks (`0x005F53AA`, `0x004D7431`). In the original every further hit
+on a falling wreck or a sinking ship runs its death again, with the explosion,
+debris, sounds and death weapon.
 
 ## Where VERA20K owns it
 

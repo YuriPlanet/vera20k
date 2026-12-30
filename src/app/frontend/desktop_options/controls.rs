@@ -214,7 +214,8 @@ fn list(id: List, p: &mut Profile, change: Option<&Value>, devices: &Devices) ->
             let available = crate::render::hd_art::pack_available();
             ensure!(available || change.is_none(), "HD art pack unavailable");
             let mut field = select(
-                ui::HdLook::from_on(p.hd_art_on()),
+                // As in the game's own list: Off without a pack.
+                ui::HdLook::from_on(p.hd_art_on() && available),
                 ui::HdLook::choices(),
                 change,
                 |v| v.is_on().to_string(),

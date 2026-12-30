@@ -42,3 +42,24 @@ returns the extension's authored value before the stock `UndeploysInto`
 (`+0x408`) and foundation checks. VERA's `is_1x1_with_undeploy` is the single
 owner of that answer; `ConsideredVehicle` is read only for
 `ObjectCategory::Building` with the Phobos switch.
+
+## A Building that changes owner
+
+The same wrapper fixes three things about a captured Building. None has a key:
+they play whenever Phobos is on.
+
+- A `Powered=yes` Building keeps its animations moving. The original pauses them
+  while it hands the Building over and resumes them only when its power goes off
+  and on again, so a captured radar dish or Psychic Sensor stands still. Phobos
+  closes the owner change with `0x004549B0`, which starts them if the new owner
+  has power for the Building and stops them if not. A `PoweredSpecial=yes`
+  Building runs it too.
+- The same call makes a captured Robot Control Center (`PowersUnit=`) count for
+  its new owner at once, if that owner has power for it. The new owner's Robot
+  Tanks that had shut down start again, and EVA announces it. The original counts
+  the center only when its power goes off and on again.
+- A Building captured while it is going up plays its build-up to the end. The
+  original opens it at once. Phobos leaves out the opening call at `0x00448CEF`
+  and drops the mission and body mode the owner change queued (`0x0044939F`).
+
+VERA20K keeps them in `sim/world/sim_house_ownership.rs`.

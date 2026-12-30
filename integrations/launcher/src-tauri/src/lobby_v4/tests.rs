@@ -857,6 +857,7 @@ fn update_session_from_events_tracks_room_tournament_across_join_visit_and_leave
         room_tournament: 0,
         room_quick_coop: false,
         watch_started: HashMap::new(),
+        requests: Default::default(),
     };
 
     // Joining a Quick Match room captures tournament=1.

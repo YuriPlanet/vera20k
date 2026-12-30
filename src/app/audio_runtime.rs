@@ -180,6 +180,13 @@ impl AppAudioRuntime {
         if let Some(sfx) = runtime.sfx_player.as_mut() {
             sfx.set_eva_quiet(theme_and_eva_quiet);
         }
+        crate::util::observability::set_audio_state(if !audio_requested {
+            crate::util::observability::AudioState::Disabled
+        } else if launcher_audio_available {
+            crate::util::observability::AudioState::Active
+        } else {
+            crate::util::observability::AudioState::Failed
+        });
         runtime
     }
 

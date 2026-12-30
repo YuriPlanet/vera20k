@@ -205,6 +205,7 @@ mod tests {
                 room_tournament: 0,
                 room_quick_coop: true,
                 watch_started: HashMap::from([("other".into(), json!({"watch": true}))]),
+                requests: Default::default(),
             },
             start: json!({
                 "match_id": ID, "seed": 42, "rules_digest": "f".repeat(64),

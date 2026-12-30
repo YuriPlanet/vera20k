@@ -117,10 +117,8 @@ pub(super) fn apply(
         return;
     }
     let force = X::store_f32(X::load_f64(force).unwrap()).unwrap();
-    let layer = match input.list_layer {
-        ListLayer::Ground => MovementLayer::Ground,
-        ListLayer::Bridge => MovementLayer::Bridge,
-    };
+    // Phobos (0x489BDB, 0x489E47) rocks both lists, like the damage before it.
+    let layers = super::combat_aoe::lists_hit(input.list_layer, rules.phobos());
     //489BAA..489E7E: signed packed centre, x-major49-cell traversal.
     let center = (
         i32::from(input.cell.0 as i16),
@@ -140,79 +138,81 @@ pub(super) fn apply(
             }
             let (rx, ry) = query.coord(cell);
             let cell = (rx as u16, ry as u16);
-            let mut current = occupancy
-                .get(cell.0, cell.1)
-                .and_then(|list| list.first_on_layer(layer));
-            while let Some(id) = current {
-                //40DD70 admits all four Techno classes. Their original+3D8
-                //slots share70B280; its loaded-VXL gate decides admission.
-                let request = entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
-                    let handle = interner.type_handle(entity.type_ref(), rules)?;
-                    let object = rules.object_by_handle(handle);
-                    let location = ground_pose::object_location(
-                        entity,
-                        entities.status_at(slot).on_bridge(),
-                        resolved_terrain,
-                    );
-                    let position = [location.x, location.y, location.z];
-                    let origin = if (x, y) == center && input.source_id != RAD_NO_ATTACKER {
-                        //The stack argument survives PointerExpired on the Bullet.
-                        //UnInit leaves its Location/storage until the deferred drain.
-                        let source = entities
-                            .get_with_status(input.source_id)
-                            .map(|(source, status)| {
-                                let p = ground_pose::object_location(
-                                    source,
-                                    status.on_bridge(),
-                                    resolved_terrain,
+            for &layer in layers {
+                let mut current = occupancy
+                    .get(cell.0, cell.1)
+                    .and_then(|list| list.first_on_layer(layer));
+                while let Some(id) = current {
+                    //40DD70 admits all four Techno classes. Their original+3D8
+                    //slots share70B280; its loaded-VXL gate decides admission.
+                    let request = entities.get_in_hot_slot(id).and_then(|(slot, entity)| {
+                        let handle = interner.type_handle(entity.type_ref(), rules)?;
+                        let object = rules.object_by_handle(handle);
+                        let location = ground_pose::object_location(
+                            entity,
+                            entities.status_at(slot).on_bridge(),
+                            resolved_terrain,
+                        );
+                        let position = [location.x, location.y, location.z];
+                        let origin = if (x, y) == center && input.source_id != RAD_NO_ATTACKER {
+                            //The stack argument survives PointerExpired on the Bullet.
+                            //UnInit leaves its Location/storage until the deferred drain.
+                            let source = entities
+                                .get_with_status(input.source_id)
+                                .map(|(source, status)| {
+                                    let p = ground_pose::object_location(
+                                        source,
+                                        status.on_bridge(),
+                                        resolved_terrain,
+                                    );
+                                    [p.x, p.y, p.z]
+                                })
+                                .expect(
+                                    "AreaDamage source remains represented until deferred destruction",
                                 );
-                                [p.x, p.y, p.z]
-                            })
-                            .expect(
-                                "AreaDamage source remains represented until deferred destruction",
-                            );
-                        center_point(position, source)
-                    } else {
-                        if warhead.cell_spread_f64.partial_cmp(&0.0)
-                            != Some(std::cmp::Ordering::Greater)
-                        {
-                            return None;
-                        }
-                        [input.impact.x, input.impact.y, input.impact.z]
-                    };
-                    Some(RockerImpulse {
-                        position,
-                        origin,
-                        body_facing: entities.body_facing_current_at(slot, binary_frame),
-                        force,
-                        weight: object.weight,
-                        no_dampen: false,
-                        has_loaded_voxel: rules.object_has_loaded_voxel(handle),
-                    })
-                });
-                if let Some(request) = request {
-                    #[cfg(any(test, feature = "test-support"))]
-                    let before = words(&*entities, id);
-                    entities.apply_rocker_impulse(id, request);
-                    #[cfg(any(test, feature = "test-support"))]
-                    CALLS.with_borrow_mut(|capture| {
-                        let Some(calls) = capture.as_mut() else {
-                            return;
+                            center_point(position, source)
+                        } else {
+                            if warhead.cell_spread_f64.partial_cmp(&0.0)
+                                != Some(std::cmp::Ordering::Greater)
+                            {
+                                return None;
+                            }
+                            [input.impact.x, input.impact.y, input.impact.z]
                         };
-                        calls.push(ObservedCall {
-                            id,
-                            point: request.origin,
-                            force: request.force.bits(),
-                            before,
-                            after: words(&*entities, id),
+                        Some(RockerImpulse {
+                            position,
+                            origin,
+                            body_facing: entities.body_facing_current_at(slot, binary_frame),
+                            force,
+                            weight: object.weight,
+                            no_dampen: false,
+                            has_loaded_voxel: rules.object_has_loaded_voxel(handle),
                         })
                     });
+                    if let Some(request) = request {
+                        #[cfg(any(test, feature = "test-support"))]
+                        let before = words(&*entities, id);
+                        entities.apply_rocker_impulse(id, request);
+                        #[cfg(any(test, feature = "test-support"))]
+                        CALLS.with_borrow_mut(|capture| {
+                            let Some(calls) = capture.as_mut() else {
+                                return;
+                            };
+                            calls.push(ObservedCall {
+                                id,
+                                point: request.origin,
+                                force: request.force.bits(),
+                                before,
+                                after: words(&*entities, id),
+                            })
+                        });
+                    }
+                    //489E44 reads the current object's link after its callback;
+                    //do not retain a pre-receiver or pre-call candidate snapshot.
+                    current = occupancy
+                        .get(cell.0, cell.1)
+                        .and_then(|list| list.next_on_layer(layer, id));
                 }
-                //489E44 reads the current object's link after its callback;
-                //do not retain a pre-receiver or pre-call candidate snapshot.
-                current = occupancy
-                    .get(cell.0, cell.1)
-                    .and_then(|list| list.next_on_layer(layer, id));
             }
         }
     }

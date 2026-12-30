@@ -53,6 +53,8 @@ impl DeathEffects {
     }
 }
 
+/// `foot_already_lost` stops after the Techno part
+/// ([`entity_phases::foot_already_lost`]).
 pub(crate) fn handle_death(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -61,6 +63,7 @@ pub(crate) fn handle_death(
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
     building_contacts: Option<&[u64]>,
+    foot_already_lost: bool,
 ) -> DeathEffects {
     debug_assert!(
         dead_entities.len() <= 1,
@@ -138,15 +141,20 @@ pub(crate) fn handle_death(
             // `0x00702050..0x00702065`: the death arm first frees a master's
             // slaves to the killing hit's source (FreeSlaves, no house).
             if callbacks_enabled(&world.receiver_fixture) {
-                let killer = damage_events
+                let fatal = damage_events
                     .iter()
-                    .rfind(|event| event.target_id == dead_id)
+                    .rfind(|event| event.target_id == dead_id);
+                let killer = fatal
                     .map(|event| event.attacker_id)
                     .filter(|&attacker| attacker != RAD_NO_ATTACKER);
+                // FreeSlaves asks the house only without a killer.
+                let house = fatal
+                    .filter(|_| rules.credits_freed_slaves())
+                    .and_then(|event| event.source_house);
                 world.free_slaves(
                     dead_id,
                     killer,
-                    None,
+                    house,
                     rules,
                     overlay_registry,
                     run.effects(),
@@ -400,6 +408,9 @@ pub(crate) fn handle_death(
         ..DeathEffects::default()
     };
     effects.append(blast_effects);
+    if foot_already_lost {
+        return effects;
+    }
 
     // Concrete receivers resume after Techno's nested DeathWeapon. Read the
     // retained entity's current state at that boundary.
@@ -517,6 +528,23 @@ fn finish_concrete_death(
         entity.position.ry(),
         world.substrate.entities.animation_at(slot).is_some(),
     );
+    // Phobos `0x737D57`: a `Crashable=` unit killed while a Magnetron holds
+    // it is no longer lifted, so its impact crashes it. gamemd keeps `+0x6AD`,
+    // and its Jumpjet lands and hands over to the hull's own locomotor with
+    // Health 0.
+    if category.is_unit()
+        && rules.phobos()
+        && world
+            .object_type(type_id, rules)
+            .is_some_and(|object| object.crashable)
+        && let Some(lift) = world
+            .substrate
+            .entities
+            .get_mut(dead_id)
+            .and_then(|unit| unit.lift_if_stored_mut())
+    {
+        lift.clear_swap();
+    }
     let mut concrete_smudge_plans = Vec::new();
     // Ares TechnoClass_ReceiveDamage_SuppressUnitLost (1004B020, hook
     // 0x702050) marks the victim of a `UnitLost.Suppress=yes` kill;
@@ -1038,3 +1066,7 @@ fn finish_concrete_death(
         effects.immediate_uninit_ids.push(dead_id);
     }
 }
+
+#[cfg(all(test, tests_sim_combat_d_z))]
+#[path = "receiver_death_lift_tests.rs"]
+mod lift_tests;

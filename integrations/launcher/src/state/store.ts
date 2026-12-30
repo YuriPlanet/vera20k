@@ -156,6 +156,8 @@ export interface LauncherOnlineRoomState {
   rankedByLobby: boolean | null;
   mapStatusMap: Record<string, number>;
   hostOptions: Record<string, unknown> | null;
+  /** Stands for the host's latest settings until the lobby has accepted them. */
+  unpublished: { sent: boolean } | null;
   pendingReadyPayload: PendingGuestReadyPayload | null;
   readyTogglePending: boolean;
   localMapPath: string | null;
@@ -190,6 +192,16 @@ export interface LauncherOnlineQmState {
   inQueue: boolean;
   statusLines: string[];
   paired: QuickMatchPairing | null;
+  /** The lobby has been asked to put the player in the queue for this search. */
+  asked: boolean;
+  /** The player has cancelled the last search, but may be put in the queue only now. */
+  cancelled: boolean;
+  /** The match the player has cancelled last. Its room, too, may open only now. */
+  dropped: QuickMatchPairing | null;
+  /** The last Cancel, until the lobby has carried it out. */
+  cancelling: Promise<void> | null;
+  /** The lobby has put the player in that queue or room since the Cancel. */
+  stray: boolean;
 }
 
 export interface LauncherOnlineState {
@@ -682,6 +694,7 @@ export function createInitialLauncherState(): LauncherState {
         rankedByLobby: null,
         mapStatusMap: {},
         hostOptions: null,
+        unpublished: null,
         pendingReadyPayload: null,
         readyTogglePending: false,
         localMapPath: null,
@@ -713,6 +726,11 @@ export function createInitialLauncherState(): LauncherState {
         inQueue: false,
         statusLines: [],
         paired: null,
+        asked: false,
+        cancelled: false,
+        dropped: null,
+        cancelling: null,
+        stray: false,
       },
     },
     campaign: {

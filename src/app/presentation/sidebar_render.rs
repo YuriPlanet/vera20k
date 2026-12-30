@@ -272,15 +272,11 @@ pub(crate) fn sidebar_layout_spec(
         settings.sidebar_columns().count()
     };
     spec.apply_player_columns(columns);
-    let horizontal_tabs = spec.place(SidebarPart::Defenses)[0]
-        > spec.place(SidebarPart::Buildings)[0]
-        && (spec.place(SidebarPart::Defenses)[1] - spec.place(SidebarPart::Buildings)[1]).abs()
-            < 1.0;
     spec.six_tabs = !map_picture
         && !platform.capture.running()
         && settings.effective_six_tabs()
         && has_six_tab_art
-        && horizontal_tabs;
+        && spec.has_horizontal_tabs();
     spec
 }
 

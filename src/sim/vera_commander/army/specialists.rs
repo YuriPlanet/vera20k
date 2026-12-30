@@ -419,7 +419,7 @@ pub(super) fn act(
                         // The old unit can immediately fight for its owner.
                         let value = if e.kind.building() { t.cost / 2 } else { t.cost };
                         if value < old.saturating_mul(2) || value <= old.saturating_add(250)
-                            || !tactics::in_firing_position(sim, rules, u.id, e.id)
+                            || !tactics::can_fire_now(sim, rules, u.id, e.id)
                         {
                             return false;
                         }
@@ -483,7 +483,7 @@ pub(super) fn act(
                     });
                 (
                     if controller || e.kind.building() {
-                        d > range * range || !tactics::in_firing_position(sim, rules, u.id, e.id)
+                        d > range * range || !tactics::can_fire_now(sim, rules, u.id, e.id)
                     } else {
                         d > range * range
                     },
@@ -515,7 +515,7 @@ pub(super) fn act(
         // The tile at nominal maximum range can leave the actual infantry
         // subcell just outside it. Shift sideways, preserving a shot and
         // reducing return fire, instead of falling back and trying it again.
-        let ready = target.is_some_and(|e| tactics::in_firing_position(sim, rules, u.id, e.id));
+        let ready = target.is_some_and(|e| tactics::can_fire_now(sim, rules, u.id, e.id));
         let flank = target
             .filter(|e| {
                 raider
